@@ -45,7 +45,7 @@ __all__ = [
     "project_point_to_line",
 ]
 
-_PARALLEL_EPS = 1e-12
+PARALLEL_EPS = 1e-12  # Geometric degeneracy tolerance for directions and their products.
 
 
 def _unit_direction(direction, *, fix_sign: bool) -> np.ndarray:
@@ -110,7 +110,7 @@ def intersect_planes(p1: Plane, p2: Plane) -> Line:
     n2 = p2.normal
     direction = np.cross(n1, n2)
     denom = float(direction @ direction)
-    if denom < _PARALLEL_EPS:
+    if denom < PARALLEL_EPS:
         raise ValueError("planes are parallel; no unique intersection line")
     # Point on both planes, closest to origin among those with dir·x = 0.
     # p = ((n2 × dir)*(-d1) + (dir × n1)*(-d2)) / |dir|^2
@@ -131,7 +131,7 @@ def intersect_three_planes(p1: Plane, p2: Plane, p3: Plane) -> np.ndarray:
 def intersect_line_plane(line: Line, plane: Plane) -> np.ndarray:
     """Intersection point of a line and a non-parallel plane."""
     nd = float(plane.normal @ line.direction)
-    if abs(nd) < _PARALLEL_EPS:
+    if abs(nd) < PARALLEL_EPS:
         raise ValueError("line is parallel to plane; no unique intersection")
     t = -(float(plane.normal @ line.point) + plane.d) / nd
     return line.point_at(t)
@@ -174,7 +174,7 @@ def line_from_two_points(p1: np.ndarray, p2: np.ndarray) -> Line:
     a = np.asarray(p1, dtype=np.float64).reshape(3)
     b = np.asarray(p2, dtype=np.float64).reshape(3)
     d = b - a
-    if float(d @ d) < _PARALLEL_EPS:
+    if float(d @ d) < PARALLEL_EPS:
         raise ValueError("points coincide; no unique line")
     return Line(a, d)
 
@@ -205,16 +205,16 @@ def plane_from_two_lines(line_a: Line, line_b: Line) -> Plane:
     cross = np.cross(d1, d2)
     cross_norm = float(cross @ cross)
 
-    if cross_norm < _PARALLEL_EPS:
+    if cross_norm < PARALLEL_EPS:
         sep = np.cross(d1, w)
         sep_norm = float(sep @ sep)
-        if sep_norm < _PARALLEL_EPS:
+        if sep_norm < PARALLEL_EPS:
             raise ValueError("lines are collinear; no unique plane")
         n = sep / np.sqrt(sep_norm)
         return Plane(n, -float(n @ line_a.point))
 
     triple = float(w @ cross)
-    if abs(triple) > _PARALLEL_EPS * max(1.0, float(np.linalg.norm(w))):
+    if abs(triple) > PARALLEL_EPS * max(1.0, float(np.linalg.norm(w))):
         raise ValueError("lines are skew; no common plane")
 
     n = cross / np.sqrt(cross_norm)
@@ -224,7 +224,7 @@ def plane_from_two_lines(line_a: Line, line_b: Line) -> Plane:
     b1 = float(d1 @ w)
     b2 = float(d2 @ w)
     denom = a11 * a22 - a12 * a12
-    if abs(denom) < _PARALLEL_EPS:
+    if abs(denom) < PARALLEL_EPS:
         raise ValueError("lines do not define a unique plane")
     t = (a12 * b2 - a22 * b1) / denom
     pt = line_a.point + t * d1

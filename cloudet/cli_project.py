@@ -14,6 +14,8 @@ from cloudet.data.presence import project_cli_writer
 def _changes_project(command, args) -> bool:
     if command == "register":
         return not args.report or args.adjust_only or args.force or args.check or args.restore_previous
+    if command == "measure":
+        return args.command != "diff"
     if command == "edge-exclusions":
         return args.action != "list"
     if command == "photogrammetry":

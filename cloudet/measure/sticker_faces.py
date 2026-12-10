@@ -78,7 +78,11 @@ def outward_normal(root: str | Path, names, transforms: dict) -> np.ndarray | No
     from cloudet.data.markers import load_markers
     from cloudet.data.photogrammetry import load_matches
 
-    matches, markers = load_matches(root), load_markers(root)
+    return sticker_outward(names, transforms, load_matches(root), load_markers(root))
+
+
+def sticker_outward(names, transforms, matches, markers) -> np.ndarray | None:
+    """Determine the sticker offset direction from already-read matches and observations."""
     if matches is None or markers is None:
         return None
     marker_of = {p.photo: p.marker for p in matches.used_pairs()}

@@ -14,6 +14,7 @@ from cloudet import cli_measure, cli_photogrammetry, cli_registration, cli_revie
 from cloudet.cli_project import run_project_command
 from cloudet.cli_measure import build_reduce_parser
 from cloudet.cli_storage import build_migrate_parser
+from cloudet.measure import cli_survey
 
 
 def build_app_parser() -> argparse.ArgumentParser:
@@ -30,6 +31,7 @@ def build_app_parser() -> argparse.ArgumentParser:
             "  cloudet ~/surveys/run1 --cloud scan.ply\n"
             "  cloudet register ~/surveys/run1\n"
             "  cloudet reduce ~/surveys/run1 --recipe recipe.json -o geometry.json\n"
+            "  cloudet measure faces ~/surveys/run1\n"
             "  cloudet migrate ~/surveys/run1 --dry-run\n"
             "  cloudet convert scan_1.txt scan_2.txt -o ply/\n"
             "  cloudet version\n"
@@ -93,6 +95,7 @@ PROJECT_COMMANDS = {
     "edge-exclusions": (cli_registration.build_edge_exclusions_parser, cli_registration.run_edge_exclusions),
     "check-overlap": (cli_registration.build_check_overlap_parser, cli_registration.run_check_overlap),
     "reduce": (cli_measure.build_reduce_parser, cli_measure.run_reduce),
+    "measure": (cli_survey.build_measure_parser, cli_survey.run_measure),
     "evaluate-faces": (cli_measure.build_evaluate_faces_parser, cli_measure.run_evaluate_faces),
     "objects": (cli_measure.build_objects_parser, cli_measure.run_objects),
     "photogrammetry": (cli_photogrammetry.build_photogrammetry_parser, cli_photogrammetry.run_photogrammetry),

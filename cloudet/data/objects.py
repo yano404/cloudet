@@ -21,6 +21,8 @@ photogrammetry name on one face, one pick per face and scan, a Register plane in
 
 from __future__ import annotations
 
+from copy import deepcopy
+import math
 import warnings
 
 import re
@@ -99,6 +101,8 @@ class Face:
     photo: tuple = ()  # the photogrammetry points' names on it
     sources: list = field(default_factory=list)  # saved picks and explicitly assigned Mark faces
     made: dict = field(default_factory=dict)  # provenance for the face
+    assumed_error_mm: float | None = None
+    excluded_photo: tuple[str, ...] = ()
 
     def picks(self, scan: str | None = None) -> list[Source]:
         return [s for s in self.sources if s.kind == "pick" and (scan is None or s.scan == scan)]
@@ -123,6 +127,7 @@ class Objects:
     proposals: list = field(default_factory=list)  # stepped faces' splits proposed, not applied
     edits: list = field(default_factory=list)  # every hand-made change: {"at", "op", "target", "before", "after"}
     origin: dict = field(default_factory=dict)  # document provenance
+    _split_regions: dict[str, np.ndarray] = field(default_factory=dict, repr=False, compare=False)
 
     # ------------------------------------------------------------------ finding
 
@@ -187,6 +192,15 @@ class Objects:
                 if n in photo and photo[n] != f.id:
                     out.append(f"photogrammetry point {n} on two faces: {photo[n]}, {f.id}")
                 photo.setdefault(n, f.id)
+            assumed = f.assumed_error_mm
+            if assumed is not None and (type(assumed) not in (int, float)
+                                        or not math.isfinite(assumed) or assumed < 0):
+                out.append(f"{f.id}: assumed error must be finite and non-negative")
+            if (not isinstance(f.excluded_photo, (tuple, list))
+                    or any(not isinstance(name, str) for name in f.excluded_photo)
+                    or len(set(f.excluded_photo)) != len(f.excluded_photo)
+                    or not set(f.excluded_photo) <= set(f.photo)):
+                out.append(f"{f.id}: excluded points must be distinct photogrammetry points on this face")
             scans = [s.scan for s in f.picks()]
             for sid in sorted({x for x in scans if scans.count(x) > 1}):
                 out.append(f"{f.id}: two picks of {sid} (one per face and scan, joined)")
@@ -271,11 +285,18 @@ class Objects:
                 else self.new_face_id(f"{fid}_{k + 1}", also=ids)
             ids.append(nid)
             new.append(Face(nid, nm, f.direction, tuple(sorted(p, key=lambda s: (len(s), s))),
-                            list(f.sources) if k == picks_to else [], {"by": "split", "of": fid}))
+                            list(f.sources) if k == picks_to else [], {"by": "split", "of": fid},
+                            f.assumed_error_mm, tuple(n for n in f.excluded_photo if n in p)))
         home = owner.faces if owner is not None else self.unassigned
         i = home.index(f)
+        regions = {}
+        original = {"object_id": owner.id if owner is not None else None, "ordinal": i,
+                    "face": deepcopy(_face_json(f, regions))}
+        for name, region in regions.items():
+            if name not in self._split_regions:
+                self._split_regions[name] = region.copy()
         home[i:i + 1] = new  # all checked: one change
-        self._edit("split face", fid, {"photo": list(f.photo), "name": f.name},
+        self._edit("split face", fid, {"photo": list(f.photo), "name": f.name, "original": original},
                    {"faces": [g.id for g in new], "parts": [list(g.photo) for g in new], "picks_to": new[picks_to].id},
                    at)
         for pr in self.proposals:
@@ -293,6 +314,9 @@ class Objects:
             return
         if src is not None:
             src.photo = tuple(n for n in src.photo if n != name)
+            if name in src.excluded_photo:
+                src.excluded_photo = tuple(n for n in src.excluded_photo if n != name)
+                dst.excluded_photo = (*dst.excluded_photo, name)
         dst.photo = tuple(sorted((*dst.photo, name), key=lambda x: (len(x), x)))
         self._edit("move photogrammetry point", name, src.id if src else None, dst.id, at)
         for pr in self.proposals:  # a split proposed for the points as they were no longer shares these out
@@ -331,20 +355,19 @@ class Objects:
             raise ValueError(f"{fid}: its parts are in different objects now; move them back first")
         if sorted(n for f in parts for n in f.photo) != sorted(last["before"]["photo"]):
             raise ValueError(f"{fid}: its parts' photogrammetry points changed since the split; move them back first")
-        owner = self.owner(parts[0].id)
+        source_owner = self.owner(parts[0].id)
+        source_home = source_owner.faces if source_owner is not None else self.unassigned
+        whole, owner, ordinal = self._split_origin(last, parts, source_owner, source_home)
         home = owner.faces if owner is not None else self.unassigned
-        sources = [x for f in parts for x in f.sources]
-        whole = Face(fid, last["before"]["name"], parts[0].direction, tuple(last["before"]["photo"]), sources,
-                     {"by": "undo split", "of": [f.id for f in parts]})
-        self._name_free(whole.name, owner, but=tuple(f.id for f in parts))
-        i = min(home.index(f) for f in parts)
-        for f in parts:
-            home.remove(f)
-        home.insert(i, whole)
+        part_ids = {part.id for part in parts}
+        self._name_free(whole.name, owner, but=part_ids)
+        previous_source, previous_home = list(source_home), list(home)
+        source_home[:] = [f for f in source_home if f.id not in part_ids]
+        home.insert(ordinal, whole)
         bad = self.problems()
-        if bad:  # cannot happen for parts as split; put them back rather than leave a broken set
-            home.remove(whole)
-            home[i:i] = parts
+        if bad:
+            source_home[:] = previous_source
+            home[:] = previous_home
             raise ValueError(f"{fid}: not one face again: " + "; ".join(bad))
         for pr in self.proposals:
             if pr.get("face") == fid and pr.get("status") == "applied":
@@ -353,6 +376,27 @@ class Objects:
                                                    "made": dict(f.made or {})} for f in parts]},
                    {"face": fid, "name": whole.name}, at)
         return whole
+
+    def _split_origin(self, edit, parts, source_owner, source_home):
+        original = edit["before"].get("original")
+        if original is None:
+            whole = Face(edit["target"], edit["before"]["name"], parts[0].direction, tuple(edit["before"]["photo"]),
+                         [source for part in parts for source in part.sources],
+                         {"by": "undo split", "of": [part.id for part in parts]})
+            return whole, source_owner, min(source_home.index(part) for part in parts)
+        original_sources = original["face"]["sources"]
+        for part in parts:
+            expected = original_sources if part.id == edit["after"]["picks_to"] else []
+            if [_source_json(source, {}) for source in part.sources] != expected:
+                raise ValueError(f"{part.name}: sources changed after the split. Review them before undoing it.")
+            exclusions = set(original["face"].get("excluded_photo", ())) & set(part.photo)
+            if set(part.excluded_photo) != exclusions or part.assumed_error_mm != original["face"].get("assumed_error_mm"):
+                raise ValueError(f"{part.name}: Measure options changed after the split. Review them before undoing it.")
+        ordinal = original["ordinal"]
+        if type(ordinal) is not int or ordinal < 0 or original["face"]["id"] != edit["target"]:
+            raise ValueError("the split history does not identify the original face and its position")
+        owner = None if original["object_id"] is None else self.object(original["object_id"])
+        return _face_from(original["face"], None, regions=self._split_regions), owner, ordinal
 
 
 # ---------------------------------------------------------------------- the file
@@ -388,11 +432,16 @@ def _face_json(f: Face, regions: dict) -> dict:
     d["sources"] = [_source_json(s, regions) for s in f.sources]
     if f.made:
         d["made"] = dict(f.made)
+    if f.assumed_error_mm is not None:
+        d["assumed_error_mm"] = f.assumed_error_mm
+    if f.excluded_photo:
+        d["excluded_photo"] = list(f.excluded_photo)
     return d
 
 
 def to_json(objs: Objects, regions: dict | None = None) -> dict:
     regions = {} if regions is None else regions
+    regions.update(objs._split_regions)
     return {
         "version": OBJECTS_VERSION, "units": "mm",
         **({"origin": dict(objs.origin)} if objs.origin else {}),
@@ -413,6 +462,7 @@ def _pick_attachments(path: Path):
     faces = [*document.get("unassigned", ())]
     for obj in document.get("objects", ()):
         faces.extend(obj.get("faces", ()))
+    faces.extend(_split_faces(document.get("edits", ())))
     return sorted({path.parent / source["region"]["file"] for face in faces
                    for source in face.get("sources", ()) if source.get("region")})
 
@@ -446,7 +496,7 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
     return path
 
 
-def _source_from(d: dict, base: Path, where: str) -> Source:
+def _source_from(d: dict, base: Path | None, where: str, regions=None) -> Source:
     if d.get("kind") == "mark":
         return Source("mark", str(d["scan"]), int(d["group_id"]), int(d.get("plane_index", 0)), group=d.get("group"),
                       fingerprint=str(d.get("fingerprint", "")))
@@ -457,19 +507,35 @@ def _source_from(d: dict, base: Path, where: str) -> Source:
     region = None
     if d.get("region") is not None:
         rec = d["region"]
-        f = base / rec["file"]
-        if not f.is_file():
+        name = Path(rec["file"]).name
+        path = base / rec["file"] if base is not None else None
+        if regions is not None:
+            region = regions.get(name)
+        elif path is not None and path.is_file():
+            region = np.load(path)
+        if region is None:
             raise ValueError(f"{where}: the pick's region {rec['file']} is missing")
-        region = np.load(f)
-        name, h = _region_name(region)
-        if len(region) != int(rec["n"]) or h != rec.get("sha256") or f.name != name:
+        expected, digest = _region_name(region)
+        if len(region) != int(rec["n"]) or digest != rec.get("sha256") or name != expected:
             raise ValueError(f"{where}: the pick's region {rec['file']} is not the one objects.json was written with")
     return Source("pick", str(d["scan"]), region=region, refs=refs)
 
 
-def _face_from(d: dict, base: Path) -> Face:
+def _face_from(d: dict, base: Path | None, *, regions=None) -> Face:
+    excluded = d.get("excluded_photo", [])
+    if not isinstance(excluded, list):
+        raise ValueError(f"face {d['id']}: excluded_photo must be an array")
     return Face(str(d["id"]), str(d["name"]), d.get("direction"), tuple(d.get("photo") or ()),
-                [_source_from(s, base, f"face {d['id']}") for s in d.get("sources") or ()], dict(d.get("made") or {}))
+                [_source_from(s, base, f"face {d['id']}", regions) for s in d.get("sources") or ()],
+                dict(d.get("made") or {}),
+                d.get("assumed_error_mm"), tuple(excluded))
+
+
+def _split_faces(edits):
+    for edit in edits:
+        original = (edit.get("before") or {}).get("original") if edit.get("op") == "split face" else None
+        if original is not None:
+            yield original["face"]
 
 
 def from_json(doc: dict, base: Path) -> Objects:
@@ -482,6 +548,8 @@ def from_json(doc: dict, base: Path) -> Objects:
         [_face_from(f, base) for f in doc.get("unassigned") or ()],
         [dict(p) for p in doc.get("proposals") or ()], [dict(e) for e in doc.get("edits") or ()],
         dict(doc.get("origin") or {}))
+    for face in _split_faces(objs.edits):
+        _face_json(_face_from(face, base), objs._split_regions)
     bad = objs.problems()
     if bad:
         raise ValueError("objects.json: " + "; ".join(bad))
