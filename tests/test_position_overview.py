@@ -1,5 +1,7 @@
 """The overview shares the existing markers and keeps position preferences."""
 
+from threading import Event
+
 import numpy as np
 import pytest
 from PySide6.QtCore import QRect, Qt
@@ -73,15 +75,20 @@ def test_uses_the_position_colour_for_each_member(overview):
     assert overview_colours["b"] != overview_colours["a"]
 
 
-def test_fit_includes_a_marker_outside_the_scans(overview):
-    view = overview.view3d
+def in_camera(view, point):
+    """Check whether a world point appears inside the rendered image."""
     renderer = view.plotter.renderer
-    marker = next(mark for mark in view.content.points if mark.label == "T far")
     projection = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
         renderer.GetTiledAspectRatio(), -1, 1,
     )
-    x, y, z, w = projection.MultiplyPoint((*marker.position, 1.))
-    assert max(abs(x), abs(y), abs(z)) < w
+    x, y, z, w = projection.MultiplyPoint((*point, 1.))
+    return max(abs(x), abs(y), abs(z)) < w
+
+
+def test_fit_includes_a_marker_outside_the_scans(overview):
+    view = overview.view3d
+    marker = next(mark for mark in view.content.points if mark.label == "T far")
+    assert in_camera(view, marker.position)
 
 
 def click_visibility(qtbot, positions, position_id):
@@ -167,3 +174,37 @@ def test_reports_the_cone_without_a_saved_pose(overview_root, qtbot):
         labels = {mark.label for mark in window.view3d.content.points}
         assert "Second probe" not in labels
         assert "1 without a saved pose" in window.status_message()
+
+
+def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qtbot, monkeypatch):
+    from cloudet.gui.common import viewport
+
+    catalog = load_scans(overview_root)
+    save_scans(overview_root, ScanSet([*catalog, Scan("distant", "a.ply")], catalog.positions))
+    solution = load_registration(overview_root)
+    far_pose = np.eye(4)
+    far_pose[:3, 3] = (2400., 400., 0.)
+    solution["transforms"]["distant"] = far_pose.tolist()
+    store_payload(transforms_path(overview_root), TRANSFORMS, solution, root=overview_root)
+    started, release = Event(), Event()
+    read = viewport.read_display_clouds
+
+    def delayed(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(viewport, "read_display_clouds", delayed)
+    with open_window(qtbot, overview_root) as window:
+        positions = window.scans_tab
+        window.tabs.setCurrentWidget(positions.page)
+        positions.tree.setCurrentItem(positions.tree.topLevelItem(0))
+        try:
+            qtbot.waitUntil(started.is_set)
+            positions.nodes["position", "side"].setCheckState(1, Qt.Unchecked)
+        finally:
+            release.set()
+        view = window.view3d
+        qtbot.waitUntil(lambda: view.worker is None)
+        distant, = view.scene.actors_for("scan", "distant")
+        assert in_camera(view, distant.GetMapper().GetInput().GetPoint(0))

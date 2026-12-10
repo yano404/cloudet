@@ -41,6 +41,8 @@ class PositionOverview:
     def show(self, membership, *, fit):
         """Display the included scans and observations in the solution frame."""
         view = self.window.view3d
+        if fit is CameraFit.KEEP and view.content is not None and view.content.fit is CameraFit.SCENE:
+            fit = CameraFit.SCENE
         matrices = view.registered()
         scans = self.window.scans
         colours = {}

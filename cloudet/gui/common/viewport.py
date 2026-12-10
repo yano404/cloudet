@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -364,4 +364,16 @@ class View3D(QWidget):
         """Paint the scene and its section lines from the current view."""
         self._set_caption()
         if self.scene is not None and self.workspace == "register":
-            self.scene.draw(self._view_data(), self.overlay_lines)
+            self.scene.draw(self._data_for_draw(), self.overlay_lines)
+
+    def _data_for_draw(self):
+        data = self._view_data()
+        content = data.content
+        if content.fit is not CameraFit.SCENE:
+            return data
+        ready = (bool(data.scans or content.points) and all(scan in data.points for scan in data.scans))
+        if ready:
+            self.content = replace(content, fit=CameraFit.KEEP)
+            return data
+        # Keep the initial fit on the request until all its visible geometry arrives.
+        return replace(data, content=replace(content, fit=CameraFit.KEEP))
