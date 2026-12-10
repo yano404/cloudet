@@ -148,7 +148,7 @@ class FaceMarkers(QTableWidget):
         self.highlight.setPen(pg.mkPen("#286dcc", width=3))
         self.highlight.setZValue(20)
         self.highlight.hide()
-        self.host.uv_panel.map_plot.addItem(self.highlight, ignoreBounds=True)
+        self.panel.map_plot.addItem(self.highlight, ignoreBounds=True)
 
     def sizeHint(self):  # noqa: N802 (Qt)
         return QSize(320, self.maximumHeight())
@@ -200,7 +200,7 @@ class FaceMarkers(QTableWidget):
 
     def _current_markers(self):
         host = self.host
-        view = host.uv_panel.data
+        view = self.panel.data
         if view is None or view.get("kind") != "plane" or not self.panel.has_current_map:
             return None, ()
         group = host.edits.active_group()
@@ -448,7 +448,7 @@ class FaceMarkers(QTableWidget):
     def choose_at(self, u, v):
         if not self.markers:
             return False
-        view = self.host.uv_panel.map_plot.getViewBox()
+        view = self.panel.map_plot.getViewBox()
         padding = 4 * max(view.viewPixelSize())
         marker = min(self.markers, key=lambda m: hypot(u - m.u, v - m.v))
         if hypot(u - marker.u, v - marker.v) > marker.radius + padding:

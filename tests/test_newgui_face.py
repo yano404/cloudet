@@ -269,7 +269,7 @@ def test_mark_3d_gear_applies_only_point_sizes(qtbot, mark_window, qapp):
     settings.plot_settings.click()
     assert settings.plot_settings.popup.isVisible()
     assert settings.plot_settings.popup.isAncestorOf(settings.s_ptsize)
-    assert host.groups_dock.isAncestorOf(settings.s_radius)
+    assert host.groups_panel.dock.isAncestorOf(settings.s_radius)
     settings.s_ptsize.setValue(old_size + .5)
     qtbot.waitUntil(lambda: not host.outer.job_queue.sequence.busy)
     assert host.state.settings.detection == old_detection

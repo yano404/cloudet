@@ -307,19 +307,19 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     _settle(qtbot, w)
     host = w.mark_page
     mark = host.settings_panel
-    scan_item = next(item for item in _items(host.tree)
+    scan_item = next(item for item in _items(host.groups_panel.tree)
                      if (key := item.data(0, Qt.UserRole)) and key[0] == "scan" and key[1] != host.state.open_scan)
     sid = scan_item.data(0, Qt.UserRole)[1]
-    host.tree.itemDoubleClicked.emit(scan_item, 0)
+    host.groups_panel.tree.itemDoubleClicked.emit(scan_item, 0)
     _settle(qtbot, w)
     assert host.state.open_scan == sid
     host.groups_panel.schedule_grid_build()
     _settle(qtbot, w)
-    help_text = host.settings_help_label.text()
+    help_text = host.settings_panel.settings_help_label.text()
     assert "Hover a setting for what it controls." in help_text and mark.s_radius.toolTip()
     for event in (QEvent.Enter, QEvent.FocusIn, QEvent.Leave, QEvent.FocusOut):
         QApplication.sendEvent(mark.s_radius, QEvent(event))
-        assert host.settings_help_label.text() == help_text
+        assert host.settings_panel.settings_help_label.text() == help_text
     w.set_workspace("register")
     w.register_panes.tabs.setCurrentWidget(w.register_panes.register_settings.page)
     settings = w.register_panes.register_settings
@@ -331,11 +331,11 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     w.set_workspace("mark")
     mark.s_radius.setValue(mark.s_radius.value() + 1)
     wanted_radius = mark.s_radius.value()
-    assert host.settings_dirty_label.text() == "1 changed, not applied"
+    assert host.settings_panel.settings_dirty_label.text() == "1 changed, not applied"
     settings_path = root / "settings.json"
     before_mark = read_project_json(settings_path)
     mark.s_voxel.setValue(mark.s_voxel.value() + 0.1)
-    host.apply_btn.click()
+    host.settings_panel.apply_btn.click()
     _settle(qtbot, w)
     after_mark = read_project_json(settings_path)
     assert {k: v for k, v in after_mark.items() if k not in ("detection", "view")} == {
@@ -345,13 +345,13 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     assert load_settings(root).name_rules.configured
     mark.sticker_centre_warning.setValue(0.45)
     assert load_settings(root).markers.centre_warning_mm == 0.3
-    host.apply_btn.click()
+    host.settings_panel.apply_btn.click()
     assert load_settings(root).markers.centre_warning_mm == 0.45
     assert "Markers updates the warnings" in w.statusBar().currentMessage()
     mark.restore_btn.click()
     assert load_settings(root).markers.centre_warning_mm == 0.45
     assert load_settings(root).detection.local_radius_mm == wanted_radius
-    host.apply_btn.click()
+    host.settings_panel.apply_btn.click()
     assert load_settings(root).detection.local_radius_mm == mark.s_radius.value()
     assert load_settings(root).markers.centre_warning_mm == 0.3
     assert load_settings(root).rules.suspect_p == 0.02

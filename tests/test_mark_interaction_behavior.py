@@ -43,7 +43,7 @@ def test_solo_hides_the_other_groups(qtbot, mark, project):
     other = f"group_{first:03d}"
     active = f"group_{second:03d}"
     wait_for_result(qtbot, lambda: {other, active} <= set(mark.outer.view3d.plotter.actors))
-    mark.solo_cb.click()
+    mark.groups_panel.solo_cb.click()
     wait_for_result(qtbot, lambda: other not in mark.outer.view3d.plotter.actors
                     or not mark.outer.view3d.plotter.actors[other].GetVisibility())
     assert mark.outer.view3d.plotter.actors[active].GetVisibility()
@@ -53,7 +53,7 @@ def test_fit_sets_a_plane_on_the_active_group(mark, project, qtbot):
     """MK-014"""
     group = add_surface_group(mark, front_indices(project[1]))
     mark.outer.project_state.mark.select(group)
-    mark.fit_btn.click()
+    mark.groups_panel.fit_btn.click()
     wait_for_mark(qtbot, mark)
     plane, = mark.edits.active_group()["fit"]["planes"]
     assert -plane["d"] / plane["normal"][2] == pytest.approx(FRONT_Z, abs=0.001)
@@ -64,8 +64,8 @@ def test_delete_removes_the_selected_group(mark, project, monkeypatch):
     first = add_surface_group(mark, front_indices(project[1])[::2])
     chosen = add_surface_group(mark, front_indices(project[1])[1::2])
     monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: QMessageBox.Yes)
-    mark.tree.setCurrentItem(tree_row(mark.tree, ("group", chosen)))
-    mark.delete_btn.click()
+    mark.groups_panel.tree.setCurrentItem(tree_row(mark.groups_panel.tree, ("group", chosen)))
+    mark.groups_panel.delete_btn.click()
     assert [group["id"] for group in mark.edits.groups] == [first]
 
 
@@ -75,7 +75,7 @@ def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
 
     root, points = project
     group = put_sticker(mark, points, name="RETRY_ME")
-    mark.save_all_btn.click()
+    mark.groups_panel.save_all_btn.click()
     assert [entry.marker for entry in load_markers(root).observations] == ["RETRY_ME"]
     mark.groups_panel.delete_circles([(group, 0)])
 
@@ -84,10 +84,10 @@ def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
 
     with monkeypatch.context() as failure:
         failure.setattr(scans_panel, "export_markers", reject_export)
-        mark.save_all_btn.click()
+        mark.groups_panel.save_all_btn.click()
     assert pending_export_message(root)
     assert [entry.marker for entry in load_markers(root).observations] == ["RETRY_ME"]
-    mark.save_all_btn.click()
+    mark.groups_panel.save_all_btn.click()
     assert not pending_export_message(root)
     assert not load_markers(root).observations
 
@@ -105,8 +105,8 @@ def add_second_scan(qtbot, window, project):
 
 def open_scan(qtbot, mark, scan_id):
     """Activate a scan with the Browser's double-click action."""
-    row = tree_row(mark.tree, ("scan", scan_id))
-    mark.tree.itemDoubleClicked.emit(row, 0)
+    row = tree_row(mark.groups_panel.tree, ("scan", scan_id))
+    mark.groups_panel.tree.itemDoubleClicked.emit(row, 0)
     wait_for_result(qtbot, lambda: mark.state.open_scan == scan_id and mark.state.base_display_xyz is not None)
 
 
@@ -171,7 +171,7 @@ def test_refresh_loads_cones_from_disk(mark, project):
     put_sticker(mark, project[1], name="Visible sticker")
     root, _ = project
     save_markers(root, MarkerSet([Observation("sample", "A1", (1.0, 2.0, 3.0), kind="cone")]))
-    button(mark.markers_dock, "Refresh").click()
+    button(mark.stickers.dock, "Refresh").click()
     filters = mark.stickers.classes
     assert filters.findText("cone") >= 0
     filters.setCurrentText("cone")
@@ -185,7 +185,7 @@ def test_export_previews_changes_before_writing_stickers(mark, project, monkeypa
     root, points = project
     save_markers(root, MarkerSet([Observation("sample", "A1", (1.0, 2.0, 3.0), kind="cone")]))
     group = put_sticker(mark, points, name="Before")
-    mark.save_all_btn.click()
+    mark.groups_panel.save_all_btn.click()
     mark.groups_panel.rename_circle("After", group, 0)
     previews = []
 
@@ -206,7 +206,7 @@ def test_restore_defaults_changes_the_form_until_apply(mark, project):
     panel = mark.settings_panel
     original = load_settings(project[0])
     panel.sticker_centre_warning.setValue(original.markers.centre_warning_mm + 0.5)
-    mark.apply_btn.click()
+    mark.settings_panel.apply_btn.click()
     edited = load_settings(project[0])
     assert edited.markers != original.markers
     panel.restore_btn.click()
@@ -219,7 +219,7 @@ def test_apply_saves_the_marker_setting_with_other_sections_intact(mark, project
     root, _ = project
     original = load_settings(root)
     mark.settings_panel.sticker_centre_warning.setValue(original.markers.centre_warning_mm + 0.25)
-    mark.apply_btn.click()
+    mark.settings_panel.apply_btn.click()
     expected = replace(original.markers, centre_warning_mm=original.markers.centre_warning_mm + 0.25)
     saved = load_settings(root)
     assert saved.markers == expected

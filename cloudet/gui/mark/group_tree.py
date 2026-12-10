@@ -19,9 +19,11 @@ class GroupTree(QObject):
 
     edit_requested = Signal(object)
 
-    def __init__(self, win, scan_accent):
+    def __init__(self, win, tree, scan_accent, update_actions):
         super().__init__(win)
         self.win = win
+        self.tree = tree
+        self.update_actions = update_actions
         self.scan_accent = scan_accent
         self.edit_requested.connect(self._apply_edit, Qt.QueuedConnection)
 
@@ -32,7 +34,7 @@ class GroupTree(QObject):
     def selected_group_ids(self) -> list[int]:
         """Return the distinct groups selected in the tree."""
         ids: list[int] = []
-        for item in self.win.tree.selectedItems():
+        for item in self.tree.selectedItems():
             data = item.data(0, Qt.UserRole)
             if data and data[0] in ("group", "plane") and data[1] not in ids:
                 ids.append(data[1])
@@ -64,17 +66,16 @@ class GroupTree(QObject):
         plane_sel: list[tuple[int, int]] = []
         circle_sel: list[tuple[int, int]] = []
         group_sel: list[int] = []
-        if self.win.tree is not None:
-            for item in self.win.tree.selectedItems():
-                data = item.data(0, Qt.UserRole)
-                if not data:
-                    continue
-                if data[0] == "plane":
-                    plane_sel.append((int(data[1]), int(data[2])))
-                elif data[0] == "circle":
-                    circle_sel.append((int(data[1]), int(data[2])))
-                elif data[0] == "group":
-                    group_sel.append(int(data[1]))
+        for item in self.tree.selectedItems():
+            data = item.data(0, Qt.UserRole)
+            if not data:
+                continue
+            if data[0] == "plane":
+                plane_sel.append((int(data[1]), int(data[2])))
+            elif data[0] == "circle":
+                circle_sel.append((int(data[1]), int(data[2])))
+            elif data[0] == "group":
+                group_sel.append(int(data[1]))
         if circle_sel:
             self.delete_circles(circle_sel)
             return
@@ -136,8 +137,8 @@ class GroupTree(QObject):
 
     def refresh_tree(self):
         """Rebuild the group tree (the Browser in a multi-scan project) from the model; selection kept."""
-        self.win.tree.blockSignals(True)
-        reset_tree_widget(self.win.tree)
+        self.tree.blockSignals(True)
+        reset_tree_widget(self.tree)
         # Multi-scan Browser: one tree scan → group → plane/circle.
         open_parent = self._add_scan_items()
         for group in sorted(self.win.edits.groups, key=lambda x: x["id"]):
@@ -145,25 +146,29 @@ class GroupTree(QObject):
             if open_parent is not None:
                 open_parent.addChild(item)
             else:
-                self.win.tree.addTopLevelItem(item)
+                self.tree.addTopLevelItem(item)
             item.setExpanded(True)
-        self.win.tree.blockSignals(False)
+        self.tree.blockSignals(False)
         self._restore_tree_selection()
-        self.win.sync_action_states()
+        self.update_actions()
         # Marker table refresh is owned by switch / save paths — not every
         # tree rebuild (that was re-reading every scan's JSON twice).
 
 
+    def _scan_summary(self, scan_id):
+        """Summarise the stickers and cones associated with one scan."""
+        count = self.win.scan_markers.count(scan_id)
+        dirty = self.win.state.open_scan == scan_id and self.win.scans_panel.has_dirty_groups()
+        return f"{count} markers" + (" · dirty" if dirty else "")
+
     def _add_scan_items(self):
         """Multi-scan Browser: a row per scan (closed ones with their saved groups); returns the open scan's row."""
         open_parent = None
-        # the Browser's scan rows (harnesses without it: none), once the project's edit model exists
-        show_scans = self.win.browser_dock is not None and self.win.outer.project_state.mark is not None
-        if show_scans:
+        if self.win.outer.project_state.mark is not None:
             # Use cached disk docs (invalidated on save / explicit Refresh).
             for scan_id in self.win.scans_panel.project_scan_ids():
                 opened = scan_id == self.win.state.open_scan
-                detail = self.win.browser_controls.scan_summary(scan_id)
+                detail = self._scan_summary(scan_id)
                 scan_item = QTreeWidgetItem(
                     [f"{scan_id}  (open)" if opened else scan_id, detail, "", ""]
                 )
@@ -183,7 +188,7 @@ class GroupTree(QObject):
                 else:
                     # Read-only preview from disk so counts are not the only cue.
                     self._append_closed_scan_groups(scan_item, scan_id)
-                self.win.tree.addTopLevelItem(scan_item)
+                self.tree.addTopLevelItem(scan_item)
                 if opened:
                     scan_item.setExpanded(True)
 
@@ -328,8 +333,8 @@ class GroupTree(QObject):
 
     def _iter_group_tree_items(self):
         """Yield live group rows whether flat (single-scan) or under a scan parent."""
-        for i in range(self.win.tree.topLevelItemCount()):
-            item = self.win.tree.topLevelItem(i)
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
             data = item.data(0, Qt.UserRole)
             if data and data[0] == "scan":
                 for j in range(item.childCount()):
@@ -359,17 +364,17 @@ class GroupTree(QObject):
                     if child_data and child_data[0] == focus and int(child_data[2]) == focus_index:
                         chosen = child
                         break
-            self.win.tree.blockSignals(True)
+            self.tree.blockSignals(True)
             try:
-                self.win.tree.setCurrentItem(chosen)
+                self.tree.setCurrentItem(chosen)
             finally:
-                self.win.tree.blockSignals(False)
+                self.tree.blockSignals(False)
             return
 
     def select_item(self, current, _prev):
         """Pass the selected tree item to the edit model."""
         if current is None:
-            self.win.sync_action_states()
+            self.update_actions()
             self.win.uv_panel.show_uv_for_selection()
             return
         data = current.data(0, Qt.UserRole)
@@ -385,7 +390,7 @@ class GroupTree(QObject):
             if not same:
                 self.win.outer.project_state.mark.select(group_id, kind, index)  # redraws
                 return
-        self.win.sync_action_states()
+        self.update_actions()
 
     def rename_circle(self, text: str, group_id, circle_index: int):
         """Circle names are marker labels: the same sticker gets the same name in every scan."""

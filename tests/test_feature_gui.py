@@ -88,8 +88,8 @@ def test_detection_edit_removes_outdated_candidate_marks(make_face, setting):
                 if isinstance(item, TextItem) and item.textItem.toPlainText().startswith("#")]
 
     assert candidate_labels()
-    editor = (trial.mark.uv_diameter_mm_spin if setting == "diameter"
-              else trial.mark.feature_panel.feat_height_spin)
+    editor = (trial.mark.uv_panel.controls.diameter if setting == "diameter"
+              else trial.mark.uv_panel.features.feat_height_spin)
     editor.setValue(editor.value() + editor.singleStep())
     assert not candidate_labels()
     assert "Run Detect on face again" in review.notice.text()
@@ -150,7 +150,7 @@ def test_accept_without_checked_rows_adds_no_circle(make_face):
 @pytest.mark.rendering
 def test_step_height_editor_changes_detection_settings(make_face):
     trial = make_face(sticker_face([]))
-    trial.mark.feature_panel.feat_height_spin.setValue(-0.2)
+    trial.mark.uv_panel.features.feat_height_spin.setValue(-0.2)
     assert trial.mark.state.settings.features.height_mm == pytest.approx(-0.2)
 
 

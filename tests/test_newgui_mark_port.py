@@ -46,11 +46,11 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
 
     host = mark_window.mark_page
     stickers = host.stickers
-    dock = host.markers_dock
+    dock = host.stickers.dock
     table = stickers.table
     assert dock.windowTitle() == "Markers of this scan"
     assert mark_window.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
-    assert mark_window.dockWidgetArea(host.uv_dock) == Qt.RightDockWidgetArea
+    assert mark_window.dockWidgetArea(host.uv_panel.dock) == Qt.RightDockWidgetArea
     assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == list(MARKER_COLUMNS)
     assert {b.text() for b in dock.findChildren(QPushButton) if b.isVisibleTo(dock)} == {
         "Refresh", "Measure marker points", "Export markers…", "Warnings…",
@@ -86,7 +86,7 @@ def test_save_shortcut_follows_mark_workspace(mark_window, qtbot, monkeypatch):
     calls = []
     monkeypatch.setattr(host.groups_panel, "save_all_groups", lambda: calls.append("save"))
     window.activateWindow()
-    for count, widget in enumerate((host.outer.view3d.plotter, host.tree), 1):
+    for count, widget in enumerate((host.outer.view3d.plotter, host.groups_panel.tree), 1):
         widget.setFocus()
         qtbot.waitUntil(widget.hasFocus)
         qtbot.keyClick(widget, Qt.Key_S, Qt.ControlModifier)
@@ -127,28 +127,28 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     ]
     action = win.menu_actions["mark_markers"]
     assert action.text() == "Markers of this scan"
-    assert host.markers_dock.close()
+    assert host.stickers.dock.close()
     action.trigger()
-    assert host.markers_dock.isVisible()
-    host.uv_dock.setFloating(True)
-    host.uv_dock.move(100, 100)
-    qtbot.waitUntil(host.uv_dock.isFloating)
+    assert host.stickers.dock.isVisible()
+    host.uv_panel.dock.setFloating(True)
+    host.uv_panel.dock.move(100, 100)
+    qtbot.waitUntil(host.uv_panel.dock.isFloating)
     win.set_workspace("register")
-    assert not host.uv_dock.isVisible()
+    assert not host.uv_panel.dock.isVisible()
     assert docks.layout_settings().contains("layout/mark")
     assert docks.layout_settings().contains("layout/register")
     win.set_workspace("mark")
-    assert host.uv_dock.isFloating() and host.uv_dock.isVisible()
+    assert host.uv_panel.dock.isFloating() and host.uv_panel.dock.isVisible()
     assert win.close()
 
     again = NewWindow(win.project_state.view.root)
     again.show()
     again.set_workspace("mark")
-    qtbot.waitUntil(again.mark_page.uv_dock.isFloating)
-    assert again.mark_page.uv_dock.isFloating()
+    qtbot.waitUntil(again.mark_page.uv_panel.dock.isFloating)
+    assert again.mark_page.uv_panel.dock.isFloating()
     again.reset_layout_action.trigger()
-    assert not again.mark_page.uv_dock.isFloating()
-    assert again.dockWidgetArea(again.mark_page.markers_dock) == Qt.BottomDockWidgetArea
+    assert not again.mark_page.uv_panel.dock.isFloating()
+    assert again.dockWidgetArea(again.mark_page.stickers.dock) == Qt.BottomDockWidgetArea
     assert not docks.layout_settings().contains("layout/mark")
     assert docks.layout_settings().contains("layout/register")
     assert again.close()
@@ -156,28 +156,28 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
 
 def test_mark_reopens_the_scan_docks_in_a_saved_layout(mark_window):
     host = mark_window.mark_page
-    host.uv_dock.close()
-    host.markers_dock.close()
+    host.uv_panel.dock.close()
+    host.stickers.dock.close()
 
     mark_window.set_workspace("register")
     mark_window.set_workspace("mark")
 
-    assert all(dock.isVisible() for dock in (host.browser_dock, host.uv_dock, host.markers_dock))
+    assert all(dock.isVisible() for dock in (host.groups_panel.dock, host.uv_panel.dock, host.stickers.dock))
 
 
 def test_opening_a_scan_restores_the_closed_tools(mark_window, qtbot):
     host = mark_window.mark_page
-    host.uv_dock.close()
-    host.markers_dock.close()
+    host.uv_panel.dock.close()
+    host.stickers.dock.close()
     qtbot.waitUntil(lambda: not host.outer.job_queue.sequence.busy)
-    assert host.uv_dock.isHidden() and host.markers_dock.isHidden()
+    assert host.uv_panel.dock.isHidden() and host.stickers.dock.isHidden()
 
-    scan = next(host.tree.topLevelItem(index) for index in range(host.tree.topLevelItemCount())
-                if host.tree.topLevelItem(index).text(0) == "scan_2")
-    host.tree.itemDoubleClicked.emit(scan, 0)
+    scan = next(host.groups_panel.tree.topLevelItem(index) for index in range(host.groups_panel.tree.topLevelItemCount())
+                if host.groups_panel.tree.topLevelItem(index).text(0) == "scan_2")
+    host.groups_panel.tree.itemDoubleClicked.emit(scan, 0)
     qtbot.waitUntil(lambda: host.state.open_scan == "scan_2")
 
-    assert host.uv_dock.isVisible() and host.markers_dock.isVisible()
+    assert host.uv_panel.dock.isVisible() and host.stickers.dock.isVisible()
 
 
 def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_window, monkeypatch):
@@ -281,7 +281,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
         box.close()
 
     if retry_from == "save_all":
-        host.save_all_btn.click()
+        host.groups_panel.save_all_btn.click()
     win.ws_buttons["register"].click()
     assert win.workspace == "register" and not stickers.export_pending
     assert len(prompts) == (2 if retry_from == "workspace" else 1)
@@ -353,8 +353,8 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     host.outer.project_state.mark.discard("scan_1")
     assert not host.outer.project_state.mark.doc("scan_1").unreadable
     win.raise_errors = True
-    assert host.save_all_btn.isEnabled()
-    host.save_all_btn.click()
+    assert host.groups_panel.save_all_btn.isEnabled()
+    host.groups_panel.save_all_btn.click()
     win.ws_buttons["register"].click()
     assert win.workspace == "register"
     _assert_deleted_sticker_is_out_of_register(win)
@@ -402,8 +402,8 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
 
         reopened.set_workspace("mark")
         reopened.raise_errors = True
-        assert reopened.mark_page.save_all_btn.isEnabled()
-        reopened.mark_page.save_all_btn.click()
+        assert reopened.mark_page.groups_panel.save_all_btn.isEnabled()
+        reopened.mark_page.groups_panel.save_all_btn.click()
         reopened.set_workspace("register")
         assert reopened.workspace == "register"
         _assert_deleted_sticker_is_out_of_register(reopened)
@@ -437,8 +437,8 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
     assert not host.edits.groups and not host.scans_panel.has_dirty_groups()
     assert load_group_doc(host.state.project_dir, gid) is None
     assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_state.view.root).observations)
-    assert host.save_all_btn.isEnabled()
-    host.save_all_btn.click()
+    assert host.groups_panel.save_all_btn.isEnabled()
+    host.groups_panel.save_all_btn.click()
     win.set_workspace("register")
     assert win.workspace == "register"
     _assert_deleted_sticker_is_out_of_register(win)
@@ -479,12 +479,12 @@ def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window):
 
     host = mark_window.mark_page
     blue = sorted(button.text()
-                  for pane in (host, host.browser_dock, host.uv_dock, host.markers_dock)
+                  for pane in (host, host.groups_panel.dock, host.uv_panel.dock, host.stickers.dock)
                   for button in pane.findChildren(QPushButton) if button.objectName() == "primaryBtn")
     assert blue == sorted(["Save All", "Export markers…", "Apply"])
-    assert (host.fit_btn.objectName(), host.apply_btn.objectName()) == ("secondaryBtn", "primaryBtn")
+    assert (host.groups_panel.fit_btn.objectName(), host.settings_panel.apply_btn.objectName()) == ("secondaryBtn", "primaryBtn")
     # other roles keep their own look: the red Delete and the depth candidate arrows
-    assert host.delete_btn.objectName() == "dangerBtn"
+    assert host.groups_panel.delete_btn.objectName() == "dangerBtn"
     arrows = host.groups_panel.depth_prev_btn, host.groups_panel.depth_next_btn
     assert [b.objectName() for b in arrows] == ["depthArrow", "depthArrow"]
     assert host.uv_panel.uv_fit_circle_btn.isCheckable()  # its blue is the waiting state, kept

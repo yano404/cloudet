@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QCheckBox, QDockWidget, QGridLayout, QHBoxLayout,
-    QLabel, QPushButton, QTabWidget, QTreeWidget, QVBoxLayout, QWidget,
+    QAbstractItemView, QButtonGroup, QCheckBox, QDockWidget, QFrame, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QTabWidget, QToolTip,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.common.widgets import UI_STYLE, make_collapsible_card
@@ -18,19 +20,14 @@ class Browser:
     """The Mark controls, cloud access and tree for one project window."""
 
     use_wait_cursor = False
-    multiplane_cb = None
-    autofit_cb = None
-    snap_front_cb = None
 
-    def __init__(self, win, *, on_grid_cache_read=None, save_pending_export=None, scan_accent=None):
+    def __init__(self, win, settings_widget, *, on_grid_cache_read=None, save_pending_export=None, scan_accent=None):
         self.win = win
         self.cloud = CloudAccess(win, on_grid_cache_read)
-        self.groups = GroupTree(win, scan_accent)
+        self.tree = QTreeWidget()
+        self.groups = GroupTree(win, self.tree, scan_accent, self.sync_action_states)
         self.planes = PlaneActions(win, self, self.cloud, save_pending_export)
-
-    def build_dock(self):
-        """Build the Mark Browser for the hosting window."""
-        self._build_dock()
+        self.dock = self._build_dock(settings_widget)
 
     def pick_point(self, point, *picker):
         """Pick a surface at the hit reported by the 3D view."""
@@ -112,12 +109,12 @@ class Browser:
         """
         self.win.state.view_inputs_changed()
         self.reset_pick_tools()
-        self.win.feature_panel.reset_cloud_candidates()
+        self.win.uv_panel.features.reset_cloud_candidates()
         self.win.uv_panel.uv_fit_circle_btn.setChecked(False)
         self.win.render_panel.reset_plane_box()
 
-    def _build_dock(self):
-        dock = QDockWidget("Groups", self.win.outer)
+    def _build_dock(self, settings_widget):
+        dock = QDockWidget("Browser", self.win.outer)
         dock.setObjectName("dockGroups")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable
@@ -127,21 +124,96 @@ class Browser:
         dock.setStyleSheet(UI_STYLE)
         tabs = QTabWidget()
         tabs.addTab(self._build_groups_tab(), "Groups")
-        tabs.addTab(self.win.settings_panel.build_tab(), "Settings")
-        dock.setWidget(tabs)
+        tabs.addTab(settings_widget, "Settings")
+        scroll = QScrollArea(dock)
+        scroll.setWidget(tabs)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        dock.setWidget(scroll)
         dock.setMinimumWidth(380)
-        self.win.groups_dock = dock
-        self.win.sync_action_states()
+        return dock
+
+    def sync_action_states(self):
+        """Update the Browser commands for the selected scan and groups."""
+        group_count = len(self.win.edits.groups)
+        has_cloud = len(self.win.state.full_points) > 0
+        active = self.win.edits.active_group() is not None
+        selected = len(self.groups.selected_group_ids())
+        self.fit_btn.setEnabled(active and has_cloud)
+        self.fit_all_btn.setEnabled(bool(group_count) and has_cloud)
+        self.merge_btn.setEnabled(selected >= 2 and has_cloud)
+        self.delete_btn.setEnabled(active)
+        self.save_all_btn.setEnabled((bool(group_count) and has_cloud) or self.win.stickers.export_pending)
 
     def _build_groups_tab(self) -> QWidget:
         """The Groups tab: PICK and DEPTH cards, the group tree and its buttons."""
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(8)
+        layout.addWidget(self._scan_controls())
         self._build_pick_card(layout)
         self._build_depth_card(layout)
         self._build_group_list(layout)
         return page
+
+    def _scan_controls(self):
+        # Compact bar: Add scans. The group tree itself lists scans as roots.
+        bar = QWidget()
+        bar_lay = QHBoxLayout(bar)
+        bar_lay.setContentsMargins(0, 0, 0, 0)
+        hint = QLabel("Double-click a scan to open. Groups hang under the open scan.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        bar_lay.addWidget(hint, stretch=1)
+        add_scans_button = QPushButton("Add scans")
+        add_scans_button.setObjectName("secondaryBtn")
+        add_scans_button.setToolTip(
+            "Add point clouds (PLY) as scans. Files are referenced, not copied."
+        )
+        menu = QMenu(add_scans_button)
+        menu.addAction("PLY files…", lambda: self.win.outer.guard(self.win.scan_import.add_files, workspace="mark"))
+        menu.addAction(
+            "All PLY files in a folder…",
+            lambda: self.win.outer.guard(self.win.scan_import.add_folder, workspace="mark"),
+        )
+        add_scans_button.setMenu(menu)
+        bar_lay.addWidget(add_scans_button)
+
+        controls = QWidget()
+        controls_layout = QVBoxLayout(controls)
+        controls_layout.setContentsMargins(0, 0, 0, 0)
+        project_path = QLineEdit(str(self.win.outer.project_state.view.root))
+        project_path.setReadOnly(True)
+        project_path.setFocusPolicy(Qt.ClickFocus)
+        project_path.setFrame(False)
+        project_path.setToolTip(str(self.win.outer.project_state.view.root))
+        controls_layout.addWidget(project_path)
+        controls_layout.addWidget(bar)
+        return controls
+
+    def tooltip_event(self, watched, event):
+        """Show the full diagnostic for a plane in the Browser."""
+        tree = self.tree
+        if watched is not tree.viewport():
+            return False
+        if event.type() == QEvent.ToolTip and isinstance(event, QHelpEvent):
+            item = tree.itemAt(event.pos())
+            data = item.data(0, Qt.UserRole) if item is not None else None
+            tip = item.text(1).strip() if data and data[0] == "plane" else ""
+            if tip:
+                QToolTip.showText(event.globalPos(), tip, tree)
+            else:
+                QToolTip.hideText()
+            return True
+        if event.type() == QEvent.Leave:
+            QToolTip.hideText()
+        return False
+
+    def _open_scan_row(self, item: QTreeWidgetItem, _column: int) -> None:
+        data = item.data(0, Qt.UserRole)
+        if not data or data[0] != "scan":
+            return
+        self.win.outer.guard(lambda: self.win.scans_panel.open_scan(data[1]), workspace="mark")
 
     def _build_pick_card(self, layout: QVBoxLayout) -> None:
         """PICK: pick mode and plane fit controls."""
@@ -156,28 +228,28 @@ class Browser:
         self.mode_group.addButton(self.mode_append_rb)
         self.mode_new_rb.setChecked(True)
         self.mode_new_rb.toggled.connect(
-            lambda checked: self.win.append_cb.setChecked(not checked)
+            lambda checked: self.append_cb.setChecked(not checked)
         )
         self.mode_append_rb.toggled.connect(
-            lambda checked: self.win.append_cb.setChecked(checked)
+            lambda checked: self.append_cb.setChecked(checked)
         )
         mode_row.addWidget(self.mode_new_rb)
         mode_row.addWidget(self.mode_append_rb)
         mode_row.addStretch()
         pick_layout.addLayout(mode_row)
 
-        self.win.append_cb = QCheckBox("Append picks to active group")
-        self.win.append_cb.hide()
-        self.win.append_cb.toggled.connect(
+        self.append_cb = QCheckBox("Append picks to active group")
+        self.append_cb.hide()
+        self.append_cb.toggled.connect(
             lambda checked: (
                 self.mode_append_rb.setChecked(checked),
                 self.mode_new_rb.setChecked(not checked),
             )
         )
-        pick_layout.addWidget(self.win.append_cb)
-        self.win.solo_cb = QCheckBox("Show only active group")
-        self.win.solo_cb.toggled.connect(lambda _: self.win.state.view_inputs_changed())
-        pick_layout.addWidget(self.win.solo_cb)
+        pick_layout.addWidget(self.append_cb)
+        self.solo_cb = QCheckBox("Show only active group")
+        self.solo_cb.toggled.connect(lambda _: self.win.state.view_inputs_changed())
+        pick_layout.addWidget(self.solo_cb)
         self.autofit_cb = QCheckBox("Auto-fit after pick")
         self.autofit_cb.setChecked(True)
         self.autofit_cb.setToolTip(
@@ -261,68 +333,72 @@ class Browser:
         outer.addWidget(box, stretch=1)
         self.group_list_box = box
         heading = QHBoxLayout()
-        self.win.groups_title = QLabel("GROUPS")
-        self.win.groups_title.setObjectName("sectionTitle")
-        heading.addWidget(self.win.groups_title)
+        groups_title = QLabel("GROUPS")
+        groups_title.setObjectName("sectionTitle")
+        heading.addWidget(groups_title)
+        groups_title.hide()
         heading.addStretch()
-        self.win.group_count_label = QLabel("0")
-        self.win.group_count_label.setObjectName("muted")
-        heading.addWidget(self.win.group_count_label)
+        group_count_label = QLabel("0")
+        group_count_label.setObjectName("muted")
+        heading.addWidget(group_count_label)
+        group_count_label.hide()
         layout.addLayout(heading)
-        self.win.tree = QTreeWidget()
-        self.win.tree.setHeaderLabels(["name", "geometry", "points", "quality"])
-        self.win.tree.setColumnWidth(0, 100)
-        self.win.tree.setColumnWidth(1, 320)
-        self.win.tree.setToolTip(
+        self.tree.setHeaderLabels(["name", "geometry", "points", "quality"])
+        self.tree.setColumnWidth(0, 100)
+        self.tree.setColumnWidth(1, 320)
+        self.tree.setToolTip(
             "Planes: n, d. Circles: Φ and center."
         )
-        self.win.tree.setAlternatingRowColors(True)
-        self.win.tree.setMouseTracking(True)
-        self.win.tree.viewport().setMouseTracking(True)
-        self.win.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.win.tree.itemChanged.connect(self.groups.edit_item)
-        self.win.tree.currentItemChanged.connect(self.groups.select_item)
-        layout.addWidget(self.win.tree, stretch=1)
-        self.win.tree.itemSelectionChanged.connect(self.win.sync_action_states)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setMouseTracking(True)
+        self.tree.viewport().setMouseTracking(True)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree.itemChanged.connect(self.groups.edit_item)
+        self.tree.currentItemChanged.connect(self.groups.select_item)
+        layout.addWidget(self.tree, stretch=1)
+        self.tree.setRootIsDecorated(True)
+        self.tree.setExpandsOnDoubleClick(False)
+        self.tree.itemDoubleClicked.connect(self._open_scan_row)
+        self.tree.itemSelectionChanged.connect(self.sync_action_states)
 
         toolbar = QGridLayout()
         toolbar.setHorizontalSpacing(6)
-        self.win.fit_btn = QPushButton("Fit")
-        self.win.fit_btn.setObjectName("primaryBtn")
-        self.win.fit_btn.setToolTip(
+        self.fit_btn = QPushButton("Fit")
+        self.fit_btn.setObjectName("primaryBtn")
+        self.fit_btn.setToolTip(
             "Fit a plane to the active group (key F). Needed when Auto-fit after pick is off, "
             "or to re-fit after changing settings."
         )
-        self.win.fit_btn.clicked.connect(lambda: self.win.outer.guard(self.fit_active_group, workspace="mark"))
-        toolbar.addWidget(self.win.fit_btn, 0, 0)
-        self.win.fit_all_btn = QPushButton("Fit All")
-        self.win.fit_all_btn.setObjectName("secondaryBtn")
-        self.win.fit_all_btn.setToolTip("Fit every group (e.g. after changing fit settings).")
-        self.win.fit_all_btn.clicked.connect(lambda: self.win.outer.guard(self.planes.fit_all, workspace="mark"))
-        toolbar.addWidget(self.win.fit_all_btn, 0, 1)
-        self.win.merge_btn = QPushButton("Merge")
-        self.win.merge_btn.setObjectName("secondaryBtn")
-        self.win.merge_btn.clicked.connect(lambda: self.win.outer.guard(self.groups.merge_selected, workspace="mark"))
-        toolbar.addWidget(self.win.merge_btn, 0, 2)
-        self.win.delete_btn = QPushButton("Delete")
-        self.win.delete_btn.setObjectName("dangerBtn")
-        self.win.delete_btn.setToolTip(
+        self.fit_btn.clicked.connect(lambda: self.win.outer.guard(self.fit_active_group, workspace="mark"))
+        toolbar.addWidget(self.fit_btn, 0, 0)
+        self.fit_all_btn = QPushButton("Fit All")
+        self.fit_all_btn.setObjectName("secondaryBtn")
+        self.fit_all_btn.setToolTip("Fit every group (e.g. after changing fit settings).")
+        self.fit_all_btn.clicked.connect(lambda: self.win.outer.guard(self.planes.fit_all, workspace="mark"))
+        toolbar.addWidget(self.fit_all_btn, 0, 1)
+        self.merge_btn = QPushButton("Merge")
+        self.merge_btn.setObjectName("secondaryBtn")
+        self.merge_btn.clicked.connect(lambda: self.win.outer.guard(self.groups.merge_selected, workspace="mark"))
+        toolbar.addWidget(self.merge_btn, 0, 2)
+        self.delete_btn = QPushButton("Delete")
+        self.delete_btn.setObjectName("dangerBtn")
+        self.delete_btn.setToolTip(
             "Delete the selected plane or circle, or the whole group if a "
             "group row is selected. Backspace does the same. Double-click a "
             "name to rename."
         )
-        self.win.delete_btn.clicked.connect(lambda: self.win.outer.guard(self.delete_active_selection, workspace="mark"))
-        toolbar.addWidget(self.win.delete_btn, 0, 3)
+        self.delete_btn.clicked.connect(lambda: self.win.outer.guard(self.delete_active_selection, workspace="mark"))
+        toolbar.addWidget(self.delete_btn, 0, 3)
         layout.addLayout(toolbar)
-        self.win.save_all_btn = QPushButton("Save All")
-        self.win.save_all_btn.setObjectName("primaryBtn")
-        self.win.save_all_btn.setToolTip(
+        self.save_all_btn = QPushButton("Save All")
+        self.save_all_btn.setObjectName("primaryBtn")
+        self.save_all_btn.setToolTip(
             "Save groups for every dirty scan in this phase (Ctrl+S). "
             "In a multi-scan project, visited scans kept in the session are "
             "written too — not only the open one."
         )
-        self.win.save_all_btn.clicked.connect(lambda: self.win.outer.guard(self.save_all_groups, workspace="mark"))
-        layout.addWidget(self.win.save_all_btn)
+        self.save_all_btn.clicked.connect(lambda: self.win.outer.guard(self.save_all_groups, workspace="mark"))
+        layout.addWidget(self.save_all_btn)
 
     def show_depth(self, layers, selected_index):
         """Update the depth controls from the operation's current candidates."""

@@ -71,8 +71,8 @@ def face(qtbot, face_window):
     plane = {"plane_index": 0, "normal": [0.0, 0.0, 1.0], "d": 0.0,
              "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(mark.state.full_points), "status": "ok"}
     group = mark.outer.project_state.mark.add_group(np.arange(len(mark.state.full_points)), fit={"planes": [plane]})
-    mark.tree.setCurrentItem(tree_row(mark.tree, ("plane", group, 0)))
-    wait_for_result(qtbot, lambda: mark.uv_panel.data is not None and mark.feature_panel.feat_detect_btn.isEnabled())
+    mark.groups_panel.tree.setCurrentItem(tree_row(mark.groups_panel.tree, ("plane", group, 0)))
+    wait_for_result(qtbot, lambda: mark.uv_panel.data is not None and mark.uv_panel.features.feat_detect_btn.isEnabled())
     return mark
 
 
@@ -112,12 +112,12 @@ def select_region(qtbot, face, center, half_width=13.0):
 
 def open_candidates(qtbot, face, *, timeout=15_000):
     """Run Detect and find its visible review dialog."""
-    face.feature_panel.feat_detect_btn.click()
+    face.uv_panel.features.feat_detect_btn.click()
 
     def candidates():
         return [dialog for dialog in face.findChildren(QDialog)
                 if dialog.isVisible() and any(control.text() == "Accept checked"
-                                             for control in dialog.findChildren(type(face.feature_panel.feat_detect_btn)))]
+                                             for control in dialog.findChildren(type(face.uv_panel.features.feat_detect_btn)))]
 
     wait_for_result(qtbot, lambda: bool(candidates()), timeout=timeout)
     dialog, = candidates()
@@ -255,7 +255,7 @@ def test_face_table_selects_the_same_circle_in_the_browser(face_with_circle):
     face = face_with_circle
     face.uv_panel.face_markers.selectRow(0)
     assert face.edits.selected_circle == marker_circles(face)[0]["circle_index"]
-    assert face.tree.currentItem().data(0, Qt.UserRole)[0] == "circle"
+    assert face.groups_panel.tree.currentItem().data(0, Qt.UserRole)[0] == "circle"
 
 
 def test_delete_key_requests_confirmation_for_the_selected_circle(qtbot, face_with_circle, monkeypatch):
@@ -282,7 +282,7 @@ def test_selecting_a_group_clears_the_face_target(face):
     """MK-003"""
     group_id = face.edits.active_group_id
     assert face.uv_panel.data is not None
-    face.tree.setCurrentItem(tree_row(face.tree, ("group", group_id)))
+    face.groups_panel.tree.setCurrentItem(tree_row(face.groups_panel.tree, ("group", group_id)))
     assert face.edits.active_group_id == group_id
     assert not face.uv_panel.fit_region_btn.isEnabled()
     assert face.edits.selected_circle is None

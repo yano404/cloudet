@@ -40,9 +40,9 @@ def test_mark_restores_the_default_panes_from_a_previous_layout(qtbot, tmp_path,
 
     host = window.mark_page
     assert host.state.open_scan == "scan_1"
-    assert all(pane.isVisible() for pane in (host.browser_dock, host.uv_dock, host.markers_dock))
-    assert window.dockWidgetArea(host.uv_dock) == Qt.RightDockWidgetArea
-    assert window.dockWidgetArea(host.markers_dock) == Qt.BottomDockWidgetArea
+    assert all(pane.isVisible() for pane in (host.groups_panel.dock, host.uv_panel.dock, host.stickers.dock))
+    assert window.dockWidgetArea(host.uv_panel.dock) == Qt.RightDockWidgetArea
+    assert window.dockWidgetArea(host.stickers.dock) == Qt.BottomDockWidgetArea
 
 
 @pytest.mark.parametrize("version", [1, 2])
@@ -63,7 +63,7 @@ def test_the_mark_table_sits_between_the_two_full_height_side_panes(qtbot, tmp_p
 
     assert window.corner(Qt.BottomLeftCorner) == Qt.LeftDockWidgetArea
     assert window.corner(Qt.BottomRightCorner) == Qt.RightDockWidgetArea
-    assert window.dockWidgetArea(window.mark_page.markers_dock) == Qt.BottomDockWidgetArea
+    assert window.dockWidgetArea(window.mark_page.stickers.dock) == Qt.BottomDockWidgetArea
 
 
 def test_workspaces_only_show_their_own_project_docks(qtbot, tmp_path):

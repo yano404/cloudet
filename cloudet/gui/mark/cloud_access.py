@@ -122,7 +122,7 @@ class CloudAccess(QObject):
                 self.win.outer.status("spatial index ready (cached)", workspace="mark")
 
         self.win.state.after_view_sync(loaded)
-        self.win.sync_action_states()
+        self.win.groups_panel.sync_action_states()
 
     def source_cloud_path(self) -> str:
         return str(

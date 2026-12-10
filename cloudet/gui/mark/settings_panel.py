@@ -42,8 +42,9 @@ class MarkSettings:
     def __init__(self, host):
         self.host = host
         self.draft = SettingsDraft()
+        self.widget = self._build_tab()
 
-    def build_tab(self):
+    def _build_tab(self):
         """Build the editable sections above their fixed instructions and actions."""
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -98,7 +99,7 @@ class MarkSettings:
         instructions.setMinimumHeight(125)
         instructions.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         help_layout.addWidget(instructions)
-        self.host.settings_help_label = instructions
+        self.settings_help_label = instructions
         layout.addWidget(card)
 
     def _build_actions(self, layout):
@@ -106,13 +107,13 @@ class MarkSettings:
         self.restore_btn = QPushButton("Restore defaults")
         self.restore_btn.clicked.connect(lambda: self.host.outer.guard(self.restore, workspace="mark"))
         row.addWidget(self.restore_btn)
-        self.host.apply_btn = QPushButton("Apply")
-        self.host.apply_btn.setObjectName("primaryBtn")
-        self.host.apply_btn.clicked.connect(lambda: self.host.outer.guard(self.apply, workspace="mark"))
-        row.addWidget(self.host.apply_btn)
-        self.host.settings_dirty_label = QLabel("")
-        self.host.settings_dirty_label.setObjectName("muted")
-        row.addWidget(self.host.settings_dirty_label)
+        self.apply_btn = QPushButton("Apply")
+        self.apply_btn.setObjectName("primaryBtn")
+        self.apply_btn.clicked.connect(lambda: self.host.outer.guard(self.apply, workspace="mark"))
+        row.addWidget(self.apply_btn)
+        self.settings_dirty_label = QLabel("")
+        self.settings_dirty_label.setObjectName("muted")
+        row.addWidget(self.settings_dirty_label)
         row.addStretch()
         layout.addLayout(row)
 
@@ -145,8 +146,8 @@ class MarkSettings:
         self._show_pending(patch.pending_text())
 
     def _show_pending(self, message):
-        self.host.settings_dirty_label.setText(message)
-        self.host.apply_btn.setEnabled(bool(message))
+        self.settings_dirty_label.setText(message)
+        self.apply_btn.setEnabled(bool(message))
 
     def _write_values(self, settings):
         with ExitStack() as blockers:
@@ -155,7 +156,7 @@ class MarkSettings:
             self.detection.write(settings.detection)
             self.display.write(settings.view)
             self.sticker_centre_warning.setValue(settings.markers.centre_warning_mm)
-        self.host.feature_panel.sync_feature_controls()
+        self.host.uv_panel.features.sync_feature_controls()
 
     def write_form(self):
         """Replace the draft and record the new settings it was read from."""

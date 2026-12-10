@@ -51,7 +51,7 @@ class MarkScans:
         )
         self.win.edits.open(repo)
         self.win.scan_import.sync_actions()
-        self.win.browser_controls.refresh_browser()
+        self.win.groups_panel.refresh_tree()
         n = len(self.project_scan_ids())
         if n:
             self._open_first_scan(n)
@@ -185,7 +185,7 @@ class MarkScans:
         )
         self.win.state.set_cloud_source(str(cloud))
         self.win.uv_panel.show_uv_for_selection()
-        self.win.sync_action_states()
+        self.win.groups_panel.sync_action_states()
         n = len(self.win.state.full_points)
         cached = " + index" if self.win.state.grid is not None else ""
         self.win.outer.status(f"restored {n:,} points from memory{cached}", workspace="mark")

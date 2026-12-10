@@ -247,8 +247,8 @@ class NewWindow(QMainWindow):
 
         page = MarkPage(self)
         page.build()
-        for name, dock in (("mark_browser", page.browser_dock), ("mark_face", page.uv_dock),
-                           ("mark_markers", page.markers_dock)):
+        for name, dock in (("mark_browser", page.groups_panel.dock), ("mark_face", page.uv_panel.dock),
+                           ("mark_markers", page.stickers.dock)):
             self.dockset.attach(name, dock, workspace="mark", required=True)
             self.view_controls.add_dock(name, dock.windowTitle())
         self.mark_project_actions = page.scan_import.add_project_actions(self.project_menu)

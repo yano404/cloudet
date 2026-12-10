@@ -181,7 +181,7 @@ def test_fit_all_fits_each_group(mark, project, qtbot):
     front = front_indices(project[1])
     add_surface_group(mark, front[::2])
     add_surface_group(mark, front[1::2])
-    mark.fit_all_btn.click()
+    mark.groups_panel.fit_all_btn.click()
     wait_for_mark(qtbot, mark)
     assert len(mark.edits.groups) == 2
     assert all(group["fit"].get("planes") for group in mark.edits.groups)
@@ -192,7 +192,7 @@ def test_multi_plane_fit_preserves_both_surface_levels(mark, project, qtbot):
     group_id = add_surface_group(mark, np.arange(len(project[1])))
     mark.outer.project_state.mark.select(group_id)
     mark.groups_panel.multiplane_cb.click()
-    mark.fit_btn.click()
+    mark.groups_panel.fit_btn.click()
     wait_for_mark(qtbot, mark)
     planes = mark.edits.active_group()["fit"]["planes"]
     assert len(planes) == 2
@@ -203,7 +203,7 @@ def test_multi_plane_fit_preserves_both_surface_levels(mark, project, qtbot):
 def test_group_visibility_is_changed_from_the_browser(qtbot, mark, project):
     """MK-004"""
     group_id = add_surface_group(mark, front_indices(project[1]))
-    row = tree_row(mark.tree, ("group", group_id))
+    row = tree_row(mark.groups_panel.tree, ("group", group_id))
     assert row.checkState(0) == Qt.Checked
     row.setCheckState(0, Qt.Unchecked)
     wait_for_result(qtbot, lambda: not mark.edits.get_group(group_id)["visible"])
@@ -215,8 +215,8 @@ def test_merge_uses_the_union_of_the_selected_points(mark, project):
     first = add_surface_group(mark, front[::2])
     second = add_surface_group(mark, front[1::2])
     for group_id in (first, second):
-        tree_row(mark.tree, ("group", group_id)).setSelected(True)
-    mark.merge_btn.click()
+        tree_row(mark.groups_panel.tree, ("group", group_id)).setSelected(True)
+    mark.groups_panel.merge_btn.click()
     assert len(mark.edits.groups) == 1
     np.testing.assert_array_equal(mark.edits.active_group()["indices"], front)
 
@@ -225,7 +225,7 @@ def test_merge_uses_the_union_of_the_selected_points(mark, project):
 def duplicate_stickers(mark, project):
     put_sticker(mark, project[1], name="FIRST")
     put_sticker(mark, project[1], name="SECOND", x=0.5)
-    mark.save_all_btn.click()
+    mark.groups_panel.save_all_btn.click()
     return mark.stickers
 
 
@@ -250,7 +250,7 @@ def test_export_options_control_warned_circles_and_observation_sigma(mark, proje
     """MK-041"""
     root, cloud = project
     put_sticker(mark, cloud, status="warn")
-    mark.save_all_btn.click()
+    mark.groups_panel.save_all_btn.click()
     stickers = mark.stickers
     stickers.include_warned.click()
     stickers.sigma.setValue(0.23)

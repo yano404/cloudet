@@ -54,7 +54,7 @@ def _button(text, tooltip, action):
 class FaceControls:
     """Create the Face actions and reflect the editable state of its map."""
 
-    def __init__(self, face, dock, features, set_diameter):
+    def __init__(self, face, dock, features):
         self.face = face
         self.widget = QWidget()
         layout = QVBoxLayout(self.widget)
@@ -64,8 +64,8 @@ class FaceControls:
         fit, actions = _card("FIT")
         fit.setStyleSheet(_FIT_STYLE)
         actions.setSpacing(3)
-        diameter = self._diameter_spin()
-        set_diameter(diameter)
+        self.diameter = self._diameter_spin()
+        self.diameter.valueChanged.connect(features.detection_inputs_changed)
         self.fit_marker = _button("Fit marker", "Press, then click near a marker centre on the map. Esc cancels.",
                                   face.toggle_marker_fit)
         self.fit_marker.setCheckable(True)
@@ -78,7 +78,7 @@ class FaceControls:
                             face.undo_region_plane)
         QShortcut(QKeySequence(Qt.Key_Escape), dock, lambda: self.fit_marker.setChecked(False),
                   context=Qt.WidgetWithChildrenShortcut)
-        self._marker_rows(actions, features, diameter)
+        self._marker_rows(actions, features, self.diameter)
         self.region_hint = QLabel()
         self.region_hint.setObjectName("muted")
         self.region_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)

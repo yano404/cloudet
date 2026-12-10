@@ -220,7 +220,7 @@ def test_mark_browser_shows_the_project_location(windows, tmp_path, qtbot):
     mark = window.mark_page
     qtbot.waitUntil(lambda: not mark.outer.job_queue.sequence.busy)
 
-    locations = [field for field in mark.browser_dock.findChildren(QLineEdit) if field.text() == str(folder)]
+    locations = [field for field in mark.groups_panel.dock.findChildren(QLineEdit) if field.text() == str(folder)]
     location, = locations
     assert location.isReadOnly()
 

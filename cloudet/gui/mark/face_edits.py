@@ -54,7 +54,7 @@ class FaceEdits:
         count = len(selected)
         if count < MIN_REGION_MARKER_POINTS:
             raise UserError(f"too few points in selection ({count}; need ≥ {MIN_REGION_MARKER_POINTS})")
-        diameter = float(self.host.uv_diameter_mm_spin.value())
+        diameter = float(self.face.controls.diameter.value())
         self.host.outer.status(
             f"fitting marker on {target.group['name']}/{plane_label(target.plane)} "
             f"(Φ={diameter:.3f} mm, {count:,} selected pts) ...", workspace="mark"
@@ -77,7 +77,7 @@ class FaceEdits:
         local = host.edits.aux_peek(target.plane)["uv_local_idx"]
         basis = host.edits.aux_peek(target.plane)["uv_basis"]
         click = np.asarray(basis["center"], float) + u * np.asarray(basis["u"], float) + v * np.asarray(basis["v"], float)
-        diameter = float(host.uv_diameter_mm_spin.value())
+        diameter = float(self.face.controls.diameter.value())
         circles = target.group["fit"].get("circles") or ()
         near = precise_circle_near(circles, target.plane, click, 0.75 * diameter)
         if near is not None:
@@ -102,7 +102,7 @@ class FaceEdits:
 
     def _store_marker(self, target, fit, seconds):
         host = self.host
-        saved = host.feature_panel.store_marker_circles(target.group, [fit.entry])
+        saved = self.face.features.store_marker_circles(target.group, [fit.entry])
         if saved is None:
             return False
         circle, = saved

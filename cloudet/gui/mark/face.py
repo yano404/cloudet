@@ -17,6 +17,7 @@ from cloudet.gui.mark.face_map_cache import (
     FaceMapCache, FaceMapRequest, FaceMapSettings, NO_CLOUD, PLANE_NO_MAP, ResidualMapUnavailable,
 )
 from cloudet.gui.mark.face_plots import FacePlots, RegionOverlay
+from cloudet.gui.mark.marker_tools import MarkerTools
 
 
 _READING_MAP = "Building the residual map …"
@@ -65,8 +66,10 @@ class Face(QObject):
         self._display_pending = False
         self._display_requested.connect(self._update_display, Qt.QueuedConnection)
         win.outer.job_queue.sequence.finished.connect(self._update_display)
+        self.features = MarkerTools(win, execute_steps, self)
+        self.dock = self._build_dock()
 
-    def build_uv_dock(self):
+    def _build_dock(self):
         """Build the Face plots and cards inside one dock."""
         dock = QDockWidget("Face", self.win.outer)
         dock.setObjectName("dockFace")
@@ -80,7 +83,7 @@ class Face(QObject):
         self.uv_bin_mm_spin = self.display.bin_mm
         self.uv_range_spin = self.display.range_um
         self.display_settings = self.display.gear
-        self.controls = FaceControls(self, dock, self.win.feature_panel, self._set_diameter)
+        self.controls = FaceControls(self, dock, self.features)
         self.face_markers = self.controls.markers
         self.uv_fit_circle_btn = self.controls.fit_marker
         self.uv_refit_btn = self.controls.fit_plane
@@ -91,15 +94,11 @@ class Face(QObject):
                         self.uv_meta_label, self.controls.widget, self.face_markers)
         dock.setWidget(pane)
         dock.setMinimumWidth(360)
-        self.win.uv_dock = dock
         dock.dockLocationChanged.connect(self.display.gear.popup.hide)
         dock.topLevelChanged.connect(self.display.gear.popup.hide)
         self.controls.widget.show()
         self._sync_controls()
-
-    def _set_diameter(self, editor):
-        self.win.uv_diameter_mm_spin = editor
-        editor.valueChanged.connect(self.win.feature_panel.detection_inputs_changed)
+        return dock
 
     @property
     def plot_widget(self):
@@ -207,7 +206,7 @@ class Face(QObject):
             if previous.get("displayed_region") != self.region_bounds:
                 self.regions.sync(self.region_bounds)
         self._update_histogram()
-        self.win.feature_panel.draw_feature_overlay()
+        self.features.draw_feature_overlay()
         self.refresh_markers()
         self.win.state.view_inputs_changed()
 
@@ -258,7 +257,7 @@ class Face(QObject):
         self.data = None
         self.uv_meta_label.setText(message)
         self.regions.sync(None)
-        self.win.feature_panel.remove_feature_overlay()
+        self.features.remove_feature_overlay()
         self.plots.clear()
         self._sync_controls()
         self.refresh_markers()
@@ -273,7 +272,7 @@ class Face(QObject):
         count = histogram["n_used"] if histogram is not None else None
         self.controls.sync(current=self.has_current_map, region=self.region_bounds,
                            count=count, error=view.get("region_error"), can_undo=undo)
-        self.win.feature_panel.sync_feature_buttons()
+        self.features.sync_feature_buttons()
 
     def _update_histogram(self):
         view = self.data

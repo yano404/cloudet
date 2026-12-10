@@ -30,7 +30,7 @@ def test_mark_saves_when_3d_is_unavailable(qtbot, qapp, tmp_path, monkeypatch):
     window.set_workspace("mark")
     page = window.mark_page
     assert len(page.state.full_points)
-    assert all(dock.isVisible() for dock in (page.browser_dock, page.uv_dock, page.markers_dock))
+    assert all(dock.isVisible() for dock in (page.groups_panel.dock, page.uv_panel.dock, page.stickers.dock))
     assert any("3D view not available: render context unavailable" in label.text()
                for label in window.view3d.findChildren(QLabel))
     model = window.project_state.mark
@@ -39,7 +39,7 @@ def test_mark_saves_when_3d_is_unavailable(qtbot, qapp, tmp_path, monkeypatch):
               "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
     group_id = model.add_group([0, 1, 2], fit={"circles": [circle]})
     try:
-        page.save_all_btn.click()
+        page.groups_panel.save_all_btn.click()
         qtbot.waitUntil(lambda: not model.is_dirty(page.state.open_scan))
         saved = load_group_doc(page.state.project_dir, group_id)
         assert saved["fit"]["circles"][0]["name"] == "Sticker"

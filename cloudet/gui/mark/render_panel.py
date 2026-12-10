@@ -299,7 +299,7 @@ class RenderPanel:
         self.win.state.view_inputs_changed()  # draws them, and starts whatever is still missing
 
     def _group_visible(self, group):
-        solo = self.win.solo_cb is not None and self.win.solo_cb.isChecked()
+        solo = self.win.groups_panel.solo_cb.isChecked()
         return bool(len(self.win.state.full_points) and group["visible"]
                     and not (solo and group["id"] != self.win.edits.active_group_id))
 

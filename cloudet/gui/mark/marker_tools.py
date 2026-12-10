@@ -62,9 +62,9 @@ class MarkerTools:
     feat_detect_btn = None
     feat_height_spin = None
 
-    def __init__(self, win, execute_steps, refresh_markers):
+    def __init__(self, win, execute_steps, face):
         self.execute_steps = execute_steps
-        self.refresh_markers = refresh_markers
+        self.face = face
         self.win = win  # the main window: shared state and services
         self._feat_candidates: list[CircularFeatureFit] = []
         self._feat_highlight: int | None = None
@@ -108,7 +108,7 @@ class MarkerTools:
     def _on_feature_height_changed(self, value: float) -> None:
         self.win.state.settings.features = replace(self.win.state.settings.features, height_mm=float(value))
         self.win.settings_panel.changed()
-        self.refresh_markers()
+        self.face.refresh_markers()
         self.detection_inputs_changed()
 
     def detection_inputs_changed(self, *_):
@@ -122,7 +122,7 @@ class MarkerTools:
         g = self.win.edits.active_group()
         ok = (
             g is not None
-            and self.win.uv_panel.active_plane_entry() is not None
+            and self.face.active_plane_entry() is not None
         )
         self.feat_detect_btn.setEnabled(ok)
 
@@ -130,13 +130,13 @@ class MarkerTools:
         return self.win.state.settings.features
 
     def _feature_diameter(self) -> float:
-        return float(self.win.uv_diameter_mm_spin.value())
+        return float(self.face.controls.diameter.value())
 
     def _feature_target(self) -> tuple[dict, dict]:
         g = self.win.edits.active_group()
         if g is None or g.get("fit") is None:
             raise UserError("no fitted active group")
-        p = self.win.uv_panel.active_plane_entry()
+        p = self.face.active_plane_entry()
         if p is None:
             raise UserError("no supporting plane; Fit a plane first")
         if self.win.state.full_points.size == 0 or len(g.get("indices", [])) == 0:
@@ -157,7 +157,7 @@ class MarkerTools:
         self._clear_feature_candidates()
         self.win.outer.status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...", workspace="mark")
         if self.win.edits.aux(p).get("uv") is None:
-            uv = yield from self.win.uv_panel.uv_steps(g, p, "plane")
+            uv = yield from self.face.uv_steps(g, p, "plane")
             if uv is None:
                 raise UserError("u–v map missing; Fit the plane again first")
         basis = dict(self.win.edits.aux(p)["uv_basis"])
@@ -229,7 +229,7 @@ class MarkerTools:
         if source is None:
             return None
         group = self.win.edits.get_group(source.group) if source.scan == self.win.state.open_scan else None
-        plane = self.win.uv_panel.find_plane(group, source.plane)
+        plane = self.face.find_plane(group, source.plane)
         if (plane is None or entity_signature(plane) != source.geometry
                 or self.win.state.full_points is not source.points or group["indices"] is not source.indices
                 or self._feature_params() != source.params or self._feature_diameter() != source.diameter):
@@ -360,7 +360,7 @@ class MarkerTools:
     def remove_feature_overlay(self) -> None:
         for it in self._feat_overlay_items:
             try:
-                self.win.uv_panel.map_plot.removeItem(it)
+                self.face.map_plot.removeItem(it)
             except Exception:
                 pass
         self._feat_overlay_items = []
@@ -369,16 +369,16 @@ class MarkerTools:
         target = self._candidates_target()
         if self._feat_review is not None:
             self._feat_review.set_current(target is not None)
-        if self.win.uv_panel.map_plot is None:
+        if self.face.map_plot is None:
             return
         import pyqtgraph as pg
 
         self.remove_feature_overlay()
-        view = self.win.uv_panel.data
+        view = self.face.data
         if view is None or view.get("kind") != "plane":
             return
         g = self.win.edits.active_group()
-        p = self.win.uv_panel.active_plane_entry()
+        p = self.face.active_plane_entry()
         if g is None or p is None or self.win.edits.aux(p).get("uv_basis") is None:
             return
         basis = self.win.edits.aux(p)["uv_basis"]
@@ -389,12 +389,12 @@ class MarkerTools:
 
         def ring(cu, cv, r, pen, label=None, color="#1f7a1f"):
             curve = pg.PlotCurveItem(cu + r * np.cos(t), cv + r * np.sin(t), pen=pen)
-            self.win.uv_panel.map_plot.addItem(curve)
+            self.face.map_plot.addItem(curve)
             self._feat_overlay_items.append(curve)
             if label:
                 txt = pg.TextItem(label, color=color, anchor=(0.5, 1.2))
                 txt.setPos(cu, cv + r)
-                self.win.uv_panel.map_plot.addItem(txt)
+                self.face.map_plot.addItem(txt)
                 self._feat_overlay_items.append(txt)
 
         for c in (g.get("fit") or {}).get("circles") or []:

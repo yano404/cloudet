@@ -32,6 +32,7 @@ class StickerPanel:
         self.table = None
         self.export_pending = False
         self._prepared_export = None
+        self.dock = self._build_dock()
 
     def begin_project(self, root):
         """Read whether the saved groups still require a sticker export."""
@@ -58,7 +59,7 @@ class StickerPanel:
         if change.kinds - {"view"}:
             self.refresh_marker_rows()
 
-    def build_markers_dock(self):
+    def _build_dock(self):
         host = self.win
         actions = MarkerActions(
             open_row=lambda row: host.outer.guard(lambda: self._open_row(row), workspace="mark"),
@@ -75,7 +76,7 @@ class StickerPanel:
         self.diameter, self.sigma, self.include_warned = dock.diameter, dock.sigma, dock.include_warned
         self.classes, self.measure_button, self.export_button = dock.classes, dock.measure, dock.export
         self.all_scans = dock.all_scans
-        host.markers_dock = dock
+        return dock
 
     def _filter_marker_scan(self):
         if self.table is not None:
@@ -228,7 +229,7 @@ class StickerPanel:
             if remaining != pending:
                 save_pending_scans(root, remaining)
             self.export_pending = bool(remaining)
-        self.win.sync_action_states()
+        self.win.groups_panel.sync_action_states()
         return path
 
     def _write_sticker_file(self, merged) -> Path:
@@ -285,7 +286,7 @@ class StickerPanel:
                         if model.save(sid):
                             saved.append(sid)
                     finally:
-                        self.win.sync_action_states()
+                        self.win.groups_panel.sync_action_states()
         self.export_pending = bool(pending_export_message(root))
         if markers and self.export_pending:
             try:

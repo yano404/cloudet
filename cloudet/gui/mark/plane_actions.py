@@ -204,7 +204,7 @@ class PlaneActions:
         step made, or as a new group. Returns (group id, what was done)."""
         if (
             not replacing
-            and self.win.append_cb.isChecked()
+            and self.win.groups_panel.append_cb.isChecked()
             and self.win.edits.active_group_id is not None
         ):
             old = self.win.edits.active_group()
@@ -296,7 +296,7 @@ class PlaneActions:
             f"{g['name']}: {detail} [{compute}, "
             f"{self.win.feedback.fit_timing_status(timing)}]  |  fit.log", workspace="mark"
         )
-        self.win.sync_action_states()
+        self.win.groups_panel.sync_action_states()
 
     def fit_all(self):
         self.win.run_mark_operation(self._fit_all_steps())
@@ -323,7 +323,7 @@ class PlaneActions:
         self.win.outer.status(
             f"fit all done ({len(totals)} groups, {total_s:.1f}s) — see fit.log", workspace="mark"
         )
-        self.win.sync_action_states()
+        self.win.groups_panel.sync_action_states()
 
     def save_all_groups(self):
         """Write every scan with unsaved groups (multi-scan: all scans of the phase).

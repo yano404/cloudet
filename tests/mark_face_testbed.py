@@ -76,11 +76,11 @@ class FaceTrial:
 
     def choose_plane(self, index):
         """Choose a plane via the Browser."""
-        self.mark.tree.setCurrentItem(tree_row(self.mark.tree, ("plane", self.group_id, index)))
+        self.mark.groups_panel.tree.setCurrentItem(tree_row(self.mark.groups_panel.tree, ("plane", self.group_id, index)))
 
     def choose_group(self):
         """Choose the enclosing group via the Browser."""
-        self.mark.tree.setCurrentItem(tree_row(self.mark.tree, ("group", self.group_id)))
+        self.mark.groups_panel.tree.setCurrentItem(tree_row(self.mark.groups_panel.tree, ("group", self.group_id)))
 
     def wait_for_map(self):
         """Wait for the selected face's map to be available."""
@@ -114,7 +114,7 @@ class FaceTrial:
 
     def detect(self):
         """Run Detect and return the dialog and table if there are candidates."""
-        self.mark.feature_panel.feat_detect_btn.click()
+        self.mark.uv_panel.features.feat_detect_btn.click()
         self.ready()
         for dialog in self.mark.findChildren(QDialog):
             if dialog.isVisible() and dialog.windowTitle() == "Circular feature candidates":
