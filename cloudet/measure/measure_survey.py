@@ -24,6 +24,7 @@ from cloudet.measure.face_block_fit import FaceChart, MIN_RELIABLE_BLOCKS, fit_b
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.fitted_face_inputs import scan_groups_dir
 from cloudet.measure.measure_photo import fit_photo_plane, photo_source, survey_photo_inputs
+from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
 from cloudet.register.results import require_converged_solution
 
 
@@ -31,7 +32,7 @@ from cloudet.register.results import require_converged_solution
 class SurveyMeasurement:
     """Measured geometry and its provenance, in the coordinate frame of one solution."""
 
-    solution_id: str
+    solution: SurveySolution
     frame: str
     faces: tuple
     owners: dict
@@ -39,6 +40,11 @@ class SurveyMeasurement:
     inputs: InputSnapshot
     point_samples: tuple
     warnings: tuple[str, ...]
+
+    @property
+    def solution_id(self) -> str:
+        """The identity used to address the saved measurement."""
+        return self.solution.identity
 
     def provenance(self):
         return record_inputs(self.inputs.root, self.inputs.records)
@@ -167,7 +173,9 @@ def measure_survey(project, *, solution=""):
         if objects is None or scans is None:
             raise ValueError("Measure needs saved objects and scans")
         settings = load_settings(root)
-        snapshot = _survey_pose(root, scans, solution)
+        suffix = adjustment_suffix(root, solution)
+        snapshot = _survey_pose(root, scans, suffix)
+        reference = identify_adjustment(root, suffix, snapshot.registration, records)
         clouds = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled()}
         pairs = objects.faces()
         owners = {face.id: None if obj is None else (obj.id, obj.name, face.direction) for obj, face in pairs}
@@ -177,9 +185,6 @@ def measure_survey(project, *, solution=""):
         samples = []
         estimate = tuple(_face_measurement(face, values, samples) for _, face in pairs)
     frame = (snapshot.registration.get("reference") or {}).get("kind", "unknown")
-    solution_id = snapshot.registration.get("adjustment_id")
-    if not solution_id:
-        solution_id = content_digest(records[transforms_path(root, solution).resolve()])
     warnings = () if frame == "photogrammetry" else ("laser only — for diagnosis",)
-    return SurveyMeasurement(solution_id, frame, estimate, owners, shared, InputSnapshot(root, records),
+    return SurveyMeasurement(reference, frame, estimate, owners, shared, InputSnapshot(root, records),
                              tuple(samples), warnings)

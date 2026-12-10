@@ -13,7 +13,7 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.measure_survey import measure_survey
-from cloudet.measure.measure_records import MEASURE_RESULTS
+from cloudet.measure.measure_records import MEASURE_RESULTS, read_measure_result, select_recorded_solution
 from cloudet.measure.source_comparison import compare_survey
 
 
@@ -141,3 +141,15 @@ def test_diff_compares_relative_distances_in_different_frames(tmp_path, capsys):
         write_record(directory / f"{name}.json", MEASURE_RESULTS, body, root=tmp_path)
     assert main(["measure", "diff", str(tmp_path), "photo", "laser"]) == 0
     assert "measurement gap | 0.75 | mm" in capsys.readouterr().out
+
+
+
+def test_read_uses_the_previously_selected_adjustment(tmp_path):
+    _picked_project(tmp_path)
+    _save_fixed_pose(tmp_path, "first")
+    assert main(["measure", "faces", str(tmp_path)]) == 0
+
+    selection = select_recorded_solution(tmp_path, "")
+    _save_fixed_pose(tmp_path, "second")
+
+    assert read_measure_result(tmp_path, selection)["solution_id"] == "first"

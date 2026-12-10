@@ -6,12 +6,12 @@ import re
 
 import numpy as np
 
-from cloudet.data.files import content_digest, project_reader
+from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.records import RecordFormat, read_record, record_inputs, write_record
-from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_block_fit import MIN_NORMAL_PROJECTION
 from cloudet.measure.face_covariance import covariance_parts_of_source
-from cloudet.register.solution_store import solution_names
+from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
 
 MEASURE_RESULTS = RecordFormat("cloudet.measure_results", 1)
 RESULT_ID = re.compile(r"[A-Za-z0-9_-]+")
@@ -21,13 +21,6 @@ def _results_path(project, solution_id):
     if not isinstance(solution_id, str) or RESULT_ID.fullmatch(solution_id) is None:
         raise ValueError(f"invalid solution ID {solution_id!r}")
     return Path(project) / "objects" / "measure_results" / f"{solution_id}.json"
-
-
-def adjustment_name(project, label):
-    """Find the file suffix used for an adjustment selected by displayed name or suffix."""
-    if not label:
-        return ""
-    return next((name for name, displayed in solution_names(project).items() if displayed == label), label)
 
 
 def _as_covariances(parts):
@@ -70,29 +63,28 @@ def save_measure_results(project, measured, comparisons, assembly, records):
         "comparisons": {face.face_id: [asdict(source) for source in sources] for face, sources in comparisons},
         "assembly": asdict(assembly),
     }
-    path = _results_path(project, measured.solution_id)
+    path = _results_path(project, measured.solution.identity)
     return write_record(path, MEASURE_RESULTS, body, root=project, inputs=record_inputs(project, records))
 
 
-def _read_result(project, selection):
-    if RESULT_ID.fullmatch(selection):
-        path = _results_path(project, selection)
-        if path.is_file():
-            return read_record(path, MEASURE_RESULTS)["body"]
-    name = adjustment_name(project, selection)
+def select_recorded_solution(project, selection):
+    """Select a Measure result by its identity or the name of its adjustment."""
+    if RESULT_ID.fullmatch(selection) and _results_path(project, selection).is_file():
+        return SurveySolution(selection, None)
+    suffix = adjustment_suffix(project, selection)
+    with capture_reads() as reads:
+        registration = load_registration(project, suffix)
+        if registration is None:
+            raise ValueError(f"no Measure result for {selection!r}; measure that solution first")
+        return identify_adjustment(project, suffix, registration, reads)
+
+
+def read_measure_result(project, solution: SurveySolution):
+    """Load the record for the selected result identity."""
     try:
-        registration = load_registration(project, name)
-    except ValueError:
-        registration = None
-    if registration is None:
-        raise ValueError(f"no Measure result for {selection!r}; measure that solution first")
-    identity = registration.get("adjustment_id")
-    if not identity:
-        identity = content_digest(transforms_path(project, name).read_bytes())
-    try:
-        return read_record(_results_path(project, identity), MEASURE_RESULTS)["body"]
+        return read_record(_results_path(project, solution.identity), MEASURE_RESULTS)["body"]
     except FileNotFoundError:
-        raise ValueError(f"no Measure result for {selection!r}; measure that solution first") from None
+        raise ValueError(f"no Measure result for {solution.identity!r}; measure that solution first") from None
 
 
 def _face_delta(before, after):
@@ -108,8 +100,8 @@ def _face_delta(before, after):
 def compare_measure_results(project, first, second):
     """Compare physical deltas without assuming the solutions are independent."""
     with project_reader(project):
-        before = _read_result(project, first)
-        after = _read_result(project, second)
+        before = read_measure_result(project, select_recorded_solution(project, first))
+        after = read_measure_result(project, select_recorded_solution(project, second))
     notes = ["Δ 1σ unavailable: the two solutions' covariance with each other is not saved."]
     same_frame = before["frame"] == after["frame"]
     differences = []

@@ -8,7 +8,7 @@ import numpy as np
 
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.measure.face_covariance import covariance_parts_of_source
-from cloudet.measure.measure_records import adjustment_name, compare_measure_results, save_measure_results
+from cloudet.measure.measure_records import compare_measure_results, save_measure_results
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.reduction_session import load_recipe
 from cloudet.measure.source_comparison import SIGNIFICANCE, compare_survey
@@ -135,7 +135,7 @@ def _calculate(args):
     if not project.is_dir():
         raise ValueError(f"project directory does not exist: {project}")
     with project_writer(project), capture_reads() as records:
-        result = measure_survey(project, solution=adjustment_name(project, args.solution))
+        result = measure_survey(project, solution=args.solution)
         comparisons = compare_survey(result)
         if args.command == "compare" and args.face is not None:
             if not any(face.face_id == args.face for face, _ in comparisons):
