@@ -1,6 +1,7 @@
 """Read the project inputs of one Measure run and resolve the assigned face sources."""
 
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -10,21 +11,19 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus, twist_jacobian_point
 from cloudet.core.se3 import skew, transform_rows
-from cloudet.data.files import capture_reads, content_digest, project_reader
+from cloudet.data.files import capture_reads, content_digest, project_reader, read_bytes
 from cloudet.data.group_files import read_group
-from cloudet.data.group_storage import load_group_indices
-from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.markers import load_markers
 from cloudet.data.objects import load_objects
 from cloudet.data.photogrammetry import load_matches, load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
-from cloudet.data.records import record_inputs
 from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.data.store import load_settings
 from cloudet.measure.face_block_fit import FaceChart, MIN_RELIABLE_BLOCKS, fit_block_plane
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.fitted_face_inputs import scan_groups_dir
 from cloudet.measure.measure_photo import fit_photo_plane, photo_source, survey_photo_inputs
+from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
 
 
@@ -37,7 +36,7 @@ class SurveyMeasurement:
     faces: tuple
     owners: dict
     shared: SharedFaceErrors
-    inputs: InputSnapshot
+    reads: SurveyReadSet
     point_samples: tuple
     warnings: tuple[str, ...]
 
@@ -47,7 +46,7 @@ class SurveyMeasurement:
         return self.solution.identity
 
     def provenance(self):
-        return record_inputs(self.inputs.root, self.inputs.records)
+        return self.reads.provenance()
 
 
 @dataclass(frozen=True)
@@ -70,8 +69,8 @@ def _mark_points(inputs, source):
     if group.ply is None or group.indices is None or inliers_path is None:
         raise InvalidMeasurement("Mark face has no saved inlier points")
     try:
-        inliers = np.load(inliers_path, allow_pickle=False)
-        indices = load_group_indices(folder.parent, source.group_id, files=group)
+        inliers = np.load(BytesIO(read_bytes(inliers_path)), allow_pickle=False)
+        indices = np.load(BytesIO(read_bytes(group.indices)), allow_pickle=False)
     except (ValueError, EOFError) as error:
         raise InvalidMeasurement(str(error)) from error
     rows = np.flatnonzero(np.isin(indices, inliers))
@@ -182,5 +181,5 @@ def measure_survey(project, *, solution=""):
         estimate = tuple(_face_measurement(face, values, samples) for _, face in pairs)
     frame = (snapshot.registration.get("reference") or {}).get("kind", "unknown")
     warnings = () if frame == "photogrammetry" else ("laser only — for diagnosis",)
-    return SurveyMeasurement(reference, frame, estimate, owners, shared, InputSnapshot(root, records),
+    return SurveyMeasurement(reference, frame, estimate, owners, shared, SurveyReadSet(root, records),
                              tuple(samples), warnings)

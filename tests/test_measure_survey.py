@@ -1,6 +1,7 @@
 """The Measure CLI uses one saved input set and keeps shared errors correlated."""
 
 import numpy as np
+import pytest
 
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
@@ -177,3 +178,27 @@ def test_an_editor_can_publish_a_survey_through_the_shared_entry(tmp_path):
         run = run_survey(tmp_path)
 
     assert run.saved.is_file()
+
+
+
+def test_an_external_recipe_change_refuses_publication(tmp_path, monkeypatch):
+    import json
+
+    from cloudet.measure import survey_workflow
+    from cloudet.measure.measurement_errors import InvalidMeasurement
+
+    project = tmp_path / "project"
+    project.mkdir()
+    _picked_project(project)
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps({"faces": {"front": {"face_id": "front"}}}))
+    build = survey_workflow.build_survey
+
+    def change_recipe(*args):
+        assembly = build(*args)
+        recipe.write_text(json.dumps({"faces": {"renamed": {"face_id": "front"}}}))
+        return assembly
+
+    monkeypatch.setattr(survey_workflow, "build_survey", change_recipe)
+    with pytest.raises(InvalidMeasurement, match="recipe.json changed"):
+        run_survey(project, recipe_path=recipe)

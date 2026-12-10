@@ -7,11 +7,12 @@ import re
 import numpy as np
 
 from cloudet.data.files import capture_reads, project_reader
-from cloudet.data.records import read_record, record_inputs, write_record
+from cloudet.data.records import read_record, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_block_fit import MIN_NORMAL_PROJECTION
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source
+from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_record_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
 
@@ -52,7 +53,7 @@ def _face_record(face, owner, shared):
     return record
 
 
-def save_measure_results(project, measured, comparisons, assembly, records):
+def save_measure_results(project, measured, comparisons, assembly, reads: SurveyReadSet):
     """Publish all outputs for one solution in a single record with the input bytes' digests."""
     body = {
         "solution_id": measured.solution_id,
@@ -65,7 +66,9 @@ def save_measure_results(project, measured, comparisons, assembly, records):
         "assembly": asdict(assembly),
     }
     path = _results_path(project, measured.solution.identity)
-    return write_record(path, MEASURE_RESULTS, validate_survey_record(body, measured.solution.identity), root=project, inputs=record_inputs(project, records))
+    validate_survey_record(body, measured.solution.identity)
+    reads.require_current()
+    return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.provenance())
 
 
 def select_recorded_solution(project, selection):
