@@ -11,6 +11,7 @@ from cloudet.gui.register.overlap_rows import overlap_rows
 from cloudet.data.markers import load_markers
 from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.scene_content import SceneContent
 from cloudet.register import overlaps
 from cloudet.register.overlaps import load_edges_for_browser, overlap_settings_changed
 from cloudet.register.position_edits import cone_files
@@ -227,7 +228,7 @@ class Positions:
             self.win.set_card(f"<b>SCAN {d[1]}</b> · {'registered' if d[1] in self.win.transforms else 'not registered'}",
                               [("Move to position…", self.edits.move_selected, "Change position")],
                               tip=f"cloud: {s.cloud if s else ''}")
-            self.win.view3d.show_focus({"scans": [d[1]], "points": [], "lines": [], "label": d[1]})
+            self.win.view3d.show_focus(SceneContent(scans=(d[1],), label=d[1]))
             return
         r = self.row((d[1], d[2]))
         if r is None:

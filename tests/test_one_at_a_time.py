@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from cloudet.ui.one_at_a_time import OneAtATime
+from cloudet.gui.common.one_at_a_time import OneAtATime
 
 
 def _queue():

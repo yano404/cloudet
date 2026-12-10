@@ -23,16 +23,13 @@ class MarkerActions:
     class_changed: Callable
     show_warnings: Callable
     scan_filter_changed: Callable
-    enter_observations: Callable | None = None
 
 
 class MarkersDock(QDockWidget):
     """Build the marker observations and controls for a scan workspace."""
 
     def __init__(self, parent, commands):
-        has_manual_entry = commands.enter_observations is not None
-        super().__init__("Markers" if has_manual_entry else "Markers of this scan", parent)
-        self._manual = has_manual_entry
+        super().__init__("Markers of this scan", parent)
         self.setObjectName("dockMarkers")
         self.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         self.setStyleSheet(UI_STYLE)
@@ -40,19 +37,11 @@ class MarkersDock(QDockWidget):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(8)
-        if self._manual:
-            heading = QLabel("MARKERS")
-            heading.setObjectName("sectionTitle")
-            layout.addWidget(heading)
         layout.addLayout(self._summary(commands))
         layout.addLayout(self._filters(commands))
-        tooltip = (
-            "Double-click: a sticker opens its scan and circle; another class opens Enter markers… at that row."
-            if self._manual else "Double-click a sticker to open its scan and circle."
-        )
-        self.table = MarkerObservations(on_open=commands.open_row, tooltip=tooltip)
-        if not self._manual:
-            self.table.model().layoutChanged.connect(commands.scan_filter_changed)
+        self.table = MarkerObservations(on_open=commands.open_row,
+                                        tooltip="Double-click a sticker to open its scan and circle.")
+        self.table.model().layoutChanged.connect(commands.scan_filter_changed)
         layout.addWidget(self.table, stretch=1)
         layout.addLayout(self._buttons(commands))
         self.setWidget(page)
@@ -103,10 +92,9 @@ class MarkersDock(QDockWidget):
         self.diameter.valueChanged.connect(commands.options_changed)
         self.sigma.valueChanged.connect(commands.options_changed)
         self.include_warned.toggled.connect(commands.options_changed)
-        if not self._manual:
-            self.all_scans = QCheckBox("all scans")
-            self.all_scans.toggled.connect(commands.scan_filter_changed)
-            row.addWidget(self.all_scans)
+        self.all_scans = QCheckBox("all scans")
+        self.all_scans.toggled.connect(commands.scan_filter_changed)
+        row.addWidget(self.all_scans)
         return row
 
     def _buttons(self, commands):
@@ -115,16 +103,6 @@ class MarkersDock(QDockWidget):
         refresh.setObjectName("secondaryBtn")
         refresh.clicked.connect(commands.refresh)
         buttons.addWidget(refresh)
-        if self._manual:
-            enter = QPushButton("Enter markers…")
-            enter.setObjectName("secondaryBtn")
-            enter.setToolTip(
-                "Type, paste or read (CSV) marker observations measured outside the point clouds, "
-                "e.g. contact-probe cones, in each scan's frame. Saved to registration/markers.json "
-                "(stickers are kept; previous file → .bak)."
-            )
-            enter.clicked.connect(commands.enter_observations)
-            buttons.addWidget(enter)
         self.measure = QPushButton("Measure marker points")
         self.measure.setObjectName("secondaryBtn")
         self.measure.setToolTip(
@@ -136,18 +114,10 @@ class MarkersDock(QDockWidget):
         buttons.addWidget(self.measure)
         self.export = QPushButton("Export markers…")
         self.export.setObjectName("primaryBtn")
-        if self._manual:
-            self.export.setToolTip(
-                "Write the markers to registration/markers.json: the exported circles of all scans as "
-                "stickers, and the hand-entered markers (Enter markers…) as they are in the table "
-                "(previous file → .bak). Saving the scans (Ctrl+S) writes the same, without asking; this button "
-                "asks first and lists what is not written."
-            )
-        else:
-            self.export.setToolTip(
-                "Write the stickers from all scans to registration/markers.json and keep the cones. "
-                "This button previews the export and lists what cannot be written."
-            )
+        self.export.setToolTip(
+            "Write the stickers from all scans to registration/markers.json and keep the cones. "
+            "This button previews the export and lists what cannot be written."
+        )
         self.export.clicked.connect(commands.export)
         buttons.addWidget(self.export)
         return buttons

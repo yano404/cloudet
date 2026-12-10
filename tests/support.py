@@ -1,7 +1,7 @@
 """Helpers the tests share and cloudet does not use: a group writer for fixtures, short readers, an
 in-memory repository, and the GLS merge of planes the reduction is checked against.
 
-``tests/`` is on the path (as for ``panel_stubs``): ``from support import save_group``.
+``tests/`` is on the path: ``from support import save_group``.
 """
 
 from __future__ import annotations

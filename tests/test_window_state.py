@@ -4,7 +4,7 @@ import pytest
 
 
 def _view_state(log):
-    from cloudet.ui.window_state import WindowState
+    from cloudet.gui.mark.state import WindowState
 
     w = WindowState()
     w._view_prepare = lambda: log.append("prepare")

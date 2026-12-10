@@ -14,7 +14,6 @@ from cloudet.gui.mark.constants import DEPTH_TIP
 from cloudet.gui.mark.group_tree import GroupTree
 from cloudet.gui.mark.plane_actions import PlaneActions
 
-
 class Browser:
     """The Mark controls, cloud access and tree for one project window."""
 
@@ -120,11 +119,8 @@ class Browser:
         Groups (the model) and reduction steps (kept per scan by
         ``enter_scan``) are not touched.
         """
-        self.win.frame_panel.replace_view_frame(None)  # the 3D view follows its notification
-        if self.win.reduction is not None:
-            self.win.reduction_panel.clear_reduction_preview()
-            self.win.reduction_panel.clear_reduction_actors()
-            self.win.measure_panel.clear_overlays()
+        self.win.refresh_status_default()
+        self.win.view_inputs_changed()
         self.reset_pick_tools()
         self.win.feature_panel.reset_cloud_candidates()
         self.win.uv_panel.uv_fit_circle_btn.setChecked(False)
@@ -184,7 +180,6 @@ class Browser:
         )
         project_row.addWidget(self.browse_project_btn)
         project_layout.addLayout(project_row)
-        self.win.scans_panel.build_scan_row(project_layout)
         layout.addWidget(project_card)
 
     def _build_source_card(self, layout: QVBoxLayout) -> None:
@@ -270,13 +265,6 @@ class Browser:
         pick_layout.addWidget(self.snap_front_cb)
         layout.addWidget(pick_card)
         self.pick_card = pick_card
-
-
-    def show_measure_pick(self, measure: bool) -> None:
-        """Show Mark-specific plane fit options only in Mark."""
-        for control in (self.multiplane_cb, self.autofit_cb, self.snap_front_cb):
-            if control is not None:
-                control.setVisible(not measure)
 
     def _build_depth_card(self, layout: QVBoxLayout) -> None:
         """DEPTH: stepping a pick nearer / farther on the view ray."""

@@ -44,27 +44,36 @@ class ReviewOperations:
 
     def open_face(self, look, index, placement):
         """Open a face of the active overlap after its data is ready."""
-        request = self._prepare(look, index, placement, self.positions.highlight)
-        if request is not None:
+        selection = None if look is None else (look.source, look.target, index, placement)
+        self.window.project_state.select("review", selection)
+        face = self._face(look, index)
+        if self.positions.same_look(look):
+            self.positions.highlight(index)
+        request = self._prepare(look, index, placement, face)
+        if request is None:
+            self.window.review_left_behind()
+        else:
             self._start(request, self._show_selected)
 
     def refresh_displayed(self):
         """Recalculate the displayed face without changing the active dock."""
         view = self.window.face_review
-        request = self._prepare(view.look, view.face_index, view.placement)
+        face = self._face(view.look, view.face_index)
+        request = self._prepare(view.look, view.face_index, view.placement, face)
         if request is not None:
             self._start(request, self._show_refreshed)
 
-    def _prepare(self, look, index, placement, highlight=None):
-        window = self.window
+    @staticmethod
+    def _face(look, index):
         faces = named_faces(look.found) if look is not None else ()
         if not 0 <= index < len(faces):
             raise UserError("choose an overlap first (its faces are found when it is chosen)")
-        face = faces[index]
+        return faces[index]
+
+    def _prepare(self, look, index, placement, face):
+        window = self.window
         root = Path(window.project_root)
         window.status_now(overlap_review.review_start_message(root, look, index, placement, surface=face.kind))
-        if highlight is not None and self.positions.same_look(look):
-            highlight(index)
         if face.kind == "curved":
             window.status(f"face {LABELS[index]}: not for this surface (its shape is not told: a plane or a cylinder is reviewed)")
             return None
@@ -76,13 +85,11 @@ class ReviewOperations:
 
     def _start(self, request, show):
         window = self.window
-        window.project_state.select("review", request.selection)
         pose_id = None if request.registration is None else request.registration.get("adjustment_id")
         inputs = window.project_state.request("review", request.selection, (pose_id, request.rules))
 
         def done(result):
-            if (window.project_state.selections.get("review") == request.selection
-                    and window.settings.rules == request.rules):
+            if window.settings.rules == request.rules:
                 show(request, result)
 
         window.start_job("review", request.calculate, done, inputs=inputs)
@@ -94,7 +101,8 @@ class ReviewOperations:
         view.mark_current(current)
 
     def _show_selected(self, request, result):
-        if not self.positions.is_current(request.look):
+        if (self.window.project_state.selections.get("review") != request.selection
+                or not self.positions.is_current(request.look)):
             return
         self._present(request, result, self.positions.look_result, True)
         self.window.dockset.raise_("review")
@@ -107,6 +115,6 @@ class ReviewOperations:
         if (view.look is not request.look or (view.face_index, view.placement) != (request.index, request.placement)
                 or Path(window.project_root) != request.root or window.run_name() != request.solution):
             return
-        current = self.positions.is_current(request.look)
+        current = view.current and self.positions.is_current(request.look)
         self._present(request, result, self.positions.look_result if current else request.look, current)
         window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.")

@@ -324,12 +324,3 @@ def migrate_markers_doc(doc: dict) -> dict | None:
         obs.append(d)
     out["observations"] = obs
     return out
-
-
-# Columns of a row without a header, in this order (the first five required).
-
-
-def manual_observations(root: str | Path) -> list:
-    """The hand-entered (non-sticker) observations of ``markers.json``."""
-    ms = load_markers(root)
-    return [] if ms is None else [o for o in ms.observations if o.kind != STICKER_CLASS]

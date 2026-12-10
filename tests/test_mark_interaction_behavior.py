@@ -67,7 +67,7 @@ def test_delete_removes_the_selected_group(mark, project, monkeypatch):
 
 def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
     """MK-019"""
-    from cloudet.ui import scans_panel
+    from cloudet.gui.mark import sticker_panel as scans_panel
 
     root, points = project
     group = put_sticker(mark, points, name="RETRY_ME")

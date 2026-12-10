@@ -88,9 +88,6 @@ class PlaneActions:
     def pick_point(self, picked_point, *_):
         """Dispatch a 3D hit to the current workspace's pick operation."""
         world = np.asarray(picked_point, dtype=np.float64)
-        if self.win.review_panel.active():  # Register and Measure: a face on every checked scan (no group is made)
-            self.win.guard(lambda: self.win.review_panel.pick_at(world))
-            return
         self.win.guard(lambda: self._start_pick_at(world))
 
     def _start_pick_at(self, world: np.ndarray):
@@ -110,9 +107,6 @@ class PlaneActions:
 
     def cycle_pick_depth(self, delta: int):
         """Choose another surface along the last pick ray."""
-        if self.win.review_panel.active():  # Register and Measure: the next surface of the face pick
-            self.win.review_panel.cycle(delta)
-            return
         ray = self._pick_ray
         if ray is None:
             raise UserError("no depth candidates — press P to pick first")
@@ -278,9 +272,6 @@ class PlaneActions:
 
     def fit_active_group(self):
         """Fit the group or named face currently selected."""
-        if self.win.workspace == "measure":
-            self.win.faces_panel.fit_selected()
-            return
         self.win.run_mark_operation(self._fit_active_steps())
 
     def _fit_active_steps(self):
@@ -340,11 +331,6 @@ class PlaneActions:
         saved yet first (D83).
         """
         if self.save_pending_export is not None and self.save_pending_export():
-            return
-        if self.win.workspace == "measure":
-            self.win.faces_panel.save_pending()
-            for sid in self.win.model.save_all(phase="measure"):
-                self.win.status(f"{sid}: Measure groups saved")
             return
         if self.win.model is None or self.win.model.open_sid is None:
             raise UserError("open a scan first")

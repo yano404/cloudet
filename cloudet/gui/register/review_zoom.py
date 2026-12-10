@@ -23,6 +23,7 @@ class ReviewZoom:
         self._zoom_style()
         render_while_visible(self.zoom)
         self._zoom_drawn = None
+        self._section_position = None
         self._zoom_camera_set = False
         self._zoom_refit = False
 
@@ -87,12 +88,14 @@ class ReviewZoom:
         f = self.data.face
         drawn = self.data.zoom_gaps()
         step = self.plane_step() if f is not None else None
-        key = (id(f), self.data.focus, tuple((id(g), self.colour(g.scan)) for g in drawn), self.data.k, self.data.cross_u, self.data.cross_v,
+        key = (id(f), self.data.focus, tuple((id(g), self.colour(g.scan)) for g in drawn), self.data.k,
                self.data.show_bins, self.data.show_planes, step, self.point_size())
         if key == self._zoom_drawn:
+            self.update_sections()
             return
         self._zoom_drawn = key
         z.clear()
+        self._section_position = None
         if f is None:
             z.render()
             return
@@ -125,9 +128,7 @@ class ReviewZoom:
         lo_h, hi_h = (np.quantile(np.concatenate(hz), [0.002, 0.998])) if hz else (0.0, 0.0)
         if self.data.show_planes:
             self._draw_planes(f, step, float(lo_h) * 1e3, float(hi_h) * 1e3)
-        for along in ("u", "v"):  # the cross at height 0
-            a, e = self.data.line_ends(along)
-            z.add_mesh(pv.Line((a[0], a[1], 0), (e[0], e[1], 0)), color="black", line_width=3, name=f"line_{along}", render=False)
+        self._place_sections()
         span = max(hi_u - lo_u, hi_v - lo_v)
         if not self._zoom_camera_set:  # from the pick's lower edge (u right as at the pick), looking down a little
             c = np.array([(lo_u + hi_u) / 2, (lo_v + hi_v) / 2, 0.0])
@@ -141,6 +142,27 @@ class ReviewZoom:
             self._fit_zoom((lo_u, hi_u, lo_v, hi_v, min(lo_h * k, 0.0), max(hi_h * k, 0.0)))
             self._zoom_refit = False
         z.render()
+
+    def update_sections(self):
+        """Move the height-zero cross without re-uploading the displayed scan points."""
+        if self.data.face is not None and self._place_sections():
+            self.zoom.render()
+
+    def _place_sections(self):
+        position = self.data.cross_u, self.data.cross_v
+        if position == self._section_position:
+            return False
+        for along in ("u", "v"):
+            start, end = self.data.line_ends(along)
+            line = pv.Line((*start, 0.0), (*end, 0.0))
+            name = f"line_{along}"
+            actor = self.zoom.actors.get(name)
+            if actor is None:
+                self.zoom.add_mesh(line, color="black", line_width=3, name=name, render=False)
+            else:
+                actor.GetMapper().SetInputData(line)
+        self._section_position = position
+        return True
 
     def _fit_zoom(self, bounds) -> None:
         """Fill the zoomed view with the box (parallel projection), the direction kept: its corners

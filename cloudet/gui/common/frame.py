@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup, QDockWidget, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolBar, QWidget,
@@ -101,18 +101,33 @@ class WorkspaceLayout:
         self.docks = docks
         self.default = default_layout
         self.ready = False
-        self._size_after_show = False
+        self._default_before_show = False
+        self._active = None
+        self._placement = 0
 
     def initialize(self, workspace):
         """Load the first workspace's layout before the first show."""
-        self._size_after_show = not self.docks.restore(workspace)
-        if self._size_after_show:
+        self.activate(workspace)
+        self._default_before_show = not self.restore(workspace)
+        if self._default_before_show:
             self.reset(workspace)
         self.docks.show_workspace(workspace)
         self.ready = True
 
+    def activate(self, workspace):
+        """Limit queued placement to the workspace currently shown."""
+        if workspace != self._active:
+            self._active = workspace
+            self._placement += 1
+
+    def restore(self, workspace):
+        """Restore a saved layout and invalidate earlier placement requests."""
+        self._placement += 1
+        return self.docks.restore(workspace)
+
     def arrange(self, workspace):
         """Apply the default layout while preserving the outer window size."""
+        self._placement += 1
         size = self.window.size()
         self.docks.arrange(self.default)
         self.docks.show_workspace(workspace)
@@ -123,15 +138,21 @@ class WorkspaceLayout:
         self.docks.forget(workspace)
         self.arrange(workspace)
 
-    def shown(self):
+    def shown(self, workspace):
         """Complete placement once the native window has its real bounds."""
-        from PySide6.QtCore import QTimer
+        revision = self._placement
+        use_default_sizes = self._default_before_show
+        self._default_before_show = False
 
-        # Qt allocates final dock sizes and floating window bounds after Show.
-        QTimer.singleShot(0, self.window, self.docks.bring_back_lost)
-        if self._size_after_show:
-            self._size_after_show = False
-            QTimer.singleShot(0, self.window, lambda: self.docks.apply_sizes(self.default))
+        def settle():
+            if self._active != workspace or self._placement != revision or not self.window.isVisible():
+                return
+            self.docks.bring_back_lost(workspace)
+            if use_default_sizes:
+                self.docks.apply_sizes(self.default)
+
+        # Qt assigns floating-window bounds and dock sizes after Show.
+        QTimer.singleShot(0, self.window, settle)
 
 
 class WorkspaceNavigation:

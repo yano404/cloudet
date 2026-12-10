@@ -216,16 +216,18 @@ class MarkerTools:
         if dlg is not None:
             dlg.close()
 
-    def _candidates_target(self) -> tuple[dict, dict]:
+    def _candidates_target(self) -> tuple[dict, dict] | None:
         """The group and plane the candidates were found on (not the active
         ones: the user may have selected another face meanwhile)."""
         source = self._feat_target
+        if source is None:
+            return None
         group = self.win.get_group(source.group) if source.scan == self.win.open_scan else None
         plane = self.win.uv_panel.find_plane(group, source.plane)
         if (plane is None or self.win.face_entity_key(plane) != source.geometry
                 or self.win.full_points is not source.points or group["indices"] is not source.indices
                 or self._feature_params() != source.params or self._feature_diameter() != source.diameter):
-            raise UserError("the face these candidates were found on has changed; detect again")
+            return None
         return group, plane
 
     def _acceptance_steps(self, fits):
@@ -234,7 +236,10 @@ class MarkerTools:
             return
         if self._feat_side is None or self._feat_target is None:
             raise UserError("no detection to accept; run Detect on face first")
-        group, support = self._candidates_target()
+        target = self._candidates_target()
+        if target is None:
+            raise UserError("the face these candidates were found on has changed; detect again")
+        group, support = target
         cloud, indices = self.win.full_points, group["indices"]
         plane, plane_index = plane_from_json(support), int(support.get("plane_index", 0))
         features = self.win.settings.features
@@ -397,10 +402,8 @@ class MarkerTools:
                 circle_label(c),
                 color,
             )
-        source = self._feat_target
-        if source is None or (source.scan, source.group, source.plane) != (
-            self.win.open_scan, g["id"], int(p.get("plane_index", 0)),
-        ):
+        target = self._candidates_target()
+        if target is None or target[0]["id"] != g["id"] or target[1]["plane_index"] != p["plane_index"]:
             return
         for i, f in enumerate(self._feat_candidates):
             hi = i == self._feat_highlight

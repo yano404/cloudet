@@ -30,7 +30,7 @@ def qapp():
 
 @pytest.fixture
 def window(qapp, tmp_path, monkeypatch):
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
     from cloudet.register import overlaps as edges_mod
 
     _photo_project(tmp_path)
@@ -138,7 +138,7 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
 
 def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_path_factory):
     from cloudet.data.photogrammetry import photogrammetry_path
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.common.errors import UserError
 
     w = window
     before = photogrammetry_path(w.project_root).read_bytes()
@@ -192,7 +192,7 @@ def test_a_probe_value_without_sigma_is_told_not_counted_as_a_notice(tmp_path):
 
 
 def test_the_table_dialog_counts_no_notice_for_the_file_default(window):
-    from cloudet.app2.table_dialog import TableDialog
+    from cloudet.gui.register.table_dialog import TableDialog
 
     w = window
     dlg = TableDialog(w, w.inputs, "cones")
@@ -205,7 +205,7 @@ def test_the_table_dialog_counts_no_notice_for_the_file_default(window):
 
 
 def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_was(window):
-    from cloudet.app2.table_dialog import TableDialog
+    from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.data.photo_edits import load_point_edits
     from cloudet.data.photogrammetry import load_photogrammetry
 
@@ -227,9 +227,9 @@ def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_wa
 
 
 def test_the_photogrammetry_table_does_not_overwrite_a_file_saved_meanwhile(window):
-    from cloudet.app2.table_dialog import TableDialog
+    from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.common.errors import UserError
 
     w = window
     dlg = TableDialog(w, w.inputs, "photogrammetry")
@@ -243,8 +243,8 @@ def test_the_photogrammetry_table_does_not_overwrite_a_file_saved_meanwhile(wind
 
 
 def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
-    from cloudet.app2.table_dialog import TableDialog
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.register.table_dialog import TableDialog
+    from cloudet.gui.common.errors import UserError
 
     w = window
     dlg = TableDialog(w, w.inputs, "photogrammetry")
@@ -259,7 +259,7 @@ def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
 
 
 def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
-    from cloudet.app2.name_rules_dialog import NameRulesDialog
+    from cloudet.gui.register.name_rules_dialog import NameRulesDialog
     from cloudet.data.objects import load_objects
     from support import instrument_name_rules
     from cloudet.data.store import CloudetSettings, save_settings
@@ -284,7 +284,7 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
 def test_use_is_a_check_box_on_the_left_and_pasting_rows_without_a_header_reads_as_before(window):
     from PySide6.QtCore import Qt
 
-    from cloudet.app2.table_dialog import TableDialog
+    from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.register.reference_points import parse_rows
 
     w = window

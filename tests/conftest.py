@@ -3,7 +3,7 @@
 The window catches every exception of a user action (``guard``, dialog slot
 wrappers, worker threads) so that it keeps running; caught there, a bug
 would only print a traceback and the test would pass. Those sites call
-:func:`cloudet.ui.errors.report_exception`; this file listens to it, and to
+:func:`cloudet.gui.common.errors.report_exception`; this file listens to it, and to
 ``sys.excepthook`` / ``threading.excepthook`` (an exception in a Qt slot
 outside ``guard``, or in a thread), and fails the test that caused it.
 

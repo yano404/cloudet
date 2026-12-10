@@ -6,3 +6,6 @@ DEPTH_TIP = (
     "When only one candidate exists, < and > are disabled.\n"
     "Press P first, then use < > only when overlap exists."
 )
+
+# Accent used for the open scan in the Browser tree.
+OPEN_SCAN_ACCENT = "#2c5aa0"

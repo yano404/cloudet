@@ -3,7 +3,7 @@ real-window scenarios' own process (tests/app_scenarios.py): one place, so
 both see the same things.
 
 - :func:`catch_gui_exceptions`: an exception the window caught
-  (:func:`cloudet.ui.errors.report_exception`), one in a Qt slot outside
+  (:func:`cloudet.gui.common.errors.report_exception`), one in a Qt slot outside
   ``guard`` (``sys.excepthook``) and one in a thread (``threading.excepthook``)
   are recorded, so the test can fail.
 - :func:`isolate_user_state`: the dock layouts go to a file in ``tmp`` (not
@@ -27,7 +27,7 @@ CLIPBOARD_TEXT = "scan_a\tT1\t1\t2\t3\n"
 def catch_gui_exceptions(record: Record) -> Callable[[], None]:
     """Install the three hooks; returns the function that removes them."""
     try:
-        from cloudet.ui.errors import add_listener
+        from cloudet.gui.common.errors import add_listener
     except ImportError:  # GUI extras not installed
         remove = lambda: None  # noqa: E731
     else:
@@ -71,18 +71,13 @@ def isolate_user_state(tmp: Path) -> Callable[[], None]:
         value = os.environ.pop(key)
         undo.append(lambda k=key, v=value: os.environ.__setitem__(k, v))
     try:
-        import cloudet.ui.workspace_panel as workspace_panel
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
     except ImportError:
         pass
     else:
-        layout = Path(tmp) / "layout.ini"
-        real_settings = workspace_panel.QSettings
-        workspace_panel.QSettings = lambda *_a: QSettings(str(layout), QSettings.IniFormat)
-        undo.append(lambda: setattr(workspace_panel, "QSettings", real_settings))
-        try:  # the new window's docks too
-            import cloudet.app2.docks as new_docks
+        try:
+            import cloudet.gui.common.docks as new_docks
 
             real_new = new_docks.layout_settings
             new_docks.layout_settings = lambda: QSettings(str(Path(tmp) / "new_window_layout.ini"), QSettings.IniFormat)

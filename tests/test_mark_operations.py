@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QPushButton, QWidget
 
 from cloudet.data.project_state import ProjectState
 from cloudet.gui.mark.operations import MarkInputs, MarkOperations
-from cloudet.ui.app_common import InputGate
+from cloudet.gui.mark.session_ui import InputGate
 from test_mark_behavior import project, tree_row, window
 from test_mark_interaction_behavior import add_second_scan
 

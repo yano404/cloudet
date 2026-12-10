@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import QAbstractEventDispatcher, QEventLoop, QTimer, Qt
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QPlainTextEdit, QPushButton, QTreeWidgetItemIterator
 
-from cloudet.app2.window import NewWindow
+from cloudet.gui.window import NewWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.markers import load_markers, markers_path
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans

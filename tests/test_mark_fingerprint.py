@@ -19,10 +19,10 @@ def _other_window_saves_a_cone(root):
 def test_save_in_mark_writes_the_cones_of_the_file_and_refuses_after_a_change_meanwhile(qapp, project, tmp_path,  # noqa: F811
                                                                                      monkeypatch):
     from cloudet.data.markers import load_markers
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.common.errors import UserError
 
     root, _ = _cones_project(project, tmp_path)
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
 
     win = NewWindow(root)
     try:

@@ -242,11 +242,3 @@ def export_markers(root: str | Path, merged: StickerMerge, *, based_on: str | No
             raise ChangedMeanwhile("markers.json's cones changed since Mark read them (saved from another window?): "
                                    "markers.json was not written")
         return save_markers(root, merged.markers)
-
-
-def manual_changes(old: Sequence, new: Sequence) -> tuple[int, int, int]:
-    """``(added, changed, removed)`` hand-entered observations from ``old`` to
-    ``new``, by (scan, marker, class)."""
-    a = {(o.scan, o.marker, o.kind): o for o in old}
-    b = {(o.scan, o.marker, o.kind): o for o in new}
-    return (len(b.keys() - a.keys()), sum(1 for k in a.keys() & b.keys() if a[k] != b[k]), len(a.keys() - b.keys()))

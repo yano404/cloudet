@@ -35,7 +35,7 @@ cloudet = "cloudet.cli:main"
 include = ["cloudet*"]
 
 [tool.setuptools.package-data]
-cloudet = ["ui/assets/*"]
+cloudet = ["gui/common/assets/*"]
 
 [tool.pytest.ini_options]
 # The shared error fixture also reports exceptions caught by worker callbacks.

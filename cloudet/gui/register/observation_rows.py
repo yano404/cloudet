@@ -7,6 +7,16 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.cone_sources import is_polyworks_cones, source_file
+from cloudet.data.markers import load_markers
+from cloudet.data.overlap_exclusions import load_edge_exclusions
+from cloudet.data.photogrammetry import load_matches, load_photogrammetry
+from cloudet.data.position_migration import resolve_position
+from cloudet.data.scans import load_scans
+from cloudet.register import overlaps as edges_mod
+from cloudet.register.adjustment_inputs import edge_acceptance
+from cloudet.register.photo_matching import excluded_groups, photo_group
+
 __all__ = ["ObsRow", "observation_rows", "pair_text", "short_scan", "TEST_NOTE"]
 
 TEST_NOTE = "σ obs = prior σ of the observation; the test uses σ obs / √(weight scale)"
@@ -66,8 +76,6 @@ def photo_sigma(p, file_sigma, params) -> str:
 
 def sticker_pairs(root):
     """Read active photogrammetry pairs indexed by sticker."""
-    from cloudet.data.photogrammetry import load_matches
-
     try:
         matches = load_matches(root)
     except (OSError, ValueError):
@@ -78,29 +86,26 @@ def sticker_pairs(root):
 def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) -> list[ObsRow]:
     """Every observation of the project's inputs as a row; ``doc``: the adjustment whose residuals and tests are
     shown (None: before adjusting, those columns empty)."""
-    from cloudet.data.overlap_exclusions import load_edge_exclusions
-    from cloudet.register import overlaps as edges_mod
-    from cloudet.data.markers import load_markers
-    from cloudet.data.cone_sources import is_polyworks_cones, source_file
-    from cloudet.register.photo_matching import excluded_groups, photo_group
-    from cloudet.data.photogrammetry import load_matches, load_photogrammetry
-    from cloudet.data.scans import load_scans
-
     root = Path(root)
     doc = doc or {}
-    rows: list[ObsRow] = []
-    fitted = {(o["scan"], o["marker"]): o for o in doc.get("observations", [])}
-    ms = load_markers(root)
     scans = load_scans(root) if scans is None else scans
     positions = {} if scans is None else scans.position_representatives()
+
+    def position_ids(*scan_ids):
+        return tuple(dict.fromkeys(scans.get(scan).position_key for scan in scan_ids if scans is not None and scan in scans))
+
+    rows, seen = _marker_rows(root, params, doc, scans, positions, position_ids)
+    rows.extend(_photo_rows(root, params, doc, seen, position_ids))
+    rows.extend(_overlap_rows(root, params, doc, scans, positions, position_ids))
+    return rows
+
+
+def _marker_rows(root, params, doc, scans, positions, position_ids):
+    rows = []
+    fitted = {(obs["scan"], obs["marker"]): obs for obs in doc.get("observations", [])}
+    ms = load_markers(root)
     pairs_by_marker = sticker_pairs(root)
-
-    def position_ids(*ids):
-        return tuple(dict.fromkeys(scans.get(s).position_key for s in ids if scans is not None and s in scans))
-
     seen: dict[str, list[str]] = {}
-    from cloudet.data.position_migration import resolve_position
-
     for o in ms.observations if ms is not None else ():
         if scans is not None:
             o = resolve_position(scans, o)
@@ -151,6 +156,11 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
                            note_editable=note_editable, differs=bool(doc) and in_doc != bool(use and used), source=o.source,
                            position_ids=keys, photogrammetry=photo))
 
+    return rows, seen
+
+
+def _photo_rows(root, params, doc, seen, position_ids):
+    rows = []
     try:
         points = load_photogrammetry(root)
     except (OSError, ValueError):
@@ -196,8 +206,11 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
                            differs=bool(doc) and (pt.name in fitted_photo) != (status == "use"),
                            position_ids=position_ids(*scans_of)))
 
-    from cloudet.register.adjustment_inputs import edge_acceptance
+    return rows
 
+
+def _overlap_rows(root, params, doc, scans, positions, position_ids):
+    rows = []
     in_doc = {(e["source"], e["target"]): e for e in doc.get("edges", [])}
     try:
         exclusions = load_edge_exclusions(root)

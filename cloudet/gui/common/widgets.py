@@ -6,7 +6,6 @@ import numpy as np
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QToolButton,
@@ -261,13 +260,3 @@ def reset_tree_widget(tree: QTreeWidget) -> None:
     tree.setCurrentItem(None)
     while tree.topLevelItemCount():
         tree.takeTopLevelItem(0)
-
-
-def combo_id(combo: QComboBox | None) -> str | None:
-    """The id (item data, as text) of a combo box's current choice; None when nothing or a placeholder is chosen."""
-    if combo is None or combo.currentIndex() < 0:
-        return None
-    data = combo.currentData()
-    if data is None:
-        return None
-    return str(data)

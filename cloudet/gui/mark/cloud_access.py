@@ -177,13 +177,6 @@ class CloudAccess(QObject):
             )
             if answer != QMessageBox.Yes:
                 return
-        if not self.win.scans_panel.confirm_drop_faces(f"Save them before switching to {path}?"):
-            return
-        if not self.win.scans_panel.confirm_drop_reduction(f"Save them before switching to {path}?"):
-            return
-        if not self.win.scans_panel.confirm_drop_markers(f"Export them before switching to {path}?"):
-            return
-
         path.mkdir(parents=True, exist_ok=True)
         with self.win.batch_view_updates():  # prepared and drawn once, for the new project
             self.view.reset_scan_view()
@@ -222,7 +215,6 @@ class CloudAccess(QObject):
         if isinstance(prepared, Exception):
             raise prepared
         if prepared is None:
-            self.win.pump()
             self.win.replace_cloud(read_ply_xyz(path), path=path)
         else:
             self.win.replace_cloud(prepared.points, path=path, display=prepared.display,
@@ -364,7 +356,6 @@ class CloudAccess(QObject):
             f"decimating {len(self.win.full_points):,} points for display "
             f"({resolved}) ..."
         )
-        self.win.pump()
         xyz = display_xyz(
             self.win.full_points,
             voxel,

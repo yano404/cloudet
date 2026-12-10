@@ -114,7 +114,7 @@ def test_export_cannot_write_into_another_open_project(tmp_path, capsys):
 
 def test_read_only_window_reports_the_interrupted_update(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
 
     stop_update(tmp_path)
     app = QApplication.instance() or QApplication([])

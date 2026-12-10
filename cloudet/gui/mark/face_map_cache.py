@@ -11,7 +11,7 @@ import numpy as np
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.data.schema import plane_from_json
 from cloudet.gui.common.errors import UserError
-from cloudet.mark.face_maps import face_samples, plane_uv_data
+from cloudet.mark.face_maps import face_samples, plane_uv_data, region_samples
 
 NO_CLOUD = "Open the scan's cloud to see residuals."
 PLANE_NO_MAP = "Not enough inliers for residual plots."
@@ -130,18 +130,25 @@ class FaceMapCache:
         self.publish(entry, request, data)
         return data["uv"]
 
-    def samples(self, group, entry):
-        """Read the current map's per-point coordinates, computing them on demand."""
-        slot = self.host.aux(entry)
-        existing = slot.get("uv_samples")
-        if existing is not None:
-            return existing
-        local = slot.get("uv_local_idx")
-        if local is None or not len(local) or not len(self.host.full_points):
+    def region_request(self, group, entry, bounds, threshold):
+        """Capture the input for sampling and counting a rectangle on a worker."""
+        slot = self.lookup(group, entry)
+        if slot is None or not len(self.host.full_points):
             raise UserError("u–v samples missing; Fit the plane again first")
-        points = self.host.full_points[group["indices"]]
+        local = slot.get("uv_local_idx")
+        if local is None or not len(local):
+            raise UserError("u–v samples missing; Fit the plane again first")
+        cached = slot.get("uv_samples")
+        points, indices = self.host.full_points, group["indices"]
+        basis, options = slot.get("uv_basis"), dict(entry)
         display = self._display()
         backend = self.host.settings.detection.compute_backend
-        samples = face_samples(points, entry, local, slot.get("uv_basis"), display.bin_mm, backend)
-        slot["uv_samples"] = samples
-        return samples
+
+        def calculate():
+            samples = cached if cached is not None else face_samples(
+                points[indices], options, local, basis, display.bin_mm, backend,
+            )
+            selected, histogram = region_samples(samples, bounds, threshold)
+            return samples, selected, histogram
+
+        return calculate

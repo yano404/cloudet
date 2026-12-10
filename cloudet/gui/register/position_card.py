@@ -5,6 +5,7 @@ from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.core.se3 import transform_point
+from cloudet.gui.common.scene_content import LabelledPoint, SceneContent
 
 CONE_COLOUR = "#b45309"
 PAIRED_STICKER = "#193b78"
@@ -89,29 +90,37 @@ class PositionCard:
         view = self.win.view3d
         matrices = view.registered()
         representative = next((s.id for s in members if s.id in matrices), None)
-        points, symbols = [], []
+        points = []
         if representative:
             transform = matrices[representative]
-            rows = (files.get(filename, []) if filename else [o for xs in files.values() for o in xs])
-            for obs in rows:
-                if marker and marker != obs.marker:
-                    continue
-                points.append((transform_point(transform, np.asarray(obs.xyz)), CONE_COLOUR, obs.marker))
-                symbols.append("cross")
+            visible = files.items() if filename is None else ((filename, files.get(filename, [])),)
+            for file_name, rows in visible:
+                for observation in rows:
+                    if marker and marker != observation.marker:
+                        continue
+                    position = transform_point(transform, np.asarray(observation.xyz))
+                    key = ("cone", file_name, observation.scan, observation.marker)
+                    points.append(LabelledPoint(key, position, CONE_COLOUR, observation.marker, symbol="cross"))
         for name, observations in stickers.items():
             if sticker is not None and sticker != name:
                 continue
             pair = membership.pairs.get(name)
-            for obs in observations:
-                transform = matrices.get(obs.scan)
-                if transform is not None:
-                    points.append((transform_point(transform, np.asarray(obs.xyz)), PAIRED_STICKER if pair else UNPAIRED_STICKER,
-                                   f"{name} · {pair.photo}" if pair else name))
-                    symbols.append("filled_circle" if pair else "circle")
-        view.show_focus({"scans": [s.id for s in members], "points": points, "point_symbols": symbols, "lines": [],
-                         "point_sizes": {i: SELECTED_MARK_SIZE for i, symbol in enumerate(symbols) if sticker and symbol != "cross"},
-                         "label": f"{label} · cones × · stickers ● paired, ○ unpaired",
-                         "scan_colour": view.colour(representative) if representative else None})
+            for observation in observations:
+                transform = matrices.get(observation.scan)
+                if transform is None:
+                    continue
+                position = transform_point(transform, np.asarray(observation.xyz))
+                colour = PAIRED_STICKER if pair else UNPAIRED_STICKER
+                label_text = f"{name} · {pair.photo}" if pair else name
+                symbol = "filled_circle" if pair else "circle"
+                key = ("sticker", observation.scan, name)
+                points.append(LabelledPoint(key, position, colour, label_text,
+                                            size=SELECTED_MARK_SIZE if sticker else None, symbol=symbol))
+        view.show_focus(SceneContent(
+            scans=tuple(scan.id for scan in members), points=tuple(points),
+            label=f"{label} · cones × · stickers ● paired, ○ unpaired",
+            uniform_scan_colour=view.colour(representative) if representative else None,
+        ))
 
     def update_pose(self, members=None):
         """Show the latest Pre-check precision for this position."""

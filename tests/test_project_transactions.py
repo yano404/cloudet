@@ -1,6 +1,7 @@
 """Regression checks for durable project records and window state."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from threading import Barrier, Event
 
@@ -43,23 +44,28 @@ def test_two_pending_group_allocations_have_different_ids(tmp_path):
     assert len(set(ids)) == 2
 
 
-def test_adjust_versions_describe_the_markers_read_by_the_worker(window, qapp, monkeypatch):
+def test_adjust_versions_describe_the_markers_read_by_the_worker(project, monkeypatch):
     from cloudet.data.input_versions import input_versions
-    from cloudet.register import results
-    from cloudet.data.markers import MarkerSet, load_markers, save_markers
+    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+    from cloudet.data.settings import load_settings
+    from cloudet.register import adjustment_job
 
-    real = results.adjust_project
+    save_markers(project, MarkerSet([Observation("a", "T1", (0, 0, 0))], sigma_mm=0.03))
+    before = input_versions(project)["markers"]
+    write_project = adjustment_job.project_writer
 
-    def adjusted(root, *args, **kwargs):
-        markers = load_markers(root) or MarkerSet()
-        rows = [replace(o, note="updated") for o in markers.observations]
-        save_markers(root, replace(markers, observations=rows))
-        return real(root, *args, **kwargs)
+    @contextmanager
+    def update_before_reading(root):
+        with write_project(root):
+            markers = load_markers(root)
+            rows = [replace(o, note="updated") for o in markers.observations]
+            save_markers(root, replace(markers, observations=rows))
+            yield
 
-    monkeypatch.setattr(results, "adjust_project", adjusted)
-    window.adjust()
-    _wait(qapp, lambda: window.pending is not None)
-    assert window.pending[2]["markers"] == input_versions(window.project_root)["markers"]
+    monkeypatch.setattr(adjustment_job, "project_writer", update_before_reading)
+    _, versions = adjustment_job.adjustment_with_inputs(project, load_settings(project).registration)
+    assert versions["markers"] != before
+    assert versions["markers"] == input_versions(project)["markers"]
 
 
 def test_second_open_cannot_edit_the_project(tmp_path):
@@ -123,8 +129,8 @@ def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeyp
 
 
 def test_read_only_window_disables_adjust_and_leaves_settings_unchanged(window, monkeypatch):
-    from cloudet.app2.window import NewWindow
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.window import NewWindow
+    from cloudet.gui.common.errors import UserError
 
     monkeypatch.setattr(NewWindow, "_warn_project_open", lambda *_: None)
     root = window.project_root

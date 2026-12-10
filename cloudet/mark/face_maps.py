@@ -112,3 +112,13 @@ def face_samples(points, entry, local, basis, bin_mm, backend):
         "local_idx": np.asarray(local, dtype=np.int32),
         "basis": "minrect",
     }
+
+
+def region_samples(samples, bounds, threshold_mm):
+    """Give the fit and histogram the same points within a face rectangle."""
+    u_min, u_max, v_min, v_max = bounds
+    u, v = samples["u"], samples["v"]
+    inside = (u >= u_min) & (u <= u_max) & (v >= v_min) & (v <= v_max)
+    indices = np.asarray(samples["local_idx"][inside], dtype=np.int64)
+    histogram = residual_hist_from_r(samples["r"][inside], threshold_mm=threshold_mm)
+    return indices, histogram

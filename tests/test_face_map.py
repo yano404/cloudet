@@ -7,8 +7,7 @@ import numpy as np
 import pytest
 
 from cloudet.gui.mark import face_map_cache
-from mark_face_testbed import make_face
-from test_feature_gui import sticker_face
+from mark_face_testbed import make_face, sticker_face
 
 
 def test_map_generation_does_not_run_in_the_selection_event(make_face, monkeypatch):
@@ -214,13 +213,17 @@ def test_closing_drops_the_waiting_map_request(make_face, qtbot, monkeypatch):
         return calculate(*args, **kwargs)
 
     monkeypatch.setattr(face_map_cache, "plane_uv_data", block_first_request)
-    trial = make_face(sticker_face([]), wait=False)
+    def save_faces(trial):
+        plane = {**trial.planes[0], "d": 0.02}
+        trial.mark.append_entity(trial.group_id, "plane", plane)
+        trial.mark.scans_panel.ms_save_all_scans()
+        trial.choose_plane(0)
+
+    trial = make_face(sticker_face([]), wait=False, configure=save_faces)
     try:
         qtbot.waitUntil(entered.is_set)
-        plane = {**trial.planes[0], "d": 0.02}
-        index = trial.mark.append_entity(trial.group_id, "plane", plane)
-        trial.choose_plane(index)
-        trial.mark.model.discard_all()
+        trial.choose_plane(1)
+        assert not trial.mark.scans_panel.ms_dirty()
     finally:
         release.set()
     assert trial.window.close()

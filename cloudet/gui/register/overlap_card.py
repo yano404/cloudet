@@ -1,5 +1,6 @@
 """Show ICP diagnostics and the faces of the selected overlap."""
 
+from dataclasses import replace
 from pathlib import Path
 from time import monotonic
 
@@ -7,6 +8,7 @@ import numpy as np
 from PySide6.QtGui import QColor
 
 from cloudet.core.se3 import transform_point, transform_rows
+from cloudet.gui.common.scene_content import CameraFit, CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 from cloudet.register import overlap_residuals, overlap_review
 
@@ -50,8 +52,8 @@ class OverlapCard:
         self._included = None if row.by_rule else (
             not row.excluded, lambda on: self.positions.include(row.pair) if on else self.positions.exclude(row.pair))
         self.win.set_card("<br>".join(self._summary), [], check=self._included, tip=self._tip)
-        self.win.view3d.show_focus({"scans": [row.source, row.target], "points": [], "lines": [],
-                                    "scan_opacity": GHOST_SCAN_OPACITY, "label": f"overlap {row.label()}"})
+        self.win.view3d.show_focus(SceneContent(scans=(row.source, row.target), scan_opacity=GHOST_SCAN_OPACITY,
+                                                label=f"overlap {row.label()}"))
         self.win.table.set_kind("ICP overlap")
         if row.status == "ok":
             self.look(row.pair)
@@ -151,20 +153,20 @@ class OverlapCard:
             points = transform_rows(transform, found.points)
             grey = self.look_labels < 0
             if grey.any():
-                clouds.append((points[grey], UNFACED, FAINT_POINT_SIZE))
+                clouds.append(CloudMark("unfaced", points[grey], UNFACED, FAINT_POINT_SIZE))
             for index, face in enumerate(faces):
                 xyz = points[self.look_labels == index]
                 colour = face_colour(index)
-                clouds.append((xyz, colour, FACE_POINT_SIZE))
-                targets.append((index, xyz, False))
+                clouds.append(CloudMark(index, xyz, colour, FACE_POINT_SIZE, front=True))
+                targets.append(PickTarget(index, xyz))
                 position = transform_point(transform, np.asarray(face.anchor if face.anchor is not None else face.centroid))
-                labels.append((position, colour, f"face {LABELS[index]} · {face.n_points / max(found.n_overlap, 1):.0%}"))
+                text = f"face {LABELS[index]} · {face.n_points / max(found.n_overlap, 1):.0%}"
+                labels.append(LabelledPoint(index, position, colour, text, symbol="circle", front=True))
         row = self.positions.row((look.source, look.target))
-        return {"scans": [look.source, look.target], "points": labels, "lines": [], "on_pick": self.picked_in_3d,
-                "front_marks": True, "front_clouds": range(len(clouds) - len(targets), len(clouds)),
-                "point_symbols": ["circle"] * len(labels), "clouds": clouds, "click_marks": targets,
-                "scan_opacity": GHOST_SCAN_OPACITY, "fit": "points" if labels else None,
-                "label": f"overlap {row.label() if row else ''} · the ICP's points by face (grey: no face)"}
+        return SceneContent(scans=(look.source, look.target), points=tuple(labels), clouds=tuple(clouds),
+                            targets=tuple(targets), on_pick=self.picked_in_3d, scan_opacity=GHOST_SCAN_OPACITY,
+                            fit=CameraFit.MARKS if labels else CameraFit.SCANS,
+                            label=f"overlap {row.label() if row else ''} · the ICP's points by face (grey: no face)")
 
     def _show_point_counts(self, found):
         self._details = self._summary.copy()
@@ -223,12 +225,13 @@ class OverlapCard:
 
     def highlight(self, index):
         """Emphasize the chosen face and keep the camera."""
-        if self.look_spec is not None:
-            colour = face_colour(index)
-            clouds = [(xyz, tint, HIGHLIGHT_POINT_SIZE) if tint == colour else (xyz, _dimmed(tint), FAINT_POINT_SIZE)
-                      for xyz, tint, _ in self.look_spec["clouds"]]
-            self.win.view3d.restyle({**self.look_spec, "clouds": clouds, "fit": None, "keep_camera": True,
-                                     "label": self.look_spec["label"] + f" · face {LABELS[index]} chosen (the others faint)"})
+        scene = self.look_spec
+        if scene is not None:
+            clouds = tuple(replace(cloud, size=HIGHLIGHT_POINT_SIZE) if cloud.key == index
+                           else replace(cloud, colour=_dimmed(cloud.colour), size=FAINT_POINT_SIZE)
+                           for cloud in scene.clouds)
+            label = scene.label + f" · face {LABELS[index]} chosen (the others faint)"
+            self.win.view3d.restyle(replace(scene, clouds=clouds, fit=CameraFit.KEEP, label=label))
 
     def picked_in_3d(self, index):
         """Open Review for a face selected in the 3D view."""

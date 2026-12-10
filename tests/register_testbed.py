@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from cloudet.app2.window import NewWindow
+from cloudet.gui.window import NewWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.markers import MarkerSet, Observation, save_markers

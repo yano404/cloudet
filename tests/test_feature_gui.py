@@ -10,32 +10,8 @@ from PySide6.QtWidgets import QDialog, QMessageBox
 from cloudet.core.circle import Circle
 from cloudet.gui.mark.marker_quality import sigma_text
 from cloudet.mark.stickers import marker_point
-from mark_face_testbed import make_face
+from mark_face_testbed import RADIUS_MM, STICKERS, make_face, sticker_face
 from window_actions import button
-
-RADIUS_MM = 10.16
-STICKERS = ((-25., -20., 0.31), (25., 18., 0.30))
-
-
-def sticker_face(features=STICKERS):
-    """Return a slightly tilted surface with raised or recessed marks and sampled rims."""
-    random = np.random.default_rng(0)
-    xy = random.uniform(-60., 60., (216_000, 2))
-    heights = 0.0003 * xy[:, 0] + random.normal(0., 0.015, len(xy))
-    keep = np.ones(len(xy), dtype=bool)
-    for x, y, height in features:
-        inside = np.hypot(xy[:, 0] - x, xy[:, 1] - y) < RADIUS_MM
-        heights[inside] += height
-        keep &= ~inside | (random.random(len(xy)) < 0.3)
-    points = [np.column_stack((xy[keep], heights[keep]))]
-    for x, y, _ in features:
-        angle = random.uniform(0., 2 * np.pi, 1_500)
-        rim_x = x + RADIUS_MM * np.cos(angle)
-        rim_y = y + RADIUS_MM * np.sin(angle)
-        rim_z = 0.0003 * rim_x + random.normal(0., 0.015, len(angle))
-        points.append(np.column_stack((rim_x, rim_y, rim_z)))
-    return np.vstack(points)
-
 
 def rim_face(centers=((0., 0.),), *, raise_face=0., missing=None):
     """Add well sampled rims, optionally raised local faces or missing points."""

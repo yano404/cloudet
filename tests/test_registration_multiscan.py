@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import numpy as np
@@ -388,15 +387,13 @@ def _with_stickers(root):
 
 def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):
     """Export markers… with hand-entered markers (as the Markers dock does)."""
-    from cloudet.data.markers import manual_observations
-
     def export(manual):
         export_markers(root, sticker_table(root, [], manual=manual)[1])
 
     root = _root(tmp_path)
     _with_stickers(root)
     export([Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3.2))])
-    assert [o.marker for o in manual_observations(root)] == ["T1", "T1"]
+    assert [o.marker for o in load_markers(root).observations if o.kind == "cone"] == ["T1", "T1"]
     export([Observation("scan_6", "T2", (4, 5, 6), sigma_mm=0.02, note="probe")])
     m = load_markers(root)
     assert [(o.kind, o.scan, o.marker) for o in m.observations] == [("cone", "scan_6", "T2"), ("sticker", "scan_5", "P1")]
@@ -431,83 +428,30 @@ def test_hand_entered_markers_are_checked(tmp_path):
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget  # noqa: E402
 
-from cloudet.core.plyio import read_ply_xyz  # noqa: E402
-from cloudet.data.store import CloudetSettings  # noqa: E402
-from cloudet.ui.app_common import AppCommonMixin  # noqa: E402
-from cloudet.ui.edit_state import EditStateMixin  # noqa: E402
-from cloudet.ui.scans_panel import MultiScanPanel  # noqa: E402
-from panel_stubs import (  # noqa: E402
-    GroupsStandIn,
-    ReductionStandIn,
-    RegistrationStandIn,
-    RenderStandIn,
-    UvStandIn,
-    ReviewStandIn,
-    WorkspaceStandIn,
-)
+from cloudet.gui.window import NewWindow  # noqa: E402
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    app = QApplication.instance() or QApplication([])
-    yield app
+@pytest.fixture
+def open_mark(qapp):
+    windows = []
 
+    def open_project(root):
+        window = NewWindow(root)
+        windows.append(window)
+        window.show()
+        messages = []
+        window.statusBar().messageChanged.connect(messages.append)
+        window.raise_errors = True
+        window.set_workspace("mark")
+        host = window.mark_host
+        host.status_messages = messages
+        return host
 
-class _Scans(MultiScanPanel):
-    def _ms_ask_unsaved(self, action, dirty=None):
-        return self.win.answers.pop(0)  # scripted answers instead of a dialog
-
-
-class _Groups(GroupsStandIn):
-    """Cloud loading only (no Groups dock)."""
-
-    def load_cloud(self, *, ensure_grid=None):
-        win = self.win
-        pts = read_ply_xyz(win.cloud_edit_path)
-        from cloudet.ui.window_state import display_key
-
-        win._set_cloud(pts, path=win.cloud_edit_path, display=pts[: min(10, len(pts))],
-                       display_key=display_key(win.settings.view))
-
-    def save_all_groups(self):
-        self.win.scans_panel.ms_save_all_scans()
-
-
-class _Harness(QMainWindow, EditStateMixin, AppCommonMixin):
-    """Scan row + Markers dock; cloud I/O and drawing reduced to the essentials."""
-
-    def __init__(self, root: Path):
-        super().__init__()
-        self.scans_panel = _Scans(self)
-        self.groups_panel = _Groups(self)
-        self.render_panel = RenderStandIn(self)
-        self.uv_panel = UvStandIn(self)
-        self.reduction_panel = ReductionStandIn(self)
-        self.workspace_panel = WorkspaceStandIn(self)
-        self.review_panel = ReviewStandIn(self)
-        self.registration_panel = RegistrationStandIn(self)
-        self.project_dir = root
-        self.answers: list[str] = []
-        self.status_messages: list[str] = []
-        self.settings = CloudetSettings()
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        self.scans_panel.build_scan_row(lay)
-        self.setCentralWidget(w)
-        self.scans_panel._build_markers_dock()
-        self.scans_panel.ms_setup(root)
-
-    def status(self, msg):
-        self.status_messages.append(str(msg))
-
-    def guard(self, fn, *, busy=True):
-        return fn()
-
-    def _update_source_meta(self):
-        pass
+    yield open_project
+    for window in windows:
+        window.mark_host.model.discard_all()
+        window.close()
 
 
 def _set_groups(win, dicts):
@@ -523,15 +467,16 @@ def _choose(win, sid):
 
 
 def _rows(win):
-    t = win.scans_panel.sc_tree
-    return {t.topLevelItem(i).data(0, Qt.UserRole): t.topLevelItem(i) for i in range(t.topLevelItemCount())}
+    tree = win.tree
+    return {row.data(0, Qt.UserRole)[1]: row
+            for index in range(tree.topLevelItemCount()) if (row := tree.topLevelItem(index)).data(0, Qt.UserRole)}
 
 
-def test_project_open_opens_the_fixed_scan_with_its_cloud(qapp, tmp_path):
+def test_project_open_opens_the_fixed_scan_with_its_cloud(open_mark, tmp_path):
     """The scan shown as open is: its groups and its cloud."""
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
-    win = _Harness(root)
+    win = open_mark(root)
     assert win.open_scan == "scan_5"
     assert len(win.full_points) == 100
     assert len(win.groups) == 1 and win.groups[0]["fit"]["circles"]
@@ -539,21 +484,21 @@ def test_project_open_opens_the_fixed_scan_with_its_cloud(qapp, tmp_path):
     assert len(win.full_points) == 100 and len(win.groups) == 1
 
 
-def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(qapp, tmp_path):
+def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(open_mark, tmp_path):
     """A cloud on a disk not mounted: the project still opens (groups, markers); Open loads it later."""
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     (root / "ply" / "scan_5.ply").rename(root / "ply" / "away.ply")
-    win = _Harness(root)
+    win = open_mark(root)
     assert win.open_scan == "scan_5" and len(win.full_points) == 0 and len(win.groups) == 1
     assert any("groups only, its cloud is not found" in m for m in win.status_messages)
 
 
-def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
+def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
-    win = _Harness(root)
-    assert win.ms_row.isVisibleTo(win) and list(_rows(win)) == ["scan_5", "scan_6"]
+    win = open_mark(root)
+    assert list(_rows(win)) == ["scan_5", "scan_6"]
     assert win.open_scan == "scan_5" and len(win.full_points) == 100
 
     _choose(win, "scan_5")
@@ -577,32 +522,32 @@ def test_switching_keeps_session_and_save_all_writes_all(qapp, tmp_path):
     assert win.groups[0]["name"] == "G0"
 
     # Save All writes every dirty scan (here scan_5).
-    win.groups_panel.save_all_groups()
+    win.scans_panel.ms_save_all_scans()
     assert not win.scans_panel.ms_dirty()
     assert len(load_scan_docs(root, "scan_5")) == 1
-    assert _rows(win)["scan_5"].text(2) == "1"
+    assert _rows(win)["scan_5"].text(1) == "1 markers"
 
     # Empty scan_6 in session, then Save All clears it on disk.
     _choose(win, "scan_6")
     _set_groups(win, [])
     assert win.scans_panel.ms_dirty()
-    win.groups_panel.save_all_groups()
+    win.scans_panel.ms_save_all_scans()
     assert not win.scans_panel.ms_dirty()
     assert load_scan_docs(root, "scan_6") == []
 
 
-def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(qapp, tmp_path):
+def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(open_mark, tmp_path):
     """Mark's Save (Ctrl+S) gathers every scan's stickers again and writes markers.json: what Export markers…
     writes (layout design K6), without asking; a circle not written stays in the table with why."""
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
     save_markers(root, MarkerSet([Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3.1))]))
-    win = _Harness(root)
+    win = open_mark(root)
     _choose(win, "scan_5")
     nodot = dict(_feature(1, (300.0, 0.0, 0.0)), dot=_dot((300.0, 0.0, 0.0), None))  # no marker point: not written
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (100.0, 0.0, 0.0)), nodot]}}])
-    win.groups_panel.save_all_groups()
+    win.scans_panel.ms_save_all_scans()
     m = load_markers(root)
     expected = sticker_table(root, ["scan_5", "scan_6"])[1].markers  # the export's content from the saved groups
     assert m.observations == expected.observations
@@ -614,11 +559,11 @@ def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(qapp, tmp_
     assert [r.sticker.source for r in rows if r.sticker is not None and not r.sticker.used] == ["G0/cir1"]
     # nothing to save: markers.json is not written again
     before = markers_path(root).stat().st_mtime_ns
-    win.groups_panel.save_all_groups()
+    win.scans_panel.ms_save_all_scans()
     assert markers_path(root).stat().st_mtime_ns == before
 
 
-def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_saved(qapp, tmp_path):
+def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_saved(open_mark, tmp_path):
     """Review of K6: Ctrl+S writes without asking, so a scan whose group cannot be read must not lose the stickers
     an earlier export wrote for it (none of its circles written, its stickers kept, said); and an unchanged
     markers.json is not written again (its .bak keeps the last real change)."""
@@ -632,11 +577,11 @@ def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_save
     rows, merged = sticker_table(root, ["scan_5", "scan_6"])
     assert any("scan_6: group" in w and "kept as they are" in w for w in merged.warnings), merged.warnings
     assert sorted((o.scan, o.marker) for o in merged.markers.observations) == before
-    win = _Harness(root)
+    win = open_mark(root)
     _choose(win, "scan_5")
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (100.2, 0.0, 0.0))]}}])
-    win.groups_panel.save_all_groups()
+    win.scans_panel.ms_save_all_scans()
     assert sorted((o.scan, o.marker) for o in load_markers(root).observations) == before
     bak = markers_path(root).with_name("markers.json.bak")
     kept = bak.read_bytes()
@@ -660,25 +605,13 @@ def test_writing_the_same_markers_again_leaves_markers_json_and_its_bak_alone(tm
     assert load_markers(root).observations[0].xyz == (1, 2, 4)
 
 
-def test_saving_writes_the_hand_entered_markers_not_written_yet_even_with_no_scan_to_save(qapp, tmp_path):
-    """Review of K6: Enter markers… rows not written yet are something to save (Mark's notice says Save writes
-    them)."""
-    root = _root(tmp_path)
-    _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
-    win = _Harness(root)
-    _choose(win, "scan_5")
-    win.scans_panel._mk_manual_pending = [Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3))]
-    win.scans_panel.ms_save_all_scans()
-    assert sorted((o.kind, o.scan, o.marker) for o in load_markers(root).observations if o.kind == "cone") == [
-        ("cone", "scan_5", "T1"), ("cone", "scan_6", "T1")]
-    assert win.scans_panel._mk_manual_pending is None
 
 
-def test_new_folder_starts_a_multiscan_project(qapp, tmp_path):
+def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
     root = tmp_path / "new"
     root.mkdir()
-    win = _Harness(root)
-    assert win.ms_row.isVisibleTo(win) and list(_rows(win)) == [None]
+    win = open_mark(root)
+    assert not _rows(win)
     assert not win.scans_panel.ms_import_act.isEnabled() and win.scans_panel.ms_add_files_act.isEnabled()
 
     data = tmp_path / "data"
@@ -690,61 +623,36 @@ def test_new_folder_starts_a_multiscan_project(qapp, tmp_path):
     assert win.project_dir == scan_dir(root, "scan_5") and win.scans_panel.ms_import_act.isEnabled()
     assert list(_rows(win)) == ["scan_5", "scan_6"]
 
-    win.scans_panel._ms_open_cloud(data / "s_6.ply")
+    win.scans_panel.open_startup_cloud(data / "s_6.ply")
     assert win.open_scan == "scan_6" and len(win.full_points) == 26
     write_ply_xyz(data / "s_7.ply", np.zeros((27, 3)))
-    win.scans_panel._ms_open_cloud(data / "s_7.ply")
-    assert win.open_scan == "scan_7" and len(_rows(win)) == 3
+    win.scans_panel.open_startup_cloud(data / "s_7.ply")
+    assert win.open_scan == "scan_6" and list(_rows(win)) == ["scan_5", "scan_6", "scan_7"]
+    _choose(win, "scan_7")
+    assert win.open_scan == "scan_7" and len(win.full_points) == 27
 
 
-def test_scans_list_toggles_overlays_and_opens_scans(qapp, tmp_path):
-    root = _root(tmp_path, ids=("scan_5", "scan_6", "scan_7"))
-    _save_project(scan_dir(root, "scan_6"), [_feature(0, (1, 2, 3)), _feature(1, (5, 2, 3))])
-    win = _Harness(root)
-    _choose(win, "scan_5")
-    items = _rows(win)
-    assert items["scan_5"].text(0) == "scan_5  (open)" and items["scan_6"].text(2) == "2"
-    assert not items["scan_5"].flags() & Qt.ItemIsUserCheckable
-
-    items["scan_6"].setCheckState(0, Qt.Checked)
-    assert win.scans_panel._ms_overlay_ids == {"scan_6"}
-    items["scan_7"].setSelected(True)
-    assert win.scans_panel.ms_open_btn.isEnabled()
-    win.scans_panel._ms_open_selected()
-    assert win.open_scan == "scan_7"
-    rows = _rows(win)
-    assert not win.scans_panel.ms_open_btn.isEnabled()  # the selected scan is now the open one
-    assert rows["scan_6"].checkState(0) == Qt.Checked and rows["scan_5"].checkState(0) == Qt.Unchecked
-    rows["scan_6"].setCheckState(0, Qt.Unchecked)
-    assert win.scans_panel._ms_overlay_ids == set()
 
 
-def test_an_older_single_scan_folder_opens_as_a_project_without_scans(qapp, tmp_path):
+def test_an_older_single_scan_folder_opens_as_a_project_without_scans(open_mark, tmp_path):
     """Every project is a multi-scan project (decisions D57): an older single-scan folder (groups/ at
     its root, no scans.json) opens with no scan, says its groups are not read, and writes nothing."""
     d = tmp_path / "single"
     _save_project(d, [])
-    before = sorted(str(p.relative_to(d)) for p in d.rglob("*"))
-    win = _Harness(d)
+    before = {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()}
+    win = open_mark(d)
     assert win.project_root == d and win.scans_panel.project_scan_ids() == []
     assert not win.scans_panel.ms_dirty()
     assert any("older single-scan project" in m for m in win.status_messages)
-    assert sorted(str(p.relative_to(d)) for p in d.rglob("*")) == before
-    # --cloud does not turn it into a multi-scan project unasked
-    ply = tmp_path / "x.ply"
-    from cloudet.core.plyio import write_ply_xyz
-
-    write_ply_xyz(ply, np.zeros((10, 3)))
-    win.scans_panel._ms_open_cloud(ply)
-    assert sorted(str(p.relative_to(d)) for p in d.rglob("*")) == before
-    assert win.scans_panel.project_scan_ids() == [] and "not added" in win.status_messages[-1]
+    assert win.outer.close()
+    assert {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()} == before
 
 
-def test_clear_all_stays_empty_across_switch(qapp, tmp_path):
+def test_clear_all_stays_empty_across_switch(open_mark, tmp_path):
     """Unsaved clear-all must remain empty (and dirty) after A→B→A."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
-    win = _Harness(root)
+    win = open_mark(root)
     win.scans_panel._ms_switch("scan_5", load_cloud=True)
     assert len(win.groups) == 1
     _set_groups(win, [])
@@ -754,11 +662,11 @@ def test_clear_all_stays_empty_across_switch(qapp, tmp_path):
     assert win.model.is_dirty("scan_5")
 
 
-def test_switch_restores_active_group_id(qapp, tmp_path):
+def test_switch_restores_active_group_id(open_mark, tmp_path):
     """Returning to a scan must reselect a group (Fit / UV need active_group_id)."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
-    win = _Harness(root)
+    win = open_mark(root)
     win.scans_panel._ms_switch("scan_5", load_cloud=True)
     win.model.add_group(np.arange(5), name="extra")
     win.model.select(0, "circle", 0)
@@ -770,10 +678,10 @@ def test_switch_restores_active_group_id(qapp, tmp_path):
     assert win.model.doc().next_group_id == 2
 
 
-def test_closed_scan_marker_count_uses_session(qapp, tmp_path):
+def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
     """Browser counts for a closed scan must reflect unsaved session edits."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
-    win = _Harness(root)
+    win = open_mark(root)
     win.scans_panel._ms_switch("scan_5", load_cloud=True)
     _set_groups(win, [
         {
@@ -787,18 +695,18 @@ def test_closed_scan_marker_count_uses_session(qapp, tmp_path):
     assert win.scans_panel.ms_marker_count("scan_5") == 1
 
 
-def test_dirty_query_does_not_mutate_session(qapp, tmp_path):
+def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
     """Dirty checks, counts and previews never change the edit state."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
-    win = _Harness(root)
+    win = open_mark(root)
     win.scans_panel._ms_switch("scan_5", load_cloud=True)
     docs = dict(win.model._docs)
     win.scans_panel._ms_dirty_sids()
     win.scans_panel.ms_dirty()
     win.scans_panel.ms_marker_count("scan_6")
     win.scans_panel._markers_refresh()
-    win.scans_panel._ms_fill_scan_list()
+    win.groups_panel.refresh_tree()
     assert win.model._docs == docs
     with pytest.raises(TypeError):
         win.groups[0]["name"] = "x"  # views are read-only
@@ -806,16 +714,16 @@ def test_dirty_query_does_not_mutate_session(qapp, tmp_path):
         win.active_group_id = 3
 
 
-def test_scan_switch_reuses_cloud_from_ram_cache(qapp, tmp_path):
+def test_scan_switch_reuses_cloud_from_ram_cache(open_mark, tmp_path):
     """Switching back to a scan must not re-read its PLY."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"), n_points=50)
-    win = _Harness(root)
+    win = open_mark(root)
     win._n_displayed = 0
     loads = {"n": 0}
 
-    def counting_load(*, ensure_grid=None):
+    def counting_load(*, prepared=None):
         loads["n"] += 1
-        from cloudet.ui.window_state import display_key
+        from cloudet.gui.mark.state import display_key
 
         win._set_cloud(np.zeros((50, 3)), path=win.cloud_edit_path, display=np.zeros((10, 3)),
                        display_key=display_key(win.settings.view), grid=object())  # grid: stand-in
@@ -832,43 +740,11 @@ def test_scan_switch_reuses_cloud_from_ram_cache(qapp, tmp_path):
     assert win.grid is not None
 
 
-def test_measure_phase_uses_measure_folder_and_register_cache(qapp, tmp_path):
-    root = _root(tmp_path)
-    _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
-    win = _Harness(root)
-    _choose(win, "scan_5")
-    assert win.project_dir == scan_dir(root, "scan_5")
-    assert win.scans_panel.scan_cache_dir() == scan_dir(root, "scan_5")
-    assert win.markers_dock.isVisibleTo(win)
-    assert _rows(win)["scan_5"].text(2) == "1"  # one circle
-
-    _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
-                       "fit": {"planes": [_plane()], "circles": [_feature(0, (1, 0, 0))]}}])
-    win.answers = ["save"]
-    win.scans_panel.ms_set_phase(PHASE_MEASURE)
-    assert win.phase == PHASE_MEASURE
-    assert win.project_dir == measure_dir(root, "scan_5")
-    assert win.scans_panel.scan_cache_dir() == scan_dir(root, "scan_5")
-    assert win.groups == ()  # measure folder empty
-    assert not win.markers_dock.isVisibleTo(win)
-    assert not win.scans_panel.ms_import_act.isEnabled()
-    assert win.scans_panel.sc_tree.headerItem().text(2) == "Groups"
-    assert len(load_scan_docs(root, "scan_5")) == 1  # Register groups untouched
-
-    _set_groups(win, [{"id": 0, "name": "Det", "indices": np.arange(10),
-                       "fit": {"planes": [_plane()], "circles": []}}])
-    win.answers = ["save"]
-    win.scans_panel.ms_set_phase(PHASE_REGISTER)
-    assert win.project_dir == scan_dir(root, "scan_5")
-    assert len(win.groups) == 1 and win.groups[0]["fit"]["circles"]
-    assert len(load_phase_docs(root, "scan_5", PHASE_MEASURE)) == 1
-    assert win.markers_dock.isVisibleTo(win)
 
 
 def test_the_report_says_which_circles_fitting_by_hand_can_fix(tmp_path):
     """A rim fit whose finish failed: fit it by hand; one without silver-dot
     points: fitting does not help."""
-    from cloudet.data.scans import Scan, ScanSet
     from cloudet.register.report import _not_exported
 
     root = _root(tmp_path)

@@ -10,7 +10,7 @@ from support import read_project_json
 
 @pytest.fixture
 def mark_window(qapp, tmp_path):
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
 
     win = NewWindow(_photo_project(tmp_path))
     win.raise_errors = True
@@ -110,14 +110,8 @@ def test_escape_cancels_marker_fitting_in_face(mark_window, qtbot):
 def test_mark_layout_is_independent_and_view_restores_each_dock(mark_window, qapp, monkeypatch):
     from PySide6.QtCore import Qt
 
-    from cloudet.app2 import docks
-    from cloudet.app2.window import NewWindow
-    from cloudet.ui import workspace_panel
-
-    def old_settings(*args):
-        pytest.fail("Mark read or wrote the old window's layout settings")
-
-    monkeypatch.setattr(workspace_panel, "QSettings", old_settings)
+    from cloudet.gui.common import docks
+    from cloudet.gui.window import NewWindow
     win = mark_window
     host = win.mark_host
     assert host.geometry() == win.pages.contentsRect()
@@ -226,7 +220,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
 
     from cloudet.data.store import load_group_doc
     from cloudet.data.markers import load_markers
-    from cloudet.ui import scans_panel
+    from cloudet.gui.mark import sticker_panel as scans_panel
 
     win = mark_window
     host = win.mark_host
@@ -338,11 +332,11 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
 def test_register_refuses_pending_stickers_after_reopening(mark_export_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
     from cloudet.data.store import load_group_doc
     from cloudet.data.markers import load_markers
-    from cloudet.ui import scans_panel
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.mark import sticker_panel as scans_panel
+    from cloudet.gui.common.errors import UserError
 
     win = mark_export_window
     host = win.mark_host
@@ -391,8 +385,8 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
 def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_export_window, monkeypatch):
     from cloudet.data.store import load_group_doc
     from cloudet.data.markers import load_markers
-    from cloudet.ui import scans_panel
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.mark import sticker_panel as scans_panel
+    from cloudet.gui.common.errors import UserError
 
     win = mark_export_window
     host = win.mark_host
@@ -438,56 +432,18 @@ def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch
     assert not any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
 
 
-def test_finished_register_job_is_applied_after_mark_stops_pumping(mark_window, qapp):
+def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):
     win = mark_window
-    host = win.mark_host
-    calls = []
+    results = []
     with win.mark_command():
-        host.pumping = 1
-        try:
-            assert not win.guard(lambda: calls.append("unexpected"))
-        finally:
-            host.pumping = 0
-        win.start_job("test", lambda _cancelled: "complete", calls.append)
-        win.jobs["test"].wait()
-        qapp.processEvents()
-        assert calls == [] and "test" in win.jobs
-    assert calls == ["complete"] and "test" not in win.jobs
+        win.start_job("test", lambda _cancelled: "complete", results.append)
+        qtbot.waitUntil(lambda: not win.jobs["test"].isRunning())
+        assert results == []
+    qtbot.waitUntil(lambda: results == ["complete"])
 
 
-def test_mark_host_covers_calls_to_other_panels_in_the_legacy_sources(mark_window):
-    import ast
-    from pathlib import Path
-
-    from cloudet import ui as ui_package
-
-    host = mark_window.mark_host
-    stubs = ("reduction_panel", "measure_panel", "review_panel", "faces_panel", "registration_panel",
-             "across_scans_panel", "register_browser_panel", "residuals_panel")
-    panels = ("render_panel", "frame_panel",
-              "scans_panel", "workspace_panel", "app_common", "edit_state")
-    ui = Path(ui_package.__file__).parent
-    browser = ui.parent / "gui" / "mark"
-    sources = [ui / f"{module}.py" for module in panels]
-    sources.extend(browser / f"{module}.py" for module in (
-        "browser", "cloud_access", "group_tree", "plane_actions", "settings_panel", "face", "marker_tools",
-    ))
-    missing = []
-    for location in sources:
-        source = ast.parse(location.read_text(encoding="utf-8"))
-        for node in ast.walk(source):
-            if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Attribute):
-                continue
-            panel = node.value
-            if panel.attr in stubs and not callable(getattr(getattr(host, panel.attr), node.attr, None)):
-                missing.append(f"{location.name}:{node.lineno}: {panel.attr}.{node.attr}")
-    assert not missing, "The old Mark panels call methods missing on the host:\n" + "\n".join(missing)
-
-
-def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window, monkeypatch):
+def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window):
     from PySide6.QtWidgets import QPushButton
-
-    from cloudet.ui.markers_dialog import ManualMarkersDialog
 
     host = mark_window.mark_host
     blue = sorted(b.text() for b in host.findChildren(QPushButton) if b.objectName() == "primaryBtn")
@@ -498,8 +454,3 @@ def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window, monkeypa
     arrows = host.groups_panel.depth_prev_btn, host.groups_panel.depth_next_btn
     assert [b.objectName() for b in arrows] == ["depthArrow", "depthArrow"]
     assert host.uv_panel.uv_fit_circle_btn.isCheckable()  # its blue is the waiting state, kept
-
-    dlg = ManualMarkersDialog(host, [], [], lambda observations: True)
-    monkeypatch.setattr(dlg, "exec", lambda: 0)
-    host.scans_panel._markers_run_dialog(dlg)
-    assert not [b.text() for b in dlg.findChildren(QPushButton) if b.objectName() == "primaryBtn"]

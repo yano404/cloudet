@@ -51,6 +51,17 @@ def test_each_layer_imports_only_the_layers_below():
     assert not bad, "imports across layers:\n" + "\n".join(bad)
 
 
+def test_workspaces_share_only_the_common_widgets():
+    problems = []
+    for source, target in (("mark", "register"), ("register", "mark"), ("common", "mark"), ("common", "register")):
+        for path in (ROOT / "gui" / source).rglob("*.py"):
+            package = f"cloudet.gui.{target}"
+            if any(name == package or name.startswith(package + ".") for name in _imports(path)):
+                problems.append(str(path.relative_to(ROOT)))
+    assert not problems
+
+
+
 def test_calculation_modules_have_distinct_names():
     # Package-level entry points and constants have conventional names.
     modules = [p.stem for layer in ALLOWED if layer != "gui" for p in (ROOT / layer).glob("*.py")
@@ -59,13 +70,13 @@ def test_calculation_modules_have_distinct_names():
 
 
 def test_the_command_line_opens_the_window_only_when_asked():
-    """cloudet.cli imports the GUI lazily (cloudet.app2, inside the command that opens it)."""
+    """Import Qt only for a command that opens the window."""
     for path in sorted(ROOT.glob("cli*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         top = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
         names = [alias.name for node in top if isinstance(node, ast.Import) for alias in node.names]
         names += [node.module for node in top if isinstance(node, ast.ImportFrom) and node.module]
-        assert not [name for name in names if name.startswith(("cloudet.ui", "cloudet.app2", "cloudet.gui") + GUI)], path.name
+        assert not [name for name in names if name.startswith(("cloudet.gui",) + GUI)], path.name
 
 
 # Public names cloudet itself does not use, each with its reason. Do not add to this without one.
@@ -89,6 +100,8 @@ UNUSED_PUBLIC = {
     ("register/tables.py", "judgement"),
     # Explicit recovery can restore to a caller-selected folder.
     ("data/record_backups.py", "restore_record_backup"),
+    # The test runner subscribes to exceptions independently of the window.
+    ("gui/common/errors.py", "add_listener"),
 }
 
 

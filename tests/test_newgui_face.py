@@ -10,7 +10,7 @@ from test_newgui import _photo_project, _wait, qapp  # noqa: F401 - fixture
 
 @pytest.fixture
 def window(qapp, tmp_path):
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
 
     win = NewWindow(_photo_project(tmp_path))
     win.raise_errors = True

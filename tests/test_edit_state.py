@@ -12,7 +12,7 @@ pytest.importorskip("PySide6")
 
 from cloudet.mark.group_model import Group  # noqa: E402
 from support import InMemoryRepository  # noqa: E402
-from cloudet.ui.edit_state import EditStateMixin, EntityAux, entity_signature  # noqa: E402
+from cloudet.gui.mark.edit_state import EditStateMixin, EntityAux, entity_signature  # noqa: E402
 
 # Attributes owned by ProjectModel; UI code reads them, never assigns them.
 MODEL_OWNED = {
@@ -51,7 +51,7 @@ def test_ui_code_never_assigns_model_owned_state():
 class _W(EditStateMixin):
     def __init__(self, groups):
         self.redraws = []
-        self._init_edit_state(InMemoryRepository({("register", "s"): tuple(groups)}))
+        self.initialize_edit_state(InMemoryRepository({("register", "s"): tuple(groups)}))
         self.model.open_scan("s")
         self.redraws.clear()
 

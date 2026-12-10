@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QPlainTextEdit  # noqa: E402
 
-from cloudet.ui.long_message import LongMessage  # noqa: E402
+from cloudet.gui.common.long_message import LongMessage  # noqa: E402
 
 
 @pytest.fixture(scope="module")

@@ -55,7 +55,7 @@ def qapp():
 
 def _settle(qapp, w, timeout=120.0):
     t0 = time.time()
-    from cloudet.ui.workers import Worker
+    from cloudet.gui.common.workers import Worker
 
     while w.jobs or any(x.isRunning() for x in w.findChildren(Worker)) or \
             any(getattr(o, a, None) is not None for o in (w.objects_tab, w.scans_tab, w.view3d)
@@ -121,7 +121,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     from PySide6.QtGui import QHelpEvent
     from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabBar, QToolTip
 
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
     from cloudet.data.store import load_settings
 
     def unexpected_cursor(*_):

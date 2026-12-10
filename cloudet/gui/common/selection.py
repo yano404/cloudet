@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt, Signal
 
+from .scene_content import PickTarget
+
 # Pointer movement in Qt pixels allowed between the press and release.
 CLICK_MOVEMENT_PIXELS = 4
 # Screen distance in Qt pixels within which a mark can be selected.
@@ -47,8 +49,9 @@ class MarkSelection(QObject):
 def nearest_mark(marks, projection, size, pointer):
     """Find the nearest projected mark, using depth to break ties."""
     best, chosen = (MARK_RADIUS_PIXELS ** 2, float("inf")), None
-    for identifier, points, connected in marks:
-        positions = np.asarray(points, float).reshape(-1, 3)
+    for mark in marks:
+        target = mark if isinstance(mark, PickTarget) else PickTarget(*mark)
+        positions = np.asarray(target.points, float).reshape(-1, 3)
         if not len(positions):
             continue
         clip = positions @ projection[:, :3].T + projection[:, 3]
@@ -59,14 +62,14 @@ def nearest_mark(marks, projection, size, pointer):
         offset = screen - pointer
         distances = np.where(visible, np.sum(offset ** 2, axis=1), np.inf)
         depths = device[:, 2]
-        if connected and len(positions) > 1:
+        if target.connected and len(positions) > 1:
             between, between_depths = _distance_to_segments(screen, offset, visible, depths)
             distances = np.concatenate((distances, between))
             depths = np.concatenate((depths, between_depths))
         index = int(np.argmin(distances))
         score = (distances[index], depths[index])
         if score < best:
-            best, chosen = score, identifier
+            best, chosen = score, target.key
     return chosen
 
 

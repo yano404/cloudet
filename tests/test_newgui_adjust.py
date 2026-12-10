@@ -54,7 +54,7 @@ def _wait(qapp, cond, timeout=60.0):
 
 @pytest.fixture
 def window(qapp, project):
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
 
     w = NewWindow(project)
     w.raise_errors = True
@@ -160,7 +160,7 @@ def test_the_precheck_table_is_shown_in_the_middle(window, qapp):
 
 
 def test_closing_during_adjust_waits_for_it(qapp, project):
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
 
     w = NewWindow(project)
     w.raise_errors = True
@@ -172,7 +172,7 @@ def test_closing_during_adjust_waits_for_it(qapp, project):
 
 
 def test_findings_list_the_single_tests_by_p():
-    from cloudet.app2.summary import _overall_fit, single_tests
+    from cloudet.gui.register.summary import _overall_fit, single_tests
     from cloudet.data.scans import DevicePosition, ScanSet
 
     doc = {"observations": [{"scan": "scan_8", "marker": "T27", "kind": "cone", "test": {"p": 0.006, "dof": 3}},
@@ -196,7 +196,7 @@ def test_findings_list_the_single_tests_by_p():
 @pytest.fixture
 def adjusted(qapp, project):
     """The walls with a solution in use made before runs were recorded (transforms.json, no run record)."""
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
     from cloudet.data.store import load_settings, save_settings
     from cloudet.register.results import adjust_project
 
@@ -247,7 +247,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert sols[other].extra["excluded_edges"][0]["scans"] == ["a", "c"]
     w.solutions_tab.refresh()
     it = w.solutions_tab.items[other]
-    from cloudet.app2.solutions_tab import INPUTS_MARK, NAME
+    from cloudet.gui.register.solutions import INPUTS_MARK, NAME
 
     assert it.parent() is None and it.data(NAME, INPUTS_MARK) == ""
     header = w.solutions_tab.tree.headerItem()
@@ -458,7 +458,7 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp)
 
 def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
     w = adjusted
-    from cloudet.app2.solutions_tab import INPUTS_MARK, NAME
+    from cloudet.gui.register.solutions import INPUTS_MARK, NAME
     from cloudet.data.markers import MarkerSet, Observation, save_markers
 
     rid = _adjust_and_save(w, qapp, "base")
@@ -533,7 +533,7 @@ def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
 
 def test_a_name_taken_is_refused_before_the_solution_is_written(adjusted, qapp):
     from cloudet.data.solutions import load_solutions
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.common.errors import UserError
 
     w = adjusted
     _adjust_and_save(w, qapp, "base")
@@ -804,7 +804,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
 
 
 def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(adjusted, qapp):
-    from cloudet.app2.solutions_tab import INPUTS_MARK, NAME
+    from cloudet.gui.register.solutions import INPUTS_MARK, NAME
     from cloudet.register.solution_store import measure_solution, solution_doc, use_in_measure
     from cloudet.data.solutions import load_solutions
     from cloudet.data.registration_files import load_registration
@@ -830,7 +830,7 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(a
 def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(adjusted, qapp, monkeypatch):
     from cloudet.register import solution_store
     from cloudet.data.solutions import load_solutions
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.common.errors import UserError
 
     w = adjusted
     w.summary.buttons["Adjust"].click()
@@ -928,7 +928,7 @@ def test_a_second_compare_while_one_runs_is_refused(adjusted, qapp, monkeypatch)
     import time as _time
 
     from cloudet.register import solution_store
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.common.errors import UserError
 
     real = solution_store.compare_solutions
     monkeypatch.setattr(solution_store, "compare_solutions", lambda *a, **k: (_time.sleep(1.0), real(*a, **k))[1])
@@ -1389,18 +1389,18 @@ def test_the_table_s_d_are_each_placement_s_own(adjusted, qapp):
 
 
 def test_compare_scales_are_1_2_5_times_a_power_of_ten():
-    from cloudet.app2.solutions_tab import CompareView
+    from cloudet.gui.register.comparison_marks import _scale, _scale_up
 
     for raw in (0.3, 3, 30, 48, 300, 1234):
-        for k in (CompareView._scale(raw), CompareView._scale_up(raw)):
+        for k in (_scale(raw), _scale_up(raw)):
             m = k / 10 ** np.floor(np.log10(k) + 1e-9)
             assert round(m, 6) in (1, 2, 5), (raw, k)
-        assert CompareView._scale(raw) <= raw <= CompareView._scale_up(raw) * (1 + 1e-9)
-    assert CompareView._scale_up(48) == 50 and CompareView._scale_up(30) == 50 and CompareView._scale_up(3) == 5
+        assert _scale(raw) <= raw <= _scale_up(raw) * (1 + 1e-9)
+    assert _scale_up(48) == 50 and _scale_up(30) == 50 and _scale_up(3) == 5
 
 
 def test_the_compare_scan_column_sorts_by_number():
-    from cloudet.app2.solutions_tab import _natural
+    from cloudet.gui.register.comparison import _natural
 
     assert sorted(["scan_10", "scan_2", "scan_1a", "scan_1"], key=_natural) == ["scan_1", "scan_1a", "scan_2", "scan_10"]
 

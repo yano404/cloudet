@@ -12,7 +12,7 @@ are conventions the code follows.
 | `cloudet.mark` | group editing, sticker and plane extraction, sticker export | core, data |
 | `cloudet.register` | overlap computation, observation matching, adjustments, checks and solutions | core, data, mark |
 | `cloudet.measure` | measured faces, recipes and their evaluation per scan and across scans | core, data, mark, register |
-| `cloudet.app2`, `cloudet.ui` | the Qt windows | the calculation and data packages |
+| `cloudet.gui` | the Qt window | the calculation and data packages |
 | `cloudet.cli` | the command line | the calculation and data packages, plus the window from the command that opens it |
 
 The calculation and data packages do not import Qt. A computation the GUI shows has a CLI or library
@@ -32,12 +32,12 @@ read.
 
 ## The window
 
-The CLI opens `cloudet.app2.window.NewWindow` for a project. Its Register workspace coordinates the
-Browser, observations, solutions, and adjustment workers. Mark uses shared controls in `cloudet.ui` through
-`MarkHost`. The project model owns the editing state, and the host follows its notifications. The
+The CLI opens the project window in `cloudet.gui.window`. The Mark and Register packages use
+the shared frame, background jobs and 3D components in `cloudet.gui.common`. The project model
+owns the editing state, and both workspaces follow its notifications. The
 calculation and persistence modules below the UI can be used from the CLI.
 
-- **VTK views** are made with `cloudet.ui.qt_helpers.make_vtk_view(parent)` (never `QtInteractor`
+- **VTK views** are made with `cloudet.gui.common.render_surface.make_embedded_vtk_view(parent)` (never `QtInteractor`
   directly): it draws off screen under Qt's offscreen platform.
 
 ## Adding an observation kind to the adjustment

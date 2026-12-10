@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from cloudet.data.project_state import WorkInputs
@@ -17,7 +17,9 @@ from .one_at_a_time import OneAtATime
 from .workers import ComputeWorker
 
 from .render_surface import make_embedded_vtk_view, render_while_visible
+from .errors import report_exception
 from .scene import Scene, SceneData
+from .scene_content import CameraFit, SceneContent
 from .selection import MarkSelection, nearest_mark
 
 __all__ = ["View3D"]
@@ -50,8 +52,17 @@ class View3D(QWidget):
         self.axes = None
         self.scene = None
         self.selection = None
+        self._build_plotter(layout)
+        self.colours = {}
+        self.overlay_lines = []
+        self.points = {}
+        self.content: SceneContent | None = None
+        self._jobs = OneAtATime(self._start_read)
+        self.worker = None
+
+    def _build_plotter(self, layout):
         try:
-            # Scene changes and VTK camera interactions already request rendering.
+            # Camera interaction and scene updates already request rendering.
             self.plotter = make_embedded_vtk_view(self, auto_update=False)
             render_while_visible(self.plotter)
             layout.addWidget(self.plotter, 1)
@@ -61,22 +72,36 @@ class View3D(QWidget):
             window = self.plotter.ren_win
             for renderer in window.GetRenderers():
                 if renderer.HasViewProp(self.axes):
-                    # Keep the orientation widget above the screen-space and 3D marks.
                     window.SetNumberOfLayers(max(3, window.GetNumberOfLayers()))
                     renderer.SetLayer(2)
                     break
             self.plotter.installEventFilter(self)
             self.scene = Scene(self.plotter)
             self.selection = MarkSelection(self.plotter, self._selection_target, self._click)
-        except Exception as error:  # noqa: BLE001 - a window without 3D still works (said)
+        except Exception as error:
+            if not isinstance(error, (ImportError, OSError)):
+                report_exception(error, "Register 3D initialization")
+            if self.plotter is not None:
+                plotter, self.plotter = self.plotter, None
+                layout.removeWidget(plotter)
+                try:
+                    plotter.close()
+                except Exception as cleanup_error:
+                    report_exception(cleanup_error, "Register 3D cleanup")
+                finally:
+                    plotter.deleteLater()
+            self.axes = self.scene = self.selection = None
             layout.addWidget(QLabel(f"3D view not available: {error}"), 1)
-        self.colours: dict = {}
-        self.overlay_lines: list = []  # polylines over the focus (a face Review's section lines)
-        self.on_pick = None
-        self.points: dict = {}  # scan -> display points (exported frame)
-        self.focus: dict | None = None
-        self._jobs = OneAtATime(self._start_read)
-        self.worker = None
+
+    @property
+    def focus(self):
+        """Return the current scene's observable geometry and styles."""
+        return None if self.content is None else self.content.inspect()
+
+    @property
+    def on_pick(self):
+        """Return the scene's active click handler, if there is one."""
+        return None if self.content is None else self.content.on_pick
 
     def registered(self) -> dict:
         """Return the placements in the current project view."""
@@ -90,14 +115,13 @@ class View3D(QWidget):
             self.colours[scan_id] = default_colour(scan_id, [scan.id for scan in self.win.scans.scans])
         return self.colours[scan_id]
 
-    def show_focus(self, spec: dict | None) -> None:
-        """Replace the current scene and request the selected display clouds."""
+    def show_focus(self, content: SceneContent | None) -> None:
+        """Replace the scene and request its display clouds."""
         if self.selection is not None:
             self.selection.cancel()
-        self.focus = spec
-        self.on_pick = (spec or {}).get("on_pick")
+        self.content = content
         self.overlay_lines = []
-        self.show_scans(list((spec or {}).get("scans", [])))
+        self.show_scans(() if content is None else content.scans)
 
     def set_overlay_lines(self, lines) -> None:
         """Display the section lines without moving the camera."""
@@ -117,29 +141,28 @@ class View3D(QWidget):
         return super().eventFilter(watched, event)
 
     def _selection_target(self):
-        return self.focus if self.on_pick is not None else None
+        return self.content if self.on_pick is not None else None
 
     def _click(self, position, focus):
-        if self.focus is not focus or self.on_pick is None or self.win.closed:
+        if self.content is not focus or self.on_pick is None or self.win.closed:
             return
         renderer = self.plotter.renderer
         camera_matrix = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
             renderer.GetTiledAspectRatio(), -1, 1)
         projection = np.array([[camera_matrix.GetElement(row, column) for column in range(4)] for row in range(4)])
         size = (self.plotter.width(), self.plotter.height())
-        key = nearest_mark(focus.get("click_marks", ()), projection, size, (position.x(), position.y()))
+        key = nearest_mark(focus.targets, projection, size, (position.x(), position.y()))
         if key is not None:
             self.win.guard(lambda: self.on_pick(key))
 
-    def restyle(self, spec):
-        """Update the current mark selection without moving or uploading clouds."""
+    def restyle(self, content: SceneContent):
+        """Apply new marks or styles with their existing camera and scan clouds."""
         if self.selection is not None:
             self.selection.cancel()
-        previous, self.focus = self.focus, spec
-        self.on_pick = spec.get("on_pick")
+        self.content = content
         self._set_caption()
         if self.scene is not None:
-            self.scene.restyle(self._view_data(), previous, self.overlay_lines)
+            self.scene.restyle(self._view_data())
 
     @property
     def scans_shown(self):
@@ -147,9 +170,9 @@ class View3D(QWidget):
 
     def show_scans(self, scan_ids: list) -> None:
         """Show the selected scans for which this view has a placement."""
-        options = self.focus or {}
-        placed = options.get("transforms") or self.registered()
-        self.win.project_state.update(visible_scans=tuple(scan for scan in scan_ids if options.get("own") or scan in placed))
+        content = self.content or SceneContent()
+        placed = content.transforms or self.registered()
+        self.win.project_state.update(visible_scans=tuple(scan for scan in scan_ids if content.own_axes or scan in placed))
         missing = tuple(scan for scan in self.scans_shown if scan not in self.points)
         if missing:
             settings = self.win.settings.view
@@ -187,25 +210,25 @@ class View3D(QWidget):
         self.points.update(worker.result)
         self.win.status_now("Drawing the display points …")
         self.redraw()
-        self.win.status((self.focus or {}).get("display_result", f"Display points ready · {len(self.scans_shown)} scans"))
+        message = None if self.content is None else self.content.display_result
+        self.win.status(message or f"Display points ready · {len(self.scans_shown)} scans")
 
     def clear_project(self) -> None:
         self._jobs.cancel()
-        self.points, self.colours, self.focus = {}, {}, None
+        self.points, self.colours, self.content = {}, {}, None
         self.win.project_state.update(visible_scans=())
-        self.on_pick = None
         if self.selection is not None:
             self.selection.cancel()
         self.redraw()
 
     def _set_caption(self):
-        label = (self.focus.get("label", "") if self.focus else
-                 ", ".join(self.scans_shown) or "select a row to see it here")
-        self.caption.setText(label if (self.focus or {}).get("comparison") else f"registered · {label}")
+        content = self.content
+        label = content.label if content is not None else ", ".join(self.scans_shown) or "select a row to see it here"
+        self.caption.setText(label if content is not None and content.comparison is not None else f"registered · {label}")
 
     def _view_data(self):
-        spec = self.focus or {}
-        return SceneData(spec, self.scans_shown, self.points, spec.get("transforms") or self.registered(), self.colour)
+        content = self.content or SceneContent(fit=CameraFit.KEEP)
+        return SceneData(content, self.scans_shown, self.points, content.transforms or self.registered(), self.colour)
 
     def redraw(self):
         """Paint the scene and its section lines from the current view."""

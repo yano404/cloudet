@@ -1,0 +1,71 @@
+"""Keep the local face context while moving Review's sections."""
+
+import numpy as np
+from pyqtgraph import ImageItem
+
+from register_testbed import adjusted_template, overlap_root, overlap_window
+from window_actions import tab
+
+
+def test_moving_a_section_keeps_the_map_and_cloud(overlap_window, qtbot):
+    window = overlap_window
+    tab(window.tabs, "Positions")
+    window.scans_tab.select_overlap(("a", "b"))
+    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.jobs, timeout=15_000)
+    window.card_table.selectRow(0)
+    qtbot.waitUntil(lambda: window.face_review.current and not window.jobs, timeout=15_000)
+    review = window.face_review.review
+    legend = review.plots.legend_list.item(0)
+    map_items = [item for item in review.plots.proj_plot.items() if isinstance(item, ImageItem)]
+    cloud_names = [name for name in review.zoom.actors if name.startswith("p_")]
+    clouds = {name: review.zoom.actors[name].GetAddressAsString("") for name in cloud_names}
+    prior = review.zoom.actors["line_v"].GetMapper().GetInput().points.copy()
+    coordinate = review.data.cross_u + 2 * review.face.bin_mm
+
+    review.select_at(coordinate, review.data.cross_v)
+
+    assert review.plots.legend_list.item(0) is legend
+    assert map_items and all(item in review.plots.proj_plot.items() for item in map_items)
+    assert clouds and clouds == {name: review.zoom.actors[name].GetAddressAsString("") for name in cloud_names}
+    updated = review.zoom.actors["line_v"].GetMapper().GetInput().points
+    assert not np.array_equal(updated, prior)
+    np.testing.assert_allclose(updated[:, 0], coordinate)
+
+
+def test_nonreviewable_face_supersedes_pending_selection(overlap_window, monkeypatch, qtbot):
+    from dataclasses import replace
+    from threading import Event
+
+    from cloudet.register import overlap_review
+
+    window = overlap_window
+    tab(window.tabs, "Positions")
+    calculate_look = overlap_review.look_at_overlap
+    started, release = Event(), Event()
+    evaluate_face = overlap_review.face_review
+
+    def with_curved_face(*args, **kwargs):
+        look = calculate_look(*args, **kwargs)
+        planar = look.found.faces[0]
+        curved = replace(planar, kind="curved")
+        return replace(look, found=replace(look.found, faces=[planar, curved]))
+
+    def hold_face(*args, **kwargs):
+        started.set()
+        assert release.wait(10), "the test did not release Review"
+        return evaluate_face(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_review, "look_at_overlap", with_curved_face)
+    monkeypatch.setattr(overlap_review, "face_review", hold_face)
+    window.scans_tab.select_overlap(("a", "b"))
+    qtbot.waitUntil(lambda: window.card_table.rowCount() == 2 and not window.jobs, timeout=15_000)
+    try:
+        window.card_table.selectRow(0)
+        qtbot.waitUntil(started.is_set)
+        window.card_table.selectRow(1)
+        assert "not for this surface" in window.statusBar().currentMessage()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not window.jobs, timeout=15_000)
+    assert not window.face_review.current
+    assert not window.view3d.overlay_lines

@@ -424,7 +424,7 @@ class FaceMarkers(QTableWidget):
 
     def _delete_selected(self, expected_face=None):
         face = self.face
-        if face is None or self.host.closed or self.host.pumping:
+        if face is None or self.host.closed or self.host.background_operation_pending():
             return
         if expected_face is not None and face != expected_face:
             return

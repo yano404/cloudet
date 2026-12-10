@@ -47,9 +47,9 @@ class DockSet:
     """The window's docks: ``add`` each (its name, title, content); ``arrange`` the default layout;
     ``save`` / ``restore`` a workspace's; ``mark`` a dock current or not."""
 
-    def __init__(self, win: QMainWindow, *, settings=layout_settings):
+    def __init__(self, win: QMainWindow, *, settings=None):
         self.win = win
-        self.settings = settings
+        self.settings = layout_settings if settings is None else settings
         self.contents = {}
         self.workspace_of = {}
         self.docks: dict[str, QDockWidget] = {}
@@ -139,16 +139,16 @@ class DockSet:
             state = self.settings().value(KEY.format(workspace=workspace))
         ok = bool(state is not None and self.win.restoreState(state, LAYOUT_VERSION))
         if ok:
-            self.bring_back_lost()
+            self.bring_back_lost(workspace)
         return ok
 
-    def bring_back_lost(self) -> None:
+    def bring_back_lost(self, workspace=None) -> None:
         """A floating dock whose place is on no screen now (a display taken away): docked into the window again."""
         from PySide6.QtGui import QGuiApplication
 
         screens = [s.availableGeometry() for s in QGuiApplication.screens()]
-        for d in self.docks.values():
-            if not d.isFloating():
+        for name, d in self.docks.items():
+            if (workspace is not None and self.workspace_of[name] != workspace) or not d.isFloating():
                 continue
             g = d.frameGeometry()
             seen = any(g.intersected(s).width() >= 40 and g.intersected(s).height() >= 40 for s in screens)

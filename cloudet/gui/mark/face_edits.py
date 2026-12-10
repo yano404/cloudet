@@ -40,18 +40,21 @@ class FaceEdits:
         return _Support(group, entry, self.host.full_points, group["indices"])
 
     def _select_samples(self, target):
-        samples = self.face.cache.samples(target.group, target.plane)
-        u0, u1, v0, v1 = self.face.region_bounds
-        u, v = samples["u"], samples["v"]
-        inside = (u >= u0) & (u <= u1) & (v >= v0) & (v <= v1)
-        return np.asarray(samples["local_idx"][inside], dtype=np.int64)
+        selected = self.face.region_indices()
+        if selected is not None:
+            return selected
+        bounds = self.face.region_bounds
+        threshold = self.face.display_values().range_mm
+        calculate = self.face.cache.region_request(target.group, target.plane, bounds, threshold)
+        _, selected, _ = yield calculate
+        return selected
 
     def fit_region_marker(self):
         """Fit one rim from the current map region without changing the plane."""
         if self.face.region_bounds is None:
             raise UserError("select a u–v rectangle first")
         target = self._support()
-        selected = self._select_samples(target)
+        selected = yield from self._select_samples(target)
         count = len(selected)
         if count < MIN_REGION_MARKER_POINTS:
             raise UserError(f"too few points in selection ({count}; need ≥ {MIN_REGION_MARKER_POINTS})")
@@ -135,7 +138,7 @@ class FaceEdits:
         if bounds is None:
             raise UserError("select a u–v rectangle first")
         target = self._support()
-        selected = self._select_samples(target)
+        selected = yield from self._select_samples(target)
         count = len(selected)
         if count < MIN_REGION_PLANE_POINTS:
             raise UserError(f"too few points in selection ({count}; need ≥ {MIN_REGION_PLANE_POINTS})")

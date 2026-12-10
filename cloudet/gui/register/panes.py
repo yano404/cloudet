@@ -1,0 +1,182 @@
+"""Install and switch the Register workspace's panes."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel, QHBoxLayout, QPushButton, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
+
+
+class RegisterPanes:
+    """Connect register panes to the window and their current selection."""
+
+    def _build_register(self) -> None:
+        """Register's panes, each a dock (:mod:`cloudet.gui.common.docks`)."""
+        from cloudet.gui.register.inputs import Inputs
+        from cloudet.gui.register.objects import ObjectsTab
+        from cloudet.gui.register.observations import ObservationsTable
+        from cloudet.gui.register.precheck_view import PrecheckView
+        from cloudet.gui.register.comparison import CompareView
+        from cloudet.gui.register.summary import SummaryPanel
+        from cloudet.gui.register.positions import Positions
+        from cloudet.gui.register.settings import RegisterSettings
+
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        self.tabs = QTabWidget()
+        self.inputs = Inputs(self)
+        self.objects_tab = ObjectsTab(self)
+        self.scans_tab = Positions(self)
+        from cloudet.gui.register.solutions import SolutionsTab
+
+        self.solutions_tab = SolutionsTab(self)
+        self.register_settings = RegisterSettings(self)
+        self.tabs.addTab(self.objects_tab.page, "Objects")
+        self.tabs.addTab(self.scans_tab.page, "Positions")
+        self.tabs.addTab(self.solutions_tab.page, "Solutions")
+        self.tabs.addTab(self.register_settings.page, "Settings")
+        self.tabs.currentChanged.connect(lambda _i: self.guard(self.on_tab))
+        ll.addWidget(self.tabs, 1)
+        self._build_browser_card(ll)
+
+        from cloudet.gui.register.face_review import FaceReviewView
+
+        self.face_review = FaceReviewView(self)  # R3: a face's Review
+        self.table = ObservationsTable(self)
+        self.summary = SummaryPanel(self)
+        for text, fn in (("Pre-check", self.show_precheck), ("Adjust", self.adjust), ("Check", self.check),
+                         ("Save solution…", self.save_solution)):
+            self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.guard(f))
+        self.precheck_view = PrecheckView(self)
+        self.compare_view = CompareView(self)
+        ds = self.dockset
+        ds.add("browser", "Browser", left)
+        ds.add("observations", "Observations", self.table.widget)
+        # The old window keeps this VTK dock open. Closing it in the new window
+        # has crashed on macOS, so keep the same restriction here.
+        self.review_dock = ds.add("review", "Review", self.face_review, scroll=False, closable=False)
+        self.face_review.attach_dock(self.review_dock)
+        ds.add("precheck", "Pre-check", self.precheck_view)
+        ds.add("compare", "Compare", self.compare_view)
+        self.register_right = QStackedWidget()
+        self.register_right.addWidget(self.summary.widget)
+        self.register_right.addWidget(self.scans_tab.position_card)
+        ds.add("registration", "Registration", self.register_right, scroll=False)
+        ds.mark("review", "Choose a face of an overlap in the Positions tab.")
+        ds.mark("compare", "Choose two solutions in the Solutions tab.")
+        ds.mark("precheck", "Run Pre-check to see how the scans are linked.")
+        self.precheck_dock = ds.docks["precheck"]
+        self.compare_dock = ds.docks["compare"]
+
+    def _build_browser_card(self, layout):
+        self.card = QLabel("")
+        self.card.setObjectName("card")
+        self.card.setWordWrap(True)
+        self.card.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.card_box = QWidget()
+        cb = QVBoxLayout(self.card_box)
+        cb.setContentsMargins(0, 0, 0, 0)
+        cb.addWidget(self.card)
+        from PySide6.QtWidgets import QAbstractItemView, QTableWidget
+
+        self.card_table = QTableWidget(0, 0)  # a table on the card (R3: an overlap's faces), shown when given
+        self.card_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.card_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.card_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.card_table.verticalHeader().setVisible(False)
+        self.card_table.horizontalHeader().setStretchLastSection(True)
+        self.card_table.setMaximumHeight(150)
+        self.card_table.setVisible(False)
+        self.card_table.itemSelectionChanged.connect(lambda: self.guard(self._card_row_chosen))
+        self._card_table_fn = None
+        cb.addWidget(self.card_table)
+        self.card_buttons = QHBoxLayout()
+        cb.addLayout(self.card_buttons)
+        layout.addWidget(self.card_box)
+
+    def on_tab(self) -> None:
+        if self.project_root is None:  # the tabs being built
+            return
+        self.refresh_from_disk()
+        page = self.tabs.currentWidget()
+        self.review_left_behind()
+        self.view3d.show_focus(None)
+        self.set_card("")
+        self.register_right.setCurrentWidget(self.summary.widget)
+        self.table.set_position(None)
+        for tab in (self.objects_tab, self.scans_tab, self.solutions_tab, self.register_settings):
+            if tab.page is page:
+                tab.shown()
+                return
+
+    def show_centre(self, widget) -> None:
+        """A pane brought forward: the Pre-check's or Compare's dock (None: nothing to bring)."""
+        if widget is self.precheck_view:
+            self.dockset.raise_("precheck")
+        elif widget is self.compare_view:
+            self.dockset.raise_("compare")
+
+    def review_left_behind(self) -> None:
+        """The face's Review no longer of the current selection (another row or tab chosen): its dock says what it
+        shows is not the current selection, greyed; its section lines leave the 3D view."""
+        fr = self.face_review
+        if fr.look is not None and fr.current:
+            fr.current = False
+            self.dockset.mark("review", fr.what(), current=False)
+            self.view3d.set_overlay_lines([])
+
+    def set_card(self, text: str, buttons=(), *, check=None, table=None, tip: str = "") -> None:
+        """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)], for an
+        observation its use check box ``check`` = (checked, fn(on)) — the same switch as the table's — and a table
+        ``table`` = (headers, rows of texts, fn(row index) when a row is chosen, colours per row or None)."""
+        from PySide6.QtGui import QBrush, QColor
+        from PySide6.QtWidgets import QCheckBox, QTableWidgetItem
+
+        self.card.setText(text)
+        self.card.setToolTip(tip)  # settings and reasons: on hovering (the card says the conclusions)
+        t = self.card_table
+        t.blockSignals(True)
+        if table is None:
+            t.setVisible(False)
+            t.setRowCount(0)
+            self._card_table_fn = None
+        else:
+            headers, rows, fn, colours = (list(table) + [None])[:4]
+            t.setColumnCount(len(headers))
+            t.setHorizontalHeaderLabels(list(headers))
+            t.setRowCount(len(rows))
+            for i, row in enumerate(rows):
+                for j, v in enumerate(row):
+                    it = QTableWidgetItem(str(v))
+                    it.setToolTip(str(v))
+                    if j == 0 and colours is not None and colours[i]:
+                        it.setForeground(QBrush(QColor(colours[i])))
+                    t.setItem(i, j, it)
+            t.resizeColumnsToContents()
+            t.setVisible(True)
+            self._card_table_fn = fn
+        t.blockSignals(False)
+        while self.card_buttons.count():
+            w = self.card_buttons.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        self.card_button = {}
+        self.card_check = None
+        if check is not None:
+            cb = QCheckBox("use")
+            cb.setChecked(bool(check[0]))
+            cb.setEnabled(not self.read_only)
+            cb.setToolTip("The use check of the OBSERVATIONS table: applies at the next Adjust (a note, the optional "
+                          "reason, is written in the table's note column)")
+            cb.toggled.connect(lambda on, f=check[1]: self.guard(lambda: f(on)))
+            self.card_buttons.addWidget(cb)
+            self.card_check = cb
+        for label, fn, tip in buttons:
+            b = QPushButton(label)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, f=fn: self.guard(f))
+            self.card_buttons.addWidget(b)
+            self.card_button[label] = b
+
+    def _card_row_chosen(self) -> None:
+        rows = self.card_table.selectionModel().selectedRows()
+        if rows and self._card_table_fn is not None:
+            self._card_table_fn(rows[0].row())

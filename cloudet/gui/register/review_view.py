@@ -115,6 +115,12 @@ class ReviewView:
         self._draw_plots()
         self.sections_changed()
 
+    def _move_sections(self):
+        self.plots.update_map_sections()
+        self.plots.draw_sections()
+        self.zoom_view.update_sections()
+        self.sections_changed()
+
     def set_height_scale(self, scale):
         """Redraw the local scene with the new height exaggeration."""
         self.data.k = int(scale)
@@ -138,7 +144,7 @@ class ReviewView:
     def set_section_band(self, width):
         """Redraw after changing the half-width of the section band."""
         self.data.band_mm = width
-        self._redraw()
+        self._move_sections()
 
     def set_median_length(self, length):
         """Change the length of the sections' moving median."""
@@ -162,13 +168,13 @@ class ReviewView:
     def select_at(self, u, v):
         """Move the sections to the point selected on the map."""
         self.data.cross_u, self.data.cross_v = float(u), float(v)
-        self._redraw()
+        self._move_sections()
 
     def step(self, axis, delta):
         """Move a section one bin along the specified axis."""
         if self.face is not None:
             self.data.step(axis, delta)
-            self._redraw()
+            self._move_sections()
 
     def current_section(self, along="u"):
         """Return the section currently plotted along the chosen axis."""

@@ -212,7 +212,7 @@ def _photo_project(root):
 
 @pytest.fixture
 def window(qapp, tmp_path, monkeypatch):
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
     from cloudet.register import overlaps as edges_mod
 
     _photo_project(tmp_path)
@@ -300,7 +300,7 @@ def _wait(qapp, cond, timeout=30.0):
 def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     from PySide6.QtWidgets import QInputDialog
 
-    from cloudet.app2.name_rules_dialog import NameRulesDialog
+    from cloudet.gui.register.name_rules_dialog import NameRulesDialog
     from cloudet.data.store import load_settings
 
     w = window
@@ -446,9 +446,9 @@ def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_m
 
 
 def test_the_window_saves_reference_points_only_over_what_it_read(window):
-    from cloudet.app2.table_dialog import TableDialog
+    from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.common.errors import UserError
 
     w = window
     dlg = TableDialog(w, w.inputs, "cones")
@@ -495,8 +495,8 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
 def test_closing_the_window_waits_for_its_workers(qapp, tmp_path):
     import time
 
-    from cloudet.app2.window import NewWindow
-    from cloudet.ui.workers import ComputeWorker
+    from cloudet.gui.window import NewWindow
+    from cloudet.gui.common.workers import ComputeWorker
 
     _photo_project(tmp_path)
     w = NewWindow(tmp_path)
@@ -599,7 +599,7 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window
 
 
 def test_a_workspace_s_layout_is_kept_for_the_next_window(window, qapp, tmp_path):
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
 
     w = window
     w.show()
@@ -622,7 +622,7 @@ def test_a_workspace_s_layout_is_kept_for_the_next_window(window, qapp, tmp_path
 def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_screen(window, qapp, tmp_path):
     from PySide6.QtCore import Qt
 
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
 
     w = window
     w.show()
@@ -643,11 +643,11 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
     qapp.processEvents()
     w.close()
     assert not d.isVisible()  # floating docks close with the window
-    from cloudet.app2.docks import DockSet
+    from cloudet.gui.common.docks import DockSet
 
     calls = []
     real = DockSet.bring_back_lost
-    DockSet.bring_back_lost = lambda self: (calls.append(1), real(self))[1]  # the checks are wired in
+    DockSet.bring_back_lost = lambda self, workspace=None: (calls.append(1), real(self, workspace))[1]
     try:
         w2 = NewWindow(w.project_root)
         restored = len(calls)
@@ -695,7 +695,7 @@ def test_the_review_s_figures_fit_the_review_dock_without_scrolling(window, qapp
 def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
     from PySide6.QtWidgets import QDialog
 
-    from cloudet.app2.name_rules_dialog import NameRulesDialog
+    from cloudet.gui.register.name_rules_dialog import NameRulesDialog
     from support import instrument_name_rules
     from cloudet.data.store import CloudetSettings
 
@@ -777,7 +777,7 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
     import cloudet.data.objects as objects
     from cloudet.data import photogrammetry
     from cloudet.register import photo_matching as photo
-    from cloudet.app2.register_settings import settings_effects
+    from cloudet.gui.register.settings import settings_effects
     from cloudet.data.store import CloudetSettings
     from cloudet.data.scans import ScanSet
 
@@ -846,7 +846,7 @@ def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(window, qa
     from PySide6.QtGui import QHelpEvent
     from PySide6.QtWidgets import QApplication, QTabBar, QToolTip
 
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
 
     seen = []
     monkeypatch.setattr(QToolTip, "showText", lambda _pos, text, *_: seen.append(text))
@@ -1014,7 +1014,7 @@ def test_returning_to_press_position_does_not_turn_a_drag_into_a_click(qtbot):
 
 
 def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
     from cloudet.core.plyio import write_ply_xyz
 
     project = tmp_path / "project"

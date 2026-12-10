@@ -2,13 +2,15 @@
 
 from threading import Event
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QToolTip
 
-from cloudet.app2.jobs import Job
+from cloudet.gui.common.jobs import Job
+from cloudet.gui.common.scene_content import CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.data.presence import ProjectPresence
 from register_testbed import open_window, register, root
 from test_mark_behavior import wait_for_result
@@ -90,12 +92,12 @@ def marked_view(register):
     view = register.view3d
     assert view.plotter is not None
     picked = []
-    view.show_focus({
-        "clouds": [([[-5., -5., -10.], [5., 5., -10.]], "grey", 2)],
-        "points": [([0., 0., 0.], "navy", "Target")],
-        "point_symbols": ["circle"], "front_marks": True,
-        "click_marks": [("target", [[0., 0., 0.]], False)], "on_pick": picked.append,
-    })
+    view.show_focus(SceneContent(
+        clouds=(CloudMark("background", np.array([[-5., -5., -10.], [5., 5., -10.]]), "grey", 2),),
+        points=(LabelledPoint("target", (0., 0., 0.), "navy", "Target", symbol="circle", front=True),),
+        targets=(PickTarget("target", np.zeros((1, 3))),),
+        on_pick=picked.append,
+    ))
     view.plotter.camera_position = [(0., 0., 100.), (0., 0., 0.), (0., 1., 0.)]
     view.plotter.camera.clipping_range = (1., 500.)
     view.plotter.render()
@@ -163,10 +165,10 @@ def test_late_cloud_read_cannot_replace_the_current_target(register, monkeypatch
 
     monkeypatch.setattr(scan_projects, "scan_display_xyz", read)
     view = register.view3d
-    view.show_focus({"scans": ["a"], "label": "First target"})
+    view.show_focus(SceneContent(scans=("a",), label="First target"))
     try:
         assert waiting.wait(10)
-        view.show_focus({"scans": ["b"], "label": "Current target"})
+        view.show_focus(SceneContent(scans=("b",), label="Current target"))
     finally:
         release.set()
     wait_for_result(lambda: view.worker is None and "b" in view.points)

@@ -80,8 +80,8 @@ def test_load_rejects_bad_documents(tmp_path):
         ({"version": 99, "scans": []}, "unsupported scans version"),
         ({"units": "m", "scans": []}, "units"),
         ({"scans": "x"}, "'scans' must be a list"),
-        ({"scans": [{"cloud": "a.ply"}]}, "missing 'id'"),
-        ({"scans": [{"id": "a"}]}, "missing 'cloud'"),
+        ({"scans": [{"cloud": "a.ply"}]}, "missing or repeated scan ID"),
+        ({"scans": [{"id": "a"}]}, r"\.cloud: expected a path"),
         ({"scans": ["a"]}, "must be an object"),
         ({"scans": [{"id": "a b", "cloud": "x"}]}, "invalid scan id"),
     ]:

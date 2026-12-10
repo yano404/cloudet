@@ -22,7 +22,7 @@ def _run(pytester, ui_errors, body: str):
 
 def test_an_exception_caught_by_the_window_fails_the_test(pytester, ui_errors):
     res = _run(pytester, ui_errors, """
-from cloudet.ui.errors import report_exception
+from cloudet.gui.common.errors import report_exception
 
 def test_x():
     try:
@@ -36,7 +36,7 @@ def test_x():
 
 def test_a_refusal_and_a_disk_error_are_not_reported(pytester, ui_errors):
     res = _run(pytester, ui_errors, """
-from cloudet.ui.errors import UserError, report_exception
+from cloudet.gui.common.errors import UserError, report_exception
 
 def test_x():
     report_exception(UserError("select a group first"), "action")
@@ -48,7 +48,7 @@ def test_x():
 
 def test_an_expected_error_is_consumed(pytester, ui_errors):
     res = _run(pytester, ui_errors, """
-from cloudet.ui.errors import report_exception
+from cloudet.gui.common.errors import report_exception
 
 def test_x(ui_errors):
     report_exception(KeyError("k"), "worker")
@@ -89,8 +89,8 @@ def test_the_window_guard_reports_a_bug_and_shows_a_refusal(ui_errors):
     """guard: a bug is reported (and shown), a UserError only shown."""
     from contextlib import nullcontext
 
-    from cloudet.ui.app_common import AppCommonMixin
-    from cloudet.ui.errors import UserError, add_listener
+    from cloudet.gui.mark.session_ui import AppCommonMixin
+    from cloudet.gui.common.errors import UserError, add_listener
 
     class W:
         pumping = False
@@ -101,7 +101,7 @@ def test_the_window_guard_reports_a_bug_and_shows_a_refusal(ui_errors):
         def status(self, msg):
             self.messages.append(msg)
 
-        def _rendering_held(self):
+        def rendering_held(self):
             return nullcontext()
 
     def refuse():
@@ -121,7 +121,7 @@ def test_the_window_guard_reports_a_bug_and_shows_a_refusal(ui_errors):
 
 
 def test_a_spot_that_cannot_seed_a_pick_is_a_refusal():
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.common.errors import UserError
     from cloudet.gui.mark.plane_actions import pick_refusal
 
     with pytest.raises(UserError, match="nothing picked here: too few neighbor points"):
@@ -142,6 +142,33 @@ def test_a_spot_that_cannot_seed_a_pick_is_a_refusal():
 
 def test_a_refusal_is_still_a_value_error():
     """Code that catches ValueError keeps catching the refusals."""
-    from cloudet.ui.errors import UserError
+    from cloudet.gui.common.errors import UserError
 
     assert issubclass(UserError, ValueError)
+
+
+def test_incomplete_viewport_releases_the_plotter(qtbot, monkeypatch, ui_errors):
+    from PySide6.QtWidgets import QLabel, QWidget
+
+    from cloudet.gui.common import viewport
+
+    class FailingPlotter(QWidget):
+        released = False
+
+        def set_background(self, colour):
+            raise TypeError("cannot set the background")
+
+        def close(self):
+            self.released = True
+            return super().close()
+
+    plotter = FailingPlotter()
+    monkeypatch.setattr(viewport, "make_embedded_vtk_view", lambda *_args, **_kwargs: plotter)
+    monkeypatch.setattr(viewport, "render_while_visible", lambda _plotter: None)
+    view = viewport.View3D(None)
+    qtbot.addWidget(view)
+
+    ui_errors.expect("Register 3D initialization", TypeError)
+    assert plotter.released
+    assert view.plotter is None
+    assert any("3D view not available" in label.text() for label in view.findChildren(QLabel))

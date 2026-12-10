@@ -16,7 +16,7 @@ from test_newgui_adjust import _wait, qapp, walls  # noqa: E402,F401 - fixtures
 
 @pytest.fixture
 def window(qapp, walls, tmp_path):  # noqa: F811
-    from cloudet.app2.window import NewWindow
+    from cloudet.gui.window import NewWindow
     from cloudet.data.markers import MarkerSet, Observation, save_markers
     from cloudet.data.photogrammetry import (
         MatchPair,

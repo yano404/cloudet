@@ -63,12 +63,6 @@ class GroupTree(QObject):
 
     def delete_active_selection(self):
         """Delete the active item according to the selection and workspace."""
-        if self.win.rd_tree is not None and self.win.rd_tree.hasFocus():
-            self.win.reduction_panel.reduction_delete_selected()
-            return
-        if self.win.workspace == "measure":
-            self.win.faces_panel.delete_selected()
-            return
         plane_sel: list[tuple[int, int]] = []
         circle_sel: list[tuple[int, int]] = []
         group_sel: list[int] = []
@@ -158,7 +152,6 @@ class GroupTree(QObject):
         self.win.tree.blockSignals(False)
         self._restore_tree_selection()
         self.win.sync_action_states()
-        self.win.reduction_panel.fill_bind_combo()
         # Marker table refresh is owned by switch / save paths — not every
         # tree rebuild (that was re-reading every scan's JSON twice).
 
@@ -388,7 +381,6 @@ class GroupTree(QObject):
         if current is None:
             self.win.sync_action_states()
             self.win.uv_panel.show_uv_for_selection()
-            self.win.reduction_panel.fill_bind_combo()
             return
         data = current.data(0, Qt.UserRole)
         if data and data[0] in ("group", "plane", "circle"):
@@ -404,7 +396,6 @@ class GroupTree(QObject):
                 self.win.model.select(group_id, kind, index)  # redraws
                 return
         self.win.sync_action_states()
-        self.win.reduction_panel.fill_bind_combo()
 
     def rename_circle(self, text: str, group_id, circle_index: int):
         """Circle names are marker labels: the same sticker gets the same name in every scan."""

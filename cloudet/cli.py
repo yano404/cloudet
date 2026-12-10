@@ -56,7 +56,7 @@ def build_app_parser() -> argparse.ArgumentParser:
 
 def _run_app(args: argparse.Namespace) -> int:
     try:
-        from cloudet.app2.window import run
+        from cloudet.gui.window import run
     except ImportError as e:
         print(
             f"error: the Qt UI requires PySide6 + pyvista + pyvistaqt ({e})\n"

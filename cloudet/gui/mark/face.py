@@ -1,6 +1,7 @@
 """Bind the displayed residuals and Face actions to the project's Mark state."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Callable
 
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QDockWidget, QLabel
@@ -15,7 +16,6 @@ from cloudet.gui.mark.face_edits import FaceEdits
 from cloudet.gui.mark.face_layout import FacePane
 from cloudet.gui.mark.face_map_cache import FaceMapCache, FaceMapRequest, FaceMapSettings, NO_CLOUD, PLANE_NO_MAP
 from cloudet.gui.mark.face_plots import FacePlots, RegionOverlay
-from cloudet.mark.face_maps import residual_hist_from_r
 
 
 _READING_MAP = "Building the residual map …"
@@ -25,6 +25,15 @@ _READING_MAP = "Building the residual map …"
 class _MapWork:
     selection: tuple
     request: FaceMapRequest
+
+
+@dataclass(frozen=True)
+class _RegionWork:
+    selection: tuple
+    cache_key: tuple
+    bounds: tuple
+    threshold: float
+    compute: Callable[[], tuple] = field(compare=False, repr=False)
 
 
 class Face(QObject):
@@ -43,6 +52,8 @@ class Face(QObject):
         self._last_drawn = None
         self._map_worker = None
         self._map_jobs = OneAtATime(self._start_map)
+        self._region_jobs = OneAtATime(self._start_region)
+        self._region_worker = None
         self._display_pending = False
         self._display_requested.connect(self._update_display, Qt.QueuedConnection)
         win.operations.finished.connect(self._update_display)
@@ -245,11 +256,13 @@ class Face(QObject):
     def stop_background(self):
         """Drop map and marker view computations when the workspace is closed."""
         self._map_jobs.cancel()
+        self._region_jobs.cancel()
         self.face_markers.stop_views()
 
     def _clear_plots(self, message, *, keep_zoom=False):
         if not keep_zoom:
             self._last_drawn = None
+        self._region_jobs.cancel()
         self.data = None
         self.uv_meta_label.setText(message)
         self.regions.sync(None)
@@ -265,7 +278,7 @@ class Face(QObject):
         undo = any("selection_refit" in (plane.get("reasons") or ()) for plane in planes)
         hist = None if self.data is None else self.data["hist"]
         self.controls.sync(current=self.has_current_map, region=self.region_bounds,
-                           count=int(hist["n_used"]) if hist else 0, can_undo=undo)
+                           count=int(hist["n_used"]) if hist and self.data.get("displayed_region") == self.region_bounds else 0, can_undo=undo)
         self.win.feature_panel.sync_feature_buttons()
 
     def _update_histogram(self):
@@ -274,18 +287,60 @@ class Face(QObject):
             self._sync_controls()
             return
         group, plane, _ = self.current_target()
-        histogram = self.win.aux_peek(plane)["residual_hist"]
         bounds = self.region_bounds
         if "displayed_region" in view and view["displayed_region"] == bounds:
             self._sync_controls()
             return
         threshold = view["uv"]["vlim_mm"]
-        if bounds is not None:
-            samples = self.cache.samples(group, plane)
-            u0, u1, v0, v1 = bounds
-            u, v = samples["u"], samples["v"]
-            inside = (u >= u0) & (u <= u1) & (v >= v0) & (v <= v1)
-            histogram = residual_hist_from_r(samples["r"][inside], threshold_mm=threshold)
+        if bounds is None:
+            self._region_jobs.cancel()
+            self._publish_histogram(self.win.aux_peek(plane)["residual_hist"], bounds, threshold)
+            return
+        request = _RegionWork(self._selection(group, plane), self.cache.key(group, plane), bounds, threshold,
+                              self.cache.region_request(group, plane, bounds, threshold))
+        self._region_jobs.request(request)
+        self._sync_controls()
+
+    def _start_region(self, request):
+        worker = Job(lambda _cancelled: request.compute(), self.win)
+        self._region_worker = worker
+        worker.finished.connect(self._region_completed, Qt.QueuedConnection)
+        worker.start()
+
+    @Slot()
+    def _region_completed(self):
+        worker, request = self._region_worker, self._region_jobs.running
+        self.win.outer.finish_job(worker, lambda: self._apply_region(request, worker))
+
+    def _apply_region(self, request, worker):
+        self._region_worker = None
+        if not self._region_jobs.done(request) or self.data is None:
+            return
+        target = self.current_target()
+        if isinstance(target, str) or self.region_bounds != request.bounds:
+            return
+        group, plane, _ = target
+        if self._selection(group, plane) != request.selection or self.cache.key(group, plane) != request.cache_key:
+            return
+        if worker.error is not None:
+            report_exception(worker.error, "face region")
+            self.win.status(f"Cannot read face region: {worker.error}")
+            return
+        samples, indices, histogram = worker.result
+        self.win.aux(plane)["uv_samples"] = samples
+        self.data["selected_region_indices"] = indices
+        self._publish_histogram(histogram, request.bounds, request.threshold)
+
+    def region_indices(self):
+        """Return the point indices shared by the current histogram and region fits."""
+        if self.data is None or self.data.get("displayed_region") != self.region_bounds:
+            return None
+        return self.data.get("selected_region_indices")
+
+    def _publish_histogram(self, histogram, bounds, threshold):
+        view = self.data
+        if bounds is None:
+            view.pop("selected_region_indices", None)
         view["hist"] = histogram
         view["displayed_region"] = bounds
         self.plots.draw_histogram(histogram, vlim_um=threshold * 1e3, mad_um=view["mad_um"],

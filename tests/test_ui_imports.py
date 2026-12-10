@@ -1,4 +1,4 @@
-"""Regression: symbols used in cloudet.ui must be imported."""
+"""Regression: symbols used in cloudet.gui must be imported."""
 
 from __future__ import annotations
 
@@ -120,9 +120,9 @@ def _missing_call_names(path: Path) -> list[str]:
 
 
 def test_ui_modules_import_all_symbols():
-    ui_dir = Path(__file__).resolve().parents[1] / "cloudet" / "ui"
+    ui_dir = Path(__file__).resolve().parents[1] / "cloudet" / "gui"
     problems: list[str] = []
-    for path in sorted(ui_dir.glob("*.py")):
+    for path in sorted(ui_dir.rglob("*.py")):
         if path.name == "__init__.py":
             continue
         missing = _missing_qt_names(path)
@@ -134,4 +134,4 @@ def test_ui_modules_import_all_symbols():
         missing_calls = _missing_call_names(path)
         if missing_calls:
             problems.append(f"{path.name} calls: {missing_calls}")
-    assert not problems, "Missing imports in cloudet.ui:\n" + "\n".join(problems)
+    assert not problems, "Missing imports in cloudet.gui:\n" + "\n".join(problems)

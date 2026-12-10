@@ -42,6 +42,7 @@ class ReviewPlots:
         self.colour = colour
         self.map_drawn = ()
         self._proj_bar = None
+        self._section_marks = {}
         pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
         self.proj_plot = pg.PlotWidget()
         self.proj_plot.setBackground("w")
@@ -112,6 +113,7 @@ class ReviewPlots:
         if plot is None:
             return
         plot.clear()
+        self._section_marks.clear()
         f = self.data.face
         if f is None:
             return
@@ -133,18 +135,34 @@ class ReviewPlots:
             self._draw_map_scans(image)
         else:
             self._draw_map_gaps(plot, ni, nj, rect)
-        for at, orient, angle in ((self.data.cross_v, "horizontal", 0), (self.data.cross_u, "vertical", 90)):  # the cross
-            plot.addItem(pg.LinearRegionItem(values=(at - self.data.band_mm, at + self.data.band_mm), orientation=orient,
-                                             movable=False, brush=pg.mkBrush(0, 0, 0, 50),
-                                             pen=pg.mkPen((0, 0, 0, 140), width=1)))
-            plot.addItem(pg.InfiniteLine(pos=at, angle=angle, pen=pg.mkPen("k", width=1)))
+        for axis, orientation, angle in (("v", "horizontal", 0), ("u", "vertical", 90)):
+            region = pg.LinearRegionItem(orientation=orientation, movable=False,
+                                         brush=pg.mkBrush(0, 0, 0, 50), pen=pg.mkPen((0, 0, 0, 140), width=1))
+            line = pg.InfiniteLine(angle=angle, pen=pg.mkPen("k", width=1))
+            self._section_marks[axis] = region, line
+            plot.addItem(region)
+            plot.addItem(line)
         plot.addItem(pg.ScatterPlotItem([0.0], [0.0], symbol="+", size=12, pen=pg.mkPen("k", width=1.5)))
         grid = pg.GridItem(textPen=None)
         grid.setTickSpacing(x=[50.0, 5.0], y=[50.0, 5.0])
         grid.setPen(pg.mkPen((0, 0, 0, 40)))
         plot.addItem(grid)
-        plot.setRange(xRange=(i.min() * b - 10, (i.max() + 1) * b + 10), yRange=(j.min() * b - 10, (j.max() + 1) * b + 10),
-                      padding=0)
+        self.update_map_sections()
+
+    def update_map_sections(self):
+        """Move the guides on the current map while retaining its coverage images."""
+        face = self.data.face
+        if face is None or not self._section_marks:
+            return
+        band = self.data.band_mm
+        for axis, position in (("u", self.data.cross_u), ("v", self.data.cross_v)):
+            region, line = self._section_marks[axis]
+            region.setRegion((position - band, position + band))
+            line.setValue(position)
+        # Match the range used when the current section was drawn from scratch.
+        horizontal, vertical, size = face.bins_i, face.bins_j, face.bin_mm
+        self.proj_plot.setRange(xRange=(horizontal.min() * size - 10, (horizontal.max() + 1) * size + 10),
+                               yRange=(vertical.min() * size - 10, (vertical.max() + 1) * size + 10), padding=0)
 
     def _map_bins(self, g) -> np.ndarray:
         """The bins where a scan's points are: its pick's (owners), else the bins where it has a height."""
