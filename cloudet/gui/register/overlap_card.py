@@ -117,15 +117,15 @@ class OverlapCard:
         key = overlap_review.face_key(record, params)
         request = self.win.project_state.request("look", pair, key)
 
-        def done(look):
-            current = None if self.positions.edges is None else self.positions.edges.records.get(pair)
-            if (self.positions.current_pair() == pair and self.win.tabs.currentWidget() is self.positions.page
-                    and current is not None and current.result is not None
-                    and overlap_review.face_key(current, self.win.settings.registration) == key):
-                self.show_look(look)
+        def current():
+            edge = None if self.positions.edges is None else self.positions.edges.records.get(pair)
+            return (self.positions.current_pair() == pair and self.win.tabs.currentWidget() is self.positions.page
+                    and edge is not None and edge.result is not None
+                    and overlap_review.face_key(edge, self.win.settings.registration) == key)
 
         self.win.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …")
-        self.win.job_queue.submit("look", lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache), done, inputs=request)
+        self.win.job_queue.submit("look", lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache),
+                                 self.show_look, inputs=request, current=current)
 
     def show_look(self, look):
         """Show the ICP faces, then fill their table as measurements arrive."""
@@ -192,13 +192,12 @@ class OverlapCard:
             self.win.status_now("Measuring the faces over the ICP points …")
 
         def done(differences):
-            if self.is_current(look):
-                self.d2.update(differences)
-                self._fill_card()
-                self._next_difference(look, index + 1)
+            self.d2.update(differences)
+            self._fill_card()
+            self._next_difference(look, index + 1)
 
         self.win.job_queue.submit("faced", lambda cancelled: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
-                                                              cancelled, only={index}), done)
+                                                              cancelled, only={index}), done, current=lambda: self.is_current(look))
 
     def _difference_text(self, index, placement):
         if index not in self.d2:

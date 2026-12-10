@@ -304,7 +304,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     assert load_objects(w.project_root) is None
     assert not tab.create_btn.isEnabled()
     assert "Name rules" in tab.create_btn.toolTip() and not tab.set_rules_btn.isHidden()
-    wait_for_result(qtbot, lambda: tab.worker is None and ("photo", "ZBOXL12", None) in tab.items, timeout=30_000)
+    wait_for_result(qtbot, lambda: tab.reads.worker is None and ("photo", "ZBOXL12", None) in tab.items, timeout=30_000)
     w.run_dialog = _answer(text="Rail")
     tab.new_object()
     assert load_objects(w.project_root).object("Rail").name == "Rail"
@@ -323,7 +323,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     tab.new_face()
     assert any(item.text(0) == "Rail" and item.child(0).text(0) == "Rail bracket"
                for item in dlg._object_items())
-    wait_for_result(qtbot, lambda: tab.worker is None and ("face", "Rail_bracket") in tab.items, timeout=30_000)
+    wait_for_result(qtbot, lambda: tab.reads.worker is None and ("face", "Rail_bracket") in tab.items, timeout=30_000)
     photos = ("ZBOXL12", "ZBOXL13")
     for name in photos:
         tab.items[("photo", name, None)].setSelected(True)
@@ -344,7 +344,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     assert any(o.name == "FRAME" and "SQ" in o.symbols for o in load_settings(w.project_root).name_rules.objects)
     assert tab.create_btn.isEnabled()
     assert load_objects(w.project_root).face("Rail_bracket").photo == photos
-    wait_for_result(qtbot, lambda: tab.worker is None and ("face", "B1_D") in tab.items, timeout=30_000)
+    wait_for_result(qtbot, lambda: tab.reads.worker is None and ("face", "B1_D") in tab.items, timeout=30_000)
     objs = load_objects(w.project_root)
     assert {f.name for f in objs.object("B1").faces} == {"downstream", "downstream flange"}
     assert objs.face_of_photo("ZBL1D21").name == "downstream flange"

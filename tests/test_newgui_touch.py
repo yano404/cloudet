@@ -60,7 +60,7 @@ def _settle(qtbot, window):
 
     def finished():
         return (not window.job_queue.active and not any(worker.isRunning() for worker in window.findChildren(Worker))
-                and window.objects_tab.worker is None and window.view3d.worker is None
+                and window.objects_tab.reads.worker is None and window.view3d.reads.worker is None
                 and window.scans_tab.worker is None
                 and (window.mark_page is None or not window.mark_page.outer.job_queue.sequence.busy))
 

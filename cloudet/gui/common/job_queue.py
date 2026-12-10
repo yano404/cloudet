@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from .errors import UserError, report_exception
 from .input_gate import InputGate
 from .jobs import Job, JobPurpose
+from .one_at_a_time import OneAtATime
 from .work_sequence import WorkSequence
 from .workers import Worker
 
@@ -21,15 +22,98 @@ _DELIVER_DURING_EDIT = frozenset({
 })
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class _Request:
-    name: str
     calculate: Callable
     done: Callable
     inputs: object
     on_finished: Callable | None
     on_error: Callable | None
     error_label: str
+    versions: Callable | None
+    current: Callable | None
+    on_outdated: Callable | None
+
+
+@dataclass(frozen=True)
+class _Ticket:
+    inputs: object
+    generation: int
+
+
+class JobRequests:
+    """Run one request at a time and publish only the current inputs."""
+
+    def __init__(self, start, generation, calculate, adopt, *, current, began, discarded, remember, finished):
+        self._start_worker = start
+        self._generation = generation
+        self._calculate = calculate
+        self._adopt = adopt
+        self._current = current
+        self._began = began
+        self._discarded = discarded
+        self._remember = remember
+        self._finished = finished
+        self._order = OneAtATime(self._start)
+        self.worker = None
+
+    @property
+    def wanted(self):
+        """Inputs currently wanted, whether running or waiting."""
+        ticket = self._order.wanted
+        return ticket.inputs if ticket is not None else None
+
+    def request(self, inputs):
+        """Start this request or replace the one waiting behind the running job."""
+        ticket = _Ticket(inputs, self._generation())
+        self._discard_waiting(unless=ticket)
+        self._order.request(ticket)
+
+    def cancel(self):
+        """Forget the current request without waiting for its worker."""
+        self._discard_waiting()
+        self._order.cancel()
+
+    def _discard_waiting(self, *, unless=None):
+        waiting = self._order.wanted
+        if waiting is not None and waiting != self._order.running and waiting != unless:
+            self._discard(waiting.inputs)
+
+    def _discard(self, inputs):
+        if self._discarded is not None:
+            self._discarded(inputs)
+
+    def _is_current(self, ticket):
+        return ticket.generation == self._generation() and (
+            self._current is None or self._current(ticket.inputs)
+        )
+
+    def _start(self, ticket):
+        if not self._is_current(ticket):
+            self._order.cancel()
+            self._order.done(ticket)
+            self._discard(ticket.inputs)
+            return
+        inputs = ticket.inputs
+        if self._began is not None:
+            self._began(inputs)
+        calculate = self._calculate(inputs)
+        self.worker = self._start_worker(calculate, lambda worker: self._complete(ticket, worker))
+
+    def _complete(self, ticket, worker):
+        self.worker = None
+        inputs = ticket.inputs
+        try:
+            if self._remember is not None and ticket.generation == self._generation() and worker.error is None:
+                self._remember(inputs, worker.result)
+            latest = self._order.done(ticket)
+            if latest and self._is_current(ticket):
+                self._adopt(inputs, worker)
+            else:
+                self._discard(inputs)
+        finally:
+            if self._finished is not None:
+                self._finished(inputs)
 
 
 class JobQueue:
@@ -41,33 +125,72 @@ class JobQueue:
         self._deliver = deliver
         self._closed = closed
         self._changed = changed
-        self.active = {}
-        self._waiting = {}
+        self._named = {}
+        self._requests = []
         self._completed = []
         self._edit_depth = 0
         self.sequence = WorkSequence(parent, project, InputGate(parent, on_input_blocked),
-                                     partial(self.launch, JobPurpose.OPERATION_STEP))
+                                     partial(self.launch, JobPurpose.OPERATION_STEP), self.accepts)
         self.sequence.finished.connect(self.flush)
 
+    @property
+    def active(self):
+        """Named commands whose results have not been delivered."""
+        return {name: lane.worker for name, lane in self._named.items() if lane.worker is not None}
+
+    def accepts(self, inputs, versions=None):
+        """Check the current request and, when supplied, its freshly read input versions."""
+        return self._project.accepts(inputs) and (versions is None or inputs.versions == versions())
+
+    def latest(self, purpose, calculate, adopt, *, current=None, began=None, discarded=None,
+               remember=None, finished=None, report_as=None):
+        """Create a request lane with shared replacement, validation and delivery rules."""
+        lane = JobRequests(
+            partial(self.launch, purpose, report_as=report_as), lambda: self._project.project_generation,
+            calculate, adopt, current=current, began=began, discarded=discarded,
+            remember=remember, finished=finished,
+        )
+        self._requests.append(lane)
+        return lane
+
     def submit(self, name, calculate, done, *, inputs=None, on_finished=None, on_error=None,
-               error_label=None, queue=True):
-        """Start a request or retain only its latest replacement."""
-        if name in self.active and not queue:
+               error_label=None, queue=True, versions=None, current=None, on_outdated=None):
+        """Start a named command or retain only its latest replacement."""
+        lane = self._named.get(name)
+        if lane is None:
+            lane = self.latest(
+                JobPurpose.REQUEST, lambda request: request.calculate, self._publish,
+                current=lambda request: self.accepts(request.inputs),
+                finished=self._named_finished, report_as=name,
+            )
+            self._named[name] = lane
+        if lane.worker is not None and not queue:
             raise UserError(f"{name} is running already")
         if inputs is None:
             inputs = self._project.request(name)
-        request = _Request(name, calculate, done, inputs, on_finished, on_error, error_label or name)
-        if name in self.active:
-            self._waiting[name] = request
-        else:
-            self._start(request)
+        idle = lane.worker is None
+        lane.request(_Request(calculate, done, inputs, on_finished, on_error, error_label or name,
+                              versions, current, on_outdated))
+        if idle:
+            self._changed()
 
-    def _start(self, request):
-        self.active[request.name] = self.launch(
-            JobPurpose.REQUEST, request.calculate, lambda job: self._apply(job, request),
-            report_as=request.name,
-        )
+    def _named_finished(self, request):
+        if request.on_finished is not None:
+            request.on_finished()
         self._changed()
+
+    def _publish(self, request, job):
+        if job.error is None:
+            if (not self.accepts(request.inputs, request.versions)
+                    or request.current is not None and not request.current()):
+                if request.on_outdated is not None:
+                    request.on_outdated()
+                return
+            request.done(job.result)
+            return
+        if request.on_error is not None:
+            request.on_error(job.error)
+        raise UserError(f"{request.error_label}: {job.error}") from job.error
 
     def launch(self, purpose: JobPurpose, calculate, done, *, report_as=None):
         """Start a task and deliver its completion on the window's thread."""
@@ -84,33 +207,6 @@ class JobQueue:
         if report_as is not None and worker.error is not None:
             report_exception(worker.error, report_as)
         done(worker)
-
-    def _apply(self, job, request):
-        name = request.name
-        if self.active.get(name) is not job:
-            return
-        del self.active[name]
-        try:
-            self._publish(job, request)
-        finally:
-            if request.on_finished is not None:
-                request.on_finished()
-            self._changed()
-
-    def _publish(self, job, request):
-        error = job.error
-        waiting = self._waiting.pop(request.name, None)
-        if waiting is not None and self._project.accepts(waiting.inputs):
-            self._start(waiting)
-            return
-        if not self._project.accepts(request.inputs):
-            return
-        if error is None:
-            request.done(job.result)
-        else:
-            if request.on_error is not None:
-                request.on_error(error)
-            raise UserError(f"{request.error_label}: {error}") from error
 
     @contextmanager
     def editing(self):
@@ -144,7 +240,8 @@ class JobQueue:
 
     def close(self):
         """Stop the project's work and wait for it before releasing the window."""
-        self._waiting.clear()
+        for lane in self._requests:
+            lane.cancel()
         workers = self._parent.findChildren(Worker)
         for worker in workers:
             worker.stop()

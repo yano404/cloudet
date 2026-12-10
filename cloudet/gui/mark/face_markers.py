@@ -23,7 +23,6 @@ from cloudet.mark.stickers import is_marker_circle
 from cloudet.gui.mark.marker_quality import sigma_text
 from cloudet.gui.mark.marker_view_glyphs import MarkerViewDelegate, SECTOR_DEGREES
 from cloudet.mark.marker_views import MarkerLocation, SECTOR_COUNT, measure_marker_views
-from cloudet.gui.common.one_at_a_time import OneAtATime
 from cloudet.gui.mark.entity_labels import circle_label
 
 __all__ = ["FaceMarkers"]
@@ -109,7 +108,11 @@ class FaceMarkers(QTableWidget):
         self.markers = ()
         self._view_inputs = None
         self._height_budget = None
-        self._view_jobs = OneAtATime(self._start_views)
+        self._view_jobs = self.host.outer.job_queue.latest(
+            JobPurpose.MARKER_VIEWS, lambda request: lambda cancelled: _compute_views(request, cancelled),
+            self._views_finished, current=lambda request: request.key == self._view_inputs,
+            began=self._views_began, discarded=self._views_discarded, report_as="marker views",
+        )
         self._view_cache = OrderedDict()
         self._cloud_versions = {}
         self._next_cloud_version = count()
@@ -326,19 +329,13 @@ class FaceMarkers(QTableWidget):
                params, tuple(marker.geometry for marker in markers))
         return _ViewRequest(key, points, indices, frame, params, markers)
 
-    def _start_views(self, request):
-        self.host.outer.status(_READING_VIEWS, workspace="mark")
-        self.host.outer.job_queue.launch(
-            JobPurpose.MARKER_VIEWS, lambda cancelled: _compute_views(request, cancelled),
-            lambda worker: self._views_finished(request, worker),
-            report_as="marker views",
-        )
+    def _views_began(self, request):
+        self.host.outer.status(_READING_VIEWS, workspace="mark", owner=request)
+
+    def _views_discarded(self, request):
+        self.host.outer.status("Marker views cancelled", workspace="mark", after=request)
 
     def _views_finished(self, request, worker):
-        if not self._view_jobs.done(request) or self.host.closed or request.key != self._view_inputs:
-            if self._view_jobs.running is None and self.host.outer.status_message(workspace="mark") == _READING_VIEWS:
-                self.host.outer.status("Marker views cancelled", workspace="mark")
-            return
         if worker.error is not None:
             self.host.outer.status(f"error: marker view could not be calculated: {worker.error}", workspace="mark")
             return
@@ -346,8 +343,7 @@ class FaceMarkers(QTableWidget):
         if len(self._view_cache) > 32:
             self._view_cache.popitem(last=False)
         self._apply_views(worker.result)
-        if self.host.outer.status_message(workspace="mark") == _READING_VIEWS:
-            self.host.outer.status("Marker views ready", workspace="mark")
+        self.host.outer.status("Marker views ready", workspace="mark", after=request)
 
     def stop_views(self):
         self._view_jobs.cancel()

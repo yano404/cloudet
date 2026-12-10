@@ -173,7 +173,7 @@ def test_late_cloud_read_cannot_replace_the_current_target(qtbot, register, monk
         view.show_focus(SceneContent(scans=("b",), label="Current target"))
     finally:
         release.set()
-    wait_for_result(qtbot, lambda: view.worker is None and "b" in view.points)
+    wait_for_result(qtbot, lambda: view.reads.worker is None and "b" in view.points)
     assert view.scans_shown == ("b",)
     assert "Current target" in view.caption.text()
 
@@ -189,7 +189,7 @@ def test_unexpected_point_read_failure_reaches_the_monitor(register, qtbot, monk
 
     monkeypatch.setattr(viewport, "read_display_clouds", fail)
     view.show_focus(SceneContent(scans=("b",)))
-    qtbot.waitUntil(lambda: view.worker is None)
+    qtbot.waitUntil(lambda: view.reads.worker is None)
     ui_errors.expect("Register 3D point read", ValueError)
     assert "cannot construct display points" in register.statusBar().currentMessage()
 

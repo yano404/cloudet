@@ -7,7 +7,6 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QDockWidget, QLabel
 
 from cloudet.gui.common.jobs import JobPurpose
-from cloudet.gui.common.one_at_a_time import OneAtATime
 from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.gui.mark.entity_labels import plane_label
@@ -53,8 +52,16 @@ class Face(QObject):
         self.display = None
         self.data = None
         self._last_drawn = None
-        self._map_jobs = OneAtATime(self._start_map)
-        self._region_jobs = OneAtATime(self._start_region)
+        jobs = win.outer.job_queue
+        self._map_jobs = jobs.latest(
+            JobPurpose.FACE_MAP, lambda work: lambda _cancelled: work.request.compute(), self._apply_map,
+            current=self._map_current, began=self._map_began, discarded=self._map_discarded,
+            report_as="residual map",
+        )
+        self._region_jobs = jobs.latest(
+            JobPurpose.FACE_REGION, lambda request: lambda _cancelled: request.compute(), self._apply_region,
+            current=self._region_current, report_as="face region",
+        )
         self._display_pending = False
         self._display_requested.connect(self._update_display, Qt.QueuedConnection)
         win.outer.job_queue.sequence.finished.connect(self._update_display)
@@ -212,26 +219,22 @@ class Face(QObject):
         # This is the geometry identity used by the model's derived data cache.
         return self.win.state.open_scan, group["id"], entity_signature(plane)
 
-    def _start_map(self, work):
-        self.win.outer.status(_READING_MAP, workspace="mark")
-        self.win.outer.job_queue.launch(
-            JobPurpose.FACE_MAP, lambda _cancelled: work.request.compute(),
-            lambda worker: self._apply_map(work, worker), report_as="residual map",
-        )
+    def _map_began(self, work):
+        self.win.outer.status(_READING_MAP, workspace="mark", owner=work)
 
-    def _apply_map(self, work, worker):
-        if not self._map_jobs.done(work):
-            if self._map_jobs.running is None and self.win.outer.status_message(workspace="mark") == _READING_MAP:
-                self.win.outer.status("Residual map cancelled", workspace="mark")
-            return
+    def _map_discarded(self, work):
+        self.win.outer.status("Residual map cancelled", workspace="mark", after=work)
+
+    def _map_current(self, work):
         target = self.current_target()
         if isinstance(target, str):
-            return
+            return False
         group, plane, _ = target
-        if self._selection(group, plane) != work.selection or self.cache.key(group, plane) != work.request.key:
-            return
-        if self.cache.lookup(group, plane) is not None:
-            return
+        return (self._selection(group, plane) == work.selection and self.cache.key(group, plane) == work.request.key
+                and self.cache.lookup(group, plane) is None)
+
+    def _apply_map(self, work, worker):
+        _, plane, _ = self.current_target()
         error = worker.error
         if error is None:
             self.cache.publish(plane, work.request, worker.result)
@@ -239,8 +242,7 @@ class Face(QObject):
         else:
             message = PLANE_NO_MAP if isinstance(error, ResidualMapUnavailable) else f"Residual map failed: {error}"
             self.cache.publish(plane, work.request, reason=message)
-        if self.win.outer.status_message(workspace="mark") == _READING_MAP:
-            self.win.outer.status(message, workspace="mark")
+        self.win.outer.status(message, workspace="mark", after=work)
         self.show_uv_for_selection()
 
     def stop_background(self):
@@ -299,22 +301,15 @@ class Face(QObject):
             self._region_jobs.request(request)
         self._sync_controls()
 
-    def _start_region(self, request):
-        self.win.outer.job_queue.launch(
-            JobPurpose.FACE_REGION, lambda _cancelled: request.compute(),
-            lambda worker: self._apply_region(request, worker),
-            report_as="face region",
-        )
+    def _region_current(self, request):
+        target = self.current_target()
+        if self.data is None or isinstance(target, str) or self.region_bounds != request.bounds:
+            return False
+        group, plane, _ = target
+        return self._selection(group, plane) == request.selection and self.cache.key(group, plane) == request.cache_key
 
     def _apply_region(self, request, worker):
-        if not self._region_jobs.done(request) or self.data is None:
-            return
-        target = self.current_target()
-        if isinstance(target, str) or self.region_bounds != request.bounds:
-            return
-        group, plane, _ = target
-        if self._selection(group, plane) != request.selection or self.cache.key(group, plane) != request.cache_key:
-            return
+        _, plane, _ = self.current_target()
         if worker.error is not None:
             self.data["displayed_region"] = request.bounds
             self.data["region_error"] = str(worker.error) or type(worker.error).__name__

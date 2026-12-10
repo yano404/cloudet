@@ -15,7 +15,6 @@ from cloudet.data.scan_projects import read_display_clouds
 from cloudet.data.settings import ViewSettings
 
 from .jobs import JobPurpose
-from .one_at_a_time import OneAtATime
 
 from .render_surface import mount_render_view
 from .scene import Scene, SceneData
@@ -78,8 +77,10 @@ class View3D(QWidget):
         self.points = {}
         self._unavailable_clouds: set[str] = set()
         self.content: SceneContent | None = None
-        self._jobs = OneAtATime(self._start_read)
-        self.worker = None
+        self.reads = None if self.scene is None else win.job_queue.latest(
+            JobPurpose.DISPLAY_POINTS, self._read_clouds, self._read_done,
+            current=self._read_is_current, report_as="Register 3D point read",
+        )
 
     def _build_plotter(self, layout):
         # Camera interaction and scene updates already request rendering.
@@ -293,34 +294,22 @@ class View3D(QWidget):
         if missing:
             settings = self.win.settings.view
             request = self.win.project_state.request("display", missing, (settings,))
-            self._jobs.request(_CloudRead(self.win.project_root, missing, settings, request))
+            self.reads.request(_CloudRead(self.win.project_root, missing, settings, request))
         else:
-            self._jobs.cancel()
+            self.reads.cancel()
         self.redraw()
 
-    def _start_read(self, job) -> None:
-        if not self.win.project_state.accepts(job.request):
-            self._jobs.cancel()
-            self._jobs.done(job)
-            return
+    def _read_is_current(self, job):
+        return self.win.settings.view == job.settings and self.win.job_queue.accepts(job.request)
+
+    def _read_clouds(self, job):
         catalog = {scan.id: scan for scan in self.win.scans.scans}
         scans = tuple(catalog[scan_id] for scan_id in job.scan_ids)
         cache = not self.win.read_only
-
         self.win.status(f"Reading display points for {len(scans)} scans …")
-        self.worker = self.win.job_queue.launch(
-            JobPurpose.DISPLAY_POINTS,
-            lambda _cancelled: read_display_clouds(job.root, scans, job.settings, cache=cache),
-            lambda worker: self._read_done(worker, job),
-            report_as="Register 3D point read",
-        )
+        return lambda _cancelled: read_display_clouds(job.root, scans, job.settings, cache=cache)
 
-    def _read_done(self, worker, job) -> None:
-        self.worker = None
-        wanted = self._jobs.done(job)
-        if (not wanted or self.win.closed or self.win.settings.view != job.settings
-                or not self.win.project_state.accepts(job.request)):
-            return
+    def _read_done(self, job, worker) -> None:
         if worker.error is None:
             self.points.update(worker.result.points)
             failures = worker.result.failures
@@ -338,7 +327,8 @@ class View3D(QWidget):
             self.win.status(message or f"Display points ready · {len(self.scans_shown)} scans")
 
     def clear_project(self) -> None:
-        self._jobs.cancel()
+        if self.reads is not None:
+            self.reads.cancel()
         self.points, self.colours, self.content = {}, {}, None
         self._unavailable_clouds.clear()
         self.win.project_state.update(visible_scans=())

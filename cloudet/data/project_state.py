@@ -49,6 +49,11 @@ class ProjectState:
         self._listeners: list[Callable[[frozenset[str]], None]] = []
         self._unsubscribe_mark = None
 
+    @property
+    def project_generation(self) -> int:
+        """Identify this opening of the project, including reopenings of the same path."""
+        return self._opening
+
     def subscribe(self, listen: Callable[[frozenset[str]], None]) -> Callable[[], None]:
         """Listen for the names of the changed parts of the project."""
         self._listeners.append(listen)

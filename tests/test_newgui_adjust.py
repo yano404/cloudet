@@ -324,7 +324,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
         from unittest.mock import patch
 
         scene_view = w.view3d.scene
-        wait_for_result(qtbot, lambda: w.view3d.worker is None and scene_view.actors_for("scan", other_sid), timeout=60_000)
+        wait_for_result(qtbot, lambda: w.view3d.reads.worker is None and scene_view.actors_for("scan", other_sid), timeout=60_000)
         actor, = scene_view.actors_for("scan", other_sid)
         with (patch.object(plotter, "add_points", side_effect=AssertionError("selection uploaded points")),
               patch.object(plotter, "render", wraps=plotter.render) as render):

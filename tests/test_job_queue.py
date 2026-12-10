@@ -1,0 +1,108 @@
+"""Check delivery at the shared boundary used by both workspaces."""
+
+from threading import Event
+
+import pytest
+from PySide6.QtWidgets import QStatusBar, QWidget
+
+from cloudet.data.project_state import ProjectState
+from cloudet.gui.common.job_queue import JobQueue
+from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.messages import WindowStatus
+
+
+@pytest.fixture
+def work(qtbot):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    state = ProjectState()
+    closed = Event()
+    queue = JobQueue(parent, state, deliver=lambda done: done(), closed=closed.is_set, changed=lambda: None)
+    yield queue, state, closed
+    closed.set()
+    queue.close()
+
+
+def test_delivers_only_the_latest_waiting_request(work, qtbot):
+    queue, _, _ = work
+    started, release = Event(), Event()
+    applied = []
+    computed = []
+
+    def calculate(value):
+        computed.append(value)
+        if value == "first":
+            started.set()
+            if not release.wait(10):
+                raise TimeoutError("test did not release the first job")
+        return value
+
+    lane = queue.latest(JobPurpose.FACE_MAP, lambda value: lambda _: calculate(value),
+                        lambda value, job: applied.append(job.result))
+    lane.request("first")
+    try:
+        qtbot.waitUntil(started.is_set)
+        lane.request("second")
+        lane.request("third")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: lane.worker is None)
+    assert computed == ["first", "third"]
+    assert applied == ["third"]
+
+
+def test_rechecks_the_input_version_at_delivery(work, qtbot):
+    queue, state, _ = work
+    applied = []
+    versions = ["original"]
+
+    with queue.editing():
+        queue.submit("check input", lambda _: 1, applied.append, versions=lambda: tuple(versions),
+                     inputs=state.request("check input", versions=tuple(versions)))
+        job = queue.active["check input"]
+        qtbot.waitUntil(job.isFinished)
+        versions[0] = "replaced"
+
+    qtbot.waitUntil(lambda: not queue.active)
+    assert applied == []
+
+
+def test_read_result_waits_until_editing_ends(work, qtbot):
+    queue, _, _ = work
+    applied = []
+    lane = queue.latest(JobPurpose.FACE_MAP, lambda value: lambda _: value,
+                        lambda value, job: applied.append(job.result))
+    with queue.editing():
+        lane.request("map")
+        qtbot.waitUntil(lane.worker.isFinished)
+        assert applied == []
+
+    qtbot.waitUntil(lambda: lane.worker is None)
+    assert applied == ["map"]
+
+
+def test_drops_a_result_from_an_earlier_project(work, qtbot, tmp_path):
+    queue, state, _ = work
+    applied = []
+    lane = queue.latest(JobPurpose.FACE_MAP, lambda value: lambda _: value,
+                        lambda value, job: applied.append(job.result))
+    state.open(tmp_path)
+    with queue.editing():
+        lane.request("map")
+        qtbot.waitUntil(lane.worker.isFinished)
+        state.open(tmp_path)
+    qtbot.waitUntil(lambda: lane.worker is None)
+    assert applied == []
+
+
+def test_ending_a_job_cannot_replace_another_jobs_identical_status(qtbot):
+    bar = QStatusBar()
+    qtbot.addWidget(bar)
+    status = WindowStatus(bar)
+    old_job, current_job = object(), object()
+    status.show("Reading …", owner=old_job)
+    status.show("Reading …", owner=current_job)
+
+    status.show("Cancelled", after=old_job)
+
+    assert bar.currentMessage() == "Reading …"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import Callable
@@ -17,7 +18,7 @@ from cloudet.gui.common.frame import (
     CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceLayout, WorkspaceNavigation,
     WorkspaceKeys, WorkspacePages,
 )
-from cloudet.gui.common.messages import WindowActions, show_status
+from cloudet.gui.common.messages import WindowActions, WindowStatus
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.input_gate import BUSY_MESSAGE
@@ -36,6 +37,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             QCoreApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
         super().__init__()
         self.closed = False
+        self.status_line = WindowStatus(self.statusBar())
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.workspace = "register"
         self.mark_page = None
@@ -76,7 +78,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             {"mark": self._enter_mark, "register": self._enter_register, "measure": self._enter_measure},
         )
         self._build_view_menu()
-        self.statusBar().showMessage("Ready")
+        self.status_line.show("Ready")
         self._layout_ready = False
         try:
             self.open_project(project_dir)
@@ -154,7 +156,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.view3d.select_workspace(workspace)
         self.frame_label.setVisible(workspace == "mark")
         if changed:
-            self.statusBar().clearMessage()
+            self.status_line.clear()
         self._highlight_workspace(workspace)
 
     def _enter_register(self, *, changed):
@@ -225,10 +227,10 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         if "registration" in fields:
             self.mark_page.stickers.fill_rows()
 
-    def status(self, msg: str, timeout: int = 0, *, workspace="register") -> None:
+    def status(self, msg: str, timeout: int = 0, *, workspace="register", owner=None, after=None) -> None:
         """Show a workspace's message while it is the active page."""
         if not self.closed and self.workspace == workspace:
-            show_status(self.statusBar(), msg, timeout)
+            self.status_line.show(msg, timeout, owner=owner, after=after)
 
     def status_now(self, msg: str, *, workspace="register") -> None:
         """Paint immediate feedback without starting another event loop."""
@@ -256,13 +258,15 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
 
     def guard(self, fn, *, workspace=None, completing=False) -> bool:
         """Run a user command through the window's shared error reporter."""
-        if self.job_queue.sequence.busy and not completing:
-            self._show_busy()
-            return False
         if workspace == "mark":
-            with self.job_queue.editing(), self.view3d.rendering_held():
-                return self.actions.run(fn, status_line=partial(self.status, workspace="mark"), completing=completing)
-        return self.actions.run(fn, completing=completing)
+            return self.actions.run(fn, status_line=partial(self.status, workspace="mark"), completing=completing,
+                                    on_blocked=self._show_busy, scope=self._mark_command)
+        return self.actions.run(fn, completing=completing, on_blocked=self._show_busy)
+
+    @contextmanager
+    def _mark_command(self):
+        with self.job_queue.editing(), self.view3d.rendering_held():
+            yield
 
     def _show_busy(self):
         self.status_now(BUSY_MESSAGE, workspace=self.workspace)

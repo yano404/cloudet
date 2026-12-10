@@ -143,7 +143,7 @@ def test_same_named_cones_keep_both_positions(root, qtbot, page, selection, labe
     with open_window(qtbot, root) as window:
         choose_row(window, page, selection)
         view = window.view3d
-        qtbot.waitUntil(lambda: view.worker is None)
+        qtbot.waitUntil(lambda: view.reads.worker is None)
         labels = [actor.GetPosition() for actor in view.scene.foreground.actors.values()
                   if actor.IsA("vtkBillboardTextActor3D") and actor.GetInput() == label]
         assert sorted(labels) == sorted([observation.xyz, unused.xyz])

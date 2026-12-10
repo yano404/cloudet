@@ -48,7 +48,7 @@ def select_overview(window, qtbot):
     row = positions.tree.topLevelItem(0)
     assert row.text(0) == "All positions"
     positions.tree.setCurrentItem(row)
-    qtbot.waitUntil(lambda: window.view3d.worker is None)
+    qtbot.waitUntil(lambda: window.view3d.reads.worker is None)
     return positions
 
 
@@ -206,7 +206,7 @@ def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qt
         finally:
             release.set()
         view = window.view3d
-        qtbot.waitUntil(lambda: view.worker is None)
+        qtbot.waitUntil(lambda: view.reads.worker is None)
         distant, = view.scene.actors_for("scan", "distant")
         assert in_camera(view, distant.GetMapper().GetInput().GetPoint(0))
 
@@ -250,7 +250,7 @@ def test_moved_probe_has_no_scene_mark(moved_probe, qtbot, tab):
         else:
             objects = window.objects_tab
             window.tabs.setCurrentWidget(objects.page)
-            qtbot.waitUntil(lambda: objects.worker is None)
+            qtbot.waitUntil(lambda: objects.reads.worker is None)
             objects.tree.setCurrentItem(objects.items["cone_obs", "Imported", "b"])
 
         assert all(not point.label.startswith("Imported") for point in window.view3d.content.points)
@@ -260,7 +260,7 @@ def test_entered_probe_uses_its_saved_scan_pose_in_objects(moved_probe, qtbot):
     with open_window(qtbot, moved_probe) as window:
         objects = window.objects_tab
         window.tabs.setCurrentWidget(objects.page)
-        qtbot.waitUntil(lambda: objects.worker is None)
+        qtbot.waitUntil(lambda: objects.reads.worker is None)
         objects.tree.setCurrentItem(objects.items["cone_obs", "Entered", "unassigned"])
 
         mark, = window.view3d.content.points

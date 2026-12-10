@@ -215,7 +215,7 @@ def test_comparing_two_solutions_reports_start_and_result(qtbot, saved_solutions
     start_comparison(saved_solutions)
     assert any(message.startswith("Comparing") and "Cones alone" in message and "Combined" in message
                for message in messages)
-    wait_for_result(qtbot, lambda: not window.job_queue.active and window.view3d.worker is None)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.view3d.reads.worker is None)
     assert window.compare_view.res is not None
     assert any(message.startswith("Compared") for message in messages)
 
@@ -223,7 +223,7 @@ def test_comparing_two_solutions_reports_start_and_result(qtbot, saved_solutions
 @pytest.fixture
 def comparison(qtbot, saved_solutions):
     window = start_comparison(saved_solutions)
-    wait_for_result(qtbot, lambda: not window.job_queue.active and window.view3d.worker is None)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.view3d.reads.worker is None)
     assert window.compare_view.res is not None
     return window
 

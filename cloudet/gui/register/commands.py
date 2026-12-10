@@ -61,7 +61,8 @@ class RegistrationCommands:
         cache = self.face_cache
         self.job_queue.submit("precheck", lambda cancelled: precheck(root, params, face_cache=cache, cancelled=cancelled),
                        lambda result: self._prechecked(result, key),
-                       inputs=self.project_state.request("precheck", versions=key), on_error=self._precheck_failed)
+                       inputs=self.project_state.request("precheck", versions=key), on_error=self._precheck_failed,
+                       versions=self._precheck_key, on_outdated=self.run_precheck)
 
     def _precheck_failed(self, error):
         self.summary.set_blocker(f"Pre-check failed: {error}")
@@ -69,9 +70,6 @@ class RegistrationCommands:
             self.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now", current=False)
 
     def _prechecked(self, result, key) -> None:
-        if key != self._precheck_key():
-            self.run_precheck()
-            return
         if self.precheck_result is not None and key != self.precheck_key:
             self.precheck_before = self.precheck_result  # what the change column compares with
         self.precheck_result, self.precheck_key = result, key
@@ -105,9 +103,6 @@ class RegistrationCommands:
         root, params = self.project_root, self.settings.registration
         key = self.precheck_key
         def done(result):
-            if key != self._precheck_key():
-                self.status("Adjustment inputs changed. Run Pre-check before Adjusting again.")
-                return
             res, versions = result
             from datetime import datetime, timezone
 
@@ -122,7 +117,8 @@ class RegistrationCommands:
             self.table.fill()
 
         self.job_queue.submit("adjust", lambda _: adjustment_with_inputs(root, params), done,
-                    inputs=self.project_state.request("adjust", versions=key), queue=False)
+                    inputs=self.project_state.request("adjust", versions=key), queue=False, versions=self._precheck_key,
+                    on_outdated=lambda: self.status("Adjustment inputs changed. Run Pre-check before Adjusting again."))
 
     def check_target(self):
         """What Check checks: the run shown (its id), or the registration in use (""); None for an adjustment not
@@ -210,16 +206,14 @@ class RegistrationCommands:
         key = self._precheck_key()
 
         def done(res):
-            if self._precheck_key() != key:
-                return
             self.status_now(f"Drawing the comparison of {labels[0]} and {labels[1]} …")
             self.compare_view.show_result(res, *labels)
             self.compare_view.pair = tuple(pair)
             self.sync_compare()  # current or not: the one judge
             self.show_centre(self.compare_view)
-            if self.view3d.worker is None:
+            if self.view3d.reads is None or self.view3d.reads.worker is None:
                 self.status(f"Compared {labels[0]} and {labels[1]}")
 
         self.job_queue.submit("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
                                                                    cancelled=cancelled), done,
-                    inputs=self.project_state.request("compare", pair, key), queue=False)
+                    inputs=self.project_state.request("compare", pair, key), queue=False, versions=self._precheck_key)

@@ -12,7 +12,6 @@ from cloudet.data.schema import plane_from_json
 from cloudet.mark.constants import SYNC_GROUP_DISPLAY_POINTS
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.errors import report_exception
-from cloudet.gui.common.one_at_a_time import OneAtATime
 from cloudet.gui.common.scene_content import CloudMark, MeshMark
 
 
@@ -76,7 +75,10 @@ class RenderPanel:
         # when any of them changes; a cloud that comes back from the RAM cache
         # finds its groups' points again.
         self._group_xyz: dict = {}
-        self._display_jobs = OneAtATime(self._start_display)
+        self._display_jobs = win.outer.job_queue.latest(
+            JobPurpose.DISPLAY_POINTS, lambda job: lambda _cancelled: _decimate_groups(job),
+            self._on_group_display_built, report_as="display points",
+        )
         self._base = None
         self._base_key = None
         self._box_key = None
@@ -86,7 +88,7 @@ class RenderPanel:
     @property
     def display_pending(self):
         """Whether a group's display points are still being prepared."""
-        return self._display_jobs.running is not None
+        return self._display_jobs.worker is not None
 
     def scene_geometry(self):
         """Return the base cloud, coloured groups and active outlines."""
@@ -240,10 +242,9 @@ class RenderPanel:
                 cloud = CloudMark(group_id, xyz, colour, size, name=name)
                 marks[group_id] = (key, cloud)
         self._group_marks = marks
-        if missing:
+        # The current batch may fill some of the new request. Recheck what's needed on completion.
+        if missing and self._display_jobs.worker is None:
             self._display_jobs.request(_GroupDisplayJob(self.win.state.full_points, missing, settings))
-        else:
-            self._display_jobs.cancel()
 
     def _prune_group_xyz(self) -> None:
         """Drop entries of freed clouds, and of the open cloud's groups that changed or went away."""
@@ -282,18 +283,7 @@ class RenderPanel:
     def _remember_group_xyz(self, gid, indices, points, settings, xyz) -> None:
         self._group_xyz[(id(points), gid)] = (weakref.ref(points), indices, settings, xyz)
 
-    def _start_display(self, job: _GroupDisplayJob) -> None:
-        self.win.outer.job_queue.launch(
-            JobPurpose.DISPLAY_POINTS,
-            lambda _cancelled: _decimate_groups(job), lambda worker: self._on_group_display_built(job, worker),
-            report_as="display points",
-        )
-
     def _on_group_display_built(self, job: _GroupDisplayJob, worker) -> None:
-        # The next job is decided by the sync below from what is missing now,
-        # not by the request that waited (it may be partly done by this one).
-        self._display_jobs.cancel()
-        self._display_jobs.done(job)
         if worker.error is not None:
             return
         out = worker.result

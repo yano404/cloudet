@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import traceback
 
 from PySide6.QtCore import Qt
@@ -16,6 +17,25 @@ def show_status(bar, message, timeout=0):
     bar.showMessage(message.replace("\n", " · "), timeout)
 
 
+class WindowStatus:
+    """Track which work owns the status line on the visible page."""
+
+    def __init__(self, bar):
+        self.bar = bar
+        self.owner = None
+
+    def show(self, message, timeout=0, *, owner=None, after=None):
+        """Publish a message, optionally replacing only the indicated job's message."""
+        if after is None or self.owner is after:
+            self.owner = owner
+            show_status(self.bar, message, timeout)
+
+    def clear(self):
+        """Clear the previous workspace's message and its owner."""
+        self.owner = None
+        self.bar.clearMessage()
+
+
 class WindowActions:
     """Run UI commands and publish failures to the status bar and error monitor."""
 
@@ -26,10 +46,16 @@ class WindowActions:
         self.errors: list[str] = []
         self.raise_errors = False
 
-    def run(self, action, *, status_line=None, completing=False):
+    def run(self, action, *, status_line=None, completing=False, on_blocked=None, scope=nullcontext):
         """Run a command once the current editing action permits it."""
         if not completing and self.blocked():
+            if on_blocked is not None:
+                on_blocked()
             return False
+        with scope():
+            return self._run(action, status_line)
+
+    def _run(self, action, status_line):
         try:
             action()
             return True

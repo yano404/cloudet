@@ -14,7 +14,6 @@ from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.spatial_cache import display_key, load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.errors import UserError, report_exception
-from cloudet.gui.common.one_at_a_time import OneAtATime
 
 
 @dataclass(frozen=True)
@@ -95,7 +94,10 @@ class CloudAccess(QObject):
         super().__init__(win)
         self.win = win
         self.on_grid_cache_read = on_grid_cache_read
-        self._grid_jobs = OneAtATime(self._start_grid)
+        self._grid_jobs = win.outer.job_queue.latest(
+            JobPurpose.PICK_INDEX, lambda job: lambda _cancelled: _build_index(job), self._on_grid_built,
+            current=lambda job: job == self._grid_job(), discarded=self._discard_grid, report_as="spatial index",
+        )
         self._grid_results: dict[_GridJob, Future] = {}
 
     def has_pick_index(self) -> bool:
@@ -151,10 +153,12 @@ class CloudAccess(QObject):
         A running build cannot be stopped: it finishes, its result is dropped,
         and no other build starts before it ends.
         """
-        pending = self._grid_jobs.wanted
         self._grid_jobs.cancel()
-        if pending is not None and pending != self._grid_jobs.running:
-            self._grid_results.pop(pending).cancel()
+
+    def _discard_grid(self, job):
+        outcome = self._grid_results.pop(job, None)
+        if outcome is not None:
+            outcome.cancel()
 
     def _grid_job(self) -> _GridJob:
         cell = VoxelHashGrid.cell_size_for_radius(self.win.state.settings.detection.local_radius_mm)
@@ -179,33 +183,19 @@ class CloudAccess(QObject):
         self._request_grid(job)
 
     def _request_grid(self, job) -> Future:
-        pending = self._grid_jobs.wanted
-        if pending is not None and pending != job and pending != self._grid_jobs.running:
-            self._grid_results.pop(pending).cancel()
         outcome = self._grid_results.setdefault(job, Future())
         self._grid_jobs.request(job)
         return outcome
 
-    def _start_grid(self, job: _GridJob) -> None:
-        # A sequence can be waiting for this very index.
-        self.win.outer.job_queue.launch(
-            JobPurpose.PICK_INDEX,
-            lambda _cancelled: _build_index(job), lambda worker: self._on_grid_built(job, worker),
-            report_as="spatial index",
-        )
-
     def _on_grid_built(self, job: _GridJob, worker) -> None:
         error = worker.error
         outcome = self._grid_results.pop(job)
-        if not self._grid_jobs.done(job) or self.win.closed:
-            outcome.cancel()
-            return
         if error is not None:
             self.win.outer.status(f"spatial index failed: {type(error).__name__}: {error}", workspace="mark")
             outcome.set_exception(UserError(f"spatial index failed: {error}"))
             return
         grid, cached = worker.result
-        if job != self._grid_job() or not self.win.state.attach_to_cloud(job.points, grid=grid):
+        if not self.win.state.attach_to_cloud(job.points, grid=grid):
             outcome.cancel()
             return  # built for a cloud that is no longer open
         self.win.outer.status("spatial index ready (cached)" if cached else "spatial index ready", workspace="mark")

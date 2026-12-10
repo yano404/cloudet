@@ -21,11 +21,12 @@ class WorkSequence(QObject):
     finished = Signal()
     _future_ready = Signal(object)
 
-    def __init__(self, parent, project, input_gate, launch):
+    def __init__(self, parent, project, input_gate, launch, accepts):
         super().__init__(parent)
         self._project = project
         self._gate = input_gate
         self._launch = launch
+        self._accepts = accepts
         self._sequence = None
         self._future = None
         self._request = None
@@ -81,7 +82,7 @@ class WorkSequence(QObject):
             return
         request = self._request
         try:
-            current = self._project.accepts(request) and request.versions == (sequence.snapshot(),)
+            current = self._accepts(request, lambda: (sequence.snapshot(),))
         except BaseException:
             self._release()
             raise

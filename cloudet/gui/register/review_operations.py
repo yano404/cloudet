@@ -102,12 +102,13 @@ class ReviewOperations:
         inputs = window.project_state.request("review", request.selection, (pose_id, request.rules))
 
         def done(result):
-            if result is not None and window.settings.rules == request.rules:
+            if result is not None:
                 show(request, *result)
 
         view.begin_calculation(request, request.placement)
         window.job_queue.submit("review", request.calculate, done, inputs=inputs,
-                         on_finished=lambda: view.end_calculation(request))
+                         on_finished=lambda: view.end_calculation(request),
+                         current=lambda: window.settings.rules == request.rules)
 
     def _present(self, request, result, look, current):
         view = self.window.face_review

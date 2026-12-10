@@ -26,7 +26,6 @@ from cloudet.core.se3 import transform_point
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
 from cloudet.gui.common.scene_content import CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.one_at_a_time import OneAtATime
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.register.object_tree import load_objects_browser
 
@@ -93,8 +92,10 @@ class ObjectsTab(ObjectActions):
         self.refs = None
         self._loaded = None
         self._cached = None
-        self.worker = None
-        self._jobs = OneAtATime(self._start)
+        self.reads = win.job_queue.latest(
+            JobPurpose.REQUEST, self._read_objects, self._apply_objects,
+            remember=self._remember_objects, report_as="objects",
+        )
         self._serial = 0
         self.items: dict = {}  # data tuple -> item (tests find rows)
         self.photo_pick = set()
@@ -111,8 +112,9 @@ class ObjectsTab(ObjectActions):
             return
         self.update_create_button()
         self._serial += 1
-        self.win.status("Reading the objects …")
-        self._jobs.request((root, self._serial))
+        request = (root, self._serial)
+        self.win.status("Reading the objects …", owner=request)
+        self.reads.request(request)
 
     def publish_object_edit(self, objects) -> None:
         """Use the saved object records immediately while the tree updates."""
@@ -121,21 +123,15 @@ class ObjectsTab(ObjectActions):
             self.win.refresh_name_rules_from_inputs(self._loaded.photo, objects)
         self.refresh()
 
-    def _start(self, job) -> None:
+    def _read_objects(self, request):
+        root, _ = request
         previous = self._cached
-        self.worker = self.win.job_queue.launch(
-            JobPurpose.REQUEST, lambda _cancelled: load_objects_browser(job[0], previous),
-            lambda worker: self._done(worker, job),
-            report_as="objects",
-        )
+        return lambda _cancelled: load_objects_browser(root, previous)
 
-    def _done(self, worker, job) -> None:
-        self.worker = None
-        current = not self.win.closed and self.win.project_root == job[0]
-        if current and worker.error is None:
-            self._cached = worker.result
-        if not self._jobs.done(job) or not current:
-            return
+    def _remember_objects(self, request, result):
+        self._cached = result
+
+    def _apply_objects(self, request, worker):
         if worker.error is not None:
             self.objs = self.refs = self._loaded = None
             self.tree.clear()
@@ -144,8 +140,8 @@ class ObjectsTab(ObjectActions):
             self.win.status(f"Objects not read: {worker.error}")
             return
         self._display(worker.result)
-        if self._is_active() and self.win.statusBar().currentMessage() == "Reading the objects …":
-            self.win.status("Objects ready")
+        if self._is_active():
+            self.win.status("Objects ready", after=request)
 
     def _is_active(self):
         return self.win.workspace == "register" and self.win.tabs.currentWidget() is self.page
