@@ -162,7 +162,7 @@ class MarkState:
     _view_running: bool = False
     _view_after: tuple = ()
 
-    def view_inputs_changed(self) -> None:
+    def view_inputs_changed(self, *, publish=None) -> None:
         """Make the 3D view match its inputs now (or, inside :meth:`batch_view_updates` or while doing so,
         once afterwards). Nothing without listeners (windows under construction, test stand-ins)."""
         if self._view_sync is None:
@@ -170,13 +170,15 @@ class MarkState:
         if self._view_batch_depth or self._view_running:
             self._view_marked = True
             return
+        sync = self._view_sync if publish is None else publish
         self._view_running = True
         try:
             while True:
                 self._view_marked = False
                 if self._view_prepare is not None:
                     self._view_prepare()
-                self._view_sync()
+                sync()
+                sync = self._view_sync
                 if not self._view_marked:
                     break
         except BaseException:
@@ -192,10 +194,11 @@ class MarkState:
             fn()
 
     @contextmanager
-    def batch_view_updates(self):
+    def batch_view_updates(self, *, publish=None):
         """Changes inside are synced once, at the end (also when an exception leaves; then that
         exception is the one raised, not a failure of the sync). Inside a sync, the end leaves the
-        sync and what waits for it to the sync running."""
+        sync and what waits for it to the sync running. A scan switch may supply
+        its own publication with the target viewpoint."""
         self._view_batch_depth += 1
         try:
             yield
@@ -203,17 +206,17 @@ class MarkState:
             self._view_batch_depth -= 1
             if self._view_batch_depth == 0 and not self._view_running:
                 try:
-                    self._end_view_batch()
+                    self._end_view_batch(publish)
                 except Exception:  # the exception that left the batch is the one to see
                     pass
             raise
         self._view_batch_depth -= 1
         if self._view_batch_depth == 0 and not self._view_running:
-            self._end_view_batch()
+            self._end_view_batch(publish)
 
-    def _end_view_batch(self) -> None:
+    def _end_view_batch(self, publish) -> None:
         if self._view_marked:
-            self.view_inputs_changed()
+            self.view_inputs_changed(publish=publish)
         else:
             self._run_after_view_sync()
 

@@ -96,7 +96,7 @@ class MarkPage(QWidget):
             follow_button_colours(pane, writes=writes)
         self._bind_keys(outer.keys)
         outer.view_sessions.attach_controls(outer.mark_view.presentation, self, self.groups_panel.pick_point)
-        self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self._sync_view_listeners)
+        self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
         self._unsubscribe_project = outer.project_state.subscribe(self._project_changed)
 
     def _project_changed(self, fields):
@@ -136,14 +136,15 @@ class MarkPage(QWidget):
         if not self.closed and len(self.state.full_points) and self.state.base_display_xyz is None:
             self.groups_panel.prepare_display_points()
 
-    def _sync_view_listeners(self) -> None:
+    def publish_view(self, camera=None) -> None:
+        """Publish the prepared Mark geometry and optional scan viewpoint together."""
         if self.closed:
             return  # a queued display result can arrive after the VTK view has closed
         clouds, outlines = self.render_panel.scene_geometry()
         contacts, marks, labels = self.scan_markers.scene_geometry()
         self.outer.mark_view.update(SceneContent(
             clouds=clouds + contacts, meshes=outlines + marks, labels=labels, fit=CameraFit.KEEP,
-        ))
+        ), camera=camera)
 
     def _edit_changed(self, change):
         with self.outer.view3d.rendering_held():

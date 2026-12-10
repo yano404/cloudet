@@ -110,7 +110,6 @@ class CloudAccess(QObject):
         backend = resolve_display_backend(
             self.win.state.settings.view.display_downsample_backend
         )
-        self.win.state.after_view_sync(self.win.outer.view3d.reset_camera)
         self.win.uv_panel.show_uv_for_selection()
 
         def loaded() -> None:

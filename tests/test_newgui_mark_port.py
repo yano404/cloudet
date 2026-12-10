@@ -35,7 +35,7 @@ def test_a_late_mark_display_result_cannot_draw_after_close(mark_window, monkeyp
         pytest.fail("a late display result drew on the closed VTK view")
 
     monkeypatch.setattr(host.render_panel, "scene_geometry", draw)
-    host._sync_view_listeners()
+    host.publish_view()
 
 
 def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):

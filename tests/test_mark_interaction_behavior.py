@@ -131,6 +131,32 @@ def test_reopening_a_scan_restores_its_view(qtbot, window, project):
     np.testing.assert_allclose(host.outer.view3d.plotter.camera_position.to_list(), camera)
 
 
+def test_scan_switch_renders_once(qtbot, window, project, monkeypatch):
+    host = add_second_scan(qtbot, window, project)
+    plotter = window.view3d.plotter
+    original = plotter.render
+    rendered = []
+
+    def render():
+        rendered.append(window.view3d.camera_state())
+        original()
+
+    monkeypatch.setattr(plotter, "render", render)
+    host.scans_panel.switch_scan("second")
+
+    assert rendered == [window.view3d.camera_state()]
+
+
+def test_opening_a_scan_after_an_unreadable_cloud(qtbot, window, project):
+    host = add_second_scan(qtbot, window, project)
+    with pytest.raises(ValueError, match="unreadable point cloud"):
+        host.scans_panel.open_prepared_scan("second", ValueError("unreadable point cloud"))
+
+    host.scans_panel.switch_scan("sample")
+
+    assert window.view3d.plotter.actors["base"].GetMapper().GetInput().GetNumberOfPoints() > 0
+
+
 def test_marker_filter_opens_a_circle_from_another_scan(qtbot, window, project):
     """MK-036"""
     host = add_second_scan(qtbot, window, project)

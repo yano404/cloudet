@@ -27,6 +27,14 @@ class CameraState:
     clipping: tuple
 
 
+@dataclass(frozen=True)
+class ActorCameraFit:
+    """Fit the bounds of a newly displayed actor at the requested view angle."""
+
+    actor: str
+    angle: float
+
+
 class View3D(QWidget):
     """Own the native canvas, pick gestures, and actor updates."""
 
@@ -118,12 +126,18 @@ class View3D(QWidget):
             self._displayed = data.content
             self.scene.restyle(data)
 
-    def update_geometry(self, data):
-        """Update the actors in the current render boundary."""
-        if self.scene is not None:
+    def update_geometry(self, data, *, camera=None):
+        """Apply scene actors and the requested viewpoint before drawing once."""
+        if self.scene is None:
+            return
+        if data is not None:
             self._displayed = data.content
             self.scene.update(data)
-            self.render()
+        if isinstance(camera, ActorCameraFit):
+            self._fit_actor(camera)
+        elif camera is not None:
+            self._set_camera(camera)
+        self.render()
 
     def draw_overlays(self, lines, *, render=True):
         """Draw only overlay actors and keep the current camera."""
@@ -142,29 +156,24 @@ class View3D(QWidget):
 
     def restore_camera(self, state):
         """Restore the viewpoint of a previously displayed scene."""
+        self._set_camera(state)
+        self.render()
+
+    def _set_camera(self, state):
         camera = self.plotter.camera
         camera.SetViewAngle(state.angle)
         camera.SetParallelScale(state.parallel_scale)
         camera.SetParallelProjection(state.parallel_projection)
         self.plotter.camera_position = state.position
         camera.clipping_range = state.clipping
-        self.render()
 
-    def fit_actor(self, name, angle):
-        """Fit a newly opened scan using its base cloud's bounds."""
-        actor = self.plotter.actors.get(name)
+    def _fit_actor(self, request):
+        actor = self.plotter.actors.get(request.actor)
         if actor is None:
             return
-        self.plotter.camera.SetViewAngle(angle)
+        self.plotter.camera.SetViewAngle(request.angle)
         self.plotter.camera_position = self.plotter.get_default_cam_pos()
         self.plotter.renderer.reset_camera(bounds=actor.GetBounds(), render=False)
-        self.render()
-
-    def reset_camera(self):
-        """Fit the scene's current bounds."""
-        if self.plotter is not None:
-            self.plotter.reset_camera(render=False)
-            self.render()
 
     def render(self):
         """Request drawing, coalescing requests inside one view update."""

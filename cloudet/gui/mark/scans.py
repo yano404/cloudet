@@ -15,6 +15,7 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.scan_projects import is_multiscan, is_new_project
 from cloudet.data.scans import resolve_cloud_path
 from cloudet.data.spatial_cache import display_key
+from cloudet.gui.common.viewport import ActorCameraFit
 from cloudet.gui.mark.cloud_access import read_cloud_for_browser
 
 class MarkScans:
@@ -249,8 +250,16 @@ class MarkScans:
         shown. What happens here is resource handling (clouds, caches, the pick
         index) and per-scan view state. The 3D view is rendered once, at the end.
         """
-        with self.win.outer.view3d.rendering_held(), self.win.state.batch_view_updates():
+        camera = None
+
+        def publish():
+            self.win.publish_view(camera)
+
+        with self.win.state.batch_view_updates(publish=publish):
             self._switch_now(sid, load_cloud=load_cloud, prepared=prepared)
+            camera = self._camera_for_open_scan()
+        if load_cloud and self.win.state.grid is None and len(self.win.state.full_points):
+            self.win.groups_panel.schedule_grid_build()
 
     def _switch_now(self, sid: str, *, load_cloud: bool, prepared=None) -> None:
         host = self.win
@@ -293,26 +302,18 @@ class MarkScans:
                 self.win.groups_panel.load_cloud()
             else:
                 self.win.groups_panel.load_cloud(prepared=prepared)
-        self.win.state.after_view_sync(self._restore_camera)  # after load_cloud's reset
         self.win.stickers.refresh_marker_rows(reload_disk=False)
         if load_cloud:
             self.win.outer.status(
                 f"{sid} (register): {len(self.win.state.full_points):,} points, {len(self.win.edits.groups)} groups", workspace="mark"
             )
-            # Build the pick index in the background when missing (RAM restore
-            # may already include a grid).
-            if (
-                self.win.state.grid is None
-                and len(self.win.state.full_points)
-            ):
-                self.win.state.after_view_sync(self.win.groups_panel.schedule_grid_build)
         else:
             self.win.outer.status(
                 f"{sid} (register): {len(self.win.edits.groups)} groups (index only; "
                 f"Open to load {cloud.name})", workspace="mark"
             )
 
-    def _restore_camera(self):
+    def _camera_for_open_scan(self):
         host = self.win
         view = host.outer.view3d
         camera = view.camera_state()
@@ -321,7 +322,4 @@ class MarkScans:
         if self._default_view_angle is None:
             self._default_view_angle = camera.angle
         saved = self._scan_cameras.get(host.state.open_scan)
-        if saved is not None:
-            view.restore_camera(saved)
-        else:
-            view.fit_actor("base", self._default_view_angle)
+        return saved if saved is not None else ActorCameraFit("base", self._default_view_angle)
