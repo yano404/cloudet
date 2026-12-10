@@ -71,9 +71,11 @@ class MeasuredFace:
     derivative: np.ndarray | None = None
     covariance: dict | None = None
     gain: np.ndarray | None = None
+    source_joint_covariance: np.ndarray | None = None
+    independent_photo_covariance: np.ndarray | None = None
 
 
-def source_covariance(sources, shared):
+def _source_covariance(sources, shared):
     """Joint covariance of all source heights and slopes, including off-diagonal blocks."""
     jacobian = np.vstack([source.derivative for source in sources])
     independent = block_diag(*[source.fit + source.photo_noise for source in sources])
@@ -124,7 +126,8 @@ def combine_face(face, chart, sources, warnings, shared):
         return result
     values = np.concatenate([source.value for source in sources])
     try:
-        gain = _shared_gain(source_covariance(sources, shared), values)
+        source_joint = _source_covariance(sources, shared)
+        gain = _shared_gain(source_joint, values)
     except (ValueError, np.linalg.LinAlgError) as error:
         return replace(result, warnings=(*result.warnings, str(error)))
     derivative = gain @ np.vstack([source.derivative for source in sources])
@@ -138,4 +141,20 @@ def combine_face(face, chart, sources, warnings, shared):
         "assumed_error": np.diag([0 if error is None else error ** 2, 0., 0.]),
     }
     covariance["combined"] = sum(covariance.values())
-    return replace(result, value=gain @ values, derivative=derivative, covariance=covariance, gain=gain)
+    return replace(result, value=gain @ values, derivative=derivative, covariance=covariance, gain=gain,
+                   source_joint_covariance=source_joint, independent_photo_covariance=photo_noise)
+
+
+
+def assembly_covariance_parts(faces, shared):
+    """Combine the fitted faces' shared responses and independent covariance parts."""
+    derivative = np.vstack([face.derivative for face in faces])
+    parts = {
+        "connection": derivative @ shared.connection @ derivative.T,
+        "fit": block_diag(*[face.covariance["fit"] for face in faces]),
+        "photogrammetry": (derivative @ shared.photogrammetry @ derivative.T
+                           + block_diag(*[face.independent_photo_covariance for face in faces])),
+    }
+    if any(face.assumed_error_mm is not None for face in faces):
+        parts["assumed_error"] = block_diag(*[face.covariance["assumed_error"] for face in faces])
+    return parts

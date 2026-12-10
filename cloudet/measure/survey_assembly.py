@@ -4,13 +4,13 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.linalg import block_diag
 
 from cloudet.measure.aligned_derivatives import aligned_derivatives
 from cloudet.measure.construct_steps import construction_anchor_parent, construction_derivative
 from cloudet.measure.construction_derivatives import PlaneDerivative, measurement_derivative
 from cloudet.measure.differential import Differential, vector_dot, vector_length
 from cloudet.measure.dimension_recipe import dimension_recipe
+from cloudet.measure.face_covariance import assembly_covariance_parts
 from cloudet.measure.frame import is_aligned_id, with_aligned_copy
 from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.reduction_session import ReductionSession
@@ -28,20 +28,6 @@ class SurveyAssembly:
     frame: dict | None
     warnings: tuple[str, ...]
     recipe: dict
-
-
-def _covariance_parts(faces, shared):
-    derivative = np.vstack([face.derivative for face in faces])
-    photo_independent = [face.gain @ block_diag(*[source.photo_noise for source in face.sources]) @ face.gain.T
-                         for face in faces]
-    parts = {
-        "connection": derivative @ shared.connection @ derivative.T,
-        "fit": block_diag(*[face.covariance["fit"] for face in faces]),
-        "photogrammetry": derivative @ shared.photogrammetry @ derivative.T + block_diag(*photo_independent),
-    }
-    if any(face.assumed_error_mm is not None for face in faces):
-        parts["assumed_error"] = block_diag(*[face.covariance["assumed_error"] for face in faces])
-    return parts
 
 
 def _input_plane(face, column, width):
@@ -180,7 +166,7 @@ def build_survey(result, recipe=None):
     values, anchors, faces = _bind_faces(session, recipe["faces"], measured, warnings)
     if not values:
         return SurveyAssembly({}, {}, {}, (), None, None, tuple(warnings), recipe)
-    parts = _covariance_parts(faces, result.shared)
+    parts = assembly_covariance_parts(faces, result.shared)
 
     def get(entity_id):
         if is_aligned_id(entity_id):

@@ -7,7 +7,7 @@ import numpy as np
 from scipy.stats import chi2
 
 from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SIGMA_MM
-from cloudet.measure.face_covariance import RANK_TOLERANCE, source_covariance
+from cloudet.measure.face_covariance import RANK_TOLERANCE
 
 SIGNIFICANCE = 0.05  # Flag discrepancies with a two-sided probability below five percent.
 
@@ -85,7 +85,7 @@ def _compare_sources(face, shared):
         source, = face.sources
         points = _photo_points(face, source, 0, shared) if source.point_review is not None else ()
         return (SourceComparison(source.label, advice="tilt not checked (one source)", points=points),)
-    joint = source_covariance(face.sources, shared)
+    joint = face.source_joint_covariance
     estimates = np.array([source.value for source in face.sources])
     residuals = estimates - face.value
     identity = np.eye(3 * len(face.sources))
