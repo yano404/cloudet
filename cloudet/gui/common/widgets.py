@@ -248,6 +248,12 @@ def group_color(gid: int) -> np.ndarray:
     return np.asarray(GROUP_COLORS[gid % len(GROUP_COLORS)], dtype=np.float64)
 
 
+def set_visibility_checkbox(item, column, visible):
+    """Use the native Browser checkbox to indicate whether geometry is visible."""
+    item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+    item.setCheckState(column, Qt.Checked if visible else Qt.Unchecked)
+
+
 def reset_tree_widget(tree: QTreeWidget) -> None:
     """Empty a tree without leaving macOS accessibility on a deleted row.
 

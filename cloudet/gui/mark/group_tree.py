@@ -11,7 +11,7 @@ from cloudet.core.plane import Plane
 from cloudet.data.schema import plane_from_json
 from cloudet.gui.common.coordinates import to_view_point
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.widgets import reset_tree_widget
+from cloudet.gui.common.widgets import reset_tree_widget, set_visibility_checkbox
 from cloudet.gui.mark.entity_labels import circle_label, plane_label
 from cloudet.gui.mark.marker_quality import feature_quality_text
 
@@ -195,8 +195,8 @@ class GroupTree(QObject):
         """The row of group ``g`` with a child row per plane and circle of its fit."""
         item = QTreeWidgetItem([group["name"], "", f"{len(group['indices']):,}", ""])
         item.setData(0, Qt.UserRole, ("group", group["id"]))
-        item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEditable)
-        item.setCheckState(0, Qt.Checked if group["visible"] else Qt.Unchecked)
+        item.setFlags(item.flags() | Qt.ItemIsEditable)
+        set_visibility_checkbox(item, 0, group["visible"])
         color = group["color"]
         item.setBackground(
             0, QColor.fromRgbF(float(color[0]), float(color[1]), float(color[2]))

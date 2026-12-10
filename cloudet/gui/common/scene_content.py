@@ -19,6 +19,7 @@ class CameraFit(Enum):
     """Which bounds to use when opening a scene."""
 
     SCANS = "all"
+    SCENE = "scene"
     MARKS = "points"
     KEEP = "keep"
 
@@ -132,6 +133,7 @@ class SceneContent:
     transforms: Mapping[str, np.ndarray] | None = None
     own_axes: bool = False
     uniform_scan_colour: str | None = None
+    scan_colours: Mapping[str, str] | None = None
     selected_scan_colour: str | None = None
     selected_scan: str | None = None
     scan_opacity: float = 0.5

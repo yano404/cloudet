@@ -1,0 +1,124 @@
+"""The overview shares the existing markers and keeps position preferences."""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+
+from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.photogrammetry import MatchPair, MatchResult, Similarity, save_matches
+from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+from register_testbed import open_window, root
+
+
+@pytest.fixture
+def overview_root(root):
+    scans = load_scans(root)
+    scans = ScanSet([*scans, Scan("a_second", "a.ply", position_id="datum"),
+                     Scan("unassigned", "b.ply")], scans.positions)
+    save_scans(root, scans)
+    solution = load_registration(root)
+    solution["transforms"]["a_second"] = solution["transforms"]["a"]
+    solution["transforms"]["unassigned"] = solution["transforms"]["b"]
+    store_payload(transforms_path(root), TRANSFORMS, solution, root=root)
+    markers = load_markers(root)
+    stickers = [
+        Observation(scan, name, (110.0, 120.0, 30.2), kind="sticker", face_xyz=(110.0, 120.0, 30.0),
+                    normal=(0.0, 0.0, 1.0), offset_mm=0.2)
+        for scan, name in (("a", "S001"), ("b", "S002"), ("unassigned", "S003"))
+    ]
+    distant = Observation("unassigned", "T far", (830., 240., 180.))
+    save_markers(root, MarkerSet([*markers, *stickers, distant], sigma_mm=markers.sigma_mm))
+    save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3)), [MatchPair("P1", "S001")], 2.0))
+    return root
+
+
+def select_overview(window, qtbot):
+    """Choose All positions from the tree and wait for its clouds."""
+    positions = window.scans_tab
+    window.tabs.setCurrentWidget(positions.page)
+    row = positions.tree.topLevelItem(0)
+    assert row.text(0) == "All positions"
+    positions.tree.setCurrentItem(row)
+    qtbot.waitUntil(lambda: window.view3d.worker is None)
+    return positions
+
+
+@pytest.fixture
+def overview(qtbot, overview_root):
+    with open_window(qtbot, overview_root) as window:
+        select_overview(window, qtbot)
+        yield window
+
+
+def test_shows_the_registered_scans_with_their_markers(overview):
+    scene = overview.view3d.content
+    assert set(overview.view3d.scans_shown) == {"a", "a_second", "b", "unassigned"}
+    glyphs = {(mark.label, mark.symbol) for mark in scene.points}
+    assert glyphs >= {("T1", "cross"), ("S001 · P1", "filled_circle"), ("S002", "circle"), ("S003", "circle")}
+    assert sum(mark.symbol == "cross" for mark in scene.points) == 9
+    assert overview.table.position_filter is None
+
+
+def test_uses_the_position_colour_for_each_member(overview):
+    overview_colours = overview.view3d.content.scan_colours
+    positions = overview.scans_tab
+    positions.tree.setCurrentItem(positions.nodes["position", "datum"])
+    assert overview_colours["a"] == overview_colours["a_second"] == overview.view3d.content.uniform_scan_colour
+    assert overview_colours["b"] != overview_colours["a"]
+
+
+def test_fit_includes_a_marker_outside_the_scans(overview):
+    view = overview.view3d
+    renderer = view.plotter.renderer
+    marker = next(mark for mark in view.content.points if mark.label == "T far")
+    projection = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
+        renderer.GetTiledAspectRatio(), -1, 1,
+    )
+    x, y, z, w = projection.MultiplyPoint((*marker.position, 1.))
+    assert max(abs(x), abs(y), abs(z)) < w
+
+
+def click_visibility(qtbot, positions, position_id):
+    """Click the native indicator without choosing the row's label."""
+    tree = positions.tree
+    row = positions.nodes["position", position_id]
+    tree.scrollToItem(row)
+    bounds = tree.visualItemRect(row)
+    option = QStyleOptionViewItem()
+    option.widget = tree
+    option.features = QStyleOptionViewItem.HasCheckIndicator
+    option.rect = QRect(tree.columnViewportPosition(1), bounds.y(), tree.columnWidth(1), bounds.height())
+    indicator = tree.style().subElementRect(QStyle.SE_ItemViewItemCheckIndicator, option, tree)
+    qtbot.mouseClick(tree.viewport(), Qt.LeftButton, pos=indicator.center())
+
+
+def test_unchecking_removes_the_position_geometry(overview, qtbot):
+    positions = overview.scans_tab
+    click_visibility(qtbot, positions, "side")
+
+    assert positions.tree.currentItem().text(0) == "All positions"
+    assert set(overview.view3d.scans_shown) == {"a", "a_second", "unassigned"}
+    assert all(mark.key[1] != "side" for mark in overview.view3d.content.points)
+
+
+def test_visibility_keeps_the_camera_position(overview):
+    view = overview.view3d
+    view.plotter.camera_position = [(315., 210., 160.), (55., 40., 70.), (0., 0., 1.)]
+    camera = view.camera_state().position
+    overview.scans_tab.nodes["position", "datum"].setCheckState(1, Qt.Unchecked)
+
+    assert view.camera_state().position == camera
+
+
+def test_reopening_restores_unassigned_visibility(overview_root, qtbot):
+    with open_window(qtbot, overview_root) as window:
+        positions = select_overview(window, qtbot)
+        positions.nodes["position", ""].setCheckState(1, Qt.Unchecked)
+
+    with open_window(qtbot, overview_root) as window:
+        positions = select_overview(window, qtbot)
+        assert positions.nodes["position", ""].checkState(1) == Qt.Unchecked
+        assert "unassigned" not in window.view3d.scans_shown

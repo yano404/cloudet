@@ -42,8 +42,9 @@ class Scene:
     def draw(self, data, overlay):
         """Replace the scene and fit its camera as requested."""
         self.draw_overlay(())
-        for key in tuple(self._names):
-            self._remove(key)
+        if data.content.fit is not CameraFit.KEEP:
+            for key in tuple(self._names):
+                self._remove(key)
         self._draw(data)
         self._fit_camera(data)
         self.foreground.reset_clipping()
@@ -113,14 +114,15 @@ class Scene:
 
     def _draw_scans(self, data, expected):
         content = data.content
+        colours = content.scan_colours or {}
         for scan in data.scans:
             points = data.points.get(scan)
             if points is None or not len(points) or (not content.own_axes and scan not in data.transforms):
                 continue
             transform = np.eye(4) if content.own_axes else np.asarray(data.transforms[scan], float)
             selected = scan == content.selected_scan
-            colour = ((content.selected_scan_colour or data.scan_colour(scan)) if selected else
-                      (content.uniform_scan_colour or data.scan_colour(scan)))
+            requested_colour = content.selected_scan_colour if selected else content.uniform_scan_colour
+            colour = requested_colour or colours.get(scan) or data.scan_colour(scan)
             key = ("scan", scan)
             expected.add(key)
             name = self._name(key)
@@ -305,10 +307,24 @@ class Scene:
         content = data.content
         if content.focus_point is not None:
             self._fit_at(np.asarray(content.focus_point, float))
+        elif content.fit is CameraFit.SCENE:
+            self._fit_scene(content.points)
         elif content.fit is CameraFit.MARKS and content.points:
             self._fit_at(np.mean([np.asarray(point.position, float) for point in content.points], axis=0))
         elif content.fit is CameraFit.SCANS or (content.fit is CameraFit.MARKS and data.scans):
             self.plotter.reset_camera(render=False)
+
+    def _fit_scene(self, marks):
+        if not marks:
+            self.plotter.reset_camera(render=False)
+            return
+        anchors = np.asarray([mark.position for mark in marks], float)
+        low, high = anchors.min(axis=0), anchors.max(axis=0)
+        bounds = np.asarray(self.plotter.renderer.ComputeVisiblePropBounds()).reshape(3, 2)
+        if np.all(bounds[:, 0] <= bounds[:, 1]):
+            low = np.minimum(low, bounds[:, 0])
+            high = np.maximum(high, bounds[:, 1])
+        self.plotter.reset_camera(bounds=tuple(np.column_stack((low, high)).ravel()), render=False)
 
     def _fit_at(self, point):
         low, high = point - FOCUS_HALF_MM, point + FOCUS_HALF_MM

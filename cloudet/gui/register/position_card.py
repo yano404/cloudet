@@ -1,16 +1,11 @@
 """Present the measurements, provenance and pose of a device position."""
 
-import numpy as np
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
-from cloudet.core.se3 import transform_point
-from cloudet.gui.common.scene_content import LabelledPoint, SceneContent
+from cloudet.gui.common.scene_content import SceneContent
 
-CONE_COLOUR = "#b45309"
-PAIRED_STICKER = "#193b78"
-UNPAIRED_STICKER = "#8c8c8c"
-SELECTED_MARK_SIZE = 7  # Screen size in pixels of the selected sticker.
+from .position_scene import position_marks, position_members
 
 
 def _position_history_text(entry):
@@ -66,7 +61,7 @@ class PositionCard:
         """Show the selected position and the observations visible there."""
         scans = self.win.scans
         pos = next((p for p in scans.positions if p.id == pid), None)
-        members = scans.members(pid) if pid else [scan for scan in scans if not scan.position_key]
+        members = position_members(scans, pid)
         files = {name: rows for (key, name), rows in membership.files.items() if key == pid}
         label = pos.name if pos else "Not in a position"
         stickers = membership.stickers.get(pid, {})
@@ -84,40 +79,15 @@ class PositionCard:
         self.win.set_card("")
         self.win.register_right.setCurrentWidget(self.widget)
         self.win.table.set_position(pid)
-        self._show_scene(membership, members, files, stickers, label, filename, marker, sticker)
+        self._show_scene(membership, pid, members, label, filename, marker, sticker)
 
-    def _show_scene(self, membership, members, files, stickers, label, filename, marker, sticker):
+    def _show_scene(self, membership, pid, members, label, filename, marker, sticker):
         view = self.win.view3d
-        matrices = view.registered()
-        representative = next((s.id for s in members if s.id in matrices), None)
-        points = []
-        if representative:
-            transform = matrices[representative]
-            visible = files.items() if filename is None else ((filename, files.get(filename, [])),)
-            for file_name, rows in visible:
-                for row, observation in enumerate(rows):
-                    if marker and marker != observation.marker:
-                        continue
-                    position = transform_point(transform, np.asarray(observation.xyz))
-                    key = ("cone", file_name, row)
-                    points.append(LabelledPoint(key, position, CONE_COLOUR, observation.marker, symbol="cross"))
-        for name, observations in stickers.items():
-            if sticker is not None and sticker != name:
-                continue
-            pair = membership.pairs.get(name)
-            for row, observation in enumerate(observations):
-                transform = matrices.get(observation.scan)
-                if transform is None:
-                    continue
-                position = transform_point(transform, np.asarray(observation.xyz))
-                colour = PAIRED_STICKER if pair else UNPAIRED_STICKER
-                label_text = f"{name} · {pair.photo}" if pair else name
-                symbol = "filled_circle" if pair else "circle"
-                key = ("sticker", name, row)
-                points.append(LabelledPoint(key, position, colour, label_text,
-                                            size=SELECTED_MARK_SIZE if sticker else None, symbol=symbol))
+        representative, points = position_marks(
+            membership, pid, members, view.registered(), filename=filename, cone=marker, sticker=sticker,
+        )
         view.show_focus(SceneContent(
-            scans=tuple(scan.id for scan in members), points=tuple(points),
+            scans=tuple(scan.id for scan in members), points=points,
             label=f"{label} · cones × · stickers ● paired, ○ unpaired",
             uniform_scan_colour=view.colour(representative) if representative else None,
         ))

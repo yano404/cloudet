@@ -4,7 +4,11 @@ from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QTreeWidgetItem
 
+from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.register.observation_rows import short_scan
+
+from .position_overview import ALL_POSITIONS
+from .position_scene import position_members
 
 ORANGE = QColor("#b45309")
 GREY = QColor(140, 140, 140)
@@ -17,7 +21,7 @@ class PositionTree:
         self.items = {}
         self.nodes = {}
 
-    def fill(self, scans, membership, rows, read_only):
+    def fill(self, scans, membership, rows, read_only, is_visible):
         """Rebuild the tree and select the matching position, scan or overlap."""
         pair = self.current_pair()
         selection = self.tree.currentItem()
@@ -26,7 +30,11 @@ class PositionTree:
             self.tree.clear()
             self.items.clear()
             self.nodes.clear()
-            parents = self._fill_positions(scans, membership, selected_key, read_only)
+            overview = QTreeWidgetItem(["All positions", ""])
+            overview.setData(0, Qt.UserRole, ALL_POSITIONS)
+            self.tree.addTopLevelItem(overview)
+            self.nodes[ALL_POSITIONS] = overview
+            parents = self._fill_positions(scans, membership, selected_key, read_only, is_visible)
             self._fill_scans(scans, rows, parents)
             self._fill_cones(scans, membership.files, parents)
             self._fill_stickers(membership, parents)
@@ -62,16 +70,18 @@ class PositionTree:
         d = None if it is None else it.data(0, Qt.UserRole)
         return (d[1], d[2]) if d and d[0] == "overlap" else None
 
-    def _fill_positions(self, scans, membership, selected_key, read_only):
+    def _fill_positions(self, scans, membership, selected_key, read_only, is_visible):
         parents = {}
         for pid, name in [(p.id, p.name) for p in scans.positions] + [("", "Not in a position")]:
-            members = scans.members(pid) if pid else [s for s in scans if not s.position_key]
+            members = position_members(scans, pid)
             count = sum(len(rows) for (key, _), rows in membership.files.items() if key == pid)
             flag = f"{len(members)} scans · {count} cones" if members or not pid else f"no scan · {count} cones"
             node = QTreeWidgetItem([name, flag])
             flag += f" · {len(membership.stickers.get(pid, {}))} stickers"
             node.setText(1, flag)
             node.setData(0, Qt.UserRole, ("position", pid))
+            set_visibility_checkbox(node, 1, is_visible(pid))
+            node.setToolTip(1, "Show this position in All positions.")
             if pid and not read_only:
                 node.setFlags(node.flags() | Qt.ItemIsEditable)
             if pid and not members:

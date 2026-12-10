@@ -11,7 +11,7 @@ from cloudet.gui.register.overlap_rows import overlap_rows
 from cloudet.data.markers import load_markers
 from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.scene_content import SceneContent
+from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.register import overlaps
 from cloudet.register.overlaps import load_edges_for_browser, overlap_settings_changed
 from cloudet.register.position_edits import cone_files
@@ -20,6 +20,7 @@ from cloudet.register.use_switch import set_use
 from .overlap_card import OverlapCard
 from .position_card import PositionCard
 from .position_edits import PositionEdits
+from .position_overview import ALL_POSITIONS, PositionOverview
 from .position_tree import PositionTree
 from .review_operations import ReviewOperations
 
@@ -91,6 +92,7 @@ class Positions:
         self.edges = None
         self.exclusions = []
         self.review = ReviewOperations(win, self)
+        self.overview = PositionOverview(win)
         self.index = PositionTree(t)
         self.card = PositionCard(win, self.edits)
         self.position_card = self.card.widget
@@ -119,8 +121,10 @@ class Positions:
         self.rows = overlap_rows(self.edges, self.win.settings.registration, self.exclusions, self.win.registration_doc,
                                  positions=self.win.scans.position_representatives())
         self.membership = PositionMembership.read(root, self.win.scans)
+        self.overview.read_visibility()
         self._describe(bad)
-        if not self.index.fill(self.win.scans, self.membership, self.rows, self.win.read_only):
+        if not self.index.fill(self.win.scans, self.membership, self.rows, self.win.read_only,
+                               self.overview.is_visible):
             self.selected(None)
 
     def _describe(self, bad):
@@ -144,12 +148,20 @@ class Positions:
 
     def _edit_position(self, item, col):
         key = item.data(0, Qt.UserRole)
-        if not key or key[0] != "position" or not key[1]:
+        if not key or key[0] != "position":
             return
+        position = key[1]
         if col == 1:
-            self.refresh()
-        elif item.text(0).strip() != self.win.scans.position_name(key[1]):
-            self.edits.rename(key[1], item.text(0))
+            visible = item.checkState(1) == Qt.Checked
+            if visible != self.overview.is_visible(position):
+                self.overview.set_visible(position, visible)
+                selected = self.tree.currentItem()
+                if selected is not None and selected.data(0, Qt.UserRole) == ALL_POSITIONS:
+                    self.overview.show(self.membership, fit=CameraFit.KEEP)
+            elif position:
+                self.refresh()
+        elif position and item.text(0).strip() != self.win.scans.position_name(position):
+            self.edits.rename(position, item.text(0))
 
     @property
     def items(self):
@@ -217,6 +229,10 @@ class Positions:
         fr = self.win.face_review
         if fr.look is not None and (pair is None or (fr.look.source, fr.look.target) != pair):
             self.win.review_left_behind()  # a Review belongs to its overlap: another row chosen, it says so
+        if d == ALL_POSITIONS:
+            self.win.set_card("")
+            self.overview.show(self.membership, fit=CameraFit.SCENE)
+            return
         if d[0] in ("stickers", "sticker"):
             self.card.show(self.membership, d[1], sticker=d[2] if d[0] == "sticker" else None)
             return
