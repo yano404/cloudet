@@ -12,6 +12,9 @@ from register_testbed import adjusted_template, overlap_root, overlap_window
 from window_actions import tab
 
 
+pytestmark = pytest.mark.rendering
+
+
 def test_moving_a_section_keeps_the_map_and_cloud(overlap_window, qtbot):
     window = overlap_window
     tab(window.tabs, "Positions")

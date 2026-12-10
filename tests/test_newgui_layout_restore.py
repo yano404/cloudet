@@ -9,6 +9,9 @@ from cloudet.gui.window import NewWindow
 from test_newgui import _photo_project
 
 
+pytestmark = pytest.mark.rendering
+
+
 def save_layout(qtbot, workspace, version, entries):
     window = QMainWindow()
     qtbot.addWidget(window)

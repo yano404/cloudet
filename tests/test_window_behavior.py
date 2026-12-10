@@ -17,6 +17,9 @@ from window_actions import button, drag, screen_point, tab
 from window_actions import wait_for_result
 
 
+pytestmark = pytest.mark.rendering
+
+
 def test_workspace_controls_switch_pages(register):
     """WN-001: The workspace controls open the requested page."""
     for name in ("mark", "measure", "register"):

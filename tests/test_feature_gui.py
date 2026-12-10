@@ -33,6 +33,7 @@ def rim_face(centers=((0., 0.),), *, raise_face=0., missing=None):
     return points
 
 
+@pytest.mark.rendering
 def test_accept_assigns_names_to_fitted_circles(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
@@ -42,6 +43,7 @@ def test_accept_assigns_names_to_fitted_circles(make_face):
     assert all(circle["name_auto"] for circle in trial.circles)
 
 
+@pytest.mark.rendering
 def test_accept_measures_the_marker_from_its_rim(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
@@ -56,6 +58,7 @@ def test_accept_measures_the_marker_from_its_rim(make_face):
                    for center in STICKERS) < 0.03
 
 
+@pytest.mark.rendering
 def test_detect_skips_previously_accepted_markers(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
@@ -66,6 +69,7 @@ def test_detect_skips_previously_accepted_markers(make_face):
     assert trial.detect() == (None, None)
 
 
+@pytest.mark.rendering
 def test_new_detection_keeps_its_review_open(make_face):
     trial = make_face(sticker_face())
     previous, _ = trial.detect()
@@ -74,6 +78,7 @@ def test_new_detection_keeps_its_review_open(make_face):
 
 
 @pytest.mark.parametrize("setting", ["diameter", "height"])
+@pytest.mark.rendering
 def test_detection_edit_removes_outdated_candidate_marks(make_face, setting):
     trial = make_face(sticker_face())
     review, _ = trial.detect()
@@ -91,6 +96,7 @@ def test_detection_edit_removes_outdated_candidate_marks(make_face, setting):
 
 
 @pytest.mark.parametrize("saved_side", [None, 1])
+@pytest.mark.rendering
 def test_detect_reads_a_sticker_below_the_plane(make_face, saved_side):
     trial = make_face(sticker_face([(10., -5., -0.31), (-20., 15., -0.31)]))
     if saved_side is not None:
@@ -103,6 +109,7 @@ def test_detect_reads_a_sticker_below_the_plane(make_face, saved_side):
     assert all(np.dot(circle["feature_normal"], [0, 0, -1]) > 0.99 for circle in trial.circles)
 
 
+@pytest.mark.rendering
 def test_changing_the_selection_preserves_the_candidate_support(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
@@ -113,6 +120,7 @@ def test_changing_the_selection_preserves_the_candidate_support(make_face):
     assert {circle["support_plane_index"] for circle in trial.circles} == {0}
 
 
+@pytest.mark.rendering
 def test_accept_rejects_a_removed_support(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
@@ -122,6 +130,7 @@ def test_accept_rejects_a_removed_support(make_face):
     assert any("detect again" in message for message in trial.messages)
 
 
+@pytest.mark.rendering
 def test_accept_closes_its_review(make_face, qtbot):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
@@ -130,6 +139,7 @@ def test_accept_closes_its_review(make_face, qtbot):
                                    for popup in trial.mark.findChildren(QDialog)))
 
 
+@pytest.mark.rendering
 def test_accept_without_checked_rows_adds_no_circle(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
@@ -137,6 +147,7 @@ def test_accept_without_checked_rows_adds_no_circle(make_face):
     assert not trial.circles
 
 
+@pytest.mark.rendering
 def test_step_height_editor_changes_detection_settings(make_face):
     trial = make_face(sticker_face([]))
     trial.mark.feature_panel.feat_height_spin.setValue(-0.2)
@@ -150,6 +161,7 @@ def test_sigma_below_the_lattice_step_is_an_upper_bound():
 
 
 @pytest.mark.parametrize("offset", [(0., 0.), (2., 0.), (5., 5.)])
+@pytest.mark.rendering
 def test_click_fits_the_rim_near_its_seed(make_face, offset):
     trial = make_face(rim_face())
     trial.fit_clicked_marker((*offset, 0.))
@@ -159,6 +171,7 @@ def test_click_fits_the_rim_near_its_seed(make_face, offset):
     assert circle["normal_offset_mm"] == pytest.approx(0.3, abs=0.05)
 
 
+@pytest.mark.rendering
 def test_a_far_click_adds_a_warning(make_face):
     trial = make_face(rim_face())
     trial.fit_clicked_marker((5., 5., 0.))
@@ -167,6 +180,7 @@ def test_a_far_click_adds_a_warning(make_face):
     assert any("from the click" in message for message in trial.messages)
 
 
+@pytest.mark.rendering
 def test_rim_fit_measures_the_dot_above_its_local_face(make_face):
     trial = make_face(rim_face(raise_face=0.25))
     trial.fit_clicked_marker((1., 0., 0.))
@@ -181,6 +195,7 @@ def test_rim_fit_measures_the_dot_above_its_local_face(make_face):
 
 
 @pytest.mark.parametrize("missing", ["face", "dot"])
+@pytest.mark.rendering
 def test_rim_fit_requires_face_and_dot_to_give_a_marker_point(make_face, missing):
     trial = make_face(rim_face(missing=missing))
     trial.fit_clicked_marker((1., 0., 0.))
@@ -188,6 +203,7 @@ def test_rim_fit_requires_face_and_dot_to_give_a_marker_point(make_face, missing
     assert marker_point(circle) is None
 
 
+@pytest.mark.rendering
 def test_click_chooses_the_nearer_of_two_markers(make_face):
     trial = make_face(rim_face(((0., 0.), (30., 0.))))
     trial.fit_clicked_marker((28., 1., 0.))
@@ -195,6 +211,7 @@ def test_click_chooses_the_nearer_of_two_markers(make_face):
     assert np.linalg.norm(np.asarray(circle["center"][:2]) - [30., 0.]) < 0.05
 
 
+@pytest.mark.rendering
 def test_click_near_an_existing_precise_rim_adds_no_circle(make_face):
     trial = make_face(rim_face())
     trial.fit_clicked_marker((1., 0., 0.))
@@ -203,12 +220,14 @@ def test_click_near_an_existing_precise_rim_adds_no_circle(make_face):
     assert any("is already fitted there" in message for message in trial.messages)
 
 
+@pytest.mark.rendering
 def test_plain_click_does_not_fit_a_circle(make_face):
     trial = make_face(rim_face())
     trial.view.click_map(*trial.coordinates((0., 0., 0.)))
     assert not trial.circles
 
 
+@pytest.mark.rendering
 def test_successful_region_fit_clears_its_selection(make_face):
     trial = make_face(sticker_face())
     trial.select_region(STICKERS[0])
@@ -217,6 +236,7 @@ def test_successful_region_fit_clears_its_selection(make_face):
 
 
 @pytest.mark.parametrize("replace", [False, True])
+@pytest.mark.rendering
 def test_duplicate_region_fit_obeys_the_replacement_choice(make_face, monkeypatch, replace):
     trial = make_face(sticker_face())
     center = STICKERS[0]
@@ -244,6 +264,7 @@ def test_duplicate_region_fit_obeys_the_replacement_choice(make_face, monkeypatc
     assert (trial.view.region_bounds is None) == replace
 
 
+@pytest.mark.rendering
 def test_fit_discards_a_click_arriving_during_a_worker(make_face, qtbot, monkeypatch):
     from cloudet.gui.mark import face_edits
 
@@ -269,6 +290,7 @@ def test_fit_discards_a_click_arriving_during_a_worker(make_face, qtbot, monkeyp
     assert not trial.view.uv_fit_circle_btn.isChecked()
 
 
+@pytest.mark.rendering
 def test_accept_leaves_a_candidate_that_wanders_during_refit_unstored(make_face, monkeypatch):
     from cloudet.mark import sticker_measurements
 
@@ -291,6 +313,7 @@ def test_accept_leaves_a_candidate_that_wanders_during_refit_unstored(make_face,
     assert any("not stored, fit it by hand" in message for message in trial.messages)
 
 
+@pytest.mark.rendering
 def test_click_adds_no_circle_if_refinement_lands_on_an_existing_one(make_face, monkeypatch):
     from cloudet.mark import face_fitting
 

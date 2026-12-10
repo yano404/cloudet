@@ -21,6 +21,9 @@ MARKER_RADIUS_MM = 10.16
 MARKER_CENTRES_MM = ((-25.0, -20.0, 0.31), (25.0, 18.0, 0.30))
 
 
+pytestmark = pytest.mark.rendering
+
+
 def marker_cloud():
     """A slightly tilted face with two raised stickers and well sampled rims."""
     random = np.random.default_rng(0)

@@ -1,7 +1,12 @@
 """The shared viewport and its unavailable-renderer behavior."""
 
+import pytest
+
 from test_newgui import _photo_project
 from test_newgui_mark_port import mark_window, qapp
+
+
+pytestmark = pytest.mark.rendering
 
 
 def test_mark_saves_when_3d_is_unavailable(qtbot, qapp, tmp_path, monkeypatch):

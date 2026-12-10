@@ -84,6 +84,7 @@ def test_second_open_cannot_edit_the_project(tmp_path):
         first.close()
 
 
+@pytest.mark.rendering
 def test_completing_a_compare_enables_registration_buttons(qtbot, window, qapp):
     window.start_job("compare", lambda _: None, lambda _: None)
     assert not window.summary.buttons["Adjust"].isEnabled()
@@ -128,6 +129,7 @@ def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeyp
     assert rows[sticker.marker].use is False
 
 
+@pytest.mark.rendering
 def test_read_only_window_disables_adjust_and_leaves_settings_unchanged(window, monkeypatch):
     from cloudet.gui.window import NewWindow
     from cloudet.gui.common.errors import UserError
@@ -147,6 +149,7 @@ def test_read_only_window_disables_adjust_and_leaves_settings_unchanged(window, 
         other.close()
 
 
+@pytest.mark.rendering
 def test_saving_an_adjustment_keeps_the_inputs_read_by_its_worker(qtbot, window, monkeypatch):
     from PySide6.QtWidgets import QDialog
 

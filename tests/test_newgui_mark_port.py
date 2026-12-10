@@ -8,6 +8,9 @@ from test_newgui import _photo_project, qapp  # noqa: F401 - fixture
 from support import read_project_json
 
 
+pytestmark = pytest.mark.rendering
+
+
 @pytest.fixture
 def mark_window(qtbot, qapp, tmp_path):
     from cloudet.gui.window import NewWindow

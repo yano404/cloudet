@@ -20,6 +20,9 @@ from window_actions import button, headers, table_rows
 from window_actions import wait_for_result
 
 
+pytestmark = pytest.mark.rendering
+
+
 def test_append_adds_a_second_surface_to_the_active_group(mark, qtbot):
     """MK-008"""
     mark.groups_panel.autofit_cb.click()

@@ -21,6 +21,9 @@ from window_actions import button, drag, headers, tab, table_rows
 from window_actions import wait_for_result
 
 
+pytestmark = pytest.mark.rendering
+
+
 def select_overlap(window):
     """Select the pair in the Positions tree."""
     tab(window.tabs, "Positions")

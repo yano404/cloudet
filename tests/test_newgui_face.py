@@ -38,6 +38,7 @@ def fitted_face(qtbot, host, circles=()):
     return gid
 
 
+@pytest.mark.rendering
 def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
@@ -99,6 +100,7 @@ def drag_region(panel, start, end):
         QApplication.sendEvent(viewport, event)
 
 
+@pytest.mark.rendering
 def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
@@ -155,6 +157,7 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, mon
     assert {table.item(i, 1).text() for i in range(table.rowCount())} == {"High", "Missing"}
 
 
+@pytest.mark.rendering
 def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp, qtbot):
     host = mark_window.mark_page
     # A perfectly flat lattice collapses the legacy fitter's adaptive threshold.
@@ -196,6 +199,7 @@ def host_plane_indices(face):
     return [p["plane_index"] for p in face.win.edits.active_group()["fit"]["planes"]]
 
 
+@pytest.mark.rendering
 def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, window, qapp):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
@@ -232,6 +236,7 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, wind
     assert not window.review_dock.close()
 
 
+@pytest.mark.rendering
 def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(qtbot, window, qapp):
     from PySide6.QtCore import QPoint, QRect, Qt
 
@@ -254,6 +259,7 @@ def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(qtbot, windo
         assert dock.rect().contains(QRect(plot.mapTo(dock, QPoint()), plot.size()))
 
 
+@pytest.mark.rendering
 def test_mark_3d_gear_applies_only_point_sizes(qtbot, mark_window, qapp):
     host = mark_window.mark_page
     settings = host.settings_panel
@@ -284,6 +290,7 @@ def test_view_sectors_keep_the_map_directions_and_match_fit_occupancy():
     assert sum(counts) / 96 == _occupancy(distance[keep], angle[keep], 0.6, 1.0)
 
 
+@pytest.mark.rendering
 def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_window, qapp, qtbot, monkeypatch):
     from threading import Event
 
@@ -343,6 +350,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
             done.set()
 
 
+@pytest.mark.rendering
 def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(qtbot, mark_window, qapp, monkeypatch):
     from PySide6.QtCore import QItemSelectionModel, Qt
     from PySide6.QtGui import QContextMenuEvent

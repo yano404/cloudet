@@ -16,6 +16,9 @@ from window_actions import button, table_rows
 from window_actions import wait_for_result
 
 
+pytestmark = pytest.mark.rendering
+
+
 @pytest.fixture(scope="module")
 def measured_input():
     path = os.environ.get("PYTEST_MARKER_REFERENCE")

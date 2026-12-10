@@ -51,6 +51,7 @@ def _accept(seen=None):
     return run
 
 
+@pytest.mark.rendering
 def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window, tmp_path):
     from cloudet.data.references import load_references
     from cloudet.data.markers import load_markers
@@ -103,6 +104,7 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
             if o.marker == "T12"} == {"arm north", "arm east", "位置 15"}
 
 
+@pytest.mark.rendering
 def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_the_cli(window, tmp_path_factory):
     from cloudet.cli import main
     from cloudet.data.photogrammetry import photogrammetry_path
@@ -136,6 +138,7 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     assert sig["ZBL1D11"] == "0.22/0.10/0.16 (file)" and sig["XYZ9"] == "0.2 (setting)"
 
 
+@pytest.mark.rendering
 def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_path_factory):
     from cloudet.data.photogrammetry import photogrammetry_path
     from cloudet.gui.common.errors import UserError
@@ -150,6 +153,7 @@ def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_pa
     assert photogrammetry_path(w.project_root).read_bytes() == before
 
 
+@pytest.mark.rendering
 def test_a_probe_value_with_sigma_per_axis_is_an_error_on_its_row_only(window):
     from cloudet.register.reference_points import load_reference_points
 
@@ -191,6 +195,7 @@ def test_a_probe_value_without_sigma_is_told_not_counted_as_a_notice(tmp_path):
     assert [c.level for c in old] == ["notice", "notice"]
 
 
+@pytest.mark.rendering
 def test_the_table_dialog_counts_no_notice_for_the_file_default(window):
     from cloudet.gui.register.table_dialog import TableDialog
 
@@ -204,6 +209,7 @@ def test_the_table_dialog_counts_no_notice_for_the_file_default(window):
     assert "take the file's σ 0.03 mm" in dlg.summary.text()
 
 
+@pytest.mark.rendering
 def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_was(window):
     from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.data.photo_edits import load_point_edits
@@ -226,6 +232,7 @@ def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_wa
     assert len(e) == 1 and e[0]["target"] == name and e[0]["before"]["xyz"] == list(before.points[0].xyz)
 
 
+@pytest.mark.rendering
 def test_the_photogrammetry_table_does_not_overwrite_a_file_saved_meanwhile(window):
     from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
@@ -242,6 +249,7 @@ def test_the_photogrammetry_table_does_not_overwrite_a_file_saved_meanwhile(wind
     assert [p.name for p in load_photogrammetry(w.project_root).points] == ["ZX1"]
 
 
+@pytest.mark.rendering
 def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
     from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.gui.common.errors import UserError
@@ -258,6 +266,7 @@ def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
         dlg.save()
 
 
+@pytest.mark.rendering
 def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
     from cloudet.data.objects import load_objects
@@ -281,6 +290,7 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     assert "ZBL1D11" in {n for o in objs.objects for f in o.faces for n in f.photo}
 
 
+@pytest.mark.rendering
 def test_use_is_a_check_box_on_the_left_and_pasting_rows_without_a_header_reads_as_before(window):
     from PySide6.QtCore import Qt
 

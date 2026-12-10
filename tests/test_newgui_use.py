@@ -15,6 +15,9 @@ from test_newgui_adjust import qapp, walls  # noqa: E402,F401 - fixtures
 from window_actions import wait_for_result
 
 
+pytestmark = pytest.mark.rendering
+
+
 @pytest.fixture
 def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
     from cloudet.gui.window import NewWindow

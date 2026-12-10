@@ -22,8 +22,7 @@ dependencies = [
 open3d = ["open3d>=0.17"]
 # GPU compute for fit / residual QC / display voxel (CuPy + CUDA 12.x headers).
 gpu = ["cupy-cuda12x[ctk]>=13.0"]
-# xdist 3.8 needs pytest’s string-based IDs to group tests in one worker.
-dev = ["pytest>=7,<9.2", "pytest-xdist>=3.6", "pytest-qt>=4.4"]
+dev = ["pytest>=7", "pytest-xdist>=3.6", "pytest-qt>=4.4"]
 docs = [
     "mkdocs-material>=9",
     "mkdocstrings[python]>=0.25",
@@ -41,4 +40,4 @@ cloudet = ["gui/common/assets/*"]
 [tool.pytest.ini_options]
 # The shared error fixture also reports exceptions caught by worker callbacks.
 qt_no_exception_capture = "1"
-markers = ["xdist_group(name): keep a set of tests in one parallel worker"]
+markers = ["rendering: opens a window that uses the native 3D renderer"]

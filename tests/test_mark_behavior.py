@@ -21,6 +21,9 @@ BACK_Z = 0.0
 SURFACE_NOISE_MM = 0.006
 
 
+pytestmark = pytest.mark.rendering
+
+
 def tree_row(tree, key):
     """Find one Browser row by its attached item data."""
     iterator = QTreeWidgetItemIterator(tree)

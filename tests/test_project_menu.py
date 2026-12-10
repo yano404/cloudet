@@ -16,6 +16,9 @@ from cloudet.gui.project_windows import ProjectWindows
 from cloudet.gui.window import NewWindow
 
 
+pytestmark = pytest.mark.rendering
+
+
 @pytest.fixture
 def windows(qtbot):
     projects = ProjectWindows(NewWindow)

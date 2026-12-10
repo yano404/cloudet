@@ -1,8 +1,13 @@
 """Keep startup from loading the same Register inputs twice."""
 
+import pytest
+
 from cloudet.gui.common.scene_content import LabelledPoint, SceneContent
 from cloudet.gui.window import NewWindow
 from register_testbed import open_window, root
+
+
+pytestmark = pytest.mark.rendering
 
 
 def test_startup_reuses_inputs_for_precheck(root, qtbot, monkeypatch):

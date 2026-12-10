@@ -20,6 +20,9 @@ from window_actions import button, headers, screen_point, tab, table_rows
 from window_actions import wait_for_result
 
 
+pytestmark = pytest.mark.rendering
+
+
 def choose_text(monkeypatch, window, value):
     """Answer a text or combo box prompt through its Qt interface."""
     def answer(dialog):

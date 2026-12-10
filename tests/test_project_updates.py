@@ -112,6 +112,7 @@ def test_export_cannot_write_into_another_open_project(tmp_path, capsys):
     assert "open for editing" in capsys.readouterr().err
 
 
+@pytest.mark.rendering
 def test_read_only_window_reports_the_interrupted_update(qtbot, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from cloudet.gui.window import NewWindow

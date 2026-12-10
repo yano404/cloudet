@@ -9,6 +9,9 @@ from test_registration_run import _cones_project, project
 from test_newgui import qapp  # noqa: F401 - fixtures
 
 
+pytestmark = pytest.mark.rendering
+
+
 def _other_window_saves_a_cone(root):
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 

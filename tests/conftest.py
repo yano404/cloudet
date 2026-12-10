@@ -30,10 +30,20 @@ import pytest  # noqa: E402
 pytest_plugins = ["pytester"]  # tests/test_ui_errors.py runs this file on inner tests
 
 
-def pytest_itemcollected(item):
-    """Put tests that use a Qt application in the same xdist group."""
-    if {"qapp", "qtbot"}.intersection(getattr(item, "fixturenames", ())):
-        item.add_marker(pytest.mark.xdist_group("qt"))
+@pytest.fixture(autouse=True)
+def keep_rendering_out_of_parallel_workers(monkeypatch):
+    """Catch a missing rendering mark before starting a native context in a worker."""
+    if "PYTEST_XDIST_WORKER" not in os.environ:
+        return
+    try:
+        from cloudet.gui.common import viewport
+    except ImportError:
+        return
+
+    def refuse(*args, **kwargs):
+        pytest.fail("Run tests that open a 3D view with the rendering mark in the serial pass", pytrace=False)
+
+    monkeypatch.setattr(viewport, "make_embedded_vtk_view", refuse)
 
 
 class UiErrors:

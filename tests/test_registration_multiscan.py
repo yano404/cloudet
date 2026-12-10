@@ -472,6 +472,7 @@ def _rows(win):
             for index in range(tree.topLevelItemCount()) if (row := tree.topLevelItem(index)).data(0, Qt.UserRole)}
 
 
+@pytest.mark.rendering
 def test_project_open_opens_the_fixed_scan_with_its_cloud(open_mark, tmp_path):
     """The scan shown as open is: its groups and its cloud."""
     root = _root(tmp_path)
@@ -484,6 +485,7 @@ def test_project_open_opens_the_fixed_scan_with_its_cloud(open_mark, tmp_path):
     assert len(win.state.full_points) == 100 and len(win.edits.groups) == 1
 
 
+@pytest.mark.rendering
 def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(open_mark, tmp_path):
     """A cloud on a disk not mounted: the project still opens (groups, markers); Open loads it later."""
     root = _root(tmp_path)
@@ -494,6 +496,7 @@ def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(open
     assert any("groups only, its cloud is not found" in m for m in win.status_messages)
 
 
+@pytest.mark.rendering
 def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
     root = _root(tmp_path)
     _save_project(scan_dir(root, "scan_6"), [_feature(0, (100.9, 0.2, 0.0))])
@@ -536,6 +539,7 @@ def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
     assert load_scan_docs(root, "scan_6") == []
 
 
+@pytest.mark.rendering
 def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(open_mark, tmp_path):
     """Mark's Save (Ctrl+S) gathers every scan's stickers again and writes markers.json: what Export markers…
     writes (layout design K6), without asking; a circle not written stays in the table with why."""
@@ -563,6 +567,7 @@ def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(open_mark,
     assert markers_path(root).stat().st_mtime_ns == before
 
 
+@pytest.mark.rendering
 def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_saved(open_mark, tmp_path):
     """Review of K6: Ctrl+S writes without asking, so a scan whose group cannot be read must not lose the stickers
     an earlier export wrote for it (none of its circles written, its stickers kept, said); and an unchanged
@@ -607,6 +612,7 @@ def test_writing_the_same_markers_again_leaves_markers_json_and_its_bak_alone(tm
 
 
 
+@pytest.mark.rendering
 def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
     root = tmp_path / "new"
     root.mkdir()
@@ -634,6 +640,7 @@ def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
 
 
 
+@pytest.mark.rendering
 def test_an_older_single_scan_folder_opens_as_a_project_without_scans(open_mark, tmp_path):
     """Every project is a multi-scan project (decisions D57): an older single-scan folder (groups/ at
     its root, no scans.json) opens with no scan, says its groups are not read, and writes nothing."""
@@ -648,6 +655,7 @@ def test_an_older_single_scan_folder_opens_as_a_project_without_scans(open_mark,
     assert {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()} == before
 
 
+@pytest.mark.rendering
 def test_clear_all_stays_empty_across_switch(open_mark, tmp_path):
     """Unsaved clear-all must remain empty (and dirty) after A→B→A."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
@@ -662,6 +670,7 @@ def test_clear_all_stays_empty_across_switch(open_mark, tmp_path):
     assert win.outer.project_state.mark.is_dirty("scan_5")
 
 
+@pytest.mark.rendering
 def test_switch_restores_active_group_id(open_mark, tmp_path):
     """Returning to a scan must reselect a group (Fit / UV need active_group_id)."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
@@ -678,6 +687,7 @@ def test_switch_restores_active_group_id(open_mark, tmp_path):
     assert win.outer.project_state.mark.doc().next_group_id == 2
 
 
+@pytest.mark.rendering
 def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
     """Browser counts for a closed scan must reflect unsaved session edits."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
@@ -695,6 +705,7 @@ def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
     assert win.scan_markers.count("scan_5") == 1
 
 
+@pytest.mark.rendering
 def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
     """Dirty checks, counts and previews never change the edit state."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
@@ -714,6 +725,7 @@ def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
         win.edits.active_group_id = 3
 
 
+@pytest.mark.rendering
 def test_scan_switch_reuses_cloud_from_ram_cache(open_mark, tmp_path):
     """Switching back to a scan must not re-read its PLY."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"), n_points=50)

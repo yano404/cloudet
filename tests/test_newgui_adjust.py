@@ -72,6 +72,7 @@ def test_precheck_says_how_each_scan_is_tied_and_stops_on_an_undetermined_one(pr
     assert not off.ok and set(off.undetermined) == {"b", "c"} and "not linked" in off.reason
 
 
+@pytest.mark.rendering
 def test_positions_explains_stale_icp(window):
     params = window.settings.registration
     window.settings = replace(window.settings, registration=replace(params, voxel_mm=params.voxel_mm + 1))
@@ -79,6 +80,7 @@ def test_positions_explains_stale_icp(window):
     assert "ICP settings have changed. Run Compute overlaps." in window.scans_tab.summary.text()
 
 
+@pytest.mark.rendering
 def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(qtbot, window, qapp):
     from cloudet.data.store import load_settings
 
@@ -95,6 +97,7 @@ def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(qtbot
     assert w.precheck_result.ok and w.summary.buttons["Adjust"].isEnabled()
 
 
+@pytest.mark.rendering
 def test_leaving_overlaps_out_runs_the_precheck_again(qtbot, window, qapp):
     w = window
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -108,6 +111,7 @@ def test_leaving_overlaps_out_runs_the_precheck_again(qtbot, window, qapp):
     assert w.precheck_result.ok
 
 
+@pytest.mark.rendering
 def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(qtbot, window, qapp):
     from cloudet.data.store import load_settings
     from cloudet.data.registration_files import transforms_path
@@ -136,6 +140,7 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(qtbot
     assert versions["scans"]["sha256"]  # the inputs' versions taken when it read them
 
 
+@pytest.mark.rendering
 def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
     w = window
     w.summary.buttons["Pre-check"].click()
@@ -152,6 +157,7 @@ def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
     assert t.item(i, 4).text().startswith(("holds: normal of face A", "1 face ("))
 
 
+@pytest.mark.rendering
 def test_closing_during_adjust_waits_for_it(qtbot, qapp, project):
     from cloudet.gui.window import NewWindow
 
@@ -219,6 +225,7 @@ def _adjust_and_save(w, qtbot, name):
     return w.selected_solution
 
 
+@pytest.mark.rendering
 def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import measure_solution, solution_names
     from cloudet.data.solutions import load_solutions
@@ -403,6 +410,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     assert w.compare_pair() == (base, other)
 
 
+@pytest.mark.rendering
 def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import IN_USE, measure_solution, solution_names
 
@@ -432,6 +440,7 @@ def QDialogAccepted():
     return QDialog.Accepted
 
 
+@pytest.mark.rendering
 def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(qtbot, adjusted, qapp):
     from cloudet.data.registration_files import transforms_path
     from cloudet.register.loo import leave_one_out_path
@@ -451,6 +460,7 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(qtbot, adjusted
     assert not leave_one_out_path(w.project_root).exists()  # the solution in use has no check of its own
 
 
+@pytest.mark.rendering
 def test_a_run_whose_inputs_changed_is_marked(qtbot, adjusted, qapp):
     w = adjusted
     from cloudet.gui.register.solutions import INPUTS_MARK, NAME
@@ -467,6 +477,7 @@ def test_a_run_whose_inputs_changed_is_marked(qtbot, adjusted, qapp):
     assert "Inputs changed" in w.solutions_tab.items[rid].toolTip(NAME)
 
 
+@pytest.mark.rendering
 def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import use_in_measure
     from cloudet.data.registration_files import covariance_path, transforms_path
@@ -480,6 +491,7 @@ def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(qtbot, adjus
     assert transforms_path(w.project_root).read_bytes() == before
 
 
+@pytest.mark.rendering
 def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register.solution_store import use_in_measure
     from cloudet.register import results
@@ -512,6 +524,7 @@ def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(qtbot, adjust
 # ---------------------------------------------------------------------- the review's findings (newgui_2)
 
 
+@pytest.mark.rendering
 def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
     from dataclasses import replace as dc_replace
 
@@ -526,6 +539,7 @@ def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
     assert got.hold_photogrammetry is True and got.voxel_mm == 5.0 and got.use_cones is False
 
 
+@pytest.mark.rendering
 def test_a_name_taken_is_refused_before_the_solution_is_written(qtbot, adjusted, qapp):
     from cloudet.data.solutions import load_solutions
     from cloudet.gui.common.errors import UserError
@@ -546,6 +560,7 @@ def test_a_name_taken_is_refused_before_the_solution_is_written(qtbot, adjusted,
     assert len(load_solutions(w.project_root)) == 1 and w.pending is not None  # nothing written: save again
 
 
+@pytest.mark.rendering
 def test_compare_still_predicts_after_the_next_adjusts_settings_changed(qtbot, adjusted, qapp):
     w = adjusted
     base = _adjust_and_save(w, qtbot, "base")
@@ -560,6 +575,7 @@ def test_compare_still_predicts_after_the_next_adjusts_settings_changed(qtbot, a
     assert res["left_out"] and res["left_out"][0]["rows"][0][1] is not None, res["left_out"]
 
 
+@pytest.mark.rendering
 def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(qtbot, adjusted, qapp, monkeypatch):
     import subprocess
     import sys
@@ -721,6 +737,7 @@ def test_the_icp_points_found_again_are_the_icp_s_own(project):
         assert (found.labels >= 0).sum() == sum(f.n_points for f in found.faces)
 
 
+@pytest.mark.rendering
 def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.data.store import load_settings
     from cloudet.register import face_gap
@@ -798,6 +815,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjuste
     assert any("Review updated with points within 2 mm" in message for message in messages)
 
 
+@pytest.mark.rendering
 def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(qtbot, adjusted, qapp):
     from cloudet.gui.register.solutions import INPUTS_MARK, NAME
     from cloudet.register.solution_store import measure_solution, solution_doc, use_in_measure
@@ -822,6 +840,7 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(q
     assert load_registration(w.project_root)["adjustment_id"] == first
 
 
+@pytest.mark.rendering
 def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import solution_store
     from cloudet.data.solutions import load_solutions
@@ -842,6 +861,7 @@ def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(qtbo
     assert len(load_solutions(w.project_root)) == 1 and w.pending is None  # saved once: not to be saved again
 
 
+@pytest.mark.rendering
 def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import compare_solutions
     from cloudet.register.use_switch import set_use
@@ -873,6 +893,7 @@ def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(
     assert {b["leaver"] for b in both["left_out"]} == {s2, s3}  # each leaves out what the other uses
 
 
+@pytest.mark.rendering
 def test_this_overlap_alone_places_the_source_by_the_icp(qtbot, adjusted, qapp, monkeypatch):
     import numpy as np
 
@@ -906,6 +927,7 @@ def test_this_overlap_alone_places_the_source_by_the_icp(qtbot, adjusted, qapp, 
         np.testing.assert_allclose(tr[lk.target], T[lk.target])
 
 
+@pytest.mark.rendering
 def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(qtbot, adjusted, qapp):
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -919,6 +941,7 @@ def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(qtbot, 
     assert w.face_review.look is None or not w.face_review.current  # not shown as the current one
 
 
+@pytest.mark.rendering
 def test_a_second_compare_while_one_runs_is_refused(qtbot, adjusted, qapp, monkeypatch):
     from threading import Event
 
@@ -951,6 +974,7 @@ def test_a_second_compare_while_one_runs_is_refused(qtbot, adjusted, qapp, monke
 # ---------------------------------------------------------------------- newgui_5
 
 
+@pytest.mark.rendering
 def test_with_icp_overlaps_off_the_tree_and_card_say_so_without_marks(qtbot, adjusted, qapp):
     w = adjusted
     w.summary.boxes["use_edges"].setChecked(False)
@@ -1011,6 +1035,7 @@ def test_a_cylinder_grows_as_one_face_and_is_told_from_a_plane():
     assert h.text().startswith("1 cylinder (axis ≈ +y, r 150 mm, 100% of the ICP's points): holds across it")
 
 
+@pytest.mark.rendering
 def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(adjusted, qapp, tmp_path):
     from cloudet.register.cylinder_surface import cylinder_review
     from cloudet.register.overlap_review import OverlapLook
@@ -1054,6 +1079,7 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
 
 
 
+@pytest.mark.rendering
 def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import overlap_review
     from cloudet.data.store import load_settings
@@ -1180,6 +1206,7 @@ def test_a_cylinder_review_is_the_same_moved_and_turned(tmp_path):
         assert np.allclose(w1(u, v), M[:3, :3] @ w0(u, v) + M[:3, 3], atol=1e-6)
 
 
+@pytest.mark.rendering
 def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(qtbot, adjusted, qapp):
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -1204,6 +1231,7 @@ def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(qtb
     assert w.view3d.overlay_lines == []
 
 
+@pytest.mark.rendering
 def test_a_review_asked_for_just_before_a_use_switch_still_comes(qtbot, adjusted, qapp):
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
@@ -1253,6 +1281,7 @@ def test_compare_aligns_the_two_solutions_so_a_common_motion_is_no_difference():
     assert all(np.linalg.norm(d) < 1e-6 for s, d, _r in one.moves if s != "s3")
 
 
+@pytest.mark.rendering
 def test_a_key_on_the_measure_radios_changes_nothing(qtbot, adjusted, qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
@@ -1271,6 +1300,7 @@ def test_a_key_on_the_measure_radios_changes_nothing(qtbot, adjusted, qapp):
     assert measure_solution(w.project_root) == before and rb.focusPolicy() == Qt.NoFocus
 
 
+@pytest.mark.rendering
 def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import solution_store
     from cloudet.register.solution_store import IN_USE, measure_solution
@@ -1291,6 +1321,7 @@ def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk
     assert kept != IN_USE and IN_USE not in st.items and kept in st.items and st.radios[kept].isChecked()
 
 
+@pytest.mark.rendering
 def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_the_review(qtbot, adjusted, qapp, monkeypatch):
     from threading import Event
 
@@ -1344,6 +1375,7 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
         or w.face_review.look is None
 
 
+@pytest.mark.rendering
 def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its_pair(qtbot, adjusted, qapp):
     w = adjusted
     base = _adjust_and_save(w, qtbot, "base")
@@ -1388,6 +1420,7 @@ def test_the_common_shift_is_the_same_whichever_way_the_same_motion_is_found_and
     assert np.linalg.det(G[:3, :3]) == pytest.approx(1.0)
 
 
+@pytest.mark.rendering
 def test_the_table_s_d_are_each_placement_s_own(qtbot, adjusted, qapp):
     from cloudet.register.overlap_residuals import FaceD
     from cloudet.register.overlap_faces import cached_thinned_cloud, named_faces
@@ -1427,6 +1460,7 @@ def test_the_compare_scan_column_sorts_by_number():
     assert sorted(["scan_10", "scan_2", "scan_1a", "scan_1"], key=_natural) == ["scan_1", "scan_1a", "scan_2", "scan_10"]
 
 
+@pytest.mark.rendering
 def test_an_overlap_card_s_test_line_is_the_test_s_own_chi2(adjusted, qapp):
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)

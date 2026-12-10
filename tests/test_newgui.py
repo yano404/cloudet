@@ -238,6 +238,7 @@ def _answer(**values):
     return run
 
 
+@pytest.mark.rendering
 def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     w = window
     assert "adjustment of 2026-12-01" in w.run_label.text() and "scan_1 fixed" in w.run_label.toolTip() and w.frame_label.isHidden()
@@ -272,6 +273,7 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]
 
 
+@pytest.mark.rendering
 def test_the_cones_are_the_last_section_of_the_objects_tree(qtbot, window, qapp):
     w = window
     w.tabs.setCurrentWidget(w.objects_tab.page)
@@ -289,6 +291,7 @@ def test_the_cones_are_the_last_section_of_the_objects_tree(qtbot, window, qapp)
     assert opened == [(2, 1)]  # Probe values per scan, the scan_2 row
 
 
+@pytest.mark.rendering
 def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window, qapp):
     from PySide6.QtWidgets import QInputDialog
 
@@ -354,6 +357,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     assert "ZBOXL11" in load_objects(w.project_root).face("BOX_U").photo
 
 
+@pytest.mark.rendering
 def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     from cloudet.register.object_edits import edit_objects
     from cloudet.register import object_inputs_view as project_module
@@ -393,6 +397,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     assert assign_mark_faces(load_objects(root), marks).given == {}
 
 
+@pytest.mark.rendering
 def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     from cloudet.data.overlap_exclusions import load_edge_exclusions
 
@@ -437,6 +442,7 @@ def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_m
     assert "T2" in {o.marker for o in load_markers(tmp_path).observations}
 
 
+@pytest.mark.rendering
 def test_the_window_saves_reference_points_only_over_what_it_read(window):
     from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -455,6 +461,7 @@ def test_the_window_saves_reference_points_only_over_what_it_read(window):
     assert "T2" in {o.marker for o in load_markers(w.project_root).observations}  # the other window's cone kept
 
 
+@pytest.mark.rendering
 def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_action(qtbot, window, qapp, monkeypatch):
     from cloudet.data.store import load_settings, save_settings
     from cloudet.register import overlaps as edges_mod
@@ -484,6 +491,7 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
     assert seen == [4.0]
 
 
+@pytest.mark.rendering
 def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
     from threading import Event
 
@@ -553,6 +561,7 @@ def test_moving_a_sticker_makes_a_split_proposed_stale_and_undo_keeps_the_parts_
 
 
 
+@pytest.mark.rendering
 def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot, window, qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QDockWidget
@@ -603,6 +612,7 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot,
             assert w.statusBar().currentMessage() == status
 
 
+@pytest.mark.rendering
 def test_a_workspace_s_layout_is_kept_for_the_next_window(qtbot, window, qapp, tmp_path):
     from cloudet.gui.window import NewWindow
 
@@ -624,6 +634,7 @@ def test_a_workspace_s_layout_is_kept_for_the_next_window(qtbot, window, qapp, t
 
 
 
+@pytest.mark.rendering
 def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_screen(qtbot, window, qapp, tmp_path):
     from PySide6.QtCore import Qt
 
@@ -670,6 +681,7 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
     w2.close()
 
 
+@pytest.mark.rendering
 def test_the_review_s_figures_fit_the_review_dock_without_scrolling(qtbot, window, qapp):
     from PySide6.QtCore import Qt
 
@@ -733,6 +745,7 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qtbot,
     assert dlg.settings.rules.same_plane_deg == dlg.settings.rules.circle_plane_deg == 10
 
 
+@pytest.mark.rendering
 def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(qtbot, window, qapp):
     from PySide6.QtCore import QPoint, QRect
 
@@ -846,6 +859,7 @@ def test_level_names_use_only_the_projects_rules():
     assert "follows_name_rules" not in level_proposals(objects, sample, RuleValues(), name_rules=wrong_alias)["D"]
 
 
+@pytest.mark.rendering
 def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(qtbot, window, qapp, monkeypatch):
     from PySide6.QtCore import QEvent
     from PySide6.QtGui import QHelpEvent
@@ -896,6 +910,7 @@ def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(qtbot, win
         again.close()
 
 
+@pytest.mark.rendering
 def test_findings_reveal_each_observation_and_the_overlap(window, qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QHeaderView
@@ -926,6 +941,7 @@ def test_findings_reveal_each_observation_and_the_overlap(window, qapp):
     assert w.tabs.currentWidget() is w.scans_tab.page and w.scans_tab.current_pair() == ("scan_1", "scan_2")
 
 
+@pytest.mark.rendering
 def test_solution_with_no_test_values_has_only_the_explanation(window):
     doc = window.registration_doc
     for row in doc["observations"] + doc["edges"]:
@@ -939,6 +955,7 @@ def test_solution_with_no_test_values_has_only_the_explanation(window):
     assert summary.findings.parentWidget() is heading.parentWidget() is summary.findings_card
 
 
+@pytest.mark.rendering
 def test_cone_shifts_show_all_estimated_positions_on_request(window):
     from PySide6.QtCore import Qt
 
@@ -1024,6 +1041,7 @@ def test_returning_to_press_position_does_not_turn_a_drag_into_a_click(qtbot):
     assert not received
 
 
+@pytest.mark.rendering
 def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
     from cloudet.gui.window import NewWindow
     from cloudet.core.plyio import write_ply_xyz
@@ -1053,6 +1071,7 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
 
 
 
+@pytest.mark.rendering
 def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
     from types import SimpleNamespace
 

@@ -13,6 +13,9 @@ from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from register_testbed import open_window, root
 
 
+pytestmark = pytest.mark.rendering
+
+
 @pytest.fixture
 def overview_root(root):
     scans = load_scans(root)

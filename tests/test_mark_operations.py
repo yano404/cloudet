@@ -1,5 +1,7 @@
 """Mark work finishes through Qt and applies only to its starting inputs."""
 
+import pytest
+
 from concurrent.futures import Future
 from functools import partial
 from threading import Event, get_ident
@@ -91,6 +93,7 @@ def test_an_operation_can_wait_for_the_pick_index(qtbot):
     assert completed == [index]
 
 
+@pytest.mark.rendering
 def test_double_click_keeps_the_open_cloud(qtbot, window, project):
     host = add_second_scan(qtbot, window, project)
     opened_points = host.state.full_points
@@ -102,6 +105,7 @@ def test_double_click_keeps_the_open_cloud(qtbot, window, project):
     assert not host.outer.job_queue.sequence.busy
 
 
+@pytest.mark.rendering
 def test_spatial_index_cache_is_written_off_the_ui_thread(window, project, qtbot, monkeypatch):
     from cloudet.gui.mark import cloud_access
 

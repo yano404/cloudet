@@ -18,6 +18,9 @@ from test_registration_run import PARAMS, _project  # noqa: E402
 from support import read_project_json
 
 
+pytestmark = pytest.mark.rendering
+
+
 @pytest.fixture(scope="module")
 def walls_with_inputs(tmp_path_factory):
     from cloudet.register.position_edits import edit_position, move_scans

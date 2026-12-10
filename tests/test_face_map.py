@@ -10,6 +10,9 @@ from cloudet.gui.mark import face_map_cache
 from mark_face_testbed import STICKERS, make_face, sticker_face
 
 
+pytestmark = pytest.mark.rendering
+
+
 def test_map_generation_does_not_run_in_the_selection_event(make_face, monkeypatch):
     ui_thread = get_ident()
     workers = []

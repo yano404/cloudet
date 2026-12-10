@@ -3,6 +3,8 @@
 from dataclasses import replace
 from threading import Event
 
+import pytest
+
 from PySide6.QtWidgets import QMessageBox
 
 from cloudet.data import block_cache
@@ -11,6 +13,9 @@ from cloudet.gui.common.jobs import Job
 from cloudet.register import overlaps
 from register_testbed import open_window, root
 from window_actions import tab
+
+
+pytestmark = pytest.mark.rendering
 
 
 def _configure(root):
