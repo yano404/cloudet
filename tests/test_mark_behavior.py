@@ -222,7 +222,7 @@ def duplicate_stickers(mark, project):
     put_sticker(mark, project[1], name="FIRST")
     put_sticker(mark, project[1], name="SECOND", x=0.5)
     mark.save_all_btn.click()
-    return mark.scans_panel
+    return mark.stickers
 
 
 def test_export_cancel_preserves_the_saved_marker_record(duplicate_stickers, project, monkeypatch):
@@ -237,7 +237,7 @@ def test_export_cancel_preserves_the_saved_marker_record(duplicate_stickers, pro
         return QDialog.Rejected
 
     monkeypatch.setattr(QDialog, "exec", reject)
-    duplicate_stickers.mk_export_btn.click()
+    duplicate_stickers.export_button.click()
     assert confirmations and "one sticker fitted twice" in confirmations[0]
     assert path.read_bytes() == before
 
@@ -247,11 +247,11 @@ def test_export_options_control_warned_circles_and_observation_sigma(mark, proje
     root, cloud = project
     put_sticker(mark, cloud, status="warn")
     mark.save_all_btn.click()
-    scans = mark.scans_panel
-    scans.mk_warned_cb.click()
-    scans.mk_sigma_spin.setValue(0.23)
+    stickers = mark.stickers
+    stickers.include_warned.click()
+    stickers.sigma.setValue(0.23)
     monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.Accepted)
-    scans.mk_export_btn.click()
+    stickers.export_button.click()
     markers = load_markers(root)
     assert [observation.marker for observation in markers.observations] == ["TEST_STICKER"]
     assert markers.observations[0].sigma_mm == pytest.approx(0.23)
@@ -266,16 +266,16 @@ def test_warning_dialog_names_the_overlapping_circles(duplicate_stickers, monkey
         return QDialog.Rejected
 
     monkeypatch.setattr(QDialog, "exec", read)
-    assert duplicate_stickers.mk_warn_btn.isEnabled()
-    duplicate_stickers.mk_warn_btn.click()
+    assert duplicate_stickers.warnings_button.isEnabled()
+    duplicate_stickers.warnings_button.click()
     assert messages and "one sticker fitted twice" in messages[0]
 
 
 def test_measure_marker_points_updates_the_selected_scan(mark, project, qtbot):
     """MK-044"""
     group_id = put_sticker(mark, project[1], measured=False)
-    mark.scans_panel.mk_measure_btn.click()
+    mark.stickers.measure_button.click()
     wait_for_mark(qtbot, mark)
     circle = mark.get_group(group_id)["fit"]["circles"][0]
     assert circle["dot"]["n_dot"] > 0
-    assert mark.scans_panel.ms_dirty()
+    assert mark.scans_panel.has_dirty_groups()

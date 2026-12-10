@@ -280,7 +280,7 @@ def test_the_cones_are_the_last_section_of_the_objects_tree(qtbot, window, qapp)
     assert "1 cones · 2 probe values" in w.card.text()
     tab.tree.setCurrentItem(tab.items[("cone_obs", "T1", "scan_2")])
     assert "REFERENCE POINT" in w.card.text() and "0.03 mm (file default)" in w.card.text()
-    assert w.view3d.focus is not None and len(w.view3d.focus["points"]) == 2  # both scans' T1, registered
+    assert w.view3d.content is not None and len(w.view3d.content.points) == 2  # both scans' T1, registered
     assert sorted(w.table.selected_keys()) == [("cone", "scan_1", "T1"), ("cone", "scan_2", "T1")]
     opened = []
     w.run_dialog = lambda dlg: opened.append((dlg.tabs.currentIndex(), dlg.cones.table.currentRow())) or 0

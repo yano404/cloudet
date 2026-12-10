@@ -22,7 +22,6 @@ import numpy as np
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog,
     QDoubleSpinBox,
     QMessageBox,
     QPushButton,
@@ -32,7 +31,7 @@ from cloudet.core.circular_feature import (
     CircularFeatureFit,
 )
 from cloudet.data.schema import plane_from_json
-from cloudet.gui.mark.detection_review import marker_review
+from cloudet.gui.mark.detection_review import MarkerReview
 from cloudet.gui.mark.marker_quality import feature_quality_text, sigma_text
 from cloudet.mark.marker_detection import detect_markers, refit_marker_candidates
 from cloudet.mark.stickers import is_marker_circle
@@ -59,11 +58,6 @@ class _DetectedFace:
 class MarkerTools:
     """Circular-feature controls inside the Residuals SELECTION card (shared Φ)."""
 
-    _feat_candidates: tuple = ()
-    _feat_overlay_items: tuple = ()
-    _feat_side: int | None = None
-    # (scan, group id, plane index) the candidates were found on
-    _feat_target: _DetectedFace | None = None
     feat_detect_btn = None
     feat_height_spin = None
 
@@ -71,6 +65,12 @@ class MarkerTools:
         self.execute_steps = execute_steps
         self.refresh_markers = refresh_markers
         self.win = win  # the main window: shared state and services
+        self._feat_candidates: list[CircularFeatureFit] = []
+        self._feat_highlight: int | None = None
+        self._feat_overlay_items = []
+        self._feat_review: MarkerReview | None = None
+        self._feat_side: int | None = None
+        self._feat_target: _DetectedFace | None = None
 
     def build_controls(self):
         """Return the Detect button and its step height editor."""
@@ -92,10 +92,6 @@ class MarkerTools:
         )
         self.feat_detect_btn.clicked.connect(lambda: self.win.guard(self._detect_features))
 
-        self._feat_candidates: list[CircularFeatureFit] = []
-        self._feat_highlight: int | None = None
-        self._feat_overlay_items: list = []
-        self._feat_review: QDialog | None = None
         self.sync_feature_controls()
         return self.feat_height_spin, self.feat_detect_btn
 
@@ -106,11 +102,18 @@ class MarkerTools:
         self.feat_height_spin.setValue(float(self.win.settings.features.height_mm))
         self.feat_height_spin.blockSignals(False)
         self.sync_feature_buttons()
+        self.detection_inputs_changed()
 
     def _on_feature_height_changed(self, value: float) -> None:
         self.win.settings.features = replace(self.win.settings.features, height_mm=float(value))
         self.win.set_settings_dirty(True)
         self.refresh_markers()
+        self.detection_inputs_changed()
+
+    def detection_inputs_changed(self, *_):
+        """Refresh the live review when its detection parameters change."""
+        if self._feat_review is not None:
+            self.draw_feature_overlay()
 
     def sync_feature_buttons(self) -> None:
         if self.feat_detect_btn is None:
@@ -183,12 +186,13 @@ class MarkerTools:
 
     def _open_feature_review(self) -> None:
         """Show a review of the current candidates until they are cleared."""
-        self._close_feature_review()
-        dialog = marker_review(self.win, self._feat_candidates, self._highlight_candidate,
-                               self._accept_feature_review)
+        self.close_review()
+        dialog = MarkerReview(self.win, self._feat_candidates, self._highlight_candidate,
+                              self._accept_feature_review)
         follow_button_colours(dialog)
         dialog.finished.connect(lambda: self._on_feature_review_closed(dialog))
         self._feat_review = dialog
+        dialog.set_current(self._candidates_target() is not None)
         dialog.show()
 
     def _highlight_candidate(self, index):
@@ -204,14 +208,15 @@ class MarkerTools:
             yield from self._acceptance_steps(candidates)
         finally:
             if self._feat_review is dialog:
-                dialog.close()
+                self._clear_feature_candidates()
 
     def _on_feature_review_closed(self, dlg) -> None:
         if self._feat_review is dlg:
             self._feat_review = None
             self._clear_feature_candidates()
 
-    def _close_feature_review(self) -> None:
+    def close_review(self) -> None:
+        """Release the current review before Qt closes its widgets."""
         dlg, self._feat_review = self._feat_review, None
         if dlg is not None:
             dlg.close()
@@ -261,7 +266,7 @@ class MarkerTools:
         self._clear_feature_candidates()
 
     def _clear_feature_candidates(self) -> None:
-        self._close_feature_review()
+        self.close_review()
         self._feat_candidates = []
         self._feat_side = None  # the side and the face belong to the candidates
         self._feat_target = None
@@ -360,6 +365,9 @@ class MarkerTools:
         self._feat_overlay_items = []
 
     def draw_feature_overlay(self) -> None:
+        target = self._candidates_target()
+        if self._feat_review is not None:
+            self._feat_review.set_current(target is not None)
         if self.win.face_map_plot is None:
             return
         import pyqtgraph as pg
@@ -402,7 +410,6 @@ class MarkerTools:
                 circle_label(c),
                 color,
             )
-        target = self._candidates_target()
         if target is None or target[0]["id"] != g["id"] or target[1]["plane_index"] != p["plane_index"]:
             return
         for i, f in enumerate(self._feat_candidates):

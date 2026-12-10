@@ -15,30 +15,36 @@ from cloudet.gui.common.errors import UserError
 class ScanImport:
     """Collect scan additions and validate their names before writing them."""
 
-    def build_project_menu(self) -> None:
+    def __init__(self, window):
+        self.win = window
+        self.scans = window.scans_panel
+        self.import_action = None
+
+    def build_project_menu(self):
         menu = self.win.menuBar().addMenu("Project")
-        self.ms_add_files_act = menu.addAction("Add scans (PLY files)…", lambda: self.win.guard(self.ms_add_files))
-        self.ms_add_folder_act = menu.addAction(
-            "Add scans (all PLY files in a folder)…", lambda: self.win.guard(self.ms_add_folder)
+        self.add_files_action = menu.addAction("Add scans (PLY files)…", lambda: self.win.guard(self.add_files))
+        self.add_folder_action = menu.addAction(
+            "Add scans (all PLY files in a folder)…", lambda: self.win.guard(self.add_folder)
         )
         menu.addSeparator()
-        self.ms_import_act = menu.addAction(
-            "Import single-scan project into a scan…", lambda: self.win.guard(self._ms_import)
+        self.import_action = menu.addAction(
+            "Import single-scan project into a scan…", lambda: self.win.guard(self._import_groups)
         )
-        self.ms_import_act.setToolTip(
+        self.import_action.setToolTip(
             "Copy the groups of an older single-scan Cloudet project into a scan of this project."
         )
-        self._ms_sync_actions()
+        self.sync_actions()
+        return menu
 
-    def _ms_sync_actions(self) -> None:
-        for name in ("ms_add_files_act", "ms_add_folder_act"):
+    def sync_actions(self) -> None:
+        for name in ("add_files_action", "add_folder_action"):
             if hasattr(self, name):
                 getattr(self, name).setEnabled(True)
-        if self.ms_import_act is not None:
-            self.ms_import_act.setEnabled(bool(self.project_scan_ids()))
+        if self.import_action is not None:
+            self.import_action.setEnabled(bool(self.scans.project_scan_ids()))
 
-    def _ms_import(self) -> None:
-        ids = self.project_scan_ids()
+    def _import_groups(self) -> None:
+        ids = self.scans.project_scan_ids()
         start = ids.index(self.win.open_scan) if self.win.open_scan in ids else 0
         sid, ok = QInputDialog.getItem(self.win, "Import project", "into scan:", ids, start, False)
         if not ok:
@@ -46,9 +52,9 @@ class ScanImport:
         src = QFileDialog.getExistingDirectory(self.win, f"Single-scan project for {sid}", str(self.win.project_root))
         if not src:
             return
-        self._ms_import_into(sid, Path(src))
+        self._import_into(sid, Path(src))
 
-    def _ms_import_into(self, sid: str, src: Path) -> None:
+    def _import_into(self, sid: str, src: Path) -> None:
         if sid == self.win.open_scan and len(self.win.full_points):
             n = len(self.win.full_points)
         else:
@@ -58,7 +64,7 @@ class ScanImport:
         dest = import_single_project(self.win.project_root, sid, src, expected_n_points=n)
         if self.win.model.is_loaded(sid):
             self.win.model.discard(sid)  # read the imported groups
-        self.refresh_marker_rows(reload_disk=True)
+        self.win.stickers.refresh_marker_rows(reload_disk=True)
         self.win.status(f"imported {src} into {dest}")
 
     def open_startup_cloud(self, path: Path) -> None:
@@ -66,53 +72,52 @@ class ScanImport:
         target = path.resolve()
         for scan in self.win.scans:
             if resolve_cloud_path(self.win.project_root, scan).resolve() == target:
-                self._ms_switch(scan.id)
+                self.scans.switch_scan(scan.id)
                 return
         if not target.is_file():
             raise UserError(f"no such point cloud: {path}")
-        self._ms_add([target], confirm=False)
+        self.add_clouds([target], confirm=False)
 
-    def ms_add_files(self) -> None:
+    def add_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self.win, "Add scans: point clouds", str(self.win.project_root), "Point clouds (*.ply);;All files (*)"
         )
         if files:
-            self._ms_add([Path(f) for f in files])
+            self.add_clouds([Path(f) for f in files])
 
-    def ms_add_folder(self) -> None:
+    def add_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self.win, "Add scans: folder of PLY files", str(self.win.project_root))
         if not folder:
             return
         files = ply_files_in(folder)
         if not files:
             raise UserError(f"no .ply files in {folder}")
-        self._ms_add(files)
+        self.add_clouds(files)
 
-    def _ms_add(self, files: list[Path], *, confirm: bool = True) -> list[str]:
+    def add_clouds(self, files: list[Path], *, confirm: bool = True) -> list[str]:
         """Add ``files`` as scans; open the first one when no scan is open. Returns the new ids."""
         proposed = propose_scans(self.win.project_root, files, self.win.scans)
         if not proposed:
             self.win.status("those clouds are already scans of this project")
             return []
         if confirm:
-            proposed = self._ms_edit_scans(proposed)
+            proposed = self._edit_scans(proposed)
             if not proposed:
                 return []
-        self.win.scans = add_scans(self.win.project_root, proposed)
+        self.win.scans_added(add_scans(self.win.project_root, proposed))
         self.win.old_single_project = False  # it is a multi-scan project now (the user added scans)
-        self._ms_sync_actions()
-        self.win.reload_registration()
-        self.refresh_marker_rows(reload_disk=True)
+        self.sync_actions()
+        self.win.stickers.refresh_marker_rows(reload_disk=True)
         ids = [s.id for s in proposed]
         self.win.status(f"added {len(ids)} scans: {', '.join(ids)}")
         if self.win.open_scan is None:
-            self._ms_switch(ids[0])
+            self.scans.switch_scan(ids[0])
         else:
             self.win.groups_panel.refresh_tree()
         self.win.signals.notify(self.win.signals.project_changed)  # its scans changed
         return ids
 
-    def _ms_edit_scans(self, proposed):
+    def _edit_scans(self, proposed):
         """Dialog to check the new scans and edit their ids; None if cancelled."""
         dlg = QDialog(self.win)
         dlg.setWindowTitle("Add scans")

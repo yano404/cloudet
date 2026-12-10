@@ -67,12 +67,17 @@ class _Folder:
     names: dict[int, list[Name]] = field(default_factory=dict)
 
     @classmethod
-    def list(cls, gdir: Path) -> _Folder:
+    def list(cls, gdir: Path, group_ids: set[int] | None = None) -> _Folder:
         out = cls(gdir)
-        if gdir.is_dir():
+        if group_ids is not None:
+            for gid in group_ids:
+                if (gdir / group_json_name(gid)).is_file():
+                    out.names[gid] = [Name(gid, 0, "json")]
+            group_ids = group_ids - out.names.keys()
+        if (group_ids is None or group_ids) and gdir.is_dir():
             for p in list_dir(gdir):
                 n = parse_name(p.name)
-                if n is not None and p.is_file():
+                if n is not None and (group_ids is None or n.gid in group_ids) and p.is_file():
                     out.names.setdefault(n.gid, []).append(n)
         return out
 
@@ -118,10 +123,10 @@ def scan_group_files(d: Path, *, editable: bool = False) -> tuple[list[GroupFile
     return scan_groups_folder(groups, editable=editable)
 
 
-def scan_groups_folder(gdir: Path, *, editable: bool = False) -> tuple[list[GroupFiles], dict[int, str]]:
+def scan_groups_folder(gdir: Path, *, editable: bool = False, group_ids: set[int] | None = None) -> tuple[list[GroupFiles], dict[int, str]]:
     """Readable groups of the groups folder ``gdir`` itself (any name), and the others."""
     gdir = Path(gdir)
-    folder = _Folder.list(gdir)
+    folder = _Folder.list(gdir, group_ids)
     groups, bad = [], {}
     for gid in sorted(folder.names):
         if folder.has(gid, "json"):

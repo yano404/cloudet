@@ -34,16 +34,12 @@ class WindowSignals(QObject):
     """What the window shares changed: panels connect to these instead of calling each other.
 
     * ``project_changed``: another project (``project_root``, ``scans``) or its scans changed;
-    * ``registration_changed``: the adjustment in use (``registration_doc``) was read again;
     * ``open_scan_changed``: another scan is open (``open_scan``, ``phase``);
-    * ``reduction_changed``: a new Reduce session (``reduction``);
     * ``edit_state_changed(change)``: the model's edit state changed (after the window has followed it).
     """
 
     project_changed = Signal()
-    registration_changed = Signal()
     open_scan_changed = Signal()
-    reduction_changed = Signal()
     edit_state_changed = Signal(object)
 
     # A listener's exception would stop at Qt (sys.excepthook) and the action that changed the state
@@ -113,11 +109,8 @@ class WindowState:
     settings: Any = None
     model: Any = None  # ProjectModel (EditStateMixin)
     project_root: Path | None = None
-    old_single_project: bool = False  # the folder is an older single-scan project (not read; D57)
-    scans: Any = None
-    registration_doc: Any = None
+    old_single_project: bool = False
     workspace: str = ""
-    reduction: Any = None
     view_frame: Any = None
     _vtk_log_path: Path | None = None
     _fit_log_path: Path | None = None
@@ -137,8 +130,9 @@ class WindowState:
     def set_work_dir(self, path: Path):
         self._set_work_dir(path)
 
-    def set_cloud_source(self, path: str, *, note: str = ""):
-        self._set_cloud_source(path, note=note)
+    def set_cloud_source(self, path: str):
+        """Set the cloud file to open for the current scan."""
+        self.cloud_edit_path = str(path)
 
     def replace_cloud(self, points=None, **derived) -> None:
         """Publish the opened point cloud and any prepared display or index."""
@@ -162,13 +156,6 @@ class WindowState:
         self.project_dir = Path(path)
         self._vtk_log_path = route_vtk_messages_to_file(self.project_dir / "vtk.log")
         self._fit_log_path = self.project_dir / "fit.log"
-
-    def _set_cloud_source(self, path: str, *, note: str = "") -> None:
-        """The cloud file to load (shown in the SOURCE card / PROJECT label)."""
-        self.cloud_edit_path = str(path)
-        if self.cloud_label is not None and path:
-            self.cloud_label.setText(Path(path).name + note)
-            self.cloud_label.setToolTip(str(path))
 
     # -- open cloud ----------------------------------------------------------
     _cloud: LoadedCloud = _EMPTY_CLOUD
@@ -355,7 +342,6 @@ class WindowState:
     groups_dock = None
     uv_dock = None
     markers_dock = None
-    cloud_label = project_card = source_card = source_meta_label = None
     groups_title = group_count_label = settings_dirty_label = settings_help_label = None
     fit_btn = fit_all_btn = merge_btn = delete_btn = save_all_btn = apply_btn = None
     solo_cb = append_cb = None

@@ -86,9 +86,6 @@ class AppCommonMixin(WindowState):
     def rendering_held(self):
         return self._rendering_held()
 
-    def refresh_source_metadata(self):
-        self._update_source_meta()
-
     def append_fit_log(self, message: str) -> None:
         """Write an operation summary to the fit log of the open scan."""
         self._append_fit_log(message)
@@ -301,17 +298,6 @@ class AppCommonMixin(WindowState):
             self.settings_dirty_label.setObjectName("muted")
         self.settings_dirty_label.style().unpolish(self.settings_dirty_label)
         self.settings_dirty_label.style().polish(self.settings_dirty_label)
-
-    def _update_source_meta(self):
-        if self.source_meta_label is None:
-            return
-        if len(self.full_points) == 0:
-            self.source_meta_label.setText("0 pts loaded")
-        else:
-            self.source_meta_label.setText(
-                f"{len(self.full_points):,} pts loaded  |  {self._n_displayed:,} displayed"
-            )
-        self.groups_panel.update_project_labels()
 
     def sync_action_states(self):
         if self.fit_btn is None:

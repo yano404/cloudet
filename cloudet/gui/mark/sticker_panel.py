@@ -23,17 +23,28 @@ from .markers_dock import MarkerActions, MarkersDock
 class StickerPanel:
     """Coordinate the Markers table and explicitly requested sticker saves."""
 
-    _mk_rows = None
-    _mk_warnings = ()
-    mk_table = None
+    def __init__(self, window):
+        self.win = window
+        self.scans = window.scans_panel
+        self.overlays = window.scan_markers
+        self._rows = None
+        self._warnings = ()
+        self.table = None
+        self.export_pending = False
+        self._prepared_export = None
+        window.signals.listen(window.signals.edit_state_changed, self._edit_state_changed)
 
-    def _markers_write(self) -> str:
+    def begin_project(self, root):
+        """Read whether the saved groups still require a sticker export."""
+        self.export_pending = bool(pending_export_message(root))
+
+    def _write_markers(self) -> str:
         """Gather every scan's saved stickers (with the hand-entered markers, as Export markers… does) and write
         markers.json without asking; what is not written stays in the Markers table with why. Returns what it
         says."""
         self.refresh_marker_rows(reload_disk=True)
-        rows, merged = self._markers_export_table()
-        path = self._markers_export_checked(merged)
+        rows, merged = self._prepare_export()
+        path = self._publish_export(merged)
         self.refresh_marker_rows(reload_disk=True)
         n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
         not_written = sum(1 for r in rows if r.selected and not r.used)
@@ -43,27 +54,27 @@ class StickerPanel:
             text += f"; {not_written} circle(s) not written (Markers table, Status)"
         return text
 
-    def _ms_on_edit_state_changed(self, change) -> None:
+    def _edit_state_changed(self, change) -> None:
         """Previews that show groups of all scans (marker counts, rings, table)."""
         if change.kinds - {"view"}:
-            self.refresh_marker_rows(clouds=False)
+            self.refresh_marker_rows()
 
-    def _build_markers_dock(self):
+    def build_markers_dock(self):
         host = self.win
         actions = MarkerActions(
-            open_row=lambda row: host.guard(lambda: self._markers_open_row(row)),
-            refresh=lambda: host.guard(lambda: self._markers_refresh(reload_disk=True), busy=False),
+            open_row=lambda row: host.guard(lambda: self._open_row(row)),
+            refresh=lambda: host.guard(lambda: self._refresh(reload_disk=True), busy=False),
             measure=lambda: host.guard(self.measure_marker_points),
-            export=lambda: host.guard(self._markers_export),
-            options_changed=lambda: host.guard(self._markers_refresh, busy=False),
-            class_changed=lambda: host.guard(self._markers_fill, busy=False),
-            show_warnings=lambda: host.guard(self._markers_show_warnings, busy=False),
+            export=lambda: host.guard(self._export),
+            options_changed=lambda: host.guard(self._refresh, busy=False),
+            class_changed=lambda: host.guard(self.fill_rows, busy=False),
+            show_warnings=lambda: host.guard(self._show_warnings, busy=False),
             scan_filter_changed=self._filter_marker_scan,
         )
         dock = MarkersDock(host, actions)
-        self.mk_table, self.mk_summary, self.mk_warn_btn = dock.table, dock.summary, dock.warnings
-        self.mk_diam_spin, self.mk_sigma_spin, self.mk_warned_cb = dock.diameter, dock.sigma, dock.include_warned
-        self.mk_class_combo, self.mk_measure_btn, self.mk_export_btn = dock.classes, dock.measure, dock.export
+        self.table, self.summary, self.warnings_button = dock.table, dock.summary, dock.warnings
+        self.diameter, self.sigma, self.include_warned = dock.diameter, dock.sigma, dock.include_warned
+        self.classes, self.measure_button, self.export_button = dock.classes, dock.measure, dock.export
         self.all_scans = dock.all_scans
         host.addDockWidget(Qt.RightDockWidgetArea, dock)
         host.markers_dock = dock
@@ -72,60 +83,56 @@ class StickerPanel:
         dock.setVisible(False)
 
     def _filter_marker_scan(self):
-        if self.mk_table is not None:
-            self.mk_table.show_scan(None if self.all_scans.isChecked() else self.win.open_scan)
+        if self.table is not None:
+            self.table.show_scan(None if self.all_scans.isChecked() else self.win.open_scan)
 
-    def _markers_table(self):
-        sids = self.project_scan_ids()
+    def _build_rows(self):
+        sids = self.scans.project_scan_ids()
         docs = {
             sid: [g.doc() for g in self.win.model.summaries(sid, phase=PHASE_REGISTER)] for sid in sids
         }
-        d = float(self.mk_diam_spin.value())
+        d = float(self.diameter.value())
         return sticker_table(
             self.win.project_root, sids, docs,
             diameter_mm=d if d > 0 else None,
-            include_warned=self.mk_warned_cb.isChecked(),
-            sigma_mm=float(self.mk_sigma_spin.value()),
+            include_warned=self.include_warned.isChecked(),
+            sigma_mm=float(self.sigma.value()),
             unreadable={sid: self.win.model.unreadable(sid, phase=PHASE_REGISTER) for sid in sids},
         )
 
-    def build_markers_dock(self):
-        self._build_markers_dock()
-
-    def refresh_marker_rows(self, *, reload_disk=False, clouds=True):
-        self._markers_refresh(reload_disk=reload_disk, clouds=clouds)
+    def refresh_marker_rows(self, *, reload_disk=False):
+        self._refresh(reload_disk=reload_disk)
         self.win.uv_panel.refresh_markers()
 
     @property
     def marker_rows(self):
-        return self._mk_rows[0] if self._mk_rows is not None else ()
+        return self._rows[0] if self._rows is not None else ()
 
     def discard_pending_marker_edits(self):
-        self._ms_discard_dirty()
-        self.refresh_marker_rows(reload_disk=True, clouds=False)
+        self.scans.discard_dirty_groups()
+        self.refresh_marker_rows(reload_disk=True)
 
-    def _markers_refresh(self, *, reload_disk: bool = False, clouds: bool = True) -> None:
-        """Marker table, scan list and marker overlays (``reload_disk``: re-read markers.json).
-
-        ``clouds=False`` keeps the overlay clouds and redraws only the markers.
-        """
-        if reload_disk or (self._ms_marker_set is None and self._ms_marker_error is None):
-            self._ms_reload_marker_set()
-        if self._ms_marker_error is not None:  # nothing to build the table from: say why
-            self._mk_rows, self._mk_warnings = None, []
-            if self.mk_table is not None:
-                self.mk_table.setRowCount(0)
-                self.mk_summary.setText(f"markers.json cannot be read: {self._ms_marker_error}")
-                self.mk_warn_btn.setText("Warnings…")
-                self.mk_warn_btn.setEnabled(False)
-            self._ms_draw_overlays(render=True, clouds=clouds)
+    def _refresh(self, *, reload_disk: bool = False) -> None:
+        """Refresh the sticker rows and observations in the scan view."""
+        if reload_disk:
+            self.overlays.reload_observations()
+        else:
+            self.overlays.ensure_observations()
+        if self.overlays.error is not None:  # nothing to build the table from: say why
+            self._rows, self._warnings = None, []
+            if self.table is not None:
+                self.table.setRowCount(0)
+                self.summary.setText(f"markers.json cannot be read: {self.overlays.error}")
+                self.warnings_button.setText("Warnings…")
+                self.warnings_button.setEnabled(False)
+            self.overlays.draw_overlays()
             return
-        if self.mk_table is None:
-            self._ms_draw_overlays(render=True, clouds=clouds)
+        if self.table is None:
+            self.overlays.draw_overlays()
             return
-        rows, merged = self._markers_table()
-        self._mk_rows = (rows, merged)
-        self._markers_fill()
+        rows, merged = self._build_rows()
+        self._rows = (rows, merged)
+        self.fill_rows()
         used = [r for r in rows if r.used]
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)
         # Counts only: the warnings can list hundreds of circles (each row's
@@ -135,43 +142,43 @@ class StickerPanel:
             if o.kind != STICKER_CLASS:
                 others[o.kind] = others.get(o.kind, 0) + 1
         parts = [
-            f"{len(rows)} circles in {len(self.project_scan_ids())} scans",
+            f"{len(rows)} circles in {len(self.scans.project_scan_ids())} scans",
             f"{len(used)} exported as {len(merged.rows)} stickers ({multi} in 2+ scans)",
         ]
         parts += [f"{n} {kind}s" for kind, n in sorted(others.items())]
         n_warn = len(merged.warnings) + len(merged.notes)
         if n_warn:
             parts.append(f"{n_warn} warning(s)")
-        self.mk_summary.setText("; ".join(parts) + ".")
-        self._mk_warnings = list(merged.warnings) + list(merged.notes)
-        self.mk_warn_btn.setText(f"Warnings ({n_warn})…" if n_warn else "Warnings…")
-        self.mk_warn_btn.setEnabled(bool(n_warn))
-        self._ms_draw_overlays(render=True, clouds=clouds)
+        self.summary.setText("; ".join(parts) + ".")
+        self._warnings = list(merged.warnings) + list(merged.notes)
+        self.warnings_button.setText(f"Warnings ({n_warn})…" if n_warn else "Warnings…")
+        self.warnings_button.setEnabled(bool(n_warn))
+        self.overlays.draw_overlays()
 
-    def _markers_show_warnings(self) -> None:
+    def _show_warnings(self) -> None:
         """The export's warnings in full, one per paragraph (read only)."""
         dlg = QDialog(self.win)
-        dlg.setWindowTitle(f"Marker warnings ({len(self._mk_warnings)})")
+        dlg.setWindowTitle(f"Marker warnings ({len(self._warnings)})")
         lay = QVBoxLayout(dlg)
-        text = QPlainTextEdit("\n\n".join(self._mk_warnings))  # as written; long ones wrap
+        text = QPlainTextEdit("\n\n".join(self._warnings))  # as written; long ones wrap
         text.setReadOnly(True)
         lay.addWidget(text)
         box = QDialogButtonBox(QDialogButtonBox.Close)
         box.rejected.connect(dlg.reject)
         lay.addWidget(box)
         dlg.resize(760, 480)
-        self._markers_run_dialog(dlg)
+        self._run_dialog(dlg)
 
-    def _markers_fill(self) -> None:
+    def fill_rows(self) -> None:
         """Fill the table with preview rows and the last adjustment's residuals."""
-        if self.mk_table is not None and self._mk_rows is not None:
-            rows = marker_rows(*self._mk_rows, self.win.registration_doc)
-            self.mk_table.set_observations(rows, self.mk_class_combo)
+        if self.table is not None and self._rows is not None:
+            rows = marker_rows(*self._rows, self.win.registration_doc)
+            self.table.set_observations(rows, self.classes)
             self._filter_marker_scan()
 
-    def _markers_open_row(self, row: int) -> None:
+    def _open_row(self, row: int) -> None:
         """Open the scan and circle behind the selected sticker."""
-        item = self.mk_table.item(row, 0) if self.mk_table is not None else None
+        item = self.table.item(row, 0) if self.table is not None else None
         m = None if item is None else item.data(Qt.UserRole)
         if m is None:
             return
@@ -182,7 +189,7 @@ class StickerPanel:
         """Select the sticker once its scan is ready."""
         if row.group_id is None or row.circle_index is None:
             raise UserError(f"{row.scan} {row.source}: not found in the scan's groups")
-        self._open_scan(row.scan, lambda: self.select_sticker(row))
+        self.scans.open_scan(row.scan, lambda: self.select_sticker(row))
 
     def select_sticker(self, row):
         """Select the sticker after its scan has been opened."""
@@ -190,11 +197,11 @@ class StickerPanel:
             raise UserError(f"{row.scan} {row.source}: the circle is gone (Refresh)")
         self.win.model.select(row.group_id, "circle", row.circle_index)
 
-    def _markers_export(self) -> None:
-        if self.ms_dirty():
+    def _export(self) -> None:
+        if self.scans.has_dirty_groups():
             box = QMessageBox(self.win)
             box.setWindowTitle("Unsaved groups")
-            dirty = self._ms_dirty_sids()
+            dirty = self.scans.dirty_scan_ids()
             listed = ", ".join(dirty[:8]) + ("…" if len(dirty) > 8 else "")
             box.setText(
                 f"Unsaved groups in {len(dirty)} scan(s): {listed}\n\n"
@@ -203,18 +210,18 @@ class StickerPanel:
             box.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
             if box.exec() != QMessageBox.Save:
                 return
-            self.ms_save_all_scans(markers=False)  # the export writes them below, after asking
+            self.save_all_scans(markers=False)  # the export writes them below, after asking
         self.refresh_marker_rows(reload_disk=True)
-        rows, merged = self._markers_export_table()
-        if not self._markers_confirm(rows, merged):
+        rows, merged = self._prepare_export()
+        if not self._confirm_export(rows, merged):
             return
-        path = self._markers_export_checked(merged)
+        path = self._publish_export(merged)
         self.refresh_marker_rows(reload_disk=True)
         n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
         self.win.status(f"wrote {sum(1 for r in rows if r.used)} sticker and {n_manual} hand-entered "
                          f"observation(s) to {path}")
 
-    def _markers_export_checked(self, merged):
+    def _publish_export(self, merged):
         root = self.win.project_root
         with self._sticker_export_lock():
             snapshot = self._sticker_export_snapshot()
@@ -240,7 +247,7 @@ class StickerPanel:
             self.refresh_marker_rows(reload_disk=True)
             raise UserError(f"{error}; the table shows markers.json as it is now.") from error
 
-    def _markers_confirm(self, rows, merged) -> bool:
+    def _confirm_export(self, rows, merged) -> bool:
         """Ask before the export. Only what changes it or can break the
         adjustment is listed (circles not exported, names fitted twice or far
         apart); what the table already shows (quality warnings, the stickers
@@ -257,16 +264,16 @@ class StickerPanel:
         if merged.warnings:
             summary += f" {len(merged.warnings)} warning(s) below."
         dlg = LongMessage(self.win, "Export stickers", summary + " Save?", "\n\n".join(merged.warnings), ok="Save")
-        return self._markers_run_dialog(dlg) == QDialog.Accepted
+        return self._run_dialog(dlg) == QDialog.Accepted
 
     def measure_marker_points(self):
         """Measure the current scan's stickers without holding up the window."""
-        self.win.run_mark_operation(measure_points(self.win, lambda: self.refresh_marker_rows(clouds=False)))
+        self.win.run_mark_operation(measure_points(self.win, lambda: self.refresh_marker_rows()))
 
     def _sticker_export_lock(self):
         return project_writer(self.win.project_root)
 
-    def ms_save_all_scans(self, *, markers=True):
+    def save_all_scans(self, *, markers=True):
         root = self.win.project_root
         model = self.win.model
         dirty = model.dirty_sids()
@@ -287,7 +294,7 @@ class StickerPanel:
         self.export_pending = bool(pending_export_message(root))
         if markers and self.export_pending:
             try:
-                note = self._markers_write()
+                note = self._write_markers()
             except (OSError, ValueError) as error:
                 raise UserError(f"Sticker export still pending (registration/markers.json): {error}") from error
             if message := pending_export_message(root):
@@ -306,22 +313,22 @@ class StickerPanel:
             markers = None
         return pending_scans(self.win.project_root), markers
 
-    def _markers_export_table(self):
+    def _prepare_export(self):
         root = self.win.project_root
         with self._sticker_export_lock():
             self._prepared_export = self._sticker_export_snapshot()
             # Export from disk, including repairs made since the group browser loaded.
-            scan_ids = self.project_scan_ids()
+            scan_ids = self.scans.project_scan_ids()
             groups = {sid: scan_group_docs(scan_dir(root, sid), editable=True) for sid in scan_ids}
             return sticker_table(
                 root, scan_ids, {sid: docs for sid, (docs, _) in groups.items()},
                 unreadable={sid: bad for sid, (_, bad) in groups.items()},
-                diameter_mm=float(self.mk_diam_spin.value()) or None,
-                include_warned=self.mk_warned_cb.isChecked(),
-                sigma_mm=float(self.mk_sigma_spin.value()),
+                diameter_mm=float(self.diameter.value()) or None,
+                include_warned=self.include_warned.isChecked(),
+                sigma_mm=float(self.sigma.value()),
             )
 
-    def _markers_run_dialog(self, dlg) -> int:
+    def _run_dialog(self, dlg) -> int:
         writes = ()
         if dlg.windowTitle() == "Export stickers":
             writes = tuple(b for b in dlg.findChildren(QPushButton) if b.text() == "Save")

@@ -75,7 +75,11 @@ def load_reference_points(root: str | Path) -> ReferenceState:
     covariances, sources and edits where they still match."""
     from cloudet.data.markers import load_markers
 
-    ms = load_markers(root)
+    return reference_points_from_markers(root, load_markers(root))
+
+
+def reference_points_from_markers(root, ms) -> ReferenceState:
+    """Read the saved reference details for an already loaded marker table."""
     manual = [o for o in ms.observations if o.kind != STICKER] if ms is not None else []
     saved = load_references(root)
     stickers = frozenset(o.marker for o in (ms.observations if ms else ()) if o.kind == STICKER)

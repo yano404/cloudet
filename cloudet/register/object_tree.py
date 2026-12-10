@@ -10,13 +10,34 @@ applies it; nothing here changes it).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from stat import S_ISDIR
 from pathlib import Path
 
 import numpy as np
 
-__all__ = ["NEAR_LIMIT_MM", "Node", "TreeSummary", "load_objects_tree", "objects_tree", "proposal_words", "tree_with_observations"]
+__all__ = [
+    "NEAR_LIMIT_MM", "Node", "ObjectsBrowser", "TreeSummary", "load_objects_browser",
+    "objects_tree", "proposal_words",
+]
 
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
+from cloudet.data.files import project_reader
+from cloudet.data.group_file_names import parse_name
+from cloudet.data.layout import scan_dir
+from cloudet.data.markers import MarkerSet, load_markers, markers_path
+from cloudet.data.objects import Objects, load_objects, objects_path
+from cloudet.data.osfiles import list_dir
+from cloudet.data.photogrammetry import (
+    MatchResult, PhotoSet, load_matches, load_photogrammetry, matches_path, photogrammetry_path,
+)
+from cloudet.data.references import references_path
+from cloudet.data.registration_files import load_transforms, transforms_path
+from cloudet.data.scans import load_scans, scans_path
+from cloudet.data.settings import load_settings
+from cloudet.register.assign import assign_mark_faces, mark_sources
+from cloudet.register.object_inputs_view import ProjectView, assigned_mark_faces
+from cloudet.register.plane_levels import level_proposals
+from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
 
 @dataclass
@@ -167,27 +188,99 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
     return top, s
 
 
-def tree_with_observations(view, **options) -> tuple[list[Node], TreeSummary]:
-    from cloudet.data.markers import load_markers
-    from cloudet.data.photogrammetry import load_matches
-    from cloudet.data.registration_files import load_transforms
+@dataclass(frozen=True)
+class ObjectsBrowser:
+    """The tree and the records its rows refer to, from the same input revisions."""
 
-    root = view.root
+    root: Path
+    tree: list[Node]
+    summary: TreeSummary
+    objects: Objects
+    photo: PhotoSet | None
+    markers: MarkerSet | None
+    matches: MatchResult | None
+    references: ReferenceState | None
+    reference_error: str
+    groups: dict[str, set[int]]
+    versions: tuple
+
+
+def _file_version(path):
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    if S_ISDIR(info.st_mode):
+        # Unassigned files in the folder do not change the displayed tree.
+        return info.st_dev, info.st_ino
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _browser_versions(root, groups):
+    objects_file = objects_path(root)
+    paths = [objects_file, photogrammetry_path(root), markers_path(root), matches_path(root),
+             references_path(root), transforms_path(root), scans_path(root), root / "settings.json"]
+    picks = objects_file.parent / "picks"
+    if objects_file.is_file() and picks.is_dir():
+        paths.extend(path for path in list_dir(picks) if path.suffix == ".npy")
+    for scan, group_ids in sorted(groups.items()):
+        folder = scan_dir(root, scan) / "groups"
+        paths.append(folder)
+        for path in list_dir(folder) if folder.is_dir() else ():
+            name = parse_name(path.name)
+            if name is not None and name.gid in group_ids:
+                paths.append(path)
+    return tuple((path, _file_version(path)) for path in paths)
+
+
+def _browser_groups(objects):
+    groups: dict[str, set[int]] = {}
+    for _, face in objects.faces():
+        for source in face.sources:
+            if source.mark_key is not None:
+                scan, group, _ = source.mark_key
+                groups.setdefault(scan, set()).add(group)
+    return groups
+
+
+def load_objects_browser(root: str | Path, previous: ObjectsBrowser | None = None) -> ObjectsBrowser:
+    """Read each browser input once and reuse the previous view while its inputs match."""
+    root = Path(root).resolve()
+    with project_reader(root):
+        if previous is not None and previous.root == root and _browser_versions(root, previous.groups) == previous.versions:
+            return previous
+        objects = load_objects(root) or Objects()
+        groups = _browser_groups(objects)
+        versions = _browser_versions(root, groups)
+        result = _read_objects_browser(root, objects, groups, versions)
+        if _browser_versions(root, groups) != versions:
+            raise ValueError("The objects changed while being read. Open the Objects tab again.")
+        return result
+
+
+def _read_objects_browser(root, objects, groups, versions):
+    photo = load_photogrammetry(root)
+    markers = load_markers(root)
+    matches = load_matches(root)
+    settings = load_settings(root)
+    scans = load_scans(root) if groups else None
+    coordinates = {} if photo is None else {point.name: np.asarray(point.xyz, float) for point in photo.points}
+    view = ProjectView(root, "registration/photogrammetry.json", coordinates, objects, False)
+    marks = assigned_mark_faces(root, groups, scans, markers, matches, settings.rules)
+    view.mark_sources = mark_sources(objects, marks, assign_mark_faces(objects, marks))
     try:
         transforms = load_transforms(root)
     except (OSError, ValueError, KeyError):
         transforms = None
-    return objects_tree(view, matches=load_matches(root), markers=load_markers(root), transforms=transforms, **options)
-
-
-def load_objects_tree(root: str | Path) -> tuple[list[Node], TreeSummary]:
-    """Read the explicitly assigned faces and their observations for the browser."""
-    from cloudet.register.plane_levels import level_proposals
-    from cloudet.register.object_inputs_view import project_view
-    from cloudet.data.store import load_settings
-
-    view = project_view(root)
-    settings = load_settings(root)
-    proposals = level_proposals(view.objects, view.photo, settings.rules, name_rules=settings.name_rules)
-    return tree_with_observations(view, show_unassigned_photo=True, near_mm=settings.rules.photo_near_mm,
-                                  match_mm=settings.registration.photogrammetry_match_mm, proposals=proposals)
+    try:
+        references = reference_points_from_markers(root, markers)
+        reference_error = ""
+    except (OSError, ValueError) as error:
+        references = None
+        reference_error = f"Reference points cannot be read: {error}"
+    proposals = level_proposals(objects, coordinates, settings.rules, name_rules=settings.name_rules)
+    tree, summary = objects_tree(view, matches=matches, markers=markers, transforms=transforms, show_unassigned_photo=True,
+                                 near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
+                                 proposals=proposals)
+    return ObjectsBrowser(root, tree, summary, objects, photo, markers, matches, references,
+                          reference_error, groups, versions)

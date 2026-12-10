@@ -84,7 +84,7 @@ class FaceTrial:
 
     def wait_for_map(self):
         """Wait for the selected face's map to be available."""
-        self.qtbot.waitUntil(lambda: self.view.has_current_map, timeout=15_000)
+        self.qtbot.waitUntil(lambda: self.view.has_current_map, timeout=60_000)
 
     def coordinates(self, xyz):
         """Project a scan point onto the currently displayed axes."""

@@ -338,7 +338,7 @@ class PlaneActions:
 
     def _save_steps(self):
         yield from self._fit_unfitted_groups()
-        self.win.scans_panel.ms_save_all_scans()
+        self.win.stickers.save_all_scans()
 
     def _fit_unfitted_groups(self):
         if not len(self.win.full_points):

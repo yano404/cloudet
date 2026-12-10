@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt
@@ -15,22 +16,37 @@ from cloudet.gui.mark.marker_tools import MarkerTools
 from cloudet.gui.common.render_surface import make_embedded_vtk_view, render_while_visible
 from cloudet.gui.mark.operations import MarkInputs, MarkOperations
 from cloudet.core.array_backend import set_default_backend
-from cloudet.data.store import load_manifest, load_settings
-from cloudet.data.registration_files import load_registration
+from cloudet.data.store import load_manifest
 from cloudet.data.spatial_cache import display_key
-from cloudet.data.scans import ScanSet, load_scans
 from cloudet.gui.mark.session_ui import AppCommonMixin, BUSY_MESSAGE, InputGate
 from cloudet.gui.mark.edit_state import EditStateMixin
 from cloudet.gui.mark.browser import Browser
 from cloudet.gui.mark.constants import OPEN_SCAN_ACCENT
 from cloudet.gui.mark.render_panel import RenderPanel
 from cloudet.gui.mark.scans import MarkScans
+from cloudet.gui.mark.scan_import import ScanImport
+from cloudet.gui.mark.scan_markers import ScanMarkers
+from cloudet.gui.mark.sticker_panel import StickerPanel
 from cloudet.gui.mark.workspace_panel import MarkWorkspace
 
 __all__ = ["MarkHost"]
 
 
 class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
+    """Keep the Mark widgets attached to the window's shared project."""
+
+    @property
+    def scans(self):
+        return self.outer.project_state.view.scans
+
+    @property
+    def registration_doc(self):
+        return self.outer.project_state.view.registration
+
+    def scans_added(self, scans):
+        """Publish the catalog produced by adding scans."""
+        self.outer.reload_registration(scans=scans)
+
     @property
     def model(self):
         return self.outer.project_state.mark
@@ -44,7 +60,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         if self.background_operation_pending():
             self.status_now(BUSY_MESSAGE)
             return False
-        with self.outer.mark_command():
+        with self.outer.job_queue.editing():
             return super().guard(fn, busy=busy)
 
     def background_operation_pending(self) -> bool:
@@ -73,15 +89,11 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
 
     def finish_mark_step(self, apply):
         """Apply a finished step through the ordinary Mark error and render scope."""
-        with self.outer.mark_command():
+        with self.outer.job_queue.editing():
             super().guard(apply, busy=False)
 
     def add_cloud_at_startup(self, path: Path) -> None:
-        self.scans_panel.open_startup_cloud(path)
-
-    """Provide the state and widgets the seven Mark panels use."""
-
-
+        self.scan_import.open_startup_cloud(path)
 
     def __init__(self, outer):
         super().__init__(outer.pages, Qt.Widget)
@@ -98,7 +110,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.operations = MarkOperations(
             self, outer.project_state, self.mark_operation_snapshot, self.finish_mark_step, self._input_gate,
         )
-        self.operations.finished.connect(outer.flush_completed_jobs)
+        self.operations.finished.connect(outer.job_queue.flush)
         self._project_menubar = QMenuBar(self)
         self._project_menubar.setNativeMenuBar(False)
         self._project_menubar.hide()
@@ -112,19 +124,49 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.uv_panel = Face(self, self.run_mark_operation)
         self.feature_panel = MarkerTools(self, execute_steps=self.run_mark_operation,
                                          refresh_markers=self.uv_panel.refresh_markers)
+        self.scan_markers = ScanMarkers(self)
         self.scans_panel = MarkScans(self)
+        self.scan_import = ScanImport(self)
+        self.stickers = StickerPanel(self)
         self.workspace_panel = MarkWorkspace(self)
 
         self.project_root = outer.project_root
         self.set_work_dir(self.project_root)
-        self.scans = load_scans(self.project_root) or ScanSet()
-        self.settings = load_settings(self.project_dir, warn=self.status)
+        self.settings = deepcopy(outer.settings)
         set_default_backend(self.settings.detection.compute_backend)
         self._n_displayed = 0
         self._settings_dirty = False
         self._status_default = "Ready"
         self.closed = False
 
+        central, plot_header = self._build_plotter()
+
+        self.groups_panel.build_dock()
+        self.settings_panel.move_point_sizes(plot_header)
+        self.uv_panel.build_uv_dock()
+        uv = self.uv_panel.plot_widget
+        self._face_key_targets = (uv, uv.viewport()) if uv is not None else ()
+        for widget in self._face_key_targets:
+            widget.installEventFilter(self)
+        self.stickers.build_markers_dock()
+        self.workspace_panel.build_workspace_chrome()
+        follow_button_colours(self, writes=(
+            self.save_all_btn, self.stickers.export_button, self.apply_btn))
+        self.build_shortcuts()
+        # Qt resolves WindowShortcut against the outer top-level window.
+        self.shortcuts = self.findChildren(QShortcut, options=Qt.FindDirectChildrenOnly)
+        for shortcut in self.shortcuts:
+            shortcut.setParent(outer)
+        self.refresh_status_default()
+        self._view_prepare = self._prepare_view_inputs
+        self._view_sync = self._sync_view_listeners
+
+        self.project_menu = self.scan_import.build_project_menu()
+        # Default dock sizing needs the central view in the layout immediately.
+        central.show()
+
+    def _build_plotter(self):
+        """Create the viewport after its page has a place in the window."""
         central = QWidget(self)
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
@@ -144,48 +186,17 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             show_point=False,
             tolerance=0.01,
         )
+        return central, plot_header
 
-        self.groups_panel.build_dock()
-        self.settings_panel.move_point_sizes(plot_header)
-        self.uv_panel.build_uv_dock()
-        uv = self.uv_panel.plot_widget
-        self._face_key_targets = (uv, uv.viewport()) if uv is not None else ()
-        for widget in self._face_key_targets:
-            widget.installEventFilter(self)
-        self.scans_panel.build_markers_dock()
-        self.workspace_panel.build_workspace_chrome()
-        follow_button_colours(self, writes=(
-            self.save_all_btn, self.scans_panel.mk_export_btn, self.apply_btn))
-        self.build_shortcuts()
-        # Qt resolves WindowShortcut against the outer top-level window.
-        self.shortcuts = self.findChildren(QShortcut, options=Qt.FindDirectChildrenOnly)
-        for shortcut in self.shortcuts:
-            shortcut.setParent(outer)
-        self.refresh_status_default()
-        self._view_prepare = self._prepare_view_inputs
-        self._view_sync = self._sync_view_listeners
-
-        self.scans_panel.build_project_menu()
-        self.project_menu = self.scans_panel.ms_add_files_act.parent()
-        # Default dock sizing needs the central view in the layout immediately.
-        central.show()
-
-    def reload_registration(self):
-        """Read the saved adjustment used for the Markers table."""
-        try:
-            self.registration_doc = load_registration(self.project_root)
-        except (OSError, ValueError) as error:
-            self.registration_doc = None
-            self.status(f"the registration cannot be read: {error}")
-        self.signals.notify(self.signals.registration_changed)
+    def registration_changed(self):
+        """Update the Markers table from the registration already in memory."""
+        self.stickers.fill_rows()
 
     def start_project(self) -> None:
         self.status(self._status_default)
         manifest = load_manifest(self.project_dir) or {}
         self.set_cloud_source(manifest.get("source", {}).get("path", ""))
-        self.refresh_source_metadata()
-        self.scans_panel.ms_setup(self.project_dir)
-        self.groups_panel.update_project_labels()
+        self.scans_panel.start_project(self.project_dir)
         self.signals.notify(self.signals.project_changed)
 
     def _prepare_view_inputs(self) -> None:
@@ -197,7 +208,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             return  # a queued display result can arrive after the VTK view has closed
         with self.rendering_held():
             self.render_panel.sync_view()
-            self.scans_panel.sync_overlays()
+            self.scan_markers.sync_overlays()
 
     def menuBar(self):  # noqa: N802 (Qt)
         return self._project_menubar
@@ -211,7 +222,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
 
     def sync_action_states(self):
         super().sync_action_states()
-        if self.scans_panel.export_pending:
+        if self.stickers.export_pending:
             self.save_all_btn.setEnabled(True)
 
     def activate_shortcuts(self, active: bool) -> None:
@@ -241,13 +252,13 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         return super().eventFilter(watched, event)
 
     def confirm_leave(self, *, closing=False) -> bool:
-        scans = self.scans_panel
-        if not (scans.ms_dirty() or scans.export_pending):
+        stickers = self.stickers
+        if not (self.scans_panel.has_dirty_groups() or stickers.export_pending):
             return True
         action = "closing" if closing else "leaving"
         message = f"Save Mark changes before {action}?"
         buttons = QMessageBox.Save | QMessageBox.Cancel
-        if scans.export_pending:
+        if stickers.export_pending:
             message = f"Sticker export is still pending. Save and export before {action}?"
         else:
             buttons |= QMessageBox.Discard
@@ -256,19 +267,19 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         follow_button_colours(box, writes=(box.button(QMessageBox.Save),))
         answer = self.outer.run_dialog(box)
         if answer == QMessageBox.Save:
-            scans.ms_save_all_scans()
+            stickers.save_all_scans()
             return True
         if answer == QMessageBox.Discard:
-            scans.discard_pending_marker_edits()
+            stickers.discard_pending_marker_edits()
             return True
         return False
 
     def _save_pending_sticker_export(self):
-        scans = self.scans_panel
-        if not scans.export_pending or scans.ms_dirty():
+        stickers = self.stickers
+        if not stickers.export_pending or self.scans_panel.has_dirty_groups():
             return False
         # A retry uses the groups already committed to disk.
-        scans.ms_save_all_scans()
+        stickers.save_all_scans()
         return True
 
     @property
@@ -287,6 +298,7 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self.closed = True
         self.activate_shortcuts(False)
         self.operations.close()
+        self.feature_panel.close_review()
         self.uv_panel.stop_background()
         self.groups_panel.finish_background()
         self.render_panel.finish_background()

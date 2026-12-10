@@ -229,10 +229,15 @@ def measure_solution(root: str | Path, sols=None) -> str | None:
         doc = load_registration(root)
     except (OSError, ValueError):
         return None
+    return solution_for_registration(root, doc, sols)
+
+
+def solution_for_registration(root, doc, solutions=None) -> str | None:
+    """Identify the saved solution for a registration already read from the project."""
     if not doc:
         return None
-    sols = load_solutions(root) if sols is None else sols
-    return next((r.id for r in sols if r.extra.get("adjustment_id") == doc.get("adjustment_id")), IN_USE)
+    rows = load_solutions(root) if solutions is None else solutions
+    return next((row.id for row in rows if row.extra.get("adjustment_id") == doc.get("adjustment_id")), IN_USE)
 
 
 def use_in_measure(root: str | Path, sid: str) -> dict:

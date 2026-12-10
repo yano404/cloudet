@@ -273,7 +273,7 @@ class Positions:
         self.compute_btn.setEnabled(False)
         inputs = self.win.project_state.request("overlaps")
         self.win.start_job("overlaps", lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
-                           self._computed, inputs=inputs, on_finished=self.sync_compute_button)
+                           self._computed, inputs=inputs, on_finished=self.sync_compute_button, error_label="overlaps not computed")
 
     def sync_compute_button(self):
         """Allow a new overlap calculation after any completion."""

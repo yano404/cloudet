@@ -125,7 +125,7 @@ def test_position_selection_filters_cones_for_fixed_scan(register):
     assert register.register_right.currentWidget() is register.scans_tab.position_card
     assert register.table.position_caption.text() == "filtered: Datum"
     assert register.view3d.scans_shown == ("a",)
-    assert set(register.view3d.focus["point_symbols"]) == {"cross"}
+    assert {point.symbol for point in register.view3d.content.points} == {"cross"}
 
 
 @pytest.mark.parametrize(("page", "selection", "label"), [

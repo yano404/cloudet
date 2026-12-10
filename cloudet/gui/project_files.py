@@ -85,9 +85,7 @@ class ProjectFiles:
         box.open()
 
     def refresh_from_disk(self, *, precheck: bool = True) -> None:
-        """scans.json, the settings and the registration in use read again: the old window may have changed
-        them (both windows open one project). Called when a tab is shown and before each action that uses them;
-        nothing of them is kept between actions otherwise."""
+        """Refresh the shared scan catalog, settings and registration from the project."""
         from cloudet.data.store import load_settings
         from cloudet.data.scans import ScanSet
 
@@ -98,11 +96,10 @@ class ProjectFiles:
         settings = load_settings(self.project_root, warn=self.status)
         self.reload_registration(scans=current, settings=settings)
         if precheck and self.precheck_stale():
-            if self._prepare_precheck():
-                self._start_precheck()
+            self.precheck_after_reload()
 
     def reload_registration(self, **values) -> None:
-        """The registration in use read again (after Adjust in either window, a change of the overlaps)."""
+        """Publish the registration in use and any related project changes."""
         from cloudet.data.registration_files import load_registration
         from cloudet.register.adjustment_inputs import reference_text
 
@@ -177,8 +174,7 @@ class ProjectFiles:
 
     def set_registration_settings(self, changes: dict) -> None:
         """The settings row changed: only the fields it changed (``changes``) are put on settings.json as it is
-        now (read again just before: the old window may have changed others, which are kept), then the
-        Pre-check runs again."""
+        now, then Pre-check runs again."""
         self.require_editable()
         from dataclasses import replace
 
@@ -196,13 +192,13 @@ class ProjectFiles:
 
     def run_name(self) -> str:
         """The name of the solution Measure uses (the top row)."""
-        from cloudet.register.solution_store import IN_USE, measure_solution, solution_label, solution_names
+        from cloudet.register.solution_store import IN_USE, solution_for_registration, solution_label, solution_names
 
         doc = self.registration_doc
         if doc is None:
             return "none (not adjusted)"
         try:
-            sid = measure_solution(self.project_root)
+            sid = solution_for_registration(self.project_root, doc)
             if sid not in (None, IN_USE):
                 return solution_label(sid, solution_names(self.project_root))
         except (OSError, ValueError, KeyError):

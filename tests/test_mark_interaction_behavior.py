@@ -135,8 +135,8 @@ def test_marker_filter_opens_a_circle_from_another_scan(qtbot, window, project):
     open_scan(qtbot, host, "second")
     group = put_sticker(host, project[1], name="Second")
     open_scan(qtbot, host, "sample")
-    panel = host.scans_panel
-    table = panel.mk_table
+    panel = host.stickers
+    table = panel.table
     name_column = headers(table).index("Name")
     scan_column = headers(table).index("Scan")
     assert {row[name_column] for i, row in enumerate(table_rows(table)) if not table.isRowHidden(i)} >= {"First"}
@@ -156,9 +156,9 @@ def test_nearby_stickers_share_a_preview_name(qtbot, window, project):
     put_sticker(host, project[1], name="Preferred", x=0.0)
     open_scan(qtbot, host, "second")
     put_sticker(host, project[1], name="", x=0.3)
-    panel = host.scans_panel
+    panel = host.stickers
     panel.all_scans.setChecked(True)
-    table = panel.mk_table
+    table = panel.table
     rows = [dict(zip(headers(table), row)) for row in table_rows(table)]
     assert {row["Scan"]: row["Export as"] for row in rows} == {"sample": "Preferred", "second": "Preferred"}
 
@@ -169,10 +169,10 @@ def test_refresh_loads_cones_from_disk(mark, project):
     root, _ = project
     save_markers(root, MarkerSet([Observation("sample", "A1", (1.0, 2.0, 3.0), kind="cone")]))
     button(mark.markers_dock, "Refresh").click()
-    filters = mark.scans_panel.mk_class_combo
+    filters = mark.stickers.classes
     assert filters.findText("cone") >= 0
     filters.setCurrentText("cone")
-    table = mark.scans_panel.mk_table
+    table = mark.stickers.table
     name_column = headers(table).index("Name")
     assert [row[name_column] for index, row in enumerate(table_rows(table)) if not table.isRowHidden(index)] == ["A1"]
 
@@ -193,7 +193,7 @@ def test_export_previews_changes_before_writing_stickers(mark, project, monkeypa
 
     monkeypatch.setattr(QMessageBox, "exec", lambda dialog: QMessageBox.Save)
     monkeypatch.setattr(QDialog, "exec", confirm)
-    mark.scans_panel.mk_export_btn.click()
+    mark.stickers.export_button.click()
     assert previews
     assert {point.marker for point in load_markers(root).observations} == {"A1", "After"}
 

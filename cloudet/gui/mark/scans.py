@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 
@@ -14,84 +13,58 @@ from cloudet.data.cloud_memory_cache import CloudRamCache, cloud_cache_key
 from cloudet.data.store import SourceInfo
 from cloudet.data.layout import scan_dir
 from cloudet.data.scan_projects import is_multiscan, is_new_project
-from cloudet.data.scans import ScanSet, load_scans, resolve_cloud_path
+from cloudet.data.scans import resolve_cloud_path
 from cloudet.data.spatial_cache import display_key
 from cloudet.gui.mark.cloud_access import read_cloud_for_browser
-from cloudet.mark.sticker_export import pending_export_message
 
-from .scan_import import ScanImport
-from .scan_markers import ScanMarkers
-from .sticker_panel import StickerPanel
-
-
-
-class MarkScans(ScanImport, ScanMarkers, StickerPanel):
+class MarkScans:
     """Open scans and retain their edit state and view across switches."""
-
-    _ms_cloud_ram: Any = None
 
     def __init__(self, win):
         self.win = win
-        self._ms_overlay_actors = []
-        self._ms_marker_set = None
-        self._ms_marker_error = None
-        self.ms_import_act = None
+        self._cloud_cache = None
         self._scan_cameras = {}
         self._default_view_angle = None
-        self.export_pending = False
-        self._prepared_export = None
-        win.signals.listen(win.signals.registration_changed, self.ms_on_transforms_changed)
-        win.signals.listen(win.signals.edit_state_changed, self._ms_on_edit_state_changed)
 
     # At most one decoded cloud besides the open scan (point-budget capped).
-    _MS_CLOUD_CACHE_MAX = 1
+    CLOUD_CACHE_ENTRIES = 1
 
-    def ms_setup(self, path: Path) -> None:
+    def start_project(self, path: Path) -> None:
         """Open the project at ``path`` (a folder with scans.json, or a new one: every project is a
         multi-scan project; one scan is one that skips Mark and Register).
 
         Starts a fresh edit model for the project and opens a scan (index only).
         """
-        self.export_pending = bool(pending_export_message(path))
-        self._ms_marker_set = None
-        self._ms_marker_error = None
-        self._ms_cloud_ram = CloudRamCache(
-            max_entries=int(self._MS_CLOUD_CACHE_MAX),
-            max_points=self._ms_cloud_cache_budget(),
+        self.win.stickers.begin_project(path)
+        self._cloud_cache = CloudRamCache(
+            max_entries=self.CLOUD_CACHE_ENTRIES,
+            max_points=self._cloud_cache_budget(),
         )
         detection = lambda: self.win.settings.detection  # noqa: E731
         old_single = not (is_multiscan(path) or is_new_project(path))  # an older single-scan project: not read
         self.win.old_single_project = old_single
-        self.win.project_root = Path(path)
-        self.win.scans = load_scans(path) or ScanSet()
         repo = DiskGroupRepository(
             root=self.win.project_root,
-            points_for=self._ms_points_for,
-            source_for=self._ms_source_for,
+            points_for=self._points_for_save,
+            source_for=self._source_for_save,
             detection_for=detection,
         )
         self.win.initialize_edit_state(repo)
-        self._ms_sync_actions()
-        self.win.workspace_panel.ws_fill_browser()
-        for name in ("open_cloud_btn", "load_cloud_btn"):
-            if hasattr(self, name):
-                getattr(self, name).setEnabled(False)
-        if self.win.source_card is not None:
-            self.win.source_card.setVisible(False)
-        self._ms_draw_overlays()
+        self.win.scan_import.sync_actions()
+        self.win.workspace_panel.refresh_browser()
+        self.win.scan_markers.draw_overlays()
         n = len(self.project_scan_ids())
         if n:
-            self._ms_open_first_scan(n)
+            self._open_first_scan(n)
         elif old_single:
             self.win.status("an older single-scan project: its groups are not read; add its cloud under "
                             "Add scans in Mark (Import copies its groups into a scan)")
         else:
             self.win.status("new project: add point clouds in Mark with Add scans (the top of its Browser)")
-        self.refresh_marker_rows(reload_disk=True)
-        self.win.reload_registration()
+        self.win.stickers.refresh_marker_rows(reload_disk=True)
         self.win.signals.notify(self.win.signals.project_changed)
 
-    def _ms_open_first_scan(self, n: int) -> None:
+    def _open_first_scan(self, n: int) -> None:
         """Open the project's first fixed scan (else its first) with its cloud, so the scan shown
         as open is. Its cloud missing (a disk not mounted) or unreadable: its groups and markers
         only, and the status says why (Open loads the cloud later)."""
@@ -102,31 +75,31 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
         why = None
         if cloud.is_file():
             try:
-                self._ms_switch(sid, load_cloud=True)
+                self.switch_scan(sid, load_cloud=True)
             except Exception as e:  # unreadable PLY: the project still opens
                 why = f"could not read its cloud ({e})"
         else:
             why = f"its cloud is not found ({cloud})"
         if why is not None:
-            self._ms_switch(sid, load_cloud=False)
+            self.switch_scan(sid, load_cloud=False)
             self.win.status(f"multi-scan project: {n} scans; {sid}: groups only, {why}")
             return
         self.win.status(f"multi-scan project: {n} scans; {sid} open "
                          f"({len(self.win.full_points):,} points)")
 
-    def _ms_points_for(self, sid: str) -> np.ndarray:
+    def _points_for_save(self, sid: str) -> np.ndarray:
         """Source cloud of ``sid`` for saving its groups (open scan, RAM cache, else the PLY)."""
         if sid == self.win.open_scan and len(self.win.full_points):
             return self.win.full_points
         cloud = resolve_cloud_path(self.win.project_root, self.win.scans.get(sid))
-        slot = self._ms_cloud_ram.peek(sid, key=cloud_cache_key(cloud))
+        slot = self._cloud_cache.peek(sid, key=cloud_cache_key(cloud))
         if slot is not None:
             return slot["points"]
         # runs inside ProjectModel.save: show progress without running the event loop
         self.win.status_now(f"{sid}: reading {cloud.name} to save its groups ...")
         return read_ply_xyz(cloud)
 
-    def _ms_source_for(self, sid: str) -> SourceInfo:
+    def _source_for_save(self, sid: str) -> SourceInfo:
         cloud = resolve_cloud_path(self.win.project_root, self.win.scans.get(sid))
         return SourceInfo(
             path=str(cloud),
@@ -144,25 +117,25 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
             return scan_dir(self.win.project_root, self.win.open_scan)
         return self.win.project_dir
 
-    def _ms_dirty_sids(self) -> list[str]:
+    def dirty_scan_ids(self) -> list[str]:
         """Scan ids in the current phase with groups that differ from disk."""
         if self.win.model is None:
             return []
         return self.win.model.dirty_sids()
 
-    def ms_dirty(self) -> bool:
-        return bool(self._ms_dirty_sids())
+    def has_dirty_groups(self) -> bool:
+        return bool(self.dirty_scan_ids())
 
-    def _ms_discard_dirty(self) -> None:
+    def discard_dirty_groups(self) -> None:
         """Drop the edits of every dirty scan in the phase (the open scan reloads)."""
         self.win.model.discard_all()
 
-    def _ms_cloud_cache_budget(self) -> int:
+    def _cloud_cache_budget(self) -> int:
         if self.win.settings is not None and getattr(self.win.settings, "view", None) is not None:
             return int(getattr(self.win.settings.view, "cloud_cache_max_points", 20_000_000))
         return 20_000_000
 
-    def _ms_cloud_cache_put(self, sid: str | None) -> None:
+    def _remember_open_cloud(self, sid: str | None) -> None:
         """Remember the open cloud so switching back skips the PLY read."""
         if sid is None or len(self.win.full_points) == 0:
             return
@@ -174,15 +147,15 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
         key = cloud_cache_key(path)
         if key is None:
             return
-        ram = self._ms_cloud_ram
+        ram = self._cloud_cache
         if ram is None:
-            self._ms_cloud_ram = CloudRamCache(
-                max_entries=int(self._MS_CLOUD_CACHE_MAX),
-                max_points=self._ms_cloud_cache_budget(),
+            self._cloud_cache = CloudRamCache(
+                max_entries=int(self.CLOUD_CACHE_ENTRIES),
+                max_points=self._cloud_cache_budget(),
             )
-            ram = self._ms_cloud_ram
-        ram.max_entries = int(self._MS_CLOUD_CACHE_MAX)
-        ram.max_points = self._ms_cloud_cache_budget()
+            ram = self._cloud_cache
+        ram.max_entries = int(self.CLOUD_CACHE_ENTRIES)
+        ram.max_points = self._cloud_cache_budget()
         ram.put(
             sid,
             {
@@ -196,14 +169,14 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
             key=key,
         )
 
-    def _ms_cloud_cache_take(self, sid: str, cloud: Path | None = None) -> dict | None:
-        ram = self._ms_cloud_ram
+    def _take_cached_cloud(self, sid: str, cloud: Path | None = None) -> dict | None:
+        ram = self._cloud_cache
         if ram is None:
             return None
         key = cloud_cache_key(cloud) if cloud is not None else None
         return ram.take(sid, key=key)
 
-    def _ms_apply_cloud_slot(self, slot: dict, cloud: Path) -> None:
+    def _restore_cached_cloud(self, slot: dict, cloud: Path) -> None:
         """Restore a cached cloud into the viewer (no PLY read)."""
         self.win.replace_cloud(
             slot["points"],
@@ -214,32 +187,29 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
         )
         self.win.set_cloud_source(str(cloud))
         self.win.uv_panel.show_uv_for_selection()
-        self.win.after_view_sync(self.win.refresh_source_metadata)  # counts what is drawn
         self.win.sync_action_states()
         n = len(self.win.full_points)
         cached = " + index" if self.win.grid is not None else ""
         self.win.status(f"restored {n:,} points from memory{cached}")
 
-    def ms_choose(self, sid: str | None) -> None:
+    def open_cloud_now(self, sid: str | None) -> None:
         """Open scan ``sid`` and load its point cloud (other scans keep their edits)."""
         if sid is None:
             return
         # Same scan with no cloud yet: Open loads the PLY without re-asking.
         if sid == self.win.open_scan and len(self.win.full_points):
             return
-        self._ms_switch(sid, load_cloud=True)
+        self.switch_scan(sid, load_cloud=True)
 
-    def choose_browser_scan(self, sid):
-        self._open_scan(sid)
-
-    def _open_scan(self, scan_id, on_open=None):
+    def open_scan(self, scan_id, on_open=None):
+        """Open a scan for the user, reading an uncached cloud off thread."""
         if scan_id == self.win.open_scan and len(self.win.full_points):
             if on_open is not None:
                 on_open()
             return
         source = self.scan_cloud_path(scan_id)
         if not source.is_file() or self.has_cached_cloud(scan_id, source):
-            self.ms_choose(scan_id)
+            self.open_cloud_now(scan_id)
             if on_open is not None:
                 on_open()
             return
@@ -266,14 +236,14 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
 
     def has_cached_cloud(self, sid: str, cloud: Path) -> bool:
         """Whether the requested cloud can be restored from RAM."""
-        ram = self._ms_cloud_ram
+        ram = self._cloud_cache
         return ram is not None and ram.peek(sid, key=cloud_cache_key(cloud)) is not None
 
     def open_prepared_scan(self, sid: str, prepared) -> None:
         """Open a scan using the result of prepared cloud loading."""
-        self._ms_switch(sid, prepared=prepared)
+        self.switch_scan(sid, prepared=prepared)
 
-    def _ms_switch(self, sid: str, *, load_cloud: bool = True, prepared=None) -> None:
+    def switch_scan(self, sid: str, *, load_cloud: bool = True, prepared=None) -> None:
         """Make ``sid`` the open scan; optionally read its PLY.
 
         Edit state is the model's: opening a scan only changes which scan is
@@ -281,17 +251,14 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
         index) and per-scan view state. The 3D view is rendered once, at the end.
         """
         with self.win.rendering_held(), self.win.batch_view_updates():  # the old scan stays shown until then
-            if prepared is None:
-                self._ms_switch_now(sid, load_cloud=load_cloud)
-            else:
-                self._ms_switch_now(sid, load_cloud=load_cloud, prepared=prepared)
+            self._switch_now(sid, load_cloud=load_cloud, prepared=prepared)
 
-    def _ms_switch_now(self, sid: str, *, load_cloud: bool, prepared=None) -> None:
+    def _switch_now(self, sid: str, *, load_cloud: bool, prepared=None) -> None:
         host = self.win
         host.status_now(f"Opening {sid} …")
         previous = host.open_scan
         if previous is not None and previous != sid:
-            camera = self._ms_camera()
+            camera = self._camera_position()
             if camera is not None:
                 vtk_camera = host.plotter.camera
                 self._scan_cameras[previous] = (camera, vtk_camera.GetViewAngle(), vtk_camera.GetParallelScale())
@@ -304,9 +271,9 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
         if load_cloud and not keep_cloud:
             # Take the target before caching the current scan so a 1-slot cache
             # does not evict the cloud we are about to restore.
-            cached = self._ms_cloud_cache_take(sid, cloud)
+            cached = self._take_cached_cloud(sid, cloud)
             if prev is not None and prev != sid and len(self.win.full_points):
-                self._ms_cloud_cache_put(prev)
+                self._remember_open_cloud(prev)
         if not keep_cloud:
             self.win.groups_panel.cancel_grid_build()
             self.win.replace_cloud(None)
@@ -320,19 +287,15 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
             pass  # the same cloud: the groups follow the model's notification
         elif load_cloud:
             if cached is not None:
-                self._ms_apply_cloud_slot(cached, cloud)
+                self._restore_cached_cloud(cached, cloud)
             elif prepared is None:
                 # Defer pick-index build until first P — switching is for viewing
                 # groups/markers most of the time.
                 self.win.groups_panel.load_cloud()
             else:
                 self.win.groups_panel.load_cloud(prepared=prepared)
-        else:
-            self.win.set_cloud_source(str(cloud), note=" (not loaded)")
-            self.win.refresh_source_metadata()  # the base goes with the cloud (the batch's sync)
-        self.win.after_view_sync(self.win.groups_panel.update_project_labels)  # counts what is drawn
         self.win.after_view_sync(self._restore_camera)  # after load_cloud's reset
-        self.refresh_marker_rows(reload_disk=False)
+        self.win.stickers.refresh_marker_rows(reload_disk=False)
         if load_cloud:
             self.win.status(
                 f"{sid} (register): {len(self.win.full_points):,} points, {len(self.win.groups)} groups"
@@ -351,7 +314,7 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
             )
         self.win.signals.notify(self.win.signals.open_scan_changed)
 
-    def _ms_camera(self):
+    def _camera_position(self):
         if self.win.view_frame is not None or not len(self.win.full_points):
             return None
         try:
@@ -378,6 +341,3 @@ class MarkScans(ScanImport, ScanMarkers, StickerPanel):
             vtk_camera.SetViewAngle(self._default_view_angle)
             plotter.camera_position = plotter.get_default_cam_pos()
             plotter.renderer.reset_camera(bounds=base.GetBounds())
-
-    def ms_project_label(self) -> str | None:
-        return f"{self.win.project_root.name} / {self.win.open_scan or '(no scan)'}{self.win.workspace_panel.title_suffix()}"

@@ -1,0 +1,74 @@
+"""Track which saved Mark groups the Objects tree depends on."""
+
+import numpy as np
+import pytest
+
+from cloudet.data import group_files
+from cloudet.data.objects import Face, Obj, Objects, Source, save_objects
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.mark.group_model import DiskGroupRepository, ProjectModel
+from cloudet.register.object_tree import load_objects_browser
+
+
+@pytest.fixture
+def saved_groups(tmp_path):
+    save_scans(tmp_path, ScanSet([Scan("side", "side.ply", fixed=True)]))
+    coordinates = np.array([[0., 0., 0.], [10., 0., 0.], [0., 10., 0.]])
+    model = ProjectModel(DiskGroupRepository(root=tmp_path, points_for=lambda _: coordinates))
+    model.open_scan("side")
+    plane = {"plane_index": 0, "normal": [0., 0., 1.], "d": 0.}
+    assigned = model.add_group([0, 1, 2], name="plate", fit={"planes": [plane]})
+    model.add_group([0, 1, 2], name="unused", fit={"planes": [plane]})
+    model.save("side")
+    return tmp_path, model, assigned
+
+
+def assign_plate(root, group):
+    face = Face("plate", "Plate", sources=[Source("mark", "side", group)])
+    save_objects(root, Objects([Obj("stand", "Stand", faces=[face])]))
+
+
+def test_without_assignments_no_groups_are_read(saved_groups, monkeypatch):
+    root, _, _ = saved_groups
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("a Mark group was read without an assignment")
+
+    monkeypatch.setattr(group_files, "read_group", unexpected)
+    load_objects_browser(root)
+
+
+def test_only_the_assigned_group_is_read(saved_groups, monkeypatch):
+    root, _, assigned = saved_groups
+    assign_plate(root, assigned)
+    read_group = group_files.read_group
+    group_ids = []
+
+    def record(folder, group, *args, **kwargs):
+        group_ids.append(group)
+        return read_group(folder, group, *args, **kwargs)
+
+    monkeypatch.setattr(group_files, "read_group", record)
+    load_objects_browser(root)
+
+    assert group_ids == [assigned]
+
+
+def test_unchanged_inputs_keep_the_same_browser(saved_groups):
+    root, _, assigned = saved_groups
+    assign_plate(root, assigned)
+    first = load_objects_browser(root)
+
+    assert load_objects_browser(root, first) is first
+
+
+def test_deleting_the_assigned_group_removes_the_mark_source(saved_groups):
+    root, model, assigned = saved_groups
+    assign_plate(root, assigned)
+    first = load_objects_browser(root)
+    assert first.tree[0].children[0].info == "Mark: side"
+
+    model.delete_groups([assigned])
+    model.save("side")
+
+    assert load_objects_browser(root, first).tree[0].children[0].info == ""

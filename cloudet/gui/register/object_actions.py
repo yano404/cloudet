@@ -18,11 +18,11 @@ class ObjectActions:
         from cloudet.register.object_edits import edit_objects
 
         try:
-            edit_objects(self.win.project_root, op, target, value)
+            objects = edit_objects(self.win.project_root, op, target, value)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e
         self.win.status(f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)")
-        self.refresh()
+        self.publish_object_edit(objects)
 
     def update_create_button(self) -> None:
         if hasattr(self, "action_bar"):

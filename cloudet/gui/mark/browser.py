@@ -18,14 +18,13 @@ class Browser:
     """The Mark controls, cloud access and tree for one project window."""
 
     use_wait_cursor = False
-    project_label = None
     multiplane_cb = None
     autofit_cb = None
     snap_front_cb = None
 
     def __init__(self, win, *, on_grid_cache_read=None, save_pending_export=None, scan_accent=None):
         self.win = win
-        self.cloud = CloudAccess(win, self, on_grid_cache_read)
+        self.cloud = CloudAccess(win, on_grid_cache_read)
         self.groups = GroupTree(win, scan_accent)
         self.planes = PlaneActions(win, self, self.cloud, save_pending_export)
 
@@ -80,14 +79,6 @@ class Browser:
     def rename_circle(self, text, group_id, circle_index):
         """Rename a circle after checking for another marker with that name."""
         self.groups.rename_circle(text, group_id, circle_index)
-
-    def update_project_labels(self):
-        """Update the displayed scan and point counts."""
-        self.cloud.update_project_labels()
-
-    def browse_project(self):
-        """Ask the user for a project folder."""
-        self.cloud.browse_project()
 
     def load_cloud(self, *, prepared=None):
         """Open the selected point cloud and publish its display."""
@@ -145,64 +136,14 @@ class Browser:
         self.win.sync_action_states()
 
     def _build_groups_tab(self) -> QWidget:
-        """The Groups tab: PROJECT, SOURCE, PICK and DEPTH cards, the group tree and its buttons."""
+        """The Groups tab: PICK and DEPTH cards, the group tree and its buttons."""
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(8)
-        self._build_project_card(layout)
-        self._build_source_card(layout)
         self._build_pick_card(layout)
         self._build_depth_card(layout)
         self._build_group_list(layout)
         return page
-
-    def _build_project_card(self, layout: QVBoxLayout) -> None:
-        """PROJECT: the project folder and the scan row."""
-        project_card, project_layout = make_collapsible_card("PROJECT")
-        self.win.project_card = project_card
-        self.project_label = QLabel(self.win.project_dir.name)
-        self.project_label.setWordWrap(True)
-        self.project_label.setToolTip(str(self.win.project_dir.resolve()))
-        project_layout.addWidget(self.project_label)
-        self.project_meta_label = QLabel(str(self.win.project_dir.resolve()))
-        self.project_meta_label.setObjectName("muted")
-        self.project_meta_label.setWordWrap(True)
-        project_layout.addWidget(self.project_meta_label)
-        project_row = QHBoxLayout()
-        self.browse_project_btn = QPushButton("Browse...")
-        self.browse_project_btn.setObjectName("secondaryBtn")
-        self.browse_project_btn.setToolTip(
-            "Open a project folder, or choose an empty folder to start a new project "
-            "(then add point clouds with Add scans)."
-        )
-        self.browse_project_btn.clicked.connect(
-            lambda: self.win.guard(self.browse_project, busy=False)
-        )
-        project_row.addWidget(self.browse_project_btn)
-        project_layout.addLayout(project_row)
-        layout.addWidget(project_card)
-
-    def _build_source_card(self, layout: QVBoxLayout) -> None:
-        """SOURCE: the loaded cloud, Open and Load."""
-        source_card, source_layout = make_collapsible_card("SOURCE")
-        self.win.cloud_label = QLabel("(no cloud loaded)")
-        self.win.cloud_label.setWordWrap(True)
-        source_layout.addWidget(self.win.cloud_label)
-        self.win.source_meta_label = QLabel("0 pts displayed")
-        self.win.source_meta_label.setObjectName("muted")
-        source_layout.addWidget(self.win.source_meta_label)
-        source_row = QHBoxLayout()
-        self.open_cloud_btn = QPushButton("Open...")
-        self.open_cloud_btn.setObjectName("secondaryBtn")
-        self.open_cloud_btn.clicked.connect(self.cloud.browse_cloud)
-        source_row.addWidget(self.open_cloud_btn)
-        self.load_cloud_btn = QPushButton("Load")
-        self.load_cloud_btn.setObjectName("primaryBtn")
-        self.load_cloud_btn.clicked.connect(lambda: self.win.guard(self.load_cloud))
-        source_row.addWidget(self.load_cloud_btn)
-        source_layout.addLayout(source_row)
-        layout.addWidget(source_card)
-        self.win.source_card = source_card
 
     def _build_pick_card(self, layout: QVBoxLayout) -> None:
         """PICK: pick mode and plane fit controls."""

@@ -245,9 +245,9 @@ def test_compare_camera_drag_keeps_the_selected_scan(qtbot, comparison):
     table.selectRow(0)
     chosen = window.compare_view.chosen()
     assert chosen
-    spec = window.view3d.focus
-    assert spec["front_marks"] and spec["scan_opacity"] == 1.0 and spec["scan_stride"] > 1
-    assert spec["arrows"] and spec["points"]
+    scene = window.view3d.content
+    assert all(point.front for point in scene.points) and scene.scan_opacity == 1.0 and scene.scan_stride > 1
+    assert scene.arrows and scene.points
     plotter = window.view3d.plotter
     before = tuple(plotter.camera.position)
     centre = plotter.rect().center()

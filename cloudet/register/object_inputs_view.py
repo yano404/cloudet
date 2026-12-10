@@ -56,15 +56,18 @@ def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
         "registration/photogrammetry.json"
 
 
-def register_groups(root: Path):
+def register_groups(root: Path, *, group_ids=None, scans=None):
     """Read the enabled scans' Register groups without recovering or saving files."""
     from cloudet.data.group_files import scan_groups_folder
     from cloudet.data.layout import scan_dir
     from cloudet.data.scans import load_scans
 
-    scans = load_scans(root)
+    scans = load_scans(root) if scans is None else scans
     for scan in scans.enabled() if scans is not None else ():
-        found, _bad = scan_groups_folder(scan_dir(root, scan.id) / "groups")
+        if group_ids is not None and scan.id not in group_ids:
+            continue
+        requested = None if group_ids is None else group_ids[scan.id]
+        found, _bad = scan_groups_folder(scan_dir(root, scan.id) / "groups", group_ids=requested)
         yield from ((scan.id, group) for group in found)
 
 
@@ -75,19 +78,29 @@ def mark_faces(root: Path, *, values=None) -> list[MarkFace]:
     from cloudet.data.markers import load_markers
     from cloudet.data.photogrammetry import load_matches
 
-    rules = values or RuleValues()
-    markers = load_markers(root)
+    return _faces_in_register_groups(register_groups(root), load_markers(root), load_matches(root),
+                                     values or RuleValues())
+
+
+def assigned_mark_faces(root, groups_by_scan, scans, markers, matches, values):
+    """Resolve the groups referred to by saved object faces."""
+    if not groups_by_scan:
+        return []
+    groups = register_groups(root, group_ids=groups_by_scan, scans=scans)
+    return _faces_in_register_groups(groups, markers, matches, values)
+
+
+def _faces_in_register_groups(groups, markers, matches, rules):
     marker_of = {}
     for o in markers.observations if markers is not None else ():
         m = _NOTE.match(o.note or "")
         if o.kind == "sticker" and m:
             marker_of[(o.scan, m.group("group"), int(m.group("k")))] = o.marker
-    matches = load_matches(root)
     photo_of = {} if matches is None else {p.marker: p.photo for p in matches.used_pairs()}
     out = []
     with capture_reads() as group_records:
-        groups = list(register_groups(root))
-    for sid, g in groups:
+        saved_groups = list(groups)
+    for sid, g in saved_groups:
         doc = g.doc
         gname = str(doc.get("name", f"G{doc.get('group_id')}"))
         planes = (doc.get("fit") or {}).get("planes") or []

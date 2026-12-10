@@ -13,45 +13,31 @@ class MarkWorkspace:
 
     def __init__(self, window):
         self.win = window
-        self.ws_add_btn = None
-        self.ws_bar = None
 
     def name_docks(self):
         """Keep the dock identities used by saved layouts."""
         self.win.uv_dock.setObjectName("dockFace")
         self.win.markers_dock.setObjectName("dockMarkers")
 
-    def arrange_workspace(self):
-        """Arrange the workspace with its default dock sizes."""
-        self._arrange()
-
-    def restore_workspace_layout(self, workspace):
-        """Restore the workspace's saved arrangement if it has one."""
-        return self._restore(workspace)
-
     def save_current_layout(self):
         """Keep the workspace's current layout before leaving it."""
         self._save("mark")
 
-    def title_suffix(self):
-        """Identify the Mark workspace in its page title."""
-        return " [Mark]"
-
-    def ws_apply_docks(self):
+    def _show_default_docks(self):
         """Show the Mark panes with the Face in front."""
         for dock in self.docks:
             dock.setVisible(True)
         self.win.uv_dock.raise_()
 
-    def ws_fill_browser(self):
+    def refresh_browser(self):
         """Refresh the scan and group tree from the current project."""
         if self.win.tree is not None:
             self.win.groups_panel.refresh_tree()
 
-    def ws_scan_info(self, scan_id):
+    def scan_summary(self, scan_id):
         """Summarise the stickers and cones associated with one scan."""
-        count = self.win.scans_panel.ms_marker_count(scan_id)
-        dirty = self.win.open_scan == scan_id and self.win.scans_panel.ms_dirty()
+        count = self.win.scan_markers.count(scan_id)
+        dirty = self.win.open_scan == scan_id and self.win.scans_panel.has_dirty_groups()
         return f"{count} markers" + (" · dirty" if dirty else "")
 
     @property
@@ -85,10 +71,9 @@ class MarkWorkspace:
                            (Qt.BottomDockWidgetArea, win.markers_dock)):
             dock.setFloating(False)
             win.addDockWidget(area, dock)
-        self.ws_apply_docks()
-        self.apply_sizes()
+        self._show_default_docks()
 
-    def apply_sizes(self):
+    def _apply_sizes(self):
         win = self.win
         # Redocking a wide floating Face can leave the horizontal minimum
         # width in the main window's layout until Qt processes the change.
@@ -98,20 +83,20 @@ class MarkWorkspace:
         win.resizeDocks([win.browser_dock, win.uv_dock], [380, 390], Qt.Horizontal)
         win.resizeDocks([win.markers_dock], [round(win.height() * 0.30)], Qt.Vertical)
 
-    def settle_layout(self, *, restore: bool) -> None:
-        """Size or restore the docks once Qt has placed the newly shown page."""
-        win = self.win
-        QCoreApplication.sendPostedEvents(None, QEvent.LayoutRequest)
-        if restore and self.restore_workspace_layout("mark"):
-            self.bring_back_lost()
-            win.layout().activate()
-            # A layout saved on another screen can crowd out the 3D pane.
-            side_docks = (win.browser_dock, win.uv_dock)
-            if win.centralWidget().width() < 300 and all(not dock.isFloating() for dock in side_docks):
-                self.apply_sizes()
+    def show_saved_layout(self) -> None:
+        """Restore the page once it has its window geometry."""
+        window = self.win
+        window.layout().activate()
+        if not self._restore("mark"):
+            self._arrange()
+            self._apply_sizes()
         else:
-            self.apply_sizes()
-        win.layout().activate()
+            self._bring_back_lost()
+            window.layout().activate()
+            side_docks = window.browser_dock, window.uv_dock
+            if window.centralWidget().width() < 300 and all(not dock.isFloating() for dock in side_docks):
+                self._apply_sizes()
+        window.layout().activate()
 
     def _save(self, workspace: str) -> None:
         settings = docks.layout_settings()
@@ -126,15 +111,14 @@ class MarkWorkspace:
         settings = docks.layout_settings()
         settings.remove(docks.KEY.format(workspace="mark"))
         settings.sync()
-        self._arrange()
-        self.settle_layout(restore=False)
+        self.show_saved_layout()
 
     def hide_floating(self) -> None:
         for dock in self.docks:
             if dock.isFloating():
                 dock.hide()
 
-    def bring_back_lost(self) -> None:
+    def _bring_back_lost(self) -> None:
         screens = [screen.availableGeometry() for screen in QGuiApplication.screens()]
         for dock in self.docks:
             if dock.isFloating() and not any(dock.frameGeometry().intersects(area) for area in screens):
@@ -152,27 +136,25 @@ class MarkWorkspace:
 
         # Compact bar: Add scans. The group tree itself lists scans as roots.
         bar = QWidget()
-        self.ws_bar = bar  # Mark's only: Add scans (stage 5)
         bar_lay = QHBoxLayout(bar)
         bar_lay.setContentsMargins(0, 0, 0, 0)
         hint = QLabel("Double-click a scan to open. Groups hang under the open scan.")
-        self.ws_hint = hint
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         bar_lay.addWidget(hint, stretch=1)
-        self.ws_add_btn = QPushButton("Add scans")
-        self.ws_add_btn.setObjectName("secondaryBtn")
-        self.ws_add_btn.setToolTip(
+        add_scans_button = QPushButton("Add scans")
+        add_scans_button.setObjectName("secondaryBtn")
+        add_scans_button.setToolTip(
             "Add point clouds (PLY) as scans. Files are referenced, not copied."
         )
-        menu = QMenu(self.ws_add_btn)
-        menu.addAction("PLY files…", lambda: self.win.guard(self.win.scans_panel.ms_add_files))
+        menu = QMenu(add_scans_button)
+        menu.addAction("PLY files…", lambda: self.win.guard(self.win.scan_import.add_files))
         menu.addAction(
             "All PLY files in a folder…",
-            lambda: self.win.guard(self.win.scans_panel.ms_add_folder),
+            lambda: self.win.guard(self.win.scan_import.add_folder),
         )
-        self.ws_add_btn.setMenu(menu)
-        bar_lay.addWidget(self.ws_add_btn)
+        add_scans_button.setMenu(menu)
+        bar_lay.addWidget(add_scans_button)
 
         tabs = dock.widget()
         if isinstance(tabs, QTabWidget) and tabs.count() > 0:
@@ -191,17 +173,11 @@ class MarkWorkspace:
                 host_lay.addWidget(self.win.tree, stretch=1)
             dock.setWidget(host)
 
-        # Unified tree = self.tree (scan → group → plane). Alias for callers.
-        self.ws_browser = self.win.tree
         if self.win.tree is not None:
             self.win.tree.setRootIsDecorated(True)
             self.win.tree.setExpandsOnDoubleClick(False)
             self.win.tree.itemDoubleClicked.connect(self._open_scan_row)
 
-        if self.win.project_card is not None:
-            self.win.project_card.hide()
-        if self.win.source_card is not None:
-            self.win.source_card.hide()
         if self.win.groups_title is not None:
             self.win.groups_title.hide()
         if self.win.group_count_label is not None:
@@ -216,4 +192,4 @@ class MarkWorkspace:
         sid = data[1]
         if sid == self.win.open_scan:
             return
-        self.win.guard(lambda: self.win.scans_panel.choose_browser_scan(sid))
+        self.win.guard(lambda: self.win.scans_panel.open_scan(sid))

@@ -40,7 +40,7 @@ def show_measured_face(qtbot, measured_input, trial):
         if mark.open_scan != scan:
             mark.tree.itemDoubleClicked.emit(item, 0)
         elif not len(mark.full_points):
-            mark.scans_panel.ms_choose(scan)
+            mark.scans_panel.open_cloud_now(scan)
         wait_for_result(qtbot, lambda: mark.open_scan == scan and mark.base_display_xyz is not None, timeout=120_000)
         mark.tree.setCurrentItem(tree_row(mark.tree, ("plane", measured_input["group"], measured_input["plane"])))
         wait_for_result(qtbot, lambda: mark.face_map_data is not None and mark.feature_panel.feat_detect_btn.isEnabled(),

@@ -165,7 +165,7 @@ class GroupTree(QObject):
             # Use cached disk docs (invalidated on save / explicit Refresh).
             for scan_id in self.win.scans_panel.project_scan_ids():
                 opened = scan_id == self.win.open_scan
-                detail = self.win.workspace_panel.ws_scan_info(scan_id)
+                detail = self.win.workspace_panel.scan_summary(scan_id)
                 scan_item = QTreeWidgetItem(
                     [f"{scan_id}  (open)" if opened else scan_id, detail, "", ""]
                 )

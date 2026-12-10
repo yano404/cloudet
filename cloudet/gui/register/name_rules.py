@@ -20,6 +20,12 @@ class NameRules:
             names, objects = self._name_rules_context()
             self.name_rules_dialog.refresh_context(names, objects)
 
+    def refresh_name_rules_from_inputs(self, photo, objects):
+        """Keep an open rules editor current using the Objects browser's records."""
+        if self.name_rules_dialog is not None:
+            names = [point.name for point in photo.points] if photo is not None else []
+            self.name_rules_dialog.refresh_context(names, objects)
+
     def edit_name_rules(self) -> None:
         self.require_editable()
         from cloudet.gui.register.name_rules_dialog import NameRulesDialog

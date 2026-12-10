@@ -16,6 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from test_registration_run import PARAMS, _project  # noqa: E402
 from support import read_project_json
 from window_actions import wait_for_result
+from cloudet.gui.common.scene_content import CameraFit
 
 
 @pytest.fixture(scope="module")
@@ -290,43 +291,45 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     assert "/" in lo[i][1] and float(lo[i][2]) >= 0  # observation · χ²/dof · p only
     assert [cv.weights.horizontalHeaderItem(j).text() for j in range(3)] == ["type", "σ · base", "σ · no a–c"]
     # the 3D view: grey scans behind, an arrow per scan and its rotation's axis and arc, the scales written
-    f = w.view3d.focus
-    assert f["scan_opacity"] == 1.0 and f["scan_stride"] == 4
-    assert f["scan_colour"] and f["transforms"] and f["arrows"] and f["polylines"]
-    assert "arrow: translation ×" in f["label"] and "µrad = 90°" in f["label"] and "axes of base" in f["label"]
-    assert {entry[2] for entry in f["arrows"]} == {entry[1] for entry in f["polylines"]} == {"#193b78"}
-    assert {entry[1] for entry in f["arrowheads"]} == {"#193b78"}
-    marks, _, _, _ = cv.marks()
+    scene = w.view3d.content
+    assert scene.scan_opacity == 1.0 and scene.scan_stride == 4
+    assert scene.uniform_scan_colour and scene.transforms and scene.arrows and scene.strokes
+    assert "arrow: translation ×" in scene.label and "µrad = 90°" in scene.label and "axes of base" in scene.label
+    assert {arrow.colour for arrow in scene.arrows} == {stroke.colour for stroke in scene.strokes} == {"#193b78"}
+    assert {tip.colour for tip in scene.tips} == {"#193b78"}
+    from cloudet.gui.register.comparison_marks import comparison_marks
+
+    marks, _, _, _ = comparison_marks(cv.res)
     for _, center, _, axis, arc, _, _ in marks:
         if len(arc):
             assert len(axis) == 4
-            assert any(np.array_equal(path, [center, arc[0]]) for path, _, _ in f["polylines"])
+            assert any(np.array_equal(stroke.points, [center, arc[0]]) for stroke in scene.strokes)
     # a row chosen: its scan coloured, its marks thicker; a click on a scan in 3D chooses its row
     t.selectRow(0)
     sid0 = t.item(0, 0).data(Qt.UserRole)
-    assert w.view3d.focus["highlight"] == sid0 and any(a[3] > 1.5 for a in w.view3d.focus["arrows"])
-    focus = w.view3d.focus
-    assert {entry[1] for entry in focus["polylines"]} == {"#193b78", "#c45a12"}
-    assert [p[1] for p in focus["points"]].count("#c45a12") == 1
+    assert w.view3d.content.selected_scan == sid0 and any(arrow.width > 1.5 for arrow in w.view3d.content.arrows)
+    focused = w.view3d.content
+    assert {stroke.colour for stroke in focused.strokes} == {"#193b78", "#c45a12"}
+    assert [point.colour for point in focused.points].count("#c45a12") == 1
     other_sid = t.item(1, 0).data(Qt.UserRole)
     plotter = w.view3d.plotter
     if plotter is not None:
         from unittest.mock import patch
 
-        actor_name = "n2_scan_" + other_sid
-        wait_for_result(qtbot, lambda: w.view3d.worker is None and actor_name in plotter.actors, timeout=60_000)
-        actor = plotter.actors[actor_name]
+        scene_view = w.view3d.scene
+        wait_for_result(qtbot, lambda: w.view3d.worker is None and scene_view.actors_for("scan", other_sid), timeout=60_000)
+        actor, = scene_view.actors_for("scan", other_sid)
         with (patch.object(plotter, "add_points", side_effect=AssertionError("selection uploaded points")),
               patch.object(plotter, "render", wraps=plotter.render) as render):
             cv.picked(other_sid)
             render.assert_called_once()
-        assert plotter.actors[actor_name] is actor
+        assert scene_view.actors_for("scan", other_sid) == (actor,)
         assert actor.GetProperty().GetOpacity() == 1.0
         assert actor.GetMapper().GetInput().GetNumberOfPoints() == (len(w.view3d.points[other_sid]) + 3) // 4
         from pyvista import Color
 
-        index = w.view3d.scans_shown.index(other_sid)
-        label = w.view3d.scene.foreground.actors[f"n2_pt{index}-label"].GetTextProperty()
+        _, actor_label = scene_view.actors_for("point", other_sid)
+        label = actor_label.GetTextProperty()
         assert label.GetBackgroundOpacity() == 0.0 and not label.GetFrame()
         assert label.GetColor() == pytest.approx(Color("#c45a12").float_rgb)
         assert w.view3d.scene.foreground.renderer.GetLayer() > plotter.renderer.GetLayer()
@@ -350,7 +353,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     cv.align.setCurrentText("the fixed scan")
     assert cv.align.currentText() == "the fixed scan" and "axes of base" in cv.moved_head.text()
     assert cv.tabs.currentIndex() == 2
-    assert cv.chosen() == other_sid and w.view3d.focus["highlight"] == other_sid
+    assert cv.chosen() == other_sid and w.view3d.content.selected_scan == other_sid
     assert t.item(t.currentRow(), 0).data(Qt.UserRole) == other_sid
     cv.align.setCurrentText("all scans")
     assert "base and no a–c" in w.compare_dock.toolTip() and "From the previous selection." not in w.compare_dock.toolTip()
@@ -362,15 +365,15 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     chosen = w.solutions_tab.chosen()
     # the Compare dock is seen from every tab: a row chosen there leaves another tab's 3D view and clicks alone
     w.tabs.setCurrentWidget(w.scans_tab.page)
-    assert w.view3d.on_pick is None and "Compare" not in (w.view3d.focus or {}).get("label", "")
+    assert w.view3d.on_pick is None and "Compare" not in getattr(w.view3d.content, "label", "")
     t.selectRow(t.rowCount() - 1)
-    assert w.view3d.on_pick is None and "Compare" not in (w.view3d.focus or {}).get("label", "")
+    assert w.view3d.on_pick is None and "Compare" not in getattr(w.view3d.content, "label", "")
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     assert w.solutions_tab.chosen() == chosen
     assert set(w.compare_pair()) == {base, other} and w.compare_view.isEnabled()
     assert "From the previous selection." not in w.compare_dock.toolTip()
     t.selectRow(0)
-    assert w.view3d.focus["comparison"] is cv.res and w.view3d.on_pick == cv.picked
+    assert w.view3d.content.transforms is cv.res["align"]["Ta"] and w.view3d.on_pick == cv.picked
     # its Measure radio chosen: transforms.json becomes the solution's; the one before kept as previous. Measure has
     # no results here: switched without asking
     asked = []
@@ -731,11 +734,11 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjuste
     wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     lk = st.look_result
     assert lk is not None and lk.found.n_overlap > 0 and lk.found.faces
-    spec = w.view3d.focus
-    assert spec["clouds"] and spec["scan_opacity"] < 0.5  # the ICP's points over the faint scans
-    assert sum(len(c[0]) for c in spec["clouds"]) == lk.found.n_overlap  # every ICP point drawn
+    scene = w.view3d.content
+    assert scene.clouds and scene.scan_opacity < 0.5  # the ICP's points over the faint scans
+    assert sum(len(cloud.points) for cloud in scene.clouds) == lk.found.n_overlap  # every ICP point drawn
     shown = named_faces(lk.found)
-    assert len({c[1] for c in spec["clouds"]}) == len(shown) + (1 if (st.look_labels < 0).any() else 0)  # distinct
+    assert len({cloud.colour for cloud in scene.clouds}) == len(shown) + (1 if (st.look_labels < 0).any() else 0)  # distinct
     text = w.card.text()
     assert "ICP: " in text and " pairs (" in text and "d over the ICP's points (2 mm)" in text
     t = w.card_table
@@ -758,9 +761,9 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjuste
     assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
     assert len(w.view3d.overlay_lines) == 2  # the two section lines on the new window's 3D view
     assert w.card_table.item(0, 3).text().endswith("µm")  # its d in the table (from the start)
-    assert w.view3d.focus.get("keep_camera") and "face A chosen" in w.view3d.focus["label"]  # the face strong
-    big = [c for c in w.view3d.focus["clouds"] if c[2] == 7]
-    assert len(big) == 1 and len(big[0][0]) == int((st.look_labels == 0).sum())
+    assert w.view3d.content.fit is CameraFit.KEEP and "face A chosen" in w.view3d.content.label  # the face strong
+    big = [cloud for cloud in w.view3d.content.clouds if cloud.size == 7]
+    assert len(big) == 1 and len(big[0].points) == int((st.look_labels == 0).sum())
     fr.place["alone"].click()
     wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
@@ -1192,7 +1195,7 @@ def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(qtb
     assert fr.current and len(w.view3d.overlay_lines) == 2
     w.view3d.redraw()  # a redraw keeps the lines drawn
     if w.view3d.plotter is not None:
-        assert any(str(n).startswith("n2_ovl") for n in w.view3d.plotter.actors)
+        assert len(w.view3d.scene.section_actors) == 2
     st.tree.setCurrentItem(st.items[keys[1]])
     wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert w.view3d.overlay_lines == [] and not fr.isEnabled()  # greyed, its dock says what it shows

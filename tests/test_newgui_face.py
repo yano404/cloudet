@@ -141,7 +141,7 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, mon
     qtbot.waitUntil(lambda: not host.background_operation_pending())
     assert len(calls) == 1 and not face.uv_fit_circle_btn.isChecked()
 
-    scan_rows = host.scans_panel._mk_rows[0]
+    scan_rows = host.stickers.marker_rows
     next(r for r in scan_rows if r.group_id == gid and r.circle_index == 0).export_name = "Saved name"
     face.refresh_markers()
     assert table.item(table.currentRow(), 1).text() == "Low → Saved name"
@@ -387,10 +387,10 @@ def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(qtbot, mark
     qtbot.waitUntil(lambda: len(prompts) == 3)
     assert len(prompts) == 3 and prompts[-1].startswith("Delete 2 markers?")
     assert [c["name"] for c in host.get_group(gid)["fit"]["circles"]] == ["S3"]
-    scan_rows = host.scans_panel._mk_rows[0]
+    scan_rows = host.stickers.marker_rows
     assert {row.name for row in scan_rows if row.scan == "scan_1" and row.group_id == gid} == {"S3"}
-    assert host.scans_panel.ms_dirty()
-    host.scans_panel.ms_choose("scan_2")
-    host.scans_panel.ms_choose("scan_1")
+    assert host.scans_panel.has_dirty_groups()
+    host.scans_panel.open_cloud_now("scan_2")
+    host.scans_panel.open_cloud_now("scan_1")
     assert [c["name"] for c in host.get_group(gid)["fit"]["circles"]] == ["S3"]
-    assert host.scans_panel.ms_dirty()
+    assert host.scans_panel.has_dirty_groups()

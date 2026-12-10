@@ -4,6 +4,7 @@ from threading import Event
 
 import numpy as np
 import pytest
+from pyqtgraph import TextItem
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QMessageBox
 
@@ -70,6 +71,23 @@ def test_new_detection_keeps_its_review_open(make_face):
     previous, _ = trial.detect()
     current, table = trial.detect()
     assert current is not previous and table.rowCount() == 2
+
+
+@pytest.mark.parametrize("setting", ["diameter", "height"])
+def test_detection_edit_removes_outdated_candidate_marks(make_face, setting):
+    trial = make_face(sticker_face())
+    review, _ = trial.detect()
+
+    def candidate_labels():
+        return [item for item in trial.view.map_plot.items
+                if isinstance(item, TextItem) and item.textItem.toPlainText().startswith("#")]
+
+    assert candidate_labels()
+    editor = (trial.mark.uv_diameter_mm_spin if setting == "diameter"
+              else trial.mark.feature_panel.feat_height_spin)
+    editor.setValue(editor.value() + editor.singleStep())
+    assert not candidate_labels()
+    assert "Run Detect on face again" in review.notice.text()
 
 
 @pytest.mark.parametrize("saved_side", [None, 1])

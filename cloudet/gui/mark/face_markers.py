@@ -210,7 +210,7 @@ class FaceMarkers(QTableWidget):
             return None, ()
         gid, pi = group["id"], int(plane.get("plane_index", 0))
         face = host.open_scan, gid, pi
-        scan_rows = host.scans_panel.marker_rows
+        scan_rows = host.stickers.marker_rows
         by_circle = {r.circle_index: r for r in scan_rows if r.scan == face[0] and r.group_id == gid}
         result = []
         for circle in group["fit"].get("circles") or ():

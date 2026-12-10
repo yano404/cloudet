@@ -12,14 +12,12 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.common.scene_content import Arrow, CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke
+from cloudet.gui.common.scene_content import CameraFit
 from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
 
-from .comparison_marks import comparison_marks
+from .comparison_marks import comparison_geometry
 
 ORANGE, RED = QColor("#b45309"), QColor("#b00020")
-_COMPARE_BLUE = "#193b78"
-_COMPARE_ORANGE = "#c45a12"
 
 
 class CompareView(QWidget):
@@ -66,7 +64,8 @@ class CompareView(QWidget):
         lay.addWidget(self.tabs, 1)
         self.table = self.moved  # (tests and older callers)
         self.res = None
-        self.scene_revision = 0
+        self._geometry = None
+        self._shown_scene = None
 
     @staticmethod
     def _table(headers, sortable=False) -> QTableWidget:
@@ -93,7 +92,8 @@ class CompareView(QWidget):
         none when it is not in the result. A new comparison opens Scans moved; another alignment keeps the tab."""
         chosen = self.chosen()
         self.res, self.labels = res, (la, lb)
-        self.scene_revision += 1
+        self._geometry = comparison_geometry(res, self.labels, self.picked)
+        self._shown_scene = None
         what = "; ".join(f"{w} {b}" + (f" (was {a})" if a else "") for w, a, b in res["differs"]) or "nothing"
         inputs = (" · inputs read: another version of " + ", ".join(res["inputs"])) if res.get("inputs") else ""
         self.head.setText(f"{escape(lb)}: {escape(what + inputs)}")
@@ -195,63 +195,18 @@ class CompareView(QWidget):
 
     # ---------------------------------------------------------------- the 3D view
 
-    def marks(self):
-        """Return the geometry and scales used to draw this comparison."""
-        return comparison_marks(self.res)
-
     def show_arrows(self, keep_camera: bool = False) -> None:
-        """The 3D view: light grey scans, dark blue movement marks and the chosen scan in orange. Drawn while the
-        Solutions tab is shown (the 3D view is another tab's otherwise)."""
-        if self.res is None or self.win.tabs.currentWidget() is not self.win.solutions_tab.page:
+        """Show the comparison on Solutions and restyle its selection in place."""
+        if self._geometry is None or self.win.tabs.currentWidget() is not self.win.solutions_tab.page:
             return
-        marks, k, per90, radius = self.marks()
-        if not marks:
-            return
-        chosen = self.chosen()
-        arrows, strokes, tips, points, targets = [], [], [], [], []
-        for sid, centre, end, axis, arc, _, _ in marks:
-            bold = sid == chosen
-            colour = _COMPARE_ORANGE if bold else _COMPARE_BLUE
-            arrows.append(Arrow(sid, centre, end, colour, 2.2 if bold else 1.0))
-            targets.append(PickTarget(sid, np.array([centre, end]), True))
-            for index, (start, stop) in enumerate(axis):
-                dash = np.array([start, stop])
-                strokes.append(Stroke((sid, "axis", index), dash, colour, 3.0 if bold else 2.0, front=True))
-                targets.append(PickTarget(sid, dash, True))
-            if len(arc) >= 2:
-                needle = np.array([centre, arc[0]])
-                strokes.append(Stroke((sid, "needle"), needle, colour, 1.75 if bold else 1.0, front=True))
-                strokes.append(Stroke((sid, "arc"), arc, colour, 3.25 if bold else 2.0, front=True))
-                targets.extend((PickTarget(sid, needle, True), PickTarget(sid, arc, True)))
-                tangent = arc[-1] - arc[-2]
-                if (segment := np.linalg.norm(tangent)) > 0:
-                    radial = (arc[-1] - centre) / radius
-                    tip_length = min(radius * (0.23 if bold else 0.17), 2 * np.linalg.norm(arc[-1] - arc[0]))
-                    base = arc[-1] - tangent * (tip_length / segment)
-                    wing = radial * tip_length * 0.32
-                    tips.append(Stroke(sid, np.array([arc[-1], base + wing, base - wing]), colour,
-                                       2.25 if bold else 1.25, front=True, closed=True))
-            points.append(LabelledPoint(sid, centre, colour, sid.removeprefix("scan_"), 9 if bold else 6,
-                                        front=True, bare_label=True))
-        align = self.res["align"]
-        scene = SceneContent(
-            scans=tuple(align["Ta"]), transforms=align["Ta"], uniform_scan_colour="#f0f0f0",
-            selected_scan=chosen, selected_scan_colour="#f8e4d2", on_pick=self.picked,
-            scan_opacity=1.0, scan_stride=4, comparison=self.res, comparison_revision=self.scene_revision,
-            display_result=f"Compared {self.labels[0]} and {self.labels[1]}", targets=tuple(targets),
-            points=tuple(points), arrows=tuple(arrows), strokes=tuple(strokes), tips=tuple(tips),
-            fit=CameraFit.KEEP if keep_camera else CameraFit.SCANS,
-            label=f"arrow: translation ×{k:g} · arc: rotation, {per90:g} µrad = 90° · "
-                  f"orange: the scan chosen · axes of {self.labels[0]}",
-        )
+        fit = CameraFit.KEEP if keep_camera else CameraFit.SCANS
+        scene = self._geometry.highlight(self.chosen(), fit)
         view = self.win.view3d
-        previous = view.content
-        if (previous is not None and previous.comparison is not None
-                and previous.comparison_revision == self.scene_revision):
+        if self._shown_scene is not None and view.content is self._shown_scene:
             view.restyle(scene)
         else:
             view.show_focus(scene)
-        self.arrow_scale = k
+        self._shown_scene = scene
 
 
 class _SortItem(QTableWidgetItem):

@@ -175,6 +175,22 @@ def test_late_cloud_read_cannot_replace_the_current_target(qtbot, register, monk
     assert "Current target" in view.caption.text()
 
 
+def test_unexpected_point_read_failure_reaches_the_monitor(register, qtbot, monkeypatch, ui_errors):
+    from cloudet.gui.common import viewport
+
+    view = register.view3d
+    view.clear_project()
+
+    def fail(*args, **kwargs):
+        raise TypeError("cannot construct display points")
+
+    monkeypatch.setattr(viewport, "read_display_clouds", fail)
+    view.show_focus(SceneContent(scans=("b",)))
+    qtbot.waitUntil(lambda: view.worker is None)
+    ui_errors.expect("Register 3D point read", TypeError)
+    assert "cannot construct display points" in register.statusBar().currentMessage()
+
+
 def test_precheck_reports_its_progress(qtbot, register):
     """WN-010: Pre-check publishes a start message before its result."""
     messages = []

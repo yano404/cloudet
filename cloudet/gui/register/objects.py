@@ -27,6 +27,7 @@ from cloudet.gui.common.scene_content import CameraFit, LabelledPoint, PickTarge
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.one_at_a_time import OneAtATime
 from cloudet.gui.common.workers import ComputeWorker
+from cloudet.register.object_tree import load_objects_browser
 
 from .object_actions import ObjectActions
 
@@ -82,6 +83,8 @@ class ObjectsTab(ObjectActions):
         lay.addWidget(self.summary)
         self.objs = None
         self.refs = None
+        self._loaded = None
+        self._cached = None
         self.worker = None
         self._jobs = OneAtATime(self._start)
         self._serial = 0
@@ -94,46 +97,62 @@ class ObjectsTab(ObjectActions):
         self.refresh()
 
     def refresh(self) -> None:
-        from cloudet.data.objects import Objects, load_objects
-
+        """Refresh the browser from a single set of saved inputs."""
         root = self.win.project_root
-        try:
-            self.objs = load_objects(root) or Objects()
-        except (OSError, ValueError) as e:
-            self.objs = None
-            self.tree.clear()
-            self.summary.setText(f"objects/objects.json cannot be read: {e}")
+        if root is None:
             return
-        self.win.refresh_name_rules()
         self.update_create_button()
         self._serial += 1
         self.win.status("Reading the objects …")
-        self._jobs.request((str(root), self._serial))
+        self._jobs.request((root, self._serial))
+
+    def publish_object_edit(self, objects) -> None:
+        """Use the saved object records immediately while the tree updates."""
+        self.objs = objects
+        if self._loaded is not None:
+            self.win.refresh_name_rules_from_inputs(self._loaded.photo, objects)
+        self.refresh()
 
     def _start(self, job) -> None:
-        from cloudet.register.object_tree import load_objects_tree
+        previous = self._cached
+        worker = ComputeWorker(lambda: load_objects_browser(job[0], previous), self.page)
+        worker.finished.connect(lambda: self.win.job_queue.finish(worker, lambda: self._done(worker, job)))
+        self.worker = worker
+        worker.start()
 
-        root = Path(job[0])
-        w = ComputeWorker(lambda: load_objects_tree(root), self.page)
-        w.finished.connect(lambda: self.win.finish_job(w, lambda: self._done(w, job)))
-        self.worker = w
-        w.start()
-
-    def _done(self, w, job) -> None:
+    def _done(self, worker, job) -> None:
         self.worker = None
-        wanted = self._jobs.done(job)
-        if self.win.closed or not wanted or str(self.win.project_root) != job[0]:
+        current = not self.win.closed and self.win.project_root == job[0]
+        if current and worker.error is None:
+            self._cached = worker.result
+        if not self._jobs.done(job) or not current:
             return
-        if w.error is not None:
-            self.summary.setText(f"the objects cannot be read: {w.error}")
-            self.win.status(f"Objects not read: {w.error}")
+        if worker.error is not None:
+            self.objs = self.refs = self._loaded = None
+            self.tree.clear()
+            self.items.clear()
+            self.summary.setText(f"the objects cannot be read: {worker.error}")
+            self.win.status(f"Objects not read: {worker.error}")
             return
-        top, summary = w.result
-        self.fill(top, summary)
-        if self.win.statusBar().currentMessage() == "Reading the objects …":
+        self._display(worker.result)
+        if self._is_active() and self.win.statusBar().currentMessage() == "Reading the objects …":
             self.win.status("Objects ready")
 
-    def fill(self, top, summary) -> None:
+    def _is_active(self):
+        return self.win.workspace == "register" and self.win.tabs.currentWidget() is self.page
+
+    def _display(self, browser):
+        same = browser is self._loaded
+        self._loaded = browser
+        self.objs, self.refs = browser.objects, browser.references
+        self.win.refresh_name_rules_from_inputs(browser.photo, browser.objects)
+        if same:
+            if self._is_active():
+                self.selected(self.tree.currentItem())
+        else:
+            self.fill(browser.tree, browser.summary, browser.reference_error)
+
+    def fill(self, top, summary, reference_error) -> None:
         t = self.tree
         cur = t.currentItem().data(0, Qt.UserRole) if t.currentItem() is not None else None
         t.blockSignals(True)
@@ -170,27 +189,28 @@ class ObjectsTab(ObjectActions):
             if n.data == ("unassigned photo",):
                 item.setExpanded(True)
         t.blockSignals(False)
-        reference_notes = self.add_references()
+        reference_notes = reference_error or self.add_references()
         self.summary.setText(reference_notes)
         self.summary.setToolTip(summary.text())
         if cur is not None and tuple(cur) in self.items:
             it = self.items[tuple(cur)]
+            t.blockSignals(True)
             t.setCurrentItem(it)
-            it.parent() and it.parent().setExpanded(True)
+            t.blockSignals(False)
+            if it.parent() is not None:
+                it.parent().setExpanded(True)
+            if self._is_active():
+                self.selected(it)
 
     # ---------------------------------------------------------------- REFERENCE POINTS (the cones)
 
     def add_references(self) -> str:
-        """The tree's last section (layout design 12-01 evening): REFERENCE POINTS › Cones › each cone › each scan's
-        observation (that scan's frame). Read each time (cheap; either window may have saved cones)."""
-        from cloudet.register.reference_points import load_reference_points, point_sigma_text as sigma_text
+        """Add the reference points and their observations from the browser inputs."""
+        from cloudet.register.reference_points import point_sigma_text as sigma_text
 
+        if self.refs is None:
+            return ""
         t = self.tree
-        try:
-            self.refs = load_reference_points(self.win.project_root)
-        except (OSError, ValueError) as e:
-            self.refs = None
-            return f"Reference points cannot be read: {e}"
         t.blockSignals(True)
         head = QTreeWidgetItem(["REFERENCE POINTS", ""])
         head.setFlags(Qt.ItemIsEnabled)
@@ -361,33 +381,24 @@ class ObjectsTab(ObjectActions):
     def _photo_values(self, name: str) -> str:
         """XYZ and σ per axis of a photogrammetry point (with where the σ comes from)."""
         from cloudet.gui.register.observation_rows import photo_sigma
-        from cloudet.data.photogrammetry import load_photogrammetry
-
-        try:
-            pts = load_photogrammetry(self.win.project_root)
-        except (OSError, ValueError):
-            return ""
-        p = None if pts is None else pts.get(name)
+        photo = None if self._loaded is None else self._loaded.photo
+        p = None if photo is None else photo.get(name)
         if p is None:
             return ""
         return (f"XYZ {p.xyz[0]:.3f}, {p.xyz[1]:.3f}, {p.xyz[2]:.3f} (photogrammetry frame)<br>σ "
-                f"{photo_sigma(p, pts.sigma_mm, self.win.settings.registration)}<br>")
+                f"{photo_sigma(p, photo.sigma_mm, self.win.settings.registration)}<br>")
 
     def _pair(self, name):
-        from cloudet.data.photogrammetry import load_matches
-
-        res = load_matches(self.win.project_root)
-        return None if res is None else next((p for p in res.pairs if p.photo == name), None)
+        matches = None if self._loaded is None else self._loaded.matches
+        return None if matches is None else next((pair for pair in matches.pairs if pair.photo == name), None)
 
     def _focus_photo(self, name, pair):
         """Show the registered positions of the paired sticker."""
         if pair is None:
             self.win.view3d.show_focus(None)
             return
-        from cloudet.data.markers import load_markers
-
         transforms = self.win.view3d.registered()
-        markers = load_markers(self.win.project_root)
+        markers = None if self._loaded is None else self._loaded.markers
         points, scans = [], []
         for observation in markers.used() if markers is not None else ():
             if observation.marker == pair.marker and observation.scan in transforms:
@@ -404,7 +415,7 @@ class ObjectsTab(ObjectActions):
         from cloudet.register.object_inputs_view import photogrammetry_similarity
         from cloudet.data.photogrammetry import load_photogrammetry
 
-        photo = load_photogrammetry(self.win.project_root)
+        photo = self._loaded.photo if self._loaded is not None else load_photogrammetry(self.win.project_root)
         if not photo or not photo.points:
             raise UserError("Read the photogrammetry points first.")
         similarity = photogrammetry_similarity(self.win.project_root)

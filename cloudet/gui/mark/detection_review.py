@@ -8,46 +8,53 @@ from PySide6.QtWidgets import (
 from cloudet.gui.mark.marker_quality import sigma_text
 
 
-def marker_review(parent, candidates, highlight, accept) -> QDialog:
-    """Build the review dialog and connect its selection and acceptance controls."""
-    candidates = tuple(candidates)
-    dialog = QDialog(parent)
-    dialog.setWindowTitle("Circular feature candidates")
-    dialog.setAttribute(Qt.WA_DeleteOnClose, True)
-    layout = QVBoxLayout(dialog)
-    info = QLabel(
+class MarkerReview(QDialog):
+    """Review the candidates and explain when their detection inputs have changed."""
+
+    INSTRUCTIONS = (
         "Checked rows are stored as circles (S001, …). Candidates without "
         "warnings are pre-checked. Select a row to highlight it on the map."
     )
-    info.setWordWrap(True)
-    layout.addWidget(info)
-    table = _table(dialog, candidates)
 
-    def selection_changed():
-        rows = table.selectionModel().selectedRows()
-        highlight(rows[0].row() if rows else None)
+    def __init__(self, parent, candidates, highlight, accept):
+        super().__init__(parent)
+        candidates = tuple(candidates)
+        self.setWindowTitle("Circular feature candidates")
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        layout = QVBoxLayout(self)
+        self.notice = QLabel(self.INSTRUCTIONS)
+        self.notice.setWordWrap(True)
+        layout.addWidget(self.notice)
+        table = _table(self, candidates)
+        layout.addWidget(table)
 
-    table.itemSelectionChanged.connect(selection_changed)
-    layout.addWidget(table)
+        def selection_changed():
+            rows = table.selectionModel().selectedRows()
+            highlight(rows[0].row() if rows else None)
 
-    buttons = QHBoxLayout()
-    accept_button = QPushButton("Accept checked")
-    accept_button.setObjectName("primaryBtn")
-    reject_button = QPushButton("Reject all")
-    reject_button.setObjectName("secondaryBtn")
-    buttons.addStretch(1)
-    buttons.addWidget(reject_button)
-    buttons.addWidget(accept_button)
-    layout.addLayout(buttons)
+        def accept_checked():
+            checked = [fit for row, fit in enumerate(candidates) if table.item(row, 0).checkState() == Qt.Checked]
+            accept(self, checked)
 
-    def accept_checked():
-        checked = [fit for row, fit in enumerate(candidates) if table.item(row, 0).checkState() == Qt.Checked]
-        accept(dialog, checked)
+        table.itemSelectionChanged.connect(selection_changed)
+        buttons = QHBoxLayout()
+        accept_button = QPushButton("Accept checked")
+        accept_button.setObjectName("primaryBtn")
+        reject_button = QPushButton("Reject all")
+        reject_button.setObjectName("secondaryBtn")
+        buttons.addStretch(1)
+        buttons.addWidget(reject_button)
+        buttons.addWidget(accept_button)
+        layout.addLayout(buttons)
+        accept_button.clicked.connect(accept_checked)
+        reject_button.clicked.connect(self.close)
+        self.resize(820, 360)
 
-    accept_button.clicked.connect(accept_checked)
-    reject_button.clicked.connect(dialog.close)
-    dialog.resize(820, 360)
-    return dialog
+    def set_current(self, current):
+        """Explain whether these candidates still match their detection inputs."""
+        text = self.INSTRUCTIONS if current else "The detection inputs changed. Run Detect on face again."
+        if self.notice.text() != text:
+            self.notice.setText(text)
 
 
 def _table(dialog, candidates):

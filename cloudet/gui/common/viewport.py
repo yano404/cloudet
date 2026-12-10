@@ -94,11 +94,6 @@ class View3D(QWidget):
             layout.addWidget(QLabel(f"3D view not available: {error}"), 1)
 
     @property
-    def focus(self):
-        """Return the current scene's observable geometry and styles."""
-        return None if self.content is None else self.content.inspect()
-
-    @property
     def on_pick(self):
         """Return the scene's active click handler, if there is one."""
         return None if self.content is None else self.content.on_pick
@@ -201,6 +196,8 @@ class View3D(QWidget):
     def _read_done(self, worker, job) -> None:
         self.worker = None
         wanted = self._jobs.done(job)
+        if worker.error is not None and not isinstance(worker.error, (OSError, ValueError, MemoryError)):
+            report_exception(worker.error, "Register 3D point read")
         if (not wanted or self.win.closed or self.win.settings.view != job.settings
                 or not self.win.project_state.accepts(job.request)):
             return
@@ -224,7 +221,8 @@ class View3D(QWidget):
     def _set_caption(self):
         content = self.content
         label = content.label if content is not None else ", ".join(self.scans_shown) or "select a row to see it here"
-        self.caption.setText(label if content is not None and content.comparison is not None else f"registered · {label}")
+        prefix = "registered · " if content is None else content.caption_prefix
+        self.caption.setText(prefix + label)
 
     def _view_data(self):
         content = self.content or SceneContent(fit=CameraFit.KEEP)

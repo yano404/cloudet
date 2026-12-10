@@ -69,61 +69,68 @@ def _cone_axes(centers: np.ndarray, half_mm: float = 6.0):
 class ScanMarkers:
     """Style and refresh the observations of the scan on display."""
 
-    def _ms_sticker_circles(self, sid: str) -> list:
+    def __init__(self, window):
+        self.win = window
+        self._actors = []
+        self._markers = None
+        self.error = None
+        self._marker_view_inputs = None
+
+    def _sticker_circles(self, sid: str) -> list:
         """Sticker / circular-feature rings for 3D markers (Register only)."""
         return [c for g in self.win.model.summaries(sid, phase=PHASE_REGISTER) for c in g.entities("circle")]
 
-    def _ms_reload_marker_set(self) -> None:
+    def reload_observations(self) -> None:
         """Read markers.json: the window's one read of it. A file that cannot be read (malformed,
         or an older version with stickers: ``cloudet migrate``) is said once and leaves the
         markers empty; the project still opens and the queries never raise."""
-        self._ms_marker_set, self._ms_marker_error = None, None
+        self._markers, self.error = None, None
         try:
-            self._ms_marker_set = load_markers(self.win.project_root)
+            self._markers = load_markers(self.win.project_root)
         except ValueError as e:
-            self._ms_marker_error = str(e)
+            self.error = str(e)
             self.win.status(f"error: markers.json cannot be read: {e}")
 
-    def _ms_cone_observations(self, sid: str) -> list:
+    def ensure_observations(self):
+        """Read the observation file when no result is cached."""
+        if self._markers is None and self.error is None:
+            self.reload_observations()
+
+    def _cone_observations(self, sid: str) -> list:
         """Cone (contact) marker observations for ``sid`` from markers.json."""
-        if self._ms_marker_set is None and self._ms_marker_error is None:
-            self._ms_reload_marker_set()
-        ms = self._ms_marker_set
+        self.ensure_observations()
+        ms = self._markers
         if ms is None:
             return []
         return [o for o in ms.observations if o.scan == sid and o.kind == "cone"]
 
-    def ms_marker_count(self, sid: str) -> int:
+    def count(self, sid: str) -> int:
         """Register: stickers in groups + cones in markers.json. Measure: groups."""
         summaries = self.win.model.summaries(sid)
         n_stickers = sum(len(g.entities("circle")) for g in summaries)
-        return n_stickers + len(self._ms_cone_observations(sid))
-
-    def ms_on_transforms_changed(self) -> None:
-        """Refresh observation rows after loading a new registration."""
-        self._markers_fill()
+        return n_stickers + len(self._cone_observations(sid))
 
     def sync_overlays(self) -> None:
         """Redraw the open scan's markers when their size or frame changes."""
         signature = self.win.open_scan, frame_key(self.win.view_frame), self.win.settings.view.active_point_size
         if getattr(self, "_marker_view_inputs", None) != signature:
-            self._ms_draw_overlays(render=False)
+            self.draw_overlays(render=False)
 
-    def _ms_draw_overlays(self, *, render: bool = True, clouds: bool = True) -> None:
+    def draw_overlays(self, *, render: bool = True) -> None:
         """Draw the open scan's stickers and cones over its cloud."""
         if self.win.plotter is None:
             return
-        for name in self._ms_overlay_actors:
+        for name in self._actors:
             self.win.plotter.remove_actor(name, render=False)
-        self._ms_overlay_actors = []
+        self._actors = []
         scan = self.win.open_scan
         if scan is not None:
-            self._ms_draw_scan_markers(scan)
+            self._draw_scan_markers(scan)
         self._marker_view_inputs = scan, frame_key(self.win.view_frame), self.win.settings.view.active_point_size
         if render:
             self.win.plotter.render()
 
-    def _ms_draw_scan_markers(self, sid: str) -> None:
+    def _draw_scan_markers(self, sid: str) -> None:
         """Draw sticker rims, cone crosses and their names."""
         color = OPEN_SCAN_COLOUR
         view = self.win.settings.view
@@ -132,23 +139,23 @@ class ScanMarkers:
             return to_view_points(self.win.view_frame, xyz)
 
         def add(kind, mesh, **kw):
-            name = f"ms_overlay_{kind}_{sid}"
+            name = f"scan_mark_{kind}_{sid}"
             if kind == "cone_pt":
                 self.win.plotter.add_points(mesh, name=name, reset_camera=False, pickable=False, **kw)
             else:
                 self.win.plotter.add_mesh(mesh, name=name, reset_camera=False, pickable=False, **kw)
-            self._ms_overlay_actors.append(name)
+            self._actors.append(name)
 
         label_pts: list[np.ndarray] = []
         label_txt: list[str] = []
-        pts, lines, centers, labels = _rings(self._ms_sticker_circles(sid))
+        pts, lines, centers, labels = _rings(self._sticker_circles(sid))
         if pts is not None:
             ring = pv.PolyData(place(pts))
             ring.lines = lines
             add("cir", ring, color=color, line_width=2.0)
             label_pts += list(centers)
             label_txt += [f"{sid}:{lab}" for lab in labels]
-        cones = self._ms_cone_observations(sid)
+        cones = self._cone_observations(sid)
         if cones:
             cxyz = np.asarray([o.xyz for o in cones], dtype=np.float64)
             cross_pts, cross_lines = _cone_axes(cxyz)
@@ -161,8 +168,8 @@ class ScanMarkers:
             label_pts += [np.asarray(o.xyz, dtype=np.float64) for o in cones]
             label_txt += [f"{sid}:{o.marker}" for o in cones]
         if label_pts:
-            name = f"ms_overlay_lbl_{sid}"
+            name = f"scan_mark_lbl_{sid}"
             self.win.plotter.add_point_labels(  # black on light clouds; the scan's tint is for rings and points
                 place(np.vstack(label_pts)), label_txt, name=name, font_size=11, text_color="black",
                 show_points=False, shape=None, always_visible=True, reset_camera=False)
-            self._ms_overlay_actors.append(name)
+            self._actors.append(name)

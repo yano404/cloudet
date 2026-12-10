@@ -463,7 +463,7 @@ def _set_groups(win, dicts):
 
 
 def _choose(win, sid):
-    win.scans_panel.ms_choose(sid)
+    win.scans_panel.open_cloud_now(sid)
 
 
 def _rows(win):
@@ -503,18 +503,18 @@ def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
 
     _choose(win, "scan_5")
     assert win.project_dir == scan_dir(root, "scan_5") and len(win.full_points) == 100
-    assert win.groups == () and not win.scans_panel.ms_dirty()
+    assert win.groups == () and not win.scans_panel.has_dirty_groups()
 
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (100.0, 0.0, 0.0))]}}])
-    assert win.scans_panel.mk_table.rowCount() == 2  # one live in scan_5, one saved in scan_6
-    assert win.scans_panel.ms_dirty()
+    assert win.stickers.table.rowCount() == 2  # one live in scan_5, one saved in scan_6
+    assert win.scans_panel.has_dirty_groups()
 
     # Switching keeps scan_5 edits in the session (no prompt).
     _choose(win, "scan_6")
     assert win.open_scan == "scan_6" and len(win.groups) == 1
     assert load_scan_docs(root, "scan_5") == []  # not on disk yet
-    assert win.scans_panel.ms_dirty()  # scan_5 still dirty in session
+    assert win.scans_panel.has_dirty_groups()  # scan_5 still dirty in session
 
     # Back to scan_5 restores the session edit.
     _choose(win, "scan_5")
@@ -522,17 +522,17 @@ def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
     assert win.groups[0]["name"] == "G0"
 
     # Save All writes every dirty scan (here scan_5).
-    win.scans_panel.ms_save_all_scans()
-    assert not win.scans_panel.ms_dirty()
+    win.stickers.save_all_scans()
+    assert not win.scans_panel.has_dirty_groups()
     assert len(load_scan_docs(root, "scan_5")) == 1
     assert _rows(win)["scan_5"].text(1) == "1 markers"
 
     # Empty scan_6 in session, then Save All clears it on disk.
     _choose(win, "scan_6")
     _set_groups(win, [])
-    assert win.scans_panel.ms_dirty()
-    win.scans_panel.ms_save_all_scans()
-    assert not win.scans_panel.ms_dirty()
+    assert win.scans_panel.has_dirty_groups()
+    win.stickers.save_all_scans()
+    assert not win.scans_panel.has_dirty_groups()
     assert load_scan_docs(root, "scan_6") == []
 
 
@@ -547,7 +547,7 @@ def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(open_mark,
     nodot = dict(_feature(1, (300.0, 0.0, 0.0)), dot=_dot((300.0, 0.0, 0.0), None))  # no marker point: not written
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (100.0, 0.0, 0.0)), nodot]}}])
-    win.scans_panel.ms_save_all_scans()
+    win.stickers.save_all_scans()
     m = load_markers(root)
     expected = sticker_table(root, ["scan_5", "scan_6"])[1].markers  # the export's content from the saved groups
     assert m.observations == expected.observations
@@ -555,11 +555,11 @@ def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(open_mark,
         ("cone", "scan_5"), ("cone", "scan_6"), ("sticker", "scan_5"), ("sticker", "scan_6")]
     assert any("markers.json: 2 sticker(s), 2 hand-entered" in s and "1 circle(s) not written" in s
                for s in win.status_messages), win.status_messages
-    rows = [win.scans_panel.mk_table.item(r, 0).data(Qt.UserRole) for r in range(win.scans_panel.mk_table.rowCount())]
+    rows = [win.stickers.table.item(r, 0).data(Qt.UserRole) for r in range(win.stickers.table.rowCount())]
     assert [r.sticker.source for r in rows if r.sticker is not None and not r.sticker.used] == ["G0/cir1"]
     # nothing to save: markers.json is not written again
     before = markers_path(root).stat().st_mtime_ns
-    win.scans_panel.ms_save_all_scans()
+    win.stickers.save_all_scans()
     assert markers_path(root).stat().st_mtime_ns == before
 
 
@@ -581,11 +581,11 @@ def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_save
     _choose(win, "scan_5")
     _set_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [_plane()], "circles": [_feature(0, (100.2, 0.0, 0.0))]}}])
-    win.scans_panel.ms_save_all_scans()
+    win.stickers.save_all_scans()
     assert sorted((o.scan, o.marker) for o in load_markers(root).observations) == before
     bak = markers_path(root).with_name("markers.json.bak")
     kept = bak.read_bytes()
-    win.scans_panel.ms_save_all_scans()  # nothing changed: neither markers.json nor its .bak is written
+    win.stickers.save_all_scans()  # nothing changed: neither markers.json nor its .bak is written
     assert bak.read_bytes() == kept
 
 
@@ -612,21 +612,21 @@ def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
     root.mkdir()
     win = open_mark(root)
     assert not _rows(win)
-    assert not win.scans_panel.ms_import_act.isEnabled() and win.scans_panel.ms_add_files_act.isEnabled()
+    assert not win.scan_import.import_action.isEnabled() and win.scan_import.add_files_action.isEnabled()
 
     data = tmp_path / "data"
     data.mkdir()
     for k in (5, 6):
         write_ply_xyz(data / f"s_{k}.ply", np.zeros((20 + k, 3)))
-    assert win.scans_panel._ms_add(ply_files_in(data), confirm=False) == ["scan_5", "scan_6"]
+    assert win.scan_import.add_clouds(ply_files_in(data), confirm=False) == ["scan_5", "scan_6"]
     assert win.open_scan == "scan_5" and len(win.full_points) == 25
-    assert win.project_dir == scan_dir(root, "scan_5") and win.scans_panel.ms_import_act.isEnabled()
+    assert win.project_dir == scan_dir(root, "scan_5") and win.scan_import.import_action.isEnabled()
     assert list(_rows(win)) == ["scan_5", "scan_6"]
 
-    win.scans_panel.open_startup_cloud(data / "s_6.ply")
+    win.scan_import.open_startup_cloud(data / "s_6.ply")
     assert win.open_scan == "scan_6" and len(win.full_points) == 26
     write_ply_xyz(data / "s_7.ply", np.zeros((27, 3)))
-    win.scans_panel.open_startup_cloud(data / "s_7.ply")
+    win.scan_import.open_startup_cloud(data / "s_7.ply")
     assert win.open_scan == "scan_6" and list(_rows(win)) == ["scan_5", "scan_6", "scan_7"]
     _choose(win, "scan_7")
     assert win.open_scan == "scan_7" and len(win.full_points) == 27
@@ -642,7 +642,7 @@ def test_an_older_single_scan_folder_opens_as_a_project_without_scans(open_mark,
     before = {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()}
     win = open_mark(d)
     assert win.project_root == d and win.scans_panel.project_scan_ids() == []
-    assert not win.scans_panel.ms_dirty()
+    assert not win.scans_panel.has_dirty_groups()
     assert any("older single-scan project" in m for m in win.status_messages)
     assert win.outer.close()
     assert {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()} == before
@@ -653,11 +653,11 @@ def test_clear_all_stays_empty_across_switch(open_mark, tmp_path):
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = open_mark(root)
-    win.scans_panel._ms_switch("scan_5", load_cloud=True)
+    win.scans_panel.switch_scan("scan_5", load_cloud=True)
     assert len(win.groups) == 1
     _set_groups(win, [])
-    win.scans_panel._ms_switch("scan_6", load_cloud=True)
-    win.scans_panel._ms_switch("scan_5", load_cloud=True)
+    win.scans_panel.switch_scan("scan_6", load_cloud=True)
+    win.scans_panel.switch_scan("scan_5", load_cloud=True)
     assert win.groups == ()
     assert win.model.is_dirty("scan_5")
 
@@ -667,12 +667,12 @@ def test_switch_restores_active_group_id(open_mark, tmp_path):
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = open_mark(root)
-    win.scans_panel._ms_switch("scan_5", load_cloud=True)
+    win.scans_panel.switch_scan("scan_5", load_cloud=True)
     win.model.add_group(np.arange(5), name="extra")
     win.model.select(0, "circle", 0)
-    win.scans_panel._ms_switch("scan_6", load_cloud=True)
+    win.scans_panel.switch_scan("scan_6", load_cloud=True)
     assert win.active_group_id is None
-    win.scans_panel._ms_switch("scan_5", load_cloud=True)
+    win.scans_panel.switch_scan("scan_5", load_cloud=True)
     assert len(win.groups) == 2
     assert win.active_group_id == 0 and win._tree_focus == "circle"
     assert win.model.doc().next_group_id == 2
@@ -682,7 +682,7 @@ def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
     """Browser counts for a closed scan must reflect unsaved session edits."""
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
     win = open_mark(root)
-    win.scans_panel._ms_switch("scan_5", load_cloud=True)
+    win.scans_panel.switch_scan("scan_5", load_cloud=True)
     _set_groups(win, [
         {
             "id": 0,
@@ -691,8 +691,8 @@ def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
             "fit": {"planes": [_plane()], "circles": [_feature(0, (1, 0, 0))]},
         }
     ])
-    win.scans_panel._ms_switch("scan_6", load_cloud=True)
-    assert win.scans_panel.ms_marker_count("scan_5") == 1
+    win.scans_panel.switch_scan("scan_6", load_cloud=True)
+    assert win.scan_markers.count("scan_5") == 1
 
 
 def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
@@ -700,12 +700,12 @@ def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
     root = _root(tmp_path, ids=("scan_5", "scan_6"))
     _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
     win = open_mark(root)
-    win.scans_panel._ms_switch("scan_5", load_cloud=True)
+    win.scans_panel.switch_scan("scan_5", load_cloud=True)
     docs = dict(win.model._docs)
-    win.scans_panel._ms_dirty_sids()
-    win.scans_panel.ms_dirty()
-    win.scans_panel.ms_marker_count("scan_6")
-    win.scans_panel._markers_refresh()
+    win.scans_panel.dirty_scan_ids()
+    win.scans_panel.has_dirty_groups()
+    win.scan_markers.count("scan_6")
+    win.stickers.refresh_marker_rows()
     win.groups_panel.refresh_tree()
     assert win.model._docs == docs
     with pytest.raises(TypeError):
@@ -731,10 +731,10 @@ def test_scan_switch_reuses_cloud_from_ram_cache(open_mark, tmp_path):
     win.groups_panel.load_cloud = counting_load
 
     assert len(win.full_points) == 50  # scan_5, opened with the project
-    win.scans_panel._ms_switch("scan_6", load_cloud=True)
+    win.scans_panel.switch_scan("scan_6", load_cloud=True)
     assert loads["n"] == 1
-    win.scans_panel._ms_switch("scan_5", load_cloud=True)
-    win.scans_panel._ms_switch("scan_6", load_cloud=True)
+    win.scans_panel.switch_scan("scan_5", load_cloud=True)
+    win.scans_panel.switch_scan("scan_6", load_cloud=True)
     assert loads["n"] == 1  # both restored from RAM
     assert len(win.full_points) == 50
     assert win.grid is not None

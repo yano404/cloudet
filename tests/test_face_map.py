@@ -267,14 +267,14 @@ def test_closing_drops_the_waiting_map_request(make_face, qtbot, monkeypatch):
     def save_faces(trial):
         plane = {**trial.planes[0], "d": 0.02}
         trial.mark.append_entity(trial.group_id, "plane", plane)
-        trial.mark.scans_panel.ms_save_all_scans()
+        trial.mark.stickers.save_all_scans()
         trial.choose_plane(0)
 
     trial = make_face(sticker_face([]), wait=False, configure=save_faces)
     try:
         qtbot.waitUntil(entered.is_set)
         trial.choose_plane(1)
-        assert not trial.mark.scans_panel.ms_dirty()
+        assert not trial.mark.scans_panel.has_dirty_groups()
     finally:
         release.set()
     assert trial.window.close()

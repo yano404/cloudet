@@ -27,13 +27,13 @@ def test_save_in_mark_writes_the_cones_of_the_file_and_refuses_after_a_change_me
     win = NewWindow(root)
     try:
         win.set_workspace("mark")
-        panel = win.mark_host.scans_panel
-        panel._markers_write()  # nothing changed meanwhile: written (the same cones)
-        rows, merged = panel._markers_export_table()
+        panel = win.mark_host.stickers
+        panel._write_markers()  # nothing changed meanwhile: written (the same cones)
+        rows, merged = panel._prepare_export()
         _other_window_saves_a_cone(root)
-        monkeypatch.setattr(panel, "_markers_export_table", lambda: (rows, merged))  # the table made before the change
+        monkeypatch.setattr(panel, "_prepare_export", lambda: (rows, merged))  # the table made before the change
         with pytest.raises(UserError, match="changed while preparing"):
-            panel._markers_write()
+            panel._write_markers()
         assert "T7" in {o.marker for o in load_markers(root).observations}
     finally:
         win.close()

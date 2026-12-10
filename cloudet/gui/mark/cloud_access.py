@@ -8,13 +8,10 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, Qt, Signal, Slot
-from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from cloudet.core.array_backend import set_default_backend
 from cloudet.core.neighbors import VoxelHashGrid, display_xyz, resolve_display_backend
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.spatial_cache import display_key, load_display_xyz, load_voxel_grid, save_display_xyz, save_voxel_grid
-from cloudet.data.store import load_manifest, load_settings
 from cloudet.gui.common.errors import UserError, report_exception
 from cloudet.gui.common.one_at_a_time import OneAtATime
 from cloudet.gui.common.workers import Worker
@@ -114,10 +111,9 @@ def _save_index(job, grid):
 class CloudAccess(QObject):
     """Publish the opened cloud and resources derived from it."""
 
-    def __init__(self, win, view, on_grid_cache_read):
+    def __init__(self, win, on_grid_cache_read):
         super().__init__(win)
         self.win = win
-        self.view = view
         self.on_grid_cache_read = on_grid_cache_read
         self._grid_jobs = OneAtATime(self._start_grid_thread)
         self._grid_thread = None
@@ -127,88 +123,10 @@ class CloudAccess(QObject):
         """Whether the open scan has a spatial index at the current Pick radius."""
         return self._grid_ready(self._grid_job())
 
-    def update_project_labels(self):
-        """Refresh the PROJECT card's labels (project, open scan, drawn points)."""
-        if self.view.project_label is None:
-            return
-        resolved = str(self.win.project_dir.resolve())
-        label = self.win.scans_panel.ms_project_label() or self.win.project_dir.name
-        self.view.project_label.setText(label)
-        self.view.project_label.setToolTip(resolved)
-        # the open scan's cloud (the SOURCE card is hidden)
-        meta = str(self.win.project_root.resolve())
-        cloud = Path(self.source_cloud_path()).name if self.source_cloud_path() else ""
-        if len(self.win.full_points):
-            meta = (
-                f"{cloud}\n"
-                f"{len(self.win.full_points):,} pts loaded  |  {self.win.display_point_count:,} displayed"
-            )
-        elif cloud:
-            meta = f"{cloud}\nindex only — Open to load the PLY"
-        self.view.project_meta_label.setText(meta)
-        self.view.project_meta_label.setToolTip(resolved)
-        self.win.setWindowTitle(f"cloudet - {label}")
-
-    def browse_project(self):
-        path = QFileDialog.getExistingDirectory(
-            self.win,
-            "Open or create project folder",
-            str(self.win.project_dir),
-        )
-        if not path:
-            return
-        self._set_project_dir(Path(path))
-
-    def _set_project_dir(self, path: Path):
-        path = Path(path).expanduser()
-        if path.resolve() == self.win.project_dir.resolve():
-            self.win.status(f"project already set to {path}")
-            return
-        unsaved = self.win.unsaved_scan_ids()
-        if unsaved:
-            answer = QMessageBox.question(
-                self.win,
-                "Switch project?",
-                f"Unsaved groups ({', '.join(unsaved[:6])}) will be lost.\n"
-                "Save All first if you need them.\n\n"
-                f"Switch to:\n{path}",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
-            )
-            if answer != QMessageBox.Yes:
-                return
-        path.mkdir(parents=True, exist_ok=True)
-        with self.win.batch_view_updates():  # prepared and drawn once, for the new project
-            self.view.reset_scan_view()
-            self.win.set_work_dir(path)
-            self.win.settings = load_settings(self.win.project_dir, warn=self.win.status)
-            set_default_backend(self.win.settings.detection.compute_backend)
-            self.win.settings_panel.write_form()
-            self.win.view_inputs_changed()  # the display settings may differ
-            self.win.attach_to_cloud(self.win.full_points, grid=None)  # cell size may differ
-
-            # Prefer the cloud recorded in the new project's manifest when present.
-            manifest = load_manifest(self.win.project_dir)
-            src = (manifest or {}).get("source", {}).get("path", "")
-            if src:
-                self.win.set_cloud_source(src)
-
-            self.win.scans_panel.ms_setup(self.win.project_dir)  # new model
-            self.win.after_view_sync(self.update_project_labels)  # counts what is drawn
-            self.win.refresh_status_default()
-
-    def browse_cloud(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self.win, "Select point cloud", "",
-            "Point clouds (*.ply);;All files (*)",
-        )
-        if path:
-            self.win.set_cloud_source(path)
-
     def load_cloud(self, *, prepared: OpenCloud | Exception | None = None):
         path = self.win.cloud_edit_path.strip()
         if not path:
-            raise UserError("no cloud file selected (Browse...)")
+            raise UserError("No scan cloud selected")
         if not Path(path).exists():
             raise FileNotFoundError(path)
         self.win.status(f"loading {path} ...")
@@ -219,8 +137,6 @@ class CloudAccess(QObject):
         else:
             self.win.replace_cloud(prepared.points, path=path, display=prepared.display,
                                    display_key=prepared.display_key, grid=prepared.grid)
-        self.win.cloud_label.setText(Path(path).name)
-        self.win.cloud_label.setToolTip(path)
         backend = resolve_display_backend(
             self.win.settings.view.display_downsample_backend
         )
@@ -232,7 +148,6 @@ class CloudAccess(QObject):
                 f"loaded {len(self.win.full_points):,} points "
                 f"(displaying {self.win.display_point_count:,} via {backend})"
             )
-            self.win.refresh_source_metadata()
             if prepared is not None and prepared.grid is not None:
                 self.win.status("spatial index ready (cached)")
 

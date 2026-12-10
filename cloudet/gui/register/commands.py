@@ -7,6 +7,15 @@ from cloudet.mark.sticker_export import pending_export_message
 class RegistrationCommands:
     """Run Pre-check, Adjust, Check and Compare for the displayed project."""
 
+    def initialize_registration(self):
+        """Initialize Register's current and earlier Pre-check and face samples."""
+        self.precheck_result = None
+        self.precheck_key = None
+        self.precheck_before = None
+        self._precheck_submitted = None
+        self.face_cache = {}
+        self.face_d_cache = {}
+
     def busy(self) -> bool:
         return any(k in self.jobs for k in ("adjust", "check", "compare"))
 
@@ -21,35 +30,43 @@ class RegistrationCommands:
 
     def run_precheck(self) -> None:
         """Read the current settings and inputs before a manual Pre-check."""
-        if self._prepare_precheck():
-            self.refresh_from_disk(precheck=False)
-            self._start_precheck()
-
-    def _prepare_precheck(self):
         if self.project_root is None:
-            return False
-        if message := pending_export_message(self.project_root):
-            self.precheck_key = None
-            self.summary.set_blocker(message)
-            self.status(message)
-            return False
-        if "precheck" in self.jobs:
-            self._precheck_again = True
-            return False
-        self._precheck_again = False
+            return
         self.status_now("Pre-check: running …")
-        return True
+        self.refresh_from_disk(precheck=False)
+        self.precheck_after_reload()
 
-    def _start_precheck(self):
+    def precheck_after_reload(self) -> None:
+        """Prepare a check of the shared settings and input versions."""
         from cloudet.register.precheck import precheck
 
-        root, params, key = self.project_root, self.settings.registration, self._precheck_key()
+        root = self.project_root
+        if root is None:
+            return
+        if message := pending_export_message(root):
+            self.precheck_key = None
+            self._precheck_submitted = None
+            self.project_state.request("precheck", versions=("pending sticker export",))
+            self.summary.set_blocker(message)
+            self.status(message)
+            return
+        params, key = self.settings.registration, self._precheck_key()
+        if "precheck" in self.jobs and self._precheck_submitted == key:
+            return
+        self._precheck_submitted = key
+        self.status_now("Pre-check: running …")
         self.summary.set_blocker()
-        if self.precheck_result is not None:  # the table shown is of the settings or inputs before
+        if self.precheck_result is not None:
             self.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.face_cache
-        self._start("precheck", lambda c: precheck(root, params, face_cache=cache, cancelled=c),
-                    lambda r: self._prechecked(r, key), inputs=self.project_state.request("precheck", versions=key))
+        self.start_job("precheck", lambda cancelled: precheck(root, params, face_cache=cache, cancelled=cancelled),
+                       lambda result: self._prechecked(result, key),
+                       inputs=self.project_state.request("precheck", versions=key), on_error=self._precheck_failed)
+
+    def _precheck_failed(self, error):
+        self.summary.set_blocker(f"Pre-check failed: {error}")
+        if self.precheck_result is not None:
+            self.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now", current=False)
 
     def _prechecked(self, result, key) -> None:
         if key != self._precheck_key():
@@ -62,10 +79,7 @@ class RegistrationCommands:
         self.status(result.summary(), 10000)
         self.summary.set_blocker("" if result.ok else result.reason)
         self.precheck_view.show_result(result, self.settings.registration)
-        again = getattr(self, "_precheck_again", False)
-        self.dockset.mark("precheck", "before adjusting" if not again else "computing again", current=not again)
-        if again:
-            self.run_precheck()
+        self.dockset.mark("precheck", "before adjusting")
         self.summary.fill()
 
     def show_precheck(self) -> None:
@@ -107,8 +121,8 @@ class RegistrationCommands:
             self.summary.fill()
             self.table.fill()
 
-        self._start("adjust", lambda _: adjustment_with_inputs(root, params), done,
-                    inputs=self.project_state.request("adjust", versions=key))
+        self.start_job("adjust", lambda _: adjustment_with_inputs(root, params), done,
+                    inputs=self.project_state.request("adjust", versions=key), queue=False)
 
     def check_target(self):
         """What Check checks: the run shown (its id), or the registration in use (""); None for an adjustment not
@@ -146,9 +160,9 @@ class RegistrationCommands:
                         f"in {leave_one_out_path(root, name).name} with the solution's id; the solution unchanged")
             self.reload_registration()
 
-        self._start("check", lambda cancelled: leave_one_out(root, params, cancelled=cancelled, name=name,
+        self.start_job("check", lambda cancelled: leave_one_out(root, params, cancelled=cancelled, name=name,
                                                              progress=lambda m, f: None), done,
-                    inputs=self.project_state.request("check", (name,), key))
+                    inputs=self.project_state.request("check", (name,), key), queue=False)
 
     def compare_pair(self):
         """The two solutions Compare solutions compares: the two chosen in the Solutions tab, or the one chosen and
@@ -206,6 +220,6 @@ class RegistrationCommands:
             if self.view3d.worker is None:
                 self.status(f"Compared {labels[0]} and {labels[1]}")
 
-        self._start("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
+        self.start_job("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
                                                                    cancelled=cancelled), done,
-                    inputs=self.project_state.request("compare", pair, key))
+                    inputs=self.project_state.request("compare", pair, key), queue=False)

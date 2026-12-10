@@ -42,9 +42,9 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
     from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
 
     host = mark_window.mark_host
-    scans = host.scans_panel
+    stickers = host.stickers
     dock = host.markers_dock
-    table = scans.mk_table
+    table = stickers.table
     assert dock.windowTitle() == "Markers of this scan"
     assert host.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
     assert host.dockWidgetArea(host.uv_dock) == Qt.RightDockWidgetArea
@@ -58,12 +58,12 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
                 for row in range(table.rowCount()) if not table.isRowHidden(row)}
 
     assert visible_scans() == {"scan_1"}
-    scans.all_scans.setChecked(True)
+    stickers.all_scans.setChecked(True)
     assert visible_scans() == {"scan_1", "scan_2"}
-    scans.all_scans.setChecked(False)
+    stickers.all_scans.setChecked(False)
     table.sortItems(MARKER_COLUMNS.index("Scan"), Qt.DescendingOrder)
     assert visible_scans() == {"scan_1"}
-    scans.ms_choose("scan_2")
+    host.scans_panel.open_cloud_now("scan_2")
     assert visible_scans() == {"scan_2"}
 
     circle = {"circle_index": 0, "name": "Test sticker", "center": [20, 20, 0], "normal": [0, 0, 1],
@@ -172,9 +172,9 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
     host.model.add_group([0, 1, 2], name="to discard")
     win.ws_buttons["register"].click()
     assert win.workspace == "mark" and win.ws_buttons["mark"].isChecked()
-    assert host.scans_panel.ms_dirty()
+    assert host.scans_panel.has_dirty_groups()
     win.set_workspace("register")
-    assert win.workspace == "register" and not host.scans_panel.ms_dirty()
+    assert win.workspace == "register" and not host.scans_panel.has_dirty_groups()
     assert not host.groups
 
     win.set_workspace("mark")
@@ -184,7 +184,7 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
     host.model.add_group([0, 1, 2], fit={"circles": [circle]})
     win.set_workspace("register")
     assert prompts == ["Save Mark changes before leaving?"] * 3
-    assert not host.scans_panel.ms_dirty()
+    assert not host.scans_panel.has_dirty_groups()
     markers = load_markers(win.project_root)
     assert any(o.marker == "SAVED_MARK" and o.kind == "sticker" for o in markers.observations)
     win.table.set_kind("sticker")
@@ -196,7 +196,7 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
     solution["created"] = "2026-12-03T03:00:00+00:00"
     transform_file.write_text(json.dumps(solution))
     win.set_workspace("mark")
-    table = host.scans_panel.mk_table
+    table = host.stickers.table
     assert any(table.item(row, 2).text() == "FROM_REGISTER" for row in range(table.rowCount()))
     assert host.registration_doc["created"] == solution["created"]
 
@@ -209,7 +209,7 @@ def _saved_sticker(win):
               "diameter_mm": 20.32, "status": "ok", "reasons": ["circular_feature"],
               "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
     gid = host.model.add_group([0, 1, 2], fit={"circles": [circle]})
-    host.scans_panel.ms_save_all_scans()
+    host.stickers.save_all_scans()
     assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
     return gid
 
@@ -224,7 +224,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
 
     win = mark_window
     host = win.mark_host
-    scans = host.scans_panel
+    stickers = host.stickers
     gid = _saved_sticker(win)
     host.groups_panel.delete_circles([(gid, 0)])
     export = scans_panel.export_markers
@@ -242,7 +242,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     monkeypatch.setattr(win, "run_dialog", save)
     win.raise_errors = False
     win.ws_buttons["register"].click()
-    assert win.workspace == "mark" and scans.export_pending and not scans.ms_dirty()
+    assert win.workspace == "mark" and stickers.export_pending and not host.scans_panel.has_dirty_groups()
     assert "Sticker export still pending" in win.errors[-1]
     assert not load_group_doc(host.project_dir, gid)["fit"].get("circles")
     assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
@@ -252,7 +252,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     if retry_from == "save_all":
         host.save_all_btn.click()
     win.ws_buttons["register"].click()
-    assert win.workspace == "register" and not scans.export_pending
+    assert win.workspace == "register" and not stickers.export_pending
     assert len(prompts) == (2 if retry_from == "workspace" else 1)
     if retry_from == "workspace":
         assert prompts[-1].startswith("Sticker export is still pending")
@@ -296,7 +296,7 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     host = win.mark_host
     gid = _saved_sticker(win)
     broken_id = host.model.add_group([3, 4, 5], name="unreadable group", fit={"planes": []})
-    host.scans_panel.ms_save_all_scans()
+    host.stickers.save_all_scans()
     broken_indices = host.project_dir / "groups" / load_group_doc(host.project_dir, broken_id)["indices_file"]
     original = broken_indices.read_bytes()
     damaged = b"not a NumPy indices file"
@@ -349,13 +349,13 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
     with monkeypatch.context() as failure:
         failure.setattr(scans_panel, "export_markers", fail_export)
         with pytest.raises(UserError, match="Sticker export still pending"):
-            host.scans_panel.ms_save_all_scans()
+            host.stickers.save_all_scans()
         assert not load_group_doc(host.project_dir, gid)["fit"].get("circles")
         assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
         _close_without_retry(win)
 
     started = []
-    monkeypatch.setattr(NewWindow, "_start", lambda _win, name, _fn, _done, **_inputs: started.append(name))
+    monkeypatch.setattr(NewWindow, "start_job", lambda _win, name, _fn, _done, **_inputs: started.append(name))
     reopened = NewWindow(win.project_root)
     monkeypatch.setattr(reopened, "run_dialog", lambda dialog: pytest.fail(f"unexpected dialog: {dialog.text()}"))
     try:
@@ -400,9 +400,9 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
     with monkeypatch.context() as failure:
         failure.setattr(scans_panel, "export_markers", fail_export)
         with pytest.raises(UserError, match="Sticker export still pending"):
-            host.scans_panel.ms_save_all_scans()
+            host.stickers.save_all_scans()
 
-    assert not host.groups and not host.scans_panel.ms_dirty()
+    assert not host.groups and not host.scans_panel.has_dirty_groups()
     assert load_group_doc(host.project_dir, gid) is None
     assert any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
     assert host.save_all_btn.isEnabled()
@@ -427,7 +427,7 @@ def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch
     assert not win.close()
     assert not win.closed
     assert win.close()
-    assert win.closed and not host.scans_panel.ms_dirty()
+    assert win.closed and not host.scans_panel.has_dirty_groups()
     assert not load_group_doc(host.project_dir, gid)["fit"].get("circles")
     assert not any(o.marker == "SAVED_MARK" for o in load_markers(win.project_root).observations)
 
@@ -435,7 +435,7 @@ def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch
 def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):
     win = mark_window
     results = []
-    with win.mark_command():
+    with win.job_queue.editing():
         win.start_job("test", lambda _cancelled: "complete", results.append)
         qtbot.waitUntil(lambda: not win.jobs["test"].isRunning())
         assert results == []
@@ -454,3 +454,25 @@ def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window):
     arrows = host.groups_panel.depth_prev_btn, host.groups_panel.depth_next_btn
     assert [b.objectName() for b in arrows] == ["depthArrow", "depthArrow"]
     assert host.uv_panel.uv_fit_circle_btn.isCheckable()  # its blue is the waiting state, kept
+
+
+def test_entering_mark_reads_the_saved_registration_once(mark_window, monkeypatch):
+    from threading import get_ident
+
+    from cloudet.data import registration_files
+
+    window = mark_window
+    window.set_workspace("register")
+    read_registration = registration_files.load_registration
+    window_thread = get_ident()
+    window_reads = []
+
+    def track_read(root, *args, **kwargs):
+        if get_ident() == window_thread:
+            window_reads.append(root)
+        return read_registration(root, *args, **kwargs)
+
+    monkeypatch.setattr(registration_files, "load_registration", track_read)
+    window.set_workspace("mark")
+
+    assert window_reads == [window.project_root]

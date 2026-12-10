@@ -243,7 +243,7 @@ def migrate_geometry(doc: dict) -> dict:
 
 
 def migrate_group_doc(doc: dict) -> dict:
-    """Normalize group_*.json fit.planes[] plane coefficients."""
+    """Normalize stored plane coefficients and drop retired cylinder fits."""
     out = copy.deepcopy(doc)
     fit = out.get("fit")
     if isinstance(fit, dict):

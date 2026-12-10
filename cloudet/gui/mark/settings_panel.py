@@ -184,7 +184,7 @@ class MarkSettings:
         host.settings.markers = saved.markers
         host.outer.project_state.update(settings=saved)
         if markers:
-            host.scans_panel.refresh_marker_rows(reload_disk=False, clouds=False)
+            host.stickers.refresh_marker_rows(reload_disk=False)
             old = current.markers.centre_warning_mm
             new = saved.markers.centre_warning_mm
             message = f"sticker centre warning {old:g} → {new:g} mm: Markers updates the warnings"
@@ -212,7 +212,6 @@ class MarkSettings:
                 host.attach_to_cloud(points, display=display, display_key=configuration)
             else:
                 host.view_inputs_changed()
-            host.refresh_source_metadata()
             summary = f"display refreshed via {backend}; showing {host.display_point_count:,} pts"
         elif effects.update_point_sizes:
             host.view_inputs_changed()

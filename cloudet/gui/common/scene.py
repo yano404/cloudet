@@ -15,7 +15,6 @@ from cloudet.register.constants import FOCUS_HALF_MM
 from .foreground import Foreground
 from .scene_content import CameraFit, SceneContent
 
-ACTOR_PREFIX = "n2_"  # Keep the plotter's established names for consumers.
 SECTION_COLOURS = ("#111111", "#7c3aed")  # Registered u and v section lines.
 
 
@@ -74,14 +73,13 @@ class Scene:
             self.foreground.remove(name)
         self._items.pop(key, None)
 
-    def _name(self, category, key, index):
-        existing = self._names.get(key)
-        if existing:
-            return existing[0]
-        candidate = f"{ACTOR_PREFIX}{category}{index}"
-        if any(candidate in names for names in self._names.values()):
-            candidate = f"{candidate}_{key!r}"
-        return candidate
+    @staticmethod
+    def _name(key):
+        return f"scene:{key!r}"
+
+    def actors_for(self, category, identifier):
+        """Return the rendered actors belonging to a scene element."""
+        return tuple(self._actor(name) for name in self._names.get((category, identifier), ()))
 
     def _register(self, key, names, item):
         self._names[key] = names
@@ -118,7 +116,7 @@ class Scene:
                       (content.uniform_scan_colour or data.scan_colour(scan)))
             key = ("scan", scan)
             expected.add(key)
-            name = f"{ACTOR_PREFIX}scan_{scan}"
+            name = self._name(key)
             size = 3 if selected else 2
             prior = self._items.get(key)
             if (prior is not None and prior[0] is points and prior[1] == content.scan_stride
@@ -132,10 +130,10 @@ class Scene:
             self._register(key, (name,), (points, content.scan_stride, transform, colour, size, content.scan_opacity))
 
     def _draw_clouds(self, clouds, expected):
-        for index, cloud in enumerate(clouds):
+        for cloud in clouds:
             key = ("cloud", cloud.key)
             expected.add(key)
-            name = self._name("cloud", key, index)
+            name = self._name(key)
             prior = self._items.get(key)
             if prior is not None and prior.front == cloud.front and np.array_equal(prior.points, cloud.points):
                 if (prior.colour, prior.size) != (cloud.colour, cloud.size):
@@ -147,10 +145,10 @@ class Scene:
 
     def _draw_points(self, points, expected):
         separate_labels = []
-        for index, point in enumerate(points):
+        for point in points:
             key = ("point", point.key)
             expected.add(key)
-            name = self._name("pt", key, index)
+            name = self._name(key)
             if point.symbol is not None:
                 self._symbol(point, key, name)
             else:
@@ -180,7 +178,7 @@ class Scene:
             if (prior.colour, prior.size) != (point.colour, point.size):
                 self._point_style(name, point.colour, point.point_size)
                 if point.bare_label:
-                    self.foreground.actors[label_name].GetTextProperty().SetColor(*Color(point.colour).float_rgb)
+                    self.actors_for("point", point.key)[-1].GetTextProperty().SetColor(*Color(point.colour).float_rgb)
         else:
             self._remove(key)
             self._point_actor(name, np.asarray(point.position, float)[None], point.colour, point.point_size,
@@ -197,7 +195,7 @@ class Scene:
         if prior == geometry:
             return
         self._remove(key)
-        name = f"{ACTOR_PREFIX}labels"
+        name = self._name(key)
         actor = self.plotter.add_point_labels(np.array([point.position for point in points], float),
                                               [point.label for point in points],
                                               name=name, font_size=11, shape_opacity=0.6, always_visible=True,
@@ -207,14 +205,14 @@ class Scene:
         self._register(key, (f"{name}-labels", f"{name}-points"), geometry)
 
     def _draw_arrows(self, arrows, expected):
-        for index, arrow in enumerate(arrows):
+        for arrow in arrows:
             direction = np.asarray(arrow.end, float) - np.asarray(arrow.start, float)
             length = np.linalg.norm(direction)
             if length <= 0:
                 continue
             key = ("arrow", arrow.key)
             expected.add(key)
-            name = self._name("arrow", key, index)
+            name = self._name(key)
             prior = self._items.get(key)
             if (prior is not None and prior.width == arrow.width
                     and np.array_equal(prior.start, arrow.start) and np.array_equal(prior.end, arrow.end)):
@@ -230,11 +228,11 @@ class Scene:
             self._register(key, (name,), arrow)
 
     def _draw_strokes(self, category, strokes, expected):
-        for index, stroke in enumerate(strokes):
+        for stroke in strokes:
             if len(stroke.points) < 2:
                 continue
             key = (category, stroke.key)
-            name = self._name(category, key, index)
+            name = self._name(key)
             expected.add(key)
             prior = self._items.get(key)
             if (prior is not None and (prior.front, prior.closed) == (stroke.front, stroke.closed)
@@ -254,6 +252,11 @@ class Scene:
                     self.foreground.put(name, actor)
             self._register(key, (name,), stroke)
 
+    @property
+    def section_actors(self):
+        """Actors of the current section lines."""
+        return tuple(self._actor(name) for name in self._overlays)
+
     def draw_overlay(self, lines):
         """Update the section lines without changing anything else in view."""
         for name in self._overlays:
@@ -261,7 +264,7 @@ class Scene:
         self._overlays = []
         for index, points in enumerate(lines):
             if len(points) >= 2:
-                name = f"{ACTOR_PREFIX}ovl{index}"
+                name = self._name(("section", index))
                 self.plotter.add_mesh(lines_from_points(points), name=name,
                                       color=SECTION_COLOURS[index % len(SECTION_COLOURS)], line_width=4,
                                       reset_camera=False, pickable=False, render=False)

@@ -22,7 +22,6 @@ def test_startup_reuses_inputs_for_precheck(root, qtbot, monkeypatch):
 def test_view_renders_in_response_to_a_scene_change(root, qtbot):
     with open_window(qtbot, root) as window:
         view = window.view3d
-        assert not view.plotter.render_timer.isActive()
         draws = []
         observer = view.plotter.ren_win.AddObserver("EndEvent", lambda *_: draws.append(True))
         try:

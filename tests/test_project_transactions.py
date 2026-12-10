@@ -85,7 +85,7 @@ def test_second_open_cannot_edit_the_project(tmp_path):
 
 
 def test_completing_a_compare_enables_registration_buttons(qtbot, window, qapp):
-    window._start("compare", lambda _: None, lambda _: None)
+    window.start_job("compare", lambda _: None, lambda _: None)
     assert not window.summary.buttons["Adjust"].isEnabled()
     wait_for_result(qtbot, lambda: "compare" not in window.jobs, timeout=30_000)
     assert window.summary.buttons["Adjust"].isEnabled()
@@ -145,3 +145,24 @@ def test_read_only_window_disables_adjust_and_leaves_settings_unchanged(window, 
         assert (root / "settings.json").read_bytes() == settings
     finally:
         other.close()
+
+
+def test_saving_an_adjustment_keeps_the_inputs_read_by_its_worker(qtbot, window, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+
+    from cloudet.data.input_versions import input_versions
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.solutions import load_solutions
+
+    root = window.project_root
+    calculated_with = input_versions(root)
+    window.adjust()
+    wait_for_result(qtbot, lambda: window.pending is not None)
+
+    save_markers(root, MarkerSet([Observation("a", "T1", (0, 0, 0))], sigma_mm=0.03))
+    assert input_versions(root)["markers"] != calculated_with["markers"]
+
+    monkeypatch.setattr(window, "run_dialog", lambda _dialog: QDialog.Accepted)
+    window.save_solution()
+
+    assert load_solutions(root)[-1].inputs == calculated_with

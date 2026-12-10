@@ -17,7 +17,7 @@ from cloudet.gui.common.frame import (
 )
 from cloudet.gui.common.messages import WindowActions, show_status
 from cloudet.gui.common.viewport import View3D
-from cloudet.gui.common.job_commands import JobCommands
+from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.register.commands import RegistrationCommands
 from cloudet.gui.register.name_rules import NameRules
@@ -25,7 +25,7 @@ from cloudet.gui.register.panes import RegisterPanes
 
 __all__ = ["NewWindow", "run"]
 
-class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, JobCommands, QMainWindow):
+class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QMainWindow):
     def __init__(self, project_dir: str | Path):
         if QGuiApplication.platformName() in ("offscreen", "minimal"):
             # Offscreen Qt cannot reparent native siblings when a dock floats.
@@ -35,19 +35,15 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, Jo
         self.workspace = "register"
         self.mark_host = None
         self.name_rules_dialog = None
-        self.actions = WindowActions(self, self.status, self._mark_action_in_progress)
+        self.actions = WindowActions(self, self.status, self.mark_edit_active)
         self.project_state = ProjectState()
         self.project_state.subscribe(self._project_changed)
         self._project_presence = ProjectPresence()
-        self.precheck_result = None  # the last Pre-check (cloudet.registration.precheck.PreCheck)
-        self.precheck_key = None  # what it was computed for (settings and inputs)
-        self.precheck_before = None  # the Pre-check before it (for other settings or inputs)
-        self.jobs: dict = {}  # "precheck" | "adjust" | "check" -> its running worker
-        self._deferred_finishes = []
-        self._mark_commands = 0
-        self.face_cache: dict = {}  # the overlaps' faces found by Pre-check (they depend on the ICP result only)
-        self.face_d_cache: dict = {}  # a face's d from the ICP's 2 mm points, per ICP result, face and placement
-        self._queued: dict = {}  # a job asked again while it ran: (fn, done) run after it
+        self.initialize_registration()
+        self.job_queue = JobQueue(
+            self, self.project_state, deliver=self.guard, blocked=self.mark_edit_active,
+            closed=lambda: self.closed, changed=lambda: self.summary.sync_buttons(),
+        )
         self.setWindowTitle("cloudet (new window)")
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE + DOCK_SEPARATOR_STYLE)
@@ -79,6 +75,18 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, Jo
         self.layout_states.initialize(self.workspace)
         self._layout_ready = True
         self.set_workspace(self.workspace)
+
+    @property
+    def jobs(self):
+        return self.job_queue.active
+
+    def start_job(self, name, calculate, done, **options):
+        """Run a background calculation and deliver its current result."""
+        self.job_queue.submit(name, calculate, done, **options)
+
+    def mark_edit_active(self) -> bool:
+        host = self.mark_host
+        return host is not None and host.background_operation_pending()
 
     def _select_workspace(self, workspace):
         self.guard(lambda: self.set_workspace(workspace))
@@ -179,6 +187,8 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, Jo
 
     def _show_mark(self, changed: bool) -> None:
         first = self.mark_host is None
+        if first or changed:
+            self.refresh_from_disk(precheck=False)
         if first:
             from cloudet.gui.mark.host import MarkHost
 
@@ -200,21 +210,12 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, Jo
             self.layout().activate()
             self.pages.layout().activate()
             host.layout().activate()
-            default_layout = not host.workspace_panel.restore_workspace_layout("mark")
-            if default_layout:
-                host.workspace_panel.arrange_workspace()
-            host.workspace_panel.bring_back_lost()
-            if first:
-                host.workspace_panel.settle_layout(restore=not default_layout)
-            else:
-                host.layout().activate()
-            self.reload_registration()
+            # Show the docks before loading data so the first camera fit uses their geometry.
+            host.workspace_panel.show_saved_layout()
             if first:
                 host.start_project()
-                host.workspace_panel.settle_layout(restore=not default_layout)
             else:
-                host.reload_registration()
-                host.scans_panel.refresh_marker_rows(reload_disk=True, clouds=False)
+                host.stickers.refresh_marker_rows(reload_disk=True)
         host.activate_shortcuts(True)
         self._show_mark_path()
         self.frame_label.setText("frame: the scan's own (as exported)")
@@ -224,8 +225,12 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, Jo
         self.mark_path.setText(f"Mark · scans/{sid}/ · registration/markers.json")
 
     def _project_changed(self, fields) -> None:
-        if "mark" in fields and self.workspace == "mark" and self.mark_host is not None:
+        if self.workspace != "mark" or self.mark_host is None:
+            return
+        if "mark" in fields:
             self._show_mark_path()
+        if "registration" in fields:
+            self.mark_host.registration_changed()
 
     def status(self, msg: str, timeout: int = 0) -> None:
         # Register jobs can finish after the user has switched to another page.
@@ -273,7 +278,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, Jo
         return dlg.exec()
 
     def closeEvent(self, ev):  # noqa: N802 (Qt's name)
-        """As the old window closes: no result is wanted any more, every worker (a child of the window) is
+        """As the window closes: no result is wanted any more, every worker (a child of the window) is
         asked to stop, then waited for — a QThread destroyed while running aborts the process. Compute overlaps
         stops after the pair it is on (the pairs done are kept, as its Cancel does)."""
         from cloudet.gui.common.workers import Worker

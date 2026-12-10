@@ -95,6 +95,7 @@ class Face(QObject):
 
     def _set_diameter(self, editor):
         self.win.uv_diameter_mm_spin = editor
+        editor.valueChanged.connect(self.win.feature_panel.detection_inputs_changed)
 
     @property
     def plot_widget(self):
@@ -225,7 +226,7 @@ class Face(QObject):
     def _map_completed(self):
         worker = self._map_worker
         work = self._map_jobs.running
-        self.win.outer.finish_job(worker, lambda: self._apply_map(work, worker))
+        self.win.outer.job_queue.finish(worker, lambda: self._apply_map(work, worker))
 
     def _apply_map(self, work, worker):
         self._map_worker = None
@@ -319,7 +320,7 @@ class Face(QObject):
     @Slot()
     def _region_completed(self):
         worker, request = self._region_worker, self._region_jobs.running
-        self.win.outer.finish_job(worker, lambda: self._apply_region(request, worker))
+        self.win.outer.job_queue.finish(worker, lambda: self._apply_region(request, worker))
 
     def _apply_region(self, request, worker):
         self._region_worker = None
