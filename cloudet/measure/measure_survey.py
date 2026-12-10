@@ -15,9 +15,8 @@ from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.markers import load_markers
 from cloudet.data.objects import load_objects
 from cloudet.data.photogrammetry import load_matches, load_photogrammetry
-from cloudet.data.pose_files import PoseSnapshot, read_pose_snapshot
+from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.records import record_inputs
-from cloudet.data.registration_files import transforms_path
 from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.data.store import load_settings
 from cloudet.measure.face_block_fit import FaceChart, MIN_RELIABLE_BLOCKS, fit_block_plane
@@ -25,7 +24,6 @@ from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors
 from cloudet.measure.fitted_face_inputs import scan_groups_dir
 from cloudet.measure.measure_photo import fit_photo_plane, photo_source, survey_photo_inputs
 from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
-from cloudet.register.results import require_converged_solution
 
 
 @dataclass(frozen=True)
@@ -58,19 +56,6 @@ class _SurveyInputs:
     photo: object
     shared: SharedFaceErrors
     records: dict
-
-
-def _survey_pose(root, scans, name):
-    if not name and not transforms_path(root).exists() and len(scans.enabled()) == 1:
-        scan = scans.enabled()[0].id
-        fixed = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {scan: np.eye(4)}, frozenset({scan}))
-        return PoseSnapshot({"adjustment_id": "scan-" + scan, "reference": {"kind": "scan"}}, fixed)
-    snapshot = read_pose_snapshot(root, name)
-    registration = snapshot.registration
-    require_converged_solution(registration)
-    if "converged" in registration and registration["converged"] is not True:
-        raise ValueError("invalid convergence state in the selected solution")
-    return snapshot
 
 
 def _mark_points(inputs, source):
@@ -174,7 +159,7 @@ def measure_survey(project, *, solution=""):
             raise ValueError("Measure needs saved objects and scans")
         settings = load_settings(root)
         suffix = adjustment_suffix(root, solution)
-        snapshot = _survey_pose(root, scans, suffix)
+        snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
         reference = identify_adjustment(root, suffix, snapshot.registration, records)
         clouds = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled()}
         pairs = objects.faces()

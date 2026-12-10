@@ -39,7 +39,7 @@ from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.data.pose_files import (
     PoseSnapshot,
     load_pose_covariance,
-    lone_scan,
+    read_project_pose_snapshot,
     read_pose_snapshot,
 )
 from cloudet.data.files import file_digest_if_readable as source_digest
@@ -222,14 +222,11 @@ def prepare_multiscan_inputs(root: Path, recipe: dict, observations: dict[str, l
                              phase: str, params, face_sigma_mm: float, provenance: dict) -> ReductionInputs:
     """Read the registration and photo uncertainties for already resolved face observations."""
     faces = {alias: [r.face for r in records] for alias, records in observations.items()}
-    lone = lone_scan(root)
-    snapshot = None
+    snapshot = read_project_pose_snapshot(root)
+    reg, pose = snapshot.registration, snapshot.pose
+    lone = snapshot.fixed_scan
     if lone is not None:
-        reg = {"scans": {lone: {"fixed": True}}}
-        pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {lone: np.eye(4)})
-    else:
-        snapshot = read_pose_snapshot(root)
-        reg, pose = snapshot.registration, snapshot.pose
+        snapshot = None
     fixed = frozenset(sid for sid, info in (reg.get("scans") or {}).items() if isinstance(info, dict) and info.get("fixed"))
     fspecs = recipe.get("faces") or {}
     deltas = {}

@@ -22,6 +22,7 @@ class PoseSnapshot:
     photo_names: tuple[str, ...] = ()
     photo_cross: np.ndarray | None = None
     photo_covariance: np.ndarray | None = None
+    fixed_scan: str | None = None
 
     def matches(self, registration: dict | None) -> bool:
         """Tell whether a previously read registration names these poses."""
@@ -148,7 +149,7 @@ def load_pose_covariance(root: str | Path) -> PoseCovariance:
     return read_pose_snapshot(root).pose
 
 
-def lone_scan(root: str | Path) -> str | None:
+def lone_scan(root: str | Path, scans=None) -> str | None:
     """The project's scan when it has exactly one enabled scan and no registration, else None: that scan is
     the frame, held fixed and known exactly (a project of one scan: Mark and Register skipped)."""
     from cloudet.data.scans import load_scans
@@ -156,14 +157,22 @@ def lone_scan(root: str | Path) -> str | None:
     root = Path(root)
     if (transforms_path(root)).exists():
         return None
-    scans = load_scans(root)
+    scans = load_scans(root) if scans is None else scans
     enabled = [] if scans is None else [s.id for s in scans.enabled()]
     return enabled[0] if len(enabled) == 1 else None
 
 
+def read_project_pose_snapshot(root: str | Path, name: str = "", *, scans=None) -> PoseSnapshot:
+    """Read a converged adjustment or use the sole unregistered scan as a fixed frame."""
+    fixed_scan = lone_scan(root, scans) if not name else None
+    if fixed_scan is None:
+        return read_pose_snapshot(root, name)
+    registration = {"adjustment_id": f"scan-{fixed_scan}", "reference": {"kind": "scan"},
+                    "scans": {fixed_scan: {"fixed": True}}}
+    pose = PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {fixed_scan: np.eye(4)}, frozenset({fixed_scan}))
+    return PoseSnapshot(registration, pose, fixed_scan=fixed_scan)
+
+
 def project_pose(root: str | Path) -> PoseCovariance:
-    """The registration's poses and their covariance; a lone scan without one: its own frame, exact."""
-    lone = lone_scan(root)
-    if lone is not None:
-        return PoseCovariance(np.zeros((0, 0)), np.zeros(3), {}, {lone: np.eye(4)})
-    return load_pose_covariance(root)
+    """The project's poses and their covariance, including the single-scan frame."""
+    return read_project_pose_snapshot(root).pose
