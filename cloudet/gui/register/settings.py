@@ -196,7 +196,7 @@ class RegisterSettings:
         def describe(_cancelled):
             return settings_effects(root, scans, doc, current, saved)
 
-        self.win.start_job("Register settings effects", describe, lambda result: self._show_effect(saved, result))
+        self.win.job_queue.submit("Register settings effects", describe, lambda result: self._show_effect(saved, result))
         if saved.rules.review_band_mm != current.rules.review_band_mm and self.win.face_review.look is not None:
             self.win.scans_tab.refresh_review()
 

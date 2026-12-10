@@ -13,9 +13,7 @@ from cloudet.mark.constants import SYNC_GROUP_DISPLAY_POINTS
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.errors import report_exception
 from cloudet.gui.common.one_at_a_time import OneAtATime
-from cloudet.gui.common.coordinates import to_view_points
 from cloudet.gui.common.scene_content import CloudMark, MeshMark
-from cloudet.gui.mark.state import frame_key
 
 
 class _GroupDisplayJob:
@@ -109,18 +107,16 @@ class RenderPanel:
         display = self.win.state.base_display_xyz
         if display is None:
             return
-        frame = self.win.state.view_frame
         size = float(self.win.state.settings.view.base_point_size)
-        key = (_ref(points), _ref(display), frame_key(frame))
+        key = (_ref(points), _ref(display))
         old = self._base_key
-        if old is not None and old[0]() is points and old[1]() is display and old[2] == key[2]:
+        if old is not None and old[0]() is points and old[1]() is display:
             if self._base.size != size:
                 self._base = replace(self._base, size=size)
             return
-        xyz = to_view_points(frame, display)
-        self._base = CloudMark("base", xyz, (0.82, 0.82, 0.82), size, name="base", pickable=True)
+        self._base = CloudMark("base", display, (0.82, 0.82, 0.82), size, name="base", pickable=True)
         self._base_key = key
-        self.win.state.set_display_point_count(len(xyz))
+        self.win.state.set_display_point_count(len(display))
 
     def _sync_active_box(self):
         """Keep the active outline until its group, basis or selection changes."""
@@ -132,7 +128,7 @@ class RenderPanel:
             basis = None if p is None else self.win.edits.aux_peek(p).get("uv_basis")
             selection = self.win.outer.project_state.mark.view()
             key = (g["id"], _ref(g["indices"]), _ref(g.get("fit")), _ref(basis), _ref(points),
-                   (selection.focus, selection.plane_index, selection.circle_index), frame_key(self.win.state.view_frame))
+                   (selection.focus, selection.plane_index, selection.circle_index))
         old = self._box_key
         if old is None and key is None:
             return
@@ -162,12 +158,6 @@ class RenderPanel:
             outlines.append(box)
         return tuple(outlines)
 
-    def _to_view(self, mesh):
-        """``mesh`` moved into the view frame (when there is one)."""
-        if self.win.state.view_frame is not None:
-            mesh.points = to_view_points(self.win.state.view_frame, np.asarray(mesh.points, dtype=np.float64))
-        return mesh
-
     def _circle_outline(self, entry, *, active):
         """A circle as a ring: the active one a tube (VTK ignores line_width on polylines), others thin."""
         from cloudet.data.schema import circle_from_json
@@ -183,8 +173,6 @@ class RenderPanel:
         v = np.cross(n, u)
         theta = np.linspace(0.0, 2.0 * np.pi, 96 if active else 64)
         ring = cir.center + 0.5 * float(cir.diameter_mm) * (np.cos(theta)[:, None] * u + np.sin(theta)[:, None] * v)
-        if self.win.state.view_frame is not None:
-            ring = to_view_points(self.win.state.view_frame, ring)
         poly = pv.lines_from_points(ring, close=True)
         name = f"active_circle_overlay_{ci}"
         if active:
@@ -215,7 +203,7 @@ class RenderPanel:
         tf = np.eye(4, dtype=np.float64)
         tf[:3, 0], tf[:3, 1], tf[:3, 2], tf[:3, 3] = u_ax, v_ax, n_ax, center
         box.transform(tf, inplace=True)
-        return MeshMark("active_plane_bbox", self._to_view(box), "#1a4a9a", width=2.5,
+        return MeshMark("active_plane_bbox", box, "#1a4a9a", width=2.5,
                         style="wireframe", name="active_plane_bbox")
 
     def _sync_groups(self):
@@ -225,7 +213,6 @@ class RenderPanel:
         self._prune_group_xyz()
         view = self.win.state.settings.view
         settings = self._group_display_settings()
-        frame = frame_key(self.win.state.view_frame)
         for group in self.win.edits.groups:
             group_id = group["id"]
             if not self._group_visible(group):
@@ -233,7 +220,7 @@ class RenderPanel:
             active = group_id == self.win.edits.active_group_id
             size = float(view.active_point_size if active else view.inactive_point_size)
             previous = self._group_marks.get(group_id)
-            key = (_ref(group["indices"]), _ref(self.win.state.full_points), frame, settings)
+            key = (_ref(group["indices"]), _ref(self.win.state.full_points), settings)
             if previous is not None:
                 old_key, cloud = previous
                 same_inputs = (old_key[0]() is group["indices"] and old_key[1]() is self.win.state.full_points
@@ -250,7 +237,7 @@ class RenderPanel:
             else:
                 name = f"group_{group_id:03d}"
                 colour = tuple(float(component) for component in group["color"])
-                cloud = CloudMark(group_id, to_view_points(self.win.state.view_frame, xyz), colour, size, name=name)
+                cloud = CloudMark(group_id, xyz, colour, size, name=name)
                 marks[group_id] = (key, cloud)
         self._group_marks = marks
         if missing:

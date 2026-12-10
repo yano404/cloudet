@@ -125,7 +125,7 @@ class OverlapCard:
                 self.show_look(look)
 
         self.win.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …")
-        self.win.start_job("look", lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache), done, inputs=request)
+        self.win.job_queue.submit("look", lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache), done, inputs=request)
 
     def show_look(self, look):
         """Show the ICP faces, then fill their table as measurements arrive."""
@@ -197,7 +197,7 @@ class OverlapCard:
                 self._fill_card()
                 self._next_difference(look, index + 1)
 
-        self.win.start_job("faced", lambda cancelled: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
+        self.win.job_queue.submit("faced", lambda cancelled: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
                                                               cancelled, only={index}), done)
 
     def _difference_text(self, index, placement):

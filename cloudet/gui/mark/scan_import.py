@@ -111,7 +111,6 @@ class ScanImport:
             self.scans.switch_scan(ids[0])
         else:
             self.win.groups_panel.refresh_tree()
-        self.win.state.signals.notify(self.win.state.signals.project_changed)  # its scans changed
         return ids
 
     def _edit_scans(self, proposed):

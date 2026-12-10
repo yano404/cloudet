@@ -76,7 +76,7 @@ def open_window(qtbot, root: Path, *, wait_for_register=True):
     window.show()
     try:
         if wait_for_register:
-            wait_for_result(qtbot, lambda: not window.jobs and window.objects_tab.worker is None)
+            wait_for_result(qtbot, lambda: not window.job_queue.active and window.objects_tab.worker is None)
         yield window
     finally:
         if window.mark_page is not None and window.mark_page.outer.project_state.mark is not None:

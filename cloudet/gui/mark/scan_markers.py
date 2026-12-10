@@ -6,9 +6,7 @@ import pyvista as pv
 from cloudet.data.layout import PHASE_REGISTER
 from cloudet.data.markers import load_markers
 from cloudet.data.schema import circle_from_json
-from cloudet.gui.common.coordinates import to_view_points
 from cloudet.gui.common.scene_content import CloudMark, MeshMark, ScreenLabels
-from cloudet.gui.mark.state import frame_key
 
 # Marks use the open scan's colour.
 OPEN_SCAN_COLOUR = "#d1d1d1"
@@ -119,7 +117,7 @@ class ScanMarkers:
     def scene_geometry(self):
         """Return the rims, contact marks and labels in the scan's current frame."""
         scan = self.win.state.open_scan
-        signature = scan, frame_key(self.win.state.view_frame), self.win.state.settings.view.active_point_size
+        signature = scan, self.win.state.settings.view.active_point_size
         if self._marker_view_inputs != signature:
             self._geometry = self._scan_geometry(scan) if scan is not None else ((), (), ())
             self._marker_view_inputs = signature
@@ -131,12 +129,9 @@ class ScanMarkers:
         clouds, meshes = [], []
         anchors, names = [], []
 
-        def place(points):
-            return to_view_points(self.win.state.view_frame, points)
-
         points, lines, centers, labels = _rings(self._sticker_circles(scan))
         if points is not None:
-            rim = pv.PolyData(place(points))
+            rim = pv.PolyData(points)
             rim.lines = lines
             meshes.append(MeshMark(("rims", scan), rim, colour, width=2.0))
             anchors.extend(centers)
@@ -145,12 +140,12 @@ class ScanMarkers:
         if cones:
             centers = np.asarray([observation.xyz for observation in cones], dtype=np.float64)
             points, lines = _cone_axes(centers)
-            cross = pv.PolyData(place(points))
+            cross = pv.PolyData(points)
             cross.lines = lines
             meshes.append(MeshMark(("cones", scan), cross, colour, width=2.5))
-            clouds.append(CloudMark(("cone centers", scan), place(centers), colour,
+            clouds.append(CloudMark(("cone centers", scan), centers, colour,
                                     max(10.0, float(style.active_point_size) * 2.0), spheres=True))
             anchors.extend(centers)
             names.extend(f"{scan}:{observation.marker}" for observation in cones)
-        labels = (ScreenLabels(scan, tuple(place(np.vstack(anchors))), tuple(names)),) if anchors else ()
+        labels = (ScreenLabels(scan, tuple(np.vstack(anchors)), tuple(names)),) if anchors else ()
         return tuple(clouds), tuple(meshes), labels

@@ -106,7 +106,7 @@ class ReviewOperations:
                 show(request, *result)
 
         view.begin_calculation(request, request.placement)
-        window.start_job("review", request.calculate, done, inputs=inputs,
+        window.job_queue.submit("review", request.calculate, done, inputs=inputs,
                          on_finished=lambda: view.end_calculation(request))
 
     def _present(self, request, result, look, current):

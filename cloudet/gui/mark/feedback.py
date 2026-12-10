@@ -33,22 +33,10 @@ class MarkFeedback:
             return f"compute: numpy ({short})"
         return "compute: numpy"
 
-    def _frame_status_text(self) -> str:
-        fr = self.state.view_frame
-        if fr is None:
-            return "frame: survey"
-        axis = fr.axis_id or "?"
-        origin = fr.origin_id or "?"
-        extra = ", flip" if fr.flip_z else ""
-        if fr.yaw_id and fr.yaw_to:
-            tag = "n:" if fr.yaw_kind == "plane" else ""
-            extra += f", {tag}{fr.yaw_id}→{fr.yaw_to.upper()}"
-        return f"frame: aligned ({axis}, {origin}{extra})"
-
     def ready_text(self) -> str:
         ready = "Ready"
         ready += f"  |  {self._compute_status_suffix()}"
-        ready += f"  |  {self._frame_status_text()}"
+        ready += "  |  frame: survey"
         if self.state.vtk_log_path is not None:
             ready += f"  |  VTK messages -> {self.state.vtk_log_path}"
         ready += f"  |  fit timing -> {self.state.fit_log_path}"

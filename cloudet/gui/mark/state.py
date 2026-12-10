@@ -9,50 +9,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QObject, Signal
 
 from cloudet.data.spatial_cache import display_key
 from cloudet.gui.common.qt_helpers import route_vtk_messages_to_file
-
-class WindowSignals(QObject):
-    """What the window shares changed: panels connect to these instead of calling each other.
-
-    * ``project_changed``: another project (``project_root``, ``scans``) or its scans changed;
-    * ``open_scan_changed``: another scan is open (``open_scan``, ``phase``);
-    * ``edit_state_changed(change)``: the model's edit state changed (after the window has followed it).
-    """
-
-    project_changed = Signal()
-    open_scan_changed = Signal()
-    edit_state_changed = Signal(object)
-
-    # A listener's exception would stop at Qt (sys.excepthook) and the action that changed the state
-    # would carry on as if it had succeeded. Panels connect with listen() and the state's owner emits
-    # with notify(): every listener runs, then the first exception is raised again in the notifier,
-    # where guard reports it like any error of the action (the review of stage 3).
-    _caught: list | None = None
-
-    def listen(self, signal, slot) -> None:
-        """Connect ``slot`` to ``signal`` (one of the above) so that its errors reach :meth:`notify`."""
-        def run(*args):
-            try:
-                slot(*args)
-            except BaseException as e:  # noqa: BLE001 - handed to the notifier, raised there
-                if self._caught is None:
-                    raise
-                self._caught.append(e)
-
-        signal.connect(run)
-
-    def notify(self, signal, *args) -> None:
-        """Emit ``signal``; raise the first exception any listener raised (after all have run)."""
-        outer, self._caught = self._caught, []
-        try:
-            signal.emit(*args)
-        finally:
-            caught, self._caught = self._caught, outer
-        if caught:
-            raise caught[0]
 
 def _no_points() -> np.ndarray:
     a = np.zeros((0, 3))
@@ -70,12 +29,6 @@ class LoadedCloud:
     display_key: tuple | None = None
     grid: Any = None
 
-def frame_key(frame) -> tuple | None:
-    """The view frame by value (renaming the entities it was made from changes nothing drawn)."""
-    if frame is None:
-        return None
-    return (frame.origin.tobytes(), frame.rotation.tobytes())
-
 _EMPTY_CLOUD = LoadedCloud(points=_no_points())
 
 class MarkState:
@@ -83,7 +36,6 @@ class MarkState:
 
     def __init__(self, project):
         self.project = project
-        self.signals = WindowSignals()
 
     def set_view_listener(self, *, prepare, sync):
         """Connect the scan's display preparation and scene publication."""
@@ -93,7 +45,6 @@ class MarkState:
     # -- project and edit state -------------------------------------------
     project_dir: Path | None = None
     settings: Any = None
-    view_frame: Any = None
     vtk_log_path: Path | None = None
     fit_log_path: Path | None = None
     old_single_project: bool = False
@@ -202,7 +153,7 @@ class MarkState:
         return True
 
     # -- the 3D view's inputs changed ---------
-    # The owners of what the view shows (cloud, view frame, display settings, solo, u-v, edit
+    # The owners of what the view shows (cloud, display settings, solo, u-v, edit
     # state) say so here after writing; the window's listeners then make the view match.
     _view_prepare: Any = None  # makes derived data the listeners draw (display points)
     _view_sync: Any = None  # publish the scene after display points are ready

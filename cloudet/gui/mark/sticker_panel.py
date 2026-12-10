@@ -32,7 +32,6 @@ class StickerPanel:
         self.table = None
         self.export_pending = False
         self._prepared_export = None
-        window.state.signals.listen(window.state.signals.edit_state_changed, self._edit_state_changed)
 
     def begin_project(self, root):
         """Read whether the saved groups still require a sticker export."""
@@ -54,7 +53,7 @@ class StickerPanel:
             text += f"; {not_written} circle(s) not written (Markers table, Status)"
         return text
 
-    def _edit_state_changed(self, change) -> None:
+    def edit_changed(self, change) -> None:
         """Previews that show groups of all scans (marker counts, rings, table)."""
         if change.kinds - {"view"}:
             self.refresh_marker_rows()

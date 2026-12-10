@@ -288,7 +288,7 @@ class Positions:
 
         self.compute_btn.setEnabled(False)
         inputs = self.win.project_state.request("overlaps")
-        self.win.start_job("overlaps", lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
+        self.win.job_queue.submit("overlaps", lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
                            self._computed, inputs=inputs, on_finished=self.sync_compute_button, error_label="overlaps not computed")
 
     def sync_compute_button(self):
@@ -298,7 +298,7 @@ class Positions:
     @property
     def worker(self):
         """Return the active overlap calculation, if any."""
-        return self.win.jobs.get("overlaps")
+        return self.win.job_queue.active.get("overlaps")
 
     def _computed(self, edges) -> None:
         self.refresh()

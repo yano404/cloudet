@@ -34,10 +34,10 @@ def select_overlap(window):
 def show_review(qtbot, window):
     """Select the first available face and open its Review."""
     select_overlap(window)
-    wait_for_result(qtbot, lambda: not window.jobs)
+    wait_for_result(qtbot, lambda: not window.job_queue.active)
     assert window.card_table.rowCount() > 0, window.card.toolTip()
     window.card_table.selectRow(0)
-    wait_for_result(qtbot, lambda: not window.jobs and window.face_review.review.face is not None)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.face_review.review.face is not None)
     return window.face_review.review
 
 
@@ -70,7 +70,7 @@ def test_applying_band_recomputes_the_displayed_review(qtbot, overlap_window):
     messages = []
     window.statusBar().messageChanged.connect(messages.append)
     settings.apply_btn.click()
-    wait_for_result(qtbot, lambda: not window.jobs and review.face is not before)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and review.face is not before)
     assert window.face_review.what() == shown
     assert load_settings(window.project_root).rules.review_band_mm == 1.5
     assert any("Review updated with points within 1.5 mm" in message for message in messages)
@@ -100,7 +100,7 @@ def test_saving_an_adjustment_leaves_the_measure_solution_in_use(qtbot, register
     window = register
     used = measure_solution(window.project_root)
     window.summary.buttons["Adjust"].click()
-    wait_for_result(qtbot, lambda: not window.jobs and window.pending is not None)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.pending is not None)
 
     def name_solution(dialog):
         assert isinstance(dialog, QInputDialog)
@@ -215,7 +215,7 @@ def test_comparing_two_solutions_reports_start_and_result(qtbot, saved_solutions
     start_comparison(saved_solutions)
     assert any(message.startswith("Comparing") and "Cones alone" in message and "Combined" in message
                for message in messages)
-    wait_for_result(qtbot, lambda: not window.jobs and window.view3d.worker is None)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.view3d.worker is None)
     assert window.compare_view.res is not None
     assert any(message.startswith("Compared") for message in messages)
 
@@ -223,7 +223,7 @@ def test_comparing_two_solutions_reports_start_and_result(qtbot, saved_solutions
 @pytest.fixture
 def comparison(qtbot, saved_solutions):
     window = start_comparison(saved_solutions)
-    wait_for_result(qtbot, lambda: not window.jobs and window.view3d.worker is None)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.view3d.worker is None)
     assert window.compare_view.res is not None
     return window
 

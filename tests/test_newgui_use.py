@@ -45,7 +45,7 @@ def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
                                    2.0, unmatched_photo=["ZBL1D11"]))
     w = NewWindow(root)
     w.raise_errors = True
-    wait_for_result(qtbot, lambda: not w.jobs and w.precheck_result is not None, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and w.precheck_result is not None, timeout=60_000)
     yield w
     w.close()
 
@@ -75,8 +75,8 @@ def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_
     _tick(w, key, False)  # no note typed: no reason
     got = load_edge_exclusions(w.project_root)
     assert [(e.scans, e.reason) for e in got] == [(("a", "b"), "")] and got[0].date  # the date kept
-    assert w.precheck_stale() or "precheck" in w.jobs  # runs again
-    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    assert w.precheck_stale() or "precheck" in w.job_queue.active  # runs again
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.precheck_stale(), timeout=60_000)
     assert all((o.source, o.target) != ("a", "b") for o in w.precheck_result.overlaps)  # left out of the next
     from cloudet.register.precheck import changes
 

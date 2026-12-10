@@ -19,9 +19,9 @@ def test_moving_a_section_keeps_the_map_and_cloud(overlap_window, qtbot):
     window = overlap_window
     tab(window.tabs, "Positions")
     window.scans_tab.select_overlap(("a", "b"))
-    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     window.card_table.selectRow(0)
-    qtbot.waitUntil(lambda: window.face_review.current and not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: window.face_review.current and not window.job_queue.active, timeout=120_000)
     review = window.face_review.review
     legend = review.plots.legend_list.item(0)
     map_items = [item for item in review.plots.proj_plot.items() if isinstance(item, ImageItem)]
@@ -66,7 +66,7 @@ def test_nonreviewable_face_supersedes_pending_selection(overlap_window, monkeyp
     monkeypatch.setattr(overlap_review, "look_at_overlap", with_curved_face)
     monkeypatch.setattr(overlap_review, "face_review", hold_face)
     window.scans_tab.select_overlap(("a", "b"))
-    qtbot.waitUntil(lambda: window.card_table.rowCount() == 2 and not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: window.card_table.rowCount() == 2 and not window.job_queue.active, timeout=120_000)
     try:
         window.card_table.selectRow(0)
         qtbot.waitUntil(started.is_set)
@@ -74,7 +74,7 @@ def test_nonreviewable_face_supersedes_pending_selection(overlap_window, monkeyp
         assert "not for this surface" in window.statusBar().currentMessage()
     finally:
         release.set()
-    qtbot.waitUntil(lambda: not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
     assert not window.face_review.current
     assert not window.view3d.overlay_lines
 
@@ -105,7 +105,7 @@ def test_placement_changes_when_its_result_arrives(displayed_review, qtbot, monk
         assert not view.place["alone"].isChecked()
     finally:
         release.set()
-    qtbot.waitUntil(lambda: not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
     assert view.place["alone"].isChecked()
     assert "ICP only =" in view.head.toolTip()
 
@@ -123,7 +123,7 @@ def test_failed_placement_keeps_the_displayed_result(displayed_review, qtbot, mo
 
     monkeypatch.setattr(overlap_review, "face_review", refuse)
     view.place["alone"].click()
-    qtbot.waitUntil(lambda: not window.jobs)
+    qtbot.waitUntil(lambda: not window.job_queue.active)
     assert window.errors == ["review: the solution changed"]
     window.errors.clear()
     for message in window.findChildren(QMessageBox):
@@ -143,9 +143,9 @@ def _without_blocks(root, archive):
 def _open_review_face(window, qtbot):
     tab(window.tabs, "Positions")
     window.scans_tab.select_overlap(("a", "b"))
-    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     window.card_table.selectRow(0)
-    qtbot.waitUntil(lambda: window.face_review.current and not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: window.face_review.current and not window.job_queue.active, timeout=120_000)
 
 
 def test_opening_review_prepares_missing_blocks(overlap_window, tmp_path, qtbot):
@@ -181,7 +181,7 @@ def test_overlap_use_can_change_while_review_builds_blocks(overlap_window, tmp_p
     _without_blocks(root, tmp_path / "previous-blocks")
     tab(window.tabs, "Positions")
     window.scans_tab.select_overlap(("a", "b"))
-    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     original = plyio.iter_ply_xyz
     entered, release = Event(), Event()
 
@@ -197,10 +197,10 @@ def test_overlap_use_can_change_while_review_builds_blocks(overlap_window, tmp_p
         qtbot.waitUntil(entered.is_set)
         window.card_check.setChecked(False)
         assert any(entry.scans == ("a", "b") for entry in load_edge_exclusions(root))
-        assert "review" in window.jobs
+        assert "review" in window.job_queue.active
     finally:
         release.set()
-    qtbot.waitUntil(lambda: not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
 
 
 def test_review_reads_point_files_when_blocks_will_not_fit(displayed_review, tmp_path, qtbot, monkeypatch):
@@ -214,7 +214,7 @@ def test_review_reads_point_files_when_blocks_will_not_fit(displayed_review, tmp
     _without_blocks(root, tmp_path / "previous-blocks")
     monkeypatch.setattr(block_cache, "disk_usage", lambda _path: SimpleNamespace(free=0))
     window.face_review.place["joint"].click()
-    qtbot.waitUntil(lambda: not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
 
     assert window.face_review.current
     assert tuple(window.face_review.rows) == expected
@@ -229,7 +229,7 @@ def test_closing_during_block_preparation_skips_the_point_file_read(overlap_wind
     _without_blocks(window.project_root, tmp_path / "previous-blocks")
     tab(window.tabs, "Positions")
     window.scans_tab.select_overlap(("a", "b"))
-    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.jobs, timeout=120_000)
+    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     entered, release = Event(), Event()
     reads = []
 
@@ -248,7 +248,7 @@ def test_closing_during_block_preparation_skips_the_point_file_read(overlap_wind
     window.card_table.selectRow(0)
     try:
         qtbot.waitUntil(entered.is_set)
-        worker = window.jobs["review"]
+        worker = window.job_queue.active["review"]
         stop = worker.stop
 
         def cancel():

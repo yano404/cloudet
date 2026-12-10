@@ -200,7 +200,7 @@ def test_precheck_reports_its_progress(qtbot, register):
     register.statusBar().messageChanged.connect(messages.append)
     register.summary.buttons["Pre-check"].click()
     assert any("pre-check" in message.lower() and "running" in message.lower() for message in messages)
-    wait_for_result(qtbot, lambda: not register.jobs)
+    wait_for_result(qtbot, lambda: not register.job_queue.active)
     assert "determined" in register.statusBar().currentMessage()
 
 
@@ -248,7 +248,7 @@ def test_close_waits_for_a_cancelled_job(qtbot, register, monkeypatch):
         return None
 
     monkeypatch.setattr(Job, "stop", stop)
-    register.start_job("test computation", work, applied.append)
+    register.job_queue.submit("test computation", work, applied.append)
     assert entered.wait(10)
     assert register.close()
     assert finished.is_set()

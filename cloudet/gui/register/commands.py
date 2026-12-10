@@ -17,7 +17,7 @@ class RegistrationCommands:
         self.face_d_cache = {}
 
     def busy(self) -> bool:
-        return any(k in self.jobs for k in ("adjust", "check", "compare"))
+        return any(k in self.job_queue.active for k in ("adjust", "check", "compare"))
 
     def _precheck_key(self):
         from dataclasses import asdict
@@ -26,7 +26,7 @@ class RegistrationCommands:
                 self.project_state.registration_versions())
 
     def precheck_stale(self) -> bool:
-        return "precheck" in self.jobs or self.precheck_result is None or self.precheck_key != self._precheck_key()
+        return "precheck" in self.job_queue.active or self.precheck_result is None or self.precheck_key != self._precheck_key()
 
     def run_precheck(self) -> None:
         """Read the current settings and inputs before a manual Pre-check."""
@@ -51,7 +51,7 @@ class RegistrationCommands:
             self.status(message)
             return
         params, key = self.settings.registration, self._precheck_key()
-        if "precheck" in self.jobs and self._precheck_submitted == key:
+        if "precheck" in self.job_queue.active and self._precheck_submitted == key:
             return
         self._precheck_submitted = key
         self.status_now("Pre-check: running …")
@@ -59,7 +59,7 @@ class RegistrationCommands:
         if self.precheck_result is not None:
             self.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.face_cache
-        self.start_job("precheck", lambda cancelled: precheck(root, params, face_cache=cache, cancelled=cancelled),
+        self.job_queue.submit("precheck", lambda cancelled: precheck(root, params, face_cache=cache, cancelled=cancelled),
                        lambda result: self._prechecked(result, key),
                        inputs=self.project_state.request("precheck", versions=key), on_error=self._precheck_failed)
 
@@ -121,7 +121,7 @@ class RegistrationCommands:
             self.summary.fill()
             self.table.fill()
 
-        self.start_job("adjust", lambda _: adjustment_with_inputs(root, params), done,
+        self.job_queue.submit("adjust", lambda _: adjustment_with_inputs(root, params), done,
                     inputs=self.project_state.request("adjust", versions=key), queue=False)
 
     def check_target(self):
@@ -160,7 +160,7 @@ class RegistrationCommands:
                         f"in {leave_one_out_path(root, name).name} with the solution's id; the solution unchanged")
             self.reload_registration()
 
-        self.start_job("check", lambda cancelled: leave_one_out(root, params, cancelled=cancelled, name=name,
+        self.job_queue.submit("check", lambda cancelled: leave_one_out(root, params, cancelled=cancelled, name=name,
                                                              progress=lambda m, f: None), done,
                     inputs=self.project_state.request("check", (name,), key), queue=False)
 
@@ -220,6 +220,6 @@ class RegistrationCommands:
             if self.view3d.worker is None:
                 self.status(f"Compared {labels[0]} and {labels[1]}")
 
-        self.start_job("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
+        self.job_queue.submit("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
                                                                    cancelled=cancelled), done,
                     inputs=self.project_state.request("compare", pair, key), queue=False)

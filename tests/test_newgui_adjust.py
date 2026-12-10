@@ -51,7 +51,7 @@ def window(qtbot, qapp, project):
 
     w = NewWindow(project)
     w.raise_errors = True
-    wait_for_result(qtbot, lambda: not w.jobs and w.precheck_result is not None, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and w.precheck_result is not None, timeout=60_000)
     yield w
     w.close()
 
@@ -88,12 +88,12 @@ def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(qtbot
     assert w.precheck_result.ok and w.summary.buttons["Adjust"].isEnabled()
     w.summary.boxes["use_edges"].setChecked(False)  # the settings row
     assert load_settings(w.project_root).registration.use_edges is False  # saved in the project's settings
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert not w.precheck_result.ok and set(w.precheck_result.undetermined) == {"b", "c"}
     assert not w.summary.buttons["Adjust"].isEnabled()
     assert "not linked" in w.summary.buttons["Adjust"].toolTip()
     w.summary.boxes["use_edges"].setChecked(True)
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert w.precheck_result.ok and w.summary.buttons["Adjust"].isEnabled()
 
 
@@ -103,11 +103,11 @@ def test_leaving_overlaps_out_runs_the_precheck_again(qtbot, window, qapp):
     w.tabs.setCurrentWidget(w.scans_tab.page)
     w.scans_tab.exclude(("a", "b"), "test: left out")
     w.scans_tab.exclude(("a", "c"), "test: left out")
-    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.precheck_stale(), timeout=60_000)
     assert not w.precheck_result.ok and set(w.precheck_result.undetermined) == {"b", "c"}
     assert not w.summary.buttons["Adjust"].isEnabled()
     w.scans_tab.include(("a", "c"))
-    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.precheck_stale(), timeout=60_000)
     assert w.precheck_result.ok
 
 
@@ -122,7 +122,7 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(qtbot
     w.summary.buttons["Adjust"].click()
     assert w.busy()  # off the UI thread
     assert w.statusBar().currentMessage() == "Adjusting …"
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     res, doc, versions = w.pending
     ref = adjust_project(w.project_root, load_settings(w.project_root).registration, save=False)
     for s, T in ref.adjustment.transforms.items():
@@ -145,7 +145,7 @@ def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
     w = window
     w.summary.buttons["Pre-check"].click()
     assert w.statusBar().currentMessage() == "Pre-check: running …"
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert w.precheck_dock.isVisibleTo(w) and not w.precheck_dock.property("stale")
     t = w.precheck_view.table
     cells = [t.item(i, 0).text() for i in range(t.rowCount())]
@@ -163,9 +163,9 @@ def test_closing_during_adjust_waits_for_it(qtbot, qapp, project):
 
     w = NewWindow(project)
     w.raise_errors = True
-    wait_for_result(qtbot, lambda: not w.jobs and w.precheck_result is not None, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and w.precheck_result is not None, timeout=60_000)
     w.adjust()
-    job = w.jobs["adjust"]
+    job = w.job_queue.active["adjust"]
     w.close()  # asks it to stop and waits: no thread destroyed while running
     assert job.isFinished() and w.pending is None  # its result is not wanted any more
 
@@ -204,7 +204,7 @@ def adjusted(qtbot, qapp, project):
     save_settings(project, replace(s, detection=replace(s.detection, local_radius_mm=30.0)))
     w = NewWindow(project)
     w.raise_errors = True
-    wait_for_result(qtbot, lambda: not w.jobs and w.precheck_result is not None, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and w.precheck_result is not None, timeout=60_000)
     yield w
     w.close()
 
@@ -213,7 +213,7 @@ def _adjust_and_save(w, qtbot, name):
     from PySide6.QtWidgets import QDialog, QInputDialog
 
     w.summary.buttons["Adjust"].click()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert w.summary.buttons["Save solution…"].isVisibleTo(w)
 
     def answer(dlg):
@@ -238,7 +238,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     assert "" in w.solutions_tab.items and base in w.solutions_tab.items  # the one in use without a record: a row
     w.scans_tab.exclude(("a", "c"), "a solution without it")
-    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.precheck_stale(), timeout=60_000)
     other = _adjust_and_save(w, qtbot, "no a–c")
     assert transforms_path(w.project_root).read_bytes() == before
     sols = {r.id: r for r in load_solutions(w.project_root)}
@@ -264,7 +264,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     assert w.compare_pair() == (base, other)
     w.compare()
     assert w.statusBar().currentMessage() == "Comparing base and no a–c …"
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     cv = w.compare_view
     from PySide6.QtCore import QSize, Qt
 
@@ -452,7 +452,7 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(qtbot, adjusted
     assert w.check_target() == rid and w.summary.buttons["Check"].isEnabled()
     w.check()
     assert w.statusBar().currentMessage() == "Checking the solution …"
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=120_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=120_000)
     doc = read_project_json(leave_one_out_path(w.project_root, rid))
     assert doc["adjustment_id"] == json.loads(kept)["body"]["adjustment_id"] and doc["edges"]
     assert transforms_path(w.project_root).read_bytes() == before
@@ -547,7 +547,7 @@ def test_a_name_taken_is_refused_before_the_solution_is_written(qtbot, adjusted,
     w = adjusted
     _adjust_and_save(w, qtbot, "base")
     w.summary.buttons["Adjust"].click()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     from PySide6.QtWidgets import QInputDialog
 
     def answer(dlg):
@@ -565,10 +565,10 @@ def test_compare_still_predicts_after_the_next_adjusts_settings_changed(qtbot, a
     w = adjusted
     base = _adjust_and_save(w, qtbot, "base")
     w.scans_tab.exclude(("a", "c"), "trial")
-    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.precheck_stale(), timeout=60_000)
     trial = _adjust_and_save(w, qtbot, "no a–c")
     w.summary.boxes["hold_sticker_normal"].setChecked(True)  # the next Adjust's settings: not the trial's
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     from cloudet.register.solution_store import compare_solutions
 
     res = compare_solutions(w.project_root, w.settings.registration, base, trial)
@@ -748,7 +748,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjuste
     st = w.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
     st.tree.setCurrentItem(st.items[key])
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     lk = st.look_result
     assert lk is not None and lk.found.n_overlap > 0 and lk.found.faces
     scene = w.view3d.content
@@ -766,11 +766,11 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjuste
                for j in (3, 4))
     n_cached = len(w.face_d_cache)
     st.show_look(lk)  # the same overlap again: nothing computed again
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert len(w.face_d_cache) == n_cached and t.item(0, 3).text().endswith("µm")
     assert not any(k.startswith("Review face") for k in w.card_button)  # a table, not a button per face
     t.selectRow(0)  # a face chosen: its Review
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     fr = w.face_review
     assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
     assert "face A of" in w.review_dock.toolTip() and "From the previous selection." not in w.review_dock.toolTip()
@@ -782,11 +782,11 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjuste
     big = [cloud for cloud in w.view3d.content.clouds if cloud.size == 7]
     assert len(big) == 1 and len(big[0].points) == int((st.look_labels == 0).sum())
     fr.place["alone"].click()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
     assert w.card_table.item(0, 4).text().endswith("µm")
     st.picked_in_3d(0)  # a coloured face clicked in 3D: its Review
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert fr.face_index == 0 and fr.placement == "joint"
 
     before, reviewed_look = fr.review.face, fr.look
@@ -807,7 +807,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjuste
     messages = []
     w.statusBar().messageChanged.connect(messages.append)
     settings.apply_btn.click()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert load_settings(w.project_root).rules.review_band_mm == 2.0
     assert reviewed_bands == [2.0]
     assert fr.review.face is not before and fr.look is reviewed_look and fr.face_index == 0
@@ -826,7 +826,7 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(q
     first = load_registration(w.project_root)["adjustment_id"]  # in use, no record
     s1 = _adjust_and_save(w, qtbot, "one")
     w.scans_tab.exclude(("a", "c"), "")
-    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.precheck_stale(), timeout=60_000)
     s2 = _adjust_and_save(w, qtbot, "two")
     use_in_measure(w.project_root, s1)
     use_in_measure(w.project_root, s2)
@@ -848,7 +848,7 @@ def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(qtbo
 
     w = adjusted
     w.summary.buttons["Adjust"].click()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
 
     def broken(*a, **k):
         raise OSError("disk full")
@@ -872,18 +872,18 @@ def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(
                                             Observation("b", "T1", (2100.0, -400.0, 1100.0)),
                                             Observation("c", "T1", (2100.0, -400.0, 1100.0))], sigma_mm=0.03))
     w.refresh_from_disk()
-    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.precheck_stale(), timeout=60_000)
     s1 = _adjust_and_save(w, qtbot, "all")
     w.scans_tab.exclude(("a", "b"), "")
     set_use(w.project_root, ("cone", "c", "T1"), False)
     w.refresh_from_disk()
-    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.precheck_stale(), timeout=60_000)
     s2 = _adjust_and_save(w, qtbot, "no a–b, no T1@c")
     w.scans_tab.include(("a", "b"))
     w.scans_tab.exclude(("a", "c"), "")
     set_use(w.project_root, ("cone", "c", "T1"), True)
     w.refresh_from_disk()
-    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.precheck_stale(), timeout=60_000)
     s3 = _adjust_and_save(w, qtbot, "no a–c")
     res = compare_solutions(w.project_root, w.settings.registration, s1, s2)
     assert any(d[0] == "cones used" and "T1@c" in d[1] for d in res["differs"])  # the cone unticked
@@ -905,7 +905,7 @@ def test_this_overlap_alone_places_the_source_by_the_icp(qtbot, adjusted, qapp, 
     st = w.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
     st.tree.setCurrentItem(st.items[key])
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     lk = st.look_result
     seen = {}
 
@@ -934,10 +934,10 @@ def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(qtbot, 
     st = w.scans_tab
     keys = [k for k in st.items if k[1]]
     st.tree.setCurrentItem(st.items[keys[0]])
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     st.review_face(0, "joint")
     st.tree.setCurrentItem(st.items[next(k for k in keys if set(k[1]) != set(keys[0][1]))])  # another, meanwhile
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert w.face_review.look is None or not w.face_review.current  # not shown as the current one
 
 
@@ -967,7 +967,7 @@ def test_a_second_compare_while_one_runs_is_refused(qtbot, adjusted, qapp, monke
             w.compare()
     finally:
         release.set()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
 
 
 
@@ -978,14 +978,14 @@ def test_a_second_compare_while_one_runs_is_refused(qtbot, adjusted, qapp, monke
 def test_with_icp_overlaps_off_the_tree_and_card_say_so_without_marks(qtbot, adjusted, qapp):
     w = adjusted
     w.summary.boxes["use_edges"].setChecked(False)
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     w.tabs.setCurrentWidget(w.scans_tab.page)
     st = w.scans_tab
     flags = [it.text(1) for k, it in st.items.items() if k[1]]
     assert flags and all(f == "not used (setting)" for f in flags)  # no "*", no "Next Adjust: uses it"
     assert all(it.foreground(1).color().name() != "#b00020" for k, it in st.items.items() if k[1])  # no red
     st.tree.setCurrentItem(next(it for k, it in st.items.items() if k[1]))
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert "not used (setting)" in w.card.text() and "Adjust now: not used (setting: ICP overlaps off)" in w.card.toolTip()
     assert "*" not in w.card.text() and "press Adjust" not in w.card.text()
 
@@ -1107,7 +1107,7 @@ def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjus
     w.tabs.setCurrentWidget(w.register_settings.page)
     w.register_settings.editors["v", "review_band_mm"].setValue(1.0)
     w.register_settings.apply_btn.click()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert load_settings(w.project_root).rules.review_band_mm == 1.0
     assert seen_bands == [1.0]
     assert completed == [(True, 0, "alone", result)]
@@ -1215,16 +1215,16 @@ def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(qtb
 
     keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
     st.tree.setCurrentItem(st.items[keys[0]])
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     w.card_table.selectRow(0)
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     fr = w.face_review
     assert fr.current and len(w.view3d.overlay_lines) == 2
     w.view3d.redraw()  # a redraw keeps the lines drawn
     if w.view3d.plotter is not None:
         assert len(w.view3d.scene.section_actors) == 2
     st.tree.setCurrentItem(st.items[keys[1]])
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert w.view3d.overlay_lines == [] and not fr.isEnabled()  # greyed, its dock says what it shows
     assert "From the previous selection." in w.review_dock.toolTip() and "face A of" in w.review_dock.toolTip()
     fr.review.step("v", 1)  # a step on the Review left behind: nothing drawn on the other overlap's view
@@ -1238,10 +1238,10 @@ def test_a_review_asked_for_just_before_a_use_switch_still_comes(qtbot, adjusted
     st = w.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
     st.tree.setCurrentItem(st.items[key])
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     w.card_table.selectRow(0)  # the Review asked for …
     w.card_check.setChecked(not w.card_check.isChecked())  # … and the use switched before it comes
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert w.face_review.current and w.face_review.rows
 
 
@@ -1345,17 +1345,17 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
     keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
     st.tree.setCurrentItem(st.items[keys[0]])
     try:
-        wait_for_result(qtbot, lambda: st.look_result is not None and "faced" in w.jobs, timeout=60_000)
+        wait_for_result(qtbot, lambda: st.look_result is not None and "faced" in w.job_queue.active, timeout=60_000)
         scan_item = st.nodes["scan", keys[0][0]]
         st.tree.setCurrentItem(scan_item)
         assert scan_item.data(0, Qt.UserRole)[0] == "scan"
     finally:
         release_faces.set()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert "SCAN " in w.card.text() and not w.card_table.isVisible()
     # a Review finishing after another overlap is chosen (its look slower than the Review)
     st.tree.setCurrentItem(st.items[keys[0]])
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     release_look = Event()
 
     def look_after_release(*args, **kwargs):
@@ -1367,10 +1367,10 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
     try:
         st.review_face(0, "joint")
         st.tree.setCurrentItem(st.items[keys[1]])
-        wait_for_result(qtbot, lambda: "review" not in w.jobs, timeout=60_000)
+        wait_for_result(qtbot, lambda: "review" not in w.job_queue.active, timeout=60_000)
     finally:
         release_look.set()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert not w.face_review.current and "From the previous selection." in w.review_dock.toolTip() \
         or w.face_review.look is None
 
@@ -1389,7 +1389,7 @@ def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its
     st.tree.clearSelection()
     st.items[base].setSelected(True)  # another pair (base against the one in use) chosen meanwhile
     w.set_workspace("mark")
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert not w.compare_dock.isVisibleTo(w)  # Register's dock: not shown in Mark
     assert "From the previous selection." in w.compare_dock.toolTip()
     w.set_workspace("register")
@@ -1430,7 +1430,7 @@ def test_the_table_s_d_are_each_placement_s_own(qtbot, adjusted, qapp):
     st = w.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
     st.tree.setCurrentItem(st.items[key])
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     lk = st.look_result
     by = {s.id: s for s in w.scans.scans}
     src = cached_thinned_cloud(w.project_root, by[lk.source], w.settings.registration.voxel_mm)[0]

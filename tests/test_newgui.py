@@ -1092,7 +1092,7 @@ def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
     messages = []
     w.statusBar().messageChanged.connect(messages.append)
     settings.apply_btn.click()
-    wait_for_result(qtbot, lambda: not w.jobs, timeout=30_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=30_000)
     assert any("new spread threshold" in message for message in messages), messages
     assert load_settings(w.project_root).rules.review_suspect_mad_um == 60
     assert "suspect" not in view.head.toolTip()

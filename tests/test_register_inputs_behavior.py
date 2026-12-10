@@ -194,7 +194,7 @@ def test_compute_overlaps_stores_the_current_icp_conditions(qtbot, root):
         tab(window.tabs, "Positions")
         window.scans_tab.compute_btn.click()
         assert "Computing the overlaps" in window.statusBar().currentMessage()
-        wait_for_result(qtbot, lambda: window.scans_tab.worker is None and not window.jobs)
+        wait_for_result(qtbot, lambda: window.scans_tab.worker is None and not window.job_queue.active)
         assert read_index(root)["params"] == edge_key(params)
         assert load_edges(root, required_for=params).records
 

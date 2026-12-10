@@ -71,7 +71,6 @@ class MarkPage(QWidget):
         # The stack has already allocated this page's geometry. In particular,
         # the VTK interactor creates its native surface in its constructor.
         outer = self.outer
-        self.workspace = "mark"
         self.groups_panel = Browser(
             self, on_grid_cache_read=lambda: self.outer.status_now("Checking for a cached spatial index …", workspace="mark"),
             save_pending_export=self._save_pending_sticker_export,
@@ -91,7 +90,6 @@ class MarkPage(QWidget):
         self.state.set_work_dir(outer.project_root)
         self.state.settings = deepcopy(outer.settings)
         set_default_backend(self.state.settings.detection.compute_backend)
-        self._settings_dirty = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -137,7 +135,6 @@ class MarkPage(QWidget):
         manifest = load_manifest(self.state.project_dir) or {}
         self.state.set_cloud_source(manifest.get("source", {}).get("path", ""))
         self.scans_panel.start_project(self.state.project_dir)
-        self.state.signals.notify(self.state.signals.project_changed)
 
     def _prepare_view_inputs(self) -> None:
         if not self.closed and len(self.state.full_points) and self.state.base_display_xyz is None:
@@ -158,7 +155,7 @@ class MarkPage(QWidget):
             self.uv_panel.show_uv_for_selection()
             self.state.view_inputs_changed()
             self.sync_action_states()
-            self.state.signals.notify(self.state.signals.edit_state_changed, change)
+            self.stickers.edit_changed(change)
 
     def _warn_unreadable(self, count, message):
         self.outer.status(f"{count} unreadable group(s) kept on disk", workspace="mark")
@@ -180,11 +177,9 @@ class MarkPage(QWidget):
         self.group_count_label.setText(f"{group_count} groups")
 
     def set_settings_dirty(self, dirty):
-        self._settings_dirty = bool(dirty)
         if self.settings_dirty_label is None:
             return
         count = sum(map(len, self.settings_panel.changed_fields())) if dirty else 0
-        self._settings_dirty = bool(count)
         self.settings_dirty_label.setText(f"{count} changed, not applied" if count else "")
         self.apply_btn.setEnabled(bool(count))
 

@@ -363,6 +363,7 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
 def test_register_refuses_pending_stickers_after_reopening(mark_export_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
+    from cloudet.gui.common.job_queue import JobQueue
     from cloudet.gui.window import NewWindow
     from cloudet.data.store import load_group_doc
     from cloudet.data.markers import load_markers
@@ -386,7 +387,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
         _close_without_retry(win)
 
     started = []
-    monkeypatch.setattr(NewWindow, "start_job", lambda _win, name, _fn, _done, **_inputs: started.append(name))
+    monkeypatch.setattr(JobQueue, "submit", lambda _queue, name, _fn, _done, **_inputs: started.append(name))
     reopened = NewWindow(win.project_root)
     monkeypatch.setattr(reopened, "run_dialog", lambda dialog: pytest.fail(f"unexpected dialog: {dialog.text()}"))
     try:
@@ -467,8 +468,8 @@ def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):
     win = mark_window
     results = []
     with win.job_queue.editing():
-        win.start_job("test", lambda _cancelled: "complete", results.append)
-        qtbot.waitUntil(lambda: not win.jobs["test"].isRunning())
+        win.job_queue.submit("test", lambda _cancelled: "complete", results.append)
+        qtbot.waitUntil(lambda: not win.job_queue.active["test"].isRunning())
         assert results == []
     qtbot.waitUntil(lambda: results == ["complete"])
 

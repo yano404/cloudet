@@ -7,9 +7,7 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTreeWidgetItem
 
-from cloudet.core.plane import Plane
 from cloudet.data.schema import plane_from_json
-from cloudet.gui.common.coordinates import to_view_point
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.widgets import reset_tree_widget, set_visibility_checkbox
 from cloudet.gui.mark.entity_labels import circle_label, plane_label
@@ -219,14 +217,8 @@ class GroupTree(QObject):
         return item
 
     def _plane_item(self, group, entry) -> QTreeWidgetItem:
-        """A plane's row: label, n and d (in the view frame when aligned), points, quality."""
+        """A plane's row: label, n and d, points, quality."""
         abcd = plane_from_json(entry).as_array()
-        # When Align Z is active, rewrite the plane equation into the
-        # current view frame so n,d match what the user sees.
-        if self.win.state.view_frame is not None:
-            plane = Plane.from_array(abcd)
-            plane = self.win.state.view_frame.apply_plane(plane)
-            abcd = plane.as_array()
         label = plane_label(entry)
         nxyz = (
             f"n=({abcd[0]:+.4f}, {abcd[1]:+.4f}, {abcd[2]:+.4f})  "
@@ -260,7 +252,7 @@ class GroupTree(QObject):
         return child
 
     def _circle_item(self, group, circle_index, circle) -> QTreeWidgetItem:
-        """A circle's row: label, Φ and centre (view frame when aligned), points, quality."""
+        """A circle's row: label, Φ and centre, points, quality."""
         diam = float(circle.get("diameter_mm", 0.0))
         mad = float(circle.get("mad_sigma_mm") or 0.0)
         qflag = "PASS" if circle.get("status") == "ok" else "WARN"
@@ -279,8 +271,6 @@ class GroupTree(QObject):
         center = np.asarray(
             circle.get("center", [0, 0, 0]), dtype=np.float64
         ).reshape(3)
-        if self.win.state.view_frame is not None:
-            center = to_view_point(self.win.state.view_frame, center)
         geom = (
             f"Φ={diam:.3f}  "
             f"c=({center[0]:+.3f}, {center[1]:+.3f}, {center[2]:+.3f})"

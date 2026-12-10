@@ -37,7 +37,7 @@ the shared frame, background jobs and 3D components in `cloudet.gui.common`. The
 owns the editing state, and both workspaces follow its notifications. The
 calculation and persistence modules below the UI can be used from the CLI.
 
-- **VTK views** are made with `cloudet.gui.common.render_surface.make_embedded_vtk_view(parent)` (never `QtInteractor`
+- **VTK views** are made with `cloudet.gui.common.render_surface.mount_render_view` (never `QtInteractor`
   directly): it draws off screen under Qt's offscreen platform.
 
 ## Adding an observation kind to the adjustment

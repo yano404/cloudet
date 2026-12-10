@@ -87,14 +87,6 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             self.finish_project_close(keep_layout=False)
             raise
 
-    @property
-    def jobs(self):
-        return self.job_queue.active
-
-    def start_job(self, name, calculate, done, **options):
-        """Run a background calculation and deliver its current result."""
-        self.job_queue.submit(name, calculate, done, **options)
-
     def _select_workspace(self, workspace):
         self.guard(lambda: self.set_workspace(workspace))
 

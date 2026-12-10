@@ -11,7 +11,6 @@ import numpy as np
 
 from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.core.plane import mad_sigma
-from cloudet.gui.common.coordinates import to_survey_point, to_view_points
 from cloudet.gui.common.errors import UserError
 from cloudet.mark.plane_fitting import fit_group_planes
 from cloudet.mark.plane_picking import DepthLayer, pick_depth_layers, pick_group_plane
@@ -85,9 +84,8 @@ class PlaneActions:
     def _pick_layer_computation(self, world: np.ndarray):
         origin, direction = self.camera_ray_through(world)
         display = self.cloud.prepare_display_points()
-        frame = self.win.state.view_frame
         pick_radius = self.win.state.settings.detection.local_radius_mm
-        return lambda: pick_depth_layers(to_view_points(frame, display), world, origin, direction, pick_radius)
+        return lambda: pick_depth_layers(display, world, origin, direction, pick_radius)
 
     def pick_point(self, picked_point, *_):
         """Dispatch a 3D hit to the current workspace's pick operation."""
@@ -129,14 +127,13 @@ class PlaneActions:
         flow_t0 = wall_t0 if wall_t0 is not None else time.perf_counter()
         ray = self._pick_ray
         self.view.show_depth(ray.layers, ray.selected_index)
-        world_view = ray.layers[ray.selected_index].seed
+        world = np.asarray(ray.layers[ray.selected_index].seed, dtype=np.float64).reshape(3)
         depth_tag = f"surface {ray.selected_index + 1}/{len(ray.layers)}"
-        move_mm = float(np.linalg.norm(world_view - ray.raw_hit))
+        move_mm = float(np.linalg.norm(world - ray.raw_hit))
         if move_mm > 1.0:
             depth_tag += f", snapped {move_mm:.0f} mm nearer"
         if len(ray.layers) > 1:
             depth_tag += " (> farther / < nearer)"
-        world = to_survey_point(self.win.state.view_frame, world_view)
 
         # Depth cycling replaces the group this Pick made, without consuming an ID.
         reuse_gid = ray.replacement_group if replacing else None

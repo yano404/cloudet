@@ -66,7 +66,7 @@ Which screenshots where:
 Offscreen never hands VTK a native window, so three paths run only in a real window: VTK drawing into
 Qt's widget (its window id), ⤢ (Review's zoomed view swapped with the main view: the VTK widgets change
 parents, and their native windows may be made again) and drawing at a Retina screen's 2× pixels. When a
-change touches the VTK views (`make_vtk_view`, `set_swapped`, resizing), check those in the same real-window
+change touches the VTK views (`mount_render_view`, `set_swapped`, resizing), check those in the same real-window
 session: both views draw, ⤢ there and back, the window resized.
 
 ## GPU setup (optional)

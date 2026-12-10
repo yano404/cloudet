@@ -86,9 +86,9 @@ def test_second_open_cannot_edit_the_project(tmp_path):
 
 @pytest.mark.rendering
 def test_completing_a_compare_enables_registration_buttons(qtbot, window, qapp):
-    window.start_job("compare", lambda _: None, lambda _: None)
+    window.job_queue.submit("compare", lambda _: None, lambda _: None)
     assert not window.summary.buttons["Adjust"].isEnabled()
-    wait_for_result(qtbot, lambda: "compare" not in window.jobs, timeout=30_000)
+    wait_for_result(qtbot, lambda: "compare" not in window.job_queue.active, timeout=30_000)
     assert window.summary.buttons["Adjust"].isEnabled()
 
 

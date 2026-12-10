@@ -61,7 +61,6 @@ class MarkScans:
         else:
             self.win.outer.status("new project: add point clouds in Mark with Add scans (the top of its Browser)", workspace="mark")
         self.win.stickers.refresh_marker_rows(reload_disk=True)
-        self.win.state.signals.notify(self.win.state.signals.project_changed)
 
     def _open_first_scan(self, n: int) -> None:
         """Open the project's first fixed scan (else its first) with its cloud, so the scan shown
@@ -257,11 +256,10 @@ class MarkScans:
         host = self.win
         host.outer.status_now(f"Opening {sid} …", workspace="mark")
         previous = host.state.open_scan
-        if previous is not None and previous != sid:
-            if host.state.view_frame is None and len(host.state.full_points):
-                camera = host.outer.view3d.camera_state()
-                if camera is not None:
-                    self._scan_cameras[previous] = camera
+        if previous is not None and previous != sid and len(host.state.full_points):
+            camera = host.outer.view3d.camera_state()
+            if camera is not None:
+                self._scan_cameras[previous] = camera
         cloud = self.scan_cloud_path(sid)
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
@@ -313,7 +311,6 @@ class MarkScans:
                 f"{sid} (register): {len(self.win.edits.groups)} groups (index only; "
                 f"Open to load {cloud.name})", workspace="mark"
             )
-        self.win.state.signals.notify(self.win.state.signals.open_scan_changed)
 
     def _restore_camera(self):
         host = self.win
