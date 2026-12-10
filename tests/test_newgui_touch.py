@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import time
 from dataclasses import replace
 
 import pytest
@@ -53,18 +52,16 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-def _settle(qapp, w, timeout=120.0):
-    t0 = time.time()
+def _settle(qtbot, window):
     from cloudet.gui.common.workers import Worker
 
-    while w.jobs or any(x.isRunning() for x in w.findChildren(Worker)) or \
-            any(getattr(o, a, None) is not None for o in (w.objects_tab, w.scans_tab, w.view3d)
-                for a in ("worker", "review_worker")):
-        qapp.processEvents()
-        assert time.time() - t0 < timeout, "timed out"
-        time.sleep(0.01)
-    for _ in range(5):
-        qapp.processEvents()
+    def finished():
+        return (not window.jobs and not any(worker.isRunning() for worker in window.findChildren(Worker))
+                and window.objects_tab.worker is None and window.view3d.worker is None
+                and window.scans_tab.worker is None
+                and (window.mark_host is None or not window.mark_host.background_operation_pending()))
+
+    qtbot.waitUntil(finished, timeout=120_000)
 
 
 def _items(tree):
@@ -82,34 +79,56 @@ def _items(tree):
 PRESSED: list = []
 
 
-def _press_card(qapp, w, reselect):
+def _press_card(qtbot, qapp, w, reselect):
     """Every button of the card, each after selecting the row again (a button may change the card); its use
     check box off and on."""
-    reselect()
-    _settle(qapp, w)
     for _twice in range(2):
+        reselect()
+        _settle(qtbot, w)
         cb = getattr(w, "card_check", None)
-        if cb is not None and cb.isVisibleTo(w):
+        if cb is not None and cb.isEnabled():
+            qtbot.waitUntil(lambda: w.card_check is not None and w.card_check.isVisibleTo(w))
+            cb = w.card_check
             PRESSED.append("card use")
             cb.setChecked(not cb.isChecked())
-            _settle(qapp, w)
+            _settle(qtbot, w)
     t = w.card_table  # a table on the card (an overlap's faces): every row chosen
     for i in range(t.rowCount() if t.isVisibleTo(w) else 0):
         reselect()
-        _settle(qapp, w)
+        _settle(qtbot, w)
         if i < w.card_table.rowCount():
             PRESSED.append("face row")
-            w.card_table.selectRow(i)
-            _settle(qapp, w)
+            _touch_review_face(qtbot, w, i)
     labels = list(getattr(w, "card_button", {}))
     for label in labels:
         reselect()
-        _settle(qapp, w)
+        _settle(qtbot, w)
         b = w.card_button.get(label)
-        if b is not None and b.isEnabled() and b.isVisibleTo(w):
+        if b is not None and b.isEnabled():
+            qtbot.waitUntil(lambda: (button := w.card_button.get(label)) is not None and button.isVisibleTo(w))
+            b = w.card_button[label]
             PRESSED.append(label)
             b.click()
-            _settle(qapp, w)
+            _settle(qtbot, w)
+
+
+def _touch_review_face(qtbot, window, row):
+    from PySide6.QtWidgets import QMessageBox
+
+    from cloudet.register.overlap_faces import named_faces
+
+    look = window.scans_tab.look_result
+    face = named_faces(look.found)[row]
+    previous = len(window.errors)
+    window.card_table.selectRow(row)
+    _settle(qtbot, window)
+    if face.kind == "cylinder" and len(window.errors) > previous:
+        # The synthetic walls can yield a cylinder candidate with no shared radial bins.
+        message = "review: No cylinder bins have enough points from both scans. Check the face band."
+        assert window.errors[previous:] == [message]
+        window.errors.pop()
+        for dialog in window.findChildren(QMessageBox):
+            dialog.close()
 
 
 def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, walls_with_inputs, tmp_path,
@@ -151,7 +170,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     w.run_dialog = answer
     w.ask_open_file = lambda *a: ""
     w.ask_open_files = lambda *a: []
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert not load_settings(root).name_rules.configured
     assert not w.objects_tab.create_btn.isEnabled()
     assert w.table.rows
@@ -178,11 +197,11 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
             if label not in skip and b.isEnabled() and b.isVisibleTo(w):
                 PRESSED.append(label)
                 b.click()
-                _settle(qapp, w)
+                _settle(qtbot, w)
 
     # make the things to touch: the objects, an adjustment saved
     w.tabs.setCurrentWidget(w.objects_tab.page)
-    _settle(qapp, w)
+    _settle(qtbot, w)
     names_button = w.objects_tab.create_btn if w.objects_tab.create_btn.isEnabled() else w.objects_tab.set_rules_btn
     if names_button.isVisibleTo(w):
         names_button.click()
@@ -192,13 +211,13 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
         dlg.example_button.click()
         dlg.fill(instrument_name_rules())
         dlg.apply_button.click()
-        _settle(qapp, w)
+        _settle(qtbot, w)
     press_summary()  # Adjust, then Save … (accepted): a saved solution shown
     press_summary(skip=("Adjust",))  # Check, Compare on it
 
     for tab in (w.objects_tab, w.scans_tab, w.solutions_tab):
         w.tabs.setCurrentWidget(tab.page)
-        _settle(qapp, w)
+        _settle(qtbot, w)
         tree = tab.tree
         keys = []
         for it in _items(tree):
@@ -213,23 +232,28 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
                 if hit is not None:
                     tree.setCurrentItem(hit)
             reselect()
-            _settle(qapp, w)
+            _settle(qtbot, w)
             if tab is w.solutions_tab:
                 text = w.card.text()
                 assert all(part not in text for part in ("uses:", "frame:", "left out:", "Cone shift"))
                 assert all(part not in text for part in ("created:", "used by Measure"))
                 assert "uses:" not in w.summary.solution.toolTip()
-            _press_card(qapp, w, reselect)
+            _press_card(qtbot, qapp, w, reselect)
 
     scans = w.scans_tab
     w.tabs.setCurrentWidget(scans.page)
-    _settle(qapp, w)
+    _settle(qtbot, w)
+    # The overlap cards above exercise toggles in both directions. Explicitly
+    # restore the fixture's connected network before testing its fixed frame.
+    for exclusion in tuple(scans.exclusions):
+        scans.include(exclusion.scans)
+        _settle(qtbot, w)
     scans.compute_btn.click()
-    _settle(qapp, w)
+    _settle(qtbot, w)
     pid = w.scans.get("a").position_key
     for key in (("position", pid), ("stickers", pid), ("sticker", pid, "S001")):
         scans.tree.setCurrentItem(scans.nodes[key])
-        _settle(qapp, w)
+        _settle(qtbot, w)
         assert "fixed frame" in scans.card.pose_label.text()
         assert not scans.move_button.isEnabled()
         assert w.table.position_filter == pid
@@ -259,7 +283,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
         scans.membership.pairs.pop("S001")
     cone = next(key for key in scans.nodes if key[:2] == ("cone", pid))
     scans.tree.setCurrentItem(scans.nodes[cone])
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert "fixed frame" in scans.card.pose_label.text()
     w.table.set_kind("cone")
     row = next(i for i in range(w.table.table.rowCount()) if w.table.table.item(i, 1).text() == "cone")
@@ -268,29 +292,29 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     w.table.set_kind(None)
     scans.card.name_editor.setText("Position renamed on the card")
     scans.card.name_editor.editingFinished.emit()
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert scans.card.history.isVisibleTo(scans.position_card) and scans.card.pose_label.isVisibleTo(scans.position_card)
     assert "renamed from 位置 1 (by hand)" in scans.card.history.text()
     assert all(re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} · ", line) for line in scans.card.history.text().splitlines())
     assert "+00:00" not in scans.card.history.text() and "migration" not in scans.card.history.text()
     scans.nodes["position", pid].setText(0, "Position renamed in the tree")
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert w.scans.position_name(pid) == "Position renamed in the tree"
     for button in scans.position_card.findChildren(QPushButton):
         button.click()
-        _settle(qapp, w)
+        _settle(qtbot, w)
     w.set_workspace("mark")
-    _settle(qapp, w)
+    _settle(qtbot, w)
     host = w.mark_host
     mark = host.settings_panel
     scan_item = next(item for item in _items(host.tree)
                      if (key := item.data(0, Qt.UserRole)) and key[0] == "scan" and key[1] != host.open_scan)
     sid = scan_item.data(0, Qt.UserRole)[1]
     host.tree.itemDoubleClicked.emit(scan_item, 0)
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert host.open_scan == sid
     host.groups_panel.schedule_grid_build()
-    _settle(qapp, w)
+    _settle(qtbot, w)
     help_text = host.settings_help_label.text()
     assert "Hover a setting for what it controls." in help_text and mark.s_radius.toolTip()
     for event in (QEvent.Enter, QEvent.FocusIn, QEvent.Leave, QEvent.FocusOut):
@@ -301,7 +325,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     settings = w.register_settings
     settings.editors["v", "suspect_p"].setValue(0.02)
     settings.apply_btn.click()
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert w.settings.rules.suspect_p == 0.02
     assert "observation rows change their test mark" in w.statusBar().currentMessage()
     w.set_workspace("mark")
@@ -312,7 +336,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     before_mark = read_project_json(settings_path)
     mark.s_voxel.setValue(mark.s_voxel.value() + 0.1)
     host.apply_btn.click()
-    _settle(qapp, w)
+    _settle(qtbot, w)
     after_mark = read_project_json(settings_path)
     assert {k: v for k, v in after_mark.items() if k not in ("detection", "view")} == {
         k: v for k, v in before_mark.items() if k not in ("detection", "view")}
@@ -335,12 +359,12 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     w.set_workspace("register")
     settings.restore_btn.click()
     settings.apply_btn.click()
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert w.settings.rules.suspect_p == 0.01
     w.rules_action.trigger()
     dialog = w.name_rules_dialog
     w.tabs.setCurrentWidget(w.objects_tab.page)
-    _settle(qapp, w)
+    _settle(qtbot, w)
 
     def name_face(dlg):
         if dlg.comboBoxItems():
@@ -351,11 +375,11 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
 
     w.run_dialog = name_face
     face = w.objects_tab.new_face()
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert any(p.child(i).text(0) == "Touch face"
                for p in dialog._object_items() for i in range(p.childCount()))
     w.objects_tab.edit("move photo", ("ZBOXL11",), face)
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert any(dialog.preview_table.item(i, 1).text().endswith(" › Touch face")
                for i in range(dialog.preview_table.rowCount()))
     dialog.reject()
@@ -367,10 +391,10 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
         for b, _kinds in t.input_buttons.values():
             if b.isVisibleTo(w):
                 b.click()
-                _settle(qapp, w)
+                _settle(qtbot, w)
         for i in range(t.table.rowCount()):
             t.table.selectRow(i)
-        _settle(qapp, w)
+        _settle(qtbot, w)
         # the use check of every row that can be switched: off and on again (the table is filled again after each)
         keys = [r.key for r in t.rows if r.switchable]
         for key in keys:
@@ -382,38 +406,38 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
                 it = t.table.item(row, 0)
                 it.setCheckState(Qt.Unchecked if it.checkState() == Qt.Checked else Qt.Checked)
                 PRESSED.append("use check")
-                _settle(qapp, w)
+                _settle(qtbot, w)
 
     # the Solutions tab's Measure radios (each row in turn, then back) and a name edited in its cell
     st = w.solutions_tab
     w.tabs.setCurrentWidget(st.page)
-    _settle(qapp, w)
+    _settle(qtbot, w)
     first = next(k for k, rb in st.radios.items() if rb.isChecked())
     for key in list(st.radios) + [first]:
         rb = st.radios.get(key)
         if rb is not None and not rb.isChecked():
             PRESSED.append("measure radio")
             rb.click()
-            _settle(qapp, w)
+            _settle(qtbot, w)
     key = next(iter(st.items))
     st.items[key].setText(1, "touched")
     PRESSED.append("name edit")
-    _settle(qapp, w)
+    _settle(qtbot, w)
     # the face Review's placement switch too
     if w.face_review.look is not None:
         for b in w.face_review.place.values():
             PRESSED.append("placement")
             b.click()
-            _settle(qapp, w)
+            _settle(qtbot, w)
     # every dock closed and opened again from the View menu, then Reset layout
     for act in [a for a in w.view_menu.actions() if a.isCheckable()]:
         for _twice in range(2):
             PRESSED.append("view menu")
             act.trigger()
-            _settle(qapp, w)
+            _settle(qtbot, w)
     PRESSED.append("reset layout")
     w.reset_layout_action.trigger()
-    _settle(qapp, w)
+    _settle(qtbot, w)
     press_summary(skip=("Adjust", "Check"))
     # Some patches on the sparse walls are recognized as cylinders before either scan has enough points.
     expected_refusals = {
@@ -424,7 +448,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     w.errors.clear()
     # Compute overlaps published new inputs after the saved solution was checked above.
     w.summary.buttons["Check"].click()
-    _settle(qapp, w)
+    _settle(qtbot, w)
     assert len(w.errors) == 1
     assert w.errors[0].startswith("check:") and "changed since the solution was made; Adjust again" in w.errors[0]
     w.close()

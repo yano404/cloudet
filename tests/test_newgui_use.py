@@ -11,11 +11,12 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from test_newgui_adjust import _wait, qapp, walls  # noqa: E402,F401 - fixtures
+from test_newgui_adjust import qapp, walls  # noqa: E402,F401 - fixtures
+from window_actions import wait_for_result
 
 
 @pytest.fixture
-def window(qapp, walls, tmp_path):  # noqa: F811
+def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
     from cloudet.gui.window import NewWindow
     from cloudet.data.markers import MarkerSet, Observation, save_markers
     from cloudet.data.photogrammetry import (
@@ -41,7 +42,7 @@ def window(qapp, walls, tmp_path):  # noqa: F811
                                    2.0, unmatched_photo=["ZBL1D11"]))
     w = NewWindow(root)
     w.raise_errors = True
-    _wait(qapp, lambda: not w.jobs and w.precheck_result is not None)
+    wait_for_result(qtbot, lambda: not w.jobs and w.precheck_result is not None, timeout=60_000)
     yield w
     w.close()
 
@@ -62,7 +63,7 @@ def _tick(w, key, on: bool):
     w.table.table.item(_row(w, key), 0).setCheckState(Qt.Checked if on else Qt.Unchecked)
 
 
-def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_again(window, qapp):
+def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_again(qtbot, window, qapp):
     from cloudet.data.overlap_exclusions import load_edge_exclusions
 
     w = window
@@ -72,7 +73,7 @@ def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_
     got = load_edge_exclusions(w.project_root)
     assert [(e.scans, e.reason) for e in got] == [(("a", "b"), "")] and got[0].date  # the date kept
     assert w.precheck_stale() or "precheck" in w.jobs  # runs again
-    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
+    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
     assert all((o.source, o.target) != ("a", "b") for o in w.precheck_result.overlaps)  # left out of the next
     from cloudet.register.precheck import changes
 

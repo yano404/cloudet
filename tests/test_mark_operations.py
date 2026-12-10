@@ -70,8 +70,8 @@ def test_changed_edit_discards_completion(qtbot):
     assert results == []
 
 
-def test_double_click_keeps_the_open_cloud(window, project):
-    host = add_second_scan(window, project)
+def test_double_click_keeps_the_open_cloud(qtbot, window, project):
+    host = add_second_scan(qtbot, window, project)
     opened_points = host.full_points
     row = tree_row(host.tree, ("scan", host.open_scan))
 
@@ -84,7 +84,7 @@ def test_double_click_keeps_the_open_cloud(window, project):
 def test_spatial_index_cache_is_written_off_the_ui_thread(window, project, qtbot, monkeypatch):
     from cloudet.gui.mark import cloud_access
 
-    host = add_second_scan(window, project)
+    host = add_second_scan(qtbot, window, project)
     ui_thread = get_ident()
     writes = []
     save_index = cloud_access.save_voxel_grid

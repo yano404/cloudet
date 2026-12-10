@@ -9,14 +9,14 @@ from support import read_project_json
 
 
 @pytest.fixture
-def mark_window(qapp, tmp_path):
+def mark_window(qtbot, qapp, tmp_path):
     from cloudet.gui.window import NewWindow
 
     win = NewWindow(_photo_project(tmp_path))
     win.raise_errors = True
     win.show()
     win.set_workspace("mark")
-    qapp.processEvents()
+    qtbot.waitUntil(win.mark_host.isVisible)
     yield win
     if not win.closed:
         win.mark_host.model.discard_all()
@@ -107,7 +107,7 @@ def test_escape_cancels_marker_fitting_in_face(mark_window, qtbot):
     assert not fit_marker.isChecked()
 
 
-def test_mark_layout_is_independent_and_view_restores_each_dock(mark_window, qapp, monkeypatch):
+def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_window, qapp, monkeypatch):
     from PySide6.QtCore import Qt
 
     from cloudet.gui.common import docks
@@ -127,7 +127,7 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(mark_window, qap
     assert host.markers_dock.isVisible()
     host.uv_dock.setFloating(True)
     host.uv_dock.move(100, 100)
-    qapp.processEvents()
+    qtbot.waitUntil(host.uv_dock.isFloating)
     win.set_workspace("register")
     assert not host.uv_dock.isVisible()
     assert docks.layout_settings().contains("layout/mark")
@@ -139,7 +139,7 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(mark_window, qap
     again = NewWindow(win.project_root)
     again.show()
     again.set_workspace("mark")
-    qapp.processEvents()
+    qtbot.waitUntil(again.mark_host.uv_dock.isFloating)
     assert again.mark_host.uv_dock.isFloating()
     again.reset_layout_action.trigger()
     assert not again.mark_host.uv_dock.isFloating()

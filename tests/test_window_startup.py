@@ -14,13 +14,13 @@ def test_startup_reuses_inputs_for_precheck(root, qtbot, monkeypatch):
         return reload_registration(window, **values)
 
     monkeypatch.setattr(NewWindow, "reload_registration", record_read)
-    with open_window(root) as window:
+    with open_window(qtbot, root) as window:
         qtbot.waitUntil(lambda: window.precheck_result is not None)
         assert reads == [root]
 
 
 def test_view_renders_in_response_to_a_scene_change(root, qtbot):
-    with open_window(root) as window:
+    with open_window(qtbot, root) as window:
         view = window.view3d
         assert not view.plotter.render_timer.isActive()
         draws = []

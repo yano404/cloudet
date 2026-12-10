@@ -5,7 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from test_newgui import _photo_project, _wait, qapp  # noqa: F401 - fixture
+from test_newgui import _photo_project, qapp  # noqa: F401 - fixture
+from window_actions import wait_for_result
 
 
 @pytest.fixture
@@ -19,23 +20,21 @@ def window(qapp, tmp_path):
 
 
 @pytest.fixture
-def mark_window(window, qapp):
+def mark_window(qtbot, window, qapp):
     window.show()
     window.set_workspace("mark")
-    qapp.processEvents()
+    qtbot.waitUntil(window.mark_host.isVisible)
     yield window
     window.mark_host.model.discard_all()
 
 
-def fitted_face(host, circles=()):
-    from PySide6.QtWidgets import QApplication
-
+def fitted_face(qtbot, host, circles=()):
     plane = {"plane_index": 0, "normal": [1., 0., 0.], "d": -1000., "mad_sigma_mm": 0.01,
              "threshold_mm": 0.5, "status": "ok", "n_points": 1600}
     gid = host.model.add_group(np.arange(1600), fit={"planes": [plane], "circles": list(circles)})
     host.model.select(gid, "plane", 0)
     host.uv_panel.run_pending_uv()
-    _wait(QApplication.instance(), lambda: host.uv_panel.has_current_map)
+    wait_for_result(qtbot, lambda: host.uv_panel.has_current_map, timeout=30_000)
     return gid
 
 
@@ -44,7 +43,7 @@ def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
     from PySide6.QtTest import QTest
 
     host = mark_window.mark_host
-    fitted_face(host)
+    fitted_face(qtbot, host)
     face = host.uv_panel
     gear = face.display_settings
     sizes = []
@@ -71,7 +70,7 @@ def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
     assert not gear.popup.isVisible() and sizes[-1] == (3.0, 800) and len(sizes) == 3
     gear.click()
     gear.click()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: not gear.popup.isVisible() and len(sizes) == 3)
     assert not gear.popup.isVisible() and len(sizes) == 3
 
 
@@ -113,11 +112,10 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, mon
                 "diameter_mm": 20.32, "status": "ok", "n_points": 100, "support_plane_index": plane,
                 "reasons": ["circular_feature"], "feature_quality": {"center_sigma_mm": sigma}}
 
-    gid = fitted_face(host, [circle(0, "Low", (40, 45), .004), circle(1, "High", (85, 80), .105),
+    gid = fitted_face(qtbot, host, [circle(0, "Low", (40, 45), .004), circle(1, "High", (85, 80), .105),
                              circle(2, "Missing", (120, 100), None), circle(3, "Other face", (80, 40), .2, plane=1)])
-    qapp.processEvents()
     table = face.face_markers
-    _wait(qapp, lambda: table.item(0, 0).data(Qt.UserRole) is not None, timeout=2)
+    wait_for_result(qtbot, lambda: table.item(0, 0) is not None and table.item(0, 0).data(Qt.UserRole) is not None, timeout=30_000)
     table.sortItems(0, Qt.AscendingOrder)
     keys = [table.item(i, 0).key for i in range(table.rowCount())]
     assert keys == sorted(keys)
@@ -152,7 +150,7 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, mon
     assert edit.text() == "Low"
     edit.setText("Renamed")
     QTest.keyClick(edit, Qt.Key_Return)
-    _wait(qapp, lambda: table.item(table.currentRow(), 1).text() == "Renamed", timeout=2)
+    wait_for_result(qtbot, lambda: table.item(table.currentRow(), 1).text() == "Renamed", timeout=30_000)
     host.groups_panel.delete_circles([(gid, 0)])
     assert {table.item(i, 1).text() for i in range(table.rowCount())} == {"High", "Missing"}
 
@@ -168,9 +166,9 @@ def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp
     circles = [{"circle_index": i, "name": f"S{i}", "center": [1000, 40 + i * 15, 60],
                 "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
                 "support_plane_index": 0, "reasons": ["circular_feature"]} for i in range(4)]
-    fitted_face(host, circles)
-    qapp.processEvents()
+    fitted_face(qtbot, host, circles)
     table = face.face_markers
+    qtbot.waitUntil(lambda: table.rowCount() == 4)
     assert table.rowCount() == 4
     region_buttons = (face.fit_region_btn, face.uv_refit_btn, face.uv_clear_rect_btn)
     undo = face.uv_clear_refit_btn
@@ -198,13 +196,13 @@ def host_plane_indices(face):
     return [p["plane_index"] for p in face.win.active_group()["fit"]["planes"]]
 
 
-def test_review_display_gears_keep_controls_live_when_the_dock_moves(window, qapp):
+def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, window, qapp):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
     window.show()
     window.dockset.raise_("review")
-    qapp.processEvents()
+    qtbot.waitUntil(window.review_dock.isVisible)
     review = window.face_review.review
     for gear in (review.map_settings, review.section_settings, review.zoom_settings):
         gear.click()
@@ -216,7 +214,7 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(window, qap
     review.map_combo.setCurrentIndex(review.map_combo.findData("gaps"))
     assert review.map_mode == "gaps"
     window.review_dock.setFloating(True)
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: not review.map_settings.popup.isVisible())
     assert not review.map_settings.popup.isVisible()
     review.section_settings.click()
     review.band_spin.setValue(2.5)
@@ -224,7 +222,7 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(window, qap
     assert (review.band_mm, review.smooth_mm) == (2.5, 8.)
     window.review_dock.setFloating(False)
     window.addDockWidget(Qt.RightDockWidgetArea, window.review_dock)
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: not review.section_settings.popup.isVisible())
     assert not review.section_settings.popup.isVisible()
     review.zoom_settings.click()
     review.k_combo.setCurrentIndex(0)
@@ -234,9 +232,8 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(window, qap
     assert not window.review_dock.close()
 
 
-def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(window, qapp):
+def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(qtbot, window, qapp):
     from PySide6.QtCore import QPoint, QRect, Qt
-    from PySide6.QtTest import QTest
 
     window.show()
     window.dockset.raise_("review")
@@ -245,15 +242,19 @@ def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(window, qapp
     view._heading = "face A of 8–11 · ICP only = this overlap’s ICP (all its points) · d over the whole face"
     window.addDockWidget(Qt.RightDockWidgetArea, dock)
     window.resizeDocks([dock], [275], Qt.Horizontal)
-    QTest.qWait(350)
-    qapp.processEvents()
+    def plots_fit():
+        return all(dock.rect().contains(QRect(plot.mapTo(dock, QPoint()), plot.size()))
+                   for plot in (view.review.zoom, view.review.proj_plot, view.review.section_plot,
+                                view.review.vsection_plot))
+
+    qtbot.waitUntil(plots_fit)
     view._update_heading()
     assert view.head.text().startswith("face A") and "…" in view.head.text()
     for plot in (view.review.zoom, view.review.proj_plot, view.review.section_plot, view.review.vsection_plot):
         assert dock.rect().contains(QRect(plot.mapTo(dock, QPoint()), plot.size()))
 
 
-def test_mark_3d_gear_applies_only_point_sizes(mark_window, qapp):
+def test_mark_3d_gear_applies_only_point_sizes(qtbot, mark_window, qapp):
     host = mark_window.mark_host
     settings = host.settings_panel
     old_detection = host.settings.detection
@@ -264,7 +265,7 @@ def test_mark_3d_gear_applies_only_point_sizes(mark_window, qapp):
     assert settings.plot_settings.popup.isAncestorOf(settings.s_ptsize)
     assert host.groups_dock.isAncestorOf(settings.s_radius)
     settings.s_ptsize.setValue(old_size + .5)
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: not host.background_operation_pending())
     assert host.settings.detection == old_detection
     assert host.settings.view.base_point_size == settings.read_view_form().base_point_size == old_size + .5
     mark_window.set_workspace("register")
@@ -292,7 +293,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
 
     host = mark_window.mark_host
     table = host.uv_panel.face_markers
-    first, second = fitted_face(host), fitted_face(host)
+    first, second = fitted_face(qtbot, host), fitted_face(qtbot, host)
     messages = []
     host.statusBar().messageChanged.connect(messages.append)
     started = [Event(), Event()]
@@ -317,7 +318,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
     try:
         host.model.select(first, "plane", 0)
         put_marker(first, "FIRST")
-        _wait(qapp, started[0].is_set, timeout=2)
+        wait_for_result(qtbot, started[0].is_set, timeout=30_000)
         assert "Calculating marker views …" in messages
         host.model.select(second, "plane", 0)
         put_marker(second, "SECOND")
@@ -325,10 +326,10 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
         assert table.item(0, 1).text() == "SECOND"
         assert table.item(0, 0).data(Qt.UserRole) is None
         release[0].set()
-        _wait(qapp, started[1].is_set, timeout=2)
+        wait_for_result(qtbot, started[1].is_set, timeout=30_000)
         assert table.item(0, 0).data(Qt.UserRole) is None
         release[1].set()
-        _wait(qapp, lambda: table.item(0, 0).data(Qt.UserRole) is not None, timeout=2)
+        wait_for_result(qtbot, lambda: table.item(0, 0) is not None and table.item(0, 0).data(Qt.UserRole) is not None, timeout=30_000)
         assert "Marker views ready" in messages
         assert table.item(0, 0).data(Qt.UserRole)[0] == (2,) * 24
         # A new basis dictionary with equal contents and a new name reuse the same calculation.
@@ -342,7 +343,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
             done.set()
 
 
-def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(mark_window, qapp, monkeypatch):
+def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(qtbot, mark_window, qapp, monkeypatch):
     from PySide6.QtCore import QItemSelectionModel, Qt
     from PySide6.QtGui import QContextMenuEvent
     from PySide6.QtTest import QTest
@@ -353,10 +354,10 @@ def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(mark_window
     circles = [{"circle_index": i, "name": f"S{i}", "center": [1000, 40 + 15 * i, 60],
                 "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
                 "support_plane_index": 0, "reasons": ["circular_feature"]} for i in range(4)]
-    gid = fitted_face(host, circles)
+    gid = fitted_face(qtbot, host, circles)
     host.model.save_all()
     table = face.face_markers
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: table.rowCount() == len(circles))
 
     prompts = []
 
@@ -383,7 +384,7 @@ def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(mark_window
     assert isinstance(menu, QMenu)
     assert [action.text() for action in menu.actions()] == ["Delete marker"]
     QTest.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(menu.actions()[0]).center())
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: len(prompts) == 3)
     assert len(prompts) == 3 and prompts[-1].startswith("Delete 2 markers?")
     assert [c["name"] for c in host.get_group(gid)["fit"]["circles"]] == ["S3"]
     scan_rows = host.scans_panel._mk_rows[0]

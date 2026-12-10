@@ -10,9 +10,10 @@ import pytest
 from PySide6.QtCore import Qt
 
 from register_testbed import open_window
-from test_mark_behavior import tree_row, wait_for_result
+from test_mark_behavior import tree_row
 from test_marker_face_behavior import marker_circles, open_candidates, select_region
 from window_actions import button, table_rows
+from window_actions import wait_for_result
 
 
 pytestmark = pytest.mark.xdist_group("measured marker fits")
@@ -27,9 +28,9 @@ def measured_input():
 
 
 @contextmanager
-def show_measured_face(measured_input, trial):
+def show_measured_face(qtbot, measured_input, trial):
     """Select the reference scan and face in an isolated copy."""
-    with open_window(Path(measured_input["folders"][trial]), wait_for_register=False) as window:
+    with open_window(qtbot, Path(measured_input["folders"][trial]), wait_for_register=False) as window:
         window.resize(1240, 790)
         window.ws_buttons["mark"].click()
         mark = window.mark_host
@@ -40,45 +41,45 @@ def show_measured_face(measured_input, trial):
             mark.tree.itemDoubleClicked.emit(item, 0)
         elif not len(mark.full_points):
             mark.scans_panel.ms_choose(scan)
-        wait_for_result(lambda: mark.open_scan == scan and mark.base_display_xyz is not None, timeout=120_000)
+        wait_for_result(qtbot, lambda: mark.open_scan == scan and mark.base_display_xyz is not None, timeout=120_000)
         mark.tree.setCurrentItem(tree_row(mark.tree, ("plane", measured_input["group"], measured_input["plane"])))
-        wait_for_result(lambda: mark.face_map_data is not None and mark.feature_panel.feat_detect_btn.isEnabled(),
+        wait_for_result(qtbot, lambda: mark.face_map_data is not None and mark.feature_panel.feat_detect_btn.isEnabled(),
                         timeout=120_000)
         yield mark
 
 
-def test_detection_matches_measured_candidates(measured_input):
+def test_detection_matches_measured_candidates(qtbot, measured_input):
     """MK-026: Detect presents the previously measured candidate and its warnings."""
-    with show_measured_face(measured_input, "candidates") as face:
-        dialog, table = open_candidates(face, timeout=120_000)
+    with show_measured_face(qtbot, measured_input, "candidates") as face:
+        dialog, table = open_candidates(qtbot, face, timeout=120_000)
         assert [row[1:] for row in table_rows(table)] == measured_input["records"]["Detect"]["candidates"]
         dialog.reject()
 
 
-def test_accept_matches_measured_marker(measured_input):
+def test_accept_matches_measured_marker(qtbot, measured_input):
     """MK-027: Accepting the measured candidate produces the reference circle."""
     expected = measured_input["records"]["Accept checked"]
-    with show_measured_face(measured_input, "accept") as face:
+    with show_measured_face(qtbot, measured_input, "accept") as face:
         count = len(marker_circles(face))
-        dialog, table = open_candidates(face, timeout=120_000)
+        dialog, table = open_candidates(qtbot, face, timeout=120_000)
         for row in range(table.rowCount()):
             table.item(row, 0).setCheckState(Qt.Checked if row == 0 else Qt.Unchecked)
         button(dialog, "Accept checked").click()
-        wait_for_result(lambda: len(marker_circles(face)) == count + 1)
+        wait_for_result(qtbot, lambda: len(marker_circles(face)) == count + 1)
         circle = marker_circles(face)[-1]
         np.testing.assert_allclose(circle["center"], expected["center"], rtol=0, atol=1e-8)
         assert circle["diameter_mm"] == expected["diameter_mm"]
         assert circle["status"] == expected["status"]
 
 
-def test_region_fit_matches_measured_marker(measured_input):
+def test_region_fit_matches_measured_marker(qtbot, measured_input):
     """MK-028: Fitting the measured region reproduces the reference circle."""
     expected = measured_input["records"]["Fit marker in region"]
-    with show_measured_face(measured_input, "fit") as face:
+    with show_measured_face(qtbot, measured_input, "fit") as face:
         count = len(marker_circles(face))
-        select_region(face, measured_input["region_seed"])
+        select_region(qtbot, face, measured_input["region_seed"])
         face.uv_panel.fit_region_btn.click()
-        wait_for_result(lambda: len(marker_circles(face)) == count + 1)
+        wait_for_result(qtbot, lambda: len(marker_circles(face)) == count + 1)
         circle = marker_circles(face)[-1]
         np.testing.assert_allclose(circle["center"], expected["center"], rtol=0, atol=1e-8)
         assert circle["diameter_mm"] == expected["diameter_mm"]

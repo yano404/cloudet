@@ -8,7 +8,7 @@ from threading import Barrier, Event
 import numpy as np
 import pytest
 from test_newgui_adjust import project, qapp, walls, window  # noqa: F401
-from test_newgui import _wait
+from window_actions import wait_for_result
 
 
 def test_a_deleted_group_id_is_not_reused_after_reopening(tmp_path):
@@ -84,10 +84,10 @@ def test_second_open_cannot_edit_the_project(tmp_path):
         first.close()
 
 
-def test_completing_a_compare_enables_registration_buttons(window, qapp):
+def test_completing_a_compare_enables_registration_buttons(qtbot, window, qapp):
     window._start("compare", lambda _: None, lambda _: None)
     assert not window.summary.buttons["Adjust"].isEnabled()
-    _wait(qapp, lambda: "compare" not in window.jobs)
+    wait_for_result(qtbot, lambda: "compare" not in window.jobs, timeout=30_000)
     assert window.summary.buttons["Adjust"].isEnabled()
 
 

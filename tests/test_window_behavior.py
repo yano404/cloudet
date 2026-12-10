@@ -13,8 +13,8 @@ from cloudet.gui.common.jobs import Job
 from cloudet.gui.common.scene_content import CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.data.presence import ProjectPresence
 from register_testbed import open_window, register, root
-from test_mark_behavior import wait_for_result
 from window_actions import button, drag, screen_point, tab
+from window_actions import wait_for_result
 
 
 def test_workspace_controls_switch_pages(register):
@@ -61,29 +61,30 @@ def test_reset_layout_places_browser_on_left(register):
 
 def compare_tab(window):
     """Find the tab currently representing the Compare pane."""
-    return next((bar, index) for bar in window.findChildren(QTabBar) if bar.isVisibleTo(window)
-                for index in range(bar.count()) if bar.tabText(index) == "Compare")
+    return next(((bar, index) for bar in window.findChildren(QTabBar) if bar.isVisibleTo(window)
+                 for index in range(bar.count()) if bar.tabText(index) == "Compare"), None)
 
 
-def hover_compare_tab(window):
+def hover_compare_tab(qtbot, window):
     """Request a tooltip at the current location of the Compare tab."""
-    QApplication.processEvents()
+    qtbot.waitUntil(lambda: compare_tab(window) is not None)
     bar, index = compare_tab(window)
     pos = bar.tabRect(index).center()
     QApplication.sendEvent(bar, QHelpEvent(QEvent.ToolTip, pos, bar.mapToGlobal(pos)))
 
 
-def test_tab_help_survives_restored_layout(root, monkeypatch):
+def test_tab_help_survives_restored_layout(qtbot, root, monkeypatch):
     """WN-005: The moved Compare tab explains itself after reopening the window."""
     help_text = []
     monkeypatch.setattr(QToolTip, "showText", lambda _pos, message, *_: help_text.append(message))
-    with open_window(root) as window:
+    with open_window(qtbot, root) as window:
+        qtbot.waitUntil(lambda: compare_tab(window) is not None)
         bar, index = compare_tab(window)
         bar.moveTab(index, 0)
-        hover_compare_tab(window)
+        hover_compare_tab(qtbot, window)
         assert "Choose two solutions" in help_text.pop()
-    with open_window(root) as window:
-        hover_compare_tab(window)
+    with open_window(qtbot, root) as window:
+        hover_compare_tab(qtbot, window)
         assert "Choose two solutions" in help_text.pop()
 
 
@@ -113,31 +114,29 @@ def test_axes_orientation_is_enabled(marked_view):
     assert [axes.GetXAxisLabelText(), axes.GetYAxisLabelText(), axes.GetZAxisLabelText()] == ["X", "Y", "Z"]
 
 
-def test_mark_is_selected_on_release(marked_view):
+def test_mark_is_selected_on_release(qtbot, marked_view):
     """WN-007: A left click selects the mark only when released."""
     plotter, picked = marked_view
     centre = screen_point(plotter, (0., 0., 0.))
     QTest.mousePress(plotter, Qt.LeftButton, pos=centre)
     assert not picked
     QTest.mouseRelease(plotter, Qt.LeftButton, pos=centre)
-    wait_for_result(lambda: picked)
+    wait_for_result(qtbot, lambda: picked)
     assert picked == ["target"]
 
 
-def test_view_drag_keeps_selection(marked_view):
+def test_view_drag_keeps_selection(qtbot, marked_view):
     """WN-007: Dragging from a mark leaves it unselected."""
     plotter, picked = marked_view
     centre = screen_point(plotter, (0., 0., 0.))
     drag(plotter, centre, centre + QPoint(32, 0))
-    QApplication.processEvents()
     assert not picked
 
 
-def test_click_in_empty_space_keeps_selection(marked_view):
+def test_click_in_empty_space_keeps_selection(qtbot, marked_view):
     """WN-007: A click away from selectable marks changes no selection."""
     plotter, picked = marked_view
     QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (0., 0., 0.)) + QPoint(32, 0))
-    QApplication.processEvents()
     assert not picked
 
 
@@ -150,7 +149,7 @@ def test_mark_uses_foreground_renderer(marked_view):
                for renderer in renderers)
 
 
-def test_late_cloud_read_cannot_replace_the_current_target(register, monkeypatch):
+def test_late_cloud_read_cannot_replace_the_current_target(qtbot, register, monkeypatch):
     """WN-009: A previous target's display job leaves the current selection in place."""
     from cloudet.data import scan_projects
 
@@ -171,18 +170,18 @@ def test_late_cloud_read_cannot_replace_the_current_target(register, monkeypatch
         view.show_focus(SceneContent(scans=("b",), label="Current target"))
     finally:
         release.set()
-    wait_for_result(lambda: view.worker is None and "b" in view.points)
+    wait_for_result(qtbot, lambda: view.worker is None and "b" in view.points)
     assert view.scans_shown == ("b",)
     assert "Current target" in view.caption.text()
 
 
-def test_precheck_reports_its_progress(register):
+def test_precheck_reports_its_progress(qtbot, register):
     """WN-010: Pre-check publishes a start message before its result."""
     messages = []
     register.statusBar().messageChanged.connect(messages.append)
     register.summary.buttons["Pre-check"].click()
     assert any("pre-check" in message.lower() and "running" in message.lower() for message in messages)
-    wait_for_result(lambda: not register.jobs)
+    wait_for_result(qtbot, lambda: not register.jobs)
     assert "determined" in register.statusBar().currentMessage()
 
 
@@ -205,14 +204,14 @@ def test_name_rules_menu_reuses_the_modeless_window(register):
     assert register.name_rules_dialog is dialog
 
 
-def test_second_window_cannot_edit_the_project(register):
+def test_second_window_cannot_edit_the_project(qtbot, register):
     """WN-015: An already open project grants the second window read-only access."""
-    with open_window(register.project_root) as second:
+    with open_window(qtbot, register.project_root) as second:
         assert second.read_only
         assert not second.rules_action.isEnabled()
 
 
-def test_close_waits_for_a_cancelled_job(register, monkeypatch):
+def test_close_waits_for_a_cancelled_job(qtbot, register, monkeypatch):
     """WN-016: Closing the window waits for a running job to acknowledge cancellation."""
     entered, stop_requested, finished = Event(), Event(), Event()
     original_stop = Job.stop
@@ -234,7 +233,10 @@ def test_close_waits_for_a_cancelled_job(register, monkeypatch):
     assert entered.wait(10)
     assert register.close()
     assert finished.is_set()
-    QApplication.processEvents()
+    from PySide6.QtCore import QCoreApplication
+
+    # Closing joins the job; deliver its queued completion to check it was dropped.
+    QCoreApplication.sendPostedEvents(None, QEvent.MetaCall)
     assert not applied
 
 

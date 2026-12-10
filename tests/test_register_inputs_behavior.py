@@ -15,8 +15,9 @@ from cloudet.register import object_inputs_view
 from cloudet.register.assign import MarkFace, assign_mark_faces
 from cloudet.register.overlaps import edge_key, load_edges, read_index
 from register_testbed import objects_root, objects_window, open_window, register, root
-from test_mark_behavior import tree_row, wait_for_result
+from test_mark_behavior import tree_row
 from window_actions import button, headers, screen_point, tab, table_rows
+from window_actions import wait_for_result
 
 
 def choose_text(monkeypatch, window, value):
@@ -78,7 +79,7 @@ def test_moves_existing_face_to_the_chosen_object(objects_window, monkeypatch):
     assert saved.face("front").photo == ("P1",)
 
 
-def test_moves_points_selected_in_the_viewport(objects_window, monkeypatch):
+def test_moves_points_selected_in_the_viewport(qtbot, objects_window, monkeypatch):
     """RG-006: Two photogrammetry marks chosen in 3D are moved to one face."""
     window = objects_window
     choose_row(window, "Objects", ("unassigned photo",))
@@ -86,7 +87,7 @@ def test_moves_points_selected_in_the_viewport(objects_window, monkeypatch):
     plotter = window.view3d.plotter
     for name, point in (("P2", (200., 80., 30.)), ("P3", (120., 30., 60.))):
         QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, point))
-        wait_for_result(lambda: name in window.objects_tab.photo_pick)
+        wait_for_result(qtbot, lambda: name in window.objects_tab.photo_pick)
 
     def destination(dialog):
         assert set(dialog.selected()) == {"P2", "P3"}
@@ -136,7 +137,7 @@ def test_same_named_cones_keep_both_positions(root, qtbot, page, selection, labe
     observation = next(row for row in markers.observations if (row.scan, row.marker) == ("a", "T1"))
     unused = replace(observation, xyz=(42., 101., 81.), use=False)
     save_markers(root, replace(markers, observations=[*markers.observations, unused]))
-    with open_window(root) as window:
+    with open_window(qtbot, root) as window:
         choose_row(window, page, selection)
         view = window.view3d
         qtbot.waitUntil(lambda: view.worker is None)
@@ -180,17 +181,17 @@ def test_change_scans_replaces_position_membership(register, monkeypatch):
     assert scans.get("b").position_id == "datum"
 
 
-def test_compute_overlaps_stores_the_current_icp_conditions(root):
+def test_compute_overlaps_stores_the_current_icp_conditions(qtbot, root):
     """RG-025: Compute overlaps writes the result with its ICP input version."""
     settings = load_settings(root)
     params = replace(settings.registration, use_edges=True, min_overlap_points=500, min_blocks=3,
                      min_inliers=400, icp_block_mm=50.0)
     save_settings(root, replace(settings, registration=params))
-    with open_window(root) as window:
+    with open_window(qtbot, root) as window:
         tab(window.tabs, "Positions")
         window.scans_tab.compute_btn.click()
         assert "Computing the overlaps" in window.statusBar().currentMessage()
-        wait_for_result(lambda: window.scans_tab.worker is None and not window.jobs)
+        wait_for_result(qtbot, lambda: window.scans_tab.worker is None and not window.jobs)
         assert read_index(root)["params"] == edge_key(params)
         assert load_edges(root, required_for=params).records
 

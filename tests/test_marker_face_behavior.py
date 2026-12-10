@@ -12,8 +12,9 @@ from cloudet.gui.window import NewWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
-from test_mark_behavior import tree_row, wait_for_result
+from test_mark_behavior import tree_row
 from window_actions import button, drag
+from window_actions import wait_for_result
 
 
 MARKER_RADIUS_MM = 10.16
@@ -40,7 +41,7 @@ def marker_cloud():
 
 
 @pytest.fixture
-def face_window(tmp_path):
+def face_window(qtbot, tmp_path):
     points = marker_cloud()
     write_ply_xyz(tmp_path / "face.ply", points)
     save_scans(tmp_path, ScanSet([Scan("face", "face.ply", fixed=True, n_points=len(points))]))
@@ -51,24 +52,24 @@ def face_window(tmp_path):
     window.show()
     window.ws_buttons["mark"].click()
     mark = window.mark_host
-    wait_for_result(lambda: mark.open_scan == "face" and mark.base_display_xyz is not None)
+    wait_for_result(qtbot, lambda: mark.open_scan == "face" and mark.base_display_xyz is not None)
     yield window
     for dialog in window.findChildren(QDialog):
         dialog.close()
     mark.model.discard_all()
     assert window.close()
-    app.processEvents()
+    qtbot.waitUntil(lambda: not window.isVisible())
     assert not window.errors
 
 
 @pytest.fixture
-def face(face_window):
+def face(qtbot, face_window):
     mark = face_window.mark_host
     plane = {"plane_index": 0, "normal": [0.0, 0.0, 1.0], "d": 0.0,
              "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(mark.full_points), "status": "ok"}
     group = mark.model.add_group(np.arange(len(mark.full_points)), fit={"planes": [plane]})
     mark.tree.setCurrentItem(tree_row(mark.tree, ("plane", group, 0)))
-    wait_for_result(lambda: mark.face_map_data is not None and mark.feature_panel.feat_detect_btn.isEnabled())
+    wait_for_result(qtbot, lambda: mark.face_map_data is not None and mark.feature_panel.feat_detect_btn.isEnabled())
     return mark
 
 
@@ -95,7 +96,7 @@ def screen_point(face, xyz):
     return map_point(face, *face_coordinates(face, xyz))
 
 
-def select_region(face, center, half_width=13.0):
+def select_region(qtbot, face, center, half_width=13.0):
     """Select a square around a marker on the map."""
     u, v = face_coordinates(face, center)
     start = map_point(face, u - half_width, v - half_width)
@@ -103,10 +104,10 @@ def select_region(face, center, half_width=13.0):
     viewport = face.uv_panel.plot_widget.viewport()
     assert viewport.rect().contains(start) and viewport.rect().contains(end)
     drag(viewport, start, end, Qt.ControlModifier)
-    wait_for_result(face.uv_panel.fit_region_btn.isEnabled)
+    wait_for_result(qtbot, face.uv_panel.fit_region_btn.isEnabled)
 
 
-def open_candidates(face, *, timeout=15_000):
+def open_candidates(qtbot, face, *, timeout=15_000):
     """Run Detect and find its visible review dialog."""
     face.feature_panel.feat_detect_btn.click()
 
@@ -115,14 +116,14 @@ def open_candidates(face, *, timeout=15_000):
                 if dialog.isVisible() and any(control.text() == "Accept checked"
                                              for control in dialog.findChildren(type(face.feature_panel.feat_detect_btn)))]
 
-    wait_for_result(lambda: bool(candidates()), timeout=timeout)
+    wait_for_result(qtbot, lambda: bool(candidates()), timeout=timeout)
     dialog, = candidates()
     return dialog, dialog.findChild(QTableWidget)
 
 
-def test_detect_opens_a_selectable_candidate_table(face):
+def test_detect_opens_a_selectable_candidate_table(qtbot, face):
     """MK-026"""
-    dialog, table = open_candidates(face)
+    dialog, table = open_candidates(qtbot, face)
     assert table.rowCount() == len(MARKER_CENTRES_MM)
     assert not marker_circles(face)
     table.selectRow(1)
@@ -130,13 +131,13 @@ def test_detect_opens_a_selectable_candidate_table(face):
     assert dialog.isVisible()
 
 
-def test_accept_uses_only_checked_candidates(face):
+def test_accept_uses_only_checked_candidates(qtbot, face):
     """MK-027"""
-    dialog, table = open_candidates(face)
+    dialog, table = open_candidates(qtbot, face)
     for index in range(table.rowCount()):
         table.item(index, 0).setCheckState(Qt.Checked if index == 0 else Qt.Unchecked)
     button(dialog, "Accept checked").click()
-    wait_for_result(lambda: len(marker_circles(face)) == 1)
+    wait_for_result(qtbot, lambda: len(marker_circles(face)) == 1)
     circle, = marker_circles(face)
     assert circle["support_plane_index"] == 0
     assert circle["diameter_mm"] == pytest.approx(2 * MARKER_RADIUS_MM)
@@ -145,7 +146,7 @@ def test_accept_uses_only_checked_candidates(face):
 
 
 def test_accept_refuses_candidates_from_a_refitted_plane(face, qtbot):
-    dialog, table = open_candidates(face)
+    dialog, table = open_candidates(qtbot, face)
     table.item(0, 0).setCheckState(Qt.Checked)
     group = face.active_group()
     plane, = group["fit"]["planes"]
@@ -161,7 +162,7 @@ def test_accept_refuses_candidates_from_a_refitted_plane(face, qtbot):
 def test_fits_a_circle_at_the_selected_region(face, qtbot):
     """MK-028"""
     center = MARKER_CENTRES_MM[0]
-    select_region(face, center)
+    select_region(qtbot, face, center)
     face.uv_panel.fit_region_btn.click()
     qtbot.waitUntil(lambda: bool(marker_circles(face)))
     circle, = marker_circles(face)
@@ -181,19 +182,19 @@ def test_escape_cancels_a_pending_marker_click(face):
     assert not marker_circles(face)
 
 
-def test_fit_marker_uses_the_clicked_location(face):
+def test_fit_marker_uses_the_clicked_location(qtbot, face):
     """MK-029: Fit marker locates a sticker at the chosen map coordinate."""
     center = MARKER_CENTRES_MM[0]
     face.uv_panel.uv_fit_circle_btn.click()
     QTest.mouseClick(face.uv_panel.plot_widget.viewport(), Qt.LeftButton, pos=screen_point(face, center))
-    wait_for_result(lambda: bool(marker_circles(face)))
+    wait_for_result(qtbot, lambda: bool(marker_circles(face)))
     circle, = marker_circles(face)
     np.testing.assert_allclose(circle["center"][:2], center[:2], atol=0.3)
 
 
 def test_region_fit_adds_a_second_plane(face, qtbot):
     """MK-030"""
-    select_region(face, (0.0, 30.0, 0.0))
+    select_region(qtbot, face, (0.0, 30.0, 0.0))
     face.uv_panel.uv_refit_btn.click()
     qtbot.waitUntil(lambda: not (face.background_operation_pending() or face.uv_panel.region_fit_pending))
     assert [plane["plane_index"] for plane in face.active_group()["fit"]["planes"]] == [0, 1]
@@ -202,7 +203,7 @@ def test_region_fit_adds_a_second_plane(face, qtbot):
 def test_undo_removes_the_plane_added_from_a_region(face, qtbot):
     """MK-020"""
     original, = face.active_group()["fit"]["planes"]
-    select_region(face, (0.0, 30.0, 0.0))
+    select_region(qtbot, face, (0.0, 30.0, 0.0))
     face.uv_panel.uv_refit_btn.click()
     qtbot.waitUntil(lambda: not (face.background_operation_pending() or face.uv_panel.region_fit_pending))
     assert face.uv_panel.uv_clear_refit_btn.isEnabled()
@@ -211,26 +212,26 @@ def test_undo_removes_the_plane_added_from_a_region(face, qtbot):
     assert restored == original
 
 
-def test_clear_removes_only_the_region_selection(face):
+def test_clear_removes_only_the_region_selection(qtbot, face):
     """MK-031"""
-    select_region(face, (0.0, 30.0, 0.0))
+    select_region(qtbot, face, (0.0, 30.0, 0.0))
     before = tuple(face.active_group()["fit"]["planes"])
     face.uv_panel.uv_clear_rect_btn.click()
     assert not face.uv_panel.uv_refit_btn.isEnabled()
     assert tuple(face.active_group()["fit"]["planes"]) == before
 
 
-def test_modified_drag_enables_face_region_controls(face):
+def test_modified_drag_enables_face_region_controls(qtbot, face):
     """MK-024"""
     assert not face.uv_panel.fit_region_btn.isEnabled()
-    select_region(face, (0.0, 30.0, 0.0))
+    select_region(qtbot, face, (0.0, 30.0, 0.0))
     assert face.uv_panel.uv_refit_btn.isEnabled()
     assert face.uv_panel.uv_clear_rect_btn.isEnabled()
 
 
 def test_region_excludes_the_other_sticker(face, qtbot):
     """MK-046"""
-    select_region(face, MARKER_CENTRES_MM[1])
+    select_region(qtbot, face, MARKER_CENTRES_MM[1])
     face.uv_panel.fit_region_btn.click()
     qtbot.waitUntil(lambda: bool(marker_circles(face)))
     circle, = marker_circles(face)
@@ -239,10 +240,10 @@ def test_region_excludes_the_other_sticker(face, qtbot):
 
 
 @pytest.fixture
-def face_with_circle(face):
-    select_region(face, MARKER_CENTRES_MM[0])
+def face_with_circle(qtbot, face):
+    select_region(qtbot, face, MARKER_CENTRES_MM[0])
     face.uv_panel.fit_region_btn.click()
-    wait_for_result(lambda: face.uv_panel.face_markers.rowCount() == 1)
+    wait_for_result(qtbot, lambda: face.uv_panel.face_markers.rowCount() == 1)
     return face
 
 
@@ -254,7 +255,7 @@ def test_face_table_selects_the_same_circle_in_the_browser(face_with_circle):
     assert face.tree.currentItem().data(0, Qt.UserRole)[0] == "circle"
 
 
-def test_delete_key_requests_confirmation_for_the_selected_circle(face_with_circle, monkeypatch):
+def test_delete_key_requests_confirmation_for_the_selected_circle(qtbot, face_with_circle, monkeypatch):
     """MK-035"""
     face = face_with_circle
     table = face.uv_panel.face_markers
@@ -270,7 +271,7 @@ def test_delete_key_requests_confirmation_for_the_selected_circle(face_with_circ
     monkeypatch.setattr(QMessageBox, "exec", confirm)
     table.selectRow(0)
     QTest.keyClick(table, Qt.Key_Delete)
-    wait_for_result(lambda: not marker_circles(face))
+    wait_for_result(qtbot, lambda: not marker_circles(face))
     assert selections
 
 
@@ -284,7 +285,7 @@ def test_selecting_a_group_clears_the_face_target(face):
     assert face.active_circle_for_face is None
 
 
-def test_display_gear_applies_the_new_bin_on_commit(face):
+def test_display_gear_applies_the_new_bin_on_commit(qtbot, face):
     """MK-023"""
     panel = face.uv_panel
     panel.display_settings.click()
@@ -293,7 +294,7 @@ def test_display_gear_applies_the_new_bin_on_commit(face):
     panel.uv_bin_mm_spin.setValue(1.75)
     assert face.face_map_data["uv"]["bin_mm"] == before
     QTest.keyClick(panel.uv_bin_mm_spin.lineEdit(), Qt.Key_Return)
-    wait_for_result(lambda: face.face_map_data["uv"]["bin_mm"] == pytest.approx(1.75))
+    wait_for_result(qtbot, lambda: face.face_map_data["uv"]["bin_mm"] == pytest.approx(1.75))
 
 
 def test_map_display_applies_after_an_ongoing_edit(face, qtbot):

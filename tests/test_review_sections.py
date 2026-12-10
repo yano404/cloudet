@@ -162,6 +162,6 @@ def test_read_only_review_leaves_missing_blocks_unwritten(overlap_window, tmp_pa
     _without_blocks(root, tmp_path / "previous-blocks")
     monkeypatch.setattr(NewWindow, "_warn_project_open", lambda *_: None)
 
-    with open_window(root) as read_only:
+    with open_window(qtbot, root) as read_only:
         _open_review_face(read_only, qtbot)
         assert not any(blocks_dir(root, scan).exists() for scan in ("a", "b"))

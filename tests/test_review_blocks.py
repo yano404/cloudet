@@ -26,7 +26,7 @@ def test_overlap_failure_reenables_compute(root, qtbot, monkeypatch, ui_errors):
     def fail(*args, **kwargs):
         raise TypeError("cannot prepare overlap")
 
-    with open_window(root) as window:
+    with open_window(qtbot, root) as window:
         window.raise_errors = False
         tab(window.tabs, "Positions")
         with monkeypatch.context() as faults:
@@ -66,7 +66,7 @@ def test_closing_stops_the_pending_block_build(root, qtbot, monkeypatch):
 
     monkeypatch.setattr(block_cache, "build_blocks", block_first)
     monkeypatch.setattr(Job, "stop", stop_and_release)
-    with open_window(root) as window:
+    with open_window(qtbot, root) as window:
         tab(window.tabs, "Positions")
         window.scans_tab.compute_btn.click()
         try:

@@ -7,7 +7,6 @@ import shutil
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication
 
 from cloudet.gui.window import NewWindow
 from cloudet.core.plyio import write_ply_xyz
@@ -20,7 +19,7 @@ from cloudet.data.scans import DevicePosition, Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
 from cloudet.register.overlaps import compute_edges
 from cloudet.register.results import adjust_project
-from test_mark_behavior import wait_for_result
+from window_actions import wait_for_result
 
 
 def walls(points_per_wall=20_000):
@@ -70,22 +69,21 @@ def basic_project(root):
 
 
 @contextmanager
-def open_window(root: Path, *, wait_for_register=True):
+def open_window(qtbot, root: Path, *, wait_for_register=True):
     """Open a Register window and wait for startup work to finish."""
-    app = QApplication.instance() or QApplication([])
     window = NewWindow(root)
     window.raise_errors = True
     window.show()
     try:
         if wait_for_register:
-            wait_for_result(lambda: not window.jobs and window.objects_tab.worker is None)
+            wait_for_result(qtbot, lambda: not window.jobs and window.objects_tab.worker is None)
         yield window
     finally:
         if window.mark_host is not None and window.mark_host.model is not None:
             window.mark_host.model.discard_all()
         if not window.closed:
             assert window.close()
-        app.processEvents()
+        qtbot.waitUntil(lambda: not window.isVisible())
         assert not window.errors
 
 
@@ -96,8 +94,8 @@ def root(tmp_path):
 
 
 @pytest.fixture
-def register(root):
-    with open_window(root) as window:
+def register(qtbot, root):
+    with open_window(qtbot, root) as window:
         yield window
 
 
@@ -109,8 +107,8 @@ def objects_root(root):
 
 
 @pytest.fixture
-def objects_window(objects_root):
-    with open_window(objects_root) as window:
+def objects_window(qtbot, objects_root):
+    with open_window(qtbot, objects_root) as window:
         yield window
 
 
@@ -133,6 +131,6 @@ def overlap_root(adjusted_template, tmp_path):
 
 
 @pytest.fixture
-def overlap_window(overlap_root):
-    with open_window(overlap_root) as window:
+def overlap_window(qtbot, overlap_root):
+    with open_window(qtbot, overlap_root) as window:
         yield window

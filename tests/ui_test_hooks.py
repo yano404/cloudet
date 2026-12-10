@@ -110,11 +110,9 @@ def qt_objects():
     )
 
 
-def _flush_deferred_deletes(app):
+def _flush_deferred_deletes():
     from PySide6.QtCore import QCoreApplication, QEvent
 
-    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-    app.processEvents()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
@@ -123,7 +121,7 @@ def qt_test_baseline():
     from PySide6.QtWidgets import QApplication
 
     if (app := QApplication.instance()) is not None:
-        _flush_deferred_deletes(app)
+        _flush_deferred_deletes()
     return qt_objects()
 
 
@@ -146,7 +144,7 @@ def dispose_test_windows(before):
             if plotter is not None:
                 plotter.close()
             window.deleteLater()
-    _flush_deferred_deletes(app)
+    _flush_deferred_deletes()
 
     roots, menus, views = qt_objects()
     for view in views - before[2]:
@@ -155,7 +153,7 @@ def dispose_test_windows(before):
     for widget in (roots - before[0]) | (menus - before[1]):
         if isValid(widget):
             widget.deleteLater()
-    _flush_deferred_deletes(app)
+    _flush_deferred_deletes()
 
     counts = tuple(map(len, qt_objects()))
     expected = tuple(map(len, before))

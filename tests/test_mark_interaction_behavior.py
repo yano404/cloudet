@@ -17,6 +17,7 @@ from test_mark_behavior import (
     put_sticker, tree_row, wait_for_mark, wait_for_result, window,
 )
 from window_actions import button, headers, table_rows
+from window_actions import wait_for_result
 
 
 def test_append_adds_a_second_surface_to_the_active_group(mark, qtbot):
@@ -31,16 +32,16 @@ def test_append_adds_a_second_surface_to_the_active_group(mark, qtbot):
     assert len(mark.active_group()["indices"]) > len(group["indices"])
 
 
-def test_solo_hides_the_other_groups(mark, project):
+def test_solo_hides_the_other_groups(qtbot, mark, project):
     """MK-009"""
     near = front_indices(project[1])
     first = add_surface_group(mark, near[::2])
     second = add_surface_group(mark, near[1::2])
     other = f"group_{first:03d}"
     active = f"group_{second:03d}"
-    wait_for_result(lambda: {other, active} <= set(mark.plotter.actors))
+    wait_for_result(qtbot, lambda: {other, active} <= set(mark.plotter.actors))
     mark.solo_cb.click()
-    wait_for_result(lambda: other not in mark.plotter.actors
+    wait_for_result(qtbot, lambda: other not in mark.plotter.actors
                     or not mark.plotter.actors[other].GetVisibility())
     assert mark.plotter.actors[active].GetVisibility()
 
@@ -88,52 +89,52 @@ def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
     assert not load_markers(root).observations
 
 
-def add_second_scan(window, project):
+def add_second_scan(qtbot, window, project):
     """Add a second scan in the project before Mark opens its catalog."""
     root, points = project
     write_ply_xyz(root / "second.ply", points)
     save_scans(root, ScanSet([Scan("sample", "sample.ply", fixed=True, n_points=len(points)),
                              Scan("second", "second.ply", n_points=len(points))]))
     window.ws_buttons["mark"].click()
-    wait_for_result(lambda: window.mark_host.open_scan == "sample")
+    wait_for_result(qtbot, lambda: window.mark_host.open_scan == "sample")
     return window.mark_host
 
 
-def open_scan(mark, scan_id):
+def open_scan(qtbot, mark, scan_id):
     """Activate a scan with the Browser's double-click action."""
     row = tree_row(mark.tree, ("scan", scan_id))
     mark.tree.itemDoubleClicked.emit(row, 0)
-    wait_for_result(lambda: mark.open_scan == scan_id and mark.base_display_xyz is not None)
+    wait_for_result(qtbot, lambda: mark.open_scan == scan_id and mark.base_display_xyz is not None)
 
 
-def test_double_click_opens_the_selected_scan(window, project):
+def test_double_click_opens_the_selected_scan(qtbot, window, project):
     """MK-001"""
-    host = add_second_scan(window, project)
-    open_scan(host, "second")
+    host = add_second_scan(qtbot, window, project)
+    open_scan(qtbot, host, "second")
     assert host.open_scan == "second"
     assert len(host.full_points) == len(project[1])
 
 
-def test_reopening_a_scan_restores_its_view(window, project):
+def test_reopening_a_scan_restores_its_view(qtbot, window, project):
     """MK-001: The camera returns to the previous view of a scan."""
-    host = add_second_scan(window, project)
+    host = add_second_scan(qtbot, window, project)
     camera = [(70., 60., 55.), (0., 0., 5.), (0., 0., 1.)]
     host.plotter.camera_position = camera
     host.plotter.camera.SetViewAngle(22.)
-    open_scan(host, "second")
+    open_scan(qtbot, host, "second")
     host.plotter.camera.SetViewAngle(41.)
-    open_scan(host, "sample")
+    open_scan(qtbot, host, "sample")
     assert host.plotter.camera.GetViewAngle() == pytest.approx(22.)
     np.testing.assert_allclose(host.plotter.camera_position.to_list(), camera)
 
 
-def test_marker_filter_opens_a_circle_from_another_scan(window, project):
+def test_marker_filter_opens_a_circle_from_another_scan(qtbot, window, project):
     """MK-036"""
-    host = add_second_scan(window, project)
+    host = add_second_scan(qtbot, window, project)
     put_sticker(host, project[1], name="First")
-    open_scan(host, "second")
+    open_scan(qtbot, host, "second")
     group = put_sticker(host, project[1], name="Second")
-    open_scan(host, "sample")
+    open_scan(qtbot, host, "sample")
     panel = host.scans_panel
     table = panel.mk_table
     name_column = headers(table).index("Name")
@@ -145,15 +146,15 @@ def test_marker_filter_opens_a_circle_from_another_scan(window, project):
     row, = (i for i, values in enumerate(table_rows(table)) if values[name_column] == "Second")
     assert not table.isRowHidden(row)
     table.cellDoubleClicked.emit(row, name_column)
-    wait_for_result(lambda: host.open_scan == "second" and host.active_group_id == group)
+    wait_for_result(qtbot, lambda: host.open_scan == "second" and host.active_group_id == group)
     assert host.active_circle_for_face == 0
 
 
-def test_nearby_stickers_share_a_preview_name(window, project):
+def test_nearby_stickers_share_a_preview_name(qtbot, window, project):
     """MK-037"""
-    host = add_second_scan(window, project)
+    host = add_second_scan(qtbot, window, project)
     put_sticker(host, project[1], name="Preferred", x=0.0)
-    open_scan(host, "second")
+    open_scan(qtbot, host, "second")
     put_sticker(host, project[1], name="", x=0.3)
     panel = host.scans_panel
     panel.all_scans.setChecked(True)

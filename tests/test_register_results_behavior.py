@@ -16,8 +16,9 @@ from cloudet.data.solutions import load_solutions
 from cloudet.register.results import adjust_project
 from cloudet.register.solution_store import keep_solution, measure_solution, solution_names
 from register_testbed import adjusted_template, objects_root, objects_window, open_window, overlap_root, overlap_window, register, root
-from test_mark_behavior import tree_row, wait_for_result
+from test_mark_behavior import tree_row
 from window_actions import button, drag, headers, tab, table_rows
+from window_actions import wait_for_result
 
 
 def select_overlap(window):
@@ -27,13 +28,13 @@ def select_overlap(window):
     assert "OVERLAP" in window.card.text()
 
 
-def show_review(window):
+def show_review(qtbot, window):
     """Select the first available face and open its Review."""
     select_overlap(window)
-    wait_for_result(lambda: not window.jobs)
+    wait_for_result(qtbot, lambda: not window.jobs)
     assert window.card_table.rowCount() > 0, window.card.toolTip()
     window.card_table.selectRow(0)
-    wait_for_result(lambda: not window.jobs and window.face_review.review.face is not None)
+    wait_for_result(qtbot, lambda: not window.jobs and window.face_review.review.face is not None)
     return window.face_review.review
 
 
@@ -54,10 +55,10 @@ def test_move_button_stays_visible_for_an_overlap(overlap_window):
     assert not move.isEnabled()
 
 
-def test_applying_band_recomputes_the_displayed_review(overlap_window):
+def test_applying_band_recomputes_the_displayed_review(qtbot, overlap_window):
     """RG-032: Applying a new face band recalculates the Review already on screen."""
     window = overlap_window
-    review = show_review(window)
+    review = show_review(qtbot, window)
     before = review.face
     shown = window.face_review.what()
     tab(window.tabs, "Settings")
@@ -66,24 +67,24 @@ def test_applying_band_recomputes_the_displayed_review(overlap_window):
     messages = []
     window.statusBar().messageChanged.connect(messages.append)
     settings.apply_btn.click()
-    wait_for_result(lambda: not window.jobs and review.face is not before)
+    wait_for_result(qtbot, lambda: not window.jobs and review.face is not before)
     assert window.face_review.what() == shown
     assert load_settings(window.project_root).rules.review_band_mm == 1.5
     assert any("Review updated with points within 1.5 mm" in message for message in messages)
 
 
-def test_review_draws_two_sections(overlap_window):
+def test_review_draws_two_sections(qtbot, overlap_window):
     """RG-033: The chosen face has perpendicular local sections shown in 3D."""
-    review = show_review(overlap_window)
+    review = show_review(qtbot, overlap_window)
     assert review.current_section("u").along == "u"
     assert review.current_section("v").along == "v"
     assert len(review.section_lines()) == 2
     assert len(overlap_window.view3d.overlay_lines) == 2
 
 
-def test_review_reports_gap_uncertainty_from_the_joint_poses(overlap_window):
+def test_review_reports_gap_uncertainty_from_the_joint_poses(qtbot, overlap_window):
     """RG-034: A shared face has a finite gap and pose uncertainty for both scan directions."""
-    review = show_review(overlap_window)
+    review = show_review(qtbot, overlap_window)
     assert {"a", "b"} <= set(review.gaps)
     rows = [review.gaps[scan].summary for scan in ("a", "b")]
     assert all(math.isfinite(result["median_um"]) and result["sigma_um"] > 0 for result in rows)
@@ -91,12 +92,12 @@ def test_review_reports_gap_uncertainty_from_the_joint_poses(overlap_window):
     assert rows[0]["median_um"] == pytest.approx(-rows[1]["median_um"])
 
 
-def test_saving_an_adjustment_leaves_the_measure_solution_in_use(register, monkeypatch):
+def test_saving_an_adjustment_leaves_the_measure_solution_in_use(qtbot, register, monkeypatch):
     """RG-049: Saving a named adjustment records its inputs and retains the in-use solution."""
     window = register
     used = measure_solution(window.project_root)
     window.summary.buttons["Adjust"].click()
-    wait_for_result(lambda: not window.jobs and window.pending is not None)
+    wait_for_result(qtbot, lambda: not window.jobs and window.pending is not None)
 
     def name_solution(dialog):
         assert isinstance(dialog, QInputDialog)
@@ -122,7 +123,7 @@ def test_saved_fit_shows_global_test_and_largest_error(overlap_window):
     assert "largest error (1σ)" in overall and "Side" in overall
 
 
-def test_cone_shift_table_shows_signed_components_and_sorts_by_p(root):
+def test_cone_shift_table_shows_signed_components_and_sorts_by_p(qtbot, root):
     """RG-052: Opening a solution's cone shifts reveals sortable numerical values."""
     document = load_registration(root)
     document["scans"] = {"a": {}, "b": {}}
@@ -134,7 +135,7 @@ def test_cone_shift_table_shows_signed_components_and_sorts_by_p(root):
               "direction_sigma_mm": .011, "p": .004},
     }
     store_payload(transforms_path(root), TRANSFORMS, document, root=root)
-    with open_window(root) as window:
+    with open_window(qtbot, root) as window:
         card = window.summary.cone_shifts
         assert "Cones shifted at 2 of 2 positions" in card.summary.text()
         assert card.details.isHidden()
@@ -162,7 +163,7 @@ def test_restore_defaults_only_stages_setting_changes(register):
 
 
 @pytest.fixture
-def saved_solutions(overlap_root):
+def saved_solutions(qtbot, overlap_root):
     settings = load_settings(overlap_root)
     previous = input_versions(overlap_root)
     with_cones = replace(settings.registration, use_edges=False)
@@ -172,7 +173,7 @@ def saved_solutions(overlap_root):
     solution = adjust_project(overlap_root, settings.registration, save=False)
     combined, message = keep_solution(overlap_root, solution, previous, name="Combined")
     assert message == ""
-    with open_window(overlap_root) as window:
+    with open_window(qtbot, overlap_root) as window:
         tab(window.tabs, "Solutions")
         yield window, cones.id, combined.id
 
@@ -203,7 +204,7 @@ def start_comparison(saved_solutions):
     return window
 
 
-def test_comparing_two_solutions_reports_start_and_result(saved_solutions):
+def test_comparing_two_solutions_reports_start_and_result(qtbot, saved_solutions):
     """RG-059: Comparing the selected saved solutions starts a job and reports its completion."""
     window = saved_solutions[0]
     messages = []
@@ -211,15 +212,15 @@ def test_comparing_two_solutions_reports_start_and_result(saved_solutions):
     start_comparison(saved_solutions)
     assert any(message.startswith("Comparing") and "Cones alone" in message and "Combined" in message
                for message in messages)
-    wait_for_result(lambda: not window.jobs and window.view3d.worker is None)
+    wait_for_result(qtbot, lambda: not window.jobs and window.view3d.worker is None)
     assert window.compare_view.res is not None
     assert any(message.startswith("Compared") for message in messages)
 
 
 @pytest.fixture
-def comparison(saved_solutions):
+def comparison(qtbot, saved_solutions):
     window = start_comparison(saved_solutions)
-    wait_for_result(lambda: not window.jobs and window.view3d.worker is None)
+    wait_for_result(qtbot, lambda: not window.jobs and window.view3d.worker is None)
     assert window.compare_view.res is not None
     return window
 
@@ -237,7 +238,7 @@ def test_move_table_shows_signed_sortable_components(comparison):
     assert "right-handed" in comparison.compare_view.moved_head.text()
 
 
-def test_compare_camera_drag_keeps_the_selected_scan(comparison):
+def test_compare_camera_drag_keeps_the_selected_scan(qtbot, comparison):
     """RG-065: A camera drag preserves selection with the comparison marks and light background clouds."""
     window = comparison
     table = window.compare_view.moved
@@ -251,7 +252,7 @@ def test_compare_camera_drag_keeps_the_selected_scan(comparison):
     before = tuple(plotter.camera.position)
     centre = plotter.rect().center()
     drag(plotter, centre, centre + QPoint(22, 18))
-    QApplication.processEvents()
+    qtbot.waitUntil(lambda: tuple(plotter.camera.position) != before)
     assert window.compare_view.chosen() == chosen
     assert tuple(plotter.camera.position) != before
 

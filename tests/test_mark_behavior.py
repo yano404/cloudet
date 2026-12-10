@@ -4,43 +4,21 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QAbstractEventDispatcher, QEventLoop, QTimer, Qt
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QPlainTextEdit, QPushButton, QTreeWidgetItemIterator
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QFileDialog, QPlainTextEdit, QPushButton, QTreeWidgetItemIterator
 
 from cloudet.gui.window import NewWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.markers import load_markers, markers_path
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, ViewSettings, save_settings
+from window_actions import wait_for_result
 
 
 FRONT_Z = 12.0
 BACK_Z = 0.0
 # Small surface noise keeps the adaptive fit away from its zero-residual boundary.
 SURFACE_NOISE_MM = 0.006
-
-
-def wait_for_result(ready, *, timeout=15_000):
-    """Wait for the event dispatcher without using time to order operations."""
-    if ready():
-        return
-    loop = QEventLoop()
-    deadline = QTimer()
-    deadline.setSingleShot(True)
-    deadline.timeout.connect(loop.quit)
-    dispatcher = QAbstractEventDispatcher.instance()
-
-    def check():
-        if ready():
-            loop.quit()
-
-    dispatcher.aboutToBlock.connect(check)
-    try:
-        deadline.start(timeout)
-        loop.exec()
-    finally:
-        dispatcher.aboutToBlock.disconnect(check)
-    assert ready(), "the expected result did not arrive"
 
 
 def tree_row(tree, key):
@@ -79,12 +57,11 @@ def project(tmp_path):
 
 
 @pytest.fixture
-def window(project):
-    app = QApplication.instance() or QApplication([])
+def window(qtbot, project):
     window = NewWindow(project[0])
     window.raise_errors = True
     window.show()
-    app.processEvents()
+    qtbot.waitUntil(lambda: window.windowHandle().isExposed())
     yield window
     if window.mark_host is not None:
         window.mark_host.model.discard_all()
@@ -93,10 +70,10 @@ def window(project):
 
 
 @pytest.fixture
-def mark(window):
+def mark(qtbot, window):
     window.ws_buttons["mark"].click()
     host = window.mark_host
-    wait_for_result(lambda: host.open_scan == "sample" and host.base_display_xyz is not None)
+    wait_for_result(qtbot, lambda: host.open_scan == "sample" and host.base_display_xyz is not None)
     host.plotter.camera_position = [(0.0, 0.0, 150.0), (0.0, 0.0, 6.0), (0.0, 1.0, 0.0)]
     return host
 
@@ -219,13 +196,13 @@ def test_multi_plane_fit_preserves_both_surface_levels(mark, project, qtbot):
                                [BACK_Z, FRONT_Z], atol=0.002)
 
 
-def test_group_visibility_is_changed_from_the_browser(mark, project):
+def test_group_visibility_is_changed_from_the_browser(qtbot, mark, project):
     """MK-004"""
     group_id = add_surface_group(mark, front_indices(project[1]))
     row = tree_row(mark.tree, ("group", group_id))
     assert row.checkState(0) == Qt.Checked
     row.setCheckState(0, Qt.Unchecked)
-    wait_for_result(lambda: not mark.get_group(group_id)["visible"])
+    wait_for_result(qtbot, lambda: not mark.get_group(group_id)["visible"])
 
 
 def test_merge_uses_the_union_of_the_selected_points(mark, project):

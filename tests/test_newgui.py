@@ -14,6 +14,7 @@ from cloudet.register.plane_levels import propose_levels
 
 from test_objects import _points, _sample_objects, _square
 from support import read_project_json
+from window_actions import wait_for_result
 
 
 # ---------------------------------------------------------------------- the objects: hand changes
@@ -270,11 +271,11 @@ def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]
 
 
-def test_the_cones_are_the_last_section_of_the_objects_tree(window, qapp):
+def test_the_cones_are_the_last_section_of_the_objects_tree(qtbot, window, qapp):
     w = window
     w.tabs.setCurrentWidget(w.objects_tab.page)
     tab = w.objects_tab
-    _wait(qapp, lambda: ("cones",) in tab.items and ("cone", "T1") in tab.items)
+    wait_for_result(qtbot, lambda: ("cones",) in tab.items and ("cone", "T1") in tab.items, timeout=30_000)
     tab.tree.setCurrentItem(tab.items[("cones",)])
     assert "1 cones · 2 probe values" in w.card.text()
     tab.tree.setCurrentItem(tab.items[("cone_obs", "T1", "scan_2")])
@@ -287,17 +288,7 @@ def test_the_cones_are_the_last_section_of_the_objects_tree(window, qapp):
     assert opened == [(2, 1)]  # Probe values per scan, the scan_2 row
 
 
-def _wait(qapp, cond, timeout=30.0):
-    import time
-
-    t0 = time.time()
-    while not cond():
-        qapp.processEvents()
-        assert time.time() - t0 < timeout, "timed out"
-        time.sleep(0.01)
-
-
-def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
+def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window, qapp):
     from PySide6.QtWidgets import QInputDialog
 
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
@@ -309,7 +300,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     assert load_objects(w.project_root) is None
     assert not tab.create_btn.isEnabled()
     assert "Name rules" in tab.create_btn.toolTip() and not tab.set_rules_btn.isHidden()
-    _wait(qapp, lambda: tab.worker is None and ("photo", "ZBOXL12", None) in tab.items)
+    wait_for_result(qtbot, lambda: tab.worker is None and ("photo", "ZBOXL12", None) in tab.items, timeout=30_000)
     w.run_dialog = _answer(text="Rail")
     tab.new_object()
     assert load_objects(w.project_root).object("Rail").name == "Rail"
@@ -328,7 +319,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     tab.new_face()
     assert any(item.text(0) == "Rail" and item.child(0).text(0) == "Rail bracket"
                for item in dlg._object_items())
-    _wait(qapp, lambda: tab.worker is None and ("face", "Rail_bracket") in tab.items)
+    wait_for_result(qtbot, lambda: tab.worker is None and ("face", "Rail_bracket") in tab.items, timeout=30_000)
     photos = ("ZBOXL12", "ZBOXL13")
     for name in photos:
         tab.items[("photo", name, None)].setSelected(True)
@@ -349,7 +340,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(window, qapp):
     assert any(o.name == "FRAME" and "SQ" in o.symbols for o in load_settings(w.project_root).name_rules.objects)
     assert tab.create_btn.isEnabled()
     assert load_objects(w.project_root).face("Rail_bracket").photo == photos
-    _wait(qapp, lambda: tab.worker is None and ("face", "B1_D") in tab.items)
+    wait_for_result(qtbot, lambda: tab.worker is None and ("face", "B1_D") in tab.items, timeout=30_000)
     objs = load_objects(w.project_root)
     assert {f.name for f in objs.object("B1").faces} == {"downstream", "downstream flange"}
     assert objs.face_of_photo("ZBL1D21").name == "downstream flange"
@@ -463,7 +454,7 @@ def test_the_window_saves_reference_points_only_over_what_it_read(window):
     assert "T2" in {o.marker for o in load_markers(w.project_root).observations}  # the other window's cone kept
 
 
-def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_action(window, qapp, monkeypatch):
+def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_action(qtbot, window, qapp, monkeypatch):
     from cloudet.data.store import load_settings, save_settings
     from cloudet.register import overlaps as edges_mod
 
@@ -488,22 +479,33 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
     monkeypatch.setattr(edges_mod, "compute_edges", lambda root, params, **kw: seen.append(params.voxel_mm) or
                         _fake_edges({("scan_1", "scan_2"): (20, 9000)}))
     w.scans_tab.compute()
-    _wait(qapp, lambda: w.scans_tab.worker is None)
+    wait_for_result(qtbot, lambda: w.scans_tab.worker is None, timeout=30_000)
     assert seen == [4.0]
 
 
-def test_closing_the_window_waits_for_its_workers(qapp, tmp_path):
-    import time
+def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
+    from threading import Event
 
     from cloudet.gui.window import NewWindow
     from cloudet.gui.common.workers import ComputeWorker
 
     _photo_project(tmp_path)
     w = NewWindow(tmp_path)
-    worker = ComputeWorker(lambda: time.sleep(0.5), w.objects_tab.page)
+    reading, stopped = Event(), Event()
+
+    def work_until_stopped():
+        reading.set()
+        assert stopped.wait(15), "the window did not stop its worker"
+
+    worker = ComputeWorker(work_until_stopped, w.objects_tab.page)
+    worker.stop = stopped.set
     worker.start()
-    w.close()
-    assert worker.isFinished()
+    try:
+        qtbot.waitUntil(reading.is_set)
+        w.close()
+        assert worker.isFinished()
+    finally:
+        stopped.set()
 
 
 def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
@@ -548,13 +550,13 @@ def test_moving_a_sticker_makes_a_split_proposed_stale_and_undo_keeps_the_parts_
 
 
 
-def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window, qapp):
+def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot, window, qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QDockWidget
 
     w = window
     w.show()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: w.windowHandle().isExposed())
     size = (w.width(), w.height())
     ds = w.dockset
     assert set(ds.docks) == {"browser", "observations", "review", "precheck", "compare", "registration"}
@@ -566,20 +568,20 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window
     acts = {a.text(): a for a in w.view_menu.actions()}
     assert {"Review", "Pre-check", "Compare", "Observations", "Registration", "Reset layout"} <= set(acts)
     acts["Review"].trigger()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: ds.docks["review"].isVisibleTo(w))
     assert not ds.docks["review"].close()
     acts["Review"].trigger()  # this action always brings Review forward
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: ds.docks["review"].isVisibleTo(w))
     assert ds.docks["review"].isVisibleTo(w)
     ds.docks["compare"].close()
     acts["Compare"].trigger()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: ds.docks["compare"].isVisibleTo(w))
     assert ds.docks["compare"].isVisibleTo(w)
     w.removeDockWidget(ds.docks["registration"])  # moved away, then Reset layout: as the layout design has it
     w.addDockWidget(Qt.LeftDockWidgetArea, ds.docks["registration"])
     ds.docks["registration"].show()
     acts["Reset layout"].trigger()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: w.dockWidgetArea(ds.docks["registration"]) == Qt.RightDockWidgetArea)
     assert w.dockWidgetArea(ds.docks["registration"]) == Qt.RightDockWidgetArea
     assert w.dockWidgetArea(ds.docks["browser"]) == Qt.LeftDockWidgetArea and w.centralWidget() is w.pages
     assert abs(ds.docks["browser"].width() - 320) <= 20 and abs(ds.docks["registration"].width() - 280) <= 20
@@ -589,7 +591,7 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window
         if ws != "register":
             w.status("Photogrammetry: Register status")
         w.set_workspace(ws)
-        qapp.processEvents()
+        qtbot.waitUntil(lambda: w.ws_buttons[ws].isChecked())
         assert (w.width(), w.height()) == size, ws
         if ws != "register":
             status = w.statusBar().currentMessage()
@@ -598,49 +600,49 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(window
             assert w.statusBar().currentMessage() == status
 
 
-def test_a_workspace_s_layout_is_kept_for_the_next_window(window, qapp, tmp_path):
+def test_a_workspace_s_layout_is_kept_for_the_next_window(qtbot, window, qapp, tmp_path):
     from cloudet.gui.window import NewWindow
 
     w = window
     w.show()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: w.windowHandle().isExposed())
     w.dockset.docks["compare"].close()  # the user's layout: Compare closed
-    qapp.processEvents()
+    qtbot.waitUntil(w.dockset.docks["compare"].isHidden)
     w.set_workspace("mark")  # left: saved
     w.set_workspace("register")
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: w.pages.currentWidget() is w.view3d)
     assert not w.dockset.docks["compare"].isVisibleTo(w)
     w.close()
     w2 = NewWindow(w.project_root)
     w2.show()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: w2.windowHandle().isExposed())
     assert not w2.dockset.docks["compare"].isVisibleTo(w2) and w2.dockset.docks["review"].isVisibleTo(w2)
     w2.close()
 
 
 
-def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_screen(window, qapp, tmp_path):
+def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_screen(qtbot, window, qapp, tmp_path):
     from PySide6.QtCore import Qt
 
     from cloudet.gui.window import NewWindow
 
     w = window
     w.show()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: w.windowHandle().isExposed())
     ds = w.dockset
     d = ds.docks["compare"]
     d.setFloating(True)
     d.move(300, 200)
-    qapp.processEvents()
+    qtbot.waitUntil(d.isFloating)
     ds.mark("compare", "base and other", current=False)  # what it shows follows the selection, floating or not
     assert d.windowTitle() == "Compare" and "From the previous selection." in d.toolTip() and not ds.contents["compare"].isEnabled()
     w.reset_layout_action.trigger()  # Reset layout: back in the window
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: not d.isFloating())
     assert not d.isFloating() and w.dockWidgetArea(d) == Qt.BottomDockWidgetArea
     # a floating dock's place is kept for the next window
     d.setFloating(True)
     d.move(100, 100)
-    qapp.processEvents()
+    qtbot.waitUntil(d.isFloating)
     w.close()
     assert not d.isVisible()  # floating docks close with the window
     from cloudet.gui.common.docks import DockSet
@@ -652,7 +654,7 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
         w2 = NewWindow(w.project_root)
         restored = len(calls)
         w2.show()
-        qapp.processEvents()
+        qtbot.waitUntil(lambda: w2.windowHandle().isExposed())
     finally:
         DockSet.bring_back_lost = real
     assert restored >= 1 and len(calls) > restored  # on restoring the layout, and once the window is shown
@@ -665,34 +667,34 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
     w2.close()
 
 
-def test_the_review_s_figures_fit_the_review_dock_without_scrolling(window, qapp):
+def test_the_review_s_figures_fit_the_review_dock_without_scrolling(qtbot, window, qapp):
     from PySide6.QtCore import Qt
 
     w = window
     w.show()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: w.windowHandle().isExposed())
     w.dockset.raise_("review")
-    qapp.processEvents()
     dock = w.review_dock
+    qtbot.waitUntil(dock.isVisible)
     assert dock.widget() is w.face_review
     split = w.face_review.review.body_split
     assert split.orientation() == Qt.Horizontal
     w.addDockWidget(Qt.RightDockWidgetArea, dock)
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: split.orientation() == Qt.Vertical)
     assert split.orientation() == Qt.Vertical
     dock.setFloating(True)
     dock.resize(850, 450)
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: split.orientation() == Qt.Horizontal)
     assert split.orientation() == Qt.Horizontal
     dock.resize(370, 650)
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: split.orientation() == Qt.Vertical)
     assert split.orientation() == Qt.Vertical
     w.reset_layout()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: split.orientation() == Qt.Horizontal)
     assert split.orientation() == Qt.Horizontal
 
 
-def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
+def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qtbot, qapp):
     from PySide6.QtWidgets import QDialog
 
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
@@ -708,7 +710,7 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
     dlg.pattern.setTextCursor(cursor)
     dlg.token_buttons["sym"].click()
     assert dlg.pattern.toPlainText() == "Z{sym}-{face}{num}"
-    _wait(qapp, lambda: dlg.preview_table.item(1, 1).text() == "Block One › downstream flange")
+    wait_for_result(qtbot, lambda: dlg.preview_table.item(1, 1).text() == "Block One › downstream flange", timeout=30_000)
     assert dlg.preview_table.item(1, 2).text() == "21"
     assert dlg.preview_table.item(1, 3).text() == "rule"
     assert dlg.token_buttons["sym"].isEnabled()
@@ -728,15 +730,15 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qapp):
     assert dlg.settings.rules.same_plane_deg == dlg.settings.rules.circle_plane_deg == 10
 
 
-def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(window, qapp):
+def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(qtbot, window, qapp):
     from PySide6.QtCore import QPoint, QRect
 
     window.resize(1240, 700)
     window.show()
-    qapp.processEvents()
+    qtbot.waitUntil(lambda: window.windowHandle().isExposed())
     view = window.view3d.size()
     window.tabs.setCurrentWidget(window.register_settings.page)
-    qapp.processEvents()
+    qtbot.waitUntil(window.register_settings.page.isVisible)
     settings = window.register_settings
     assert window.size().width() == 1240 and window.size().height() == 700
     assert window.view3d.width() >= view.width() and window.view3d.height() >= view.height()
@@ -744,7 +746,7 @@ def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(windo
     scrollbar = settings.scroll.verticalScrollBar()
     for editor in settings.editors.values():
         scrollbar.setValue(scrollbar.value() + editor.mapTo(viewport, QPoint()).y())
-        qapp.processEvents()
+        qtbot.waitUntil(lambda: viewport.rect().contains(QRect(editor.mapTo(viewport, QPoint()), editor.size())))
         assert editor.isVisibleTo(window)
         assert viewport.rect().contains(QRect(editor.mapTo(viewport, QPoint()), editor.size()))
     assert settings.page.rect().contains(
@@ -841,7 +843,7 @@ def test_level_names_use_only_the_projects_rules():
     assert "follows_name_rules" not in level_proposals(objects, sample, RuleValues(), name_rules=wrong_alias)["D"]
 
 
-def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(window, qapp, monkeypatch):
+def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(qtbot, window, qapp, monkeypatch):
     from PySide6.QtCore import QEvent
     from PySide6.QtGui import QHelpEvent
     from PySide6.QtWidgets import QApplication, QTabBar, QToolTip
@@ -852,15 +854,21 @@ def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(window, qa
     monkeypatch.setattr(QToolTip, "showText", lambda _pos, text, *_: seen.append(text))
 
     def tab_for(win):
-        return next((bar, index) for bar in win.findChildren(QTabBar) if bar.isVisibleTo(win)
-                    for index in range(bar.count()) if bar.tabText(index) == "Compare")
+        for bar in win.findChildren(QTabBar):
+            if not bar.isVisibleTo(win):
+                continue
+            for index in range(bar.count()):
+                if bar.tabText(index) == "Compare" and bar.tabAt(bar.tabRect(index).center()) == index:
+                    return bar, index
+        return None
 
     def hover(win, move=False):
-        qapp.processEvents()
+        qtbot.waitUntil(lambda: tab_for(win) is not None)
         bar, i = tab_for(win)
         if move and i:
-            bar.moveTab(i, 0)
-            qapp.processEvents()
+            with qtbot.waitSignal(bar.tabMoved):
+                bar.moveTab(i, 0)
+            qtbot.waitUntil(lambda: tab_for(win) is not None)
             bar, i = tab_for(win)
         point = bar.tabRect(i).center()
         assert bar.tabAt(point) == i
@@ -1042,7 +1050,7 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
 
 
 
-def test_review_spread_setting_updates_the_current_face(window, qapp):
+def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
     from types import SimpleNamespace
 
     from cloudet.data.store import load_settings
@@ -1062,7 +1070,7 @@ def test_review_spread_setting_updates_the_current_face(window, qapp):
     messages = []
     w.statusBar().messageChanged.connect(messages.append)
     settings.apply_btn.click()
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=30_000)
     assert any("new spread threshold" in message for message in messages), messages
     assert load_settings(w.project_root).rules.review_suspect_mad_um == 60
     assert "suspect" not in view.head.toolTip()

@@ -54,3 +54,8 @@ def screen_point(plotter, xyz):
     x, y, _ = renderer.GetDisplayPoint()
     width, height = plotter.ren_win.GetSize()
     return QPoint(round(x * plotter.width() / width), round((1.0 - y / height) * plotter.height()))
+
+
+def wait_for_result(qtbot, ready, *, timeout=60_000):
+    """Wait for an observable Qt result, accepting a truthy collection."""
+    qtbot.waitUntil(lambda: bool(ready()), timeout=timeout)

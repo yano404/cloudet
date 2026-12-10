@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import time
 from dataclasses import replace
 
 import numpy as np
@@ -16,6 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from test_registration_run import PARAMS, _project  # noqa: E402
 from support import read_project_json
+from window_actions import wait_for_result
 
 
 @pytest.fixture(scope="module")
@@ -44,21 +44,13 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-def _wait(qapp, cond, timeout=60.0):
-    t0 = time.time()
-    while not cond():
-        qapp.processEvents()
-        assert time.time() - t0 < timeout, "timed out"
-        time.sleep(0.01)
-
-
 @pytest.fixture
-def window(qapp, project):
+def window(qtbot, qapp, project):
     from cloudet.gui.window import NewWindow
 
     w = NewWindow(project)
     w.raise_errors = True
-    _wait(qapp, lambda: not w.jobs and w.precheck_result is not None)
+    wait_for_result(qtbot, lambda: not w.jobs and w.precheck_result is not None, timeout=60_000)
     yield w
     w.close()
 
@@ -86,36 +78,36 @@ def test_positions_explains_stale_icp(window):
     assert "ICP settings have changed. Run Compute overlaps." in window.scans_tab.summary.text()
 
 
-def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(window, qapp):
+def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(qtbot, window, qapp):
     from cloudet.data.store import load_settings
 
     w = window
     assert w.precheck_result.ok and w.summary.buttons["Adjust"].isEnabled()
     w.summary.boxes["use_edges"].setChecked(False)  # the settings row
     assert load_settings(w.project_root).registration.use_edges is False  # saved in the project's settings
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert not w.precheck_result.ok and set(w.precheck_result.undetermined) == {"b", "c"}
     assert not w.summary.buttons["Adjust"].isEnabled()
     assert "not linked" in w.summary.buttons["Adjust"].toolTip()
     w.summary.boxes["use_edges"].setChecked(True)
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert w.precheck_result.ok and w.summary.buttons["Adjust"].isEnabled()
 
 
-def test_leaving_overlaps_out_runs_the_precheck_again(window, qapp):
+def test_leaving_overlaps_out_runs_the_precheck_again(qtbot, window, qapp):
     w = window
     w.tabs.setCurrentWidget(w.scans_tab.page)
     w.scans_tab.exclude(("a", "b"), "test: left out")
     w.scans_tab.exclude(("a", "c"), "test: left out")
-    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
+    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
     assert not w.precheck_result.ok and set(w.precheck_result.undetermined) == {"b", "c"}
     assert not w.summary.buttons["Adjust"].isEnabled()
     w.scans_tab.include(("a", "c"))
-    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
+    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
     assert w.precheck_result.ok
 
 
-def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(window, qapp):
+def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(qtbot, window, qapp):
     from cloudet.data.store import load_settings
     from cloudet.data.registration_files import transforms_path
     from cloudet.register.results import adjust_project
@@ -125,7 +117,7 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(windo
     w.summary.buttons["Adjust"].click()
     assert w.busy()  # off the UI thread
     assert w.statusBar().currentMessage() == "Adjusting …"
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     res, doc, versions = w.pending
     ref = adjust_project(w.project_root, load_settings(w.project_root).registration, save=False)
     for s, T in ref.adjustment.transforms.items():
@@ -143,11 +135,11 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(windo
     assert versions["scans"]["sha256"]  # the inputs' versions taken when it read them
 
 
-def test_the_precheck_table_is_shown_in_the_middle(window, qapp):
+def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
     w = window
     w.summary.buttons["Pre-check"].click()
     assert w.statusBar().currentMessage() == "Pre-check: running …"
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert w.precheck_dock.isVisibleTo(w) and not w.precheck_dock.property("stale")
     t = w.precheck_view.table
     cells = [t.item(i, 0).text() for i in range(t.rowCount())]
@@ -159,12 +151,12 @@ def test_the_precheck_table_is_shown_in_the_middle(window, qapp):
     assert t.item(i, 4).text().startswith(("holds: normal of face A", "1 face ("))
 
 
-def test_closing_during_adjust_waits_for_it(qapp, project):
+def test_closing_during_adjust_waits_for_it(qtbot, qapp, project):
     from cloudet.gui.window import NewWindow
 
     w = NewWindow(project)
     w.raise_errors = True
-    _wait(qapp, lambda: not w.jobs and w.precheck_result is not None)
+    wait_for_result(qtbot, lambda: not w.jobs and w.precheck_result is not None, timeout=60_000)
     w.adjust()
     job = w.jobs["adjust"]
     w.close()  # asks it to stop and waits: no thread destroyed while running
@@ -194,7 +186,7 @@ def test_findings_list_the_single_tests_by_p():
 
 
 @pytest.fixture
-def adjusted(qapp, project):
+def adjusted(qtbot, qapp, project):
     """The walls with a solution in use made before runs were recorded (transforms.json, no run record)."""
     from cloudet.gui.window import NewWindow
     from cloudet.data.store import load_settings, save_settings
@@ -205,16 +197,16 @@ def adjusted(qapp, project):
     save_settings(project, replace(s, detection=replace(s.detection, local_radius_mm=30.0)))
     w = NewWindow(project)
     w.raise_errors = True
-    _wait(qapp, lambda: not w.jobs and w.precheck_result is not None)
+    wait_for_result(qtbot, lambda: not w.jobs and w.precheck_result is not None, timeout=60_000)
     yield w
     w.close()
 
 
-def _adjust_and_save(w, qapp, name):
+def _adjust_and_save(w, qtbot, name):
     from PySide6.QtWidgets import QDialog, QInputDialog
 
     w.summary.buttons["Adjust"].click()
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert w.summary.buttons["Save solution…"].isVisibleTo(w)
 
     def answer(dlg):
@@ -226,20 +218,20 @@ def _adjust_and_save(w, qapp, name):
     return w.selected_solution
 
 
-def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted, qapp):
+def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import measure_solution, solution_names
     from cloudet.data.solutions import load_solutions
     from cloudet.data.registration_files import load_registration, load_transforms, transforms_path
 
     w = adjusted
     before = transforms_path(w.project_root).read_bytes()
-    base = _adjust_and_save(w, qapp, "base")
+    base = _adjust_and_save(w, qtbot, "base")
     assert transforms_path(w.project_root).read_bytes() == before  # a solution saved: Measure's file unchanged
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     assert "" in w.solutions_tab.items and base in w.solutions_tab.items  # the one in use without a record: a row
     w.scans_tab.exclude(("a", "c"), "a solution without it")
-    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
-    other = _adjust_and_save(w, qapp, "no a–c")
+    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    other = _adjust_and_save(w, qtbot, "no a–c")
     assert transforms_path(w.project_root).read_bytes() == before
     sols = {r.id: r for r in load_solutions(w.project_root)}
     assert not hasattr(sols[other], "parent") and "parent" not in sols[other].to_json()  # side by side
@@ -264,7 +256,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert w.compare_pair() == (base, other)
     w.compare()
     assert w.statusBar().currentMessage() == "Comparing base and no a–c …"
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     cv = w.compare_view
     from PySide6.QtCore import QSize, Qt
 
@@ -322,7 +314,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
         from unittest.mock import patch
 
         actor_name = "n2_scan_" + other_sid
-        _wait(qapp, lambda: w.view3d.worker is None and actor_name in plotter.actors)
+        wait_for_result(qtbot, lambda: w.view3d.worker is None and actor_name in plotter.actors, timeout=60_000)
         actor = plotter.actors[actor_name]
         with (patch.object(plotter, "add_points", side_effect=AssertionError("selection uploaded points")),
               patch.object(plotter, "render", wraps=plotter.render) as render):
@@ -408,12 +400,12 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(adjusted
     assert w.compare_pair() == (base, other)
 
 
-def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(adjusted, qapp):
+def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import IN_USE, measure_solution, solution_names
 
     w = adjusted
-    base = _adjust_and_save(w, qapp, "base")
-    other = _adjust_and_save(w, qapp, "other")
+    base = _adjust_and_save(w, qtbot, "base")
+    other = _adjust_and_save(w, qtbot, "other")
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     st = w.solutions_tab
     st.items[other].setText(1, "second")  # as an edit in the cell commits it
@@ -437,18 +429,18 @@ def QDialogAccepted():
     return QDialog.Accepted
 
 
-def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp):
+def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(qtbot, adjusted, qapp):
     from cloudet.data.registration_files import transforms_path
     from cloudet.register.loo import leave_one_out_path
 
     w = adjusted
     before = transforms_path(w.project_root).read_bytes()
-    rid = _adjust_and_save(w, qapp, "base")
+    rid = _adjust_and_save(w, qtbot, "base")
     kept = transforms_path(w.project_root, rid).read_bytes()
     assert w.check_target() == rid and w.summary.buttons["Check"].isEnabled()
     w.check()
     assert w.statusBar().currentMessage() == "Checking the solution …"
-    _wait(qapp, lambda: not w.jobs, timeout=120)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=120_000)
     doc = read_project_json(leave_one_out_path(w.project_root, rid))
     assert doc["adjustment_id"] == json.loads(kept)["body"]["adjustment_id"] and doc["edges"]
     assert transforms_path(w.project_root).read_bytes() == before
@@ -456,12 +448,12 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(adjusted, qapp)
     assert not leave_one_out_path(w.project_root).exists()  # the solution in use has no check of its own
 
 
-def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
+def test_a_run_whose_inputs_changed_is_marked(qtbot, adjusted, qapp):
     w = adjusted
     from cloudet.gui.register.solutions import INPUTS_MARK, NAME
     from cloudet.data.markers import MarkerSet, Observation, save_markers
 
-    rid = _adjust_and_save(w, qapp, "base")
+    rid = _adjust_and_save(w, qtbot, "base")
     w.scans_tab.exclude(("b", "c"), "for the next trial")  # the run records its own overlaps left out: not stale
     w.summary.boxes["hold_sticker_normal"].setChecked(True)  # nor the next Adjust's settings
     w.tabs.setCurrentWidget(w.solutions_tab.page)
@@ -472,20 +464,20 @@ def test_a_run_whose_inputs_changed_is_marked(adjusted, qapp):
     assert "Inputs changed" in w.solutions_tab.items[rid].toolTip(NAME)
 
 
-def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(adjusted, qapp):
+def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import use_in_measure
     from cloudet.data.registration_files import covariance_path, transforms_path
 
     w = adjusted
     before = transforms_path(w.project_root).read_bytes()
-    rid = _adjust_and_save(w, qapp, "base")
+    rid = _adjust_and_save(w, qtbot, "base")
     covariance_path(w.project_root, rid).unlink()
     with pytest.raises((OSError, ValueError)):
         use_in_measure(w.project_root, rid)
     assert transforms_path(w.project_root).read_bytes() == before
 
 
-def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(adjusted, qapp, monkeypatch):
+def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register.solution_store import use_in_measure
     from cloudet.register import results
     from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
@@ -493,7 +485,7 @@ def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(adjusted, qap
     w = adjusted
     before = transforms_path(w.project_root).read_bytes()
     old_id = load_registration(w.project_root)["adjustment_id"]
-    rid = _adjust_and_save(w, qapp, "base")
+    rid = _adjust_and_save(w, qtbot, "base")
     real = results._copy_synced
     copies = []
 
@@ -531,14 +523,14 @@ def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
     assert got.hold_photogrammetry is True and got.voxel_mm == 5.0 and got.use_cones is False
 
 
-def test_a_name_taken_is_refused_before_the_solution_is_written(adjusted, qapp):
+def test_a_name_taken_is_refused_before_the_solution_is_written(qtbot, adjusted, qapp):
     from cloudet.data.solutions import load_solutions
     from cloudet.gui.common.errors import UserError
 
     w = adjusted
-    _adjust_and_save(w, qapp, "base")
+    _adjust_and_save(w, qtbot, "base")
     w.summary.buttons["Adjust"].click()
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     from PySide6.QtWidgets import QInputDialog
 
     def answer(dlg):
@@ -551,21 +543,21 @@ def test_a_name_taken_is_refused_before_the_solution_is_written(adjusted, qapp):
     assert len(load_solutions(w.project_root)) == 1 and w.pending is not None  # nothing written: save again
 
 
-def test_compare_still_predicts_after_the_next_adjusts_settings_changed(adjusted, qapp):
+def test_compare_still_predicts_after_the_next_adjusts_settings_changed(qtbot, adjusted, qapp):
     w = adjusted
-    base = _adjust_and_save(w, qapp, "base")
+    base = _adjust_and_save(w, qtbot, "base")
     w.scans_tab.exclude(("a", "c"), "trial")
-    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
-    trial = _adjust_and_save(w, qapp, "no a–c")
+    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    trial = _adjust_and_save(w, qtbot, "no a–c")
     w.summary.boxes["hold_sticker_normal"].setChecked(True)  # the next Adjust's settings: not the trial's
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     from cloudet.register.solution_store import compare_solutions
 
     res = compare_solutions(w.project_root, w.settings.registration, base, trial)
     assert res["left_out"] and res["left_out"][0]["rows"][0][1] is not None, res["left_out"]
 
 
-def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(adjusted, qapp, monkeypatch):
+def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(qtbot, adjusted, qapp, monkeypatch):
     import subprocess
     import sys
 
@@ -574,7 +566,7 @@ def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(adjusted
     from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
     w = adjusted
-    rid = _adjust_and_save(w, qapp, "base")
+    rid = _adjust_and_save(w, qtbot, "base")
     new_id = load_registration(w.project_root, rid)["adjustment_id"]
     real = results._copy_synced
     seen = []
@@ -726,7 +718,7 @@ def test_the_icp_points_found_again_are_the_icp_s_own(project):
         assert (found.labels >= 0).sum() == sum(f.n_points for f in found.faces)
 
 
-def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp, monkeypatch):
+def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.data.store import load_settings
     from cloudet.register import face_gap
     from cloudet.register.overlap_faces import named_faces
@@ -736,7 +728,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     st = w.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
     st.tree.setCurrentItem(st.items[key])
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     lk = st.look_result
     assert lk is not None and lk.found.n_overlap > 0 and lk.found.faces
     spec = w.view3d.focus
@@ -754,11 +746,11 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
                for j in (3, 4))
     n_cached = len(w.face_d_cache)
     st.show_look(lk)  # the same overlap again: nothing computed again
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert len(w.face_d_cache) == n_cached and t.item(0, 3).text().endswith("µm")
     assert not any(k.startswith("Review face") for k in w.card_button)  # a table, not a button per face
     t.selectRow(0)  # a face chosen: its Review
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     fr = w.face_review
     assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
     assert "face A of" in w.review_dock.toolTip() and "From the previous selection." not in w.review_dock.toolTip()
@@ -770,11 +762,11 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     big = [c for c in w.view3d.focus["clouds"] if c[2] == 7]
     assert len(big) == 1 and len(big[0][0]) == int((st.look_labels == 0).sum())
     fr.place["alone"].click()
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
     assert w.card_table.item(0, 4).text().endswith("µm")
     st.picked_in_3d(0)  # a coloured face clicked in 3D: its Review
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert fr.face_index == 0 and fr.placement == "joint"
 
     before, reviewed_look = fr.review.face, fr.look
@@ -795,7 +787,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     messages = []
     w.statusBar().messageChanged.connect(messages.append)
     settings.apply_btn.click()
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert load_settings(w.project_root).rules.review_band_mm == 2.0
     assert reviewed_bands == [2.0]
     assert fr.review.face is not before and fr.look is reviewed_look and fr.face_index == 0
@@ -803,7 +795,7 @@ def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(adjusted, qapp
     assert any("Review updated with points within 2 mm" in message for message in messages)
 
 
-def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(adjusted, qapp):
+def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(qtbot, adjusted, qapp):
     from cloudet.gui.register.solutions import INPUTS_MARK, NAME
     from cloudet.register.solution_store import measure_solution, solution_doc, use_in_measure
     from cloudet.data.solutions import load_solutions
@@ -811,10 +803,10 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(a
 
     w = adjusted
     first = load_registration(w.project_root)["adjustment_id"]  # in use, no record
-    s1 = _adjust_and_save(w, qapp, "one")
+    s1 = _adjust_and_save(w, qtbot, "one")
     w.scans_tab.exclude(("a", "c"), "")
-    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
-    s2 = _adjust_and_save(w, qapp, "two")
+    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    s2 = _adjust_and_save(w, qtbot, "two")
     use_in_measure(w.project_root, s1)
     use_in_measure(w.project_root, s2)
     kept = [r for r in load_solutions(w.project_root) if r.extra.get("adjustment_id") == first]
@@ -827,14 +819,14 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(a
     assert load_registration(w.project_root)["adjustment_id"] == first
 
 
-def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(adjusted, qapp, monkeypatch):
+def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import solution_store
     from cloudet.data.solutions import load_solutions
     from cloudet.gui.common.errors import UserError
 
     w = adjusted
     w.summary.buttons["Adjust"].click()
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
 
     def broken(*a, **k):
         raise OSError("disk full")
@@ -847,7 +839,7 @@ def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(adju
     assert len(load_solutions(w.project_root)) == 1 and w.pending is None  # saved once: not to be saved again
 
 
-def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(adjusted, qapp):
+def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import compare_solutions
     from cloudet.register.use_switch import set_use
     from cloudet.data.markers import MarkerSet, Observation, save_markers
@@ -857,19 +849,19 @@ def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(
                                             Observation("b", "T1", (2100.0, -400.0, 1100.0)),
                                             Observation("c", "T1", (2100.0, -400.0, 1100.0))], sigma_mm=0.03))
     w.refresh_from_disk()
-    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
-    s1 = _adjust_and_save(w, qapp, "all")
+    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    s1 = _adjust_and_save(w, qtbot, "all")
     w.scans_tab.exclude(("a", "b"), "")
     set_use(w.project_root, ("cone", "c", "T1"), False)
     w.refresh_from_disk()
-    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
-    s2 = _adjust_and_save(w, qapp, "no a–b, no T1@c")
+    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    s2 = _adjust_and_save(w, qtbot, "no a–b, no T1@c")
     w.scans_tab.include(("a", "b"))
     w.scans_tab.exclude(("a", "c"), "")
     set_use(w.project_root, ("cone", "c", "T1"), True)
     w.refresh_from_disk()
-    _wait(qapp, lambda: not w.jobs and not w.precheck_stale())
-    s3 = _adjust_and_save(w, qapp, "no a–c")
+    wait_for_result(qtbot, lambda: not w.jobs and not w.precheck_stale(), timeout=60_000)
+    s3 = _adjust_and_save(w, qtbot, "no a–c")
     res = compare_solutions(w.project_root, w.settings.registration, s1, s2)
     assert any(d[0] == "cones used" and "T1@c" in d[1] for d in res["differs"])  # the cone unticked
     rows = [r[0] for b in res["left_out"] for r in b["rows"]]
@@ -878,7 +870,7 @@ def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(
     assert {b["leaver"] for b in both["left_out"]} == {s2, s3}  # each leaves out what the other uses
 
 
-def test_this_overlap_alone_places_the_source_by_the_icp(adjusted, qapp, monkeypatch):
+def test_this_overlap_alone_places_the_source_by_the_icp(qtbot, adjusted, qapp, monkeypatch):
     import numpy as np
 
     from cloudet.register import overlap_review
@@ -889,7 +881,7 @@ def test_this_overlap_alone_places_the_source_by_the_icp(adjusted, qapp, monkeyp
     st = w.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
     st.tree.setCurrentItem(st.items[key])
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     lk = st.look_result
     seen = {}
 
@@ -911,53 +903,62 @@ def test_this_overlap_alone_places_the_source_by_the_icp(adjusted, qapp, monkeyp
         np.testing.assert_allclose(tr[lk.target], T[lk.target])
 
 
-def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(adjusted, qapp):
+def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(qtbot, adjusted, qapp):
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
     st = w.scans_tab
     keys = [k for k in st.items if k[1]]
     st.tree.setCurrentItem(st.items[keys[0]])
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     st.review_face(0, "joint")
     st.tree.setCurrentItem(st.items[next(k for k in keys if set(k[1]) != set(keys[0][1]))])  # another, meanwhile
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert w.face_review.look is None or not w.face_review.current  # not shown as the current one
 
 
-def test_a_second_compare_while_one_runs_is_refused(adjusted, qapp, monkeypatch):
-    import time as _time
+def test_a_second_compare_while_one_runs_is_refused(qtbot, adjusted, qapp, monkeypatch):
+    from threading import Event
 
     from cloudet.register import solution_store
     from cloudet.gui.common.errors import UserError
 
     real = solution_store.compare_solutions
-    monkeypatch.setattr(solution_store, "compare_solutions", lambda *a, **k: (_time.sleep(1.0), real(*a, **k))[1])
+    release = Event()
+
+    def compare_after_release(*args, **kwargs):
+        assert release.wait(15), "the test did not release Compare"
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(solution_store, "compare_solutions", compare_after_release)
     w = adjusted
-    _adjust_and_save(w, qapp, "base")
+    _adjust_and_save(w, qtbot, "base")
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     w.solutions_tab.refresh()
     w.solutions_tab.tree.setCurrentItem(w.solutions_tab.items[w.selected_solution])
     w.compare()
-    with pytest.raises(UserError, match="running already"):
-        w.compare()
-    _wait(qapp, lambda: not w.jobs)
+    try:
+        with pytest.raises(UserError, match="running already"):
+            w.compare()
+    finally:
+        release.set()
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
 
 
 
 # ---------------------------------------------------------------------- newgui_5
 
 
-def test_with_icp_overlaps_off_the_tree_and_card_say_so_without_marks(adjusted, qapp):
+def test_with_icp_overlaps_off_the_tree_and_card_say_so_without_marks(qtbot, adjusted, qapp):
     w = adjusted
     w.summary.boxes["use_edges"].setChecked(False)
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     w.tabs.setCurrentWidget(w.scans_tab.page)
     st = w.scans_tab
     flags = [it.text(1) for k, it in st.items.items() if k[1]]
     assert flags and all(f == "not used (setting)" for f in flags)  # no "*", no "Next Adjust: uses it"
     assert all(it.foreground(1).color().name() != "#b00020" for k, it in st.items.items() if k[1])  # no red
     st.tree.setCurrentItem(next(it for k, it in st.items.items() if k[1]))
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert "not used (setting)" in w.card.text() and "Adjust now: not used (setting: ICP overlaps off)" in w.card.toolTip()
     assert "*" not in w.card.text() and "press Adjust" not in w.card.text()
 
@@ -1050,7 +1051,7 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
 
 
 
-def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(adjusted, qapp, monkeypatch):
+def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import overlap_review
     from cloudet.data.store import load_settings
     from cloudet.register.overlap_faces import FacesFound, OverlapFace
@@ -1077,7 +1078,7 @@ def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(adjusted, qa
     w.tabs.setCurrentWidget(w.register_settings.page)
     w.register_settings.editors["v", "review_band_mm"].setValue(1.0)
     w.register_settings.apply_btn.click()
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert load_settings(w.project_root).rules.review_band_mm == 1.0
     assert seen_bands == [1.0]
     assert completed == [(True, 0, "alone", result)]
@@ -1176,7 +1177,7 @@ def test_a_cylinder_review_is_the_same_moved_and_turned(tmp_path):
         assert np.allclose(w1(u, v), M[:3, :3] @ w0(u, v) + M[:3, 3], atol=1e-6)
 
 
-def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(adjusted, qapp):
+def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(qtbot, adjusted, qapp):
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
     st = w.scans_tab
@@ -1184,32 +1185,32 @@ def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(adj
 
     keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
     st.tree.setCurrentItem(st.items[keys[0]])
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     w.card_table.selectRow(0)
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     fr = w.face_review
     assert fr.current and len(w.view3d.overlay_lines) == 2
     w.view3d.redraw()  # a redraw keeps the lines drawn
     if w.view3d.plotter is not None:
         assert any(str(n).startswith("n2_ovl") for n in w.view3d.plotter.actors)
     st.tree.setCurrentItem(st.items[keys[1]])
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert w.view3d.overlay_lines == [] and not fr.isEnabled()  # greyed, its dock says what it shows
     assert "From the previous selection." in w.review_dock.toolTip() and "face A of" in w.review_dock.toolTip()
     fr.review.step("v", 1)  # a step on the Review left behind: nothing drawn on the other overlap's view
     assert w.view3d.overlay_lines == []
 
 
-def test_a_review_asked_for_just_before_a_use_switch_still_comes(adjusted, qapp):
+def test_a_review_asked_for_just_before_a_use_switch_still_comes(qtbot, adjusted, qapp):
     w = adjusted
     w.tabs.setCurrentWidget(w.scans_tab.page)
     st = w.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
     st.tree.setCurrentItem(st.items[key])
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     w.card_table.selectRow(0)  # the Review asked for …
     w.card_check.setChecked(not w.card_check.isChecked())  # … and the use switched before it comes
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert w.face_review.current and w.face_review.rows
 
 
@@ -1249,14 +1250,14 @@ def test_compare_aligns_the_two_solutions_so_a_common_motion_is_no_difference():
     assert all(np.linalg.norm(d) < 1e-6 for s, d, _r in one.moves if s != "s3")
 
 
-def test_a_key_on_the_measure_radios_changes_nothing(adjusted, qapp):
+def test_a_key_on_the_measure_radios_changes_nothing(qtbot, adjusted, qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
     from cloudet.register.solution_store import measure_solution
 
     w = adjusted
-    _adjust_and_save(w, qapp, "base")
+    _adjust_and_save(w, qtbot, "base")
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     st = w.solutions_tab
     before = measure_solution(w.project_root)
@@ -1264,16 +1265,15 @@ def test_a_key_on_the_measure_radios_changes_nothing(adjusted, qapp):
     rb.setFocus()
     QTest.keyClick(rb, Qt.Key_Down)
     QTest.keyClick(rb, Qt.Key_Up)
-    qapp.processEvents()
     assert measure_solution(w.project_root) == before and rb.focusPolicy() == Qt.NoFocus
 
 
-def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk(adjusted, qapp, monkeypatch):
+def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import solution_store
     from cloudet.register.solution_store import IN_USE, measure_solution
 
     w = adjusted
-    _adjust_and_save(w, qapp, "base")
+    _adjust_and_save(w, qtbot, "base")
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     st = w.solutions_tab
     assert IN_USE in st.items
@@ -1288,8 +1288,8 @@ def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk
     assert kept != IN_USE and IN_USE not in st.items and kept in st.items and st.radios[kept].isChecked()
 
 
-def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_the_review(adjusted, qapp, monkeypatch):
-    import time as _time
+def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_the_review(qtbot, adjusted, qapp, monkeypatch):
+    from threading import Event
 
     from PySide6.QtCore import Qt
 
@@ -1301,31 +1301,50 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
     from cloudet.register import overlap_residuals
 
     real_d, real_look = overlap_residuals.faces_d, overlap_review.look_at_overlap
-    monkeypatch.setattr(overlap_residuals, "faces_d", lambda *a, **k: (_time.sleep(0.4), real_d(*a, **k))[1])
+    release_faces = Event()
+
+    def faces_after_release(*args, **kwargs):
+        assert release_faces.wait(15), "the test did not release face residuals"
+        return real_d(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_residuals, "faces_d", faces_after_release)
     keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
     st.tree.setCurrentItem(st.items[keys[0]])
-    _wait(qapp, lambda: st.look_result is not None and "faced" in w.jobs)
-    scan_item = st.nodes["scan", keys[0][0]]
-    st.tree.setCurrentItem(scan_item)  # a scan chosen while the faces' d are computed
-    assert scan_item.data(0, Qt.UserRole)[0] == "scan"
-    _wait(qapp, lambda: not w.jobs)
+    try:
+        wait_for_result(qtbot, lambda: st.look_result is not None and "faced" in w.jobs, timeout=60_000)
+        scan_item = st.nodes["scan", keys[0][0]]
+        st.tree.setCurrentItem(scan_item)
+        assert scan_item.data(0, Qt.UserRole)[0] == "scan"
+    finally:
+        release_faces.set()
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert "SCAN " in w.card.text() and not w.card_table.isVisible()
     # a Review finishing after another overlap is chosen (its look slower than the Review)
     st.tree.setCurrentItem(st.items[keys[0]])
-    _wait(qapp, lambda: not w.jobs)
-    monkeypatch.setattr(overlap_review, "look_at_overlap", lambda *a, **k: (_time.sleep(3.0), real_look(*a, **k))[1])
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
+    release_look = Event()
+
+    def look_after_release(*args, **kwargs):
+        assert release_look.wait(60), "the test did not release the new overlap"
+        return real_look(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_review, "look_at_overlap", look_after_release)
     w.face_cache.clear()
-    st.review_face(0, "joint")
-    st.tree.setCurrentItem(st.items[keys[1]])
-    _wait(qapp, lambda: not w.jobs, timeout=60)
+    try:
+        st.review_face(0, "joint")
+        st.tree.setCurrentItem(st.items[keys[1]])
+        wait_for_result(qtbot, lambda: "review" not in w.jobs, timeout=60_000)
+    finally:
+        release_look.set()
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert not w.face_review.current and "From the previous selection." in w.review_dock.toolTip() \
         or w.face_review.look is None
 
 
-def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its_pair(adjusted, qapp):
+def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its_pair(qtbot, adjusted, qapp):
     w = adjusted
-    base = _adjust_and_save(w, qapp, "base")
-    other = _adjust_and_save(w, qapp, "other")
+    base = _adjust_and_save(w, qtbot, "base")
+    other = _adjust_and_save(w, qtbot, "other")
     w.tabs.setCurrentWidget(w.solutions_tab.page)
     st = w.solutions_tab
     st.tree.clearSelection()
@@ -1335,7 +1354,7 @@ def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its
     st.tree.clearSelection()
     st.items[base].setSelected(True)  # another pair (base against the one in use) chosen meanwhile
     w.set_workspace("mark")
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     assert not w.compare_dock.isVisibleTo(w)  # Register's dock: not shown in Mark
     assert "From the previous selection." in w.compare_dock.toolTip()
     w.set_workspace("register")
@@ -1366,7 +1385,7 @@ def test_the_common_shift_is_the_same_whichever_way_the_same_motion_is_found_and
     assert np.linalg.det(G[:3, :3]) == pytest.approx(1.0)
 
 
-def test_the_table_s_d_are_each_placement_s_own(adjusted, qapp):
+def test_the_table_s_d_are_each_placement_s_own(qtbot, adjusted, qapp):
     from cloudet.register.overlap_residuals import FaceD
     from cloudet.register.overlap_faces import cached_thinned_cloud, named_faces
 
@@ -1375,7 +1394,7 @@ def test_the_table_s_d_are_each_placement_s_own(adjusted, qapp):
     st = w.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
     st.tree.setCurrentItem(st.items[key])
-    _wait(qapp, lambda: not w.jobs)
+    wait_for_result(qtbot, lambda: not w.jobs, timeout=60_000)
     lk = st.look_result
     by = {s.id: s for s in w.scans.scans}
     src = cached_thinned_cloud(w.project_root, by[lk.source], w.settings.registration.voxel_mm)[0]
