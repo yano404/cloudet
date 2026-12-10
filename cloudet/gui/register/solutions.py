@@ -23,6 +23,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.gui.common.tree_updates import (
+    clear_tree, current_tree_key, rebuild_tree, restore_selected_rows, select_tree_key,
+)
 from cloudet.gui.common.errors import UserError
 
 __all__ = ["SolutionsTab"]
@@ -132,49 +135,42 @@ class SolutionsTab:
             self.sols = load_solutions(root)
             self.names = solution_names(root)
         except (OSError, ValueError, KeyError) as e:
-            self.tree.clear()
+            clear_tree(self.tree)
             self.note.setText(f"the solutions cannot be read: {e}")
             self.note.show()
             return
         self.note.hide()
         used = measure_solution(root, self.sols)
         t = self.tree
-        previous = t.currentItem()
-        current_id = previous.data(0, Qt.UserRole) if previous is not None else None
+        current_id = current_tree_key(t)
         chosen = self.chosen()
         if select is not None:  # a newly saved solution
             current_id, chosen = select, [select]
-        t.blockSignals(True)
-        t.clear()
-        self.items = {}
-        ids = ([IN_USE] if used == IN_USE else []) + [r.id for r in self.sols]
-        selectable = self._populate_rows(root, ids, used)
-        for b in self.measure_group.buttons():
-            self.measure_group.removeButton(b)
-        self.radios = {}
-        for sid, it in self.items.items():
-            rb = QRadioButton()
-            rb.setToolTip("Measure uses this solution (one at a time): choose another to switch")
-            rb.setChecked(sid == used)
-            rb.setFocusPolicy(Qt.NoFocus)  # a key never moves the choice: only a click changes the file
-            rb.setEnabled(not self.win.files.read_only and sid in selectable)
-            if sid not in selectable:
-                rb.setToolTip("Measure needs a readable solution that has converged.")
-            rb.clicked.connect(lambda _c=False, x=sid: self.win.guard(lambda: self.choose_for_measure(x)))
-            self.measure_group.addButton(rb)
-            t.setItemWidget(it, 0, rb)
-            self.radios[sid] = rb
-        self.used = used
-        t.setColumnWidth(0, max((rb.sizeHint().width() for rb in self.radios.values()), default=18))
-        for c in range(2, len(HEADERS)):
-            t.resizeColumnToContents(c)
-        current = self.items.get(current_id)
-        if current is not None:
-            t.setCurrentItem(current, 0, QItemSelectionModel.NoUpdate)
-        for sid in chosen:
-            if sid in self.items:
-                self.items[sid].setSelected(True)
-        t.blockSignals(False)
+        with rebuild_tree(t):
+            self.items = {}
+            ids = ([IN_USE] if used == IN_USE else []) + [r.id for r in self.sols]
+            selectable = self._populate_rows(root, ids, used)
+            for b in self.measure_group.buttons():
+                self.measure_group.removeButton(b)
+            self.radios = {}
+            for sid, it in self.items.items():
+                rb = QRadioButton()
+                rb.setToolTip("Measure uses this solution (one at a time): choose another to switch")
+                rb.setChecked(sid == used)
+                rb.setFocusPolicy(Qt.NoFocus)  # a key never moves the choice: only a click changes the file
+                rb.setEnabled(not self.win.files.read_only and sid in selectable)
+                if sid not in selectable:
+                    rb.setToolTip("Measure needs a readable solution that has converged.")
+                rb.clicked.connect(lambda _c=False, x=sid: self.win.guard(lambda: self.choose_for_measure(x)))
+                self.measure_group.addButton(rb)
+                t.setItemWidget(it, 0, rb)
+                self.radios[sid] = rb
+            self.used = used
+            t.setColumnWidth(0, max((rb.sizeHint().width() for rb in self.radios.values()), default=18))
+            for c in range(2, len(HEADERS)):
+                t.resizeColumnToContents(c)
+            current = select_tree_key(t, self.items, current_id, flags=QItemSelectionModel.NoUpdate)
+            restore_selected_rows(self.items, chosen)
         shown_id = (current_id or None) if current is not None else None
         if self.win.project_state.view.solution != shown_id:
             self.win.files.select_solution(shown_id)

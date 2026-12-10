@@ -8,7 +8,7 @@ import numpy as np
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.se3 import transform_point
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
+from cloudet.gui.common.tree_updates import clear_tree, current_tree_key, rebuild_tree, select_tree_key
 from cloudet.gui.common.scene_content import CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
@@ -134,7 +135,7 @@ class ObjectsTab(ObjectActions):
     def _apply_objects(self, request, worker):
         if worker.error is not None:
             self.objs = self.refs = self._loaded = None
-            self.tree.clear()
+            clear_tree(self.tree)
             self.items.clear()
             self.summary.setText(f"the objects cannot be read: {worker.error}")
             self.win.status(f"Objects not read: {worker.error}", after=request)
@@ -159,9 +160,7 @@ class ObjectsTab(ObjectActions):
 
     def fill(self, top, summary, reference_error) -> None:
         t = self.tree
-        cur = t.currentItem().data(0, Qt.UserRole) if t.currentItem() is not None else None
-        t.blockSignals(True)
-        t.clear()
+        current_key = current_tree_key(t)
         self.items = {}
         self.levels = {}
 
@@ -189,23 +188,21 @@ class ObjectsTab(ObjectActions):
                 add(item, ch)
             return item
 
-        for n in top:
-            item = add(None, n)
-            if n.data == ("unassigned photo",):
-                item.setExpanded(True)
-        t.blockSignals(False)
+        with rebuild_tree(t):
+            for n in top:
+                item = add(None, n)
+                if n.data == ("unassigned photo",):
+                    item.setExpanded(True)
         reference_notes = reference_error or self.add_references()
         self.summary.setText(reference_notes)
         self.summary.setToolTip(summary.text())
-        if cur is not None and tuple(cur) in self.items:
-            it = self.items[tuple(cur)]
-            t.blockSignals(True)
-            t.setCurrentItem(it)
-            t.blockSignals(False)
-            if it.parent() is not None:
-                it.parent().setExpanded(True)
+        with QSignalBlocker(t):
+            current = select_tree_key(t, self.items, tuple(current_key) if current_key is not None else None)
+        if current is not None:
+            if current.parent() is not None:
+                current.parent().setExpanded(True)
             if self._is_active():
-                self.selected(it)
+                self.selected(current)
 
     # ---------------------------------------------------------------- REFERENCE POINTS (the cones)
 
@@ -216,36 +213,35 @@ class ObjectsTab(ObjectActions):
         if self.refs is None:
             return ""
         t = self.tree
-        t.blockSignals(True)
-        head = QTreeWidgetItem(["REFERENCE POINTS", ""])
-        head.setFlags(Qt.ItemIsEnabled)
-        head.setForeground(0, QBrush(GREY))
-        t.addTopLevelItem(head)
-        pts = self.refs.references.points
-        names = [p.name for p in pts]
-        span = f"{names[0]}…{names[-1]}" if len(names) > 1 else (names[0] if names else "none")
-        worlds = sum(1 for p in pts if p.world is not None)
-        cones = QTreeWidgetItem([f"Cones {span}", f"{len(pts)} · world: {worlds or 'none'}"])
-        cones.setData(0, Qt.UserRole, ("cones",))
-        self.items[("cones",)] = cones
-        for p in pts:
-            owners = [observation_owner(self.win.project_state.view.scans, obs, marker=p.name) for obs in p.observations]
-            scans = " · ".join(cone_location(owner) for owner in owners)
-            it = QTreeWidgetItem([p.name, scans if p.world is None else f"world: {p.world.use} · {scans}"])
-            it.setData(0, Qt.UserRole, ("cone", p.name))
-            self.items[("cone", p.name)] = it
-            for o, owner in zip(p.observations, owners):
-                sig = sigma_text(o.covariance)
-                ch = QTreeWidgetItem([f"{cone_location(owner)} · probe", ("" if o.use else "not used · ")
-                                      + (f"σ {sig}" if sig else "σ: file default")])
-                ch.setData(0, Qt.UserRole, ("cone_obs", p.name, o.scan))
-                if not o.use:
-                    ch.setForeground(0, QBrush(GREY))
-                it.addChild(ch)
-                self.items[("cone_obs", p.name, o.scan)] = ch
-            cones.addChild(it)
-        t.addTopLevelItem(cones)
-        t.blockSignals(False)
+        with QSignalBlocker(t):
+            head = QTreeWidgetItem(["REFERENCE POINTS", ""])
+            head.setFlags(Qt.ItemIsEnabled)
+            head.setForeground(0, QBrush(GREY))
+            t.addTopLevelItem(head)
+            pts = self.refs.references.points
+            names = [p.name for p in pts]
+            span = f"{names[0]}…{names[-1]}" if len(names) > 1 else (names[0] if names else "none")
+            worlds = sum(1 for p in pts if p.world is not None)
+            cones = QTreeWidgetItem([f"Cones {span}", f"{len(pts)} · world: {worlds or 'none'}"])
+            cones.setData(0, Qt.UserRole, ("cones",))
+            self.items[("cones",)] = cones
+            for p in pts:
+                owners = [observation_owner(self.win.project_state.view.scans, obs, marker=p.name) for obs in p.observations]
+                scans = " · ".join(cone_location(owner) for owner in owners)
+                it = QTreeWidgetItem([p.name, scans if p.world is None else f"world: {p.world.use} · {scans}"])
+                it.setData(0, Qt.UserRole, ("cone", p.name))
+                self.items[("cone", p.name)] = it
+                for o, owner in zip(p.observations, owners):
+                    sig = sigma_text(o.covariance)
+                    ch = QTreeWidgetItem([f"{cone_location(owner)} · probe", ("" if o.use else "not used · ")
+                                          + (f"σ {sig}" if sig else "σ: file default")])
+                    ch.setData(0, Qt.UserRole, ("cone_obs", p.name, o.scan))
+                    if not o.use:
+                        ch.setForeground(0, QBrush(GREY))
+                    it.addChild(ch)
+                    self.items[("cone_obs", p.name, o.scan)] = ch
+                cones.addChild(it)
+            t.addTopLevelItem(cones)
         return "\n".join(self.refs.notes)
 
     def _cone_card(self, data) -> None:

@@ -1,9 +1,10 @@
 """Draw device positions, scans, overlaps, cone files and stickers in Browser."""
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QTreeWidgetItem
 
+from cloudet.gui.common.tree_updates import current_tree_key, rebuild_tree, select_tree_key
 from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.register.observation_rows import short_scan
 
@@ -24,10 +25,8 @@ class PositionTree:
     def fill(self, scans, membership, rows, read_only, is_visible):
         """Rebuild the tree and select the matching position, scan or overlap."""
         pair = self.current_pair()
-        selection = self.tree.currentItem()
-        selected_key = selection.data(0, Qt.UserRole) if selection else None
-        with QSignalBlocker(self.tree):
-            self.tree.clear()
+        selected_key = current_tree_key(self.tree)
+        with rebuild_tree(self.tree):
             self.items.clear()
             self.nodes.clear()
             overview = QTreeWidgetItem(["All positions", ""])
@@ -39,12 +38,11 @@ class PositionTree:
             self._fill_cones(scans, membership.files, parents)
             self._fill_stickers(membership, parents)
         found = self._overlap_item(pair) if pair is not None else None
-        found = found or self.nodes.get(selected_key)
-        if found is None:
-            return False
-        self._reveal(found)
-        self.tree.setCurrentItem(found)
-        return True
+        items = {selected_key: found} if found is not None else self.nodes
+        item = items.get(selected_key)
+        if item is not None:
+            self._reveal(item)
+        return select_tree_key(self.tree, items, selected_key) is not None
 
     def _overlap_item(self, pair):
         key = frozenset(pair)

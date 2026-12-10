@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QSignalBlocker, QObject, Qt, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTreeWidgetItem
 
 from cloudet.data.schema import plane_from_json
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.widgets import reset_tree_widget, set_visibility_checkbox
+from cloudet.gui.common.tree_updates import rebuild_tree, select_tree_key
+from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.mark.entity_labels import circle_label, plane_label
 from cloudet.gui.mark.marker_quality import feature_quality_text
 
@@ -137,19 +138,17 @@ class GroupTree(QObject):
 
     def refresh_tree(self):
         """Rebuild the group tree (the Browser in a multi-scan project) from the model; selection kept."""
-        self.tree.blockSignals(True)
-        reset_tree_widget(self.tree)
-        # Multi-scan Browser: one tree scan → group → plane/circle.
-        open_parent = self._add_scan_items()
-        for group in sorted(self.win.edits.groups, key=lambda x: x["id"]):
-            item = self._group_item(group)
-            if open_parent is not None:
-                open_parent.addChild(item)
-            else:
-                self.tree.addTopLevelItem(item)
-            item.setExpanded(True)
-        self.tree.blockSignals(False)
-        self._restore_tree_selection()
+        with rebuild_tree(self.tree):
+            # Multi-scan Browser: one tree scan → group → plane/circle.
+            open_parent = self._add_scan_items()
+            for group in sorted(self.win.edits.groups, key=lambda x: x["id"]):
+                item = self._group_item(group)
+                if open_parent is not None:
+                    open_parent.addChild(item)
+                else:
+                    self.tree.addTopLevelItem(item)
+                item.setExpanded(True)
+            self._restore_tree_selection()
         self.update_actions()
         # Marker table refresh is owned by switch / save paths — not every
         # tree rebuild (that was re-reading every scan's JSON twice).
@@ -351,25 +350,20 @@ class GroupTree(QObject):
         if group_id is None:
             return
         focus = self.win.outer.project_state.mark.view().focus
-        focus_index = None if focus == "group" else int(self.win.outer.project_state.mark.view().index(focus))
-        for item in self._iter_group_tree_items():
-            data = item.data(0, Qt.UserRole)
-            if not data or data[0] != "group" or data[1] != group_id:
-                continue
-            chosen = item
-            if focus_index is not None:
-                for j in range(item.childCount()):
-                    child = item.child(j)
-                    child_data = child.data(0, Qt.UserRole)
-                    if child_data and child_data[0] == focus and int(child_data[2]) == focus_index:
-                        chosen = child
-                        break
-            self.tree.blockSignals(True)
-            try:
-                self.tree.setCurrentItem(chosen)
-            finally:
-                self.tree.blockSignals(False)
+        group_key = ("group", group_id)
+        item = next((row for row in self._iter_group_tree_items() if row.data(0, Qt.UserRole) == group_key), None)
+        if item is None:
             return
+        items = {group_key: item}
+        for index in range(item.childCount()):
+            child = item.child(index)
+            kind, identifier, entity_index = child.data(0, Qt.UserRole)
+            items[kind, identifier, int(entity_index)] = child
+        focus_key = group_key
+        if focus != "group":
+            focus_index = int(self.win.outer.project_state.mark.view().index(focus))
+            focus_key = (focus, group_id, focus_index)
+        select_tree_key(self.tree, items, focus_key if focus_key in items else group_key)
 
     def select_item(self, current, _prev):
         """Pass the selected tree item to the edit model."""
