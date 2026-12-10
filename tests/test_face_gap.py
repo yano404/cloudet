@@ -7,6 +7,7 @@ import pytest
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.core.picking import PickParams
+from cloudet.data import pose_files
 from cloudet.register.face_crops import read_crop
 from cloudet.register.face_gap import (
     CropCache,
@@ -23,6 +24,11 @@ from cloudet.register.face_gap import (
 
 DOWN = np.array([0.0, 0.0, -1.0])  # a camera above, looking down
 NORTH = np.array([0.0, 1.0, 0.0])
+
+
+def _register_test_poses(monkeypatch, pose):
+    snapshot = pose_files.PoseSnapshot({}, pose)
+    monkeypatch.setattr(pose_files, "read_project_pose_snapshot", lambda _root: snapshot)
 
 
 def _plane(rng, n, size=300.0, noise=0.01, z=0.0):
@@ -364,11 +370,10 @@ def test_another_scan_sees_the_whole_face_whatever_was_read_before(tmp_path, mon
     monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     import cloudet.data.settings as store
     from cloudet.core.pose_uncertainty import PoseCovariance
-    from cloudet.data import pose_files
 
     pose = PoseCovariance(np.eye(12) * 1e-8, np.zeros(3), {"ref": 0, "other": 6},
                                {"ref": np.eye(4), "other": np.eye(4)})
-    monkeypatch.setattr(pose_files, "load_pose_covariance", lambda root: pose)
+    _register_test_poses(monkeypatch, pose)
     monkeypatch.setattr(store, "load_settings", lambda root: store.CloudetSettings())
     face, gaps, _info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"])
     assert list(gaps) == ["ref", "other"] and gaps["ref"].summary["points"] == "pick" and gaps["ref"].summary["n_points"] > 0
@@ -432,7 +437,6 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     import cloudet.register.face_gap as fg
     import cloudet.register.face_crops as pd
     from cloudet.core.pose_uncertainty import PoseCovariance
-    from cloudet.data import pose_files
 
     rng = np.random.default_rng(33)
     clouds = {"ref": _plane(rng, 300_000), "near": _plane(rng, 200_000, z=0.4), "away": _plane(rng, 200_000, z=40.0)}
@@ -441,7 +445,7 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     ids = {"ref": 0, "near": 6, "away": 12}
     pose = PoseCovariance(np.eye(18) * 1e-8, np.zeros(3), ids, {k: np.eye(4) for k in ids})
-    monkeypatch.setattr(pose_files, "load_pose_covariance", lambda root: pose)
+    _register_test_poses(monkeypatch, pose)
     monkeypatch.setattr(store, "load_settings", lambda root: store.CloudetSettings())
     reads = []
     real = pd.read_crop
@@ -644,7 +648,6 @@ def _project(tmp_path, monkeypatch, clouds: dict):
     import cloudet.data.settings as store
     import cloudet.register.face_gap as fg
     from cloudet.core.pose_uncertainty import PoseCovariance
-    from cloudet.data import pose_files
 
     for k, v in clouds.items():
         write_ply_xyz(tmp_path / f"{k}.ply", v)
@@ -653,7 +656,7 @@ def _project(tmp_path, monkeypatch, clouds: dict):
     monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     ids = {k: 6 * i for i, k in enumerate(clouds)}
     pose = PoseCovariance(np.eye(6 * len(ids)) * 1e-8, np.zeros(3), ids, {k: np.eye(4) for k in ids})
-    monkeypatch.setattr(pose_files, "load_pose_covariance", lambda root: pose)
+    _register_test_poses(monkeypatch, pose)
     monkeypatch.setattr(store, "load_settings", lambda root: store.CloudetSettings())
     return fg
 
