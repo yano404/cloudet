@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidg
 
 from cloudet.gui.common.scene_content import SceneContent
 
-from .position_scene import position_marks, position_members
+from .position_scene import position_marks, position_members, show_position_scene
 
 
 def _position_history_text(entry):
@@ -83,14 +83,14 @@ class PositionCard:
 
     def _show_scene(self, membership, pid, members, label, filename, marker, sticker):
         view = self.win.view3d
-        representative, points = position_marks(
+        representative, points, omitted = position_marks(
             membership, pid, members, view.registered(), filename=filename, cone=marker, sticker=sticker,
         )
-        view.show_focus(SceneContent(
+        show_position_scene(self.win, SceneContent(
             scans=tuple(scan.id for scan in members), points=points,
             label=f"{label} · cones × · stickers ● paired, ○ unpaired",
             uniform_scan_colour=view.colour(representative) if representative else None,
-        ))
+        ), omitted)
 
     def update_pose(self, members=None):
         """Show the latest Pre-check precision for this position."""

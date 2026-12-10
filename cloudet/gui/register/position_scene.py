@@ -1,5 +1,7 @@
 """Translate one position's recorded observations into scene geometry."""
 
+from dataclasses import replace
+
 import numpy as np
 
 from cloudet.core.se3 import transform_point
@@ -9,6 +11,7 @@ CONE_COLOUR = "#b45309"
 PAIRED_STICKER = "#193b78"
 UNPAIRED_STICKER = "#8c8c8c"
 SELECTED_MARK_SIZE = 7  # Screen size in pixels of the selected sticker.
+OMITTED_MARKERS = "Marker observations omitted"
 
 
 def position_members(scans, position_id):
@@ -17,21 +20,38 @@ def position_members(scans, position_id):
 
 
 def position_marks(membership, position_id, members, matrices, *, filename=None, cone=None, sticker=None):
-    """Return the reference scan and transformed observations of a position."""
+    """Return the reference scan, scene marks and count missing a saved pose."""
     representative = next((scan.id for scan in members if scan.id in matrices), None)
-    cones = () if representative is None else _cones(
-        membership.files, position_id, matrices[representative], filename, cone,
+    cones = _cones(
+        membership.files, position_id, representative, matrices, filename, cone,
     )
     stickers = _stickers(membership.stickers.get(position_id, {}), membership.pairs, matrices, position_id, sticker)
-    return representative, (*cones, *stickers)
+    observations = (*cones, *stickers)
+    return representative, tuple(mark for mark in observations if mark is not None), observations.count(None)
 
 
-def _cones(files, position_id, transform, filename, cone):
-    for (owner, source), rows in files.items():
-        if owner != position_id or (filename is not None and source != filename):
+def show_position_scene(window, content, omitted):
+    """Display positioned marks and explain any missing pose in the status bar."""
+    message = f"{OMITTED_MARKERS}: {omitted} without a saved pose." if omitted else None
+    if message:
+        window.status(message)
+    elif window.status_message().startswith(OMITTED_MARKERS):
+        window.status("")
+    window.view3d.show_focus(replace(content, display_result=message))
+
+
+def _cones(files, position_id, representative, matrices, filename, cone):
+    for (file_position, source), rows in files.items():
+        if file_position != position_id or (filename is not None and source != filename):
             continue
         for row, observation in enumerate(rows):
             if cone and cone != observation.marker:
+                continue
+            # The unassigned group shares a display colour but has no shared pose.
+            coordinate_scan = representative if position_id else observation.scan
+            transform = matrices.get(coordinate_scan)
+            if transform is None:
+                yield None
                 continue
             position = transform_point(transform, np.asarray(observation.xyz))
             yield LabelledPoint(("cone", position_id, source, row), position, CONE_COLOUR,
@@ -46,6 +66,7 @@ def _stickers(stickers, pairs, matrices, position_id, selected):
         for row, observation in enumerate(observations):
             transform = matrices.get(observation.scan)
             if transform is None:
+                yield None
                 continue
             position = transform_point(transform, np.asarray(observation.xyz))
             label = f"{name} · {pair.photo}" if pair else name

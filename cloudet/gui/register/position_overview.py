@@ -4,7 +4,7 @@ from hashlib import sha256
 
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 
-from .position_scene import position_marks, position_members
+from .position_scene import position_marks, position_members, show_position_scene
 
 ALL_POSITIONS = ("all positions",)
 
@@ -45,17 +45,19 @@ class PositionOverview:
         scans = self.window.scans
         colours = {}
         points = []
+        omitted = 0
         for position_id in (*(position.id for position in scans.positions), ""):
             if not self.is_visible(position_id):
                 continue
             members = position_members(scans, position_id)
-            representative, marks = position_marks(membership, position_id, members, matrices)
+            representative, marks, missing = position_marks(membership, position_id, members, matrices)
+            omitted += missing
             if representative is None:
                 continue
             colour = view.colour(representative)
             colours.update({scan.id: colour for scan in members if scan.id in matrices})
             points.extend(marks)
-        view.show_focus(SceneContent(
+        show_position_scene(self.window, SceneContent(
             scans=tuple(colours), points=tuple(points), scan_colours=colours, fit=fit,
             label="All positions · cones × · stickers ● paired, ○ unpaired",
-        ))
+        ), omitted)

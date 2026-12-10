@@ -122,3 +122,45 @@ def test_reopening_restores_unassigned_visibility(overview_root, qtbot):
         positions = select_overview(window, qtbot)
         assert positions.nodes["position", ""].checkState(1) == Qt.Unchecked
         assert "unassigned" not in window.view3d.scans_shown
+
+
+def add_unassigned_cones(root, *, registered):
+    """Add two probes with the same local coordinate at distinct scan poses."""
+    catalog = load_scans(root)
+    scans = ScanSet([*catalog, Scan("separate", "a.ply")], catalog.positions)
+    save_scans(root, scans)
+    markers = load_markers(root)
+    probe = (30., 80., 60.)
+    observations = [*markers, Observation("unassigned", "First probe", probe),
+                    Observation("separate", "Second probe", probe)]
+    save_markers(root, MarkerSet(observations, sigma_mm=markers.sigma_mm))
+    solution = load_registration(root)
+    solution["transforms"]["unassigned"] = np.eye(4).tolist()
+    offset = np.array([120., 80., 30.])
+    if registered:
+        matrix = np.eye(4)
+        matrix[:3, 3] = offset
+        solution["transforms"]["separate"] = matrix.tolist()
+    store_payload(transforms_path(root), TRANSFORMS, solution, root=root)
+    return np.array(probe), offset
+
+
+@pytest.mark.parametrize("overview_selected", [True, False], ids=["all", "unassigned"])
+def test_unassigned_cones_follow_their_own_scans(overview_root, qtbot, overview_selected):
+    probe, offset = add_unassigned_cones(overview_root, registered=True)
+    with open_window(qtbot, overview_root) as window:
+        positions = select_overview(window, qtbot)
+        if not overview_selected:
+            positions.tree.setCurrentItem(positions.nodes["position", ""])
+        marks = {mark.label: mark.position for mark in window.view3d.content.points}
+        np.testing.assert_allclose(marks["First probe"], probe)
+        np.testing.assert_allclose(marks["Second probe"], probe + offset)
+
+
+def test_reports_the_cone_without_a_saved_pose(overview_root, qtbot):
+    add_unassigned_cones(overview_root, registered=False)
+    with open_window(qtbot, overview_root) as window:
+        select_overview(window, qtbot)
+        labels = {mark.label for mark in window.view3d.content.points}
+        assert "Second probe" not in labels
+        assert "1 without a saved pose" in window.status_message()
