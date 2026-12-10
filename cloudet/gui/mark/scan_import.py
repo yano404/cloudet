@@ -20,13 +20,13 @@ class ScanImport:
         self.scans = window.scans_panel
         self.import_action = None
 
-    def build_project_menu(self):
-        menu = self.win.menuBar().addMenu("Project")
+    def add_project_actions(self, menu):
+        """Attach the scan commands to the project window's menu."""
         self.add_files_action = menu.addAction("Add scans (PLY files)…", lambda: self.win.guard(self.add_files))
         self.add_folder_action = menu.addAction(
             "Add scans (all PLY files in a folder)…", lambda: self.win.guard(self.add_folder)
         )
-        menu.addSeparator()
+        separator = menu.addSeparator()
         self.import_action = menu.addAction(
             "Import single-scan project into a scan…", lambda: self.win.guard(self._import_groups)
         )
@@ -34,12 +34,9 @@ class ScanImport:
             "Copy the groups of an older single-scan Cloudet project into a scan of this project."
         )
         self.sync_actions()
-        return menu
+        return self.add_files_action, self.add_folder_action, separator, self.import_action
 
     def sync_actions(self) -> None:
-        for name in ("add_files_action", "add_folder_action"):
-            if hasattr(self, name):
-                getattr(self, name).setEnabled(True)
         if self.import_action is not None:
             self.import_action.setEnabled(bool(self.scans.project_scan_ids()))
 

@@ -115,6 +115,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.rules_action = self.project_menu.addAction("Name rules…")
         self.rules_action.triggered.connect(lambda: self.guard(self.edit_name_rules))
         self.mark_menu_actions = []
+        self.mark_project_actions = ()
         controls = ViewMenu(self, self.dockset, self.MENU_TITLES, lambda: self.guard(self.reset_layout))
         self.view_menu, self.menu_actions = controls.menu, controls.actions
         self.layout_separator, self.reset_layout_action = controls.separator, controls.reset_action
@@ -191,9 +192,8 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
         self.view_menu.setEnabled(workspace in ("mark", "register"))
         for action in self.mark_menu_actions:
             action.setVisible(workspace == "mark")
-        if self.mark_host is not None:
-            for action in self.mark_host.project_menu.actions():
-                action.setVisible(workspace == "mark")
+        for action in self.mark_project_actions:
+            action.setVisible(workspace == "mark")
 
     def _show_mark(self, changed: bool) -> None:
         first = self.mark_host is None
@@ -208,8 +208,7 @@ class NewWindow(ProjectFiles, RegistrationCommands, NameRules, RegisterPanes, QM
             self.layout().activate()
             self.pages.layout().activate()
             self.mark_host.build()
-            for action in self.mark_host.project_menu.actions():
-                self.project_menu.addAction(action)
+            self.mark_project_actions = self.mark_host.scan_import.add_project_actions(self.project_menu)
             for dock in self.mark_host.workspace_panel.docks:
                 action = dock.toggleViewAction()
                 self.view_menu.insertAction(self.layout_separator, action)

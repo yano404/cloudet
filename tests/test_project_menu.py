@@ -4,7 +4,7 @@ from threading import Event
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QLineEdit, QMenuBar, QMessageBox, QPushButton
 
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
@@ -182,3 +182,20 @@ def test_project_menu_puts_folder_commands_before_name_rules(windows, tmp_path):
     actions = windows.current.project_menu.actions()
     assert [actions[index].text() for index in (0, 1, 3)] == ["New Project…", "Open Project…", "Name rules…"]
     assert actions[2].isSeparator()
+
+
+@pytest.mark.parametrize("start_with_project", [True, False])
+def test_workspaces_share_the_project_window_menu(windows, tmp_path, monkeypatch, start_with_project):
+    folder = tmp_path / "project"
+    save_scans(folder, ScanSet())
+    windows.start(folder if start_with_project else None)
+    if not start_with_project:
+        choose(windows, folder, monkeypatch, "Open Project…")
+
+    window = windows.current
+    bar = window.menuBar()
+    for workspace in ("register", "mark", "register", "mark"):
+        window.set_workspace(workspace)
+        assert window.findChildren(QMenuBar) == [bar]
+        assert bar.isVisible()
+        assert [action.text() for action in bar.actions() if action.isVisible()] == ["Project", "View"]

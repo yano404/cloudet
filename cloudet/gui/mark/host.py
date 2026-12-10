@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QShortcut
-from PySide6.QtWidgets import QMainWindow, QMenuBar, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QMainWindow, QMessageBox, QVBoxLayout, QWidget
 
 from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.mark.settings_panel import MarkSettings
@@ -111,9 +111,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
             self, outer.project_state, self.mark_operation_snapshot, self.finish_mark_step, self._input_gate,
         )
         self.operations.finished.connect(outer.job_queue.flush)
-        self._project_menubar = QMenuBar(self)
-        self._project_menubar.setNativeMenuBar(False)
-        self._project_menubar.hide()
         self.groups_panel = Browser(
             self, on_grid_cache_read=lambda: self.status_now("Checking for a cached spatial index …"),
             save_pending_export=self._save_pending_sticker_export,
@@ -161,7 +158,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         self._view_prepare = self._prepare_view_inputs
         self._view_sync = self._sync_view_listeners
 
-        self.project_menu = self.scan_import.build_project_menu()
         # Default dock sizing needs the central view in the layout immediately.
         central.show()
 
@@ -209,9 +205,6 @@ class MarkHost(EditStateMixin, AppCommonMixin, QMainWindow):
         with self.rendering_held():
             self.render_panel.sync_view()
             self.scan_markers.sync_overlays()
-
-    def menuBar(self):  # noqa: N802 (Qt)
-        return self._project_menubar
 
     def statusBar(self):  # noqa: N802 (Qt)
         return self.outer.statusBar()
