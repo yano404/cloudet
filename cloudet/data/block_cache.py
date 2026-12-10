@@ -20,6 +20,7 @@ are the old data files removed. Reading needs no lock: a header names its own da
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import secrets
@@ -27,12 +28,14 @@ import threading
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+from shutil import disk_usage
 from tempfile import TemporaryFile
 
 import numpy as np
 
 from cloudet.data.cache_paths import scan_cache_dir
-from cloudet.data.files import FileLock
+from cloudet.data.cloud_identity import prepare_cloud_identity
+from cloudet.data.files import FileLock, project_writer
 from cloudet.data.constants import BLOCK_MM
 from cloudet.data.files import publish_generation
 from cloudet.data.formats import cache_document, load_cache
@@ -234,66 +237,84 @@ class Stopped(Exception):
     """The build was asked to stop."""
 
 
+# Reserve room in the capacity estimate for the array headers and filesystem bookkeeping.
+_BLOCK_METADATA_BYTES = 64 << 10
+
+
+def _index_dtype(n_points):
+    return np.dtype(np.int32 if n_points < 2**31 else np.int64)
+
+
+def _check_capacity(folder, n_points, retain_source):
+    vector_bytes = 3 * np.dtype(np.float64).itemsize
+    bytes_per_point = vector_bytes * (1 + retain_source) + _index_dtype(n_points).itemsize
+    required = n_points * bytes_per_point + _BLOCK_METADATA_BYTES
+    destination = next(path for path in (folder, *folder.parents) if path.is_dir())
+    free = disk_usage(destination).free
+    if free < required:
+        raise OSError(errno.ENOSPC, f"not enough free space for blocks ({required:,} bytes needed, {free:,} free)")
+
+
 def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: float = BLOCK_MM,
                  chunk: int = 4_000_000, should_stop=None, reuse_source_read: bool = False) -> Blocks | None:
-    """Build the scan's blocks, optionally retaining the decoded first pass on disk."""
+    """Build under a scan lock and take the project lock only to publish the generation."""
+    from cloudet.core.plyio import read_ply_count
+
     folder = blocks_dir(root, scan_id)
-    folder.mkdir(parents=True, exist_ok=True)
+    path = Path(path)
+    n_points = read_ply_count(path)
+    _check_capacity(folder, n_points, reuse_source_read)
     lock = FileLock(folder / ".building.lock")
     if not lock.acquire(wait=False):
         return None
     try:
         spool = TemporaryFile(dir=folder) if reuse_source_read else nullcontext(None)
-        with spool as buffered:
-            return _build_blocks(root, scan_id, Path(path), block_mm, chunk, should_stop, buffered)
+        with spool as source_copy:
+            return _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, source_copy)
     finally:
         lock.release()
 
 
-def _build_blocks(root, scan_id, path, block_mm, chunk, should_stop, buffered):
-    from cloudet.core.plyio import iter_ply_xyz, read_ply_count
+def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, source_copy):
+    from cloudet.core.plyio import iter_ply_xyz
 
     folder = blocks_dir(root, scan_id)
     _sweep(folder)
     stop = should_stop or (lambda: False)
     origin = np.zeros(3)
-    n_points = read_ply_count(path)
 
     def keys_of(xyz):
         return _key(np.floor((xyz - origin) / block_mm).astype(np.int64))
 
-    replay = None if buffered is None or n_points == 0 else np.memmap(
-        buffered, mode="w+", dtype=np.float64, shape=(n_points, 3))
-
     def source():
-        for start, xyz in iter_ply_xyz(path, chunk=chunk):
-            if replay is not None:
-                replay[start:start + len(xyz)] = xyz
+        for _, xyz in iter_ply_xyz(path, chunk=chunk):
+            if stop():
+                raise Stopped
+            if source_copy is not None:
+                xyz.tofile(source_copy)
             yield xyz
 
     def placement_chunks():
-        if replay is None:
+        if source_copy is None:
             yield from iter_ply_xyz(path, chunk=chunk)
-        else:
+        elif n_points:
+            source_copy.flush()
+            replay = np.memmap(source_copy, mode="r", dtype=np.float64, shape=(n_points, 3))
             for start in range(0, n_points, chunk):
                 yield start, replay[start:start + chunk]
 
     try:
-        identity = _identity(root, scan_id, path, should_stop=stop)
+        prepared = prepare_cloud_identity(path, memo_dir=folder.parent, should_stop=stop)
         previous = load_blocks(root, scan_id, path)
         source_crops = previous is None or previous.source_crops
         keys, counts = _count_blocks(source(), keys_of, stop)
         if int(counts.sum()) != n_points:
             raise ValueError(f"{path}: counted {int(counts.sum())} points, the header says {n_points}")
-        _publish_blocks(folder, placement_chunks(), keys_of, keys, counts, stop, {
-            "version": VERSION, "block_mm": float(block_mm), "origin": origin.tolist(), "n_points": n_points,
-            "source": identity, "source_crops": source_crops,
-        })
+        header = {"version": VERSION, "block_mm": float(block_mm), "origin": origin.tolist(), "n_points": n_points,
+                  "source": prepared.identity, "source_crops": source_crops}
+        _stage_blocks(root, folder, placement_chunks(), keys_of, keys, counts, stop, header, prepared)
     except (InterruptedError, Stopped):
         return None
-    finally:
-        if replay is not None:
-            del replay
     return load_blocks(root, scan_id, path)
 
 
@@ -326,32 +347,52 @@ def _write_block_points(chunks, keys_of, keys, starts, counts, xyz_out, index_ou
         for begin, end, position in zip(cuts, ends, positions):
             rows = order[begin:end]
             at = int(cursor[position])
-            xyz_out[at:at + len(rows)] = xyz[rows]
-            index_out[at:at + len(rows)] = start + rows
+            xyz_out.write(at, xyz[rows])
+            index_out.write(at, start + rows)
             cursor[position] += len(rows)
     if not np.array_equal(cursor, starts + counts):
         raise ValueError("the second pass did not place every point (the point file changed?)")
 
 
-def _publish_blocks(folder, chunks, keys_of, keys, counts, stop, header):
-    starts = np.r_[0, np.cumsum(counts)[:-1]].astype(np.int64)
+class _ArrayOutput:
+    """Write contiguous runs into a private NPY file through ordinary file I/O."""
+
+    def __init__(self, handle, shape, dtype):
+        self.handle = handle
+        self.dtype = np.dtype(dtype)
+        self.row_bytes = self.dtype.itemsize * (shape[1] if len(shape) > 1 else 1)
+        np.lib.format.write_array_header_1_0(
+            handle, {"descr": np.lib.format.dtype_to_descr(self.dtype), "fortran_order": False, "shape": shape})
+        self.data_start = handle.tell()
+
+    def write(self, start, rows):
+        self.handle.seek(self.data_start + start * self.row_bytes)
+        np.asarray(rows, dtype=self.dtype).tofile(self.handle)
+
+
+def _stage_blocks(root, folder, chunks, keys_of, keys, counts, stop, header, prepared):
+    starts = np.cumsum(np.r_[0, counts])[:-1]
     n_points = header["n_points"]
     token = secrets.token_hex(6)
     names = {"xyz": f"xyz.{token}.npy", "index": f"index.{token}.npy"}
     temporary = {key: folder / f"{name}.{os.getpid()}.{threading.get_ident()}.writing" for key, name in names.items()}
     try:
-        xyz_out = np.lib.format.open_memmap(temporary["xyz"], mode="w+", dtype=np.float64, shape=(n_points, 3))
-        index_out = np.lib.format.open_memmap(temporary["index"], mode="w+",
-                                             dtype=np.int32 if n_points < 2**31 else np.int64, shape=(n_points,))
-        _write_block_points(chunks, keys_of, keys, starts, counts, xyz_out, index_out, stop)
-        xyz_out.flush()
-        index_out.flush()
-        del xyz_out, index_out
+        with temporary["xyz"].open("w+b") as xyz_file, temporary["index"].open("w+b") as index_file:
+            xyz_out = _ArrayOutput(xyz_file, (n_points, 3), np.float64)
+            index_out = _ArrayOutput(index_file, (n_points,), _index_dtype(n_points))
+            _write_block_points(chunks, keys_of, keys, starts, counts, xyz_out, index_out, stop)
+            for handle in (xyz_file, index_file):
+                handle.flush()
         document = {**header, "files": names, "keys": keys.tolist(), "starts": starts.tolist(), "counts": counts.tolist()}
         header_path = folder / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
-        temporary["header"] = header_path
         header_path.write_text(json.dumps(cache_document("scan_blocks", VERSION, document)), encoding="utf-8")
-        publish_generation(((temporary[key], folder / name) for key, name in names.items()),
-                           index=(header_path, folder / HEADER))
+        with project_writer(root, wait=False):
+            if stop():
+                raise Stopped
+            if not prepared.matches_source():
+                raise ValueError("the scan changed while its blocks were being prepared")
+            publish_generation(((temporary[key], folder / name) for key, name in names.items()),
+                               index=(header_path, folder / HEADER))
+            prepared.remember()
     finally:
         _sweep(folder)  # keep only the last complete generation

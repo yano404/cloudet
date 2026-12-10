@@ -1,7 +1,9 @@
 """Prepare missing Review blocks without requiring permission to read a face."""
 
+from errno import ENOSPC
+
 from cloudet.data.block_cache import build_blocks, load_blocks
-from cloudet.data.files import ProjectWriteBusy, project_writer
+from cloudet.data.files import ProjectWriteBusy
 
 
 class ReviewBlocks:
@@ -18,16 +20,17 @@ class ReviewBlocks:
             self._unavailable.setdefault("project is read-only", []).append(scan)
             return None
         try:
-            with project_writer(root, wait=False):
-                blocks = load_blocks(root, scan, path)
-                if blocks is None:
-                    blocks = build_blocks(root, scan, path, should_stop=self._cancelled, reuse_source_read=True)
+            blocks = load_blocks(root, scan, path, exact=True)
+            if blocks is None:
+                blocks = build_blocks(root, scan, path, should_stop=self._cancelled, reuse_source_read=True)
             if blocks is not None or self._cancelled():
                 return blocks
             reason = "another operation is building blocks"
         except ProjectWriteBusy:
             reason = "another operation is writing the project"
-        except (OSError, ValueError) as error:
+        except OSError as error:
+            reason = "not enough free space" if error.errno == ENOSPC else str(error)
+        except ValueError as error:
             reason = str(error)
         self._unavailable.setdefault(reason, []).append(scan)
         return None

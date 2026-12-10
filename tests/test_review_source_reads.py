@@ -142,7 +142,7 @@ def test_read_only_review_does_not_create_blocks(cloud, placement):
 
 
 def test_a_busy_writer_leaves_review_blocks_unwritten(cloud, placement):
-    from cloudet.data.block_cache import blocks_dir
+    from cloudet.data.block_cache import blocks_dir, has_source_blocks
     from cloudet.data.files import FileLock
     from cloudet.register.review_blocks import ReviewBlocks
 
@@ -155,4 +155,5 @@ def test_a_busy_writer_leaves_review_blocks_unwritten(cloud, placement):
     finally:
         writer.release()
 
-    assert not blocks_dir(root, "side").exists()
+    assert not has_source_blocks(root, "side")
+    assert not list(blocks_dir(root, "side").glob("*.npy"))

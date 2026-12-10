@@ -165,3 +165,53 @@ def test_read_only_review_leaves_missing_blocks_unwritten(overlap_window, tmp_pa
     with open_window(qtbot, root) as read_only:
         _open_review_face(read_only, qtbot)
         assert not any(blocks_dir(root, scan).exists() for scan in ("a", "b"))
+
+
+def test_overlap_use_can_change_while_review_builds_blocks(overlap_window, tmp_path, qtbot, monkeypatch):
+    from cloudet.core import plyio
+    from cloudet.data.overlap_exclusions import load_edge_exclusions
+
+    window = overlap_window
+    root = window.project_root
+    _without_blocks(root, tmp_path / "previous-blocks")
+    tab(window.tabs, "Positions")
+    window.scans_tab.select_overlap(("a", "b"))
+    qtbot.waitUntil(lambda: window.card_table.rowCount() > 0 and not window.jobs, timeout=120_000)
+    original = plyio.iter_ply_xyz
+    entered, release = Event(), Event()
+
+    def paused(*args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(30), "the use change waited for block preparation"
+        yield from original(*args, **kwargs)
+
+    monkeypatch.setattr(plyio, "iter_ply_xyz", paused)
+    try:
+        window.card_table.selectRow(0)
+        qtbot.waitUntil(entered.is_set)
+        window.card_check.setChecked(False)
+        assert any(entry.scans == ("a", "b") for entry in load_edge_exclusions(root))
+        assert "review" in window.jobs
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not window.jobs, timeout=120_000)
+
+
+def test_review_reads_point_files_when_blocks_will_not_fit(displayed_review, tmp_path, qtbot, monkeypatch):
+    from types import SimpleNamespace
+
+    from cloudet.data import block_cache
+
+    window = displayed_review
+    expected = tuple(window.face_review.rows)
+    root = window.project_root
+    _without_blocks(root, tmp_path / "previous-blocks")
+    monkeypatch.setattr(block_cache, "disk_usage", lambda _path: SimpleNamespace(free=0))
+    window.face_review.place["joint"].click()
+    qtbot.waitUntil(lambda: not window.jobs, timeout=120_000)
+
+    assert window.face_review.current
+    assert tuple(window.face_review.rows) == expected
+    assert not any(block_cache.blocks_dir(root, scan).exists() for scan in ("a", "b"))
+    assert window.statusBar().currentMessage().count("not enough free space") == 1

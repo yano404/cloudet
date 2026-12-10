@@ -27,11 +27,12 @@ import json
 import os
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from cloudet.data.files import file_digest
 from cloudet.data.formats import cache_document, load_cache
 
-__all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches"]
+__all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches", "prepare_cloud_identity"]
 
 MEMO_FILE = "cloud_identity.json"
 RACY_NS = 2 * 10**9  # mtime resolution to allow for (exFAT: 2 s)
@@ -46,34 +47,67 @@ def _read_memo(memo: Path) -> dict:
         return {}
 
 
-def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None, write_memo: bool = True,
-                   should_stop=None) -> dict:
-    """``{"size_bytes", "content_sha1"}`` of the cloud file ``path``. With ``memo_dir``, the hash
-    is taken from (and, with ``write_memo``, written to) its memo while the file's path, size and
-    mtime are the same. ``should_stop()`` is asked between chunks of the hash (InterruptedError)."""
+def _file_version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@dataclass(frozen=True)
+class _PreparedCloudIdentity:
+    identity: dict
+    path: Path
+    version: tuple
+    memo: Path | None
+    entry: dict | None = None
+
+    def matches_source(self) -> bool:
+        """Check that the open source still refers to the file whose hash was read."""
+        return _file_version(self.path.stat()) == self.version
+
+    def remember(self) -> None:
+        """Publish the small memo after a successful lookup or build."""
+        if self.memo is None or self.entry is None:
+            return
+        memo = self.memo
+        try:
+            doc = _read_memo(memo)
+            doc[self.entry["path"]] = self.entry
+            memo.parent.mkdir(parents=True, exist_ok=True)
+            temporary = memo.with_name(f"{memo.name}.{os.getpid()}.{threading.get_ident()}.writing")
+            temporary.write_text(json.dumps(cache_document("cloud_identity", 1, doc), sort_keys=True), encoding="utf-8")
+            temporary.replace(memo)
+        except OSError:
+            pass
+
+
+def prepare_cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None,
+                           should_stop=None) -> _PreparedCloudIdentity:
+    """Read the source identity and stage its memo entry without writing a cache."""
     path = Path(path).expanduser()
     resolved = path.resolve()
-    st = resolved.stat()
-    state = {"path": str(resolved), "size_bytes": int(st.st_size), "mtime_ns": int(st.st_mtime_ns)}
+    info = resolved.stat()
+    version = _file_version(info)
+    state = {"path": str(resolved), "size_bytes": int(info.st_size), "mtime_ns": int(info.st_mtime_ns)}
     memo = None if memo_dir is None else Path(memo_dir) / MEMO_FILE
     if memo is not None:
         entry = _read_memo(memo).get(str(resolved))
         if (isinstance(entry, dict) and all(entry.get(k) == v for k, v in state.items()) and entry.get("content_sha1")
                 and int(entry.get("hashed_ns", 0)) - state["mtime_ns"] >= RACY_NS):
-            return {"size_bytes": state["size_bytes"], "content_sha1": str(entry["content_sha1"])}
-    hashed_ns = time.time_ns()  # before reading: a rewrite during the read leaves the record racy
+            identity = {"size_bytes": state["size_bytes"], "content_sha1": str(entry["content_sha1"])}
+            return _PreparedCloudIdentity(identity, path, version, memo)
+    hashed_ns = time.time_ns()  # a rewrite during the read must leave the record racy
     sha1 = file_digest(resolved, algorithm="sha1", chunk_bytes=_CHUNK, should_stop=should_stop)
-    if memo is not None and write_memo:  # a cache of the hash: failing to write it changes nothing but speed
-        try:
-            doc = _read_memo(memo)
-            doc[str(resolved)] = {**state, "content_sha1": sha1, "hashed_ns": hashed_ns}
-            memo.parent.mkdir(parents=True, exist_ok=True)
-            tmp = memo.with_name(f"{memo.name}.{os.getpid()}.{threading.get_ident()}.writing")
-            tmp.write_text(json.dumps(cache_document("cloud_identity", 1, doc), sort_keys=True), encoding="utf-8")
-            tmp.replace(memo)
-        except OSError:
-            pass
-    return {"size_bytes": state["size_bytes"], "content_sha1": sha1}
+    identity = {"size_bytes": state["size_bytes"], "content_sha1": sha1}
+    entry = {**state, "content_sha1": sha1, "hashed_ns": hashed_ns}
+    return _PreparedCloudIdentity(identity, path, version, memo, entry)
+
+
+def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None, write_memo: bool = True,
+                   should_stop=None) -> dict:
+    """Return the cloud's size and SHA-1, reusing a valid memo when available."""
+    prepared = prepare_cloud_identity(path, memo_dir=memo_dir, should_stop=should_stop)
+    if write_memo:
+        prepared.remember()
+    return prepared.identity
 
 
 def legacy_record_matches(record: dict, path: str | Path, *, path_key: str, size_key: str) -> bool:
