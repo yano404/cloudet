@@ -77,6 +77,7 @@ class View3D(QWidget):
         self.colours = {}
         self.overlay_lines = []
         self.points = {}
+        self._unavailable_clouds: set[str] = set()
         self.content: SceneContent | None = None
         self._jobs = OneAtATime(self._start_read)
         self.worker = None
@@ -232,6 +233,7 @@ class View3D(QWidget):
         if self.selection is not None:
             self.selection.cancel()
         self.content = content
+        self._unavailable_clouds.clear()
         self.overlay_lines = []
         self.show_scans(() if content is None else content.scans)
 
@@ -321,18 +323,26 @@ class View3D(QWidget):
         if (not wanted or self.win.closed or self.win.settings.view != job.settings
                 or not self.win.project_state.accepts(job.request)):
             return
-        if worker.error is not None:
-            self.win.status(f"display points not read: {worker.error}")
-            return
-        self.points.update(worker.result)
+        if worker.error is None:
+            self.points.update(worker.result.points)
+            failures = worker.result.failures
+            self._unavailable_clouds.update(failures)
+            warning = " · ".join(f"{scan}: {reason}" for scan, reason in failures.items())
+        else:
+            self._unavailable_clouds.update(job.scan_ids)
+            warning = str(worker.error)
         self.win.status_now("Drawing the display points …")
         self.redraw()
         message = None if self.content is None else self.content.display_result
-        self.win.status(message or f"Display points ready · {len(self.scans_shown)} scans")
+        if warning:
+            self.win.status(" · ".join(filter(None, (f"Display points not read · {warning}", message))))
+        else:
+            self.win.status(message or f"Display points ready · {len(self.scans_shown)} scans")
 
     def clear_project(self) -> None:
         self._jobs.cancel()
         self.points, self.colours, self.content = {}, {}, None
+        self._unavailable_clouds.clear()
         self.win.project_state.update(visible_scans=())
         if self.selection is not None:
             self.selection.cancel()
@@ -359,8 +369,9 @@ class View3D(QWidget):
         content = data.content
         if content.fit is not CameraFit.SCENE:
             return data
-        ready = (bool(data.scans or content.points) and all(scan in data.points for scan in data.scans))
-        if ready:
+        loaded = self.points.keys()
+        complete = all(scan in loaded or scan in self._unavailable_clouds for scan in data.scans)
+        if complete and (content.points or any(scan in loaded for scan in data.scans)):
             self.content = replace(content, fit=CameraFit.KEEP)
             return data
         # Keep the initial fit on the request until all its visible geometry arrives.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import shutil
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -143,20 +143,31 @@ def scan_display_xyz(
     return xyz
 
 
-def read_display_clouds(root, scans, view, *, cache):
-    """Read and cap the display points in each scan's own frame."""
-    clouds = {}
+@dataclass(frozen=True)
+class DisplayClouds:
+    """Display points and per-scan reasons for geometry that could not be read."""
+
+    points: dict[str, np.ndarray]
+    failures: dict[str, str]
+
+
+def read_display_clouds(root, scans, view, *, cache) -> DisplayClouds:
+    """Read and cap the display points for each scan that can be loaded."""
+    clouds, failures = {}, {}
     for scan in scans:
-        points = scan_display_xyz(root, scan, voxel_size=view.display_voxel_size_mm,
-                                  max_points=view.display_max_points, backend=view.display_downsample_backend,
-                                  cache=cache)
+        try:
+            points = scan_display_xyz(root, scan, voxel_size=view.display_voxel_size_mm,
+                                      max_points=view.display_max_points, backend=view.display_downsample_backend,
+                                      cache=cache)
+        except (OSError, ValueError, MemoryError) as error:
+            failures[scan.id] = str(error)
+            continue
         limit = int(view.overlay_max_points)
         if len(points) > limit:
             indices = np.random.default_rng(0).choice(len(points), size=limit, replace=False)
             points = points[np.sort(indices)]
         clouds[scan.id] = points
-    return clouds
-
+    return DisplayClouds(clouds, failures)
 
 def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: bool = False) -> dict:
     """Write the display points and pick index of ``scan`` where the GUI looks for them.

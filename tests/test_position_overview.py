@@ -1,5 +1,6 @@
 """The overview shares the existing markers and keeps position preferences."""
 
+from dataclasses import replace
 from threading import Event
 
 import numpy as np
@@ -208,3 +209,18 @@ def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qt
         qtbot.waitUntil(lambda: view.worker is None)
         distant, = view.scene.actors_for("scan", "distant")
         assert in_camera(view, distant.GetMapper().GetInput().GetPoint(0))
+
+
+
+def test_initial_fit_includes_markers_from_an_unreadable_scan(overview_root, qtbot):
+    catalog = load_scans(overview_root)
+    scans = [replace(scan, cloud="missing.ply") if scan.id == "unassigned" else scan for scan in catalog]
+    save_scans(overview_root, ScanSet(scans, catalog.positions))
+    with open_window(qtbot, overview_root) as window:
+        select_overview(window, qtbot)
+        view = window.view3d
+        marker = next(mark for mark in view.content.points if mark.label == "T far")
+
+        assert in_camera(view, marker.position)
+        assert view.scene.actors_for("scan", "a")
+        assert "Display points not read · unassigned:" in window.status_message()
