@@ -30,6 +30,12 @@ import pytest  # noqa: E402
 pytest_plugins = ["pytester"]  # tests/test_ui_errors.py runs this file on inner tests
 
 
+def pytest_itemcollected(item):
+    """Put tests that use a Qt application in the same xdist group."""
+    if {"qapp", "qtbot"}.intersection(getattr(item, "fixturenames", ())):
+        item.add_marker(pytest.mark.xdist_group("qt"))
+
+
 class UiErrors:
     """Exceptions reported during one test."""
 

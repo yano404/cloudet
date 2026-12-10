@@ -22,14 +22,30 @@ pip install -e ".[dev,gpu]"
 ## Verify installation
 
 ```bash
-pytest                              # run the test suite
 cloudet version                   # print version
 cloudet /path/to/project   # launch the GUI
 ```
 
-`pytest` includes an offscreen smoke test that drives the application's tabs, dialogs, and controls
+## Running the full test suite
+
+Run from the checkout whose code you want to test. Set `TEST_WORK` to an empty scratch
+directory on the external disk. On macOS, use an APFS volume for this directory.
+
+```bash
+mkdir -p "$TEST_WORK"/{tmp,cache,config,mpl}
+QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
+TMPDIR="$TEST_WORK/tmp" XDG_CACHE_HOME="$TEST_WORK/cache" \
+XDG_CONFIG_HOME="$TEST_WORK/config" MPLCONFIGDIR="$TEST_WORK/mpl" \
+  nice -n 15 python -B -m pytest -n 4 --dist=loadgroup \
+  --basetemp="$TEST_WORK/pytest" -o "cache_dir=$TEST_WORK/cache/pytest"
+```
+
+The offscreen smoke test drives the application's tabs, dialogs, and controls
 (`tests/test_newgui_touch.py`). It does not show a window on the display. Continuous integration runs the
-suite on macOS and Windows.
+suite on macOS and Windows. `loadgroup` keeps cases that use the Qt application
+or Qt interaction fixtures in one worker, so their macOS 3D contexts do not render
+concurrently. With xdist 3.8, use the pytest version range declared by the development extra
+to enable grouping. Run benchmarks separately from the suite.
 
 A script that builds the window (a screenshot, a benchmark) runs the same way:
 `QT_QPA_PLATFORM=offscreen python script.py`; grab the window with `win.grab()` and each VTK view with

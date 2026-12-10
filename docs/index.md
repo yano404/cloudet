@@ -19,7 +19,6 @@ Tool for reducing detector positions and relative geometry from 3D point clouds
 
 ```bash
 pip install -e ".[dev]"
-pytest
 
 # Launch the GUI
 cloudet /path/to/project
@@ -28,4 +27,5 @@ cloudet /path/to/project
 cloudet reduce ~/surveys/proj1 --recipe recipe.json -o geometry.json
 ```
 
-See [Getting Started](getting-started.md) for detailed installation instructions.
+See [Getting Started](getting-started.md) for installation and
+[Running the full test suite](getting-started.md#running-the-full-test-suite) for testing.

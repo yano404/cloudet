@@ -25,11 +25,12 @@ FARO Quantum-S などで取得した三次元点群から、原子核実験用�
 
 ## 使い方
 
+全テストの実行方法は [開発ガイド](docs/getting-started.md#running-the-full-test-suite) を参照してください。
+
 ```bash
 pip install -e ".[dev]"       # アプリ一式（Qt UI 含む）
 pip install -e ".[dev,open3d]"  # 任意: Open3D 表示間引きと RANSAC バックエンド
 pip install -e ".[dev,gpu]"   # 任意: Fit / 残差 QC / 表示 voxel を CuPy で GPU 化
-pytest
 
 # アプリ起動（pick / Fit / 残差 QC / 保存はすべて GUI）
 cloudet /path/to/project

@@ -29,7 +29,6 @@ Tool for reducing detector positions and relative geometry from 3D point clouds 
 pip install -e ".[dev]"       # full app (includes Qt UI)
 pip install -e ".[dev,open3d]"  # optional: Open3D display decimation and RANSAC backend
 pip install -e ".[dev,gpu]"   # optional: CuPy GPU for Fit / residual QC / display voxel
-pytest -n 4
 
 # Launch the app (pick / Fit / residual QC / save are all in the GUI)
 cloudet /path/to/project
@@ -44,6 +43,7 @@ cloudet convert scan_1.txt scan_2.txt -o ply/
 
 The `[gpu]` extra installs `cupy-cuda12x[ctk]` (CUDA headers for kernel compile). If CuPy is installed without headers, cloudet falls back to NumPy automatically in `auto` mode.
 
+See [Running the full test suite](docs/getting-started.md#running-the-full-test-suite).
 
 ### GPU (optional, NVIDIA + CUDA 12.x)
 
