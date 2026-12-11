@@ -87,6 +87,23 @@ def test_review_draws_two_sections(qtbot, overlap_window):
     assert len(overlap_window.placed_view.overlay_lines) == 2
 
 
+def test_reopening_the_same_face_reuses_its_result(qtbot, overlap_window, monkeypatch):
+    window = overlap_window
+    review = show_review(qtbot, window)
+    original = review.face
+
+    def unexpected_calculation(*args, **kwargs):
+        pytest.fail("the same Review was calculated again")
+
+    monkeypatch.setattr(overlap_review, "face_review", unexpected_calculation)
+    window.register_panes.review_dock.close()
+    window.register_panes.card_table.clearSelection()
+    window.register_panes.card_table.selectRow(0)
+    wait_for_result(qtbot, lambda: not window.job_queue.active)
+
+    assert review.face is original
+
+
 def test_review_reports_gap_uncertainty_from_the_joint_poses(qtbot, overlap_window):
     """RG-034: A shared face has a finite gap and pose uncertainty for both scan directions."""
     review = show_review(qtbot, overlap_window)
