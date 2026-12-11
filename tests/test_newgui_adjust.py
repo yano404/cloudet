@@ -157,6 +157,14 @@ def test_unsaved_adjust_identifies_its_previous_use_settings(qtbot, window):
 
 
 @pytest.mark.rendering
+def test_adjust_status_names_the_observations_actually_used(qtbot, window):
+    window.register_panes.summary.buttons["Adjust"].click()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+    assert window.statusBar().currentMessage() == "Adjusted (not saved) · 3 scans · ICP edges"
+
+
+@pytest.mark.rendering
 def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
     w = window
     w.register_panes.summary.buttons["Pre-check"].click()

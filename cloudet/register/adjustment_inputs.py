@@ -71,6 +71,18 @@ def kinds_text(doc: dict) -> str:
     return text
 
 
+def adjusted_kinds_text(adjustment: Adjustment) -> str:
+    """List the observation kinds represented in a completed fit."""
+    marker_kinds = {row.kind for row in adjustment.observations}
+    used = {
+        "cones": bool(marker_kinds - {STICKER_CLASS}),
+        "stickers": STICKER_CLASS in marker_kinds,
+        "edges": bool(adjustment.edges),
+        "photogrammetry": adjustment.photogrammetry is not None and bool(adjustment.photogrammetry.residuals),
+    }
+    return kinds_text({"used_observations": used})
+
+
 def _markers_in_use(markers: MarkerSet | None, params: RegistrationParams) -> MarkerSet | None:
     """``markers`` with only the kinds the settings use (stickers / everything else = cones)."""
     if markers is None or (params.use_cones and params.use_stickers):

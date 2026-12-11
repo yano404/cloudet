@@ -91,6 +91,7 @@ class RegistrationCommands:
         """The joint adjustment with the settings row's settings: the current computation as it is
         (:func:`adjust_project`, nothing saved here); the window stays usable while it runs."""
         self.window.files.require_editable()
+        from cloudet.register.adjustment_inputs import adjusted_kinds_text
         from cloudet.register.adjustment_job import adjustment_with_inputs
 
         if message := pending_export_message(self.window.project_state.view.root):
@@ -104,15 +105,12 @@ class RegistrationCommands:
         key = self.precheck_key
         def done(result):
             res, versions = result
-            from datetime import datetime, timezone
-
             from cloudet.register.results import registration_doc
 
             doc = registration_doc(res)
-            self.pending_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             self.window.project_state.update(pending=(res, doc, versions))
-            self.window.status(f"adjusted (not saved) · {len(res.adjustment.scans)} scans · "
-                        f"{doc['used_observations']}".replace("'", ""))
+            kinds = adjusted_kinds_text(res.adjustment)
+            self.window.status(f"Adjusted (not saved) · {len(res.adjustment.scans)} scans · {kinds}")
 
         self.window.job_queue.submit("adjust", lambda _: adjustment_with_inputs(root, params), done,
                     inputs=self.window.project_state.request("adjust", versions=key), queue=False, versions=self._precheck_key,
