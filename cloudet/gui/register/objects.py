@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.se3 import transform_point
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
+from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.tree_updates import clear_tree, current_tree_key, rebuild_tree, select_tree_key
 from cloudet.gui.common.scene_content import CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke
 from cloudet.gui.common.errors import UserError
@@ -175,6 +176,7 @@ class ObjectsTab(ObjectActions):
                 info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
             item = QTreeWidgetItem([node.label, info])
             item.setData(0, Qt.UserRole, node.data)
+            set_scan_dot(item, node.scan, self.win.placed_view.colour)
             item.setToolTip(0, node.tip or node.label)
             item.setToolTip(1, node.tip or info)
             colour = {"near limit": ORANGE, "no sticker": GREY, "excluded": GREY, "proposed": PURPLE}.get(node.flag)
@@ -213,6 +215,8 @@ class ObjectsTab(ObjectActions):
         if self.refs is None:
             return ""
         t = self.tree
+        catalog = self.win.project_state.view.scans
+        scan_ids = set(catalog.ids())
         with QSignalBlocker(t):
             head = QTreeWidgetItem(["REFERENCE POINTS", ""])
             head.setFlags(Qt.ItemIsEnabled)
@@ -226,7 +230,7 @@ class ObjectsTab(ObjectActions):
             cones.setData(0, Qt.UserRole, ("cones",))
             self.items[("cones",)] = cones
             for p in pts:
-                owners = [observation_owner(self.win.project_state.view.scans, obs, marker=p.name) for obs in p.observations]
+                owners = [observation_owner(catalog, obs, marker=p.name) for obs in p.observations]
                 scans = " · ".join(cone_location(owner) for owner in owners)
                 it = QTreeWidgetItem([p.name, scans if p.world is None else f"world: {p.world.use} · {scans}"])
                 it.setData(0, Qt.UserRole, ("cone", p.name))
@@ -236,6 +240,8 @@ class ObjectsTab(ObjectActions):
                     ch = QTreeWidgetItem([f"{cone_location(owner)} · probe", ("" if o.use else "not used · ")
                                           + (f"σ {sig}" if sig else "σ: file default")])
                     ch.setData(0, Qt.UserRole, ("cone_obs", p.name, o.scan))
+                    location = cone_location(owner)
+                    set_scan_dot(ch, location if location in scan_ids else None, self.win.placed_view.colour)
                     if not o.use:
                         ch.setForeground(0, QBrush(GREY))
                     it.addChild(ch)

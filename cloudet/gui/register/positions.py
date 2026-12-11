@@ -93,7 +93,7 @@ class Positions:
         self.exclusions = []
         self.review = ReviewOperations(win, self)
         self.overview = PositionOverview(win)
-        self.index = PositionTree(t)
+        self.index = PositionTree(t, win.placed_view.colour)
         self.card = PositionCard(win, self.edits)
         self.position_card = self.card.widget
 

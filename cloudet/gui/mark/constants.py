@@ -8,4 +8,3 @@ DEPTH_TIP = (
 )
 
 # Accent used for the open scan in the Browser tree.
-OPEN_SCAN_ACCENT = "#2c5aa0"

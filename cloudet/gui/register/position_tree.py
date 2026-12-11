@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QTreeWidgetItem
 
+from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.tree_updates import current_tree_key, rebuild_tree, select_tree_key
 from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.register.observation_rows import short_scan
@@ -17,8 +18,9 @@ GREY = QColor(140, 140, 140)
 class PositionTree:
     """Render position membership and restore the selected item after a refresh."""
 
-    def __init__(self, tree):
+    def __init__(self, tree, colour):
         self.tree = tree
+        self.colour = colour
         self.items = {}
         self.nodes = {}
 
@@ -96,6 +98,7 @@ class PositionTree:
             top = QTreeWidgetItem([s.id, "overlaps " + " · ".join(r.label().replace(" ↔ ", "–") for r in mine)
                                    if mine else "no overlap"])
             top.setData(0, Qt.UserRole, ("scan", s.id))
+            set_scan_dot(top, s.id, self.colour)
             self.nodes["scan", s.id] = top
             for r in mine:
                 flag = "same position: not used" if r.why == "same device position (shared pose)" else r.flag()

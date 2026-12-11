@@ -21,11 +21,11 @@ class Browser:
 
     use_wait_cursor = False
 
-    def __init__(self, win, settings_widget, *, on_grid_cache_read=None, save_pending_export=None, scan_accent=None):
+    def __init__(self, win, settings_widget, *, on_grid_cache_read=None, save_pending_export=None):
         self.win = win
         self.cloud = CloudAccess(win, on_grid_cache_read)
         self.tree = QTreeWidget()
-        self.groups = GroupTree(win, self.tree, scan_accent, self.sync_action_states)
+        self.groups = GroupTree(win, self.tree, self.sync_action_states)
         self.planes = PlaneActions(win, self, self.cloud, save_pending_export)
         self.dock = self._build_dock(settings_widget)
 

@@ -49,6 +49,7 @@ class Node:
     tip: str = ""
     data: tuple | None = None  # ("object", id) | ("face", id) | ("photo", name, marker | None) | ("obs", scan, marker)
     children: list = field(default_factory=list)
+    scan: str | None = None
     proposal: dict | None = None  # a split proposed for this face (the new window words it its own way)
 
 
@@ -138,7 +139,8 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
                         + (f" (near the {match_mm:g} mm limit)" if near else ""), ("photo", name, p.marker))
             if near:
                 node.info = f"⚠ {d:.2f} mm · " + node.info
-            node.children = [Node(sid, "observation (scan frame)", data=("obs", sid, p.marker)) for sid in scans]
+            node.children = [Node(scan, "observation (scan frame)", data=("obs", scan, p.marker), scan=scan)
+                             for scan in scans]
             return node
         if name in excluded:
             s.excluded += 1

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QTreeWidgetItem
 
 from cloudet.data.schema import plane_from_json
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.tree_updates import rebuild_tree, select_tree_key
 from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.mark.entity_labels import circle_label, plane_label
@@ -20,12 +21,11 @@ class GroupTree(QObject):
 
     edit_requested = Signal(object)
 
-    def __init__(self, win, tree, scan_accent, update_actions):
+    def __init__(self, win, tree, update_actions):
         super().__init__(win)
         self.win = win
         self.tree = tree
         self.update_actions = update_actions
-        self.scan_accent = scan_accent
         self.edit_requested.connect(self._apply_edit, Qt.QueuedConnection)
 
     @Slot(object)
@@ -172,6 +172,7 @@ class GroupTree(QObject):
                     [f"{scan_id}  (open)" if opened else scan_id, detail, "", ""]
                 )
                 scan_item.setData(0, Qt.UserRole, ("scan", scan_id))
+                set_scan_dot(scan_item, scan_id, self.win.outer.placed_view.colour)
                 scan_item.setFlags(
                     scan_item.flags()
                     & ~Qt.ItemIsUserCheckable
@@ -181,8 +182,6 @@ class GroupTree(QObject):
                     font = scan_item.font(0)
                     font.setBold(True)
                     scan_item.setFont(0, font)
-                    if self.scan_accent is not None:
-                        scan_item.setForeground(0, QColor(self.scan_accent))
                     open_parent = scan_item
                 else:
                     # Read-only preview from disk so counts are not the only cue.

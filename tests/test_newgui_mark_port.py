@@ -507,3 +507,10 @@ def test_switching_workspaces_keeps_the_native_view(mark_window):
 
     assert mark_window.pages.currentWidget() is viewport
     assert viewport.plotter is plotter
+
+
+def test_browser_shows_a_dot_beside_each_scan(mark_window):
+    tree = mark_window.mark_page.groups_panel.tree
+    assert tree.topLevelItemCount() == 2
+
+    assert all(not tree.topLevelItem(index).icon(0).isNull() for index in range(tree.topLevelItemCount()))

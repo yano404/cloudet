@@ -21,7 +21,6 @@ from cloudet.gui.mark.feedback import MarkFeedback
 from cloudet.gui.mark.state import MarkState
 from cloudet.gui.mark.edit_state import MarkEdits
 from cloudet.gui.mark.browser import Browser
-from cloudet.gui.mark.constants import OPEN_SCAN_ACCENT
 from cloudet.gui.mark.render_panel import RenderPanel
 from cloudet.gui.mark.scans import MarkScans
 from cloudet.gui.mark.scan_import import ScanImport
@@ -80,7 +79,7 @@ class MarkPage(QWidget):
         self.groups_panel = Browser(
             self, self.settings_panel.widget,
             on_grid_cache_read=lambda: outer.status_now("Checking for a cached spatial index …", workspace="mark"),
-            save_pending_export=self._save_pending_sticker_export, scan_accent=OPEN_SCAN_ACCENT,
+            save_pending_export=self._save_pending_sticker_export,
         )
 
         layout = QVBoxLayout(self)

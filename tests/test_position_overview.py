@@ -399,3 +399,27 @@ def test_visibility_changed_during_read_keeps_failed_scan_results(overview_root,
         qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
 
         assert attempts == ["unassigned"]
+
+
+def test_scan_rows_show_the_catalogue_colour(overview):
+    positions = overview.register_panes.scans_tab
+    row = positions.nodes["scan", "a_second"]
+    icon = row.icon(0).pixmap(16).toImage()
+
+    assert icon.pixelColor(icon.rect().center()).name() == overview.placed_view.colour("a_second")
+
+
+def test_position_rows_have_no_scan_dot(overview):
+    assert overview.register_panes.scans_tab.nodes["position", "datum"].icon(0).isNull()
+
+
+def test_sticker_scan_rows_have_a_dot(overview):
+    objects = overview.register_panes.objects_tab
+
+    assert not objects.items["obs", "a", "S001"].icon(0).isNull()
+
+
+def test_cone_scan_rows_have_a_dot(overview):
+    objects = overview.register_panes.objects_tab
+
+    assert not objects.items["cone_obs", "T1", "a"].icon(0).isNull()
