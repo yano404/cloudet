@@ -412,6 +412,35 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
 
 
 @pytest.mark.rendering
+@pytest.mark.parametrize("used_first", [True, False])
+def test_compare_the_two_is_available_in_either_selection_order(qtbot, adjusted, used_first):
+    from PySide6.QtCore import QPoint, Qt
+
+    from cloudet.gui.register.solutions import NAME
+    from cloudet.register.solution_store import IN_USE
+
+    window = adjusted
+    window.show()
+    saved = _adjust_and_save(window, qtbot, "Alternative")
+    panes = window.register_panes
+    solutions = panes.solutions_tab
+    panes.tabs.setCurrentWidget(solutions.page)
+    tree = solutions.tree
+    first, second = (IN_USE, saved) if used_first else (saved, IN_USE)
+
+    def click_row(solution, modifiers=Qt.NoModifier):
+        rect = tree.visualItemRect(solutions.items[solution])
+        x = tree.columnViewportPosition(NAME) + tree.columnWidth(NAME) // 2
+        qtbot.mouseClick(tree.viewport(), Qt.LeftButton, modifiers, pos=QPoint(x, rect.center().y()))
+
+    click_row(first)
+    click_row(second, Qt.ControlModifier)
+
+    assert set(solutions.chosen()) == {saved, IN_USE}
+    assert [panes.card_buttons.itemAt(i).widget().text() for i in range(panes.card_buttons.count())] == ["Compare the two"]
+
+
+@pytest.mark.rendering
 def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import IN_USE, measure_solution, solution_names
 

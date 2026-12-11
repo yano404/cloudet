@@ -174,9 +174,8 @@ class SolutionsTab:
         shown_id = (current_id or None) if current is not None else None
         if self.win.project_state.view.solution != shown_id:
             self.win.files.select_solution(shown_id)
-        if current is not None and self.win.register_panes.tabs.currentWidget() is self.page:
-            self.card(current_id)
         self._sync()
+
     def _populate_rows(self, root, ids, used):
         from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
         from cloudet.register.solution_store import left_out_text, solution_doc, solution_label, solution_stale, uses_text
@@ -244,7 +243,15 @@ class SolutionsTab:
         return [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
 
     def _sync(self) -> None:
-        self.win.register_panes.summary.sync_buttons()
+        panes = self.win.register_panes
+        if panes.tabs.currentWidget() is self.page:
+            selected = self.chosen()
+            if selected:
+                focused = current_tree_key(self.tree)
+                self.card(focused if focused in selected else selected[0])
+            else:
+                panes.set_card("")
+        panes.summary.sync_buttons()
         self.win.registration.sync_compare()
 
     # ---------------------------------------------------------------- the card
@@ -254,7 +261,6 @@ class SolutionsTab:
         if sid is None:
             return
         self.win.files.select_solution(sid)
-        self.card(sid)
 
     def card(self, sid) -> None:
         from cloudet.register.solution_store import solution_doc, solution_label, solution_stale
