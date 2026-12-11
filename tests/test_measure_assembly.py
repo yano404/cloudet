@@ -61,3 +61,17 @@ def test_authored_operations_bind_stable_face_ids(fitted):
     assembled = load_active_survey(root).body["assembly"]
     operand = assembled["recipe"]["construct"][0]["plane"]
     assert assembled["recipe"]["faces"][operand] == {"face_id": "left"}
+
+
+def test_named_dimensions_keep_the_entered_label(fitted):
+    root, _, _ = fitted
+    _centre(fitted)
+    record = load_active_survey(root)
+    choices = {choice.identity: choice for choice in available_geometry(record, {})}
+    recipe = add_operation(recipe_from_result(record), action="distance_points", name="Panel width",
+                           choices={"point_a": choices["centre:housing:x:near"],
+                                    "point_b": choices["centre:housing:x:far"]}, measurement=True)
+    save_survey_recipe(root, record, recipe)
+    run_survey(root)
+
+    assert load_active_survey(root).body["assembly"]["measurements"][-1]["label"] == "Panel width"

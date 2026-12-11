@@ -163,6 +163,17 @@ def test_diff_reports_a_malformed_assembly(tmp_path, capsys):
     assert "assembly: expected an object" in capsys.readouterr().err
 
 
+def test_a_result_identifies_a_missing_source_comparison(tmp_path):
+    picked_project(tmp_path)
+    run = run_survey(tmp_path)
+    body = json.loads(run.saved.read_text())["body"]
+    del body["comparisons"]["front"]
+    write_record(run.saved, MEASURE_RESULTS, body, root=tmp_path)
+
+    with pytest.raises(InvalidMeasurement, match="Missing comparisons.*front"):
+        read_measure_result(tmp_path, run.measurement.solution)
+
+
 
 def test_an_editor_can_publish_a_survey_through_the_shared_entry(tmp_path):
     picked_project(tmp_path)

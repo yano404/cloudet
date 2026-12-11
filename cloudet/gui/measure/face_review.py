@@ -11,11 +11,13 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.probability_marks import test_colour, test_probability_text
 from cloudet.measure.face_covariance import MICRO_UNITS_PER_MILLI_UNIT
-from cloudet.measure.source_comparison import PhotoPointComparison
+from cloudet.measure.source_comparison import Investigation, PhotoPointComparison, SIGNIFICANCE
 from cloudet.measure.review_sources import ReviewSource
 
 
 SOURCE_COLUMNS = ("source", "points", "position Δ", "±1σ", "tilt Δ", "±1σ", "p", "where to look")
+INVESTIGATION_LABELS = {Investigation.REGISTER: "Its alignment → Register", Investigation.REGIONS: "Check the region",
+                        Investigation.PHOTO_POINTS: "Check photo points", Investigation.PHOTO_ASSIGNMENTS: "Check assignments"}
 
 
 def _numbers(value, *, signed=False):
@@ -55,13 +57,7 @@ class _ReviewRow:
             return (f"    {point.name}", "", _numbers(point.difference_mm, signed=True), _numbers(point.sigma_mm),
                     "—", "—", "—", note)
         result = self.source.comparison
-        advice = result.advice
-        if advice.startswith("Open ") and self.source.scan is not None:
-            advice = "Its alignment → Register"
-        elif result.disagrees and self.source.scan is not None:
-            advice = "Check the region"
-        elif result.disagrees:
-            advice = "Check photo points"
+        advice = INVESTIGATION_LABELS.get(self.source.investigation, result.advice)
         return (self.name, str(len(result.points)) if self.source.scan is None else "—",
                 _numbers(result.difference_mm, signed=True), _numbers(result.sigma_mm),
                 _numbers(result.tilt_mrad, signed=True), _numbers(result.tilt_sigma_mrad), "—", advice)
@@ -136,7 +132,6 @@ class FaceReview(QWidget):
         header.setSectionResizeMode(len(SOURCE_COLUMNS) - 1, QHeaderView.Stretch)
         table.horizontalHeaderItem(2).setToolTip("Signed distance along the fitted face's chart normal.")
         table.horizontalHeaderItem(4).setToolTip("Change of slope along the face's u and v axes.")
-        table.horizontalHeaderItem(6).setToolTip("Smaller of the position and tilt p values. Colours follow the project's test settings.")
         table.currentCellChanged.connect(self._selection_changed)
         return table
 
@@ -144,6 +139,11 @@ class FaceReview(QWidget):
         """Show only results belonging to the currently selected face."""
         self.rows = tuple(_review_rows(sources, excluded))
         self.can_edit = can_edit
+        if rules is not None:
+            self.table.horizontalHeaderItem(6).setToolTip(
+                f"Smaller of the position and tilt p values. Source review uses p < {SIGNIFICANCE:g}. "
+                f"Colours follow the project: red below {rules.strong_p:g}, orange below {rules.suspect_p:g}."
+            )
         if title:
             message = "each source against the combined plane" if sources else "no saved source comparisons"
             units = " · µm along the face normal, µrad along u / v" if sources else ""

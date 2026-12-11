@@ -3,6 +3,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from cloudet.measure.source_comparison import SIGNIFICANCE
 
 FACE_ROWS = (
     ("combined", "combined"),
@@ -66,7 +67,7 @@ class FaceCard(QFrame):
         self._set_errors(face)
         warnings = face.warnings
         if disagreeing:
-            warnings += ("⚠ Sources disagree: " + ", ".join(disagreeing),)
+            warnings += (f"⚠ Sources disagree (p < {SIGNIFICANCE:g}): " + ", ".join(disagreeing),)
         if len(face.sources) == 1:
             warnings += ("Tilt not checked against another source.",)
         self.warning.setText("\n".join(warnings))

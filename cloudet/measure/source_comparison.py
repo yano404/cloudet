@@ -1,6 +1,7 @@
 """Compare each observed source to the face it helps estimate."""
 
 from dataclasses import dataclass
+from enum import Enum
 from math import erfc, sqrt
 
 import numpy as np
@@ -10,6 +11,24 @@ from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SI
 from cloudet.measure.face_covariance import RANK_TOLERANCE
 
 SIGNIFICANCE = 0.05  # Flag discrepancies with a two-sided probability below five percent.
+
+
+class Investigation(Enum):
+    """Places to investigate an unexpected source difference."""
+
+    PHOTO_POINTS = "Review the flagged photo points before excluding or moving them."
+    PHOTO_ASSIGNMENTS = "Review the photo assignments and the face boundaries."
+    REGIONS = "Check the regions and assignments. If the regions differ, split the face with Pick."
+    REGISTER = "Open {scan} in Register and check this face's assignment."
+
+    def message(self, scan=None):
+        """Use the same wording in saved records and the command-line report."""
+        return self.value.format(scan=scan)
+
+
+def investigation_from_record(advice, scan):
+    """Interpret a recorded investigation while preserving the stored wording."""
+    return next((reason for reason in Investigation if advice == reason.message(scan)), None)
 
 
 @dataclass(frozen=True)
@@ -123,19 +142,19 @@ def _flagged(p):
 def _advice(index, sources, joint, values, position_p, tilt_p, points):
     scan = sources[index].scan
     if any(point.disagrees for point in points):
-        return "Review the flagged photo points before excluding or moving them."
+        return Investigation.PHOTO_POINTS.message()
     if not (_flagged(position_p) or _flagged(tilt_p)):
         return ""
     if scan is None:
-        return "Review the photo assignments and the face boundaries."
+        return Investigation.PHOTO_ASSIGNMENTS.message()
     for other, candidate in enumerate(sources):
         if other == index or candidate.scan != scan:
             continue
         row, column = 3 * index, 3 * other
         variance = joint[row, row] + joint[column, column] - 2 * joint[row, column]
         if _flagged(_two_sided(values[index, 0] - values[other, 0], sqrt(max(0, variance)))):
-            return "Check the regions and assignments. If the regions differ, split the face with Pick."
-    return f"Open {scan} in Register and check this face's assignment."
+            return Investigation.REGIONS.message()
+    return Investigation.REGISTER.message(scan)
 
 
 def compare_survey(result, face_id=None):

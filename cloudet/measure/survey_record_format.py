@@ -62,7 +62,11 @@ def _probability(value, location):
 
 def _comparisons(body):
     faces = _mapping(body.get("faces"), "faces")
-    for face_id, rows in _mapping(body.get("comparisons"), "comparisons").items():
+    comparisons = _mapping(body.get("comparisons"), "comparisons")
+    missing = [face_id for face_id, face in faces.items() if face.get("sources") and face_id not in comparisons]
+    if missing:
+        raise ValueError("Missing comparisons for fitted faces: " + ", ".join(missing))
+    for face_id, rows in comparisons.items():
         location = f"comparisons.{face_id}"
         rows = _sequence(rows, location)
         face = _mapping(faces.get(face_id), f"faces.{face_id}")

@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import dataclass
+import re
 
 from cloudet.measure.frame import ALIGNED_KIND, ALIGNED_LABELS, is_aligned_id
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -76,13 +77,16 @@ def bind_choice(recipe, choice):
 
 def add_operation(recipe, *, action, name, choices, values=(), measurement=False):
     """Append one operation named by the user, keeping all earlier instructions."""
-    identity = name.strip()
+    label = name.strip()
+    identity = re.sub(r"\s+", "_", label) if measurement else label
     if not identity or is_aligned_id(identity) or identity in _used_ids(recipe):
         raise InvalidMeasurement("Enter a new name for this operation.")
     operands = {field: bind_choice(recipe, choice) for field, choice in choices.items()}
     if identity in recipe["faces"]:
         raise InvalidMeasurement("This name is already used by a face.")
     operation = {"id": identity, "op": action, **operands, **dict(values)}
+    if measurement:
+        operation["label"] = label
     recipe["measures" if measurement else "construct"].append(operation)
     check_recipe(deepcopy(recipe))
     return recipe
