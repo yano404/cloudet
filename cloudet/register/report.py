@@ -94,13 +94,11 @@ def _not_exported(root: Path, scans) -> list[dict]:
 def registration_report(root: str | Path, params=None, *, previous: dict | None = None) -> dict:
     """The report (JSON-able) of the project's saved registration."""
     from cloudet.data.settings import load_settings
-    from cloudet.register.adjust import adjust
     from cloudet.data.markers import MarkerSet, load_markers
     from cloudet.data.registration_files import load_registration
-    from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, held_classes, with_sticker_sigmas
+    from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, with_sticker_sigmas
     from cloudet.register.overlaps import load_edges
-    from cloudet.data.scans import ScanSet, load_scans
-    from cloudet.core.se3 import apply
+    from cloudet.data.scans import load_scans
 
     root = Path(root)
     scans = load_scans(root)
@@ -148,12 +146,30 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     ms = with_sticker_sigmas(markers, params)
     centers = (edges.centers if edges else None) or None
 
+    rep["loo"] = _leave_out_stickers(scans, ms, use, centers, params, common)
+    pp = _sticker_only_pairs(ce_doc, scans, ms, edges, common, seen)
+    rep["sticker_only_vs_cones_edges"] = pp
+    rep["centres"] = centre_differences(markers)
+    if previous is not None:
+        prev = {x["pair"]: x for x in previous.get("sticker_only_vs_cones_edges", [])}
+        rep["vs_previous"] = {x["pair"]: {"before_um": prev[x["pair"]].get("at_stickers_mean_um", prev[x["pair"]].get("at_stickers_mean_norm_um")),
+                                          "after_um": x.get("at_stickers_mean_um")} for x in pp if x["pair"] in prev}
+    return rep
+
+
+def _leave_out_stickers(scans, markers, edges, centers, params, common):
+    """Leave out each shared sticker and report its observations' residuals."""
+    from cloudet.core.se3 import apply
+    from cloudet.data.markers import MarkerSet
+    from cloudet.register.adjust import adjust
+    from cloudet.register.adjustment_inputs import held_classes
+
     loo = []
     for m in sorted(common):
-        obs_m = [o for o in ms.observations if o.kind == "sticker" and o.use and o.marker == m and o.normal is not None]
-        rest = [o for o in ms.observations if not (o.kind == "sticker" and o.marker == m)]
+        obs_m = [o for o in markers.observations if o.kind == "sticker" and o.use and o.marker == m and o.normal is not None]
+        rest = [o for o in markers.observations if not (o.kind == "sticker" and o.marker == m)]
         try:
-            a = adjust(scans, MarkerSet(rest, sigma_mm=markers.sigma_mm), use, centers=centers,
+            a = adjust(scans, MarkerSet(rest, sigma_mm=markers.sigma_mm), edges, centers=centers,
                        variance_components=params.variance_components, fixed_variance=held_classes(params))
         except ValueError as e:
             loo.append({"marker": m, "error": str(e)})
@@ -168,14 +184,22 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
             rn = float(r @ n)
             loo.append({"marker": m, "scan": o.scan, "normal_um": rn * 1e3, "tangent_um": float(np.linalg.norm(r - rn * n)) * 1e3})
     ok = [x for x in loo if "error" not in x]
-    rep["loo"] = {"n_markers": len({x["marker"] for x in ok}), "n_obs": len(ok),
+    return {"n_markers": len({x["marker"] for x in ok}), "n_obs": len(ok),
                   "normal_rms_um": float(np.sqrt(np.mean([x["normal_um"] ** 2 for x in ok]))) if ok else None,
                   "tangent_rms_um": float(np.sqrt(np.mean([x["tangent_um"] ** 2 for x in ok]))) if ok else None,
                   "rows": loo}
 
+
+def _sticker_only_pairs(reference, scans, markers, edges, common, seen):
+    """Compare sticker-only adjustments of each pair with the saved reference."""
+    from cloudet.core.se3 import apply
+    from cloudet.data.markers import MarkerSet
+    from cloudet.data.scans import ScanSet
+    from cloudet.register.adjust import adjust
+
     pp = []
-    if ce_doc is not None:
-        T_ce = {s: np.asarray(T) for s, T in ce_doc["transforms"].items()}
+    if reference is not None:
+        T_ce = {s: np.asarray(T) for s, T in reference["transforms"].items()}
         pairs = defaultdict(set)
         for m in common:
             for a_, b_ in combinations(sorted(seen[m]), 2):
@@ -184,7 +208,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
             if len(mm) < 3 or sa not in T_ce or sb not in T_ce:
                 continue
             sub = ScanSet([replace(scans.get(sa), fixed=True, enabled=True), replace(scans.get(sb), fixed=False, enabled=True)])
-            obs = [o for o in ms.observations if o.kind == "sticker" and o.use and o.marker in mm and o.scan in (sa, sb)]
+            obs = [o for o in markers.observations if o.kind == "sticker" and o.use and o.marker in mm and o.scan in (sa, sb)]
             try:
                 r = adjust(sub, MarkerSet(obs), [], centers=None)
             except ValueError as e:
@@ -200,13 +224,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
             pp.append({"pair": f"{sa}-{sb}", "n_stickers": len(mm), "at_stickers_mean_um": float(np.linalg.norm(d.mean(axis=0)) * 1e3),
                        "normal_rms_um": float(np.sqrt(np.mean(dn ** 2)) * 1e3), "tangent_rms_um": float(np.sqrt(np.mean(dt ** 2)) * 1e3),
                        "at_scan_center_um": None if c is None else float(np.linalg.norm(apply(r.transforms[sb], c) - apply(T_c, c)) * 1e3)})
-    rep["sticker_only_vs_cones_edges"] = pp
-    rep["centres"] = centre_differences(markers)
-    if previous is not None:
-        prev = {x["pair"]: x for x in previous.get("sticker_only_vs_cones_edges", [])}
-        rep["vs_previous"] = {x["pair"]: {"before_um": prev[x["pair"]].get("at_stickers_mean_um", prev[x["pair"]].get("at_stickers_mean_norm_um")),
-                                          "after_um": x.get("at_stickers_mean_um")} for x in pp if x["pair"] in prev}
-    return rep
+    return pp
 
 
 def format_report(rep: dict) -> str:
