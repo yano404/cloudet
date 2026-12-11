@@ -169,19 +169,6 @@ class ObsRow:
     used: bool = True  # in the adjustment in use
 
 
-def _obs_rows(doc: dict, kind_is_sticker: bool) -> dict[str, list[ObsRow]]:
-    out: dict[str, list[ObsRow]] = {}
-    for o in (doc or {}).get("observations", []):
-        if (o.get("kind") == STICKER) != kind_is_sticker:
-            continue
-        r = np.asarray(o.get("residual_mm") or [0, 0, 0], dtype=float)
-        n, t = o.get("residual_normal_mm"), o.get("residual_tangent_mm")
-        out.setdefault(o["marker"], []).append(ObsRow(
-            o["scan"], float(np.linalg.norm(r)) * 1e3, None if n is None else n * 1e3,
-            None if t is None else t * 1e3, o.get("normalized"), o.get("test")))
-    return out
-
-
 @dataclass
 class PhotoCell:
     """The photogrammetry point matched to a sticker."""

@@ -157,7 +157,7 @@ class MarkerTools:
         self._clear_feature_candidates()
         self.win.outer.status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...", workspace="mark")
         if self.win.edits.aux(p).get("uv") is None:
-            uv = yield from self.face.uv_steps(g, p, "plane")
+            uv = yield from self.face.cache.prepare(g, p)
             if uv is None:
                 raise UserError("u–v map missing; Fit the plane again first")
         basis = dict(self.win.edits.aux(p)["uv_basis"])

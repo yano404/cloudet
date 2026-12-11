@@ -245,7 +245,7 @@ class PlaneActions:
         )
         fitted = time.perf_counter()
         for entry in fit["planes"]:
-            yield from self.win.uv_panel.uv_steps(group, entry, "plane")
+            yield from self.win.uv_panel.cache.prepare(group, entry)
         with self.win.outer.project_state.mark.transaction():
             model = self.win.outer.project_state.mark
             model.update_group(model_group.id, fit=fit)

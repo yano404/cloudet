@@ -178,7 +178,7 @@ def read_face_slab(path: str | Path, scan: str, T: np.ndarray, face, blocks, *, 
 
 
 def read_pick_slab(root: str | Path, scan: str, T: np.ndarray, face, x, *, cube_mm: float = CUBE_MM,
-                   band_mm: float = PICK_SLAB_MM, use_blocks: bool = True, read_only: bool = False,
+                   band_mm: float = PICK_SLAB_MM, use_blocks: bool = True,
                    cache: CropCache | None = None) -> Crop:
     """Another scan's points for its own pick of the face: within ±``band_mm`` of P over the cube's width
     about the pick (u, v), from its block cache when it has one. Not held by any cache."""

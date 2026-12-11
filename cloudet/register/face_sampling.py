@@ -431,14 +431,6 @@ def band_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_m
     return uvh[keep], idx[keep]
 
 
-def _bins_of(face: Face, uvh: np.ndarray, min_points: int, pos: np.ndarray | None = None) -> np.ndarray:
-    if pos is None:
-        grid, i0, j0 = _range_grid(face)
-        pos = grid[np.floor(uvh[:, 0] / face.bin_mm).astype(np.int64) - i0,
-                   np.floor(uvh[:, 1] / face.bin_mm).astype(np.int64) - j0]
-    return bin_medians_dense(pos, uvh[:, 2], len(face.bins_i), min_points)
-
-
 def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:
     """One scan's points on the face (u, v, h) fitted robustly (Mark's fit: refit on the points within
     3 × 1.4826 MAD until stable): its unit normal (+h side) and its height at u = v = 0, in the face's

@@ -36,7 +36,7 @@ class FaceEdits:
             if self.host.edits.active_group() is None:
                 raise UserError("no fitted active group")
             raise UserError("no supporting plane; Fit a plane first")
-        group, entry, _ = target
+        group, entry = target
         return _Support(group, entry, self.host.state.full_points, group["indices"])
 
     def _select_samples(self):
@@ -156,7 +156,7 @@ class FaceEdits:
         fitted = perf_counter()
         slot = host.edits.aux(entry)
         slot["uv_basis"] = host.edits.aux_peek(target.plane).get("uv_basis")
-        yield from self.face.uv_steps(target.group, entry, "plane")
+        yield from self.face.cache.prepare(target.group, entry)
         elapsed = perf_counter() - started
         timing = {
             "group": f"{name}/p{next_index}", "n_pts": count, "compute": compute,

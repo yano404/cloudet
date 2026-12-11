@@ -180,9 +180,9 @@ class FaceMarkers(QTableWidget):
         # Reserve the source face's table space while a region refit is shown.
         # The rows shown still belong to the active plane.
         target = self.panel.current_target()
-        if isinstance(target, str) or target[2] != "plane":
+        if isinstance(target, str):
             return 0
-        group, plane, _ = target
+        group, plane = target
         plane_index = int(plane.get("plane_index", 0))
         planes = {plane_index}
         while "selection_refit" in (plane.get("reasons") or ()):

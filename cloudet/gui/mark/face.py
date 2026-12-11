@@ -121,7 +121,7 @@ class Face(QObject):
         target = self.current_target()
         if self.data is None or isinstance(target, str):
             return False
-        group, plane, _ = target
+        group, plane = target
         slot = self.cache.lookup(group, plane)
         return slot is not None and slot.get("uv") is self.data["uv"]
 
@@ -141,7 +141,7 @@ class Face(QObject):
         if group is None or group.get("fit") is None:
             return "Fit a plane to see residuals."
         plane = self._active_plane(group)
-        return "No planes in fit." if plane is None else (group, plane, "plane")
+        return "No planes in fit." if plane is None else (group, plane)
 
     @staticmethod
     def find_plane(group, plane_index):
@@ -162,10 +162,6 @@ class Face(QObject):
         target = self.current_target()
         return None if isinstance(target, str) else target[1]
 
-    def uv_steps(self, group, entry, kind):
-        """Yield the map computation needed by a Pick, Fit, or Detect."""
-        return (yield from self.cache.prepare(group, entry))
-
     def show_uv_for_selection(self):
         """Show the current plane's map or request one without blocking the edit."""
         target = self.current_target()
@@ -173,7 +169,7 @@ class Face(QObject):
             self._map_jobs.cancel()
             self._clear_plots(target)
             return
-        group, plane, _ = target
+        group, plane = target
         slot = self.cache.lookup(group, plane)
         title = f"{group['name']} / {plane_label(plane)}"
         selection = self._selection(group, plane)
@@ -228,12 +224,12 @@ class Face(QObject):
         target = self.current_target()
         if isinstance(target, str):
             return False
-        group, plane, _ = target
+        group, plane = target
         return (self._selection(group, plane) == work.selection and self.cache.key(group, plane) == work.request.key
                 and self.cache.lookup(group, plane) is None)
 
     def _apply_map(self, work, worker):
-        _, plane, _ = self.current_target()
+        _, plane = self.current_target()
         error = worker.error
         if error is None:
             self.cache.publish(plane, work.request, worker.result)
@@ -279,7 +275,7 @@ class Face(QObject):
         if view is None:
             self._sync_controls()
             return
-        group, plane, _ = self.current_target()
+        group, plane = self.current_target()
         bounds = self.region_bounds
         if "displayed_region" in view and view["displayed_region"] == bounds:
             self._sync_controls()
@@ -304,11 +300,11 @@ class Face(QObject):
         target = self.current_target()
         if self.data is None or isinstance(target, str) or self.region_bounds != request.bounds:
             return False
-        group, plane, _ = target
+        group, plane = target
         return self._selection(group, plane) == request.selection and self.cache.key(group, plane) == request.cache_key
 
     def _apply_region(self, request, worker):
-        _, plane, _ = self.current_target()
+        _, plane = self.current_target()
         if worker.error is not None:
             self.data["displayed_region"] = request.bounds
             self.data["region_error"] = str(worker.error) or type(worker.error).__name__
@@ -375,11 +371,11 @@ class Face(QObject):
             self.win.outer.guard(lambda: self.execute_steps(self._rebuild_display()), workspace="mark")
 
     def _rebuild_display(self):
-        group, plane, kind = self.current_target()
+        group, plane = self.current_target()
         display = self.display_values()
         self.win.outer.status(f"rebuilding residual display ({display.bin_mm:g} mm, ±{display.range_mm * 1e3:.0f} µm) ...", workspace="mark")
         self.win.edits.aux(plane).pop("uv_key", None)
-        uv = yield from self.uv_steps(group, plane, kind)
+        uv = yield from self.cache.prepare(group, plane)
         self.show_uv_for_selection()
         if uv is None:
             self.win.outer.status(str(self.win.edits.aux_peek(plane).get("uv_none") or "no residual map"), workspace="mark")
