@@ -27,6 +27,7 @@ import secrets
 import threading
 from contextlib import nullcontext
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from shutil import disk_usage
 from tempfile import TemporaryFile
@@ -70,6 +71,12 @@ def _identity(root: str | Path, scan_id: str, path: Path, *, write_memo: bool = 
                           should_stop=should_stop)
 
 
+class _BlockCoordinates(Enum):
+    RELATIVE = "relative to each block"
+    SOURCE_WITH_ROUNDED_CROPS = "source with rounded crop boundaries"
+    SOURCE = "source"
+
+
 @dataclass
 class Blocks:
     """One scan's block cache (memory-mapped)."""
@@ -82,8 +89,17 @@ class Blocks:
     counts: np.ndarray
     xyz: np.ndarray  # memmap (N, 3)
     index: np.ndarray  # memmap (N,)
-    exact: bool = False
-    source_crops: bool = False
+    coordinates: _BlockCoordinates
+
+    @property
+    def has_source_coordinates(self) -> bool:
+        """Whether the arrays retain the original coordinates."""
+        return self.coordinates is not _BlockCoordinates.RELATIVE
+
+    @property
+    def uses_source_crops(self) -> bool:
+        """Whether Review admits points by their original coordinates."""
+        return self.coordinates is _BlockCoordinates.SOURCE
 
     @property
     def n_points(self) -> int:
@@ -118,7 +134,7 @@ class Blocks:
             a, c = int(self.starts[p]), int(self.counts[p])
             corner = self.corner(p)
             local = self.xyz[a:a + c]
-            if self.exact:
+            if self.has_source_coordinates:
                 local = (local - corner).astype(np.float32)
             out[at:at + c] = np.asarray(local, dtype=np.float64) + (corner - offset)
             idx[at:at + c] = self.index[a:a + c]
@@ -127,7 +143,7 @@ class Blocks:
 
     def source_points(self, positions, keep, offset, *, chunk, interior=()):
         """Filter nearby original vertices and return the selected rows in acquisition order."""
-        if not self.exact:
+        if not self.has_source_coordinates:
             raise ValueError("exact source points need an updated block cache")
         points, indices = [], []
         interior = set(interior)
@@ -210,10 +226,15 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo:
         n = int(doc["n_points"])
         if xyz.shape != (n, 3) or index.shape != (n,) or xyz.dtype != (np.float64 if version == VERSION else np.float32):
             return None
+        if version != VERSION:
+            coordinates = _BlockCoordinates.RELATIVE
+        elif doc.get("source_crops", True):
+            coordinates = _BlockCoordinates.SOURCE
+        else:
+            coordinates = _BlockCoordinates.SOURCE_WITH_ROUNDED_CROPS
         return Blocks(d, float(doc["block_mm"]), np.asarray(doc["origin"], dtype=np.float64),
                       np.asarray(doc["keys"], dtype=np.int64), np.asarray(doc["starts"], dtype=np.int64),
-                      np.asarray(doc["counts"], dtype=np.int64), xyz, index, exact=version == VERSION,
-                      source_crops=version == VERSION and doc.get("source_crops", True))
+                      np.asarray(doc["counts"], dtype=np.int64), xyz, index, coordinates)
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -318,7 +339,7 @@ def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, s
     try:
         prepared = prepare_cloud_identity(path, memo_dir=folder.parent, should_stop=stop)
         previous = load_blocks(root, scan_id, path)
-        source_crops = previous is None or previous.source_crops
+        source_crops = previous is None or previous.uses_source_crops
         keys, counts = _count_blocks(source(), keys_of, stop)
         if int(counts.sum()) != n_points:
             raise ValueError(f"{path}: counted {int(counts.sum())} points, the header says {n_points}")

@@ -87,7 +87,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
             progress(f"reading {s} around the cylinder ...")
         path = scan_cloud_path(root, s)
         blocks = cache.blocks_for(root, s, path)
-        options = {"blocks": blocks, "exact_blocks": True} if blocks is not None and blocks.exact else {}
+        options = {"blocks": blocks, "exact_blocks": True} if blocks is not None and blocks.has_source_coordinates else {}
         crop = read_crop(path, s, transforms[s], centre, cube, **options)
         X = crop.registered(transforms[s])
         Q = uvh(X)

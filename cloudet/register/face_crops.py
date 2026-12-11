@@ -202,7 +202,7 @@ def read_pick_slab(root: str | Path, scan: str, T: np.ndarray, face, x, *, cube_
         blocks = cache.blocks_for(root, scan, path)
     else:
         blocks = load_blocks(root, scan, path) if use_blocks else None
-    exact = cache is not None and cache.exact_blocks and blocks is not None and blocks.source_crops
+    exact = cache is not None and cache._uses_source_crops(blocks)
     r = np.asarray(x, dtype=np.float64) - face.origin
     cu, cv, half = float(r @ face.u), float(r @ face.v), cube_mm / 2.0
     return read_slab(path, scan, T, face.origin, face.n, face.u, face.v, (cu - half, cu + half), (cv - half, cv + half),
@@ -240,6 +240,9 @@ class CropCache:
         if self._cancelled():
             raise InterruptedError("Review was cancelled")
 
+    def _uses_source_crops(self, blocks):
+        return blocks is not None and self.exact_blocks and blocks.uses_source_crops
+
     def blocks_for(self, root, scan, path):
         """Find a scan's cache, reusing its mapped generation within an exact Review."""
         self._check_cancelled()
@@ -270,7 +273,7 @@ class CropCache:
                 self._in_use.add(key)
                 return c
         blocks = self.blocks_for(root, scan, path)
-        exact = blocks is not None and self.exact_blocks and blocks.source_crops
+        exact = self._uses_source_crops(blocks)
         if need is not None:  # the box (with blocks: only it, they are cheap to read again; else a cube to reuse)
             lo, hi = (np.asarray(v, dtype=np.float64) for v in need)
             span = float(np.max(hi - lo)) + 10.0
@@ -311,7 +314,7 @@ class CropCache:
         time: cheap, and not held); without one, the crop holding the face's whole box (:meth:`get`)."""
         path = scan_cloud_path(Path(root), scan)
         blocks = self.blocks_for(root, scan, path)
-        if blocks is None or (self.exact_blocks and blocks.source_crops):
+        if blocks is None or self._uses_source_crops(blocks):
             return self.get(root, scan, T, cube_mm=cube_mm, need=face.box(band_mm))
         self._check_cancelled()
         crop = read_face_slab(path, scan, T, face, blocks, band_mm=band_mm)

@@ -93,7 +93,7 @@ def test_rebuilding_rounded_blocks_preserves_plane_crop(cloud, placement):
     before = CropCache(exact_blocks=True).get(root, "side", placement, centre, 175.0)
 
     upgraded = build_blocks(root, "side", cloud, block_mm=40.0)
-    assert upgraded.exact
+    assert upgraded.has_source_coordinates
     after = CropCache(exact_blocks=True).get(root, "side", placement, centre, 175.0)
 
     np.testing.assert_array_equal(before.index, after.index)
