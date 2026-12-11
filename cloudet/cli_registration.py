@@ -7,7 +7,6 @@ import json
 import sys
 from pathlib import Path
 from cloudet.data.registration_files import transforms_path
-from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.exports import write_export
 from cloudet.data.files import capture_reads
 from cloudet.data.records import record_inputs
@@ -86,62 +85,6 @@ def build_register_parser() -> argparse.ArgumentParser:
             help=f"a-priori sticker noise {where} (mm)",
         )
     return p
-
-
-def build_check_overlap_parser() -> argparse.ArgumentParser:
-    """Surface differences where two registered scans overlap (read only)."""
-
-    p = argparse.ArgumentParser(
-        prog="cloudet check-overlap",
-        description="Where two registered scans overlap: their surfaces' differences per block_mm cube (µm) "
-                    "against the predicted 1σ from the pose covariance, the tilt between them, and the ratio. "
-                    "Reads the clouds, transforms.json and covariance.npz; writes only into --out.")
-    p.add_argument("project_dir")
-    p.add_argument("--pair", nargs=2, action="append", default=[], metavar=("A", "B"), help="a pair of scan ids")
-    p.add_argument("--all-edges", action="store_true", help="every saved ICP edge (accepted or not)")
-    p.add_argument("--out", required=True, metavar="DIR", help="json and csv per pair, summary.md")
-    return p
-
-
-def run_check_overlap(args) -> int:
-    from cloudet.register.overlap_analysis import check_overlap, write_overlap
-
-    root = Path(args.project_dir)
-    pairs = [tuple(x) for x in args.pair]
-    edge_info = {}
-    try:
-        with capture_reads() as reads:
-            reg = load_payload(transforms_path(root), TRANSFORMS)
-            for e in reg.get("edges") or []:
-                edge_info[(e["source"], e["target"])] = e
-            if args.all_edges:
-                from cloudet.register.overlaps import load_edges
-                from cloudet.data.scans import load_scans
-
-                edges = load_edges(root, load_scans(root))
-                if edges is None or not edges.records:
-                    print("no ICP edges are saved")
-                else:
-                    pairs += [p_ for p_ in edges.records if p_ not in pairs]
-            if not pairs:
-                print("nothing to check: give --pair A B or --all-edges")
-                return 0 if args.all_edges else 2
-            clouds: dict = {}
-            results = []
-            for a, b in pairs:
-                r = check_overlap(root, a, b, clouds=clouds)
-                e = edge_info.get((a, b)) or edge_info.get((b, a))
-                if e:
-                    r.summary["edge"] = {k: e[k] for k in ("used", "reason", "chi2", "dof") if k in e}
-                results.append(r)
-                for s in [s for s in clouds if s not in {x for pr in pairs[len(results):] for x in pr}]:
-                    del clouds[s]  # keep only the clouds still needed
-        write_overlap(results, args.out, inputs=record_inputs(root, reads))
-    except (OSError, ValueError, KeyError) as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
-    print((Path(args.out) / "summary.md").read_text(encoding="utf-8"))
-    return 0
 
 
 def run_register(args) -> int:

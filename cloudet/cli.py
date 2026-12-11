@@ -87,7 +87,7 @@ def main(argv=None) -> int:
 PROJECT_COMMANDS = {
     "register": (cli_registration.build_register_parser, cli_registration.run_register),
     "edge-exclusions": (cli_registration.build_edge_exclusions_parser, cli_registration.run_edge_exclusions),
-    "check-overlap": (cli_registration.build_check_overlap_parser, cli_registration.run_check_overlap),
+    "check-overlap": (cli_review.build_check_overlap_parser, cli_review.run_check_overlap),
     "measure": (cli_survey.build_measure_parser, cli_survey.run_measure),
     "evaluate-faces": (cli_review.build_evaluate_faces_parser, cli_review.run_evaluate_faces),
     "objects": (cli_review.build_objects_parser, cli_review.run_objects),
