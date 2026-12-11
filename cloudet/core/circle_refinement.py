@@ -249,14 +249,7 @@ def ransac_circle(
     diameter_tol_mm: float | None = None,
 ) -> tuple[Circle, np.ndarray]:
     """RANSAC circle in a supporting plane (fitted if ``plane`` is None)."""
-    pts = np.asarray(points, dtype=np.float64)
-    if pts.ndim != 2 or pts.shape[1] != 3:
-        raise ValueError("points must have shape (N, 3)")
-    if len(pts) < 3:
-        raise ValueError("need at least 3 points")
-    fixed = bool(diameter_fixed)
-    if fixed and (diameter_mm is None or float(diameter_mm) <= 0):
-        raise ValueError("diameter_fixed requires diameter_mm > 0")
+    pts, fixed = _circle_input(points, diameter_mm, diameter_fixed)
 
     if plane is None:
         plane = fit_plane_lsq(pts)
@@ -274,30 +267,9 @@ def ransac_circle(
 
     for _ in range(max(1, int(n_iterations))):
         idx = _sample_indices(len(pts), 3, rng)
-        # Lift three UV samples back... easier use 3D circumcircle and check
-        # normal alignment with plane.
-        circ = circle_from_three_points(pts[idx[0]], pts[idx[1]], pts[idx[2]])
-        if circ is None:
+        cir = _circle_hypothesis(pts[idx], plane, fixed, fixed_diam, diam_tol)
+        if cir is None:
             continue
-        center, normal, radius = circ
-        if abs(float(normal @ plane.normal)) < 0.85:
-            continue
-        hyp_diam = 2.0 * radius
-        if fixed:
-            assert fixed_diam is not None
-            if abs(hyp_diam - fixed_diam) > diam_tol:
-                continue
-            diam = fixed_diam
-        else:
-            diam = hyp_diam
-        # Project center onto supporting plane.
-        center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
-        cir = Circle(
-            center=center,
-            normal=plane.normal,
-            diameter_mm=diam,
-            diameter_fixed=fixed,
-        )
         # Combined residual: radial + out-of-plane
         radial = cir.distances(pts)
         plane_d = plane.distances(pts)
@@ -346,18 +318,7 @@ def robust_fit_circle(
     the whole refine; the center is always ``origin + u·c_u + v·c_v`` on that
     plane.
     """
-    pts = np.asarray(points, dtype=np.float64)
-    if pts.ndim != 2 or pts.shape[1] != 3:
-        raise ValueError("points must have shape (N, 3)")
-    if len(pts) < 3:
-        raise ValueError("need at least 3 points")
-
-    fixed = bool(diameter_fixed)
-    if fixed and (diameter_mm is None or float(diameter_mm) <= 0):
-        raise ValueError("diameter_fixed requires diameter_mm > 0")
-
-    reasons: list[str] = []
-    status = "ok"
+    pts, fixed = _circle_input(points, diameter_mm, diameter_fixed)
 
     if plane is None:
         if init is not None:
@@ -393,8 +354,64 @@ def robust_fit_circle(
         mask0 = np.ones(len(pts), dtype=bool)
         n_ransac = 0
 
-    cir = cir0
-    mask = mask0
+    cir, mask, thresh, converged, status, reasons = _refine_circle_on_plane(
+        pts, plane, diameter_mm, fixed, cir0, mask0, threshold, sigma_factor, max_iterations, seed,
+    )
+    frac = float(np.count_nonzero(mask)) / float(len(pts))
+    if frac < float(min_inlier_fraction):
+        reasons.append("low_inlier_fraction")
+        status = "suspect" if status == "ok" else status
+
+    resid_all = cir.residuals(pts)
+    resid_in = resid_all[mask] if np.any(mask) else resid_all[:0]
+    return CircleFitResult(
+        circle=cir,
+        inlier_mask=mask,
+        n_iterations=n_ransac + int(max_iterations),
+        converged=converged,
+        threshold=float(thresh),
+        stats_inliers=residual_stats(resid_in),
+        stats_all=residual_stats(resid_all),
+        status=status,
+        reasons=reasons,
+    )
+
+
+def _circle_input(points, diameter_mm, diameter_fixed):
+    """Validate the points and the optional fixed diameter before fitting."""
+    pts = np.asarray(points, dtype=np.float64)
+    if pts.ndim != 2 or pts.shape[1] != 3:
+        raise ValueError("points must have shape (N, 3)")
+    if len(pts) < 3:
+        raise ValueError("need at least 3 points")
+    fixed = bool(diameter_fixed)
+    if fixed and (diameter_mm is None or float(diameter_mm) <= 0):
+        raise ValueError("diameter_fixed requires diameter_mm > 0")
+    return pts, fixed
+
+
+def _circle_hypothesis(sample, plane, fixed, fixed_diam, diam_tol):
+    """Project a three-point hypothesis onto the supporting plane if it fits."""
+    circle = circle_from_three_points(*sample)
+    if circle is None:
+        return None
+    center, normal, radius = circle
+    if abs(float(normal @ plane.normal)) < 0.85:
+        return None
+    diameter = 2.0 * radius
+    if fixed:
+        assert fixed_diam is not None
+        if abs(diameter - fixed_diam) > diam_tol:
+            return None
+        diameter = fixed_diam
+    center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
+    return Circle(center=center, normal=plane.normal, diameter_mm=diameter, diameter_fixed=fixed)
+
+
+def _refine_circle_on_plane(pts, plane, diameter_mm, fixed, cir, mask, threshold, sigma_factor, max_iterations, seed):
+    """Improve the circle and tighten the seed's inlier set."""
+    reasons = []
+    status = "ok"
     thresh = float(threshold) if threshold is not None else None
     converged = False
     u, v = plane_uv_basis(plane.normal)
@@ -445,25 +462,7 @@ def robust_fit_circle(
 
     if thresh is None:
         thresh = 1.0
-
-    frac = float(np.count_nonzero(mask)) / float(len(pts))
-    if frac < float(min_inlier_fraction):
-        reasons.append("low_inlier_fraction")
-        status = "suspect" if status == "ok" else status
-
-    resid_all = cir.residuals(pts)
-    resid_in = resid_all[mask] if np.any(mask) else resid_all[:0]
-    return CircleFitResult(
-        circle=cir,
-        inlier_mask=mask,
-        n_iterations=n_ransac + int(max_iterations),
-        converged=converged,
-        threshold=float(thresh),
-        stats_inliers=residual_stats(resid_in),
-        stats_all=residual_stats(resid_all),
-        status=status,
-        reasons=reasons,
-    )
+    return cir, mask, thresh, converged, status, reasons
 
 
 RIM_SEED_BANDS_MM = (6.0, 3.0, 1.5)

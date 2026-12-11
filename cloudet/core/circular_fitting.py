@@ -293,7 +293,17 @@ def fit_circular_feature(
         seed = s
     rng = np.random.default_rng(p.seed)
 
-    center = seed
+    located = _locate_feature(uvh, seed, R, p)
+    if located is None:
+        return None
+    center, ring_fit, heights, features, u, v, band_features, score = located
+    sigma = _split_center_sigma(u, v, band_features, center, R, p.n_splits, rng)
+    return _describe_feature(cloud.frame, uvh, center, R, p, ring_fit, heights, features,
+                             band_features, score, sigma)
+
+
+def _locate_feature(uvh, center, R, p):
+    """Find the best disc center on the coarse and fine search grids."""
     coarse_half = max(0.1 * R, 0.5)
     for _ in range(6):
         cls = _classify(uvh, center, R, p)
@@ -319,11 +329,14 @@ def fit_circular_feature(
         center = new
         if moved < 0.005:
             break
+    return center, rp, h, feat, u, v, f, best
 
+
+def _split_center_sigma(u, v, f, center, R, n_splits, rng):
     # Split-half scatter: the bootstrap of this argmax estimator collapses onto
     # one lattice point when the step is sharp, so compare disjoint halves.
     diffs = []
-    for _ in range(int(p.n_splits)):
+    for _ in range(int(n_splits)):
         half = rng.random(len(u)) < 0.5
         cs = []
         for m in (half, ~half):
@@ -336,7 +349,11 @@ def fit_circular_feature(
         d = np.asarray(diffs)
         # Var(half_a - half_b) = 4 Var(full) per axis for an n^-1/2 estimator.
         sigma = float(0.5 * np.sqrt(max(float(np.linalg.eigvalsh(d.T @ d / len(d))[-1]), 0.0)))
+    return sigma
 
+
+def _describe_feature(fr, uvh, center, R, p, rp, h, feat, f, best, sigma):
+    """Measure the fit's height and coverage and describe weak evidence."""
     co, ring, ring_res, ring_keep, ring_mad = rp
     d = np.hypot(uvh[:, 0] - center[0], uvh[:, 1] - center[1])
     ang = np.arctan2(uvh[:, 1] - center[1], uvh[:, 0] - center[0])
@@ -350,7 +367,7 @@ def fit_circular_feature(
     ring_ang = np.arctan2(ring[:, 1] - center[1], ring[:, 0] - center[0])
     ring_cov = _occupancy(dr, ring_ang, p.ring_inner_ratio * R, p.ring_outer_ratio * R)
     out_frac = float(1.0 - ring_keep.mean()) if len(ring_keep) else 1.0
-    mismatch = float(1.0 - best / max(len(u), 1))
+    mismatch = float(1.0 - best / max(len(f), 1))
 
     warnings: list[str] = []
     if ring_cov < 0.85:
@@ -364,7 +381,6 @@ def fit_circular_feature(
     if height is None or np.sign(height) != np.sign(p.height_mm) or abs(height) < 0.5 * abs(p.height_mm):
         warnings.append("feature height below threshold")
 
-    fr = cloud.frame
     h0 = float(co[0] * center[0] + co[1] * center[1] + co[2])
     c3 = fr.to_world(float(center[0]), float(center[1]), h0)
     nrm = fr.normal - co[0] * fr.u - co[1] * fr.v
@@ -381,7 +397,7 @@ def fit_circular_feature(
         ring_coverage=float(ring_cov),
         ring_mad_mm=float(ring_mad),
         ring_outlier_frac=out_frac,
-        n_band=int(len(u)),
+        n_band=int(len(f)),
         n_feature=int(f.sum()),
         n_ring=int(ring_sel.sum()),
         warnings=warnings,

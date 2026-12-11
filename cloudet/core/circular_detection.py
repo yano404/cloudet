@@ -41,9 +41,6 @@ def detect_circular_features(
     ``min_coverage``). Other quality issues stay in ``warnings`` for review.
     Candidates within R of ``exclude_uv`` (already stored circles) are skipped.
     """
-    from scipy.ndimage import maximum_filter
-    from scipy.signal import fftconvolve
-
     p = params or CircularFeatureParams()
     R = 0.5 * float(diameter_mm)
     if R <= 0:
@@ -52,6 +49,37 @@ def detect_circular_features(
     uvh = cloud.uvh
     if len(uvh) < 100:
         return []
+    seeds = _height_peaks(uvh, R, p, cell_mm, max_cells, max_candidates)
+    sign = 1.0 if p.height_mm >= 0 else -1.0
+    excluded = None if exclude_uv is None or len(exclude_uv) == 0 else np.asarray(exclude_uv, float).reshape(-1, 2)
+    found: list[CircularFeatureFit] = []
+    for seed in seeds:
+        if _near_existing(seed, R, excluded, found):
+            continue
+        fit = fit_circular_feature(cloud, None, seed, diameter_mm, p, from_click=True)
+        if fit is None or fit.mismatch > max_mismatch or fit.feature_coverage < min_coverage:
+            continue
+        if fit.feature_height_mm is None or sign * fit.feature_height_mm < 0.5 * abs(p.height_mm):
+            continue
+        if _near_existing(fit.center_uv, R, excluded, found):
+            continue
+        found.append(fit)
+        if len(found) >= max_candidates:
+            break
+    return found
+
+
+def _near_existing(center, radius, excluded, found):
+    if excluded is not None and np.min(np.hypot(*(excluded - center).T)) < radius:
+        return True
+    return any(np.hypot(*(fit.center_uv - center)) < radius for fit in found)
+
+
+def _height_peaks(uvh, R, p, cell_mm, max_cells, max_candidates):
+    """Return seeds where the height step best matches a disc in the mean-height raster."""
+    from scipy.ndimage import maximum_filter
+    from scipy.signal import fftconvolve
+
     lo = uvh[:, :2].min(axis=0) - p.ring_outer_ratio * R
     hi = uvh[:, :2].max(axis=0) + p.ring_outer_ratio * R
     cell = max(float(cell_mm), float((hi - lo).max()) / max_cells)
@@ -78,32 +106,10 @@ def detect_circular_features(
         D = (1.0 if p.height_mm >= 0 else -1.0) * (m_in - m_ring)
     fill_in = n_in / k_in.sum()
     fill_ring = n_ring / k_ring.sum()
-    sgn = 1.0 if p.height_mm >= 0 else -1.0
     ok = (fill_in > 0.4) & (fill_ring > 0.4) & np.isfinite(D) & (D > 0.6 * abs(p.height_mm))
     D = np.where(ok, D, -np.inf)
     size = max(3, int(round(R / cell)) | 1)
     peaks = ok & (D == maximum_filter(D, size=size, mode="constant", cval=-np.inf))
     pi, pj = np.nonzero(peaks)
     order = np.argsort(-D[pi, pj])[: max_candidates * 2]
-    seeds = lo + (np.c_[pi[order], pj[order]] + 0.5) * cell
-
-    ex = None if exclude_uv is None or len(exclude_uv) == 0 else np.asarray(exclude_uv, float).reshape(-1, 2)
-    found: list[CircularFeatureFit] = []
-    for s in seeds:
-        if ex is not None and np.min(np.hypot(*(ex - s).T)) < R:
-            continue
-        if any(np.hypot(*(c.center_uv - s)) < R for c in found):
-            continue
-        fit = fit_circular_feature(cloud, None, s, diameter_mm, p, from_click=True)
-        if fit is None or fit.mismatch > max_mismatch or fit.feature_coverage < min_coverage:
-            continue
-        if fit.feature_height_mm is None or sgn * fit.feature_height_mm < 0.5 * abs(p.height_mm):
-            continue
-        if ex is not None and np.min(np.hypot(*(ex - fit.center_uv).T)) < R:
-            continue
-        if any(np.hypot(*(c.center_uv - fit.center_uv)) < R for c in found):
-            continue
-        found.append(fit)
-        if len(found) >= max_candidates:
-            break
-    return found
+    return lo + (np.c_[pi[order], pj[order]] + 0.5) * cell
