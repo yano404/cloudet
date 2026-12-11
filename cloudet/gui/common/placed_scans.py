@@ -7,8 +7,7 @@ import numpy as np
 
 from cloudet.data.project_state import WorkInputs
 from cloudet.data.scan_colours import scan_colour
-from cloudet.data.scan_projects import read_display_clouds
-from cloudet.data.settings import ViewSettings
+from cloudet.data.scan_projects import placed_display_key, read_display_clouds
 
 from .jobs import JobPurpose
 from .scene import SceneData
@@ -19,7 +18,7 @@ from .scene_content import CameraFit, SceneContent
 class _CloudRead:
     root: Path
     scan_ids: tuple[str, ...]
-    settings: ViewSettings
+    configuration: tuple[float, int, str, int]
     request: WorkInputs
     scene: object
 
@@ -27,7 +26,7 @@ class _CloudRead:
 class PlacedScans:
     """Keep the selected scene, its display clouds and the initial fit request."""
 
-    def __init__(self, viewport, state, queue, *, points, workspace, is_visible, can_cache, status, status_now):
+    def __init__(self, viewport, state, queue, *, display_cache, workspace, is_visible, can_cache, status, status_now):
         self.viewport = viewport
         self.state = state
         self.queue = queue
@@ -36,7 +35,7 @@ class PlacedScans:
         self.status = status
         self.status_now = status_now
         self.content = None
-        self.points = points
+        self._display_cache = display_cache
         self.scans_shown: tuple[str, ...] = ()
         self._purpose = f"display:{workspace}"
         self._failures = {}
@@ -48,6 +47,18 @@ class PlacedScans:
             current=self._read_is_current, remember=self._remember_clouds,
             report_as=f"{workspace.title()} 3D point read",
         )
+
+    @property
+    def points(self):
+        """Return cached scan arrays that match the current display settings."""
+        configuration = self._configuration()
+        return {scan: points for scan, (key, points) in self._display_cache.items() if key == configuration}
+
+    def _configuration(self):
+        return placed_display_key(self.state.view.settings.view)
+
+    def _failed_clouds(self, configuration):
+        return {scan: reason for (key, scan), reason in self._failures.items() if key == configuration}
 
     def registered(self):
         """Return the placements in the current project view."""
@@ -89,7 +100,10 @@ class PlacedScans:
             self.viewport.restyle(self._scene_data())
 
     def _request_clouds(self):
-        missing = tuple(scan for scan in self.scans_shown if scan not in self.points and scan not in self._failures)
+        configuration = self._configuration()
+        points = self.points
+        failures = self._failed_clouds(configuration)
+        missing = tuple(scan for scan in self.scans_shown if scan not in points and scan not in failures)
         if not missing:
             request = self.reads.wanted
             self.reads.cancel()
@@ -97,32 +111,35 @@ class PlacedScans:
                 self.status("", after=request)
             return
         view = self.state.view
-        request = self.state.request(self._purpose, missing, (view.settings.view,))
-        job = _CloudRead(view.root, missing, view.settings.view, request, self._selection)
+        request = self.state.request(self._purpose, missing, (configuration,))
+        job = _CloudRead(view.root, missing, configuration, request, self._selection)
         owner = self.reads.request(job)
         if self.is_visible():
             self.status(f"Reading display points for {len(missing)} scans …", owner=owner)
 
     def _read_is_current(self, job):
-        return self.queue.accepts(job.request, lambda: (self.state.view.settings.view,))
+        return self.queue.accepts(job.request, lambda: (self._configuration(),))
 
     def _read_clouds(self, job):
         catalog = self.state.view.scans
-        scans = tuple(catalog.get(scan) for scan in job.scan_ids if scan not in self.points and scan not in self._failures)
+        points = self.points
+        failures = self._failed_clouds(job.configuration)
+        scans = tuple(catalog.get(scan) for scan in job.scan_ids if scan not in points and scan not in failures)
         cache = self.can_cache()
-        return lambda _cancelled: read_display_clouds(job.root, scans, job.settings, cache=cache)
+        return lambda _cancelled: read_display_clouds(job.root, scans, job.configuration, cache=cache)
 
     def _remember_clouds(self, job, result):
-        if job.scene is self._selection and job.settings == self.state.view.settings.view:
-            self.points.update(result.points)
-            self._failures.update(result.failures)
+        if job.scene is self._selection and job.configuration == self._configuration():
+            self._display_cache.update({scan: (job.configuration, points) for scan, points in result.points.items()})
+            self._failures.update({(job.configuration, scan): reason for scan, reason in result.failures.items()})
 
     def _read_done(self, job, worker):
         if worker.error is None:
-            warning = " · ".join(f"{scan}: {self._failures[scan]}" for scan in job.scan_ids if scan in self._failures)
+            failures = self._failed_clouds(job.configuration)
+            warning = " · ".join(f"{scan}: {failures[scan]}" for scan in job.scan_ids if scan in failures)
         else:
             warning = str(worker.error)
-            self._failures.update(dict.fromkeys(job.scan_ids, warning))
+            self._failures.update({(job.configuration, scan): warning for scan in job.scan_ids})
         if not self.is_visible():
             return
         self.status_now("Drawing the display points …", after=job, owner=job)
@@ -136,7 +153,7 @@ class PlacedScans:
     def clear_project(self):
         """Forget the active selection, all placements and their cached display contents."""
         self.reads.cancel()
-        self.points.clear()
+        self._display_cache.clear()
         self.show_focus(None)
 
     def _set_caption(self):
@@ -163,5 +180,6 @@ class PlacedScans:
         self.viewport.draw(data, self.overlay_lines)
 
     def _ready_to_fit(self, data):
-        complete = all(scan in self.points or scan in self._failures for scan in data.scans)
-        return complete and (bool(data.content.points) or any(scan in self.points for scan in data.scans))
+        failures = self._failed_clouds(self._configuration())
+        complete = all(scan in data.points or scan in failures for scan in data.scans)
+        return complete and (bool(data.content.points) or any(scan in data.points for scan in data.scans))

@@ -144,18 +144,21 @@ class DisplayClouds:
     failures: dict[str, str]
 
 
-def read_display_clouds(root, scans, view, *, cache) -> DisplayClouds:
+def placed_display_key(view) -> tuple[float, int, str, int]:
+    """Return the display settings that change the placed scan arrays."""
+    return (*display_key(view), int(view.overlay_max_points))
+
+
+def read_display_clouds(root, scans, configuration, *, cache) -> DisplayClouds:
     """Read and cap the display points for each scan that can be loaded."""
+    voxel, max_points, backend, limit = configuration
     clouds, failures = {}, {}
     for scan in scans:
         try:
-            points = scan_display_xyz(root, scan, voxel_size=view.display_voxel_size_mm,
-                                      max_points=view.display_max_points, backend=view.display_downsample_backend,
-                                      cache=cache)
+            points = scan_display_xyz(root, scan, voxel_size=voxel, max_points=max_points, backend=backend, cache=cache)
         except (OSError, CalculationRefused, MemoryError) as error:
             failures[scan.id] = str(error)
             continue
-        limit = int(view.overlay_max_points)
         if len(points) > limit:
             indices = np.random.default_rng(0).choice(len(points), size=limit, replace=False)
             points = points[np.sort(indices)]

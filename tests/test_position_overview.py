@@ -9,6 +9,7 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 
+from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.photogrammetry import MatchPair, MatchResult, Similarity, save_matches
@@ -73,6 +74,26 @@ def test_overview_clouds_are_opaque(overview):
     for scan in overview.placed_view.scans_shown:
         actor, = overview.view3d.scene.actors_for("scan", scan)
         assert actor.GetProperty().GetOpacity() == 1.0
+
+
+def test_overview_reloads_points_after_mark_changes_the_limit(overview_root, qtbot):
+    limit = 10_000
+    indices = np.arange(limit + 500)
+    write_ply_xyz(overview_root / "a.ply", np.column_stack((indices % 110, indices // 110, np.zeros_like(indices))))
+    with open_window(qtbot, overview_root) as window:
+        select_overview(window, qtbot)
+        assert len(window.placed_view.points["a"]) > limit
+
+        window.set_workspace("mark")
+        form = window.mark_page.settings_panel
+        form.display.maximum_overlay.setValue(limit)
+        form.apply_btn.click()
+        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+        window.set_workspace("register")
+        select_overview(window, qtbot)
+
+        actor, = window.view3d.scene.actors_for("scan", "a")
+        assert actor.GetMapper().GetInput().GetNumberOfPoints() == limit
 
 
 def test_uses_the_position_colour_for_each_member(overview):
