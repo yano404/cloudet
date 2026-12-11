@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QTableWidget
 
-from cloudet.gui.window import NewWindow
+from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
@@ -44,7 +44,7 @@ def sticker_face(features=STICKERS):
 class FaceTrial:
     """The open window and the current face's editable group."""
 
-    window: NewWindow
+    window: ProjectWindow
     qtbot: object
     group_id: int
     messages: list[str]
@@ -71,7 +71,7 @@ class FaceTrial:
 
     def ready(self):
         """Wait for the face's calculations to finish."""
-        self.qtbot.waitUntil(lambda: not (self.mark.outer.job_queue.sequence.busy or self.view.region_fit_pending),
+        self.qtbot.waitUntil(lambda: not (self.mark.window().job_queue.sequence.busy or self.view.region_fit_pending),
                             timeout=15_000)
 
     def choose_plane(self, index):
@@ -142,7 +142,7 @@ def make_face(tmp_path, qtbot):
         save_settings(root, CloudetSettings(
             registration=RegistrationParams(use_edges=False, use_photogrammetry=False),
         ))
-        window = NewWindow(root)
+        window = ProjectWindow(root)
         windows.append(window)
         messages = []
         window.statusBar().messageChanged.connect(messages.append)
@@ -152,7 +152,7 @@ def make_face(tmp_path, qtbot):
         qtbot.waitUntil(lambda: mark.state.open_scan == "face" and mark.state.base_display_xyz is not None, timeout=15_000)
         plane = {"plane_index": 0, "normal": list(normal), "d": 0.,
                  "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(points), "status": "ok"}
-        group = mark.outer.project_state.mark.add_group(np.arange(len(mark.state.full_points)), fit={"planes": [plane]})
+        group = mark.window().project_state.mark.add_group(np.arange(len(mark.state.full_points)), fit={"planes": [plane]})
         trial = FaceTrial(window, qtbot, group, messages)
         if configure is not None:
             configure(trial)
@@ -166,8 +166,8 @@ def make_face(tmp_path, qtbot):
         if window.closed:
             continue
         mark = window.mark_page
-        qtbot.waitUntil(lambda: not mark.outer.job_queue.sequence.busy, timeout=15_000)
+        qtbot.waitUntil(lambda: not mark.window().job_queue.sequence.busy, timeout=15_000)
         for dialog in window.findChildren(QDialog):
             dialog.close()
-        window.mark_page.outer.project_state.mark.discard_all()
+        window.mark_page.window().project_state.mark.discard_all()
         assert window.close()

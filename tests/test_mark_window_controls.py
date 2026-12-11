@@ -81,7 +81,7 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
 
     circle = {"circle_index": 0, "name": "Test sticker", "center": [20, 20, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "reasons": ["circular_feature"]}
-    gid = host.outer.project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
+    gid = host.window().project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
     row = next(row for row in range(table.rowCount()) if table.item(row, 2).text() == "Test sticker")
     assert not table.isRowHidden(row)
     table.cellDoubleClicked.emit(row, 2)
@@ -117,7 +117,7 @@ def test_save_shortcut_follows_mark_workspace(mark_window, qtbot, monkeypatch):
     calls = []
     monkeypatch.setattr(host.groups_panel, "save_all_groups", lambda: calls.append("save"))
     window.activateWindow()
-    for count, widget in enumerate((host.outer.view3d.plotter, host.groups_panel.tree), 1):
+    for count, widget in enumerate((host.window().view3d.plotter, host.groups_panel.tree), 1):
         widget.setFocus()
         qtbot.waitUntil(widget.hasFocus)
         qtbot.keyClick(widget, Qt.Key_S, Qt.ControlModifier)
@@ -145,18 +145,18 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     from PySide6.QtCore import Qt
 
     from cloudet.gui.common import docks
-    from cloudet.gui.window import NewWindow
-    win = mark_window
-    host = win.mark_page
-    assert win.pages.currentWidget() is win.view3d
-    assert host.isVisibleTo(win)
-    assert host.outer.view3d.plotter.width() >= win.width() / 4
-    assert win.mark_path.text() == "Mark · scans/scan_1/ · registration/markers.json"
-    assert win.frame_label.text() == "frame: the scan's own (as exported)"
-    assert [a.text() for a in win.view_menu.actions() if a.isVisible() and not a.isSeparator()] == [
+    from cloudet.gui.window import ProjectWindow
+    window = mark_window
+    host = window.mark_page
+    assert window.pages.currentWidget() is window.view3d
+    assert host.isVisibleTo(window)
+    assert host.window().view3d.plotter.width() >= window.width() / 4
+    assert window.mark_path.text() == "Mark · scans/scan_1/ · registration/markers.json"
+    assert window.frame_label.text() == "frame: the scan's own (as exported)"
+    assert [a.text() for a in window.view_menu.actions() if a.isVisible() and not a.isSeparator()] == [
         "Browser", "Face", "Markers of this scan", "Reset layout",
     ]
-    action = win.menu_actions["mark_markers"]
+    action = window.menu_actions["mark_markers"]
     assert action.text() == "Markers of this scan"
     assert host.stickers.dock.close()
     action.trigger()
@@ -164,15 +164,15 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     host.uv_panel.dock.setFloating(True)
     host.uv_panel.dock.move(100, 100)
     qtbot.waitUntil(host.uv_panel.dock.isFloating)
-    win.set_workspace("register")
+    window.set_workspace("register")
     assert not host.uv_panel.dock.isVisible()
     assert docks.layout_settings().contains("layout/mark")
     assert docks.layout_settings().contains("layout/register")
-    win.set_workspace("mark")
+    window.set_workspace("mark")
     assert host.uv_panel.dock.isFloating() and host.uv_panel.dock.isVisible()
-    assert win.close()
+    assert window.close()
 
-    again = NewWindow(win.project_state.view.root)
+    again = ProjectWindow(window.project_state.view.root)
     again.show()
     again.set_workspace("mark")
     qtbot.waitUntil(again.mark_page.uv_panel.dock.isFloating)
@@ -200,7 +200,7 @@ def test_opening_a_scan_restores_the_closed_tools(mark_window, qtbot):
     host = mark_window.mark_page
     host.uv_panel.dock.close()
     host.stickers.dock.close()
-    qtbot.waitUntil(lambda: not host.outer.job_queue.sequence.busy)
+    qtbot.waitUntil(lambda: not host.window().job_queue.sequence.busy)
     assert host.uv_panel.dock.isHidden() and host.stickers.dock.isHidden()
 
     scan = next(host.groups_panel.tree.topLevelItem(index) for index in range(host.groups_panel.tree.topLevelItemCount())
@@ -218,8 +218,8 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
 
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 
-    win = mark_window
-    host = win.mark_page
+    window = mark_window
+    host = window.mark_page
     answers = iter((QMessageBox.Cancel, QMessageBox.Discard, QMessageBox.Save))
     prompts = []
 
@@ -227,48 +227,48 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
         prompts.append(dlg.text())
         return next(answers)
 
-    monkeypatch.setattr(win, "run_dialog", reply)
-    win.set_workspace("register")
-    win.set_workspace("mark")
+    monkeypatch.setattr(window, "run_dialog", reply)
+    window.set_workspace("register")
+    window.set_workspace("mark")
     assert not prompts
-    host.outer.project_state.mark.add_group([0, 1, 2], name="to discard")
-    win.ws_buttons["register"].click()
-    assert win.workspace == "mark" and win.ws_buttons["mark"].isChecked()
+    host.window().project_state.mark.add_group([0, 1, 2], name="to discard")
+    window.ws_buttons["register"].click()
+    assert window.workspace == "mark" and window.ws_buttons["mark"].isChecked()
     assert host.scans_panel.has_dirty_groups()
-    win.set_workspace("register")
-    assert win.workspace == "register" and not host.scans_panel.has_dirty_groups()
+    window.set_workspace("register")
+    assert window.workspace == "register" and not host.scans_panel.has_dirty_groups()
     assert not host.edits.groups
 
-    win.set_workspace("mark")
+    window.set_workspace("mark")
     circle = {"circle_index": 0, "name": "SAVED_MARK", "center": [20, 20, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "status": "ok", "reasons": ["circular_feature"],
               "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
-    host.outer.project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
-    win.set_workspace("register")
+    host.window().project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
+    window.set_workspace("register")
     assert prompts == ["Save Mark changes before leaving?"] * 3
     assert not host.scans_panel.has_dirty_groups()
-    markers = load_markers(win.project_state.view.root)
+    markers = load_markers(window.project_state.view.root)
     assert any(o.marker == "SAVED_MARK" and o.kind == "sticker" for o in markers.observations)
-    win.register_panes.table.set_kind("sticker")
-    assert any("SAVED_MARK" in win.register_panes.table.table.item(row, 3).text() for row in range(win.register_panes.table.table.rowCount()))
+    window.register_panes.table.set_kind("sticker")
+    assert any("SAVED_MARK" in window.register_panes.table.table.item(row, 3).text() for row in range(window.register_panes.table.table.rowCount()))
 
-    save_markers(win.project_state.view.root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
-    transform_file = win.project_state.view.root / "registration" / "transforms.json"
+    save_markers(window.project_state.view.root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
+    transform_file = window.project_state.view.root / "registration" / "transforms.json"
     solution = read_project_json(transform_file)
     solution["created"] = "2026-12-03T03:00:00+00:00"
     transform_file.write_text(json.dumps(solution))
-    win.set_workspace("mark")
+    window.set_workspace("mark")
     table = host.stickers.table
     assert any(table.item(row, 2).text() == "FROM_REGISTER" for row in range(table.rowCount()))
-    assert host.outer.project_state.view.registration["created"] == solution["created"]
+    assert host.window().project_state.view.registration["created"] == solution["created"]
 
 
 def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):
-    win = mark_window
+    window = mark_window
     results = []
-    with win.job_queue.editing():
-        win.job_queue.submit("test", lambda _cancelled: "complete", results.append)
-        qtbot.waitUntil(lambda: not win.job_queue.active["test"].isRunning())
+    with window.job_queue.editing():
+        window.job_queue.submit("test", lambda _cancelled: "complete", results.append)
+        qtbot.waitUntil(lambda: not window.job_queue.active["test"].isRunning())
         assert results == []
     qtbot.waitUntil(lambda: results == ["complete"])
 

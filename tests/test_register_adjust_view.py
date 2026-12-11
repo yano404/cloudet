@@ -122,11 +122,11 @@ def test_adjust_status_names_the_observations_actually_used(qtbot, window):
 @pytest.mark.rendering
 def test_overlap_card_explains_missing_icp_points(qtbot, project):
     from cloudet.data.cache_paths import registration_points_paths
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
     points, _ = registration_points_paths(project, "a", OVERLAP_SETTINGS.voxel_mm)
     points.unlink()
-    window = NewWindow(project)
+    window = ProjectWindow(project)
     window.raise_errors = True
     try:
         panes = window.register_panes
@@ -159,9 +159,9 @@ def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
 
 @pytest.mark.rendering
 def test_closing_during_adjust_waits_for_it(qtbot, qapp, project):
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
-    w = NewWindow(project)
+    w = ProjectWindow(project)
     w.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.registration.precheck_result is not None, timeout=60_000)
     w.registration.adjust()

@@ -297,7 +297,7 @@ def apply_workspace_settings(qtbot, w, root):
     assert load_settings(root).detection.local_radius_mm == mark.s_radius.value()
     assert load_settings(root).markers.centre_warning_mm == 0.3
     assert load_settings(root).rules.suspect_p == 0.02
-    qtbot.waitUntil(lambda: not host.outer.job_queue.sequence.busy, timeout=120_000)
+    qtbot.waitUntil(lambda: not host.window().job_queue.sequence.busy, timeout=120_000)
     w.set_workspace("register")
     settings.restore_btn.click()
     settings.apply_btn.click()

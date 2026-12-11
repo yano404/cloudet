@@ -105,11 +105,11 @@ class MarkSettings:
     def _build_actions(self, layout):
         row = QHBoxLayout()
         self.restore_btn = QPushButton("Restore defaults")
-        self.restore_btn.clicked.connect(lambda: self.host.outer.guard(self.restore, workspace="mark"))
+        self.restore_btn.clicked.connect(lambda: self.host.window().guard(self.restore, workspace="mark"))
         row.addWidget(self.restore_btn)
         self.apply_btn = QPushButton("Apply")
         self.apply_btn.setObjectName("primaryBtn")
-        self.apply_btn.clicked.connect(lambda: self.host.outer.guard(self.apply, workspace="mark"))
+        self.apply_btn.clicked.connect(lambda: self.host.window().guard(self.apply, workspace="mark"))
         row.addWidget(self.apply_btn)
         self.settings_dirty_label = QLabel("")
         self.settings_dirty_label.setObjectName("muted")
@@ -175,13 +175,13 @@ class MarkSettings:
 
     def _apply_steps(self):
         host = self.host
-        host.outer.status_now("Applying Mark settings …", workspace="mark")
+        host.window().status_now("Applying Mark settings …", workspace="mark")
         patch = self.draft.changes(self._form())
         current = self.draft.saved
-        saved = host.outer.files.save_settings_patch(
-            current, patch, warn=lambda message: host.outer.status(message, workspace="mark"),
+        saved = host.window().files.save_settings_patch(
+            current, patch, warn=lambda message: host.window().status(message, workspace="mark"),
         )
-        host.outer.files.publish_settings(saved)
+        host.window().files.publish_settings(saved)
         summary = yield from self._apply_display_effects(saved)
         host.state.settings.markers = saved.markers
         if patch.sections.get("markers"):
@@ -191,7 +191,7 @@ class MarkSettings:
             message = f"sticker centre warning {old:g} → {new:g} mm: Markers updates the warnings"
             summary = message if summary == "unchanged" else f"{summary} · {message}"
         self.write_form()
-        host.outer.status(f"settings applied and saved (settings.json) · {summary}", workspace="mark")
+        host.window().status(f"settings applied and saved (settings.json) · {summary}", workspace="mark")
         return summary
 
     def _apply_display_effects(self, saved):
@@ -203,7 +203,7 @@ class MarkSettings:
         if effects.invalidate_grid:
             host.state.attach_to_cloud(host.state.full_points, grid=None)
         if effects.refresh_display:
-            host.outer.status_now("Refreshing the display — please wait …", workspace="mark")
+            host.window().status_now("Refreshing the display — please wait …", workspace="mark")
             backend = resolve_display_backend(saved.view.display_downsample_backend)
             if len(host.state.full_points) and host.state.base_display_xyz is None:
                 points, source = host.state.full_points, host.groups_panel.source_cloud_path()
@@ -223,7 +223,7 @@ class MarkSettings:
             summary = "view (no redraw)"
         else:
             summary = "unchanged"
-        host.outer.status(f"settings applied ({summary})", workspace="mark")
+        host.window().status(f"settings applied ({summary})", workspace="mark")
         self._show_pending("")
         return summary
 

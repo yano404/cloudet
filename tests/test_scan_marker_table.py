@@ -80,9 +80,9 @@ def test_marker_rows_show_the_residuals_of_the_last_adjustment(tmp_path):
 def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
     """Browser counts for a closed scan must reflect unsaved session edits."""
     root = write_scan_project(tmp_path, ids=("scan_5", "scan_6"))
-    win = open_mark(root)
-    win.scans_panel.switch_scan("scan_5", load_cloud=True)
-    replace_groups(win, [
+    window = open_mark(root)
+    window.scans_panel.switch_scan("scan_5", load_cloud=True)
+    replace_groups(window, [
         {
             "id": 0,
             "name": "G0",
@@ -90,5 +90,5 @@ def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
             "fit": {"planes": [plane_fit_record()], "circles": [sticker_feature(0, (1, 0, 0))]},
         }
     ])
-    win.scans_panel.switch_scan("scan_6", load_cloud=True)
-    assert win.scan_markers.count("scan_5") == 1
+    window.scans_panel.switch_scan("scan_6", load_cloud=True)
+    assert window.scan_markers.count("scan_5") == 1

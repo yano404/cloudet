@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QFileDialog, QPlainTextEdit, QPushButton, QTreeWidgetItemIterator
 
-from cloudet.gui.window import NewWindow
+from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.markers import load_markers, markers_path
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
@@ -61,7 +61,7 @@ def project(tmp_path):
 
 @pytest.fixture
 def window(qtbot, project):
-    window = NewWindow(project[0])
+    window = ProjectWindow(project[0])
     window.raise_errors = True
     window.show()
     qtbot.waitUntil(lambda: window.windowHandle().isExposed())
@@ -77,13 +77,13 @@ def mark(qtbot, window):
     window.ws_buttons["mark"].click()
     host = window.mark_page
     wait_for_result(qtbot, lambda: host.state.open_scan == "sample" and host.state.base_display_xyz is not None)
-    host.outer.view3d.plotter.camera_position = [(0.0, 0.0, 150.0), (0.0, 0.0, 6.0), (0.0, 1.0, 0.0)]
+    host.window().view3d.plotter.camera_position = [(0.0, 0.0, 150.0), (0.0, 0.0, 6.0), (0.0, 1.0, 0.0)]
     return host
 
 
 def wait_for_mark(qtbot, mark):
     """Wait for the Mark command to release the window's input."""
-    qtbot.waitUntil(lambda: not mark.outer.job_queue.sequence.busy, timeout=15_000)
+    qtbot.waitUntil(lambda: not mark.window().job_queue.sequence.busy, timeout=15_000)
 
 
 def pick_back(mark, qtbot):
@@ -95,7 +95,7 @@ def pick_back(mark, qtbot):
 
 def add_surface_group(mark, indices):
     """Prepare a selected point group without fitting it."""
-    return mark.outer.project_state.mark.add_group(indices, clicked=(0.0, 0.0, FRONT_Z), coarse_plane=(0, 0, 1, -FRONT_Z))
+    return mark.window().project_state.mark.add_group(indices, clicked=(0.0, 0.0, FRONT_Z), coarse_plane=(0, 0, 1, -FRONT_Z))
 
 
 def front_indices(cloud):
@@ -111,7 +111,7 @@ def put_sticker(mark, cloud, *, name="TEST_STICKER", x=0.0, status="ok", measure
               "diameter_mm": 20.32, "status": status, "reasons": ["circular_feature"]}
     if measured:
         circle["dot"] = {"face_xyz": center, "normal": normal, "height_mm": 0.2, "n_dot": 12}
-    return mark.outer.project_state.mark.add_group(front_indices(cloud), fit={"circles": [circle]})
+    return mark.window().project_state.mark.add_group(front_indices(cloud), fit={"circles": [circle]})
 
 
 def test_reopening_workspace_keeps_the_mark_session(window):
@@ -190,7 +190,7 @@ def test_fit_all_fits_each_group(mark, project, qtbot):
 def test_multi_plane_fit_preserves_both_surface_levels(mark, project, qtbot):
     """MK-011"""
     group_id = add_surface_group(mark, np.arange(len(project[1])))
-    mark.outer.project_state.mark.select(group_id)
+    mark.window().project_state.mark.select(group_id)
     mark.groups_panel.multiplane_cb.click()
     mark.groups_panel.fit_btn.click()
     wait_for_mark(qtbot, mark)

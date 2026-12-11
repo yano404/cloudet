@@ -34,9 +34,9 @@ from cloudet.gui.register.commands import RegistrationCommands
 from cloudet.gui.register.name_rules import NameRules
 from cloudet.gui.register.panes import RegisterPanes
 
-__all__ = ["NewWindow", "run"]
+__all__ = ["ProjectWindow", "run"]
 
-class NewWindow(QMainWindow):
+class ProjectWindow(QMainWindow):
     # Side length in Qt pixels of the placed view's orientation marker.
     SCAN_AXES_SIZE = 120
 
@@ -66,7 +66,7 @@ class NewWindow(QMainWindow):
             on_input_blocked=self._show_busy, status=self.status_line.snapshot,
         )
         self.work_indicator = WorkIndicator(self.statusBar(), self.job_queue.activity)
-        self.setWindowTitle("cloudet (new window)")
+        self.setWindowTitle("cloudet")
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE + DOCK_SEPARATOR_STYLE)
 
@@ -112,7 +112,7 @@ class NewWindow(QMainWindow):
         editable = not self.files.read_only
         self.ws_buttons["mark"].setEnabled(editable)
         self.rules_action.setEnabled(editable)
-        self.setWindowTitle(f"cloudet (new window) - {self.project_state.view.root.name}")
+        self.setWindowTitle(f"cloudet - {self.project_state.view.root.name}")
         self.placed_view.clear_project()
         self.set_workspace(self.workspace)
         self.register_panes.on_tab()
@@ -368,7 +368,7 @@ class NewWindow(QMainWindow):
         return path
 
     def run_dialog(self, dlg) -> int:
-        """Every dialog of the new window goes through here (tests answer it)."""
+        """Open the project dialog through the window."""
         return dlg.exec()
 
     def prepare_project_close(self) -> Callable[[], None] | None:
@@ -416,7 +416,7 @@ def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     install_qt_message_filter()
     app.setWindowIcon(app_icon())
-    projects = ProjectWindows(NewWindow)
+    projects = ProjectWindows(ProjectWindow)
     projects.start(project_dir, cloud_path=cloud_path)
     try:
         return app.exec()

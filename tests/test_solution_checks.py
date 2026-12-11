@@ -36,14 +36,14 @@ def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(qtbot, adjusted
 def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project):
     from cloudet.data.checks import leave_one_out_path
     from cloudet.data.registration_files import load_registration
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
     previous = adjust_and_save(adjusted, qtbot, "Previous")
     checked = adjust_and_save(adjusted, qtbot, "Checked")
     adjusted.register_panes.solutions_tab.radios[checked].click()
     adjusted.close()
 
-    window = NewWindow(project)
+    window = ProjectWindow(project)
     window.raise_errors = True
     try:
         wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)

@@ -52,7 +52,7 @@ nice -n 15 python -B -m pytest -p no:xdist -m rendering \
 ```
 
 The offscreen smoke test drives the application's tabs, dialogs, and controls
-(`tests/test_newgui_touch.py`). It does not show a window on the display. Continuous integration runs the
+(`tests/test_workspace_actions.py`). It does not show a window on the display. Continuous integration runs the
 suite on macOS and Windows. Mark tests that open a native 3D window with
 `pytest.mark.rendering`. These tests run in one process with no xdist worker.
 Run benchmarks separately from the suite.

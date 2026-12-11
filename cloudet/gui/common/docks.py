@@ -18,13 +18,13 @@ def layout_settings() -> QSettings:
 
 class _DockTabHelp(QObject):
     def __init__(self, owner):
-        super().__init__(owner.win)
+        super().__init__(owner.window)
         self.owner = owner
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if (event.type() == QEvent.ToolTip and isinstance(watched, QTabBar)
-                and self.owner.win.isAncestorOf(watched)):
+                and self.owner.window.isAncestorOf(watched)):
             index = watched.tabAt(event.pos())
             if index >= 0:
                 title = watched.tabText(index)
@@ -38,28 +38,28 @@ class _DockTabHelp(QObject):
 class DockSet:
     """Hold the window's docks and apply their layout and visibility."""
 
-    def __init__(self, win: QMainWindow, *, settings=None):
-        self.win = win
+    def __init__(self, window: QMainWindow, *, settings=None):
+        self.window = window
         self.settings = layout_settings if settings is None else settings
         self.contents = {}
         self.workspace_of = {}
         self.required = set()
         self.docks: dict[str, QDockWidget] = {}
         self._tab_help = _DockTabHelp(self)
-        win.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
+        window.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
 
     def _default_corners(self):
-        win = self.win
+        window = self.window
         for corner, area in ((Qt.TopLeftCorner, Qt.LeftDockWidgetArea), (Qt.BottomLeftCorner, Qt.LeftDockWidgetArea),
                              (Qt.TopRightCorner, Qt.RightDockWidgetArea),
                              (Qt.BottomRightCorner, Qt.RightDockWidgetArea)):
-            win.setCorner(corner, area)
+            window.setCorner(corner, area)
 
     def add(self, name: str, title: str, widget: QWidget, *, scroll: bool = True,
             workspace: str = "register") -> QDockWidget:
         """A dock ``name`` titled ``title`` holding ``widget`` — in a scroll area (``scroll``): a pane never
         widens or heightens the window beyond 1240×700, it scrolls."""
-        d = QDockWidget(title, self.win)
+        d = QDockWidget(title, self.window)
         if scroll:
             from PySide6.QtWidgets import QFrame, QScrollArea
 
@@ -88,7 +88,7 @@ class DockSet:
         if required:
             self.required.add(name)
         dock.hide()
-        self.win.addDockWidget(Qt.BottomDockWidgetArea, dock)
+        self.window.addDockWidget(Qt.BottomDockWidgetArea, dock)
 
     def arrange(self, layout: dict) -> None:
         """Tab the docks on each side and show the first pane in each group."""
@@ -99,10 +99,10 @@ class DockSet:
             docks = [self.docks[n] for n in names]
             for k, d in enumerate(docks):
                 d.setFloating(False)
-                self.win.addDockWidget(areas[area], d)
+                self.window.addDockWidget(areas[area], d)
                 d.setVisible(True)
                 if k:
-                    self.win.tabifyDockWidget(docks[0], d)
+                    self.window.tabifyDockWidget(docks[0], d)
             if docks:
                 docks[0].raise_()
         self.apply_sizes(layout)
@@ -111,14 +111,14 @@ class DockSet:
         """The layout's dock sizes (taken only once the window is shown: called again then)."""
         for name, (w, h) in layout.get("sizes", {}).items():
             if w:
-                self.win.resizeDocks([self.docks[name]], [w], Qt.Horizontal)
+                self.window.resizeDocks([self.docks[name]], [w], Qt.Horizontal)
             if h:
                 if isinstance(h, float):
-                    top = self.win.centralWidget().geometry().top()
-                    bottom = self.win.statusBar().geometry().top()
-                    height = bottom - top if bottom > top else self.win.contentsRect().height()
+                    top = self.window.centralWidget().geometry().top()
+                    bottom = self.window.statusBar().geometry().top()
+                    height = bottom - top if bottom > top else self.window.contentsRect().height()
                     h = round(h * height)
-                self.win.resizeDocks([self.docks[name]], [h], Qt.Vertical)
+                self.window.resizeDocks([self.docks[name]], [h], Qt.Vertical)
 
     def names_of(self, workspace: str) -> list[str]:
         return [n for n in self.docks if self.workspace_of.get(n, "register") == workspace]
@@ -169,7 +169,7 @@ class DockSet:
 
     def raise_(self, name: str) -> None:
         """Dock ``name`` brought forward — in its own workspace only."""
-        if getattr(self.win, "workspace", "register") != self.workspace_of.get(name, "register"):
+        if getattr(self.window, "workspace", "register") != self.workspace_of.get(name, "register"):
             return
         d = self.docks[name]
         if not d.isVisible():

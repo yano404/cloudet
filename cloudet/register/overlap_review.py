@@ -74,8 +74,7 @@ def review_start_message(root, look, face_index, placement, *, surface="plane"):
 def face_review(root: str | Path, look: OverlapLook, face_index: int, placement: str, snapshot,
                 progress=None, *, values=None, prepare_blocks=None, cancelled=None):
     """The Review of face ``face_index`` (of the faces shown) of the overlap: (Face, {scan: Gap}, to_world) —
-    ``to_world(u, v)`` a point of the face in the registered frame. A plane: face_gap_project (the old window's
-    Review), the target scan the seed and the source compared with it. A cylinder: its two scans' radial
+    ``to_world(u, v)`` a point of the face in the registered frame. A plane: face_gap_project, the target scan the seed and the source compared with it. A cylinder: its two scans' radial
     differences on the cylinder unrolled (:func:`cylinder_review`). ``placement``: "joint" (both scans as the
     solution in the pose snapshot places them) or "alone" (the source placed by this overlap's ICP onto the target as the
     solution places it). A curved face is not reviewed (ValueError)."""

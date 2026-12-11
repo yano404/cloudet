@@ -25,12 +25,12 @@ def test_save_in_mark_writes_the_cones_of_the_file_and_refuses_after_a_change_me
     from cloudet.gui.common.errors import UserError
 
     root, _ = project_with_cones(project, tmp_path)
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
-    win = NewWindow(root)
+    window = ProjectWindow(root)
     try:
-        win.set_workspace("mark")
-        panel = win.mark_page.stickers
+        window.set_workspace("mark")
+        panel = window.mark_page.stickers
         panel._write_markers()  # nothing changed meanwhile: written (the same cones)
         rows, merged = panel._prepare_export()
         _other_window_saves_a_cone(root)
@@ -39,4 +39,4 @@ def test_save_in_mark_writes_the_cones_of_the_file_and_refuses_after_a_change_me
             panel._write_markers()
         assert "T7" in {o.marker for o in load_markers(root).observations}
     finally:
-        win.close()
+        window.close()

@@ -131,7 +131,7 @@ def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeyp
 
 @pytest.mark.rendering
 def test_read_only_window_disables_adjust_and_leaves_settings_unchanged(window, monkeypatch):
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
     from cloudet.gui.common.errors import UserError
 
     from cloudet.gui.project_files import ProjectFiles
@@ -139,7 +139,7 @@ def test_read_only_window_disables_adjust_and_leaves_settings_unchanged(window, 
     monkeypatch.setattr(ProjectFiles, "_warn_project_open", lambda *_: None)
     root = window.project_state.view.root
     settings = (root / "settings.json").read_bytes()
-    other = NewWindow(root)
+    other = ProjectWindow(root)
     try:
         assert other.files.read_only
         assert not other.register_panes.summary.buttons["Adjust"].isEnabled()

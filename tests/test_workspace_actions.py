@@ -81,11 +81,11 @@ def test_measure_review_can_visit_a_scan_after_editing_photo_use(qtbot, tmp_path
         settle_window(qtbot, window)
 
 
-def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, walls_with_inputs, tmp_path,
+def test_workspace_controls_raise_no_errors(qapp, walls_with_inputs, tmp_path,
                                                                      monkeypatch, qtbot):
     from PySide6.QtWidgets import QApplication, QDialog
 
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
     def unexpected_cursor(*_):
         pytest.fail("the new window requested a native override cursor")
@@ -94,7 +94,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     monkeypatch.setattr(QApplication, "restoreOverrideCursor", unexpected_cursor)
     root = tmp_path / "p"
     shutil.copytree(walls_with_inputs, root)
-    w = NewWindow(root)
+    w = ProjectWindow(root)
     statuses = []
     w.statusBar().messageChanged.connect(statuses.append)
     w.show()  # use the dock tabs created by Qt on the offscreen platform

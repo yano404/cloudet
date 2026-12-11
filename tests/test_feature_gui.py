@@ -334,7 +334,7 @@ def test_accept_leaves_a_candidate_that_wanders_during_refit_unstored(make_face,
     circle, = trial.circles
     assert circle["center"][0] < 0.
     assert any("not stored, fit it by hand" in message for message in trial.messages)
-    assert trial.mark.outer.job_queue.activity.result.failure == "Detect: 1 not stored"
+    assert trial.mark.window().job_queue.activity.result.failure == "Detect: 1 not stored"
 
 
 @pytest.mark.rendering

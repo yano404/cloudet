@@ -169,7 +169,7 @@ def observation_rows(refs: References) -> list[dict]:
 
 
 def world_rows(refs: References) -> list[dict]:
-    """The world positions as the table's text rows (none for now)."""
+    """Format the world positions as table rows."""
     out = []
     for p in refs.points:
         if p.world is None:
@@ -218,7 +218,7 @@ def parse_rows(text: str, *, source: str = "pasted") -> tuple[list[dict], bool]:
 
 
 def edit_note(refs: References, scan: str, name: str) -> str:
-    """The last hand edit of one observation, as the table's source shows it ("typed 12-01 · was …"), or ""."""
+    """The last hand edit of one observation, as shown in the table's source column, or ""."""
     target = f"{name}@{scan}"
     e = next((e for e in reversed(refs.edits) if e.get("target") == target and e.get("op") == "set observation"),
              None)

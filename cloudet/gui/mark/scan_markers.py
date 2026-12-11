@@ -68,7 +68,7 @@ class ScanMarkers:
     """Style and refresh the observations of the scan on display."""
 
     def __init__(self, window):
-        self.win = window
+        self.page = window
         self._geometry = ((), (), ())
         self._markers = None
         self.error = None
@@ -76,7 +76,7 @@ class ScanMarkers:
 
     def _sticker_circles(self, sid: str) -> list:
         """Sticker / circular-feature rings for 3D markers (Register only)."""
-        return [c for g in self.win.outer.project_state.mark.summaries(sid) for c in g.entities("circle")]
+        return [c for g in self.page.window().project_state.mark.summaries(sid) for c in g.entities("circle")]
 
     def reload_observations(self) -> None:
         """Read markers.json: the window's one read of it. A file that cannot be read (malformed,
@@ -84,10 +84,10 @@ class ScanMarkers:
         markers empty; the project still opens and the queries never raise."""
         self._markers, self.error = None, None
         try:
-            self._markers = load_markers(self.win.outer.project_state.view.root)
+            self._markers = load_markers(self.page.window().project_state.view.root)
         except ValueError as e:
             self.error = str(e)
-            self.win.outer.status(f"error: markers.json cannot be read: {e}", workspace="mark")
+            self.page.window().status(f"error: markers.json cannot be read: {e}", workspace="mark")
 
     def ensure_observations(self):
         """Read the observation file when no result is cached."""
@@ -104,19 +104,19 @@ class ScanMarkers:
 
     def count(self, sid: str) -> int:
         """Register: stickers in groups + cones in markers.json. Measure: groups."""
-        summaries = self.win.outer.project_state.mark.summaries(sid)
+        summaries = self.page.window().project_state.mark.summaries(sid)
         n_stickers = sum(len(g.entities("circle")) for g in summaries)
         return n_stickers + len(self._cone_observations(sid))
 
     def observations_changed(self):
         """Rebuild the mark geometry when the observations or fits change."""
         self._marker_view_inputs = None
-        self.win.state.view_inputs_changed()
+        self.page.state.view_inputs_changed()
 
     def scene_geometry(self):
         """Return the rims, contact marks and labels in the scan's current frame."""
-        scan = self.win.state.open_scan
-        signature = scan, self.win.state.settings.view.active_point_size
+        scan = self.page.state.open_scan
+        signature = scan, self.page.state.settings.view.active_point_size
         if self._marker_view_inputs != signature:
             self._geometry = self._scan_geometry(scan) if scan is not None else ((), (), ())
             self._marker_view_inputs = signature
@@ -124,7 +124,7 @@ class ScanMarkers:
 
     def _scan_geometry(self, scan):
         colour = OPEN_SCAN_COLOUR
-        style = self.win.state.settings.view
+        style = self.page.state.settings.view
         clouds, meshes = [], []
         anchors, names = [], []
 

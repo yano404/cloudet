@@ -25,15 +25,15 @@ def _position_history_text(entry):
 class PositionCard:
     """Show position details and highlight what was measured there."""
 
-    def __init__(self, win, edits):
-        self.win = win
+    def __init__(self, window, edits):
+        self.window = window
         self.edits = edits
         self.widget = QWidget()
         card = QVBoxLayout(self.widget)
         card.addWidget(QLabel("SELECTED POSITION"))
         card.addWidget(QLabel("NAME"))
         self.name_editor = QLineEdit()
-        self.name_editor.editingFinished.connect(lambda: win.guard(self._rename))
+        self.name_editor.editingFinished.connect(lambda: window.guard(self._rename))
         card.addWidget(self.name_editor)
         card.addWidget(QLabel("MEASURED HERE"))
         self.measured = QLabel()
@@ -41,7 +41,7 @@ class PositionCard:
         card.addWidget(self.measured)
         for label, fn in (("Choose scans for this position…", edits.change_scans), ("Change cones…", edits.change_cones)):
             button = QPushButton(label)
-            button.clicked.connect(lambda _=False, f=fn: win.guard(lambda: f(self.card_pid)))
+            button.clicked.connect(lambda _=False, f=fn: window.guard(lambda: f(self.card_pid)))
             card.addWidget(button)
         self.history = QLabel()
         self.pose_label = QLabel()
@@ -59,7 +59,7 @@ class PositionCard:
 
     def show(self, membership, pid, filename=None, marker=None, sticker=None):
         """Show the selected position and the observations visible there."""
-        scans = self.win.project_state.view.scans
+        scans = self.window.project_state.view.scans
         pos = next((p for p in scans.positions if p.id == pid), None)
         members = position_members(scans, pid)
         files = {name: rows for (key, name), rows in membership.files.items() if key == pid}
@@ -76,17 +76,17 @@ class PositionCard:
         ]))
         self.history.setText("\n".join(map(_position_history_text, pos.history[-3:])) if pos and pos.history else "—")
         self.update_pose(members)
-        self.win.register_panes.set_card("")
-        self.win.register_panes.register_right.setCurrentWidget(self.widget)
-        self.win.register_panes.table.set_position(pid)
+        self.window.register_panes.set_card("")
+        self.window.register_panes.register_right.setCurrentWidget(self.widget)
+        self.window.register_panes.table.set_position(pid)
         self._show_scene(membership, pid, members, label, filename, marker, sticker)
 
     def _show_scene(self, membership, pid, members, label, filename, marker, sticker):
-        view = self.win.placed_view
+        view = self.window.placed_view
         representative, points, omitted = position_marks(
-            membership, self.win.project_state.view.scans, pid, members, view.registered(), filename=filename, cone=marker, sticker=sticker,
+            membership, self.window.project_state.view.scans, pid, members, view.registered(), filename=filename, cone=marker, sticker=sticker,
         )
-        show_position_scene(self.win, SceneContent(
+        show_position_scene(self.window, SceneContent(
             scans=tuple(scan.id for scan in members), points=points,
             label=f"{label} · cones × · stickers ● paired, ○ unpaired",
             uniform_scan_colour=view.colour(representative) if representative else None,
@@ -95,9 +95,9 @@ class PositionCard:
     def update_pose(self, members=None):
         """Show the latest Pre-check precision for this position."""
         if members is None:
-            members = self.win.project_state.view.scans.members(self.card_pid)
+            members = self.window.project_state.view.scans.members(self.card_pid)
         ids = {s.id for s in members}
-        precheck = self.win.registration.precheck_result
+        precheck = self.window.registration.precheck_result
         pose = next((row for row in precheck.scans if row.scan in ids), None) if precheck and precheck.ok else None
         if pose is None:
             text = "—"

@@ -42,17 +42,17 @@ def test_solo_hides_the_other_groups(qtbot, mark, project):
     second = add_surface_group(mark, near[1::2])
     other = f"group_{first:03d}"
     active = f"group_{second:03d}"
-    wait_for_result(qtbot, lambda: {other, active} <= set(mark.outer.view3d.plotter.actors))
+    wait_for_result(qtbot, lambda: {other, active} <= set(mark.window().view3d.plotter.actors))
     mark.groups_panel.solo_cb.click()
-    wait_for_result(qtbot, lambda: other not in mark.outer.view3d.plotter.actors
-                    or not mark.outer.view3d.plotter.actors[other].GetVisibility())
-    assert mark.outer.view3d.plotter.actors[active].GetVisibility()
+    wait_for_result(qtbot, lambda: other not in mark.window().view3d.plotter.actors
+                    or not mark.window().view3d.plotter.actors[other].GetVisibility())
+    assert mark.window().view3d.plotter.actors[active].GetVisibility()
 
 
 def test_fit_sets_a_plane_on_the_active_group(mark, project, qtbot):
     """MK-014"""
     group = add_surface_group(mark, front_indices(project[1]))
-    mark.outer.project_state.mark.select(group)
+    mark.window().project_state.mark.select(group)
     mark.groups_panel.fit_btn.click()
     wait_for_mark(qtbot, mark)
     plane, = mark.edits.active_group()["fit"]["planes"]
@@ -122,13 +122,13 @@ def test_reopening_a_scan_restores_its_view(qtbot, window, project):
     """MK-001: The camera returns to the previous view of a scan."""
     host = add_second_scan(qtbot, window, project)
     camera = [(70., 60., 55.), (0., 0., 5.), (0., 0., 1.)]
-    host.outer.view3d.plotter.camera_position = camera
-    host.outer.view3d.plotter.camera.SetViewAngle(22.)
+    host.window().view3d.plotter.camera_position = camera
+    host.window().view3d.plotter.camera.SetViewAngle(22.)
     open_scan(qtbot, host, "second")
-    host.outer.view3d.plotter.camera.SetViewAngle(41.)
+    host.window().view3d.plotter.camera.SetViewAngle(41.)
     open_scan(qtbot, host, "sample")
-    assert host.outer.view3d.plotter.camera.GetViewAngle() == pytest.approx(22.)
-    np.testing.assert_allclose(host.outer.view3d.plotter.camera_position.to_list(), camera)
+    assert host.window().view3d.plotter.camera.GetViewAngle() == pytest.approx(22.)
+    np.testing.assert_allclose(host.window().view3d.plotter.camera_position.to_list(), camera)
 
 
 def test_scan_switch_renders_once(qtbot, window, project, monkeypatch):

@@ -130,7 +130,7 @@ def test_export_cannot_write_into_another_open_project(tmp_path, capsys):
 @pytest.mark.rendering
 def test_read_only_window_reports_the_interrupted_update(qtbot, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
     stop_update(tmp_path)
     app = QApplication.instance() or QApplication([])
@@ -139,7 +139,7 @@ def test_read_only_window_reports_the_interrupted_update(qtbot, tmp_path, monkey
     from cloudet.gui.project_files import ProjectFiles
 
     monkeypatch.setattr(ProjectFiles, "_warn_project_open", lambda *_: None)
-    window = NewWindow(tmp_path)
+    window = ProjectWindow(tmp_path)
     try:
         assert "A project update was interrupted" in window.statusBar().currentMessage()
         assert window.project_state.view.root is None

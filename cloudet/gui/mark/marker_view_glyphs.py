@@ -29,9 +29,9 @@ def _paint_view(painter, rect, bands):
     painter.translate(rect.center())
     scale = min(rect.width(), rect.height()) / 4.6
     painter.scale(scale, scale)
-    for counts, inner, outer, color in zip(bands, (0.6, 1.3), (1.0, 2.1), ("#205f9e", "#4e5660")):
+    for counts, inner, window, color in zip(bands, (0.6, 1.3), (1.0, 2.1), ("#205f9e", "#4e5660")):
         inner_box = QRectF(-inner, -inner, 2 * inner, 2 * inner)
-        outer_box = QRectF(-outer, -outer, 2 * outer, 2 * outer)
+        outer_box = QRectF(-window, -window, 2 * window, 2 * window)
         for sector, count in enumerate(counts):
             # Qt angles run CCW from right, with positive v pointing up as in the map.
             start = -180 + sector * SECTOR_DEGREES

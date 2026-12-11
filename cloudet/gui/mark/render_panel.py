@@ -67,15 +67,15 @@ def _decimate_groups(job):
 class RenderPanel:
     """Reuse display clouds and outlines until their source geometry changes."""
 
-    def __init__(self, win):
-        self.win = win  # the main window: shared state and services
+    def __init__(self, page):
+        self.page = page  # the main window: shared state and services
         # Display points per group: (id(cloud), gid) -> (weakref to cloud, indices,
         # settings, xyz, or the error text if decimating failed). Valid only for
         # that very cloud, indices object and settings, so a failure is retried
         # when any of them changes; a cloud that comes back from the RAM cache
         # finds its groups' points again.
         self._group_xyz: dict = {}
-        self._display_jobs = win.outer.job_queue.latest(
+        self._display_jobs = page.window().job_queue.latest(
             JobPurpose.DISPLAY_POINTS, lambda job: lambda _cancelled: _decimate_groups(job),
             self._on_group_display_built, report_as="display points",
         )
@@ -100,16 +100,16 @@ class RenderPanel:
         return clouds, self._outlines
 
     def _sync_base(self):
-        points = self.win.state.full_points
+        points = self.page.state.full_points
         if not len(points):
             self._base = None
             self._base_key = None
-            self.win.state.set_display_point_count(0)
+            self.page.state.set_display_point_count(0)
             return
-        display = self.win.state.base_display_xyz
+        display = self.page.state.base_display_xyz
         if display is None:
             return
-        size = float(self.win.state.settings.view.base_point_size)
+        size = float(self.page.state.settings.view.base_point_size)
         key = (_ref(points), _ref(display))
         old = self._base_key
         if old is not None and old[0]() is points and old[1]() is display:
@@ -118,17 +118,17 @@ class RenderPanel:
             return
         self._base = CloudMark("base", display, (0.82, 0.82, 0.82), size, name="base", pickable=True)
         self._base_key = key
-        self.win.state.set_display_point_count(len(display))
+        self.page.state.set_display_point_count(len(display))
 
     def _sync_active_box(self):
         """Keep the active outline until its group, basis or selection changes."""
-        g = self.win.edits.active_group()
-        points = self.win.state.full_points
+        g = self.page.edits.active_group()
+        points = self.page.state.full_points
         key = None
         if g is not None and len(points) and len(g.get("indices", [])):
-            p = self.win.uv_panel.active_plane_entry()
-            basis = None if p is None else self.win.edits.aux_peek(p).get("uv_basis")
-            selection = self.win.outer.project_state.mark.view()
+            p = self.page.uv_panel.active_plane_entry()
+            basis = None if p is None else self.page.edits.aux_peek(p).get("uv_basis")
+            selection = self.page.window().project_state.mark.view()
             key = (g["id"], _ref(g["indices"]), _ref(g.get("fit")), _ref(basis), _ref(points),
                    (selection.focus, selection.plane_index, selection.circle_index))
         old = self._box_key
@@ -152,10 +152,10 @@ class RenderPanel:
     def _active_outlines(self, group):
         outlines = []
         for entry in (group.get("fit") or {}).get("circles") or []:
-            active = int(entry.get("circle_index", 0)) == self.win.outer.project_state.mark.view().circle_index
+            active = int(entry.get("circle_index", 0)) == self.page.window().project_state.mark.view().circle_index
             if (outline := self._circle_outline(entry, active=active)) is not None:
                 outlines.append(outline)
-        plane = self.win.uv_panel.active_plane_entry()
+        plane = self.page.uv_panel.active_plane_entry()
         if plane is not None and (box := self._plane_box(plane)) is not None:
             outlines.append(box)
         return tuple(outlines)
@@ -185,7 +185,7 @@ class RenderPanel:
 
     def _plane_box(self, p):
         """The active plane's u–v box (the residual map's minimal rectangle, padded; its height ±3 MAD)."""
-        basis = self.win.edits.aux_peek(p).get("uv_basis") or {}  # the u-v cache lives in the aux slot
+        basis = self.page.edits.aux_peek(p).get("uv_basis") or {}  # the u-v cache lives in the aux slot
         if basis.get("basis") != "minrect" or "lo" not in basis or "hi" not in basis:
             return
         u_ax = np.asarray(basis["u"], dtype=np.float64)
@@ -213,19 +213,19 @@ class RenderPanel:
         marks = {}
         missing = []
         self._prune_group_xyz()
-        view = self.win.state.settings.view
+        view = self.page.state.settings.view
         settings = self._group_display_settings()
-        for group in self.win.edits.groups:
+        for group in self.page.edits.groups:
             group_id = group["id"]
             if not self._group_visible(group):
                 continue
-            active = group_id == self.win.edits.active_group_id
+            active = group_id == self.page.edits.active_group_id
             size = float(view.active_point_size if active else view.inactive_point_size)
             previous = self._group_marks.get(group_id)
-            key = (_ref(group["indices"]), _ref(self.win.state.full_points), settings)
+            key = (_ref(group["indices"]), _ref(self.page.state.full_points), settings)
             if previous is not None:
                 old_key, cloud = previous
-                same_inputs = (old_key[0]() is group["indices"] and old_key[1]() is self.win.state.full_points
+                same_inputs = (old_key[0]() is group["indices"] and old_key[1]() is self.page.state.full_points
                                and old_key[2:] == key[2:])
                 if same_inputs:
                     marks[group_id] = (old_key, cloud if cloud is None or cloud.size == size else
@@ -244,7 +244,7 @@ class RenderPanel:
         self._group_marks = marks
         # The current batch may fill some of the new request. Recheck what's needed on completion.
         if missing and self._display_jobs.worker is None:
-            self._display_jobs.request(_GroupDisplayJob(self.win.state.full_points, missing, settings))
+            self._display_jobs.request(_GroupDisplayJob(self.page.state.full_points, missing, settings))
 
     def _prune_group_xyz(self) -> None:
         """Drop entries of freed clouds, and of the open cloud's groups that changed or went away."""
@@ -253,27 +253,27 @@ class RenderPanel:
             cloud = e[0]()
             if cloud is None or cid != id(cloud):
                 continue
-            if cloud is self.win.state.full_points and not self._is_current(gid, e[1], cloud):
+            if cloud is self.page.state.full_points and not self._is_current(gid, e[1], cloud):
                 continue
             keep[(cid, gid)] = e
         self._group_xyz = keep
 
     def _is_current(self, gid, indices, points) -> bool:
         """Whether ``(gid, indices, points)`` is a group of the open scan as shown now."""
-        if points is not self.win.state.full_points:
+        if points is not self.page.state.full_points:
             return False
-        g = self.win.edits.get_group(gid)
+        g = self.page.edits.get_group(gid)
         return g is not None and g["indices"] is indices
 
     def _group_display_settings(self) -> tuple:
-        v = self.win.state.settings.view
+        v = self.page.state.settings.view
         return (float(v.display_voxel_size_mm), int(v.display_max_points), str(v.display_downsample_backend))
 
     def _cached_group_xyz(self, g):
-        e = self._group_xyz.get((id(self.win.state.full_points), g["id"]))
+        e = self._group_xyz.get((id(self.page.state.full_points), g["id"]))
         if (
             e is not None
-            and e[0]() is self.win.state.full_points
+            and e[0]() is self.page.state.full_points
             and e[1] is g["indices"]
             and e[2] == self._group_display_settings()
         ):
@@ -292,21 +292,21 @@ class RenderPanel:
                    if job.settings == settings and self._is_current(gid, idx, job.points)]
         failed = [out[gid] for gid, _ in current if isinstance(out.get(gid), str)]
         if failed:  # those groups are shown without colour until they or the settings change
-            self.win.outer.status(f"group display failed: {failed[0]}", workspace="mark")
+            self.page.window().status(f"group display failed: {failed[0]}", workspace="mark")
         for gid, idx in current:  # keep only results for groups shown as they are now
             if gid in out:
                 self._remember_group_xyz(gid, idx, job.points, job.settings, out[gid])
-        self.win.state.view_inputs_changed()  # draws them, and starts whatever is still missing
+        self.page.state.view_inputs_changed()  # draws them, and starts whatever is still missing
 
     def _group_visible(self, group):
-        solo = self.win.groups_panel.solo_cb.isChecked()
-        return bool(len(self.win.state.full_points) and group["visible"]
-                    and not (solo and group["id"] != self.win.edits.active_group_id))
+        solo = self.page.groups_panel.solo_cb.isChecked()
+        return bool(len(self.page.state.full_points) and group["visible"]
+                    and not (solo and group["id"] != self.page.edits.active_group_id))
 
     def _group_display(self, group, settings):
         xyz = self._cached_group_xyz(group)
         if xyz is not None or len(group["indices"]) > SYNC_GROUP_DISPLAY_POINTS:
             return xyz
-        xyz = _group_display_xyz(self.win.state.full_points, group["indices"], settings)
-        self._remember_group_xyz(group["id"], group["indices"], self.win.state.full_points, settings, xyz)
+        xyz = _group_display_xyz(self.page.state.full_points, group["indices"], settings)
+        self._remember_group_xyz(group["id"], group["indices"], self.page.state.full_points, settings, xyz)
         return xyz

@@ -8,7 +8,7 @@ import shutil
 import numpy as np
 import pytest
 
-from cloudet.gui.window import NewWindow
+from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.markers import MarkerSet, Observation, save_markers
@@ -73,7 +73,7 @@ def basic_project(root):
 @contextmanager
 def project_window(root):
     """Open a test window and close it after discarding edits left by the test."""
-    window = NewWindow(root)
+    window = ProjectWindow(root)
     window.raise_errors = True
     try:
         yield window

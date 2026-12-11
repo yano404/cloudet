@@ -81,7 +81,7 @@ class RegistrationCommands:
         self.window.register_panes.summary.fill()
 
     def show_precheck(self) -> None:
-        """Pre-check pressed: its table in the middle (R4), computed again."""
+        """Recalculate the network check and show its table."""
         self.window.register_panes.show_centre(self.window.register_panes.precheck_view)
         if self.precheck_result is not None:
             self.window.register_panes.precheck_view.show_result(self.precheck_result, self.window.project_state.view.settings.registration)
@@ -187,7 +187,7 @@ class RegistrationCommands:
         self.window.dockset.mark("compare", f"{labels[0]} and {labels[1]}", current=now is not None and set(now) == set(shown))
 
     def compare(self) -> None:
-        """Compare solutions… (R8) in the middle (a re-adjustment of each solution leaving something out: off the UI
+        """Compare two solutions in the background (including any requested re-adjustments off the UI
         thread)."""
         from cloudet.register.solution_comparison import compare_solutions
         from cloudet.register.solution_store import solution_label, solution_names

@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTableWidget
 
-from cloudet.gui.window import NewWindow
+from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
@@ -50,7 +50,7 @@ def face_window(qtbot, tmp_path):
     save_scans(tmp_path, ScanSet([Scan("face", "face.ply", fixed=True, n_points=len(points))]))
     save_settings(tmp_path, CloudetSettings(registration=RegistrationParams(use_edges=False, use_photogrammetry=False)))
     app = QApplication.instance() or QApplication([])
-    window = NewWindow(tmp_path)
+    window = ProjectWindow(tmp_path)
     window.raise_errors = True
     window.show()
     window.ws_buttons["mark"].click()
@@ -59,7 +59,7 @@ def face_window(qtbot, tmp_path):
     yield window
     for dialog in window.findChildren(QDialog):
         dialog.close()
-    mark.outer.project_state.mark.discard_all()
+    mark.window().project_state.mark.discard_all()
     assert window.close()
     qtbot.waitUntil(lambda: not window.isVisible())
     assert not window.errors
@@ -70,7 +70,7 @@ def face(qtbot, face_window):
     mark = face_window.mark_page
     plane = {"plane_index": 0, "normal": [0.0, 0.0, 1.0], "d": 0.0,
              "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(mark.state.full_points), "status": "ok"}
-    group = mark.outer.project_state.mark.add_group(np.arange(len(mark.state.full_points)), fit={"planes": [plane]})
+    group = mark.window().project_state.mark.add_group(np.arange(len(mark.state.full_points)), fit={"planes": [plane]})
     mark.groups_panel.tree.setCurrentItem(tree_row(mark.groups_panel.tree, ("plane", group, 0)))
     wait_for_result(qtbot, lambda: mark.uv_panel.data is not None and mark.uv_panel.features.feat_detect_btn.isEnabled())
     return mark
@@ -154,7 +154,7 @@ def test_accept_refuses_candidates_from_a_refitted_plane(face, qtbot):
     group = face.edits.active_group()
     plane, = group["fit"]["planes"]
     refitted = {**plane, "d": plane["d"] + 0.02}
-    face.outer.project_state.mark.update_group(group["id"], fit={**group["fit"], "planes": [refitted]})
+    face.window().project_state.mark.update_group(group["id"], fit={**group["fit"], "planes": [refitted]})
 
     button(dialog, "Accept checked").click()
 
@@ -199,7 +199,7 @@ def test_region_fit_adds_a_second_plane(face, qtbot):
     """MK-030"""
     select_region(qtbot, face, (0.0, 30.0, 0.0))
     face.uv_panel.uv_refit_btn.click()
-    qtbot.waitUntil(lambda: not (face.outer.job_queue.sequence.busy or face.uv_panel.region_fit_pending))
+    qtbot.waitUntil(lambda: not (face.window().job_queue.sequence.busy or face.uv_panel.region_fit_pending))
     assert [plane["plane_index"] for plane in face.edits.active_group()["fit"]["planes"]] == [0, 1]
 
 
@@ -208,7 +208,7 @@ def test_undo_removes_the_plane_added_from_a_region(face, qtbot):
     original, = face.edits.active_group()["fit"]["planes"]
     select_region(qtbot, face, (0.0, 30.0, 0.0))
     face.uv_panel.uv_refit_btn.click()
-    qtbot.waitUntil(lambda: not (face.outer.job_queue.sequence.busy or face.uv_panel.region_fit_pending))
+    qtbot.waitUntil(lambda: not (face.window().job_queue.sequence.busy or face.uv_panel.region_fit_pending))
     assert face.uv_panel.uv_clear_refit_btn.isEnabled()
     face.uv_panel.uv_clear_refit_btn.click()
     restored, = face.edits.active_group()["fit"]["planes"]

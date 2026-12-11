@@ -15,7 +15,7 @@ from cloudet.core.picking import PickParams
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.data.scans import save_scans
 from PySide6.QtCore import Qt
-from cloudet.gui.window import NewWindow
+from cloudet.gui.window import ProjectWindow
 
 
 def sticker_feature(i, center, *, name=None, status="ok", diameter=20.32):
@@ -74,7 +74,7 @@ def open_mark(qapp):
     windows = []
 
     def open_project(root):
-        window = NewWindow(root)
+        window = ProjectWindow(root)
         windows.append(window)
         window.show()
         messages = []
@@ -87,23 +87,23 @@ def open_mark(qapp):
 
     yield open_project
     for window in windows:
-        window.mark_page.outer.project_state.mark.discard_all()
+        window.mark_page.window().project_state.mark.discard_all()
         window.close()
 
 
-def replace_groups(win, dicts):
+def replace_groups(window, dicts):
     """Replace the open scan's groups (as the GUI would, through commands)."""
-    with win.outer.project_state.mark.transaction():
-        win.outer.project_state.mark.delete_groups(win.outer.project_state.mark.doc().ids)
+    with window.window().project_state.mark.transaction():
+        window.window().project_state.mark.delete_groups(window.window().project_state.mark.doc().ids)
         for d in dicts:
-            win.outer.project_state.mark.add_group(d["indices"], name=d["name"], fit=d["fit"])
+            window.window().project_state.mark.add_group(d["indices"], name=d["name"], fit=d["fit"])
 
 
-def open_scan(win, sid):
-    win.scans_panel.open_cloud_now(sid)
+def open_scan(window, sid):
+    window.scans_panel.open_cloud_now(sid)
 
 
-def scan_rows(win):
-    tree = win.groups_panel.tree
+def scan_rows(window):
+    tree = window.groups_panel.tree
     return {row.data(0, Qt.UserRole)[1]: row
             for index in range(tree.topLevelItemCount()) if (row := tree.topLevelItem(index)).data(0, Qt.UserRole)}

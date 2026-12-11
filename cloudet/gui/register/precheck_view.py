@@ -13,9 +13,9 @@ RED = QColor("#b00020")
 
 
 class PrecheckView(QWidget):
-    def __init__(self, win):
+    def __init__(self, window):
         super().__init__()
-        self.win = win
+        self.window = window
         lay = QVBoxLayout(self)
         self.head = QLabel("Run Pre-check to see how the scans are linked.")
         lay.addWidget(self.head)
@@ -36,7 +36,7 @@ class PrecheckView(QWidget):
         from cloudet.register.precheck import changes
 
         t = self.table
-        moved = changes(self.win.registration.precheck_before, pc)
+        moved = changes(self.window.registration.precheck_before, pc)
         positions = any(r.position for r in pc.scans)
         t.horizontalHeaderItem(0).setText("device position" if positions else "scan")
         rows = [((f"{r.position} · {', '.join(r.members)}" if r.position else r.scan),

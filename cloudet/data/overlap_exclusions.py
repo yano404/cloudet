@@ -13,7 +13,7 @@ File::
 
     {"version": 1,
      "excluded_edges": [{"scans": ["scan_12", "scan_13"], "reason": "…", "date": "2026-11-28"}],
-     "removed": [{"scans": […], "reason": "…", "date": "…", "removed": "2026-12-01"}]}
+     "removed": [{"scans": […], "reason": "…", "date": "…", "removed": "…"}]}
 
 The two scans are kept sorted: a pair has no direction. A decision taken back (used again) is kept under
 "removed" with the day it was taken back. Keys this code does not know (a hand-added note, by whom) are kept as they
@@ -98,7 +98,7 @@ def exclusions_from_doc(items) -> list[EdgeExclusion]:
     for d in items:
         if not isinstance(d, dict) or not isinstance(d.get("scans"), (list, tuple)) or len(d["scans"]) != 2:
             raise ValueError(f"excluded edges: an entry needs its two scans: {d!r}")
-        if "reason" not in d:  # written empty when none was given (the new window's use check): never missing
+        if "reason" not in d:  # Keep an empty reason when the user supplied none.
             raise ValueError(f"excluded edges: an entry needs its reason (may be empty): {d!r}")
         e = _make(*d["scans"], d.get("reason", ""), d.get("date", ""), d.get("temporary", False),
                   {k: v for k, v in d.items() if k not in _KEYS}, reason_required=False)
@@ -155,7 +155,7 @@ def save_edge_exclusions(root: str | Path, exclusions, *, removed=()) -> Path:
 def add_edge_exclusion(root: str | Path, a: str, b: str, reason: str, *, date: str | None = None,
                        reason_required: bool = True) -> EdgeExclusion:
     """Record the overlap a–b as left out, with why (today's date unless ``date``). A pair already recorded is
-    refused (remove it first to change its reason). ``reason_required=False``: the new window's use check,
+    refused (remove it first to change its reason). ``reason_required=False``: the observation's use checkbox,
     where the reason is optional (the date is kept all the same)."""
     e = _make(a, b, reason, date if date is not None else _date.today().isoformat(),
               reason_required=reason_required)

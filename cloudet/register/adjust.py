@@ -16,7 +16,7 @@ Observations:
   ``s R p + t - X_m = 0``. The similarity ``(R, t, s)`` from the
   photogrammetry frame to the common one is unknown too (7, or 6 with the
   scale held at 1). The points are weighted together by the inverse of one
-  covariance matrix over all of them (block-diagonal for now; correlated
+  covariance matrix over all of them (block-diagonal for independent points; correlated
   photogrammetry errors fit the same form). Variance class ``photogrammetry``.
 * **edges** — ICP between ``source`` and ``target`` gave ``T_ij`` with
   ``T_ij @ x_source ≈ x_target`` (exported frames) and a 6×6 information

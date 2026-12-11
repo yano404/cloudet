@@ -132,8 +132,7 @@ class Face:
     plane_tilts: dict = field(default_factory=dict)
     base: "Face | None" = None
     cube_mm: float = 1500.0  # the cube the seed scan's pick was read in (a face reused is read in the same; review 5)
-    # what P is (newgui_6): "plane" (every face of the old window) or "cylinder" (a cylinder unrolled: u along its
-    # circumference, v along its axis, h the radial difference, + outside; the new window's R3)
+    # A cylinder is unrolled with u along its circumference, v along its axis, and h positive outward.
     surface: str = "plane"
     radius_mm: float = 0.0
 

@@ -1,11 +1,6 @@
-"""The new window's button colours (decided 12-06).
+"""Apply button colours according to the action.
 
-Grey by default. Blue only for an action that writes a file (Save All,
-Export markers…) and for a state (Fit marker waiting for a click on the map).
-An action that writes nothing (Fit, Apply, Accept checked) is grey however
-important it is. The old panels mark their main action blue (``primaryBtn``);
-this turns those grey where they run in the new window, and leaves the old
-window as it is.
+Blue marks a write action or a tool waiting for a click. Other buttons stay grey.
 """
 
 from __future__ import annotations

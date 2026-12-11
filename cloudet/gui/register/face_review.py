@@ -14,9 +14,9 @@ __all__ = ["FaceReviewView"]
 
 
 class FaceReviewView(QWidget):
-    def __init__(self, win):
+    def __init__(self, window):
         super().__init__()
-        self.win = win
+        self.window = window
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(1)
@@ -40,8 +40,8 @@ class FaceReviewView(QWidget):
             self.place[key] = b
         lay.addLayout(row)
         self._heading_row = row
-        self.review = ReviewView(win.guard, win.placed_view.colour,
-                                 lambda: win.project_state.view.settings.view.base_point_size, self.draw_sections)
+        self.review = ReviewView(window.guard, window.placed_view.colour,
+                                 lambda: window.project_state.view.settings.view.base_point_size, self.draw_sections)
         lay.addWidget(self.review.widget, 1)
         self.face_index = 0
         self.placement = "joint"
@@ -58,8 +58,8 @@ class FaceReviewView(QWidget):
         dock.dockLocationChanged.connect(self.review.dismiss_settings)
         dock.topLevelChanged.connect(self.review.dismiss_settings)
         dock.dockLocationChanged.connect(self._place)
-        dock.topLevelChanged.connect(lambda _floating: self._place(self.win.dockWidgetArea(dock)))
-        self._place(self.win.dockWidgetArea(dock))
+        dock.topLevelChanged.connect(lambda _floating: self._place(self.window.dockWidgetArea(dock)))
+        self._place(self.window.dockWidgetArea(dock))
 
     def _place(self, area) -> None:
         if self._dock.isFloating():
@@ -70,14 +70,14 @@ class FaceReviewView(QWidget):
         super().resizeEvent(event)
         self._update_heading()
         if self._dock is not None and self._dock.isFloating():
-            self._place(self.win.dockWidgetArea(self._dock))
+            self._place(self.window.dockWidgetArea(self._dock))
 
     def _update_heading(self):
         button_width = sum(button.sizeHint().width() for button in self.place.values())
         width = max(0, self.width() - button_width - len(self.place) * self._heading_row.spacing())
         face = self.review.face if hasattr(self, "review") else None
         warning = ""
-        if face is not None and face.mad_um > self.win.project_state.view.settings.rules.review_suspect_mad_um:
+        if face is not None and face.mad_um > self.window.project_state.view.settings.rules.review_suspect_mad_um:
             warning = f" · spread {face.mad_um:.0f} µm (suspect)"
         metrics = self.head.fontMetrics()
         space = max(0, width - metrics.horizontalAdvance(warning))
@@ -92,7 +92,7 @@ class FaceReviewView(QWidget):
 
     def _choose_placement(self, placement):
         self._select_displayed_placement()
-        self.win.guard(lambda: self.win.register_panes.scans_tab.change_review_placement(placement))
+        self.window.guard(lambda: self.window.register_panes.scans_tab.change_review_placement(placement))
 
     def _select_displayed_placement(self):
         for placement, button in self.place.items():
@@ -159,10 +159,10 @@ class FaceReviewView(QWidget):
         """Update the dock title and show section lines only for the active overlap."""
         self.current = current
         placement = " · Solution" if self.placement == "joint" else " · ICP only"
-        self.win.dockset.mark("review", self.what() + placement, current=current)
+        self.window.dockset.mark("review", self.what() + placement, current=current)
         self.draw_sections()
 
     def draw_sections(self):
         """Draw the local sections on the overlap selected in Positions."""
-        if self.current and self.win.register_panes.scans_tab.same_look(self.look):
-            self.win.placed_view.set_overlay_lines(self.review.section_lines())
+        if self.current and self.window.register_panes.scans_tab.same_look(self.look):
+            self.window.placed_view.set_overlay_lines(self.review.section_lines())

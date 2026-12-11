@@ -1,7 +1,7 @@
-"""The observations' inputs as the new window enters them (layout design 12-01 evening: the input moved to the
-OBSERVATIONS table): the cones' Edit table… and Import…, the photogrammetry's Edit table… and Read file…. One place
-for the reading and the saving; the table dialog (:mod:`cloudet.gui.register.table_dialog`) and the buttons above the table
-call it. Every save is made over the file as it was read (another window's save is never overwritten)."""
+"""Import, edit and save Register observations.
+
+Each save checks that the record still matches what the dialog opened.
+"""
 
 from __future__ import annotations
 
@@ -15,36 +15,36 @@ __all__ = ["Inputs"]
 
 
 class Inputs:
-    def __init__(self, win):
-        self.win = win
+    def __init__(self, window):
+        self.window = window
 
     @property
     def root(self) -> Path:
-        return Path(self.win.project_state.view.root)
+        return Path(self.window.project_state.view.root)
 
     def params(self):
-        return self.win.project_state.view.settings.registration
+        return self.window.project_state.view.settings.registration
 
     def scan_ids(self) -> list[str]:
         from cloudet.data.scans import known_scan_ids
 
-        return known_scan_ids(self.win.project_state.view.scans)
+        return known_scan_ids(self.window.project_state.view.scans)
 
-    # ------------------------------------------------------------------ the table (R1b)
+    # ------------------------------------------------------------------ observation table
 
     def edit_table(self, kind: str = "cones", key: tuple | None = None) -> None:
-        self.win.files.require_editable()
+        self.window.files.require_editable()
         from cloudet.gui.register.table_dialog import TableDialog
 
-        self.win.files.refresh_from_disk()
-        dlg = TableDialog(self.win, self, kind)
+        self.window.files.refresh_from_disk()
+        dlg = TableDialog(self.window, self, kind)
         if key is not None:
             dlg.select(key)
-        self.win.run_dialog(dlg)
-        self.win.files.inputs_changed()
+        self.window.run_dialog(dlg)
+        self.window.files.inputs_changed()
 
     def save_points(self, base, rows, points, *, based_on: str) -> str:
-        self.win.files.require_editable()
+        self.window.files.require_editable()
         from cloudet.data.photo_edits import apply_rows, save_point_table
 
         pts, edits = apply_rows(base, rows, points)
@@ -56,7 +56,7 @@ class Inputs:
                 f"{path.name}" + self._match_note())
 
     def save_cones(self, state, world, rows, parsed) -> str:
-        self.win.files.require_editable()
+        self.window.files.require_editable()
         from cloudet.register.reference_points import apply_rows, save_reference_points
         from cloudet.data.references import References
 
@@ -76,10 +76,10 @@ class Inputs:
     # ------------------------------------------------------------------ Import… (cones)
 
     def import_cones(self) -> None:
-        self.win.files.require_editable()
+        self.window.files.require_editable()
         from cloudet.data.cone_sources import is_polyworks_cones
 
-        paths = [Path(p) for p in self.win.ask_open_files("Import reference points", "Tables (*.csv *.tsv *.txt);;All (*)")]
+        paths = [Path(p) for p in self.window.ask_open_files("Import reference points", "Tables (*.csv *.tsv *.txt);;All (*)")]
         if not paths:
             return
         if all(is_polyworks_cones(p.name) for p in paths):
@@ -90,27 +90,27 @@ class Inputs:
             raise UserError("Choose PolyWorks position exports together, or choose one reference table.")
 
     def import_polyworks(self, paths) -> None:
-        self.win.files.require_editable()
+        self.window.files.require_editable()
         from cloudet.gui.register.cone_import_dialog import PolyWorksDialog
         from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import
 
-        self.win.files.refresh_from_disk()
+        self.window.files.refresh_from_disk()
         try:
             preview = preview_polyworks(self.root, paths)
-            dlg = PolyWorksDialog(self.win, preview.proposals, preview.scans)
-            if self.win.run_dialog(dlg) != QDialog.Accepted or not dlg.plan or not dlg.plan.observations:
+            dlg = PolyWorksDialog(self.window, preview.proposals, preview.scans)
+            if self.window.run_dialog(dlg) != QDialog.Accepted or not dlg.plan or not dlg.plan.observations:
                 return
             save_polyworks_import(self.root, preview, dlg.mappings(), dlg.plan.observations)
         except (OSError, ValueError) as error:
             raise UserError(str(error)) from error
-        self.win.files.inputs_changed()
-        self.win.status(f"Imported {len(dlg.plan.observations)} PolyWorks cone observations" +
+        self.window.files.inputs_changed()
+        self.window.status(f"Imported {len(dlg.plan.observations)} PolyWorks cone observations" +
                         (f" · {' '.join(dlg.plan.notices)}" if dlg.plan.notices else ""))
 
     def import_cones_text(self, text: str, name: str) -> None:
-        """Import… of a file (R1): what it holds said first; probe values replace those of the same scan and ID (the
+        """Import an observation file: what it holds said first; probe values replace those of the same scan and ID (the
         others kept), world positions are set (used as none); rows with an error are not taken (said, line by line)."""
-        self.win.files.require_editable()
+        self.window.files.require_editable()
         from cloudet.register.reference_points import (
             apply_rows,
             check_rows,
@@ -123,7 +123,7 @@ class Inputs:
         from cloudet.data.reference_tables import import_table
         from cloudet.gui.common.long_message import LongMessage
 
-        self.win.files.refresh_from_disk()
+        self.window.files.refresh_from_disk()
         st = load_reference_points(self.root)
         scans = self.scan_ids()
         rows, per_scan = parse_rows(text, source="file")
@@ -151,21 +151,21 @@ class Inputs:
             new = import_world(st.references, w)
             summary = f"{name}: world coordinates (no scan column). {len(w.points)} cones, used as none (estimated)."
             details = "\n".join(f"line {c.row}: {c.text}" for c in checks)
-        if self.win.run_dialog(LongMessage(self.win, "Import reference points", summary, details,
+        if self.window.run_dialog(LongMessage(self.window, "Import reference points", summary, details,
                                            ok="Import")) != QDialog.Accepted:
             return
         try:
             mpath, _ = save_reference_points(self.root, new, based_on=st.based_on)
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
-        self.win.status(f"reference points imported from {name} into {mpath.name}")
-        self.win.files.inputs_changed()
+        self.window.status(f"reference points imported from {name} into {mpath.name}")
+        self.window.files.inputs_changed()
 
     # ------------------------------------------------------------------ Read file… (photogrammetry, R1a)
 
     def read_photogrammetry(self) -> None:
-        self.win.files.require_editable()
-        path = self.win.ask_open_file("Read photogrammetry", "Tables (*.csv *.tsv *.txt);;All (*)")
+        self.window.files.require_editable()
+        path = self.window.ask_open_file("Read photogrammetry", "Tables (*.csv *.tsv *.txt);;All (*)")
         if path:
             self.read_photogrammetry_file(path)
 
@@ -173,7 +173,7 @@ class Inputs:
         """The vendor's CSV read and checked as ``cloudet photogrammetry <project> import`` does (its format and a
         name twice refuse the file; the count, σ and duplicate coordinates are reported),
         then written as that command writes it: the same registration/photogrammetry.json."""
-        self.win.files.require_editable()
+        self.window.files.require_editable()
         from cloudet.data.photo_edits import file_digest, read_points_text
         from cloudet.data.photo_tables import describe_photogrammetry
         from cloudet.data.files import capture_reads, project_writer, read_bytes
@@ -182,8 +182,8 @@ class Inputs:
         from cloudet.gui.common.long_message import LongMessage
 
         path = Path(path)
-        self.win.status_now(f"Reading photogrammetry from {path.name} …")
-        self.win.files.refresh_from_disk(precheck=False)
+        self.window.status_now(f"Reading photogrammetry from {path.name} …")
+        self.window.files.refresh_from_disk(precheck=False)
         params = self.params()
         try:
             with capture_reads() as records:
@@ -201,17 +201,17 @@ class Inputs:
         edits = load_point_edits_safe(self.root)
         head = (f"{path.name}: {lines[0]}. Saved to registration/photogrammetry.json{was}"
                 + (f"; its {len(edits)} hand edit(s) recorded go with it" if edits else "") + ".")
-        if self.win.run_dialog(LongMessage(self.win, "Read photogrammetry", head, "\n".join(lines[1:]),
+        if self.window.run_dialog(LongMessage(self.window, "Read photogrammetry", head, "\n".join(lines[1:]),
                                            ok="Save")) != QDialog.Accepted:
-            self.win.status(f"Read {len(points)} photogrammetry points · import cancelled")
+            self.window.status(f"Read {len(points)} photogrammetry points · import cancelled")
             return
         with project_writer(self.root):
             if file_digest(self.root) != based_on:
                 raise UserError("registration/photogrammetry.json changed during confirmation. Read file… again.")
             out = save_photogrammetry(self.root, PhotoSet(points), inputs=record_inputs(self.root, records))
-        self.win.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
+        self.window.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
                         + self._match_note())
-        self.win.files.inputs_changed()
+        self.window.files.inputs_changed()
 
 
 def load_point_edits_safe(root) -> list:

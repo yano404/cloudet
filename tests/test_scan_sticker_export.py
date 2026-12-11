@@ -230,24 +230,24 @@ def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(open_mark,
     root = write_scan_project(tmp_path)
     write_saved_features(scan_dir(root, "scan_6"), [sticker_feature(0, (100.9, 0.2, 0.0))])
     save_markers(root, MarkerSet([Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3.1))]))
-    win = open_mark(root)
-    open_scan(win, "scan_5")
+    window = open_mark(root)
+    open_scan(window, "scan_5")
     nodot = dict(sticker_feature(1, (300.0, 0.0, 0.0)), dot=dot_measurement_record((300.0, 0.0, 0.0), None))  # no marker point: not written
-    replace_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
+    replace_groups(window, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [plane_fit_record()], "circles": [sticker_feature(0, (100.0, 0.0, 0.0)), nodot]}}])
-    win.stickers.save_all_scans()
+    window.stickers.save_all_scans()
     m = load_markers(root)
     expected = sticker_table(root, ["scan_5", "scan_6"])[1].markers  # the export's content from the saved groups
     assert m.observations == expected.observations
     assert sorted((o.kind, o.scan) for o in m.observations) == [
         ("cone", "scan_5"), ("cone", "scan_6"), ("sticker", "scan_5"), ("sticker", "scan_6")]
     assert any("markers.json: 2 sticker(s), 2 hand-entered" in s and "1 circle(s) not written" in s
-               for s in win.status_messages), win.status_messages
-    rows = [win.stickers.table.item(r, 0).data(Qt.UserRole) for r in range(win.stickers.table.rowCount())]
+               for s in window.status_messages), window.status_messages
+    rows = [window.stickers.table.item(r, 0).data(Qt.UserRole) for r in range(window.stickers.table.rowCount())]
     assert [r.sticker.source for r in rows if r.sticker is not None and not r.sticker.used] == ["G0/cir1"]
     # nothing to save: markers.json is not written again
     before = markers_path(root).stat().st_mtime_ns
-    win.stickers.save_all_scans()
+    window.stickers.save_all_scans()
     assert markers_path(root).stat().st_mtime_ns == before
 
 
@@ -266,15 +266,15 @@ def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_save
     rows, merged = sticker_table(root, ["scan_5", "scan_6"])
     assert any("scan_6: group" in w and "kept as they are" in w for w in merged.warnings), merged.warnings
     assert sorted((o.scan, o.marker) for o in merged.markers.observations) == before
-    win = open_mark(root)
-    open_scan(win, "scan_5")
-    replace_groups(win, [{"id": 0, "name": "G0", "indices": np.arange(10),
+    window = open_mark(root)
+    open_scan(window, "scan_5")
+    replace_groups(window, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [plane_fit_record()], "circles": [sticker_feature(0, (100.2, 0.0, 0.0))]}}])
-    win.stickers.save_all_scans()
+    window.stickers.save_all_scans()
     assert sorted((o.scan, o.marker) for o in load_markers(root).observations) == before
     bak = markers_path(root).with_name("markers.json.bak")
     kept = bak.read_bytes()
-    win.stickers.save_all_scans()  # nothing changed: neither markers.json nor its .bak is written
+    window.stickers.save_all_scans()  # nothing changed: neither markers.json nor its .bak is written
     assert bak.read_bytes() == kept
 
 

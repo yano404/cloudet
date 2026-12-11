@@ -1,4 +1,4 @@
-"""Before adjusting (layout design R4): does the network the next Adjust would solve hold together, and is every
+"""Check whether the network holds together and every
 unknown determined? Computed from the very inputs and settings Adjust uses (:func:`adjustment_inputs`), by
 solving them as Adjust would without saving anything: so what it says cannot differ from what Adjust then does
 (an undetermined scan here is the :class:`UndeterminedScans` Adjust would raise; the 1σ are that solution's).

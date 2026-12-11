@@ -83,11 +83,11 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
 def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
     from threading import Event
 
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
     from cloudet.gui.common.workers import ComputeWorker
 
     write_photo_project(tmp_path)
-    w = NewWindow(tmp_path)
+    w = ProjectWindow(tmp_path)
     reading, stopped = Event(), Event()
 
     def work_until_stopped():
@@ -109,7 +109,7 @@ def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
 
 @pytest.mark.rendering
 def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
     from cloudet.core.plyio import write_ply_xyz
 
     project = tmp_path / "project"
@@ -125,7 +125,7 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
                 for p in project.rglob("*") if p.is_file()}
 
     before = snapshot()
-    w = NewWindow(project)
+    w = ProjectWindow(project)
     try:
         assert not w.files.read_only
         by_id = w.project_state.view.scans.get("a").position_id

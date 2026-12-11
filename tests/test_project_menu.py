@@ -13,7 +13,7 @@ from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from cloudet.gui.common.workers import ComputeWorker
 from cloudet.gui import window as window_module
 from cloudet.gui.project_windows import ProjectWindows
-from cloudet.gui.window import NewWindow
+from cloudet.gui.window import ProjectWindow
 
 
 pytestmark = pytest.mark.rendering
@@ -21,11 +21,11 @@ pytestmark = pytest.mark.rendering
 
 @pytest.fixture
 def windows(qtbot):
-    projects = ProjectWindows(NewWindow)
+    projects = ProjectWindows(ProjectWindow)
     yield projects
     if (window := projects.current) is not None:
         if getattr(window, "mark_page", None) is not None:
-            window.mark_page.outer.project_state.mark.discard_all()
+            window.mark_page.window().project_state.mark.discard_all()
         window.close()
 
 
@@ -136,8 +136,8 @@ def edited_mark(windows, tmp_path, qtbot):
     window = windows.current
     window.set_workspace("mark")
     mark = window.mark_page
-    qtbot.waitUntil(lambda: mark.state.open_scan == "one" and not mark.outer.job_queue.sequence.busy)
-    group = mark.outer.project_state.mark.add_group(np.arange(len(points)))
+    qtbot.waitUntil(lambda: mark.state.open_scan == "one" and not mark.window().job_queue.sequence.busy)
+    group = mark.window().project_state.mark.add_group(np.arange(len(points)))
     return window, group
 
 
@@ -337,7 +337,7 @@ def test_mark_browser_shows_the_project_location(windows, tmp_path, qtbot):
     window = windows.current
     window.set_workspace("mark")
     mark = window.mark_page
-    qtbot.waitUntil(lambda: not mark.outer.job_queue.sequence.busy)
+    qtbot.waitUntil(lambda: not mark.window().job_queue.sequence.busy)
 
     locations = [field for field in mark.groups_panel.dock.findChildren(QLineEdit) if field.text() == str(folder)]
     location, = locations

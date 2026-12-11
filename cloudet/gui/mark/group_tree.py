@@ -21,16 +21,16 @@ class GroupTree(QObject):
 
     edit_requested = Signal(object)
 
-    def __init__(self, win, tree, update_actions):
-        super().__init__(win)
-        self.win = win
+    def __init__(self, page, tree, update_actions):
+        super().__init__(page)
+        self.page = page
         self.tree = tree
         self.update_actions = update_actions
         self.edit_requested.connect(self._apply_edit, Qt.QueuedConnection)
 
     @Slot(object)
     def _apply_edit(self, edit):
-        self.win.outer.guard(edit, workspace="mark")
+        self.page.window().guard(edit, workspace="mark")
 
     def selected_group_ids(self) -> list[int]:
         """Return the distinct groups selected in the tree."""
@@ -48,16 +48,16 @@ class GroupTree(QObject):
             raise UserError(
                 "select two or more groups in the tree (Ctrl/Shift+click) to merge"
             )
-        target = self.win.edits.get_group(ids[0])
-        others = [g for g in (self.win.edits.get_group(gid) for gid in ids[1:]) if g is not None]
+        target = self.page.edits.get_group(ids[0])
+        others = [g for g in (self.page.edits.get_group(gid) for gid in ids[1:]) if g is not None]
         merged = target["indices"]
         for other in others:
             merged = np.union1d(merged, other["indices"])
-        with self.win.outer.project_state.mark.transaction():
-            self.win.outer.project_state.mark.update_group(target["id"], indices=merged, fit=None)
-            self.win.outer.project_state.mark.delete_groups([g["id"] for g in others])
-            self.win.outer.project_state.mark.select(target["id"])
-        self.win.outer.status(
+        with self.page.window().project_state.mark.transaction():
+            self.page.window().project_state.mark.update_group(target["id"], indices=merged, fit=None)
+            self.page.window().project_state.mark.delete_groups([g["id"] for g in others])
+            self.page.window().project_state.mark.select(target["id"])
+        self.page.window().status(
             f"merged {len(ids)} groups into {target['name']} "
             f"({len(merged):,} pts) — press Fit to refit", workspace="mark"
         )
@@ -84,7 +84,7 @@ class GroupTree(QObject):
             self._delete_planes(plane_sel)
             return
         gids = group_sel or (
-            [self.win.edits.active_group_id] if self.win.edits.active_group_id is not None else []
+            [self.page.edits.active_group_id] if self.page.edits.active_group_id is not None else []
         )
         if not gids:
             raise UserError("no active group")
@@ -96,52 +96,52 @@ class GroupTree(QObject):
         for group_id, circle_index in targets:
             by_group.setdefault(group_id, set()).add(int(circle_index))
         labels = []
-        with self.win.outer.project_state.mark.transaction():
+        with self.page.window().project_state.mark.transaction():
             for group_id, circle_indices in by_group.items():
-                group = self.win.edits.get_group(group_id)
+                group = self.page.edits.get_group(group_id)
                 if group is None or not group.get("fit"):
                     continue
-                gone = self.win.edits.remove_entities(group_id, "circle", sorted(circle_indices))
+                gone = self.page.edits.remove_entities(group_id, "circle", sorted(circle_indices))
                 labels.extend(
                     f"{group['name']}/cir{int(c.get('circle_index', 0))}" for c in gone
                 )
                 if gone:
-                    self.win.outer.project_state.mark.set_active(group_id)
+                    self.page.window().project_state.mark.set_active(group_id)
         if labels:
-            self.win.outer.status("deleted " + ", ".join(labels), workspace="mark")
+            self.page.window().status("deleted " + ", ".join(labels), workspace="mark")
 
     def _delete_planes(self, targets: list[tuple[int, int]]):
         by_group: dict[int, set[int]] = {}
         for group_id, plane_index in targets:
             by_group.setdefault(group_id, set()).add(int(plane_index))
         labels = []
-        with self.win.outer.project_state.mark.transaction():
+        with self.page.window().project_state.mark.transaction():
             for group_id, plane_indices in by_group.items():
-                group = self.win.edits.get_group(group_id)
+                group = self.page.edits.get_group(group_id)
                 if group is None or not group.get("fit"):
                     continue
-                gone = self.win.edits.remove_entities(group_id, "plane", sorted(plane_indices))
+                gone = self.page.edits.remove_entities(group_id, "plane", sorted(plane_indices))
                 labels.extend(f"{group['name']}/{plane_label(p)}" for p in gone)
                 if gone:
-                    self.win.outer.project_state.mark.set_active(group_id)
+                    self.page.window().project_state.mark.set_active(group_id)
         if labels:
-            self.win.outer.status("deleted " + ", ".join(labels), workspace="mark")
+            self.page.window().status("deleted " + ", ".join(labels), workspace="mark")
 
     def delete_groups(self, gids: list[int]):
         """Remove groups by identifier."""
-        gids = sorted({gid for gid in gids if self.win.edits.get_group(gid) is not None})
+        gids = sorted({gid for gid in gids if self.page.edits.get_group(gid) is not None})
         if not gids:
             raise UserError("no active group")
-        names = [self.win.edits.get_group(gid)["name"] for gid in gids]
-        self.win.outer.project_state.mark.delete_groups(gids)
-        self.win.outer.status("deleted " + ", ".join(names), workspace="mark")
+        names = [self.page.edits.get_group(gid)["name"] for gid in gids]
+        self.page.window().project_state.mark.delete_groups(gids)
+        self.page.window().status("deleted " + ", ".join(names), workspace="mark")
 
     def refresh_tree(self):
         """Rebuild the group tree (the Browser in a multi-scan project) from the model; selection kept."""
         with rebuild_tree(self.tree):
             # Multi-scan Browser: one tree scan → group → plane/circle.
             open_parent = self._add_scan_items()
-            for group in sorted(self.win.edits.groups, key=lambda x: x["id"]):
+            for group in sorted(self.page.edits.groups, key=lambda x: x["id"]):
                 item = self._group_item(group)
                 if open_parent is not None:
                     open_parent.addChild(item)
@@ -157,23 +157,23 @@ class GroupTree(QObject):
 
     def _scan_summary(self, scan_id):
         """Summarise the stickers and cones associated with one scan."""
-        count = self.win.scan_markers.count(scan_id)
-        dirty = self.win.outer.project_state.mark.is_dirty(scan_id)
+        count = self.page.scan_markers.count(scan_id)
+        dirty = self.page.window().project_state.mark.is_dirty(scan_id)
         return f"{count} markers" + (" · unsaved" if dirty else "")
 
     def _add_scan_items(self):
         """Multi-scan Browser: a row per scan (closed ones with their saved groups); returns the open scan's row."""
         open_parent = None
-        if self.win.outer.project_state.mark is not None:
+        if self.page.window().project_state.mark is not None:
             # Use cached disk docs (invalidated on save / explicit Refresh).
-            for scan_id in self.win.scans_panel.project_scan_ids():
-                opened = scan_id == self.win.state.open_scan
+            for scan_id in self.page.scans_panel.project_scan_ids():
+                opened = scan_id == self.page.state.open_scan
                 detail = self._scan_summary(scan_id)
                 scan_item = QTreeWidgetItem(
                     [f"{scan_id}  (open)" if opened else scan_id, detail, "", ""]
                 )
                 scan_item.setData(0, Qt.UserRole, ("scan", scan_id))
-                set_scan_dot(scan_item, scan_id, self.win.outer.placed_view.colour)
+                set_scan_dot(scan_item, scan_id, self.page.window().placed_view.colour)
                 scan_item.setFlags(
                     scan_item.flags()
                     & ~Qt.ItemIsUserCheckable
@@ -208,7 +208,7 @@ class GroupTree(QObject):
         item.setForeground(
             0, QColor(0, 0, 0) if luminance > 0.55 else QColor(255, 255, 255)
         )
-        if group["id"] == self.win.edits.active_group_id:
+        if group["id"] == self.page.edits.active_group_id:
             font = item.font(0)
             font.setBold(True)
             item.setFont(0, font)
@@ -235,7 +235,7 @@ class GroupTree(QObject):
         )
         if "selection_refit" in (entry.get("reasons") or []):
             source_index = entry.get("source_plane_index")
-            source_plane = self.win.uv_panel.find_plane(group, source_index) if source_index is not None else None
+            source_plane = self.page.uv_panel.find_plane(group, source_index) if source_index is not None else None
             source_label = plane_label(source_plane) if source_plane is not None else (
                 f"p{source_index}" if source_index is not None else "selection"
             )
@@ -300,9 +300,9 @@ class GroupTree(QObject):
         if warnings:
             child.setToolTip(3, "\n".join(warnings))
         if (
-            group["id"] == self.win.edits.active_group_id
+            group["id"] == self.page.edits.active_group_id
             and int(circle.get("circle_index", circle_index))
-            == int(self.win.outer.project_state.mark.view().circle_index)
+            == int(self.page.window().project_state.mark.view().circle_index)
         ):
             font = child.font(0)
             font.setBold(True)
@@ -316,7 +316,7 @@ class GroupTree(QObject):
 
     def _append_closed_scan_groups(self, scan_item: QTreeWidgetItem, scan_id: str) -> None:
         """Attach group names of a non-open scan (its edits if visited, else disk)."""
-        for summary in self.win.outer.project_state.mark.summaries(scan_id):
+        for summary in self.page.window().project_state.mark.summaries(scan_id):
             n_planes = len(summary.entities("plane"))
             n_circles = len(summary.entities("circle"))
             child = QTreeWidgetItem(
@@ -346,10 +346,10 @@ class GroupTree(QObject):
 
     def _restore_tree_selection(self):
         """Select the model's current row (signals blocked: this is a redraw)."""
-        group_id = self.win.edits.active_group_id
+        group_id = self.page.edits.active_group_id
         if group_id is None:
             return
-        focus = self.win.outer.project_state.mark.view().focus
+        focus = self.page.window().project_state.mark.view().focus
         group_key = ("group", group_id)
         item = next((row for row in self._iter_group_tree_items() if row.data(0, Qt.UserRole) == group_key), None)
         if item is None:
@@ -361,7 +361,7 @@ class GroupTree(QObject):
             items[kind, identifier, int(entity_index)] = child
         focus_key = group_key
         if focus != "group":
-            focus_index = int(self.win.outer.project_state.mark.view().index(focus))
+            focus_index = int(self.page.window().project_state.mark.view().index(focus))
             focus_key = (focus, group_id, focus_index)
         select_tree_key(self.tree, items, focus_key if focus_key in items else group_key)
 
@@ -369,7 +369,7 @@ class GroupTree(QObject):
         """Pass the selected tree item to the edit model."""
         if current is None:
             self.update_actions()
-            self.win.uv_panel.show_uv_for_selection()
+            self.page.uv_panel.show_uv_for_selection()
             return
         data = current.data(0, Qt.UserRole)
         if data and data[0] in ("group", "plane", "circle"):
@@ -377,56 +377,56 @@ class GroupTree(QObject):
             kind = data[0]
             index = None if kind == "group" else int(data[2])
             same = (
-                group_id == self.win.edits.active_group_id
-                and kind == self.win.outer.project_state.mark.view().focus
-                and (index is None or index == int(self.win.outer.project_state.mark.view().index(kind)))
+                group_id == self.page.edits.active_group_id
+                and kind == self.page.window().project_state.mark.view().focus
+                and (index is None or index == int(self.page.window().project_state.mark.view().index(kind)))
             )
             if not same:
-                self.win.outer.project_state.mark.select(group_id, kind, index)  # redraws
+                self.page.window().project_state.mark.select(group_id, kind, index)  # redraws
                 return
         self.update_actions()
 
     def rename_circle(self, text: str, group_id, circle_index: int):
         """Circle names are marker labels: the same sticker gets the same name in every scan."""
-        group = self.win.edits.get_group(group_id)
-        circle = None if group is None else self.win.outer.project_state.mark.group(group_id).entity("circle", circle_index)
+        group = self.page.edits.get_group(group_id)
+        circle = None if group is None else self.page.window().project_state.mark.group(group_id).entity("circle", circle_index)
         if circle is None:
             return
         default = f"cir{circle_index}"
         new_name = text.strip().replace("/", "-") or default
         clash = [
             (other_group["name"], circle_label(other))
-            for other_group in self.win.edits.groups
+            for other_group in self.page.edits.groups
             for other in ((other_group.get("fit") or {}).get("circles") or [])
             if other is not circle and new_name != default and circle_label(other) == new_name
         ]
         if clash:
-            self.win.outer.status(f"name {new_name!r} already used on {clash[0][0]}", workspace="mark")
+            self.page.window().status(f"name {new_name!r} already used on {clash[0][0]}", workspace="mark")
             self.refresh_tree()
             return
         if new_name == circle_label(circle):
             return
-        self.win.edits.edit_entity(
+        self.page.edits.edit_entity(
             group_id, "circle", circle_index,
             name=None if new_name == default else new_name, name_auto=None,
         )
-        self.win.outer.status(f"circle {default} → {new_name}", workspace="mark")
+        self.page.window().status(f"circle {default} → {new_name}", workspace="mark")
 
     def _rename_plane(self, text: str, group_id, plane_index: int):
-        group = self.win.edits.get_group(group_id)
-        plane = self.win.uv_panel.find_plane(group, plane_index)
+        group = self.page.edits.get_group(group_id)
+        plane = self.page.uv_panel.find_plane(group, plane_index)
         if group is None or plane is None:
             return
         default = f"p{int(plane.get('plane_index', 0))}"
         new_name = text.strip().replace("/", "-") or default
         for other in (group.get("fit") or {}).get("planes") or []:
             if other is not plane and plane_label(other) == new_name:
-                self.win.outer.status(f"name {new_name!r} already used on {group['name']}", workspace="mark")
+                self.page.window().status(f"name {new_name!r} already used on {group['name']}", workspace="mark")
                 self.refresh_tree()
                 return
         if new_name == plane_label(plane):
             return
-        self.win.edits.edit_entity(group_id, "plane", plane_index, name=None if new_name == default else new_name)
+        self.page.edits.edit_entity(group_id, "plane", plane_index, name=None if new_name == default else new_name)
 
     def edit_item(self, item, column):
         """Edits in the tree become model commands after the signal returns.
@@ -454,11 +454,11 @@ class GroupTree(QObject):
             self.edit_requested.emit(lambda: self._edit_group_row(gid, visible, new_name))
 
     def _edit_group_row(self, group_id: int, visible: bool, new_name: str) -> None:
-        group = self.win.edits.get_group(group_id)
+        group = self.page.edits.get_group(group_id)
         if group is None:
             return
-        with self.win.outer.project_state.mark.transaction():
+        with self.page.window().project_state.mark.transaction():
             if visible != group["visible"]:
-                self.win.outer.project_state.mark.set_hidden([group_id], not visible)
+                self.page.window().project_state.mark.set_hidden([group_id], not visible)
             if new_name and new_name != group["name"]:
-                self.win.outer.project_state.mark.update_group(group_id, name=new_name)
+                self.page.window().project_state.mark.update_group(group_id, name=new_name)

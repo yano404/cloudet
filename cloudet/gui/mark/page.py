@@ -34,7 +34,7 @@ class MarkPage(QWidget):
 
     def mark_operation_snapshot(self) -> MarkInputs:
         """Identify the scan, settings and edit state a worker read."""
-        model = self.outer.project_state.mark
+        model = self.window().project_state.mark
         parameters = (
             self.state.settings.detection, self.state.settings.features, self.state.settings.markers,
             display_key(self.state.settings.view), self.uv_panel.controls.diameter.value(),
@@ -46,13 +46,12 @@ class MarkPage(QWidget):
 
     def run_mark_operation(self, steps):
         """Submit a work sequence through the Mark edit boundary."""
-        self.outer.run_steps("mark operation", steps, workspace="mark", snapshot=self.mark_operation_snapshot)
+        self.window().run_steps("mark operation", steps, workspace="mark", snapshot=self.mark_operation_snapshot)
 
-    def __init__(self, outer):
-        super().__init__(outer.pages)
-        self.outer = outer
-        self.state = MarkState(outer.project_state)
-        self.edits = MarkEdits(outer.project_state, changed=self._edit_changed, unreadable=self._warn_unreadable)
+    def __init__(self, window):
+        super().__init__(window.pages)
+        self.state = MarkState(window.project_state)
+        self.edits = MarkEdits(window.project_state, changed=self._edit_changed, unreadable=self._warn_unreadable)
         self.feedback = MarkFeedback(self.state)
         self.closed = False
         self._input_widgets = ()
@@ -60,9 +59,9 @@ class MarkPage(QWidget):
     def build(self) -> None:
         # The stack has already allocated this page's geometry. In particular,
         # the VTK interactor creates its native surface in its constructor.
-        outer = self.outer
-        self.state.set_work_dir(outer.project_state.view.root)
-        self.state.settings = deepcopy(outer.project_state.view.settings)
+        window = self.window()
+        self.state.set_work_dir(window.project_state.view.root)
+        self.state.settings = deepcopy(window.project_state.view.settings)
         set_default_backend(self.state.settings.detection.compute_backend)
 
         self.settings_panel = MarkSettings(self)
@@ -74,7 +73,7 @@ class MarkPage(QWidget):
         self.stickers = StickerPanel(self)
         self.groups_panel = Browser(
             self, self.settings_panel.widget,
-            on_grid_cache_read=lambda: outer.status_now("Checking for a cached spatial index …", workspace="mark"),
+            on_grid_cache_read=lambda: window.status_now("Checking for a cached spatial index …", workspace="mark"),
             save_pending_export=self._save_pending_sticker_export,
         )
 
@@ -89,27 +88,27 @@ class MarkPage(QWidget):
         writes = (self.groups_panel.save_all_btn, self.stickers.export_button, self.settings_panel.apply_btn)
         for pane in (self, self.groups_panel.dock, self.uv_panel.dock, self.stickers.dock):
             follow_button_colours(pane, writes=writes)
-        self._bind_keys(outer.keys)
-        outer.view_sessions.attach_controls(outer.mark_view.presentation, self, self.groups_panel.pick_point)
+        self._bind_keys(window.keys)
+        window.view_sessions.attach_controls(window.mark_view.presentation, self, self.groups_panel.pick_point)
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
-        self._unsubscribe_project = outer.project_state.subscribe(self._project_changed)
+        self._unsubscribe_project = window.project_state.subscribe(self._project_changed)
 
     def _project_changed(self, fields):
-        if self.outer.workspace == "mark" and "registration" in fields:
+        if self.window().workspace == "mark" and "registration" in fields:
             self.stickers.fill_rows()
 
 
     def _bind_keys(self, keys):
         keys.add("mark", {
-            "Ctrl+S": lambda: self.outer.guard(self.groups_panel.save_all_groups, workspace="mark"),
-            "F": lambda: self.outer.guard(self.groups_panel.fit_active_group, workspace="mark"),
-            "Backspace": lambda: self.outer.guard(self.groups_panel.delete_active_selection, workspace="mark"),
+            "Ctrl+S": lambda: self.window().guard(self.groups_panel.save_all_groups, workspace="mark"),
+            "F": lambda: self.window().guard(self.groups_panel.fit_active_group, workspace="mark"),
+            "Backspace": lambda: self.window().guard(self.groups_panel.delete_active_selection, workspace="mark"),
             "M": self.groups_panel.append_cb.toggle,
             "V": self.groups_panel.solo_cb.toggle,
         })
         # The VTK interactor handles depth keys even while its canvas has focus.
-        keys.add_view_keys("mark", self.outer.view3d.plotter, {
-            key: lambda delta=delta: self.outer.guard(lambda: self.groups_panel.cycle_pick_depth(delta), workspace="mark")
+        keys.add_view_keys("mark", self.window().view3d.plotter, {
+            key: lambda delta=delta: self.window().guard(lambda: self.groups_panel.cycle_pick_depth(delta), workspace="mark")
             for key, delta in (("greater", 1), (">", 1), ("less", -1), ("<", -1))
         })
 
@@ -122,7 +121,7 @@ class MarkPage(QWidget):
             widget.installEventFilter(self)
 
     def start_project(self) -> None:
-        self.outer.status(self.feedback.ready_text(), workspace="mark")
+        self.window().status(self.feedback.ready_text(), workspace="mark")
         manifest = load_manifest(self.state.project_dir) or {}
         self.state.set_cloud_source(manifest.get("source", {}).get("path", ""))
         self.scans_panel.start_project(self.state.project_dir)
@@ -137,12 +136,12 @@ class MarkPage(QWidget):
             return  # a queued display result can arrive after the VTK view has closed
         clouds, outlines = self.render_panel.scene_geometry()
         contacts, marks, labels = self.scan_markers.scene_geometry()
-        self.outer.mark_view.update(SceneContent(
+        self.window().mark_view.update(SceneContent(
             clouds=clouds + contacts, meshes=outlines + marks, labels=labels, fit=CameraFit.KEEP,
         ), camera=camera)
 
     def _edit_changed(self, change):
-        with self.outer.view3d.rendering_held():
+        with self.window().view3d.rendering_held():
             self.groups_panel.refresh_tree()
             self.uv_panel.show_uv_for_selection()
             self.state.view_inputs_changed()
@@ -150,7 +149,7 @@ class MarkPage(QWidget):
             self.stickers.edit_changed(change)
 
     def _warn_unreadable(self, count, message):
-        self.outer.status(f"{count} unreadable group(s) kept on disk", workspace="mark")
+        self.window().status(f"{count} unreadable group(s) kept on disk", workspace="mark")
         QTimer.singleShot(0, self, lambda: QMessageBox.warning(self, "Unreadable groups", message))
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
@@ -158,7 +157,7 @@ class MarkPage(QWidget):
             return False
         if self.groups_panel.tooltip_event(watched, event) or self.uv_panel.display_key(watched, event):
             return True
-        if (watched in getattr(self, "_face_key_targets", ()) and self.outer.workspace == "mark"
+        if (watched in getattr(self, "_face_key_targets", ()) and self.window().workspace == "mark"
                 and self.uv_panel.uv_fit_circle_btn.isChecked()
                 and event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress) and event.key() == Qt.Key_Escape):
             # A graphics view inside a nested dock may accept the shortcut
@@ -189,10 +188,10 @@ class MarkPage(QWidget):
             message = f"Sticker export is still pending. Save and export before {action}?"
         else:
             buttons |= QMessageBox.Discard
-        box = QMessageBox(QMessageBox.Question, "Unsaved Mark changes", message, buttons, self.outer)
+        box = QMessageBox(QMessageBox.Question, "Unsaved Mark changes", message, buttons, self.window())
         box.setDefaultButton(QMessageBox.Save)
         follow_button_colours(box, writes=(box.button(QMessageBox.Save),))
-        answer = self.outer.run_dialog(box)
+        answer = self.window().run_dialog(box)
         if answer == QMessageBox.Save:
             return stickers.save_all_scans
         if answer == QMessageBox.Discard:

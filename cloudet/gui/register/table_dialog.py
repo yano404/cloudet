@@ -1,11 +1,7 @@
-"""R1b: the observations' table, three tabs (layout design 12-01 evening): Photogrammetry (name · X · Y · Z · σX · σY ·
-σZ · use · note, the photogrammetry frame, saved to registration/photogrammetry.json), Cone world coordinates (ID ·
-X · Y · Z · σX · σY · σZ; none now) and Probe values per scan (scan · ID · x · y · z · σ · use · class · note, each
-scan's frame; σ one per observation, empty = markers.json's default, said and not counted as a notice).
+"""Edit and validate rows of the photogrammetry, cone and probe tables.
 
-Each row is checked as it is typed, pasted or read; rows typed or changed keep where they came from and the value
-before (the data layer records it when saved); Revert edits drops what is not saved. Save writes what changed,
-each file only over the one it was read from (another window's save is not overwritten: refused, read again)."""
+Unsaved edits can be reverted. Saving checks that the project record did not change while it was open.
+"""
 
 from __future__ import annotations
 
@@ -34,7 +30,7 @@ __all__ = ["KINDS", "TableDialog"]
 
 KINDS = ("photogrammetry", "world", "cones")  # the tabs, in order
 RED, ORANGE, GREY = QColor("#b00020"), QColor("#b45309"), QColor(120, 120, 120)
-# use first, a check box (12-02); the order of pasted rows and of files without a header is not this one: it is
+# Show use as the first checkbox column; the order of pasted rows and of files without a header is not this one: it is
 # parse_rows's (scan, ID, x, y, z, σ, use, class, note), unchanged
 PHOTO_HEADERS = ("use", "name", "X", "Y", "Z", "σX", "σY", "σZ", "note", "source", "check")
 PHOTO_KEYS = ("use", "name", "x", "y", "z", "sx", "sy", "sz", "note")
@@ -347,7 +343,7 @@ class TableDialog(QDialog):
         self.summary.setText(self.add_text(kind, text, source="pasted"))
 
     def read_file(self, kind: str) -> None:
-        path = self.inputs.win.ask_open_file("Read a table", "Tables (*.csv *.tsv *.txt);;All (*)")
+        path = self.inputs.window.ask_open_file("Read a table", "Tables (*.csv *.tsv *.txt);;All (*)")
         if path:
             self.summary.setText(self.add_text(kind, Path(path).read_text(encoding="utf-8-sig"),
                                                source=Path(path).name))
@@ -393,7 +389,7 @@ class TableDialog(QDialog):
         if errors:
             raise UserError(f"not saved: fix the rows with an error first ({', '.join(errors)})")
         notes = [c.text for k, v in changed.items() if v for c in self.notices[k]]
-        if notes and self.inputs.win.run_dialog(LongMessage(self, "Save the table?", f"{len(notes)} notice(s). "
+        if notes and self.inputs.window.run_dialog(LongMessage(self, "Save the table?", f"{len(notes)} notice(s). "
                                                             "Save anyway?", "\n".join(notes), ok="Save")) != QDialog.Accepted:
             return
         said = []
@@ -413,5 +409,5 @@ class TableDialog(QDialog):
                         self._reload_photo()
                     raise UserError(f"{said[0]}; probe values not saved: {e}") from e
                 raise
-        self.inputs.win.status("; ".join(said))
+        self.inputs.window.status("; ".join(said))
         self.accept()

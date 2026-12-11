@@ -11,7 +11,7 @@ from adjustment_window_testbed import adjusted, project, qapp, walls
 
 
 @pytest.mark.rendering
-def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjusted, qapp, monkeypatch):
+def test_overlap_faces_can_be_reviewed_in_both_placements(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.data.settings import load_settings
     from cloudet.register import face_gap
     from cloudet.register.overlap_faces import named_faces

@@ -117,10 +117,9 @@ class RegistrationParams:
 
 @dataclass(frozen=True)
 class PositionRegistrationParams(RegistrationParams):
-    """Settings with the new window's device-position controls.
+    """Register settings that also describe device positions.
 
-    The legacy form creates a widget for every field of RegistrationParams.
-    Keep that field list stable while making this setting persistent.
+    Keep the base registration parameters independent of position-shift controls.
     """
 
     cone_position_shifts: bool = False

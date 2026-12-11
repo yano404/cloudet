@@ -20,7 +20,7 @@ pytestmark = pytest.mark.rendering
 
 @pytest.fixture
 def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
     from cloudet.data.markers import MarkerSet, Observation, save_markers
     from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
     from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
@@ -36,7 +36,7 @@ def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
     save_photogrammetry(root, PhotoSet([PhotoPoint("P1", (1.0, 2.0, 3.0)), PhotoPoint("P2", (5.0, 2.0, 3.0))]))
     save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3), 1.0), [MatchPair("P1", "S1", (1.0, 2.0, 3.0), 0.1)],
                                    2.0, unmatched_photo=["P2"]))
-    w = NewWindow(root)
+    w = ProjectWindow(root)
     w.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.registration.precheck_result is not None, timeout=60_000)
     yield w

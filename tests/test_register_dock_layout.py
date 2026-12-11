@@ -62,7 +62,7 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot,
 
 @pytest.mark.rendering
 def test_a_workspace_s_layout_is_kept_for_the_next_window(qtbot, window, qapp, tmp_path):
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
     w = window
     w.show()
@@ -74,7 +74,7 @@ def test_a_workspace_s_layout_is_kept_for_the_next_window(qtbot, window, qapp, t
     qtbot.waitUntil(lambda: w.pages.currentWidget() is w.view3d)
     assert not w.dockset.docks["compare"].isVisibleTo(w)
     w.close()
-    w2 = NewWindow(w.project_state.view.root)
+    w2 = ProjectWindow(w.project_state.view.root)
     w2.show()
     qtbot.waitUntil(lambda: w2.windowHandle().isExposed())
     assert not w2.dockset.docks["compare"].isVisibleTo(w2) and w2.dockset.docks["review"].isVisibleTo(w2)
@@ -85,7 +85,7 @@ def test_a_workspace_s_layout_is_kept_for_the_next_window(qtbot, window, qapp, t
 def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_screen(qtbot, window, qapp, tmp_path):
     from PySide6.QtCore import Qt
 
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
     w = window
     w.show()
@@ -112,7 +112,7 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
     real = DockSet.bring_back_lost
     DockSet.bring_back_lost = lambda self, workspace=None: (calls.append(1), real(self, workspace))[1]
     try:
-        w2 = NewWindow(w.project_state.view.root)
+        w2 = ProjectWindow(w.project_state.view.root)
         restored = len(calls)
         w2.show()
         qtbot.waitUntil(lambda: w2.windowHandle().isExposed())
@@ -162,28 +162,28 @@ def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(qtbot, win
     from PySide6.QtGui import QHelpEvent
     from PySide6.QtWidgets import QApplication, QTabBar, QToolTip
 
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
     seen = []
     monkeypatch.setattr(QToolTip, "showText", lambda _pos, text, *_: seen.append(text))
 
-    def tab_for(win):
-        for bar in win.findChildren(QTabBar):
-            if not bar.isVisibleTo(win):
+    def tab_for(window):
+        for bar in window.findChildren(QTabBar):
+            if not bar.isVisibleTo(window):
                 continue
             for index in range(bar.count()):
                 if bar.tabText(index) == "Compare" and bar.tabAt(bar.tabRect(index).center()) == index:
                     return bar, index
         return None
 
-    def hover(win, move=False):
-        qtbot.waitUntil(lambda: tab_for(win) is not None)
-        bar, i = tab_for(win)
+    def hover(window, move=False):
+        qtbot.waitUntil(lambda: tab_for(window) is not None)
+        bar, i = tab_for(window)
         if move and i:
             with qtbot.waitSignal(bar.tabMoved):
                 bar.moveTab(i, 0)
-            qtbot.waitUntil(lambda: tab_for(win) is not None)
-            bar, i = tab_for(win)
+            qtbot.waitUntil(lambda: tab_for(window) is not None)
+            bar, i = tab_for(window)
         point = bar.tabRect(i).center()
         assert bar.tabAt(point) == i
         seen.clear()
@@ -196,7 +196,7 @@ def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(qtbot, win
     hover(window)
     root = window.project_state.view.root
     window.close()
-    again = NewWindow(root)
+    again = ProjectWindow(root)
     try:
         again.show()
         hover(again)

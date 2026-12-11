@@ -94,8 +94,8 @@ def _overall_fit_tip(doc: dict | None) -> str:
 
 
 class SummaryPanel:
-    def __init__(self, win):
-        self.win = win
+    def __init__(self, window):
+        self.window = window
         self.widget = QScrollArea()
         self.widget.setWidgetResizable(True)
         body = QWidget()
@@ -153,7 +153,7 @@ class SummaryPanel:
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         header.setResizeContentsPrecision(-1)
-        self.findings.itemClicked.connect(lambda item: win.guard(lambda: self._go_to_finding(item)))
+        self.findings.itemClicked.connect(lambda item: window.guard(lambda: self._go_to_finding(item)))
         findings_layout.addWidget(self.findings, 1)
         lay.addWidget(self.findings_card)
         self.cone_shifts = ConeShiftCard()
@@ -186,7 +186,7 @@ class SummaryPanel:
                 if name == "cone_position_shifts":
                     cb.setAccessibleName(f"{group}: {label}")
                     caption.setBuddy(cb)
-                cb.toggled.connect(lambda _on, n=name: self.win.guard(lambda: self._changed(n)))
+                cb.toggled.connect(lambda _on, n=name: self.window.guard(lambda: self._changed(n)))
                 if name == "use_photogrammetry":
                     il.addWidget(cb, 2, 0, 1, 2)
                 else:
@@ -196,7 +196,7 @@ class SummaryPanel:
             r += 1
         g.addWidget(QLabel("Frame"), r, 0)
         self.frame = QComboBox()
-        self.frame.currentIndexChanged.connect(lambda _i: self.win.guard(lambda: self._changed("reference")))
+        self.frame.currentIndexChanged.connect(lambda _i: self.window.guard(lambda: self._changed("reference")))
         g.addWidget(self.frame, r, 1)
         self.frame.setToolTip("The frame of the next Adjust (recorded in the solution)")
         self._filling = False
@@ -206,7 +206,7 @@ class SummaryPanel:
 
     def fill_settings(self) -> None:
         """The boxes from the project's settings as they are now (either window may have changed them)."""
-        params = self.win.project_state.view.settings.registration
+        params = self.window.project_state.view.settings.registration
         self._filling = True
         try:
             for name, cb in self.boxes.items():
@@ -216,10 +216,10 @@ class SummaryPanel:
                 self.boxes[name].setToolTip("" if params.variance_components else
                                             "holding a σ means something only when the weights are estimated (VCE)")
             self.frame.clear()
-            fixed = next((s.id for s in self.win.project_state.view.scans.enabled() if s.fixed), None) if self.win.project_state.view.scans else None
+            fixed = next((s.id for s in self.window.project_state.view.scans.enabled() if s.fixed), None) if self.window.project_state.view.scans else None
             self.frame.addItem("photogrammetry", "photogrammetry")
             self.frame.addItem(f"scan ({fixed or 'none fixed'})", "")
-            for s in self.win.project_state.view.scans.enabled() if self.win.project_state.view.scans else ():
+            for s in self.window.project_state.view.scans.enabled() if self.window.project_state.view.scans else ():
                 if s.id != fixed:
                     self.frame.addItem(f"scan {s.id}", s.id)
             i = self.frame.findData(params.reference)
@@ -239,24 +239,24 @@ class SummaryPanel:
             return
         value = self.row_values().get(name)
         if value is not None:
-            self.win.files.set_registration_settings({name: value})  # only the field changed
+            self.window.files.set_registration_settings({name: value})  # only the field changed
 
     # ------------------------------------------------------------------ the summary
 
     def fill(self) -> None:
-        win = self.win
-        if win.project_state.view.settings is not None and win.project_state.view.scans is not None:
+        window = self.window
+        if window.project_state.view.settings is not None and window.project_state.view.scans is not None:
             self.fill_settings()
-        doc, label = win.files.shown_doc()
+        doc, label = window.files.shown_doc()
         sol_lines, w = summary_lines(doc)
         name = label.removeprefix("solution ") if doc else "—"
-        pending = win.project_state.view.pending
-        settings_changed = pending is not None and pending[0].params != win.project_state.view.settings.registration
+        pending = window.project_state.view.pending
+        settings_changed = pending is not None and pending[0].params != window.project_state.view.settings.registration
         notice = ' · <span style="color:#b45309">Settings changed since this Adjust</span>' if settings_changed else ""
         self.solution.setText(f"Solution shown: <b>{escape(name)}</b>{notice}")
         self.solution.setToolTip("<br>".join(map(escape, sol_lines)))
         self.convergence.setVisible(bool(doc and doc.get("converged") is False))
-        test, errors = _overall_fit(doc, scans=win.project_state.view.scans)
+        test, errors = _overall_fit(doc, scans=window.project_state.view.scans)
         fit = self.cards["overall_fit"]
         text = "<b>OVERALL FIT</b>" + (f"<br>{test}" if test else "")
         if errors:
@@ -266,8 +266,8 @@ class SummaryPanel:
         fit.setText(text)
         fit.setToolTip(_overall_fit_tip(doc) + ("\nWeight scales: " + " · ".join(w) if w else ""))
         fit.setVisible(doc is not None)
-        self.cone_shifts.fill(doc or {}, win.project_state.view.settings.rules)
-        self._fill_findings(doc, win.project_state.view.settings.rules)
+        self.cone_shifts.fill(doc or {}, window.project_state.view.settings.rules)
+        self._fill_findings(doc, window.project_state.view.settings.rules)
         self.sync_buttons()
 
     def _fill_findings(self, doc, rules):
@@ -304,35 +304,35 @@ class SummaryPanel:
 
     def _go_to_finding(self, item):
         kind, key = item.data(Qt.UserRole)
-        win = self.win
+        window = self.window
         if kind == "ICP overlap":
-            win.register_panes.tabs.setCurrentWidget(win.register_panes.scans_tab.page)
-            win.register_panes.scans_tab.select_overlap(key[1:])
+            window.register_panes.tabs.setCurrentWidget(window.register_panes.scans_tab.page)
+            window.register_panes.scans_tab.select_overlap(key[1:])
             return
-        win.register_panes.table.set_position(None)
-        win.register_panes.table.set_kind(kind)
-        win.dockset.raise_("observations")
-        if win.register_panes.table.select_keys([key]) or kind != "cone":
+        window.register_panes.table.set_position(None)
+        window.register_panes.table.set_kind(kind)
+        window.dockset.raise_("observations")
+        if window.register_panes.table.select_keys([key]) or kind != "cone":
             return
         # Position cones can be fitted under the representative scan and stored under the position ID.
-        scan = win.project_state.view.scans.get(key[1])
+        scan = window.project_state.view.scans.get(key[1])
         if scan is not None and scan.position_key:
-            keys = [row.key for row in win.register_panes.table.rows if row.key[-1] == key[-1] and scan.position_key in row.position_ids]
+            keys = [row.key for row in window.register_panes.table.rows if row.key[-1] == key[-1] and scan.position_key in row.position_ids]
             if keys:
-                win.register_panes.table.select_keys(keys[:1])
+                window.register_panes.table.select_keys(keys[:1])
 
     def sync_buttons(self) -> None:
-        win = self.win
-        busy = win.registration.busy()
-        writable = not win.files.read_only
+        window = self.window
+        busy = window.registration.busy()
+        writable = not window.files.read_only
         for checkbox in self.boxes.values():
             checkbox.setEnabled(writable)
-        pc = win.registration.precheck_result
+        pc = window.registration.precheck_result
         self.buttons["Pre-check"].setEnabled(not busy)
-        ok = pc is not None and pc.ok and not win.registration.precheck_stale()
+        ok = pc is not None and pc.ok and not window.registration.precheck_stale()
         self.buttons["Adjust"].setEnabled(writable and not busy and ok)
-        self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or win.registration.precheck_stale() else
+        self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or window.registration.precheck_stale() else
                                                           f"stopped by the Pre-check: {pc.reason}"))
-        self.buttons["Check"].setEnabled(writable and not busy and win.registration.check_target() is not None)
-        self.buttons["Save solution…"].setVisible(win.project_state.view.pending is not None)
+        self.buttons["Check"].setEnabled(writable and not busy and window.registration.check_target() is not None)
+        self.buttons["Save solution…"].setVisible(window.project_state.view.pending is not None)
         self.buttons["Save solution…"].setEnabled(writable and not busy)

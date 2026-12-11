@@ -32,9 +32,9 @@ class InputGate(QObject):
     the step itself) still gets input; unrelated top-level windows do too.
     """
 
-    def __init__(self, win, on_drop=None):
-        super().__init__(win)
-        self.win = win
+    def __init__(self, window, on_drop=None):
+        super().__init__(window)
+        self.window = window
         self.on_drop = on_drop
 
     def hold(self):
@@ -53,7 +53,7 @@ class InputGate(QObject):
         while window is not None:  # up through popups and dialogs to a top-level
             if window is modal:
                 return False  # a modal dialog (and its popups) opened by the step itself
-            if window is self.win:
+            if window is self.window:
                 return True
             window = window.parentWidget()
         return False
@@ -62,7 +62,7 @@ class InputGate(QObject):
         if event.type() in _USER_INPUT and self._owns(obj):
             if event.type() == QEvent.Close:
                 # Running steps and the View menu can close their own dialogs and docks.
-                if obj is not self.win and not event.spontaneous():
+                if obj is not self.window and not event.spontaneous():
                     return False
                 # Qt hides the window if the consumed close event is still accepted.
                 event.ignore()

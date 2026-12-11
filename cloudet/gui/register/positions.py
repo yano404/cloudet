@@ -47,34 +47,34 @@ class PositionMembership:
 class Positions:
     """Coordinate the Positions page and dispatch selection to its cards."""
 
-    def __init__(self, win):
-        self.win = win
-        self.edits = PositionEdits(win, self)
+    def __init__(self, window):
+        self.window = window
+        self.edits = PositionEdits(window, self)
         self.page = QWidget()
         lay = QVBoxLayout(self.page)
         lay.setContentsMargins(0, 4, 0, 0)
         t = QTreeWidget()
         t.setHeaderLabels(["position › scan · cones · stickers", "flag"])
         t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
-        t.itemChanged.connect(lambda item, col: self.win.guard(lambda: self._edit_position(item, col)))
+        t.itemChanged.connect(lambda item, col: self.window.guard(lambda: self._edit_position(item, col)))
         t.setColumnWidth(0, 190)
         t.setToolTip("Each scan with its overlaps. flag: ✓ used; ⚠ the adjustment in use's leave-one-out test "
                      "below the project threshold; excluded: left out by a decision (why: on the card); not used: the ICP result or the "
                      "settings; * the adjustment in use differs from the next Adjust (press Adjust).")
-        t.currentItemChanged.connect(lambda cur, _p: self.win.guard(lambda: self.selected(cur)))
+        t.currentItemChanged.connect(lambda cur, _p: self.window.guard(lambda: self.selected(cur)))
         lay.addWidget(t, 1)
         self.tree = t
         self.compute_btn = QPushButton("Compute overlaps")
         self.compute_btn.setToolTip("ICP between every overlapping pair of enabled scans (pairs computed before and "
                                     "unchanged are reused); the overlaps left out stay out")
-        self.compute_btn.clicked.connect(lambda: self.win.guard(self.compute))
+        self.compute_btn.clicked.connect(lambda: self.window.guard(self.compute))
         lay.addWidget(self.compute_btn)
         positions = QGridLayout()
         self.position_buttons = []
         for col, (text, action) in enumerate((("New position…", self.edits.new_position),
                                               ("Move to position…", self.edits.move_selected))):
             button = QPushButton(text)
-            button.clicked.connect(lambda _=False, fn=action: self.win.guard(fn))
+            button.clicked.connect(lambda _=False, fn=action: self.window.guard(fn))
             button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
             positions.addWidget(button, 0, col)
             self.position_buttons.append(button)
@@ -91,13 +91,13 @@ class Positions:
         self.rows = []
         self.edges = None
         self.exclusions = []
-        self.review = ReviewOperations(win, self)
-        self.overview = PositionOverview(win)
-        self.index = PositionTree(t, win.placed_view.colour)
-        self.card = PositionCard(win, self.edits)
+        self.review = ReviewOperations(window, self)
+        self.overview = PositionOverview(window)
+        self.index = PositionTree(t, window.placed_view.colour)
+        self.card = PositionCard(window, self.edits)
         self.position_card = self.card.widget
 
-        self.overlap_card = OverlapCard(win, self)
+        self.overlap_card = OverlapCard(window, self)
         self.show_look = self.overlap_card.show_look
         self.picked_in_3d = self.overlap_card.picked_in_3d
 
@@ -109,26 +109,26 @@ class Positions:
         """Read saved positions and overlaps and restore the selection."""
         self.sync_compute_button()
         for button in self.position_buttons:
-            button.setEnabled(not self.win.files.read_only)
+            button.setEnabled(not self.window.files.read_only)
 
-        root = self.win.project_state.view.root
-        files = self.win.files
-        scans = self.win.project_state.view.scans
+        root = self.window.project_state.view.root
+        files = self.window.files
+        scans = self.window.project_state.view.scans
         self.edges = files.read_for_view("Overlaps", lambda: load_edges_for_browser(root, scans))
         self.exclusions = files.read_for_view("excluded_edges.json", lambda: load_edge_exclusions(root), default=[])
-        self.rows = overlap_rows(self.edges, self.win.project_state.view.settings.registration, self.exclusions,
-                                 self.win.project_state.view.registration, positions=scans.position_representatives())
+        self.rows = overlap_rows(self.edges, self.window.project_state.view.settings.registration, self.exclusions,
+                                 self.window.project_state.view.registration, positions=scans.position_representatives())
         markers = files.read_for_view("markers.json", lambda: load_markers(root))
         matches = files.read_for_view("photogrammetry_matches.json", lambda: load_matches(root))
         self.membership = PositionMembership.from_observations(scans, markers, matches)
-        self.win.position_visibility.load(root)
+        self.window.position_visibility.load(root)
         self._describe()
-        if not self.index.fill(self.win.project_state.view.scans, self.membership, self.rows, self.win.files.read_only,
-                               self.win.position_visibility.includes):
+        if not self.index.fill(self.window.project_state.view.scans, self.membership, self.rows, self.window.files.read_only,
+                               self.window.position_visibility.includes):
             self.selected(None)
 
     def _describe(self):
-        scans = self.win.project_state.view.scans
+        scans = self.window.project_state.view.scans
         n_used = sum(r.used_next for r in self.rows)
         n_ex = sum(r.excluded for r in self.rows)
         n_diff = sum(r.differs for r in self.rows)
@@ -140,9 +140,9 @@ class Positions:
         notices = [f"no scan: {', '.join(missing)}" if missing else "",
                    "No overlaps yet (Compute overlaps)." if not self.edges or not self.edges.records else "",
                    "ICP settings have changed. Run Compute overlaps."
-                   if self.win.project_state.view.settings.registration.use_edges
-                   and overlap_settings_changed(self.win.project_state.view.root, self.win.project_state.view.settings.registration) else "",
-                   "Overlap use is off in the settings." if not self.win.project_state.view.settings.registration.use_edges else "",
+                   if self.window.project_state.view.settings.registration.use_edges
+                   and overlap_settings_changed(self.window.project_state.view.root, self.window.project_state.view.settings.registration) else "",
+                   "Overlap use is off in the settings." if not self.window.project_state.view.settings.registration.use_edges else "",
                    f"{n_diff} treated otherwise by the solution shown" if n_diff else ""]
         self.summary.setText("\n".join(filter(None, notices)))
 
@@ -153,14 +153,14 @@ class Positions:
         position = key[1]
         if col == 1:
             visible = item.checkState(1) == Qt.Checked
-            if visible != self.win.position_visibility.includes(position):
-                self.win.position_visibility.set_visible(position, visible)
+            if visible != self.window.position_visibility.includes(position):
+                self.window.position_visibility.set_visible(position, visible)
                 selected = self.tree.currentItem()
                 if selected is not None and selected.data(0, Qt.UserRole) == ALL_POSITIONS:
                     self.overview.show(self.membership, fit=CameraFit.KEEP)
             elif position:
                 self.refresh()
-        elif position and item.text(0).strip() != self.win.project_state.view.scans.position_name(position):
+        elif position and item.text(0).strip() != self.window.project_state.view.scans.position_name(position):
             self.edits.rename(position, item.text(0))
 
     @property
@@ -222,19 +222,19 @@ class Positions:
     def selected(self, item) -> None:
         """Route the selected tree item to the appropriate card."""
         d = None if item is None else item.data(0, Qt.UserRole)
-        self.win.project_state.select("positions", tuple(d) if d else None)
-        self.move_button.setEnabled(not self.win.files.read_only and bool(d and d[0] in ("scan", "cone file")))
+        self.window.project_state.select("positions", tuple(d) if d else None)
+        self.move_button.setEnabled(not self.window.files.read_only and bool(d and d[0] in ("scan", "cone file")))
         if not d or d[0] not in ("position", "cone file", "cone", "stickers", "sticker"):
-            self.win.register_panes.register_right.setCurrentWidget(self.win.register_panes.summary.widget)
-            self.win.register_panes.table.set_position(None)
+            self.window.register_panes.register_right.setCurrentWidget(self.window.register_panes.summary.widget)
+            self.window.register_panes.table.set_position(None)
         if not d:
             return
         pair = (d[1], d[2]) if d[0] == "overlap" else None
-        fr = self.win.register_panes.face_review
+        fr = self.window.register_panes.face_review
         if fr.look is not None and (pair is None or (fr.look.source, fr.look.target) != pair):
-            self.win.register_panes.review_left_behind()  # a Review belongs to its overlap: another row chosen, it says so
+            self.window.register_panes.review_left_behind()  # a Review belongs to its overlap: another row chosen, it says so
         if d == ALL_POSITIONS:
-            self.win.register_panes.set_card("")
+            self.window.register_panes.set_card("")
             self.overview.show(self.membership, fit=CameraFit.SCENE)
             return
         if d[0] in ("stickers", "sticker"):
@@ -244,11 +244,11 @@ class Positions:
             self.card.show(self.membership, *d[1:])
             return
         if d[0] == "scan":
-            s = self.win.project_state.view.scans.get(d[1])
-            self.win.register_panes.set_card(f"<b>SCAN {d[1]}</b> · {'registered' if d[1] in self.win.project_state.view.transforms else 'not registered'}",
+            s = self.window.project_state.view.scans.get(d[1])
+            self.window.register_panes.set_card(f"<b>SCAN {d[1]}</b> · {'registered' if d[1] in self.window.project_state.view.transforms else 'not registered'}",
                               [("Move to position…", self.edits.move_selected, "Change position")],
                               tip=f"cloud: {s.cloud if s else ''}")
-            self.win.placed_view.show_focus(SceneContent(scans=(d[1],), label=d[1]))
+            self.window.placed_view.show_focus(SceneContent(scans=(d[1],), label=d[1]))
             return
         r = self.row((d[1], d[2]))
         if r is None:
@@ -257,57 +257,57 @@ class Positions:
 
     def exclude(self, pair, reason: str = "") -> None:
         """Untick an overlap's use (registration/excluded_edges.json; the reason optional)."""
-        self.win.files.require_editable()
+        self.window.files.require_editable()
 
         try:
-            said = set_use(self.win.project_state.view.root, ("overlap", *pair), False, reason)
+            said = set_use(self.window.project_state.view.root, ("overlap", *pair), False, reason)
         except (OSError, ValueError) as err:
             raise UserError(f"not changed: {err}") from err
         self._changed(said + " — Pre-check runs again")
 
     def include(self, pair) -> None:
-        self.win.files.require_editable()
+        self.window.files.require_editable()
 
         try:
-            said = set_use(self.win.project_state.view.root, ("overlap", *pair), True)
+            said = set_use(self.window.project_state.view.root, ("overlap", *pair), True)
         except (OSError, ValueError) as err:
             raise UserError(f"not changed: {err}") from err
         self._changed(said + " — Pre-check runs again")
 
     def _changed(self, msg: str) -> None:
-        self.win.files.refresh_from_disk()
-        self.win.register_panes.table.fill()
+        self.window.files.refresh_from_disk()
+        self.window.register_panes.table.fill()
         self.refresh()
-        self.win.status(msg)
+        self.window.status(msg)
 
     def compute(self) -> None:
         """Compute overlaps in a project job and refresh their rows on completion."""
-        self.win.files.require_editable()
+        self.window.files.require_editable()
 
         if self.worker is not None:
             raise UserError("overlaps are being computed")
-        self.win.status_now("Computing the overlaps (ICP) and preparing Review reads …")
-        self.win.files.refresh_from_disk(precheck=False)  # the settings as they are now
-        root, params = Path(self.win.project_state.view.root), self.win.project_state.view.settings.registration
+        self.window.status_now("Computing the overlaps (ICP) and preparing Review reads …")
+        self.window.files.refresh_from_disk(precheck=False)  # the settings as they are now
+        root, params = Path(self.window.project_state.view.root), self.window.project_state.view.settings.registration
 
         self.compute_btn.setEnabled(False)
-        inputs = self.win.project_state.request("overlaps")
-        self.win.job_queue.submit("overlaps", lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
+        inputs = self.window.project_state.request("overlaps")
+        self.window.job_queue.submit("overlaps", lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
                            self._computed, inputs=inputs, on_finished=self.sync_compute_button, error_label="overlaps not computed")
 
     def sync_compute_button(self):
         """Allow a new overlap calculation after any completion."""
-        self.compute_btn.setEnabled(not self.win.files.read_only and self.worker is None)
+        self.compute_btn.setEnabled(not self.window.files.read_only and self.worker is None)
 
     @property
     def worker(self):
         """Return the active overlap calculation, if any."""
-        return self.win.job_queue.active.get("overlaps")
+        return self.window.job_queue.active.get("overlaps")
 
     def _computed(self, edges) -> None:
         self.refresh()
-        self.win.status_now(f"Overlaps computed: {len(edges.records)} pairs — Pre-check runs again")
-        self.win.registration.run_precheck()
+        self.window.status_now(f"Overlaps computed: {len(edges.records)} pairs — Pre-check runs again")
+        self.window.registration.run_precheck()
 
     def review_face(self, index, placement):
         """Review one face of the selected overlap."""
@@ -315,7 +315,7 @@ class Positions:
 
     def change_review_placement(self, placement):
         """Change how the displayed face places its two scans."""
-        view = self.win.register_panes.face_review
+        view = self.window.register_panes.face_review
         self.review.open_face(view.look, view.face_index, placement)
 
     def refresh_review(self):

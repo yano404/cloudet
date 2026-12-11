@@ -31,9 +31,9 @@ def project(walls, tmp_path):
 
 @pytest.fixture
 def window(qtbot, qapp, project):
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
 
-    w = NewWindow(project)
+    w = ProjectWindow(project)
     w.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.registration.precheck_result is not None, timeout=60_000)
     yield w
@@ -43,14 +43,14 @@ def window(qtbot, qapp, project):
 @pytest.fixture
 def adjusted(qtbot, qapp, project):
     """The walls with a solution in use made before runs were recorded (transforms.json, no run record)."""
-    from cloudet.gui.window import NewWindow
+    from cloudet.gui.window import ProjectWindow
     from cloudet.data.settings import load_settings, save_settings
     from cloudet.register.results import adjust_project
 
     adjust_project(project, load_settings(project).registration)
     s = load_settings(project)  # Sparse walls need a wider pick radius.
     save_settings(project, replace(s, detection=replace(s.detection, local_radius_mm=30.0)))
-    w = NewWindow(project)
+    w = ProjectWindow(project)
     w.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.registration.precheck_result is not None, timeout=60_000)
     yield w

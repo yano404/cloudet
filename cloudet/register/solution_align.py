@@ -1,4 +1,4 @@
-"""How far each scan moved between two solutions (R8, 12-02 noon): the two are first put on each other — the scans'
+"""Compare each scan's motion after aligning two solutions. The scans'
 points as a whole as close as possible — so that only how the scans sit against each other is compared, whatever
 the frames (a scan fixed, the photogrammetry's).
 

@@ -79,11 +79,11 @@ def _save_index(job, grid):
 class CloudAccess(QObject):
     """Publish the opened cloud and resources derived from it."""
 
-    def __init__(self, win, on_grid_cache_read):
-        super().__init__(win)
-        self.win = win
+    def __init__(self, page, on_grid_cache_read):
+        super().__init__(page)
+        self.page = page
         self.on_grid_cache_read = on_grid_cache_read
-        self._grid_jobs = win.outer.job_queue.latest(
+        self._grid_jobs = page.window().job_queue.latest(
             JobPurpose.PICK_INDEX, lambda job: lambda _cancelled: _build_index(job), self._on_grid_built,
             current=lambda job: job == self._grid_job(), discarded=self._discard_grid, report_as="spatial index",
         )
@@ -94,38 +94,38 @@ class CloudAccess(QObject):
         return self._grid_ready(self._grid_job())
 
     def load_cloud(self, *, prepared: OpenCloud | Exception | None = None):
-        path = self.win.state.cloud_edit_path.strip()
+        path = self.page.state.cloud_edit_path.strip()
         if not path:
             raise UserError("No scan cloud selected")
         if not Path(path).exists():
             raise FileNotFoundError(path)
-        self.win.outer.status(f"loading {path} ...", workspace="mark")
+        self.page.window().status(f"loading {path} ...", workspace="mark")
         if isinstance(prepared, Exception):
             raise prepared
         if prepared is None:
-            self.win.state.replace_cloud(read_ply_xyz(path), path=path)
+            self.page.state.replace_cloud(read_ply_xyz(path), path=path)
         else:
-            self.win.state.replace_cloud(prepared.points, path=path, display=prepared.display,
+            self.page.state.replace_cloud(prepared.points, path=path, display=prepared.display,
                                    display_key=prepared.display_key, grid=prepared.grid)
         backend = resolve_display_backend(
-            self.win.state.settings.view.display_downsample_backend
+            self.page.state.settings.view.display_downsample_backend
         )
-        self.win.uv_panel.show_uv_for_selection()
+        self.page.uv_panel.show_uv_for_selection()
 
         def loaded() -> None:
-            self.win.outer.status(
-                f"loaded {len(self.win.state.full_points):,} points "
-                f"(displaying {self.win.state.display_point_count:,} via {backend})", workspace="mark"
+            self.page.window().status(
+                f"loaded {len(self.page.state.full_points):,} points "
+                f"(displaying {self.page.state.display_point_count:,} via {backend})", workspace="mark"
             )
             if prepared is not None and prepared.grid is not None:
-                self.win.outer.status("spatial index ready (cached)", workspace="mark")
+                self.page.window().status("spatial index ready (cached)", workspace="mark")
 
-        self.win.state.after_view_sync(loaded)
-        self.win.groups_panel.sync_action_states()
+        self.page.state.after_view_sync(loaded)
+        self.page.groups_panel.sync_action_states()
 
     def source_cloud_path(self) -> str:
         return str(
-            self.win.state.cloud_path or self.win.state.cloud_edit_path or ""
+            self.page.state.cloud_path or self.page.state.cloud_edit_path or ""
         ).strip()
 
     def finish_background(self) -> None:
@@ -149,15 +149,15 @@ class CloudAccess(QObject):
             outcome.cancel()
 
     def _grid_job(self) -> _GridJob:
-        cell = VoxelHashGrid.cell_size_for_radius(self.win.state.settings.detection.local_radius_mm)
-        return _GridJob(self.win.state.full_points, cell, self.source_cloud_path(), self.win.scans_panel.scan_cache_dir())
+        cell = VoxelHashGrid.cell_size_for_radius(self.page.state.settings.detection.local_radius_mm)
+        return _GridJob(self.page.state.full_points, cell, self.source_cloud_path(), self.page.scans_panel.scan_cache_dir())
 
     def _grid_ready(self, job: _GridJob) -> bool:
-        return self.win.state.grid is not None and self.win.state.grid.cell_size == job.cell
+        return self.page.state.grid is not None and self.page.state.grid.cell_size == job.cell
 
     def schedule_grid_build(self) -> None:
         """Start a background spatial index after a cloud is opened (multi-scan)."""
-        if len(self.win.state.full_points) == 0:
+        if len(self.page.state.full_points) == 0:
             return
         job = self._grid_job()
         if self._grid_ready(job):
@@ -165,7 +165,7 @@ class CloudAccess(QObject):
         if self.on_grid_cache_read is not None:
             self.on_grid_cache_read()
         outcome = self._request_grid(job)
-        self.win.outer.status(
+        self.page.window().status(
             f"building spatial index in background "
             f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ...", workspace="mark", owner=outcome
         )
@@ -179,14 +179,14 @@ class CloudAccess(QObject):
         error = worker.error
         outcome = self._grid_results.pop(job)
         if error is not None:
-            self.win.outer.status(f"spatial index failed: {type(error).__name__}: {error}", workspace="mark", after=outcome)
+            self.page.window().status(f"spatial index failed: {type(error).__name__}: {error}", workspace="mark", after=outcome)
             outcome.set_exception(UserError(f"spatial index failed: {error}"))
             return
         grid, cached = worker.result
-        if not self.win.state.attach_to_cloud(job.points, grid=grid):
+        if not self.page.state.attach_to_cloud(job.points, grid=grid):
             outcome.cancel()
             return  # built for a cloud that is no longer open
-        self.win.outer.status("spatial index ready (cached)" if cached else "spatial index ready",
+        self.page.window().status("spatial index ready (cached)" if cached else "spatial index ready",
                               workspace="mark", after=outcome)
         outcome.set_result(grid)
 
@@ -194,35 +194,35 @@ class CloudAccess(QObject):
         """Read the current index or await the build requested for this scan."""
         job = self._grid_job()
         if self._grid_ready(job):
-            return self.win.state.grid
+            return self.page.state.grid
         if self.on_grid_cache_read is not None and job not in self._grid_results:
             self.on_grid_cache_read()
         outcome = self._request_grid(job)
-        self.win.outer.status(
+        self.page.window().status(
             f"building spatial index ({len(job.points):,} pts, cell={job.cell:.1f} mm) — please wait ...",
             workspace="mark", owner=outcome
         )
         return (yield outcome)
 
     def prepare_display_points(self) -> np.ndarray:
-        if self.win.state.base_display_xyz is not None:
-            return self.win.state.base_display_xyz
-        state = self.win.state
+        if self.page.state.base_display_xyz is not None:
+            return self.page.state.base_display_xyz
+        state = self.page.state
         points = state.full_points
         configuration = display_key(state.settings.view)
 
         def report_decimation(count):
             backend = resolve_display_backend(state.settings.view.display_downsample_backend)
-            self.win.outer.status(f"decimating {count:,} points for display ({backend}) ...", workspace="mark")
+            self.page.window().status(f"decimating {count:,} points for display ({backend}) ...", workspace="mark")
 
         def publish(displayed):
             state.attach_to_cloud(points, display=displayed, display_key=configuration)
 
         result = prepare_display_points(
-            self.win.scans_panel.scan_cache_dir(), self.source_cloud_path(), len(points), lambda: points,
+            self.page.scans_panel.scan_cache_dir(), self.source_cloud_path(), len(points), lambda: points,
             configuration, on_decimate=report_decimation, on_computed=publish,
         )
         if result.cached:
             publish(result.points)
-            self.win.outer.status("display ready (cached)", workspace="mark")
+            self.page.window().status("display ready (cached)", workspace="mark")
         return state.base_display_xyz

@@ -183,15 +183,15 @@ def test_a_path_written_on_windows_resolves_on_macos_and_linux(tmp_path):
 
 
 def test_absolute_cloud_paths_are_never_joined_to_the_project():
-    win = PureWindowsPath(r"D:\survey\survey_project")
-    assert resolve_cloud_path(win, Scan("a", r"E:\ply\a.ply"), path_type=PureWindowsPath) == \
+    window = PureWindowsPath(r"D:\survey\survey_project")
+    assert resolve_cloud_path(window, Scan("a", r"E:\ply\a.ply"), path_type=PureWindowsPath) == \
         PureWindowsPath(r"E:\ply\a.ply")
-    assert resolve_cloud_path(win, Scan("a", "E:/ply/a.ply"), path_type=PureWindowsPath) == \
+    assert resolve_cloud_path(window, Scan("a", "E:/ply/a.ply"), path_type=PureWindowsPath) == \
         PureWindowsPath(r"E:\ply\a.ply")
-    assert resolve_cloud_path(win, Scan("a", r"\\server\share\a.ply"), path_type=PureWindowsPath) == \
+    assert resolve_cloud_path(window, Scan("a", r"\\server\share\a.ply"), path_type=PureWindowsPath) == \
         PureWindowsPath(r"\\server\share\a.ply")
     # a macOS absolute path read on Windows names that path (missing there), not D:\Volumes\...
-    p = resolve_cloud_path(win, Scan("a", "/storage/clouds/ply/a.ply"), path_type=PureWindowsPath)
+    p = resolve_cloud_path(window, Scan("a", "/storage/clouds/ply/a.ply"), path_type=PureWindowsPath)
     assert "survey" not in str(p) and str(p).replace("\\", "/").endswith("/storage/clouds/ply/a.ply")
     # and a Windows absolute path read on macOS is not put under the project either
     p = resolve_cloud_path("/survey/projects/example", Scan("a", r"E:\ply\a.ply"))

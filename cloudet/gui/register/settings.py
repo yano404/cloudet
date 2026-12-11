@@ -64,8 +64,8 @@ def _validate_pairing(settings):
 
 
 class RegisterSettings:
-    def __init__(self, win):
-        self.win = win
+    def __init__(self, window):
+        self.window = window
         self.draft = SettingsDraft()
         self.editors = {}
         self.defaults = {"r": RegistrationParams(), "v": RuleValues()}
@@ -77,7 +77,7 @@ class RegisterSettings:
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget()
         content = QVBoxLayout(body)
-        self.photo_exclusions = PhotoExclusions(win)
+        self.photo_exclusions = PhotoExclusions(window)
         self.photo_exclusions.changed.connect(self.changed)
         content.addWidget(self.photo_exclusions)
         for title, lines in GROUPS:
@@ -111,8 +111,8 @@ class RegisterSettings:
         self.apply_btn = QPushButton("Apply")
         self.apply_btn.setObjectName("primaryBtn")
         self.apply_btn.setToolTip("Use and save the values in this project. What you set by hand stays.")
-        self.restore_btn.clicked.connect(lambda: win.guard(self.restore))
-        self.apply_btn.clicked.connect(lambda: win.guard(self.apply))
+        self.restore_btn.clicked.connect(lambda: window.guard(self.restore))
+        self.apply_btn.clicked.connect(lambda: window.guard(self.apply))
         actions.addWidget(self.restore_btn)
         actions.addWidget(self.apply_btn)
         layout.addLayout(actions)
@@ -149,7 +149,7 @@ class RegisterSettings:
 
     def shown(self):
         if not self.draft.changes(self._values()):
-            self.load(self.win.project_state.view.settings)
+            self.load(self.window.project_state.view.settings)
 
     def load(self, settings):
         self.photo_exclusions.set_values(settings.registration.photogrammetry_exclude,
@@ -174,7 +174,7 @@ class RegisterSettings:
             return
         patch = self.draft.changes(self._values())
         self.dirty.setText(patch.pending_text())
-        self.apply_btn.setEnabled(bool(patch) and not self.win.files.read_only)
+        self.apply_btn.setEnabled(bool(patch) and not self.window.files.read_only)
         if patch:
             self.effect.clear()
 
@@ -184,7 +184,7 @@ class RegisterSettings:
             editor.setValue(getattr(self.defaults[section], key))
 
     def apply(self):
-        window = self.win
+        window = self.window
         files = window.files
         files.require_editable()
         if self.draft.saved is None:
@@ -217,7 +217,7 @@ class RegisterSettings:
     def _show_effect(self, settings, result):
         if self.draft.saved == settings and not self.draft.changes(self._values()):
             self.effect.setText("\n".join(line for line in result.splitlines() if "Count unavailable" in line))
-            self.win.status(result, 12000)
+            self.window.status(result, 12000)
 
 
 _LABELS = {

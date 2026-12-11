@@ -23,9 +23,9 @@ ORANGE, RED = QColor("#b45309"), QColor("#b00020")
 class CompareView(QWidget):
     """Show how two saved solutions differ, in a table and in 3D."""
 
-    def __init__(self, win):
+    def __init__(self, window):
         super().__init__()
-        self.win = win
+        self.window = window
         lay = QVBoxLayout(self)
         self.head = QLabel("Choose two solutions in the Solutions tab.")
         self.head.setWordWrap(True)
@@ -37,7 +37,7 @@ class CompareView(QWidget):
         self.align_tip = ("How the two solutions are put on each other before each scan's difference: "
                           "least squares over each scan's box corners and centre, or the fixed scan's pose.")
         self.align.setToolTip(self.align_tip)
-        self.align.currentTextChanged.connect(lambda _t: self.win.guard(self.realign))
+        self.align.currentTextChanged.connect(lambda _t: self.window.guard(self.realign))
         row.addWidget(self.align)
         self.common = QLabel("")
         self.common.setWordWrap(True)
@@ -48,7 +48,7 @@ class CompareView(QWidget):
         self.moved = self._table(("scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"),
                                  sortable=True)
         self.moved.horizontalHeader().setStretchLastSection(False)
-        self.moved.itemSelectionChanged.connect(lambda: self.win.guard(self._row_chosen))
+        self.moved.itemSelectionChanged.connect(lambda: self.window.guard(self._row_chosen))
         self.moved_head = QLabel("")
         self.moved_head.setObjectName("muted")
         page = QWidget()
@@ -155,7 +155,7 @@ class CompareView(QWidget):
                     rows.append((what, "—", why, ""))
                 else:
                     rows.append((what, f"{t_.chi2:.1f} / {t_.dof}", f"{t_.p:.2g}",
-                                 {"strong": "red", "suspect": "orange", "ok": ""}[self.win.project_state.view.settings.rules.test_level(t_.p)]))
+                                 {"strong": "red", "suspect": "orange", "ok": ""}[self.window.project_state.view.settings.rules.test_level(t_.p)]))
         return rows or [("nothing left out by one and used by the other", "", "", "")]
 
     @staticmethod
@@ -197,11 +197,11 @@ class CompareView(QWidget):
 
     def show_arrows(self, keep_camera: bool = False) -> None:
         """Show the comparison on Solutions and restyle its selection in place."""
-        if self._geometry is None or self.win.register_panes.tabs.currentWidget() is not self.win.register_panes.solutions_tab.page:
+        if self._geometry is None or self.window.register_panes.tabs.currentWidget() is not self.window.register_panes.solutions_tab.page:
             return
         fit = CameraFit.KEEP if keep_camera else CameraFit.SCANS
         scene = self._geometry.highlight(self.chosen(), fit)
-        view = self.win.placed_view
+        view = self.window.placed_view
         if self._shown_scene is not None and view.content is self._shown_scene:
             view.restyle(scene)
         else:

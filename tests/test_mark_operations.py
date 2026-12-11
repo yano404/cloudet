@@ -102,7 +102,7 @@ def test_double_click_keeps_the_open_cloud(qtbot, window, project):
     host.groups_panel.tree.itemDoubleClicked.emit(row, 0)
 
     assert host.state.full_points is opened_points
-    assert not host.outer.job_queue.sequence.busy
+    assert not host.window().job_queue.sequence.busy
 
 
 @pytest.mark.rendering

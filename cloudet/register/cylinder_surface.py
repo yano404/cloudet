@@ -44,8 +44,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
                     progress=None, cache=None):
     """A cylinder face's Review: each scan's source points near the cylinder (within ``band_mm`` of it, over the
     face's arc and length) as u = the length along its circumference, v = the position along its axis, h = the
-    radial difference ρ − r (the cylinder fitted to the ICP's points); the two scans compared as the old window
-    compares scans on a face (:func:`cloudet.register.face_comparison.compare_scans`: d per 5 mm bin). The predicted
+    radial difference ρ − r (the cylinder fitted to the ICP's points); the two scans compared on the unrolled surface (:func:`cloudet.register.face_comparison.compare_scans`: d per 5 mm bin). The predicted
     1σ of a plane's Review is not given for a cylinder (its geometry is a plane's)."""
     from cloudet.register.face_crops import CropCache, read_crop
     from cloudet.register.constants import GAP_MIN_POINTS as MIN_POINTS

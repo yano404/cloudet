@@ -1,4 +1,4 @@
-"""Operations for editing the new window's objects and face assignments."""
+"""Edit objects and face assignments."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ OPS = ("rename object", "rename face", "move photo", "move face", "apply split",
 
 
 def proposal_flag(pr: dict) -> str:
-    """The new window's words for a split proposed (the tree's second column; the old window keeps its own)."""
+    """Describe a possible split in the face tree."""
     offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
     n = len(offs)
     if pr.get("parallel"):

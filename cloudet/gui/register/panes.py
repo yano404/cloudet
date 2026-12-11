@@ -90,7 +90,7 @@ class RegisterPanes:
         cb.addWidget(self.card)
         from PySide6.QtWidgets import QAbstractItemView, QTableWidget
 
-        self.card_table = QTableWidget(0, 0)  # a table on the card (R3: an overlap's faces), shown when given
+        self.card_table = QTableWidget(0, 0)  # Show the faces of the selected overlap.
         self.card_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.card_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.card_table.setSelectionMode(QAbstractItemView.SingleSelection)

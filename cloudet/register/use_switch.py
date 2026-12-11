@@ -1,17 +1,4 @@
-"""One way to say whether an observation is used (layout design 12-02: the use check of the OBSERVATIONS table), saved
-where each kind keeps it:
-
-* an ICP overlap: registration/excluded_edges.json (left out: recorded with the date; the reason optional);
-* a cone: its observation's use in markers.json (through the reference points: references.json keeps the edit,
-  when and the value before; saved only over the cones as read);
-* a sticker: its observation's use in markers.json (Mark's next export keeps a sticker set not used while its
-  circle gives the same point); saved only over the file as read;
-* a photogrammetry point: its pair with a sticker excluded / used again in photogrammetry_matches.json (the
-  history keeps when and the pair before).
-
-The note is the optional reason: an overlap's recorded reason, a cone's or a sticker's note, the pair's note.
-Every change applies at the next Adjust.
-"""
+"""Change an observation's use while preserving the other recorded inputs."""
 
 from __future__ import annotations
 

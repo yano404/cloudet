@@ -86,12 +86,12 @@ def test_project_open_opens_the_fixed_scan_with_its_cloud(open_mark, tmp_path):
     """The scan shown as open is: its groups and its cloud."""
     root = write_scan_project(tmp_path)
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
-    win = open_mark(root)
-    assert win.state.open_scan == "scan_5"
-    assert len(win.state.full_points) == 100
-    assert len(win.edits.groups) == 1 and win.edits.groups[0]["fit"]["circles"]
-    open_scan(win, "scan_5")  # Open again: the same cloud, kept
-    assert len(win.state.full_points) == 100 and len(win.edits.groups) == 1
+    window = open_mark(root)
+    assert window.state.open_scan == "scan_5"
+    assert len(window.state.full_points) == 100
+    assert len(window.edits.groups) == 1 and window.edits.groups[0]["fit"]["circles"]
+    open_scan(window, "scan_5")  # Open again: the same cloud, kept
+    assert len(window.state.full_points) == 100 and len(window.edits.groups) == 1
 
 
 @pytest.mark.rendering
@@ -100,35 +100,35 @@ def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(open
     root = write_scan_project(tmp_path)
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
     (root / "ply" / "scan_5.ply").rename(root / "ply" / "away.ply")
-    win = open_mark(root)
-    assert win.state.open_scan == "scan_5" and len(win.state.full_points) == 0 and len(win.edits.groups) == 1
-    assert any("groups only, its cloud is not found" in m for m in win.status_messages)
+    window = open_mark(root)
+    assert window.state.open_scan == "scan_5" and len(window.state.full_points) == 0 and len(window.edits.groups) == 1
+    assert any("groups only, its cloud is not found" in m for m in window.status_messages)
 
 
 @pytest.mark.rendering
 def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
     root = tmp_path / "new"
     root.mkdir()
-    win = open_mark(root)
-    assert not scan_rows(win)
-    assert not win.scan_import.import_action.isEnabled() and win.scan_import.add_files_action.isEnabled()
+    window = open_mark(root)
+    assert not scan_rows(window)
+    assert not window.scan_import.import_action.isEnabled() and window.scan_import.add_files_action.isEnabled()
 
     data = tmp_path / "data"
     data.mkdir()
     for k in (5, 6):
         write_ply_xyz(data / f"s_{k}.ply", np.zeros((20 + k, 3)))
-    assert win.scan_import.add_clouds(ply_files_in(data), confirm=False) == ["scan_5", "scan_6"]
-    assert win.state.open_scan == "scan_5" and len(win.state.full_points) == 25
-    assert win.state.project_dir == scan_dir(root, "scan_5") and win.scan_import.import_action.isEnabled()
-    assert list(scan_rows(win)) == ["scan_5", "scan_6"]
+    assert window.scan_import.add_clouds(ply_files_in(data), confirm=False) == ["scan_5", "scan_6"]
+    assert window.state.open_scan == "scan_5" and len(window.state.full_points) == 25
+    assert window.state.project_dir == scan_dir(root, "scan_5") and window.scan_import.import_action.isEnabled()
+    assert list(scan_rows(window)) == ["scan_5", "scan_6"]
 
-    win.scan_import.open_startup_cloud(data / "s_6.ply")
-    assert win.state.open_scan == "scan_6" and len(win.state.full_points) == 26
+    window.scan_import.open_startup_cloud(data / "s_6.ply")
+    assert window.state.open_scan == "scan_6" and len(window.state.full_points) == 26
     write_ply_xyz(data / "s_7.ply", np.zeros((27, 3)))
-    win.scan_import.open_startup_cloud(data / "s_7.ply")
-    assert win.state.open_scan == "scan_6" and list(scan_rows(win)) == ["scan_5", "scan_6", "scan_7"]
-    open_scan(win, "scan_7")
-    assert win.state.open_scan == "scan_7" and len(win.state.full_points) == 27
+    window.scan_import.open_startup_cloud(data / "s_7.ply")
+    assert window.state.open_scan == "scan_6" and list(scan_rows(window)) == ["scan_5", "scan_6", "scan_7"]
+    open_scan(window, "scan_7")
+    assert window.state.open_scan == "scan_7" and len(window.state.full_points) == 27
 
 
 @pytest.mark.rendering
@@ -138,9 +138,9 @@ def test_an_older_single_scan_folder_opens_as_a_project_without_scans(open_mark,
     d = tmp_path / "single"
     write_saved_features(d, [])
     before = {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()}
-    win = open_mark(d)
-    assert win.outer.project_state.view.root == d and win.scans_panel.project_scan_ids() == []
-    assert not win.scans_panel.has_dirty_groups()
-    assert any("older single-scan project" in m for m in win.status_messages)
-    assert win.outer.close()
+    window = open_mark(d)
+    assert window.window().project_state.view.root == d and window.scans_panel.project_scan_ids() == []
+    assert not window.scans_panel.has_dirty_groups()
+    assert any("older single-scan project" in m for m in window.status_messages)
+    assert window.window().close()
     assert {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()} == before
