@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import numpy as np
 from cloudet.core.circle import Circle
+from cloudet.core.constants import ANNULUS_RADIAL_CELLS, ANNULUS_SECTORS
 
 
 SIGMA_FLOOR_MM = 0.01
@@ -126,14 +127,20 @@ class FaceCloud:
         return self.uvh[np.asarray(idx, dtype=np.int64)]
 
 
-def _occupancy(d: np.ndarray, ang: np.ndarray, r0: float, r1: float, n_ang: int = 24, n_rad: int = 4) -> float:
-    """Fraction of (angle × radius) cells of the annulus ``r0..r1`` with points."""
-    m = (d >= r0) & (d < r1)
-    if not m.any():
-        return 0.0
-    a = np.floor((ang[m] + np.pi) / (2 * np.pi / n_ang)).astype(np.int64) % n_ang
-    r = np.clip(((d[m] - r0) / (r1 - r0) * n_rad).astype(np.int64), 0, n_rad - 1)
-    return float(np.unique(a * n_rad + r).size) / (n_ang * n_rad)
+def occupied_annulus_cells(distance, angle, inner, outer):
+    """Return the occupied angular and radial cells in the annulus [inner, outer)."""
+    keep = (distance >= inner) & (distance < outer)
+    sectors = np.floor((angle[keep] + np.pi) / (2 * np.pi / ANNULUS_SECTORS)).astype(np.int64) % ANNULUS_SECTORS
+    radii = np.clip(((distance[keep] - inner) / (outer - inner) * ANNULUS_RADIAL_CELLS).astype(np.int64),
+                    0, ANNULUS_RADIAL_CELLS - 1)
+    cells = np.zeros((ANNULUS_SECTORS, ANNULUS_RADIAL_CELLS), dtype=bool)
+    cells[sectors, radii] = True
+    return cells
+
+
+def _occupancy(distance, angle, inner, outer) -> float:
+    cells = occupied_annulus_cells(distance, angle, inner, outer)
+    return float(np.count_nonzero(cells)) / cells.size
 
 
 def fit_ring_plane(uvh: np.ndarray, center, r_in: float, r_out: float):

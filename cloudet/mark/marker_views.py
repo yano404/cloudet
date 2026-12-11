@@ -4,11 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.core.circular_feature import FaceCloud, FeatureFrame, fit_ring_plane
-
-
-SECTOR_COUNT = 24
-RADIAL_CELLS = 4
+from cloudet.core.circular_fitting import FaceCloud, FeatureFrame, fit_ring_plane, occupied_annulus_cells
+from cloudet.core.constants import ANNULUS_SECTORS
 
 
 @dataclass(frozen=True)
@@ -24,11 +21,8 @@ class MarkerLocation:
 
 def direction_counts(distance, angle, inner, outer):
     """The fit's occupancy grid, reduced to the occupied radii in each direction."""
-    keep = (distance >= inner) & (distance < outer)
-    sectors = np.floor((angle[keep] + np.pi) / (2 * np.pi / SECTOR_COUNT)).astype(np.int64) % SECTOR_COUNT
-    radii = np.clip(((distance[keep] - inner) / (outer - inner) * RADIAL_CELLS).astype(np.int64), 0, RADIAL_CELLS - 1)
-    cells = np.bincount(sectors * RADIAL_CELLS + radii, minlength=SECTOR_COUNT * RADIAL_CELLS)
-    return tuple(map(int, np.count_nonzero(cells.reshape(SECTOR_COUNT, RADIAL_CELLS), axis=1)))
+    cells = occupied_annulus_cells(distance, angle, inner, outer)
+    return tuple(map(int, np.count_nonzero(cells, axis=1)))
 
 
 def _marker_view(cloud, marker, params):
@@ -43,7 +37,7 @@ def _marker_view(cloud, marker, params):
     ring = direction_counts(distance, angle, ring_inner, ring_outer)
     datum = fit_ring_plane(points, center, ring_inner, ring_outer)
     if datum is None:
-        return (0,) * SECTOR_COUNT, ring
+        return (0,) * ANNULUS_SECTORS, ring
 
     a, b, c = datum[0]
     height = points[:, 2] - (a * points[:, 0] + b * points[:, 1] + c)

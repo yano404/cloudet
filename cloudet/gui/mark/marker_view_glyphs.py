@@ -4,11 +4,11 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import QLabel, QStyle, QStyledItemDelegate
 
-from cloudet.mark.marker_views import SECTOR_COUNT
+from cloudet.core.constants import ANNULUS_RADIAL_CELLS, ANNULUS_SECTORS
 
 
-SECTOR_DEGREES = 360 // SECTOR_COUNT
-_LEGEND_BANDS = ((0,) * 6 + (2,) * 4 + (4,) * 14, (4,) * SECTOR_COUNT)
+SECTOR_DEGREES = 360 // ANNULUS_SECTORS
+_LEGEND_BANDS = ((0,) * 6 + (2,) * 4 + (ANNULUS_RADIAL_CELLS,) * 14, (ANNULUS_RADIAL_CELLS,) * ANNULUS_SECTORS)
 
 
 class MarkerViewDelegate(QStyledItemDelegate):

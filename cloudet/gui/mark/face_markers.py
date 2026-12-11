@@ -22,7 +22,8 @@ from cloudet.data.schema import plane_from_json
 from cloudet.mark.stickers import is_marker_circle
 from cloudet.gui.mark.marker_quality import sigma_text
 from cloudet.gui.mark.marker_view_glyphs import MarkerViewDelegate, SECTOR_DEGREES
-from cloudet.mark.marker_views import MarkerLocation, SECTOR_COUNT, measure_marker_views
+from cloudet.core.constants import ANNULUS_SECTORS
+from cloudet.mark.marker_views import MarkerLocation, measure_marker_views
 from cloudet.gui.mark.entity_labels import circle_label
 
 __all__ = ["FaceMarkers"]
@@ -289,7 +290,7 @@ class FaceMarkers(QTableWidget):
             name.setData(Qt.UserRole + 1, marker.name)
             name.setToolTip(f"{marker.name}\nSave as {marker.export}" if marker.export else marker.name)
             pos = _SortCell(f"{marker.u:.1f}, {marker.v:.1f}", (marker.u, marker.v))
-            view = _SortCell("", (SECTOR_COUNT + 1, SECTOR_COUNT + 1))
+            view = _SortCell("", (ANNULUS_SECTORS + 1, ANNULUS_SECTORS + 1))
             view.setFlags(view.flags() & ~Qt.ItemIsEditable)
             self.setItem(row, 0, view)
             status = QTableWidgetItem("Warning" if marker.warnings else "OK")

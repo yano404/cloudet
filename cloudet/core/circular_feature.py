@@ -44,7 +44,6 @@ from cloudet.core.circular_fitting import (
     FaceCloud,
     FeatureFrame,
     SIGMA_FLOOR_MM,
-    _occupancy,
     fit_circular_feature,
     fit_ring_plane,
 )

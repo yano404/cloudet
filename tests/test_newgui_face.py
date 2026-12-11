@@ -259,16 +259,14 @@ def test_mark_3d_gear_applies_only_point_sizes(qtbot, mark_window, qapp):
     assert not settings.plot_settings.popup.isVisible()
 
 
-def test_view_sectors_keep_the_map_directions_and_match_fit_occupancy():
+def test_view_sectors_keep_the_map_directions():
     from cloudet.mark.marker_views import direction_counts
-    from cloudet.core.circular_feature import _occupancy
 
     distance, angle = np.meshgrid([0.65, 0.75, 0.85, 0.95], np.deg2rad(np.arange(-172.5, 180, 15)))
     # A gap toward negative u is missing on the left of both the map and the drawing.
     keep = np.cos(angle) > 0
     counts = direction_counts(distance[keep], angle[keep], 0.6, 1.0)
     assert counts == (0,) * 6 + (4,) * 12 + (0,) * 6
-    assert sum(counts) / 96 == _occupancy(distance[keep], angle[keep], 0.6, 1.0)
 
 
 @pytest.mark.rendering
