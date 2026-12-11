@@ -52,8 +52,26 @@ def run_survey(project, *, solution="", recipe_path=None, required_face=None) ->
     return SurveyRun(measured, comparisons, assembly, saved, reads)
 
 
-def refit_active_survey(project):
-    """Update the active adjustment's saved survey and return its validated view."""
+def refit_active_survey(project, *, stale_solution=None):
+    """Update the active survey, optionally only if a named adjustment has stale results."""
     with project_writer(project):
-        run_survey(project)
+        recipe_path = None
+        if stale_solution is not None:
+            record = load_active_survey(project)
+            if record is None or record.is_current or record.solution.identity != stale_solution:
+                return record
+            recipe_path = _stored_recipe(project, record)
+        run_survey(project, recipe_path=recipe_path)
         return load_active_survey(project)
+
+
+def _stored_recipe(project, record):
+    for item in record.inputs:
+        if "recipe_selection" in item:
+            path = Path(item["recipe_selection"])
+            if path.is_absolute():
+                raise InvalidMeasurement("The saved recipe selection is not project-relative.")
+            if path == Path("objects", "measure_recipe.json"):
+                return None
+            return Path(project) / path
+    return None

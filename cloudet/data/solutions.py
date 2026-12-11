@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cloudet.data.files import project_writer
+from cloudet.data.calculation_values import VALUE_VERSION
 from cloudet.data.input_versions import INPUTS, input_versions, observation_version_changes
 from cloudet.data.objects import now
 from cloudet.data.osfiles import glob_files
@@ -94,6 +95,8 @@ def check_solution(root: str | Path, run: Solution) -> tuple[bool, list[InputChe
     """Whether a solution is stale (any input not the same as it used, or not readable now), and each input's
     check."""
     observations = run.extra.get("observation_versions")
+    if observations and any(isinstance(value, str) and value.startswith(VALUE_VERSION) for value in observations.values()):
+        return _check_calculation_inputs(root, run, observations)
     cur = input_versions(root, index_only=observations is not None, photo_objects="photo_objects" in run.inputs)
     if observations is not None:
         changes = observation_version_changes(root, observations)
@@ -122,3 +125,17 @@ def check_solution(root: str | Path, run: Solution) -> tuple[bool, list[InputChe
             st = "same" if a.get("sha256") == b.get("sha256") else "changed"
         out.append(InputCheck(kind, st, a, b))
     return any(c.status != "same" for c in out), out
+
+
+def _check_calculation_inputs(root, run, observations):
+    changes = observation_version_changes(root, observations)
+    checks = []
+    for kind, path in INPUTS.items():
+        if kind == "photo_objects" and "photo_objects" not in run.inputs:
+            continue
+        related = {state for observed, state in changes.items() if observed == path or observed.startswith(path + "/")}
+        status = "unreadable" if "unreadable" in related else "changed" if related else "same"
+        then = run.inputs.get(kind, {"path": None})
+        now = then if status == "same" else {"path": path}
+        checks.append(InputCheck(kind, status, then, now))
+    return bool(changes), checks

@@ -5,11 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from functools import partial
+from os.path import abspath
 from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version
 from cloudet.data.files import content_digest, json_bytes, read_bytes
 from cloudet.data.osfiles import glob_files
+from cloudet.data.records import record_inputs
 
 
 # input -> the file (or folder) it is read from
@@ -118,30 +122,59 @@ def _is_observation(relative: str) -> bool:
     return relative in _OBSERVATION_PATHS or relative.startswith(INPUTS["overlaps"] + "/")
 
 
-def _observation_digest(relative: str, data: bytes | None) -> str | None:
+def _observation_digest(root, relative: str, data: bytes | None, expected=None) -> str | None:
+    if expected is None or (isinstance(expected, str) and expected.startswith(VALUE_VERSION)):
+        return calculation_input_version(root, relative, data)
     kind = next((name for name in ("scans", "photo_objects") if INPUTS[name] == relative), "")
     return None if data is None else _input_digest(data, kind)
 
 
-def observation_version_changes(root: str | Path, versions: dict[str, str | None]) -> dict[str, str]:
-    """Compare recorded observation paths to today's bytes, reporting changed or unreadable entries.
-
-    A null version means the input was absent. The ICP version covers its index and payloads read
-    in that operation. Settings and exclusions are compared separately from those observations.
-    """
+def _version_changes(root, versions, digest):
     changed = {}
     for relative, expected in versions.items():
-        path = Path(root) / relative
         try:
-            current = _observation_digest(relative, read_bytes(path))
-        except FileNotFoundError:
-            current = None
+            try:
+                data = read_bytes(Path(root) / relative)
+            except FileNotFoundError:
+                data = None
+            current = digest(relative, data, expected)
         except (OSError, ValueError):
             changed[relative] = "unreadable"
             continue
         if current != expected:
             changed[relative] = "changed"
     return changed
+
+
+def observation_version_changes(root: str | Path, versions: dict[str, str | None]) -> dict[str, str]:
+    """Compare the recorded observation versions, including those saved by older versions."""
+    return _version_changes(root, versions, partial(_observation_digest, root))
+
+
+def measurement_provenance(root, records):
+    """Describe a measured input both as read and by its calculation values."""
+    root = Path(root).resolve()
+    versions = record_inputs(root, records)
+    for version in versions:
+        relative = version["path"]
+        data = records[Path(abspath(root / relative))]
+        signature = calculation_input_version(root, relative, data, measurement=True, byte_digest=version["digest"])
+        if signature is not None:
+            version["values"] = signature
+    return versions
+
+
+def measurement_version_changes(root, provenance):
+    """Find changes that can invalidate a saved measurement."""
+    versions = {entry["path"]: entry.get("values", entry["digest"] if entry.get("present", True) else None)
+                for entry in provenance}
+
+    def digest(relative, data, expected):
+        if isinstance(expected, str) and expected.startswith(VALUE_VERSION):
+            return calculation_input_version(root, relative, data, measurement=True)
+        return None if data is None else content_digest(data)
+
+    return _version_changes(root, versions, digest)
 
 
 class AdjustmentInputsUnavailable(CalculationRefused):
@@ -167,7 +200,7 @@ class InputSnapshot:
 
     def observation_versions(self) -> dict[str, str | None]:
         """Return the versions of precisely the observation records this calculation read."""
-        return {relative: _observation_digest(relative, data)
+        return {relative: _observation_digest(self.root, relative, data)
                 for relative, data in self._observations().items()}
 
     def require(self, provenance: list[dict], *, observations: dict | None = None) -> None:
@@ -178,7 +211,9 @@ class InputSnapshot:
             actual = {relative: None if data is None else content_digest(data)
                       for relative, data in self._observations().items()}
         else:
-            expected, actual = observations, self.observation_versions()
+            expected = observations
+            actual = {relative: _observation_digest(self.root, relative, data, expected.get(relative))
+                      for relative, data in self._observations().items()}
         if not expected:
             raise AdjustmentInputsUnavailable("the solution has no verifiable inputs; Adjust again")
         for relative in sorted(expected.keys() | actual.keys()):

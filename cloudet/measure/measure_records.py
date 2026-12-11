@@ -1,13 +1,15 @@
 """Store and compare the results indexed by their solved adjustment."""
 
 from dataclasses import asdict, dataclass
+from os.path import abspath
 from pathlib import Path
 import re
 
 import numpy as np
 
 from cloudet.core.plane import Plane
-from cloudet.data.files import capture_reads, file_digest_if_readable, project_reader, track_publications
+from cloudet.data.files import capture_reads, project_reader, track_publications
+from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.records import read_record, write_record
 from cloudet.data.registration_files import load_registration
@@ -116,7 +118,7 @@ def save_measure_results(project, measured, comparisons, assembly, reads: Survey
     path = _results_path(project, measured.solution.identity)
     validate_survey_record(body, measured.solution.identity)
     with track_publications(lambda _staged, _destination: reads.require_current()):
-        return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.provenance())
+        return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.measurement_inputs())
 
 
 def select_recorded_solution(project, selection):
@@ -154,17 +156,18 @@ def load_active_survey(project) -> RecordedSurvey | None:
 def _changed_inputs(project, inputs):
     if not inputs:
         return ("input versions were not recorded",)
-    root = Path(project)
-    changed = []
+    root = Path(project).resolve()
+    changed = {Path(path).name for path in measurement_version_changes(root, inputs)}
     for version in inputs:
-        path = root / version["path"]
-        if version.get("present", True):
-            matches = file_digest_if_readable(path) == version["digest"]
-        else:
-            matches = not path.exists()
-        if not matches:
-            changed.append(path.name)
-    return tuple(dict.fromkeys(changed))
+        if "recipe_selection" in version:
+            selected = root / version["recipe_selection"]
+            try:
+                unchanged = selected.resolve() == Path(abspath(root / version["path"]))
+            except (OSError, RuntimeError):
+                unchanged = False
+            if not unchanged:
+                changed.add(selected.name)
+    return tuple(sorted(changed))
 
 
 def _read_measure_record(project, solution):

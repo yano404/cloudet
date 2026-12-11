@@ -69,7 +69,27 @@ class FaceDetails:
         if worker.error is not None:
             self.window.status(f"Could not read Measure results: {worker.error}", workspace="measure")
             return
-        self.show_record(worker.result)
+        record = worker.result
+        self.show_record(record)
+        if record is None or record.is_current or self.window.files.read_only:
+            return
+        root = self.project.view.root
+        self.window.status("Measure inputs changed. Recalculating …", workspace="measure")
+        self.window.job_queue.sequence.start(
+            "Measure changed inputs", self._refit_stale_steps(root, record.solution.identity),
+            snapshot=lambda: self.project.view.input_revision,
+            apply=lambda deliver: self.window.guard(deliver, completing=True),
+        )
+
+    def _refit_stale_steps(self, root, identity):
+        try:
+            record = yield partial(refit_active_survey, root, stale_solution=identity)
+        except (OSError, ValueError) as error:
+            self.window.status(f"Measure could not recalculate: {error}", workspace="measure")
+            return
+        self.show_record(record)
+        if record is not None and record.is_current:
+            self.window.status("Measure recalculated for the current inputs.", workspace="measure")
 
     def show_record(self, record):
         """Refresh the current selection after new results have been adopted."""

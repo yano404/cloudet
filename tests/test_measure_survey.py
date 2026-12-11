@@ -242,3 +242,33 @@ def test_retargeting_during_verification_preserves_the_saved_result(linked_recip
     with pytest.raises(InvalidMeasurement, match="selected.json changed its target"):
         run_survey(project, recipe_path=selected)
     assert saved.read_bytes() == previous
+
+
+def test_edit_history_does_not_expire_the_measurement(tmp_path):
+    from cloudet.data.objects import load_objects, save_objects
+    from cloudet.measure.measure_records import load_active_survey
+
+    picked_project(tmp_path)
+    run = run_survey(tmp_path)
+    before = run.saved.read_bytes()
+
+    save_objects(tmp_path, load_objects(tmp_path))
+
+    assert load_active_survey(tmp_path).is_current
+    assert run.saved.read_bytes() == before
+
+
+def test_refitting_a_survey_uses_its_selected_recipe(linked_recipe):
+    from cloudet.measure.measure_records import load_active_survey
+    from cloudet.measure.survey_workflow import refit_active_survey
+    from cloudet.register.object_edits import edit_objects
+
+    project, selected, _ = linked_recipe
+    run_survey(project, recipe_path=selected)
+    before = load_active_survey(project)
+    edit_objects(project, "assume face error", "front", 0.05)
+
+    after = refit_active_survey(project, stale_solution=before.solution.identity)
+
+    assert after.body["assembly"]["recipe"] == before.body["assembly"]["recipe"]
+    assert after.is_current

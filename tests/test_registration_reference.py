@@ -509,3 +509,36 @@ def test_exhausting_vce_keeps_the_solution_out_of_measure(tmp_path):
     with pytest.raises(ValueError, match="did not converge"):
         use_in_measure(root, result.saved_solution_id)
     assert load_registration(root)["adjustment_id"] == active_id
+
+
+def test_matching_the_same_points_keeps_the_adjustment_current(tmp_path):
+    from cloudet.register.photo_matching import match_project
+    from cloudet.register.solution_store import keep_solution, solution_stale
+
+    root = _project(tmp_path)
+    adjust_project(root, HELD)
+    match_project(root, HELD)
+    result = adjust_project(root, HELD, save=False)
+    solution, _ = keep_solution(root, result, result.snapshot.versions())
+
+    match_project(root, HELD)
+
+    assert solution_stale(root, solution) == (False, [])
+
+
+def test_restoring_an_observations_use_restores_the_adjustments_inputs(tmp_path):
+    from cloudet.data.markers import load_markers
+    from cloudet.register.solution_store import keep_solution, solution_stale
+    from cloudet.register.use_switch import set_use
+
+    root = _project(tmp_path)
+    result = adjust_project(root, HELD, save=False)
+    solution, _ = keep_solution(root, result, result.snapshot.versions())
+    cone = next(row for row in load_markers(root).observations if row.kind == "cone" and row.use)
+    key = "cone", cone.scan, cone.marker
+
+    set_use(root, key, False, "leave out during inspection")
+    assert solution_stale(root, solution)[0]
+    set_use(root, key, True)
+
+    assert solution_stale(root, solution) == (False, [])

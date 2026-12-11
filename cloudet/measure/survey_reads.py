@@ -2,9 +2,11 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from os.path import relpath
 from pathlib import Path
 
 from cloudet.data.files import content_digest, file_digest_if_readable
+from cloudet.data.input_versions import measurement_provenance
 from cloudet.data.records import record_inputs
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
@@ -49,6 +51,14 @@ class SurveyReadSet:
     def provenance(self):
         """Describe the versions in the saved result's provenance header."""
         return record_inputs(self.root, self.records)
+
+    def measurement_inputs(self):
+        """Record values used for freshness checks and the original recipe selection."""
+        versions = measurement_provenance(self.root, self.records)
+        for version in versions:
+            if self.recipe is not None and version["path"] == Path(relpath(self.recipe.target, self.root)).as_posix():
+                version["recipe_selection"] = Path(relpath(self.recipe.selected, self.root)).as_posix()
+        return versions
 
     def require_current(self):
         """Refuse publication if a file used by this measurement no longer matches."""
