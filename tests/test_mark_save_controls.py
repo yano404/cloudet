@@ -67,8 +67,8 @@ def test_save_all_is_available_when_another_scan_has_edits(picked_in_first_scan)
     assert not browser.save_all_btn.isEnabled()
 
 
-def test_dirty_badge_stays_with_the_edited_scan(picked_in_first_scan):
+def test_unsaved_badge_stays_with_the_edited_scan(picked_in_first_scan):
     tree = picked_in_first_scan.groups_panel.tree
     badges = {tree.topLevelItem(row).text(0).split()[0] for row in range(tree.topLevelItemCount())
-              if "dirty" in tree.topLevelItem(row).text(1)}
+              if "unsaved" in tree.topLevelItem(row).text(1)}
     assert badges == {"scan_1"}

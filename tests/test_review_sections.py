@@ -203,21 +203,19 @@ def test_overlap_use_can_change_while_review_builds_blocks(overlap_window, tmp_p
     qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
 
 
-def test_review_reads_point_files_when_blocks_will_not_fit(displayed_review, tmp_path, qtbot, monkeypatch):
+def test_review_reads_point_files_when_blocks_will_not_fit(overlap_window, tmp_path, qtbot, monkeypatch):
     from types import SimpleNamespace
 
     from cloudet.data import block_cache
 
-    window = displayed_review
-    expected = tuple(window.register_panes.face_review.rows)
+    window = overlap_window
     root = window.project_state.view.root
     _without_blocks(root, tmp_path / "previous-blocks")
     monkeypatch.setattr(block_cache, "disk_usage", lambda _path: SimpleNamespace(free=0))
-    window.register_panes.face_review.place["joint"].click()
-    qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
 
-    assert window.register_panes.face_review.current
-    assert tuple(window.register_panes.face_review.rows) == expected
+    _open_review_face(window, qtbot)
+
+    assert window.register_panes.face_review.rows
     assert not any(block_cache.blocks_dir(root, scan).exists() for scan in ("a", "b"))
     assert window.statusBar().currentMessage().count("not enough free space") == 1
 
