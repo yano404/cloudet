@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Callable
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -202,15 +205,23 @@ class WorkspaceLayout:
         QTimer.singleShot(0, self.window, settle)
 
 
+@dataclass(frozen=True)
+class WorkspaceEntry:
+    """Mount the central widget, prepare docks, then start work in their final layout."""
+
+    widget: QWidget
+    shown: Callable | None = None
+    prepare: Callable[[], Callable[[], None] | None] | None = None
+
+
 class WorkspaceNavigation:
     """Apply a workspace transition after the outgoing page accepts it."""
 
-    def __init__(self, selected, activate, may_enter, leave, pages):
+    def __init__(self, selected, activate, may_enter, leave):
         self.selected = selected
         self.activate = activate
         self.may_enter = may_enter
         self.leave = leave
-        self.pages = pages
 
     def select(self, current, requested):
         """Switch once, leaving the outgoing page active if the user cancels."""
@@ -219,8 +230,6 @@ class WorkspaceNavigation:
             return
         if current == requested:
             self.activate(requested, changed=False)
-            self.pages[requested](changed=False)
             return
         if self.leave(current):
             self.activate(requested, changed=True)
-            self.pages[requested](changed=True)

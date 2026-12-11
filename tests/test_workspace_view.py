@@ -1,7 +1,11 @@
 """The shared viewport and its unavailable-renderer behavior."""
 
+from threading import Event
+
 import pytest
 
+from cloudet.gui.common.scene_content import SceneContent
+from cloudet.gui.common.viewport_sessions import ViewPresentation
 from photo_testbed import make_photo_window, mark_window, qapp  # noqa: F401 - fixtures
 
 
@@ -63,8 +67,6 @@ def test_switching_workspaces_restores_each_camera(mark_window):
 
 @pytest.mark.rendering
 def test_returning_to_register_does_not_upload_the_previous_scene(mark_window, monkeypatch):
-    from cloudet.gui.common.scene_content import SceneContent
-
     window = mark_window
     view = window.view3d
     window.set_workspace("register")
@@ -82,6 +84,39 @@ def test_returning_to_register_does_not_upload_the_previous_scene(mark_window, m
 
     assert labels
     assert "Previous selection" not in labels
+
+
+@pytest.mark.rendering
+def test_inactive_display_read_cannot_replace_the_active_scene(make_photo_window, qtbot, monkeypatch):
+    from cloudet.data import scan_projects
+
+    window = make_photo_window()
+    window.show()
+    started, release = Event(), Event()
+    read_points = scan_projects.scan_display_xyz
+
+    def read(*args, **options):
+        started.set()
+        assert release.wait(10)
+        return read_points(*args, **options)
+
+    monkeypatch.setattr(scan_projects, "scan_display_xyz", read)
+    register = window.placed_view
+    register.show_focus(SceneContent(scans=("scan_1",), label="Register"))
+    try:
+        assert started.wait(10)
+        sessions = window.view_sessions
+        presentation = ViewPresentation(show_caption=True)
+        other = sessions.bind_placed(
+            presentation, window.project_state, window.job_queue, workspace="another",
+            can_cache=lambda: False, status=window.status, status_now=window.status_now,
+        )
+        sessions.select(presentation)
+        other.show_focus(SceneContent(label="Current scene"))
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: register.reads.worker is None)
+    assert window.view3d.caption.text().endswith("Current scene")
 
 
 @pytest.mark.rendering

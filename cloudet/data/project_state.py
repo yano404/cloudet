@@ -24,7 +24,6 @@ class ProjectView:
     transforms: dict[str, np.ndarray] = field(default_factory=dict)
     solution: str | None = None
     pending: tuple | None = None
-    visible_scans: tuple[str, ...] = ()
     input_revision: int = 0
 
 

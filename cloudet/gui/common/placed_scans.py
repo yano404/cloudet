@@ -27,7 +27,7 @@ class _CloudRead:
 class PlacedScans:
     """Keep the selected scene, its display clouds and the initial fit request."""
 
-    def __init__(self, viewport, state, queue, *, is_visible, can_cache, status, status_now):
+    def __init__(self, viewport, state, queue, *, points, workspace, is_visible, can_cache, status, status_now):
         self.viewport = viewport
         self.state = state
         self.queue = queue
@@ -36,20 +36,18 @@ class PlacedScans:
         self.status = status
         self.status_now = status_now
         self.content = None
-        self.points = {}
+        self.points = points
+        self.scans_shown: tuple[str, ...] = ()
+        self._purpose = f"display:{workspace}"
         self._failures = {}
         self.overlay_lines = []
         self._fit_when_ready = False
         self._selection = object()
         self.reads = queue.latest(
             JobPurpose.DISPLAY_POINTS, self._read_clouds, self._read_done,
-            current=self._read_is_current, remember=self._remember_clouds, report_as="Register 3D point read",
+            current=self._read_is_current, remember=self._remember_clouds,
+            report_as=f"{workspace.title()} 3D point read",
         )
-
-    @property
-    def scans_shown(self):
-        """Return the visible, placed scan IDs."""
-        return self.state.view.visible_scans
 
     def registered(self):
         """Return the placements in the current project view."""
@@ -61,7 +59,8 @@ class PlacedScans:
 
     def show_focus(self, content, *, preserve_scene=False):
         """Open a scene, or change visibility within the currently selected scene."""
-        self.viewport.cancel_selection()
+        if self.is_visible():
+            self.viewport.cancel_selection()
         if not preserve_scene:
             self._selection = object()
             self._failures.clear()
@@ -70,11 +69,9 @@ class PlacedScans:
         self.content = replace(content, fit=CameraFit.KEEP) if content is not None and self._fit_when_ready else content
         content = self.content or SceneContent()
         placed = content.transforms or self.registered()
-        self.state.update(visible_scans=tuple(scan for scan in content.scans if content.own_axes or scan in placed))
-        if self.viewport.scene is None:
-            self._set_caption()
-            return
-        self._request_clouds()
+        self.scans_shown = tuple(scan for scan in content.scans if content.own_axes or scan in placed)
+        if self.viewport.scene is not None:
+            self._request_clouds()
         self.redraw()
 
     def set_overlay_lines(self, lines):
@@ -85,10 +82,10 @@ class PlacedScans:
 
     def restyle(self, content):
         """Update marks or styles without reading scan clouds or changing the camera."""
-        self.viewport.cancel_selection()
         self.content = content
-        self._set_caption()
         if self.is_visible():
+            self.viewport.cancel_selection()
+            self._set_caption()
             self.viewport.restyle(self._scene_data())
 
     def _request_clouds(self):
@@ -97,10 +94,11 @@ class PlacedScans:
             self.reads.cancel()
             return
         view = self.state.view
-        request = self.state.request("display", missing, (view.settings.view,))
+        request = self.state.request(self._purpose, missing, (view.settings.view,))
         job = _CloudRead(view.root, missing, view.settings.view, request, self._selection)
         owner = self.reads.request(job)
-        self.status(f"Reading display points for {len(missing)} scans …", owner=owner)
+        if self.is_visible():
+            self.status(f"Reading display points for {len(missing)} scans …", owner=owner)
 
     def _read_is_current(self, job):
         return self.queue.accepts(job.request, lambda: (self.state.view.settings.view,))
@@ -122,6 +120,8 @@ class PlacedScans:
         else:
             warning = str(worker.error)
             self._failures.update(dict.fromkeys(job.scan_ids, warning))
+        if not self.is_visible():
+            return
         self.status_now("Drawing the display points …", after=job, owner=job)
         self.redraw()
         message = None if self.content is None else self.content.display_result
@@ -148,8 +148,10 @@ class PlacedScans:
 
     def redraw(self):
         """Present the current scene and use the initial fit once geometry is ready."""
+        if not self.is_visible():
+            return
         self._set_caption()
-        if not self.is_visible() or self.viewport.scene is None:
+        if self.viewport.scene is None:
             return
         data = self._scene_data()
         if self._fit_when_ready and self._ready_to_fit(data):

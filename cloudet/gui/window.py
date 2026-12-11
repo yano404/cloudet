@@ -15,10 +15,9 @@ from PySide6.QtWidgets import QApplication, QLabel, QMainWindow
 from cloudet.data.project_state import ProjectState
 from cloudet.gui.common.frame import (
     CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceLayout, WorkspaceNavigation,
-    WorkspaceKeys, WorkspacePages,
+    WorkspaceEntry, WorkspaceKeys, WorkspacePages,
 )
 from cloudet.gui.common.messages import WindowActions, WindowStatus
-from cloudet.gui.common.placed_scans import PlacedScans
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessions
 from cloudet.gui.mark.scene import MarkScene
@@ -79,9 +78,14 @@ class NewWindow(QMainWindow):
         self.dockset = DockSet(self)
         self.register_panes.build()
         self.layout_states = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS)
+        self._workspace_entries = {
+            "mark": WorkspaceEntry(self.view3d, prepare=self._prepare_mark),
+            "register": WorkspaceEntry(self.view3d, shown=self.register_panes.on_tab),
+            "measure": WorkspaceEntry(self.other_page, shown=self.files.reload_registration),
+        }
+        self.other_page.setText("Measure is not available in the window yet.")
         self.navigation = WorkspaceNavigation(
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
-            {"mark": self._enter_mark, "register": self._enter_register, "measure": self._enter_measure},
         )
         self._build_view_menu()
         self.status_line.show("Ready")
@@ -116,9 +120,8 @@ class NewWindow(QMainWindow):
         self.view3d = View3D(axes_options=placed.axes_options, axes_size=placed.axes_size,
                              receive_mark=placed.receive_mark)
         self.view_sessions = ViewportSessions(self.view3d, placed)
-        self.placed_view = PlacedScans(
-            self.view3d, self.project_state, self.job_queue,
-            is_visible=lambda: self.view_sessions.active is placed,
+        self.placed_view = self.view_sessions.bind_placed(
+            placed, self.project_state, self.job_queue, workspace="register",
             can_cache=lambda: not self.files.read_only, status=self.status, status_now=self.status_now,
         )
         self.mark_view = MarkScene(self.view3d, self.view_sessions)
@@ -197,50 +200,44 @@ class NewWindow(QMainWindow):
         if changed:
             self.status_line.clear()
         self._highlight_workspace(workspace)
+        self._show_workspace(self._workspace_entries[workspace], changed=changed)
 
-    def _enter_register(self, *, changed):
-        self.pages.setCurrentWidget(self.view3d)
-        if not self.layout_states.ready:
-            return
+    def _show_workspace(self, entry, *, changed):
+        shown = entry.shown
         if changed:
-            self.layout_states.enter("register")
-            self.register_panes.on_tab()
-
-    def _enter_mark(self, *, changed):
-        self.dockset.show_workspace("mark")
-        self._show_mark(changed)
-        self.mark_path.show()
-
-    def _enter_measure(self, *, changed):
-        self.dockset.show_workspace("measure")
-        self.pages.setCurrentWidget(self.other_page)
-        self.other_page.setText("Measure is not available in the window yet.")
-        if changed:
-            self.files.reload_registration()
+            self.dockset.show_workspace(self.workspace)
+            if entry.prepare is not None:
+                shown = entry.prepare()
+        self.pages.setCurrentWidget(entry.widget)
+        if changed and self.layout_states.ready:
+            if self.dockset.names_of(self.workspace):
+                self.layout_states.enter(self.workspace)
+            if shown is not None:
+                shown()
 
     def _update_workspace_menu(self, workspace):
         self.view_controls.select(workspace)
         for action in self.mark_project_actions:
             action.setVisible(workspace == "mark")
 
-    def _show_mark(self, changed: bool) -> None:
+    def _prepare_mark(self):
+        self.files.refresh_from_disk(precheck=False)
         first = self.mark_page is None
-        if first or changed:
-            self.files.refresh_from_disk(precheck=False)
         if first:
             self._build_mark_page()
+        return partial(self._show_mark, first)
+
+    def _show_mark(self, first: bool) -> None:
         host = self.mark_page
-        self.pages.setCurrentWidget(self.view3d)
-        if first or changed:
-            self.layout_states.enter("mark")
-            self.layout().activate()
-            self.pages.layout().activate()
-            if first:
-                host.start_project()
-            else:
-                host.stickers.refresh_marker_rows(reload_disk=True)
+        self.layout().activate()
+        self.pages.layout().activate()
+        if first:
+            host.start_project()
+        else:
+            host.stickers.refresh_marker_rows(reload_disk=True)
         self._show_mark_path()
         self.frame_label.setText("frame: the scan's own (as exported)")
+        self.mark_path.show()
 
     def _build_mark_page(self):
         from cloudet.gui.mark.page import MarkPage

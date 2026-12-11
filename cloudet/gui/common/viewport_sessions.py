@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .placed_scans import PlacedScans
+
 
 @dataclass(eq=False)
 class ViewPresentation:
@@ -26,6 +28,15 @@ class ViewportSessions:
         self.active = initial
         initial.camera = viewport.camera_state()
         self._default = initial.camera
+        self._display_points = {}
+
+    def bind_placed(self, presentation, project, queue, *, workspace, can_cache, status, status_now):
+        """Share display arrays while each placed scene owns its requests and selection."""
+        return PlacedScans(
+            self.viewport, project, queue, points=self._display_points, workspace=workspace,
+            is_visible=lambda: presentation is self.active, can_cache=can_cache,
+            status=status, status_now=status_now,
+        )
 
     def attach_controls(self, presentation, widget, point_picker):
         """Mount a presentation's controls once and enable its point picker if active."""
