@@ -23,7 +23,6 @@ from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessions
 from cloudet.gui.mark.scene import MarkScene
-from cloudet.gui.measure.page import LAYOUT as MEASURE_LAYOUT, MeasurePage
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.input_gate import BUSY_MESSAGE
 from cloudet.gui.project_files import ProjectFiles
@@ -148,7 +147,11 @@ class NewWindow(QMainWindow):
             "areas": {"left": ["mark_browser"], "right": ["mark_face"], "bottom": ["mark_markers"]},
             "sizes": {"mark_browser": (380, None), "mark_face": (390, None), "mark_markers": (None, 0.30)},
         },
-        "measure": MEASURE_LAYOUT,
+        "measure": {
+            "areas": {"left": ["measure_browser"], "right": ["measure_card"],
+                      "bottom": ["measure_residuals", "measure_review", "measure_build", "measure_dimensions"]},
+            "sizes": {"measure_browser": (300, None), "measure_card": (300, None), "measure_residuals": (None, 220)},
+        },
     }
 
     MENU_TITLES = {"browser": "Browser", "observations": "Observations", "review": "Review",
@@ -234,6 +237,9 @@ class NewWindow(QMainWindow):
 
     def _prepare_measure(self):
         if self.measure_page is None:
+            # Load the survey operations and its plots when this page is first opened.
+            from cloudet.gui.measure.page import MeasurePage
+
             self.measure_page = MeasurePage(self, self._bind_placed("measure", cache=False))
         return self.measure_page.enter
 

@@ -1,22 +1,64 @@
 """Store and compare the results indexed by their solved adjustment."""
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 import re
 
 import numpy as np
 
+from cloudet.core.plane import Plane
 from cloudet.data.files import capture_reads, project_reader, track_publications
+from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.records import read_record, write_record
 from cloudet.data.registration_files import load_registration
-from cloudet.measure.face_block_fit import MIN_NORMAL_PROJECTION
+from cloudet.measure.face_block_fit import FaceChart, MIN_NORMAL_PROJECTION
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.face_covariance import covariance_parts_of_source
+from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_record_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
 
 RESULT_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+@dataclass(frozen=True)
+class RecordedFace:
+    """A saved fit with its source labels, geometry and uncertainty terms."""
+
+    identity: str
+    plane: Plane | None
+    chart: FaceChart | None
+    covariance: dict
+    warnings: tuple[str, ...]
+    sources: tuple[str, ...]
+    assumed_error_mm: float | None
+
+    def standard_errors(self, component):
+        """Return one saved component in µm and µrad."""
+        return face_standard_errors(self.covariance.get(component))
+
+
+@dataclass(frozen=True)
+class RecordedSurvey:
+    """A validated result with the versions needed to relate it to its inputs."""
+
+    solution: SurveySolution
+    body: dict
+    inputs: tuple[dict, ...]
+
+    def face(self, identity) -> RecordedFace | None:
+        """Return the saved geometry and uncertainty for one face."""
+        record = self.body["faces"].get(identity)
+        if record is None:
+            return None
+        plane_row, chart_row = record.get("plane"), record.get("chart")
+        plane = Plane(np.asarray(plane_row[:3]), plane_row[3]) if plane_row is not None else None
+        chart = None if chart_row is None else FaceChart(
+            np.asarray(chart_row["origin_xyz_mm"]), np.asarray(chart_row["normal_xyz"]), np.asarray(chart_row["axes"]),
+        )
+        return RecordedFace(identity, plane, chart, record.get("covariance") or {}, tuple(record["warnings"]),
+                            tuple(source["label"] for source in record.get("sources", ())),
+                            record.get("assumed_error_mm"))
 
 
 def _results_path(project, solution_id):
@@ -85,12 +127,31 @@ def select_recorded_solution(project, selection):
 
 def read_measure_result(project, solution: SurveySolution):
     """Load the record for the selected result identity."""
+    return _read_measure_record(project, solution).body
+
+
+def load_active_survey(project) -> RecordedSurvey | None:
+    """Look up the saved result of the adjustment in use, if already measured."""
+    with project_reader(project), capture_reads() as reads:
+        registration = load_registration(project)
+        if registration is None:
+            if lone_scan(project) is None:
+                return None
+            registration = read_project_pose_snapshot(project).registration
+        solution = identify_adjustment(project, "", registration, reads)
+        if not _results_path(project, solution.identity).is_file():
+            return None
+        return _read_measure_record(project, solution)
+
+
+def _read_measure_record(project, solution):
     try:
-        body = read_record(_results_path(project, solution.identity), MEASURE_RESULTS)["body"]
+        document = read_record(_results_path(project, solution.identity), MEASURE_RESULTS)
     except FileNotFoundError:
         raise InvalidMeasurement(f"no Measure result for {solution.identity!r}; measure that solution first") from None
     try:
-        return validate_survey_record(body, solution.identity)
+        body = validate_survey_record(document["body"], solution.identity)
+        return RecordedSurvey(solution, body, tuple(document["inputs"]))
     except ValueError as error:
         raise InvalidMeasurement(str(error)) from error
 

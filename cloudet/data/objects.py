@@ -244,6 +244,13 @@ class Objects:
         (dst.faces if dst is not None else self.unassigned).append(f)
         self._edit("move face", fid, None if src is None else src.id, oid, at)
 
+    def assume_face_error(self, face_id: str, sigma_mm: float | None, *, at: str | None = None):
+        """Record a manually assumed uncertainty or remove the assumption."""
+        face = self.face(face_id)
+        if face.assumed_error_mm != sigma_mm:
+            self._edit("assume face error", face_id, face.assumed_error_mm, sigma_mm, at)
+            face.assumed_error_mm = sigma_mm
+
     def add_object(self, name: str, *, oid: str | None = None, at: str | None = None) -> Obj:
         oid = str(oid or name).strip()
         if not oid or any(_key(o.id) == _key(oid) for o in self.objects):

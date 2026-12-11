@@ -1,0 +1,84 @@
+"""Present the saved face's uncertainty and source warnings."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+
+
+FACE_ROWS = (
+    ("combined", "combined"),
+    ("connection", "connection"),
+    ("fit", "fit (residuals)"),
+    ("photogrammetry", "photogrammetry"),
+    ("assumed_error", "assumed error"),
+)
+
+
+class FaceCard(QFrame):
+    """The selected face's height and two tangent tilt uncertainties."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("card")
+        layout = QVBoxLayout(self)
+        self.title = QLabel()
+        self.title.setTextFormat(Qt.PlainText)
+        self.title.setWordWrap(True)
+        layout.addWidget(self.title)
+        self.table = QFrame()
+        grid = QGridLayout(self.table)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(4)
+        grid.addWidget(QLabel("1σ"), 0, 0)
+        grid.addWidget(QLabel("position (µm)"), 0, 1, Qt.AlignRight)
+        grid.addWidget(QLabel("tilt u / v (µrad)"), 0, 2, Qt.AlignRight)
+        self.values = {}
+        for row, (component, label) in enumerate(FACE_ROWS, 1):
+            height, tilt = QLabel(), QLabel()
+            grid.addWidget(QLabel(label), row, 0)
+            grid.addWidget(height, row, 1, Qt.AlignRight)
+            grid.addWidget(tilt, row, 2, Qt.AlignRight)
+            self.values[component] = height, tilt
+        layout.addWidget(self.table)
+        self.warning = QLabel()
+        self.warning.setTextFormat(Qt.PlainText)
+        self.warning.setWordWrap(True)
+        layout.addWidget(self.warning)
+        actions = QHBoxLayout()
+        self.review = QPushButton("Review")
+        self.assume = QPushButton("Assume an error…")
+        actions.addWidget(self.review)
+        actions.addWidget(self.assume)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+        self.hide()
+
+    def present(self, title, face, *, can_edit):
+        """Display a validated saved result, waiting for a fit when unavailable."""
+        self.title.setText(f"FACE · {title}")
+        self.show()
+        self.table.setVisible(face is not None)
+        self.review.setEnabled(face is not None and bool(face.sources))
+        self.assume.setEnabled(can_edit)
+        if face is None:
+            self.warning.setText("No fit for this face in the solution shown.")
+            self.warning.show()
+            return
+        self._set_errors(face)
+        warnings = face.warnings
+        if len(face.sources) == 1:
+            warnings += ("Tilt not checked against another source.",)
+        self.warning.setText("\n".join(warnings))
+        self.warning.setVisible(bool(warnings))
+
+    def _set_errors(self, face):
+        for component, (height, tilt) in self.values.items():
+            errors = face.standard_errors(component)
+            if component == "assumed_error" and face.assumed_error_mm is None:
+                position, orientation = "none", "none"
+            elif errors is None:
+                position, orientation = "—", "—"
+            else:
+                position = f"{errors[0]:.3f}"
+                orientation = f"{errors[1]:.3f} / {errors[2]:.3f}"
+            height.setText(position)
+            tilt.setText(orientation)

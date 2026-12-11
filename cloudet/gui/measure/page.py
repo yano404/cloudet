@@ -7,8 +7,10 @@ from PySide6.QtWidgets import (
 
 from cloudet.data.files import project_reader
 from cloudet.data.objects import Objects, load_objects
+from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
+from cloudet.gui.measure.face_details import FaceDetails
 
 
 PANE_TITLES = {
@@ -19,13 +21,6 @@ PANE_TITLES = {
     "measure_build": "Build",
     "measure_dimensions": "Dimensions",
 }
-
-LAYOUT = {
-    "areas": {"left": ["measure_browser"], "right": ["measure_card"],
-              "bottom": ["measure_residuals", "measure_review", "measure_build", "measure_dimensions"]},
-    "sizes": {"measure_browser": (300, None), "measure_card": (300, None), "measure_residuals": (None, 220)},
-}
-
 
 class MeasurePage(QWidget):
     """Present the recorded faces and the scans that support them."""
@@ -42,6 +37,7 @@ class MeasurePage(QWidget):
         settings.addRow("Same face within", self.pick_distance)
         settings.addRow("Same angle within", self.pick_angle)
         self.browser = MeasureBrowser(self.settings, placed.colour, self.select)
+        self.faces = FaceDetails(window, self.apply_objects)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.browser)
@@ -51,6 +47,7 @@ class MeasurePage(QWidget):
     def _make_card(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
+        layout.setContentsMargins(6, 6, 6, 6)
         pick = QFrame()
         pick.setObjectName("card")
         pick_layout = QVBoxLayout(pick)
@@ -74,6 +71,7 @@ class MeasurePage(QWidget):
         self.selection.setWordWrap(True)
         self.selection.hide()
         layout.addWidget(self.selection)
+        layout.addWidget(self.faces.card)
         layout.addStretch(1)
         return panel
 
@@ -88,13 +86,14 @@ class MeasurePage(QWidget):
         panes = {
             "measure_browser": self,
             "measure_card": self.card,
-            "measure_residuals": QLabel("Choose a face in Objects."),
+            "measure_residuals": self.faces.residuals,
             "measure_review": QLabel("Choose a face in Objects."),
             "measure_build": QWidget(),
             "measure_dimensions": QWidget(),
         }
         for key, widget in panes.items():
-            docks.add(key, PANE_TITLES[key], widget, scroll=widget is not self, workspace="measure")
+            docks.add(key, PANE_TITLES[key], widget, scroll=key not in ("measure_browser", "measure_residuals"),
+                      workspace="measure")
             self.window.view_controls.add_dock(key, PANE_TITLES[key])
 
     def enter(self):
@@ -105,27 +104,37 @@ class MeasurePage(QWidget):
         self.window.files.reload_registration()
         view = self.window.project_state.view
         self.window.position_visibility.load(view.root)
+        self.faces.reload()
         try:
             with project_reader(view.root):
-                self.objects = load_objects(view.root) or Objects()
+                self.apply_objects(load_objects(view.root) or Objects())
         except (OSError, ValueError) as error:
-            self.objects = Objects()
+            self.apply_objects(Objects())
             self.window.status(f"Could not read objects: {error}", workspace="measure")
-        self.browser.fill(self.objects)
         self.pick_distance.setText(f"{view.settings.rules.pick_same_face_mm:g} mm")
         self.pick_angle.setText(f"{view.settings.rules.pick_angle_mrad:g} mrad")
         self._show_scans(view)
 
     def _show_scans(self, view):
-        placed = tuple(scan for scan in view.scans if scan.id in view.transforms)
+        fixed = lone_scan(view.root, view.scans) if not view.transforms else None
+        placed = tuple(scan for scan in view.scans if scan.id in view.transforms or scan.id == fixed)
         visible = tuple(scan.id for scan in placed if self.window.position_visibility.includes(scan.position_key))
         label = "scans shown: all" if visible and len(placed) == len(visible) else f"scans shown: {len(visible)}"
         fit = CameraFit.SCENE if self.placed.content is None else CameraFit.KEEP
-        self.placed.show_focus(SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit))
+        prefix = "scan's own axes · " if fixed else "registered · "
+        self.placed.show_focus(SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit,
+                                            own_axes=fixed is not None, caption_prefix=prefix))
+
+    def apply_objects(self, objects):
+        """Refresh the Browser with the saved object assignments."""
+        self.objects = objects
+        self.browser.fill(objects)
 
     def select(self, selection):
         """Describe the object, face or source selected in the Browser."""
         text = ""
+        face = None
+        title = ""
         if selection:
             kind, *key = selection
             if kind == "object":
@@ -142,4 +151,5 @@ class MeasurePage(QWidget):
                     text += "\n" + face.sources[key[1]].label()
         self.browser.show_card(text.partition("\n")[0])
         self.selection.setText(text)
-        self.selection.setVisible(bool(text))
+        self.selection.setVisible(bool(text) and face is None)
+        self.faces.select(face, title)

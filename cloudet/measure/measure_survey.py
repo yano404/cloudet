@@ -1,18 +1,15 @@
 """Read the project inputs of one Measure run and resolve the assigned face sources."""
 
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus, twist_jacobian_point
 from cloudet.core.se3 import skew, transform_rows
-from cloudet.data.files import capture_reads, content_digest, project_reader, read_bytes
-from cloudet.data.group_files import read_group
+from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.markers import load_markers
 from cloudet.data.objects import load_objects
 from cloudet.data.photogrammetry import load_matches, load_photogrammetry
@@ -21,7 +18,7 @@ from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.data.store import load_settings
 from cloudet.measure.face_block_fit import FaceChart, MIN_RELIABLE_BLOCKS, fit_block_plane
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
-from cloudet.measure.fitted_face_inputs import scan_groups_dir
+from cloudet.measure.face_source_points import points_digest, read_source_points
 from cloudet.measure.measure_photo import fit_photo_plane, photo_source, survey_photo_inputs
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
@@ -59,26 +56,6 @@ class _SurveyInputs:
     records: dict
 
 
-def _mark_points(inputs, source):
-    folder = scan_groups_dir(inputs.root, source.scan, "register")
-    group = read_group(folder, source.group_id)
-    digest = content_digest(inputs.records[group.source.resolve()])
-    if source.fingerprint and source.fingerprint != digest:
-        raise InvalidMeasurement("Mark face changed after assignment. Check the assignment in Mark.")
-    inliers_path = group.inliers.get(("planes", source.plane_index))
-    if group.ply is None or group.indices is None or inliers_path is None:
-        raise InvalidMeasurement("Mark face has no saved inlier points")
-    try:
-        inliers = np.load(BytesIO(read_bytes(inliers_path)), allow_pickle=False)
-        indices = np.load(BytesIO(read_bytes(group.indices)), allow_pickle=False)
-    except (ValueError, EOFError) as error:
-        raise InvalidMeasurement(str(error)) from error
-    rows = np.flatnonzero(np.isin(indices, inliers))
-    if len(rows) != len(np.unique(inliers)):
-        raise InvalidMeasurement("Mark face inliers do not match the group point indices")
-    return read_ply_xyz_rows(group.ply, rows)
-
-
 def _scan_plane(inputs, source, label):
     if source.kind == "pick" and source.region is None:
         raise InvalidMeasurement("Pick has no vertex indices. Pick the face again.")
@@ -86,20 +63,10 @@ def _scan_plane(inputs, source, label):
     transform = pose.transforms.get(source.scan)
     if transform is None or pose.status(source.scan) is PoseStatus.ABSENT:
         raise InvalidMeasurement("scan has no usable solved pose and covariance. Adjust again.")
-    if source.kind == "mark":
-        local = _mark_points(inputs, source)
-    else:
-        cloud = inputs.clouds.get(source.scan)
-        if cloud is None:
-            raise InvalidMeasurement(f"scan {source.scan!r} is not available for this Pick")
-        try:
-            local = read_ply_xyz_rows(cloud, source.region)
-        except IndexError as error:
-            raise InvalidMeasurement(str(error)) from error
+    local = read_source_points(inputs.root, source, inputs.clouds, inputs.records)
     # The points themselves belong to immutable scan inputs. Record the numerical
     # rows actually used without reopening and hashing the source PLY.
-    fingerprint = content_digest(memoryview(np.ascontiguousarray(local, dtype="<f8")).cast("B"))
-    return fit_block_plane(transform_rows(transform, local)), {"source": label, "sha256_points": fingerprint}
+    return fit_block_plane(transform_rows(transform, local)), {"source": label, "sha256_points": points_digest(local)}
 
 
 def _scan_source(label, scan, fitted, chart, inputs):

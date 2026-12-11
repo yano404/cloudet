@@ -6,13 +6,11 @@ import numpy as np
 import pytest
 
 from cloudet.cli import main
-from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.files import content_digest
 from cloudet.data.objects import Face, Objects, Source, load_objects, save_objects
 from cloudet.data.presence import project_cli_writer
 from cloudet.data.records import write_record
 from cloudet.data.registration_files import covariance_path, transforms_path
-from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure import survey_workflow
@@ -23,21 +21,11 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_record_format import MEASURE_RESULTS
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_workflow import run_survey
-
-
-def _picked_project(root):
-    rng = np.random.default_rng(100)
-    centers = [(60 * row, 60 * col) for row in range(-2, 3) for col in range(-2, 3)]
-    xyz = np.vstack([np.c_[rng.uniform(-8., 8., (100, 2)) + xy,
-                           rng.normal(0.0, 0.03, 100) + rng.normal(0.0, 0.04)] for xy in centers])
-    write_ply_xyz(root / "sample.ply", xyz)
-    save_scans(root, ScanSet([Scan("scan", "sample.ply")]))
-    face = Face("front", "Front", sources=[Source("pick", "scan", region=np.arange(len(xyz)))])
-    save_objects(root, Objects(unassigned=[face]))
+from survey_testbed import picked_project
 
 
 def test_measure_faces_uses_the_cli_entry_point(tmp_path, capsys):
-    _picked_project(tmp_path)
+    picked_project(tmp_path)
     assert main(["measure", "faces", str(tmp_path)]) == 0
     report = capsys.readouterr().out
     assert "laser only" in report
@@ -46,14 +34,14 @@ def test_measure_faces_uses_the_cli_entry_point(tmp_path, capsys):
 
 
 def test_pick_provenance_is_the_selected_rows(tmp_path):
-    _picked_project(tmp_path)
+    picked_project(tmp_path)
     result = measure_survey(tmp_path)
     assert len(result.point_samples[0]["sha256_points"]) == 64
     assert all(not record["path"].endswith(".ply") for record in result.provenance())
 
 
 def test_an_old_pick_needs_to_be_made_again(tmp_path):
-    _picked_project(tmp_path)
+    picked_project(tmp_path)
     objects = load_objects(tmp_path)
     objects.unassigned[0].sources = [Source("pick", "scan", refs=(("register", "g", 0, ""),))]
     save_objects(tmp_path, objects)
@@ -94,7 +82,7 @@ def test_comparison_cancels_a_shared_pose():
 
 
 def test_compare_explains_the_single_source(tmp_path, capsys):
-    _picked_project(tmp_path)
+    picked_project(tmp_path)
     assert main(["measure", "compare", str(tmp_path), "--face", "front"]) == 0
     assert "tilt not checked (one source)" in capsys.readouterr().out
 
@@ -115,7 +103,7 @@ def _save_fixed_pose(root, adjustment_id):
 def test_solutions_keep_separate_measure_results(tmp_path, capsys):
     import json
 
-    _picked_project(tmp_path)
+    picked_project(tmp_path)
     directory = tmp_path / "objects" / "measure_results"
     _save_fixed_pose(tmp_path, "first")
     assert main(["measure", "faces", str(tmp_path)]) == 0
@@ -134,7 +122,7 @@ def test_solutions_keep_separate_measure_results(tmp_path, capsys):
 
 
 def test_editor_blocks_the_measure_result_write(tmp_path, capsys):
-    _picked_project(tmp_path)
+    picked_project(tmp_path)
     with project_cli_writer(tmp_path):
         assert main(["measure", "faces", str(tmp_path)]) == 1
     assert "open for editing" in capsys.readouterr().err
@@ -154,7 +142,7 @@ def test_diff_compares_relative_distances_in_different_frames(tmp_path, capsys):
 
 
 def test_read_uses_the_previously_selected_adjustment(tmp_path):
-    _picked_project(tmp_path)
+    picked_project(tmp_path)
     _save_fixed_pose(tmp_path, "first")
     assert main(["measure", "faces", str(tmp_path)]) == 0
 
@@ -177,7 +165,7 @@ def test_diff_reports_a_malformed_assembly(tmp_path, capsys):
 
 
 def test_an_editor_can_publish_a_survey_through_the_shared_entry(tmp_path):
-    _picked_project(tmp_path)
+    picked_project(tmp_path)
 
     with project_cli_writer(tmp_path):
         run = run_survey(tmp_path)
@@ -189,7 +177,7 @@ def test_an_editor_can_publish_a_survey_through_the_shared_entry(tmp_path):
 def test_an_external_recipe_change_refuses_publication(tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
-    _picked_project(project)
+    picked_project(project)
     recipe = tmp_path / "recipe.json"
     recipe.write_text(json.dumps({"faces": {"front": {"face_id": "front"}}}))
     build = survey_workflow.build_survey
@@ -208,7 +196,7 @@ def test_an_external_recipe_change_refuses_publication(tmp_path, monkeypatch):
 def linked_recipe(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    _picked_project(project)
+    picked_project(project)
     original = tmp_path / "original.json"
     original.write_text(json.dumps({"faces": {"front": {"face_id": "front"}}}))
     replacement = tmp_path / "replacement.json"

@@ -103,6 +103,8 @@ def _edit_objects(root, op, target, value, at):
             objs.move_photo(name, value, at=at, allow_unassigned=known)
     elif op == "move face":
         objs.move_face(target, value, at=at)
+    elif op == "assume face error":
+        objs.assume_face_error(target, value, at=at)
     elif op in ("apply split", "reject split"):
         from cloudet.register.plane_levels import level_proposals
         from cloudet.data.store import load_settings

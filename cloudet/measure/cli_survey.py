@@ -5,13 +5,10 @@ import sys
 
 import numpy as np
 
-from cloudet.measure.face_covariance import covariance_parts_of_source
+from cloudet.measure.face_covariance import FACE_COMPONENTS, covariance_parts_of_source, face_standard_errors
 from cloudet.measure.measure_records import compare_measure_results
 from cloudet.measure.source_comparison import SIGNIFICANCE
 from cloudet.measure.survey_workflow import run_survey
-
-FACE_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
-
 
 def _print_faces(result):
     print(f"Solution {result.solution_id} ({result.frame})")
@@ -38,7 +35,7 @@ def _print_components(label, source, parts, assumed=None):
         if covariance is None:
             print(f"{label} | {source} | {name} | unavailable | unavailable")
             continue
-        height, tilt_u, tilt_v = np.sqrt(np.maximum(np.diag(covariance), 0)) * 1_000
+        height, tilt_u, tilt_v = face_standard_errors(covariance)
         text = "δ assumed" if name == "assumed_error" else name
         print(f"{label} | {source} | {text} | {height:.3f} | {tilt_u:.3f} / {tilt_v:.3f}")
 

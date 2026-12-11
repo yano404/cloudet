@@ -9,6 +9,15 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_block_fit import FaceChart
 
 RANK_TOLERANCE = 1e-10  # Relative tolerance after putting height and slope on comparable scales.
+FACE_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
+MICRO_UNITS_PER_MILLI_UNIT = 1_000
+
+
+def face_standard_errors(covariance):
+    """Return height uncertainty in µm and tangent tilt uncertainties in µrad."""
+    if covariance is None:
+        return None
+    return tuple(np.sqrt(np.maximum(np.diag(covariance), 0)) * MICRO_UNITS_PER_MILLI_UNIT)
 
 
 @dataclass(frozen=True)

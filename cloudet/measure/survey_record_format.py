@@ -38,6 +38,21 @@ def _vector(value, length, location):
         _numeric(component, location)
 
 
+def _matrix(value, rows, columns, location):
+    values = _sequence(value, location)
+    if len(values) != rows:
+        raise ValueError(f"{location}: expected {rows} rows")
+    for row in values:
+        _vector(row, columns, location)
+
+
+def _covariance(value, location):
+    if value is not None:
+        for component, matrix in _mapping(value, location).items():
+            if matrix is not None:
+                _matrix(matrix, 3, 3, f"{location}.{component}")
+
+
 def _faces(body):
     for face_id, value in _mapping(body.get("faces"), "faces").items():
         location = f"faces.{face_id}"
@@ -47,9 +62,20 @@ def _faces(body):
         if "plane" in face:
             _vector(face["plane"], 4, f"{location}.plane")
             _vector(face.get("anchor_xyz_mm"), 3, f"{location}.anchor_xyz_mm")
+        if "chart" in face:
+            chart = _mapping(face["chart"], f"{location}.chart")
+            _vector(chart.get("origin_xyz_mm"), 3, f"{location}.chart.origin_xyz_mm")
+            _vector(chart.get("normal_xyz"), 3, f"{location}.chart.normal_xyz")
+            _matrix(chart.get("axes"), 3, 2, f"{location}.chart.axes")
+        if face.get("assumed_error_mm") is not None:
+            _numeric(face["assumed_error_mm"], f"{location}.assumed_error_mm")
+        _covariance(face.get("covariance"), f"{location}.covariance")
         if "sources" in face:
             for index, source in enumerate(_sequence(face["sources"], f"{location}.sources")):
-                _mapping(source, f"{location}.sources[{index}]")
+                source_location = f"{location}.sources[{index}]"
+                _mapping(source, source_location)
+                _text(source.get("label"), f"{source_location}.label")
+                _covariance(source.get("covariance"), f"{source_location}.covariance")
 
 
 def _assembly(body):
@@ -83,7 +109,11 @@ def validate_survey_record(body, identity):
         raise ValueError(f"solution_id: expected {identity!r}")
     _text(body.get("frame"), "frame")
     _sequence(body.get("warnings"), "warnings")
-    _sequence(body.get("point_samples"), "point_samples")
+    for index, sample in enumerate(_sequence(body.get("point_samples"), "point_samples")):
+        location = f"point_samples[{index}]"
+        row = _mapping(sample, location)
+        for field in ("face", "source", "sha256_points"):
+            _text(row.get(field), f"{location}.{field}")
     for face_id, rows in _mapping(body.get("comparisons"), "comparisons").items():
         for index, row in enumerate(_sequence(rows, f"comparisons.{face_id}")):
             _mapping(row, f"comparisons.{face_id}[{index}]")
