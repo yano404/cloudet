@@ -100,7 +100,7 @@ def _real_like(n=80, header=REAL_HEADER, sep=","):
 def test_the_photogrammetry_header_point_label_and_sigma_x_reads_with_sigmas(tmp_path):
     """The delivered file's header (Point Label, X, Y, Z, Sigma X, Sigma Y, Sigma Z): all 80 with their own sigmas."""
     text, xyz, sig = _real_like()
-    path = tmp_path / "photo_points.csv"
+    path = tmp_path / "marker_points.csv"
     path.write_text(text)
     pts = read_photogrammetry_csv(path)
     assert len(pts) == 80 and pts[0].name == "ZPN1L10"
@@ -148,7 +148,7 @@ def test_dx_is_not_taken_for_a_sigma():
 
 
 def test_points_closer_than_1_mm_are_warned_and_still_read():
-    """ZBOXU15 / ZBOXR17 in the delivered file: one point, two names, 0.17 mm apart."""
+    """ZBOXU15 / ZBOXR17 are two measurements of the same point, 0.17 mm apart."""
     text = (REAL_HEADER + "\n"
             "ZBOXR17,-504.799,2.845,-3507.639,0.203,0.121,0.196\n"
             "ZBOXU14,-465.088,1.012,-3532.997,0.172,0.123,0.501\n"

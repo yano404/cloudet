@@ -6,7 +6,7 @@
 
 English | [日本語](README.ja.md)
 
-Tool for reducing detector positions and relative geometry from 3D point clouds (e.g. FARO Quantum-S), aimed at nuclear-physics detector surveys.
+Tool for measuring positions and relative geometry from 3D point clouds.
 
 ## Design
 
@@ -282,4 +282,4 @@ Open **Measure** to read distances and angles from those entities:
 2. [done] GUI picker (Fit / residual QC / save)
 3. [done] Constructive geometry reduction (recipe → geometry.json; CLI + GUI)
 4. [done] Planar circle fit (Groups + Reduction import; Fix Φ / `diameter_mm`)
-5. [todo] Richer recipe editor; detector rigid-body pose helpers
+5. [todo] Richer recipe editor; rigid-body pose helpers

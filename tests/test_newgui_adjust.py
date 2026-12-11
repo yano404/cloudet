@@ -177,12 +177,12 @@ def test_findings_list_the_single_tests_by_p():
 
     doc = {"observations": [{"scan": "scan_8", "marker": "T27", "kind": "cone", "test": {"p": 0.006, "dof": 3}},
                             {"scan": "scan_8", "marker": "S1", "kind": "sticker", "test": {"p": 0.5, "dof": 3}}],
-           "photogrammetry": {"points": [{"name": "ZPN1L17", "test": {"p": 0.03, "dof": 3}}]},
+           "photogrammetry": {"points": [{"name": "P17", "test": {"p": 0.03, "dof": 3}}]},
            "edges": [{"source": "scan_8", "target": "scan_11", "used": True, "test": {"p": 3e-4, "dof": 6}}],
            "classes": {"markers": {"chi2": 10.0, "redundancy": 9.0}},
            "scans": {"scan_4": {"translation_std_max_mm": 0.214}, "scan_2": {"translation_std_max_mm": 0.04}},
            "params": {"variance_components": True}}
-    assert [t[1] for t in single_tests(doc)] == ["8–11", "T27 in scan_8", "ZPN1L17", "S1 in scan_8"]
+    assert [t[1] for t in single_tests(doc)] == ["8–11", "T27 in scan_8", "P17", "S1 in scan_8"]
     fit, errors = _overall_fit(doc)
     assert fit.startswith("χ²/dof 1.111, p ") and errors == [("scan_4", 214), ("scan_2", 40)]
     doc["device_positions"] = {"scan_4": "pos-4", "scan_2": "pos-2"}

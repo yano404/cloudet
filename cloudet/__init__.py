@@ -1,6 +1,6 @@
-"""cloudet: detector positioning from 3D point clouds.
+"""cloudet: geometry measurement from 3D point clouds.
 
-Units are millimetres throughout (FARO export convention).
+Units are millimetres throughout.
 """
 
 from cloudet.core.plane import (

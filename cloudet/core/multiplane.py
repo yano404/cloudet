@@ -8,7 +8,7 @@ surfaces only ~0.5 mm apart (visually inseparable when picking).
 
 To resolve close parallel planes the per-plane thresholds must be
 small compared to the plane separation; the defaults here (RANSAC
-0.1 mm, ceiling 0.15 mm) resolve >= ~0.4 mm separations with FARO-level
+0.1 mm, ceiling 0.15 mm) resolve >= ~0.4 mm separations with typical scanner
 noise. A plane straddling two real surfaces reveals itself by a bimodal
 signed-residual distribution -- reported via the ``bimodal`` flag.
 """

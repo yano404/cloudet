@@ -16,7 +16,7 @@ def square_points(name0: str, centre, u, v, n=4, size=200.0):
 
 def named_photo_points():
     """BOX left (x = 0) and upstream (z = 0) faces, Block One downstream with two levels 24 mm apart (z = 1000 and
-    1024; face numbers 1 and 2 as written), and the FRAME (written SQ)."""
+    1024; face numbers 1 and 2 as written), and the FRAME (written FR)."""
     p = {}
     p.update(square_points("ZBOXL1", (0, 0, 500), (0, 1, 0), (0, 0, 1)))
     p.update(square_points("ZBOXU1", (300, 0, 0), (1, 0, 0), (0, 1, 0)))
@@ -29,8 +29,8 @@ def named_photo_points():
 def sample_objects(points):
     """Assign the sample names to objects and faces for editing tests."""
     layouts = (
-        ("B1", "Block", (("D", "end", "ZBL1D"),)),
-        ("BOX", "Tracker", (("L", "left", "ZBOXL"), ("U", "upstream", "ZBOXU"))),
+        ("BL1", "Block", (("D", "end", "ZBL1D"),)),
+        ("BOX", "Box", (("L", "left", "ZBOXL"), ("U", "upstream", "ZBOXU"))),
         ("FRAME", "Frame", (("D", "end", "ZFRD"),)),
     )
     objects = Objects(objects=[Obj(oid, label, faces=[

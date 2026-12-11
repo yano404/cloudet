@@ -268,7 +268,7 @@ Mark (**Add scans** at the top of its Browser).
   the group's points of every scan in it; `Cmd/Ctrl+drag` refits the rectangle
   as the next plane (each scan's plane `k` of the group; listed under `planes`
   in `measure/faces.json`, with the group's stickers inside the rectangle).
-- The steps import a group's planes as `G6_p0`, `BOX_U_p1`, … (group_plane).
+- The steps import a group's planes as `G6_p0`, `plate_p1`, … (group_plane).
 - Names whose planes are all Register's (Mark's) are not shown in Measure.
 
 ## Residual QC

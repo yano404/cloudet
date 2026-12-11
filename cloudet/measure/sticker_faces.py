@@ -3,8 +3,8 @@
 The stickers of one face share a name's head and its face letter (ZBOXU11, ZBOXU12, … → group ``ZBOXU``,
 face ``BOX_U``). A group's points (moved into the registered frame by the registration's similarity) give
 the face's plane; each scan is read in a slab about it and picked from seeds on the ring around each sticker
-(12–40 mm from its centre: off the sticker and its black rim), so a face cut in two by a blind spot (BOX U's
-left and right parts) is one face when its stickers are on both parts. A group whose stickers lie on parallel
+(12–40 mm from its centre: off the sticker and its black rim), so a face cut in two by a blind spot
+is one face when its stickers are on both parts. A group whose stickers lie on parallel
 planes at different heights (a stepped face) is not merged: its parts are separate faces, each with its own
 stickers (:func:`cloudet.register.plane_levels.split_by_height`). Each scan's pick becomes, as Measure's P does, the source-cloud vertex
 numbers and a plane fitted in the scan's own frame (:class:`~cloudet.measure.pick.PickMember`).
@@ -48,7 +48,7 @@ def sticker_groups(names) -> dict[str, list[str]]:
 
 
 def face_name(head: str) -> str:
-    """ZBOXU → BOX_U, ZBL1D → B1_D: the head less a leading Z, its last letter the face."""
+    """ZBOXU → BOX_U, ZBL1D → BL1_D: the head less a leading Z, its last letter the face."""
     h = head[1:] if head.upper().startswith("Z") and len(head) > 2 else head
     return f"{h[:-1]}_{h[-1]}"
 

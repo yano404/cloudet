@@ -220,7 +220,7 @@ used until the next sticker export; reading such a file says to migrate it).
 cloudet convert <input> [<input> ...] [-o OUT] [--delimiter D] [--chunk-rows N] [--force]
 ```
 
-Converts text point clouds (`x,y,z` per line, e.g. FARO / PolyWorks exports) to
+Converts text point clouds (`x,y,z` per line, e.g. scanner text exports) to
 double-precision `binary_little_endian` PLY — the same layout as Open3D-written
 files, so coordinates are preserved exactly (float32 would only resolve ~0.1 mm
 at ~2 m from the origin). Input is streamed in chunks, so file size is not

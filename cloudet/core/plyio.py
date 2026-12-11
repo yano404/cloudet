@@ -148,7 +148,7 @@ def _read_binary_xyz(
                 f, n_vertex, itemsize=12, count=n_vertex * 3, out_dtype=np.float32
             )
 
-    # Fast path: double x/y/z first, extra vertex properties after (FARO-style).
+    # Fast path: double x/y/z first, extra vertex properties after.
     if (
         len(props) >= 3
         and props[0] == ("x", "f8")

@@ -40,9 +40,9 @@ def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
                                   Observation("a", "S2", (2101.0, -399.0, 1100.3), kind="sticker", normal=(0, 0, 1),
                                               offset_mm=0.3, face_xyz=(2101.0, -399.0, 1100.0), offset_n=500,
                                               offset_sigma_mm=0.002)], sigma_mm=0.03))
-    save_photogrammetry(root, PhotoSet([PhotoPoint("ZBOXL11", (1.0, 2.0, 3.0)), PhotoPoint("ZBL1D11", (5.0, 2.0, 3.0))]))
-    save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3), 1.0), [MatchPair("ZBOXL11", "S1", (1.0, 2.0, 3.0), 0.1)],
-                                   2.0, unmatched_photo=["ZBL1D11"]))
+    save_photogrammetry(root, PhotoSet([PhotoPoint("P1", (1.0, 2.0, 3.0)), PhotoPoint("P2", (5.0, 2.0, 3.0))]))
+    save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3), 1.0), [MatchPair("P1", "S1", (1.0, 2.0, 3.0), 0.1)],
+                                   2.0, unmatched_photo=["P2"]))
     w = NewWindow(root)
     w.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.registration.precheck_result is not None, timeout=60_000)
@@ -149,11 +149,11 @@ def test_a_photogrammetry_point_is_switched_through_its_pair(window):
     w = window
     w.register_panes.table.set_kind("photogrammetry")
     t = w.register_panes.table.table
-    assert not (t.item(_row(w, ("photo", "ZBL1D11")), 0).flags() & Qt.ItemIsUserCheckable)  # no sticker: greyed
-    _tick(w, ("photo", "ZBOXL11"), False)
+    assert not (t.item(_row(w, ("photo", "P2")), 0).flags() & Qt.ItemIsUserCheckable)  # no sticker: greyed
+    _tick(w, ("photo", "P1"), False)
     res = load_matches(w.project_state.view.root)
     assert res.pairs[0].excluded and res.edits[-1]["op"] == "exclude" and res.edits[-1]["reason"] == ""
-    _tick(w, ("photo", "ZBOXL11"), True)
+    _tick(w, ("photo", "P1"), True)
     assert not load_matches(w.project_state.view.root).pairs[0].excluded
 
 

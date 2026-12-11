@@ -10,7 +10,7 @@ from cloudet.gui.register.objects_ops import marker_rows
 from cloudet.register.object_edits import apply_marker_rows, edit_objects
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects, load_objects
-from support import instrument_name_rules
+from support import sample_name_rules
 from support import read_project_json
 from cloudet.data.position_migration import migrate_positions
 from cloudet.data.input_versions import input_versions
@@ -71,27 +71,27 @@ def test_unchanged_scan_membership_leaves_named_positions_on_disk(tmp_path):
     assert record.read_bytes() == before
 
 
-def test_layout_examples_and_unread_names():
-    rules = instrument_name_rules()
+def test_recognizes_specific_faces_and_reports_unread_names():
+    rules = sample_name_rules()
     examples = {"ZBL1D21": ("Block One", "downstream flange", 21),
                 "ZBL1D25": ("Block One", "downstream", 25),
                 "ZPN1L17": ("Panel One", "left plate", 17)}
     for name, expected in examples.items():
         match, issue = rules.interpret(name)
         assert (match.object_name, match.face_name, match.marker) == expected and not issue
-    assert rules.interpret("ZMG21") == (None, "no object with {sym} MG")
+    assert rules.interpret("ZUNKNOWN21") == (None, "no object with {sym} UNKNOWN")
     assert rules.interpret("ZBL1X3") == (None, "Block One has no face with {face} X")
 
 
 def test_overlapping_ranges_flag_the_marker_and_apply_only_fills_empty_rows(tmp_path):
-    rules = NameRules((ObjectRule("Block One", ("B1",), (
+    rules = NameRules((ObjectRule("Block One", ("BL1",), (
         FaceRule("downstream", "D"), FaceRule("flange", "D", "21–24"), FaceRule("bracket", "D", "22, 29"),
     )),), PATTERN)
     names = ("ZBL1D21", "ZBL1D22", "ZBL1D25", "ZBL1D26")
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
-    edit_objects(tmp_path, "new object", "B1", "Block One")
-    edit_objects(tmp_path, "new face", "B1", "downstream")
-    edit_objects(tmp_path, "new face", "B1", "hand-picked")
+    edit_objects(tmp_path, "new object", "BL1", "Block One")
+    edit_objects(tmp_path, "new face", "BL1", "downstream")
+    edit_objects(tmp_path, "new face", "BL1", "hand-picked")
     edit_objects(tmp_path, "move photo", ("ZBL1D21",), "hand-picked")
     rows = marker_rows(rules, names, load_objects(tmp_path))
     assert rows[0].source == "hand" and "flange" in rows[0].note
@@ -114,7 +114,7 @@ def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
     save_markers(tmp_path, obs)
     assert RuleValues().test_level(.005) == "suspect"
     assert RegistrationParams().min_blocks == 10 and RegistrationParams().min_inliers == 3000
-    settings = CloudetSettings(name_rules=instrument_name_rules())
+    settings = CloudetSettings(name_rules=sample_name_rules())
     save_settings(tmp_path, replace(settings, rules=replace(settings.rules, strong_p=.006, same_plane_deg=5)))
     assert load_settings(tmp_path).rules.test_level(.005) == "strong"
     assert load_objects(tmp_path) == original and load_markers(tmp_path).observations == obs.observations
@@ -123,10 +123,10 @@ def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
 @pytest.mark.parametrize(("pattern", "point"), [
     ("Z{sym}{face}{num}", "ZBL1D21"),
     ("Z{sym}-{face}{num}", "ZBL1-D21"),
-    ("P[{num}].{face}+{sym}$", "P[21].D+B1$"),
+    ("P[{num}].{face}+{sym}$", "P[21].D+BL1$"),
 ])
 def test_name_pattern_literal_text_and_field_order_survive_save(tmp_path, pattern, point):
-    rules = replace(instrument_name_rules(), pattern=pattern)
+    rules = replace(sample_name_rules(), pattern=pattern)
     save_settings(tmp_path, CloudetSettings(name_rules=rules))
     rules = load_settings(tmp_path).name_rules
     assert rules.pattern == pattern
@@ -134,7 +134,7 @@ def test_name_pattern_literal_text_and_field_order_survive_save(tmp_path, patter
     assert not problem
     assert (match.object_name, match.face_name, match.marker) == ("Block One", "downstream flange", 21)
     if pattern.startswith("P"):
-        assert rules.interpret("P[21]xD+B1$")[0] is None
+        assert rules.interpret("P[21]xD+BL1$")[0] is None
 
 
 def test_only_the_symbol_is_required_and_points_keep_their_unassigned_face(tmp_path):
@@ -150,11 +150,11 @@ def test_only_the_symbol_is_required_and_points_keep_their_unassigned_face(tmp_p
 
 def test_apply_creates_local_face_names_and_uses_the_existing_face(tmp_path):
     rules = NameRules(tuple(ObjectRule(obj, (symbol,), (FaceRule("D", "D"),))
-                            for obj, symbol in (("Block One", "B1"), ("BOX", "BOX"))), PATTERN)
+                            for obj, symbol in (("Block One", "BL1"), ("BOX", "BOX"))), PATTERN)
     names = ("ZBL1D21", "ZBOXD21")
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
-    edit_objects(tmp_path, "new object", "B1", "Block One")
-    edit_objects(tmp_path, "new face", "B1", "D")
+    edit_objects(tmp_path, "new object", "BL1", "Block One")
+    edit_objects(tmp_path, "new face", "BL1", "D")
     rows = marker_rows(rules, names, load_objects(tmp_path))
     assert apply_marker_rows(tmp_path, rows) == 2
     objs = load_objects(tmp_path)

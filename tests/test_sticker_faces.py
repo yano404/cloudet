@@ -13,7 +13,7 @@ from cloudet.register.plane_levels import split_by_height
 def test_groups_and_names():
     g = sticker_groups(["ZBOXU11", "ZBOXU12", "ZBL1D11", "ZBL1D21", "ZBOXU3", "odd"])
     assert g == {"ZBL1D": ["ZBL1D11", "ZBL1D21"], "ZBOXU": ["ZBOXU3", "ZBOXU11", "ZBOXU12"]}
-    assert face_name("ZBOXU") == "BOX_U" and face_name("ZBL1D") == "B1_D" and face_name("ZFRD") == "SQ_D"
+    assert face_name("ZBOXU") == "BOX_U" and face_name("ZBL1D") == "BL1_D" and face_name("ZFRD") == "FR_D"
 
 
 def test_stickers_on_two_levels_are_two_faces():

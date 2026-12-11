@@ -1,6 +1,6 @@
 """Synthetic-data validation of the plane fitting core.
 
-The tests emulate FARO Quantum-S conditions: coordinates in mm,
+The tests use scanner-like conditions: coordinates in mm,
 point noise sigma = 0.03 mm, patch sizes of order 100 mm.
 """
 
@@ -17,7 +17,7 @@ from cloudet.core.plane import (
     robust_fit_plane,
 )
 
-SIGMA = 0.03  # mm, nominal FARO Quantum-S noise
+SIGMA = 0.03  # mm, simulated measurement noise
 
 
 @pytest.mark.parametrize("steps", [np.zeros(6), np.arange(6)])

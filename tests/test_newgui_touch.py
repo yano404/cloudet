@@ -209,10 +209,10 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     if names_button.isVisibleTo(w):
         names_button.click()
         dlg = w.name_rules.dialog
-        from support import instrument_name_rules
+        from support import sample_name_rules
 
         dlg.example_button.click()
-        dlg.fill(instrument_name_rules())
+        dlg.fill(sample_name_rules())
         dlg.apply_button.click()
         _settle(qtbot, w)
     press_summary()  # Adjust, then Save … (accepted): a saved solution shown

@@ -2,7 +2,7 @@
 
 Plane model: n . x + d = 0 with |n| = 1 (Hesse normal form).
 All distances are signed distances along the unit normal, in the same
-unit as the input coordinates (millimetres for FARO exports).
+unit as the input coordinates.
 
 Design notes
 ------------

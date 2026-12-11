@@ -1,5 +1,5 @@
 site_name: cloudet
-site_description: Detector positioning from 3D point clouds
+site_description: Geometry measurement from 3D point clouds
 repo_url: https://github.com/yano404/cloudet
 
 watch:

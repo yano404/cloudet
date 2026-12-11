@@ -21,13 +21,13 @@ from window_actions import wait_for_result
 
 
 def test_a_level_along_a_line_gets_no_angle_and_the_split_is_still_proposed():
-    names = [f"ZTXL1{k}" for k in range(1, 7)] + [f"ZTXL2{k}" for k in range(1, 6)]
+    names = [f"ZRAILL1{k}" for k in range(1, 7)] + [f"ZRAILL2{k}" for k in range(1, 6)]
     P = [(0.0, y, z) for y, z in ((0, 0), (100, 0), (200, 0), (0, 100), (100, 100), (200, 100))]
     P += [(25.0, 50.0 * k, 50.0) for k in range(5)]  # one line, 25 mm off the plane x = 0
-    pr = propose_levels("TX_L", names, np.array(P))
+    pr = propose_levels("RAIL_L", names, np.array(P))
     line = next(lv for lv in pr["levels"] if lv["n"] == 5)
     assert line["line"] and line["angle_deg"] is None and line["flatness_mm"] is None
-    assert [f"ZTXL2{k}" for k in range(1, 6)] in pr["levels_without_plane"]
+    assert [f"ZRAILL2{k}" for k in range(1, 6)] in pr["levels_without_plane"]
     assert pr["parallel"]  # the line's level does not count against it (no angle of its own)
 
 
@@ -40,16 +40,16 @@ def test_moving_a_sticker_confirming_turning_down_and_undoing_a_split_keep_every
     assert "ZBOXL11" in o.face("BOX_U").photo and "ZBOXL11" not in o.face("BOX_L").photo
     assert o.edits[-1] == {"at": "t1", "op": "move photogrammetry point", "target": "ZBOXL11", "before": "BOX_L",
                            "after": "BOX_U"}
-    o = edit_objects(tmp_path, "apply split", "B1_D", at="t2")
-    parts = [f.id for f in o.object("B1").faces if f.made.get("of") == "B1_D"]
+    o = edit_objects(tmp_path, "apply split", "BL1_D", at="t2")
+    parts = [f.id for f in o.object("BL1").faces if f.made.get("of") == "BL1_D"]
     assert len(parts) == 2 and o.proposals[0]["status"] == "applied"
-    o = edit_objects(tmp_path, "undo split", "B1_D", at="t3")
-    assert [f.id for f in o.object("B1").faces] == ["B1_D"] and len(o.face("B1_D").photo) == 9
+    o = edit_objects(tmp_path, "undo split", "BL1_D", at="t3")
+    assert [f.id for f in o.object("BL1").faces] == ["BL1_D"] and len(o.face("BL1_D").photo) == 9
     assert o.proposals[0]["status"] == "proposed" and o.edits[-1]["op"] == "undo split"
-    o = edit_objects(tmp_path, "reject split", "B1_D", at="t4")
-    assert o.proposals[0]["status"] == "rejected" and o.proposal("B1_D") is None
+    o = edit_objects(tmp_path, "reject split", "BL1_D", at="t4")
+    assert o.proposals[0]["status"] == "rejected" and o.proposal("BL1_D") is None
     with pytest.raises(ValueError, match="no split is proposed"):
-        edit_objects(tmp_path, "apply split", "B1_D")
+        edit_objects(tmp_path, "apply split", "BL1_D")
     o = edit_objects(tmp_path, "new object", "chamber", "Chamber", at="t5")
     o = edit_objects(tmp_path, "rename face", "BOX_U", "BOX upstream", at="t6")
     again = load_objects(tmp_path)  # every change written and kept
@@ -60,10 +60,10 @@ def test_moving_a_sticker_confirming_turning_down_and_undoing_a_split_keep_every
 
 def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
     objs = sample_objects(named_photo_points())
-    part, _ = objs.apply_proposal("B1_D")
+    part, _ = objs.apply_proposal("BL1_D")
     objs.move_photo(part.photo[0], "BOX_L")
     with pytest.raises(ValueError, match="changed since the split"):
-        objs.undo_split("B1_D")
+        objs.undo_split("BL1_D")
 
 
 # ---------------------------------------------------------------------- matches: by hand, kept
@@ -269,19 +269,19 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     shown = {dlg.preview_table.item(i, 0).text(): dlg.preview_table.item(i, 1).text()
              for i in range(dlg.preview_table.rowCount())}
     assert all(shown[name] == "Rail › Rail bracket" for name in photos)
-    from support import instrument_name_rules
+    from support import sample_name_rules
 
     dlg.example_button.click()
     assert dlg.tree.topLevelItem(0).text(0) == "Frame"
-    dlg.fill(instrument_name_rules())
+    dlg.fill(sample_name_rules())
     dlg.apply_button.click()
     assert w.name_rules.dialog is None
-    assert any(o.name == "FRAME" and "SQ" in o.symbols for o in load_settings(w.project_state.view.root).name_rules.objects)
+    assert any(o.name == "FRAME" and "FR" in o.symbols for o in load_settings(w.project_state.view.root).name_rules.objects)
     assert tab.create_btn.isEnabled()
     assert load_objects(w.project_state.view.root).face("Rail_bracket").photo == photos
-    wait_for_result(qtbot, lambda: tab.reads.worker is None and ("face", "B1_D") in tab.items, timeout=30_000)
+    wait_for_result(qtbot, lambda: tab.reads.worker is None and ("face", "BL1_D") in tab.items, timeout=30_000)
     objs = load_objects(w.project_state.view.root)
-    assert {f.name for f in objs.object("B1").faces} == {"downstream", "downstream flange"}
+    assert {f.name for f in objs.object("BL1").faces} == {"downstream", "downstream flange"}
     assert objs.face_of_photo("ZBL1D21").name == "downstream flange"
     assert objs.face_of_photo("ZBL1D23").name == "downstream"
     w.run_dialog = _answer(text="BOX inside")
@@ -481,16 +481,16 @@ def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
 def test_moving_a_sticker_makes_a_split_proposed_stale_and_undo_keeps_the_parts_as_they_were(tmp_path):
     objs = sample_objects(named_photo_points())
     objs.move_photo("ZBL1D11", "BOX_U")
-    assert objs.proposals[0]["status"].startswith("stale") and objs.proposal("B1_D") is None
+    assert objs.proposals[0]["status"].startswith("stale") and objs.proposal("BL1_D") is None
     objs2 = sample_objects(named_photo_points())
-    new = objs2.apply_proposal("B1_D", names=["lower", "upper"])
+    new = objs2.apply_proposal("BL1_D", names=["lower", "upper"])
     objs2.add_object("other")
     objs2.move_face(new[1].id, "other")
     with pytest.raises(ValueError, match="different objects"):
-        objs2.undo_split("B1_D")
-    objs2.move_face(new[1].id, "B1")
+        objs2.undo_split("BL1_D")
+    objs2.move_face(new[1].id, "BL1")
     objs2.rename_face(new[0].id, "lower plate")
-    objs2.undo_split("B1_D")
+    objs2.undo_split("BL1_D")
     before = objs2.edits[-1]["before"]["faces"]
     assert [f["name"] for f in before] == ["lower plate", "upper"] and all(f["photo"] for f in before)
 
@@ -648,10 +648,10 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qtbot,
     from PySide6.QtWidgets import QDialog
 
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
-    from support import instrument_name_rules
+    from support import sample_name_rules
     from cloudet.data.store import CloudetSettings
 
-    dlg = NameRulesDialog(None, CloudetSettings(name_rules=instrument_name_rules()),
+    dlg = NameRulesDialog(None, CloudetSettings(name_rules=sample_name_rules()),
                           ["ZBL1D21", "ZBL1-D21"])
     assert dlg.preview_table.item(0, 1).text() == "Block One › downstream flange"
     dlg.pattern.setPlainText("Z-{face}{num}")

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cloudet"
 version = "0.1.0"
-description = "Detector positioning from 3D point clouds (FARO Quantum-S)"
+description = "Geometry measurement from 3D point clouds"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = [

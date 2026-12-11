@@ -20,7 +20,7 @@ from support import read_project_json
 
 def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
     objs = sample_objects(named_photo_points())
-    objs.rename_object("BOX", "BOX (beam tracker)", at="t1")
+    objs.rename_object("BOX", "BOX (measuring fixture)", at="t1")
     objs.rename_face("BOX_L", "BOX left", at="t2")
     other = objs.add_object("chamber", at="t3")
     objs.move_face("FRAME_D", other.id, at="t4")
@@ -29,7 +29,7 @@ def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
                            PickInfo("s1", np.arange(10)))
     assert added == 10
     assert [(e["op"], e["before"], e["after"]) for e in objs.edits] == [
-        ("rename object", "Tracker", "BOX (beam tracker)"), ("rename face", "left", "BOX left"),
+        ("rename object", "Box", "BOX (measuring fixture)"), ("rename face", "left", "BOX left"),
         ("add object", None, "chamber"), ("move face", "FRAME", "chamber"), ("move face", "BOX", None)]
     save_objects(tmp_path, objs)
     back = load_objects(tmp_path)
@@ -266,7 +266,7 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     assert main(["objects", str(root), "--photogrammetry", str(csv)]) == 0
     out = capsys.readouterr().out
     assert "== Objects › faces › sources" in out and "Objects: none saved" in out
-    assert "Block One  [B1]" not in out and "faces.json" not in out
+    assert "Block One  [BL1]" not in out and "faces.json" not in out
     assert "== Mark faces:" in out and "== Solutions" in out and "no solution record" in out
     assert state() == before  # no file written, changed or touched
 
@@ -333,14 +333,14 @@ def test_a_split_with_wrong_arguments_changes_nothing():
     from cloudet.data.objects import Face
 
     objs = sample_objects(named_photo_points())
-    objs.add_face(Face("B1_existing", "existing"), "B1")
-    add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(5)), {}, add_to="B1_D"), PickInfo("s1", np.arange(5)))
+    objs.add_face(Face("BL1_existing", "existing"), "BL1")
+    add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(5)), {}, add_to="BL1_D"), PickInfo("s1", np.arange(5)))
     parts = objs.proposals[0]["parts"]
     before = to_json(objs)
     for kw in ({"names": ["only"]}, {"picks_to": 2}, {"picks_to": -1}, {"names": ["a", "a"]},
                {"names": ["existing", "x"]}):  # a name another face of Block One has
         with pytest.raises(ValueError):
-            objs.split_face("B1_D", parts, **kw)
+            objs.split_face("BL1_D", parts, **kw)
         assert to_json(objs) == before, kw
 
 
@@ -380,28 +380,28 @@ def test_face_names_are_scoped_and_collisions_leave_the_project_intact(tmp_path)
     from cloudet.data.objects import Face
 
     objs = Objects()
-    objs.add_object("Block One", oid="B1")
+    objs.add_object("Block One", oid="BL1")
     objs.add_object("BOX", oid="BOX")
-    b1 = objs.add_face(Face("D", "D"), "B1")
-    box = objs.add_face(Face("D", "D"), "BOX")
+    block_side = objs.add_face(Face("D", "D"), "BL1")
+    box_face = objs.add_face(Face("D", "D"), "BOX")
     other = objs.add_face(Face("U", "U"), "BOX")
     detached = objs.add_face(Face("loose", "D"))
-    assert b1.id != box.id and not objs.problems()
+    assert block_side.id != box_face.id and not objs.problems()
     before = to_json(objs)
     with pytest.raises(ValueError, match="Block One"):
-        objs.add_face(Face("b1d2", "D"), "B1")
+        objs.add_face(Face("block_duplicate", "D"), "BL1")
     with pytest.raises(ValueError, match="BOX"):
         objs.rename_face(other.id, "D")
     with pytest.raises(ValueError, match="BOX"):
-        objs.move_face(b1.id, "BOX")
+        objs.move_face(block_side.id, "BOX")
     with pytest.raises(ValueError, match="Unassigned"):
-        objs.move_face(b1.id, None)
+        objs.move_face(block_side.id, None)
     assert to_json(objs) == before
-    objs.move_face(other.id, "B1")
+    objs.move_face(other.id, "BL1")
     objs.rename_face(other.id, "upstream")
     save_objects(tmp_path, objs)
     saved = load_objects(tmp_path)
-    assert saved.face(b1.id).name == saved.face(box.id).name == saved.face(detached.id).name == "D"
-    assert saved.owner(other.id).id == "B1"
-    saved.object("B1").faces.append(Face("duplicate", "D"))
+    assert saved.face(block_side.id).name == saved.face(box_face.id).name == saved.face(detached.id).name == "D"
+    assert saved.owner(other.id).id == "BL1"
+    saved.object("BL1").faces.append(Face("duplicate", "D"))
     assert any("Block One" in issue and "two faces named 'D'" in issue for issue in saved.problems())

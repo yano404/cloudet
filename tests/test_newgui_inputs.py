@@ -98,7 +98,7 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     from cloudet.data.photogrammetry import photogrammetry_path
 
     w = window
-    csv = tmp_path_factory.mktemp("in") / "photo_points.csv"
+    csv = tmp_path_factory.mktemp("in") / "marker_points.csv"
     csv.write_text(VENDOR, encoding="utf-8")
     seen = []
     w.run_dialog = _accept(seen)
@@ -258,15 +258,15 @@ def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
 def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
     from cloudet.data.objects import load_objects
-    from support import instrument_name_rules
+    from support import sample_name_rules
     from cloudet.data.store import CloudetSettings, save_settings
 
     w = window
-    csv = tmp_path_factory.mktemp("in") / "photo_points.csv"
+    csv = tmp_path_factory.mktemp("in") / "marker_points.csv"
     csv.write_text(VENDOR, encoding="utf-8")
     w.run_dialog = _accept()
     w.register_panes.inputs.read_photogrammetry_file(csv)
-    save_settings(w.project_state.view.root, CloudetSettings(name_rules=instrument_name_rules()))
+    save_settings(w.project_state.view.root, CloudetSettings(name_rules=sample_name_rules()))
     w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
     w.register_panes.objects_tab.create()
     dlg = w.name_rules.dialog
@@ -274,7 +274,7 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     dlg.apply_button.click()
     objs = load_objects(w.project_state.view.root)
     assert objs is not None
-    assert {o.id for o in objs.objects} >= {"B1", "BOX"}  # made from the names just read
+    assert {o.id for o in objs.objects} >= {"BL1", "BOX"}  # made from the names just read
     assert "ZBL1D11" in {n for o in objs.objects for f in o.faces for n in f.photo}
 
 
