@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 import numpy as np
+from cloudet.core.cell_means import cell_means
 from cloudet.core.constants import DEFAULT_SURFACE_SIGMA_MM
 
 class _FaceGeometry(Protocol):
@@ -150,13 +151,8 @@ def region_offsets(points: np.ndarray, plane: _FaceGeometry, *, grid: int = 3, m
     i1 = np.clip((s1 / L1 * grid).astype(int), 0, grid - 1)
     i2 = np.clip((s2 / L2 * grid).astype(int), 0, grid - 1)
     cell = i1 * grid + i2
-    off, cnt = [], []
-    for k in range(grid * grid):
-        m = cell == k
-        if int(m.sum()) >= min_points:
-            off.append(float(r[m].mean()))
-            cnt.append(int(m.sum()))
-    return np.asarray(off), np.asarray(cnt, dtype=int)
+    means, counts = cell_means(cell, (r,), cell_count=grid * grid, minimum_count=min_points, pairwise=True)
+    return means[:, 0], counts
 
 
 def gap_fit_uncertainty(jc, Q, c2, face_gap_surface_sigma_mm, face_gap_block_mm,
