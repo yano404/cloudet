@@ -26,7 +26,7 @@ class NameRules:
             self.dialog.reject()
 
     def _name_rules_context(self):
-        from cloudet.data.objects import load_objects
+        from cloudet.data.object_storage import load_objects
         from cloudet.data.photogrammetry import load_photogrammetry
 
         photo = load_photogrammetry(self.window.project_state.view.root)

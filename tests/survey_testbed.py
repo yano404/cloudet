@@ -8,7 +8,9 @@ import numpy as np
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.block_cache import prepare_source_blocks
 from cloudet.data.formats import TRANSFORMS, store_payload
-from cloudet.data.objects import Face, Obj, Objects, Source, load_objects, save_objects
+from cloudet.data.object_faces import Face, Obj, Source
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans

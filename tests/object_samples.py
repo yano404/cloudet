@@ -2,7 +2,8 @@
 
 import numpy as np
 
-from cloudet.data.objects import Face, Obj, Objects
+from cloudet.data.object_faces import Face, Obj
+from cloudet.data.objects import Objects
 from cloudet.data.rules import RuleValues
 from cloudet.register.plane_levels import level_proposals
 

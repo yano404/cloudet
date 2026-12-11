@@ -42,7 +42,7 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
     import cloudet.gui.register.overlap_rows as overlaps
     import cloudet.register.plane_levels as levels
     import cloudet.register.object_inputs_view as project
-    import cloudet.data.objects as objects
+    from cloudet.data import object_storage
     from cloudet.data import photo_matches
     from cloudet.register import photo_matching as photo
     from cloudet.gui.register.settings import settings_effects
@@ -63,7 +63,7 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
         if not save else pytest.fail("a count must not save matches")))
     monkeypatch.setattr(project, "mark_faces", lambda root, *, values: [
         SimpleNamespace(key="face", circle_indices=(values.circle_plane_mm, values.circle_plane_deg))])
-    monkeypatch.setattr(objects, "load_objects", lambda *_: object())
+    monkeypatch.setattr(object_storage, "load_objects", lambda *_: object())
     monkeypatch.setattr(levels, "level_proposals", lambda objects, photo, rules: {
         "spacing": {"parallel": True, "levels_without_plane": []} if rules.step_gap_mm == 3 else None,
         "thickness": {"parallel": True, "levels_without_plane": []} if rules.step_plane_mm == 1 else None,

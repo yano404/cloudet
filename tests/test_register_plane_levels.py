@@ -5,7 +5,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from cloudet.data.objects import load_objects, save_objects
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.register.plane_levels import propose_levels
 from object_samples import named_photo_points, sample_objects
 
@@ -89,7 +89,8 @@ def test_default_level_spacing_preserves_the_existing_split():
 
 
 def test_level_names_use_only_the_projects_rules():
-    from cloudet.data.objects import Face, Objects
+    from cloudet.data.object_faces import Face
+    from cloudet.data.objects import Objects
     from cloudet.register.plane_levels import level_proposals
     from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
     from cloudet.data.rules import RuleValues

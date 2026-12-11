@@ -14,6 +14,9 @@ if TYPE_CHECKING:
 Point = tuple[float, float, float] | np.ndarray
 Colour = str | tuple[float, float, float]
 
+PHOTO_MARK_COLOUR = "#193b78"  # Photogrammetry points and stickers paired to them.
+SELECTED_PHOTO_MARK_COLOUR = "#b45309"  # Selected photogrammetry points in the scene.
+
 
 class CameraFit(Enum):
     """Which bounds to use when opening a scene."""

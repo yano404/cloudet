@@ -26,7 +26,9 @@ from cloudet.core.se3 import transform_point
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.tree_updates import clear_tree, current_tree_key, rebuild_tree, select_tree_key
-from cloudet.gui.common.scene_content import CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke
+from cloudet.gui.common.scene_content import (
+    CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR,
+)
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.register.object_tree import load_objects_browser
@@ -420,7 +422,7 @@ class ObjectsTab(ObjectActions):
         for observation in markers.used() if markers is not None else ():
             if observation.marker == pair.marker and observation.scan in transforms:
                 position = transform_point(transforms[observation.scan], np.asarray(observation.xyz, float))
-                points.append(LabelledPoint((pair.marker, observation.scan), position, "#193b78",
+                points.append(LabelledPoint((pair.marker, observation.scan), position, PHOTO_MARK_COLOUR,
                                             f"{pair.marker} · {observation.scan}", symbol="filled_circle"))
                 scans.append(observation.scan)
         self.win.placed_view.show_focus(SceneContent(scans=tuple(scans), points=tuple(points), fit=CameraFit.MARKS,
@@ -440,7 +442,8 @@ class ObjectsTab(ObjectActions):
         coordinates = np.asarray([M @ np.asarray(p.xyz) + t for p in photo.points])
 
         def points():
-            return tuple(LabelledPoint(point.name, position, "#b45309" if point.name in self.photo_pick else "#193b78",
+            return tuple(LabelledPoint(point.name, position,
+                                       SELECTED_PHOTO_MARK_COLOUR if point.name in self.photo_pick else PHOTO_MARK_COLOUR,
                                        point.name, size=7 if point.name in self.photo_pick else None, symbol="filled_circle")
                          for position, point in zip(coordinates, photo.points))
 

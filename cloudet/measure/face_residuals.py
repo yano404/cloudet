@@ -8,7 +8,7 @@ import numpy as np
 from cloudet.core.residual_maps import residual_uv_map
 from cloudet.core.se3 import transform_rows
 from cloudet.data.files import capture_reads, project_reader
-from cloudet.data.objects import load_objects
+from cloudet.data.object_storage import load_objects
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans, resolve_cloud_path

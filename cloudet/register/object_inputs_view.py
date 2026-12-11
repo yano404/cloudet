@@ -12,7 +12,8 @@ import numpy as np
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.files import capture_reads, content_digest
 from cloudet.register.assign import MarkFace, assign_mark_faces, mark_sources
-from cloudet.data.objects import Objects, load_objects
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects
 from cloudet.data.references import load_references
 from cloudet.data.reference_tables import import_table
 from cloudet.data.input_versions import INPUTS, input_versions

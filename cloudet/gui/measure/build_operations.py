@@ -159,15 +159,10 @@ class BuildOperations:
                              for axis in shortcut["axes"] if axis.get("center") not in values)
         return "\n".join(lines)
 
-    def _start(self, message, steps):
-        self.window.files.require_editable()
-        self.window.status_now(message, workspace="measure")
-        self.window.run_steps(message, steps, workspace="measure")
-
     def measure_faces(self):
         """Measure the assigned surfaces before any assembly is defined."""
         root = self.window.project_state.view.root
-        self._start("Measuring the assigned faces …", self._fitting(root))
+        self.page.run_edit("Measuring the assigned faces …", self._fitting(root))
 
     def operation(self, definition, measuring):
         """Ask for operands and append one recipe step."""
@@ -231,7 +226,7 @@ class BuildOperations:
 
     def _save(self, recipe, *, show_frame=None):
         root = self.window.project_state.view.root
-        self._start("Saving the assembly recipe and measuring …", self._fitting(root, recipe, show_frame))
+        self.page.run_edit("Saving the assembly recipe and measuring …", self._fitting(root, recipe, show_frame))
 
     def _fitting(self, root, recipe=None, show_frame=None):
         saved_recipe = False

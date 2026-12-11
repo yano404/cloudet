@@ -2,11 +2,8 @@
 
 from functools import partial
 
-from PySide6.QtWidgets import QDialog
-
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_item, ask_new_face, ask_text
-from cloudet.gui.register.mark_face_assignment import MarkFacesDialog
+from cloudet.gui.common.object_dialogs import ask_item, ask_mark_faces, ask_new_face, ask_text
 from cloudet.measure.survey_workflow import refit_active_survey
 from cloudet.register.mark_assignments import apply_mark_choices, read_mark_choices
 from cloudet.register.object_edits import edit_objects
@@ -34,11 +31,6 @@ class ObjectOperations:
         self.page.browser.move.setEnabled(editable and bool(selection) and selection[0] in
                                           ("face", "source", "photogrammetry"))
 
-    def _run(self, label, steps):
-        self.window.files.require_editable()
-        self.window.status_now(label, workspace="measure")
-        self.window.run_steps(label, steps, workspace="measure")
-
     def new_object(self):
         """Ask for an object name and save the empty object."""
         name = ask_text(self.window, "New object", "Name (e.g. chamber, floor, rail):")
@@ -46,7 +38,7 @@ class ObjectOperations:
             name = name.strip()
             root = self.window.project_state.view.root
             edit = partial(edit_objects, root, "new object", name.replace(" ", "_"), name)
-            self._run("Saving the object …", self._edit_steps(root, edit, "Object saved."))
+            self.page.run_edit("Saving the object …", self._edit_steps(root, edit, "Object saved."))
 
     def new_face(self):
         """Save an empty face and route the next Pick to it."""
@@ -56,7 +48,7 @@ class ObjectOperations:
         owner, name = choice
         root = self.window.project_state.view.root
         edit = partial(edit_objects, root, "new face", owner, name)
-        self._run("Saving the face …", self._edit_steps(root, edit, "Face saved.", route_to=choice))
+        self.page.run_edit("Saving the face …", self._edit_steps(root, edit, "Face saved.", route_to=choice))
 
     def move(self):
         """Move the selected source or face's scan sources to a chosen face."""
@@ -77,28 +69,27 @@ class ObjectOperations:
         else:
             index = selection[0] if kind == "source" else None
             edit = partial(move_scan_sources, root, origin, target, source_index=index, expected=tuple(face.sources))
-        self._run("Moving the sources …", self._edit_steps(root, edit, f"Sources moved to {destination}.",
+        self.page.run_edit("Moving the sources …", self._edit_steps(root, edit, f"Sources moved to {destination}.",
                                                             selected=target, refit=True))
 
     def mark_faces(self):
         """Open the same Mark face choices as Register and measure the accepted assignment."""
         view = self.window.project_state.view
-        self._run("Reading the Mark planes …", self._mark_steps(view.root, view.settings.rules))
+        self.page.run_edit("Reading the Mark planes …", self._mark_steps(view.root, view.settings.rules))
 
     def set_photo_use(self, face_id, point, use):
         """Refit after retaining or excluding one of this face's photo points."""
         root = self.window.project_state.view.root
         edit = partial(edit_objects, root, "use photo point in face", face_id, (point, use))
         result = f"{point} included in the face fit." if use else f"{point} excluded from the face fit."
-        self._run("Saving photo point use and recalculating …", self._edit_steps(root, edit, result, refit=True))
+        self.page.run_edit("Saving photo point use and recalculating …", self._edit_steps(root, edit, result, refit=True))
 
     def _mark_steps(self, root, rules):
         selection = yield partial(read_mark_choices, root, rules)
-        dialog = MarkFacesDialog(self.window, selection.marks, selection.objects.faces(), selection.previous)
-        if self.window.run_dialog(dialog) != QDialog.Accepted:
+        choices = ask_mark_faces(self.window, selection)
+        if choices is None:
             self.window.status("Mark face choices kept.", workspace="measure")
             return
-        choices = dialog.assignments()
         changed = sum(choice != selection.previous.get(key) for key, choice in choices.items())
         if not changed:
             self.window.status("Mark face choices unchanged.", workspace="measure")
@@ -112,9 +103,7 @@ class ObjectOperations:
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"Edit could not be saved: {error}", workspace="measure")
             return
-        if refit:
-            self.page.faces.show_record(None)
-        self.page.apply_objects(objects)
+        self.page.apply_objects(objects, refitting=refit)
         if route_to is not None:
             owner, name = route_to
             faces = objects.unassigned if owner is None else objects.object(owner).faces

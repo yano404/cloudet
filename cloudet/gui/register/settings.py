@@ -297,7 +297,7 @@ def settings_effects(root, scans, doc, before, after):
 def _effect_readers(root, scans, doc):
     from cloudet.gui.register.observation_rows import observation_rows
     from cloudet.gui.register.overlap_rows import overlap_rows
-    from cloudet.data.objects import load_objects
+    from cloudet.data.object_storage import load_objects
     from cloudet.register.plane_levels import level_proposals
     from cloudet.register.object_inputs_view import mark_faces
     from cloudet.data.overlap_exclusions import load_edge_exclusions

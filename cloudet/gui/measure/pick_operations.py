@@ -98,8 +98,7 @@ class PickOperations:
         if not any(assignment.counts.values()):
             self.window.status(f"{self.page.face_name(assignment.face_id)} · no new points", workspace="measure")
             return
-        self.page.faces.show_record(None)
-        self.page.apply_objects(assignment.objects)
+        self.page.apply_objects(assignment.objects, refitting=True)
         self.page.browser.choose_face(assignment.face_id)
         title = self.page.face_name(assignment.face_id)
         self.window.status(f"Measuring {title} …", workspace="measure")

@@ -12,7 +12,9 @@ from cloudet.gui.window import NewWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.markers import MarkerSet, Observation, save_markers
-from cloudet.data.objects import Face, Obj, Objects, save_objects
+from cloudet.data.object_faces import Face, Obj
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import save_objects
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.scans import DevicePosition, Scan, ScanSet, save_scans

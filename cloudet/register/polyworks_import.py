@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cloudet.data.files import file_digest, project_writer
 from cloudet.data.markers import load_markers
-from cloudet.data.objects import now
+from cloudet.data.records import edit_timestamp
 from cloudet.data.position_migration import migrate_positions, position_record_paths, read_position_catalog
 from cloudet.data.project_updates import project_update
 from cloudet.data.scans import ScanSet, load_scans, save_scans
@@ -54,7 +54,7 @@ def save_polyworks_import(root: str | Path, preview: PolyWorksPreview, mappings,
             migrate_positions(root)
             state = load_reference_points(root)
             refs = apply_polyworks_cones(state.references, observations, scans)
-            timestamp = now()
+            timestamp = edit_timestamp()
             for proposal, mapping, position, decision in zip(preview.proposals, mappings, bound, decisions):
                 refs.edits.append({"at": timestamp, "op": "assign PolyWorks file", "target": mapping.path.name,
                                    "before": {"position": proposal.position, "scans": list(proposal.scan_ids)},

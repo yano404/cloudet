@@ -8,7 +8,7 @@ from pathlib import Path
 from cloudet.data.files import project_writer
 from cloudet.data.calculation_values import VALUE_VERSION
 from cloudet.data.input_versions import INPUTS, input_versions, observation_version_changes
-from cloudet.data.objects import now
+from cloudet.data.records import edit_timestamp
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION, load_payload, store_payload
 
@@ -54,7 +54,7 @@ def record_solution(solution_id: str, inputs: dict, *, note: str = "", at: str |
     bad = [k for k, v in inputs.items() if "error" in v]
     if bad:
         raise ValueError(f"solution {solution_id}: inputs that could not be read: {', '.join(bad)}")
-    return Solution(str(solution_id), at or now(), dict(inputs), note, dict(extra))
+    return Solution(str(solution_id), at or edit_timestamp(), dict(inputs), note, dict(extra))
 
 
 def save_solution(root: str | Path, sol: Solution, *, inputs=()) -> Path:

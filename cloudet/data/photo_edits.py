@@ -10,7 +10,7 @@ import numpy as np
 
 from cloudet.data.files import file_digest as digest_file
 from cloudet.data.files import project_writer
-from cloudet.data.objects import now
+from cloudet.data.records import edit_timestamp
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photo_tables import parse_photogrammetry_text, photo_point_from_cells, photo_use, photogrammetry_warnings
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
@@ -150,7 +150,7 @@ def apply_rows(base: PhotoSet | None, rows: list[dict], points: list[PhotoPoint 
     before, ``why``: typed / pasted / read from a file)."""
     if any(p is None for p in points):
         raise ValueError("rows with an error cannot be saved: fix them first")
-    at = at or now()
+    at = at or edit_timestamp()
     old = {p.name: p for p in (base.points if base is not None else ())}
     new = {p.name: p for p in points}
     edits = []

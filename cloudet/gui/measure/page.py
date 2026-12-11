@@ -7,9 +7,12 @@ from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.core.se3 import make_transform
 from cloudet.data.files import project_reader
-from cloudet.data.objects import Objects, load_objects
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import lone_scan
-from cloudet.gui.common.scene_content import CameraFit, CloudMark, LabelledPoint, SceneContent
+from cloudet.gui.common.scene_content import (
+    CameraFit, CloudMark, LabelledPoint, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR, SceneContent,
+)
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
 from cloudet.gui.measure.build_operations import BuildOperations
 from cloudet.gui.measure.face_details import FaceDetails
@@ -28,8 +31,6 @@ PANE_TITLES = {
     "measure_build": "Build",
     "measure_dimensions": "Dimensions",
 }
-PHOTO_MARK_COLOUR = "#193b78"  # Keep the photo marks consistent with Register.
-SELECTED_MARK_COLOUR = "#b45309"  # Identify the selected point among its source's markers.
 REVIEW_POINT_SIZE = 4  # Show coverage without obscuring the surrounding scan.
 REVIEW_CONTEXT_COLOUR = "#dedfe4"  # Keep the unselected cloud as context for the measured region.
 
@@ -161,7 +162,7 @@ class MeasurePage(QWidget):
                 points = residuals.photo_points.get(name)
                 if points is not None:
                     selected = name == selected_point
-                    colour = SELECTED_MARK_COLOUR if selected else PHOTO_MARK_COLOUR
+                    colour = SELECTED_PHOTO_MARK_COLOUR if selected else PHOTO_MARK_COLOUR
                     labels.append(LabelledPoint(name, self._display_points(points.xyz[0]), colour, name if selected else "",
                                                 size=7 if selected else 4, symbol="circle", front=True))
                     photo_marks.append((points.uv[0], colour))
@@ -251,8 +252,16 @@ class MeasurePage(QWidget):
                                    size=7, symbol="circle", front=True),)
         self.placed.restyle(replace(content, clouds=(), points=marks, uniform_scan_colour=None, fit=CameraFit.KEEP))
 
-    def apply_objects(self, objects):
-        """Refresh the Browser with the saved object assignments."""
+    def run_edit(self, status, steps):
+        """Start a saved Measure edit with the shared input guard."""
+        self.window.files.require_editable()
+        self.window.status_now(status, workspace="measure")
+        self.window.run_steps(status, steps, workspace="measure")
+
+    def apply_objects(self, objects, *, refitting=False):
+        """Refresh assignments and clear the displayed fit when these inputs will be refitted."""
+        if refitting:
+            self.faces.show_record(None)
         self.objects = objects
         self.browser.fill(objects)
         self.next_pick.set_destinations(self.face_choices())

@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from cloudet.data.objects import Face, Objects, Source, now
+from cloudet.data.object_faces import Face, Source
+from cloudet.data.objects import Objects
+from cloudet.data.records import edit_timestamp
 
 from cloudet.data.constants import PICK_ANGLE_MRAD, SAME_PLANE_MM as OVERLAP_MM, SAME_PLANE_DEG as OVERLAP_DEG
 
@@ -147,7 +149,7 @@ def add_pick(objs: Objects, routing: Routing, pick: PickInfo, *, name: str | Non
         while f"face {k}" in names:
             k += 1
         face = objs.add_face(Face(f"u{k}", name or f"face {k}", None, (), [],
-                                  {"by": "pick", "rule": 4, "at": at or now()}))
+                                  {"by": "pick", "rule": 4, "at": at or edit_timestamp()}))
     else:
         face = objs.face(routing.face)
     old = next((s for s in face.sources if s.kind == "pick" and s.scan == pick.scan), None)

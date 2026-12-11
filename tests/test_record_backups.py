@@ -7,7 +7,9 @@ import pytest
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.group_files import read_group
-from cloudet.data.objects import Face, Objects, Source, load_objects, objects_path, save_objects
+from cloudet.data.object_faces import Face, Source
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.record_backups import restore_record_backup
 from support import read_project_json, save_group
 

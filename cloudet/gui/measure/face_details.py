@@ -220,8 +220,7 @@ class FaceDetails:
         except (OSError, ValueError) as error:
             self.window.status(f"Could not save the assumption: {error}", workspace="measure")
             return
-        self.record = None
-        self.page.apply_objects(objects)
+        self.page.apply_objects(objects, refitting=True)
         try:
             record = yield partial(refit_active_survey, root)
         except (OSError, ValueError) as error:

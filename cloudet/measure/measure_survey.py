@@ -11,7 +11,7 @@ from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus, twist_jaco
 from cloudet.core.se3 import skew, transform_rows
 from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.markers import load_markers
-from cloudet.data.objects import load_objects
+from cloudet.data.object_storage import load_objects
 from cloudet.data.photo_matches import load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot

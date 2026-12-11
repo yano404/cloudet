@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 
 from cloudet.data.formats import OBJECTS, load_payload
-from cloudet.data.objects import objects_path
+from cloudet.data.object_storage import objects_path
 from cloudet.data.photogrammetry import load_photogrammetry
 
 

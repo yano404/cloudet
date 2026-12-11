@@ -9,7 +9,8 @@ import pytest
 from cloudet.gui.register.objects_ops import marker_rows
 from cloudet.register.object_edits import apply_marker_rows, edit_objects
 from cloudet.register.position_edits import edit_position, move_scans
-from cloudet.data.objects import Objects, load_objects
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects
 from support import sample_name_rules
 from support import read_project_json
 from cloudet.data.position_migration import migrate_positions

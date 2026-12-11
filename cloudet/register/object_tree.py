@@ -26,7 +26,8 @@ from cloudet.data.files import FileVersion, project_reader
 from cloudet.data.group_file_names import parse_name
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, load_markers, markers_path
-from cloudet.data.objects import Objects, load_objects, objects_path
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.osfiles import list_dir
 from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, matches_path
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path

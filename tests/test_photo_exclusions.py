@@ -3,7 +3,9 @@
 
 from cloudet.cli import main
 from cloudet.data.files import write_json_atomic
-from cloudet.data.objects import Face, Obj, Objects, save_objects
+from cloudet.data.object_faces import Face, Obj
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import save_objects
 from cloudet.data.photo_exclusions import excluded_photo_points
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.data.settings import load_settings, save_settings

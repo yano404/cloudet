@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog
 
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_item, ask_new_face, ask_text
+from cloudet.gui.common.object_dialogs import ask_item, ask_mark_faces, ask_new_face, ask_text
 
 from .match_dialog import ChangeMatchDialog
 
@@ -54,7 +54,8 @@ class ObjectActions:
 
     def ask_move_photo(self, names) -> None:
         from cloudet.gui.register.point_assignment import MovePhotoDialog
-        from cloudet.data.objects import Objects, load_objects
+        from cloudet.data.objects import Objects
+        from cloudet.data.object_storage import load_objects
         from cloudet.data.photogrammetry import load_photogrammetry
 
         root = self.win.project_state.view.root
@@ -88,7 +89,8 @@ class ObjectActions:
 
     def new_face(self) -> str | None:
         self.win.files.require_editable()
-        from cloudet.data.objects import Objects, load_objects
+        from cloudet.data.objects import Objects
+        from cloudet.data.object_storage import load_objects
 
         objs = load_objects(self.win.project_state.view.root) or Objects()
         choice = ask_new_face(self.win, objs)
@@ -102,18 +104,17 @@ class ObjectActions:
 
     def mark_faces(self) -> None:
         self.win.files.require_editable()
-        from cloudet.gui.register.mark_face_assignment import MarkFacesDialog
         from cloudet.register.mark_assignments import apply_mark_choices, read_mark_choices
 
         view = self.win.project_state.view
         self.win.status_now("Reading the Mark planes …")
         selection = read_mark_choices(view.root, view.settings.rules)
         self.win.status(f"Read {len(selection.marks)} Mark planes")
-        dlg = MarkFacesDialog(self.win, selection.marks, selection.objects.faces(), selection.previous)
-        if self.win.run_dialog(dlg) != QDialog.Accepted:
+        choices = ask_mark_faces(self.win, selection)
+        if choices is None:
             return
         try:
-            apply_mark_choices(view.root, view.settings.rules, selection, dlg.assignments())
+            apply_mark_choices(view.root, view.settings.rules, selection, choices)
         except ValueError as error:
             raise UserError(str(error)) from error
         self.refresh()

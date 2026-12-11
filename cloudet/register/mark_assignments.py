@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 
 from cloudet.data.files import project_reader, project_writer
-from cloudet.data.objects import Objects, load_objects
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects
 from cloudet.register.assign import assign_mark_faces
 from cloudet.register.object_edits import save_mark_assignments
 from cloudet.register.object_inputs_view import mark_faces

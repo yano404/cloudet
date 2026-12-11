@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from cloudet.data.files import project_writer, reserve_number
-from cloudet.data.objects import now
+from cloudet.data.records import edit_timestamp
 from cloudet.data.solutions import (
     NAMES_FILE,
     Solution,
@@ -74,7 +74,7 @@ def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = N
         p = _names_path(root)
         doc = _load_names(root)
         names = doc.setdefault("names", {})
-        doc.setdefault("edits", []).append({"at": at or now(), "op": "rename solution", "target": sid,
+        doc.setdefault("edits", []).append({"at": at or edit_timestamp(), "op": "rename solution", "target": sid,
                                             "before": names.get(sid), "after": name})
         names[sid] = name
         store_payload(p, SOLUTION_NAMES, doc, root=root)

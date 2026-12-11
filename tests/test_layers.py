@@ -53,11 +53,13 @@ def test_each_layer_imports_only_the_layers_below():
 
 def test_workspaces_share_only_the_common_widgets():
     problems = []
-    for source, target in (("mark", "register"), ("register", "mark"), ("common", "mark"), ("common", "register")):
+    workspaces = {"mark", "register", "measure"}
+    for source in sorted(workspaces | {"common"}):
         for path in (ROOT / "gui" / source).rglob("*.py"):
-            package = f"cloudet.gui.{target}"
-            if any(name == package or name.startswith(package + ".") for name in _imports(path)):
-                problems.append(str(path.relative_to(ROOT)))
+            for module in _imports(path):
+                parts = module.split(".")
+                if parts[:2] == ["cloudet", "gui"] and len(parts) > 2 and parts[2] in workspaces - {source}:
+                    problems.append(f"{path.relative_to(ROOT)}: {module}")
     assert not problems
 
 

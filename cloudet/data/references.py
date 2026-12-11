@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.files import project_writer, read_bytes, write_atomic
-from cloudet.data.objects import now
+from cloudet.data.records import edit_timestamp
 from cloudet.data.record_validation import validate_position_links
 from cloudet.data.formats import REFERENCES, load_payload, store_payload
 
@@ -98,7 +98,7 @@ class References:
         return hit
 
     def _edit(self, op, target, before, after, at) -> None:
-        self.edits.append({"at": at or now(), "op": op, "target": target, "before": before, "after": after})
+        self.edits.append({"at": at or edit_timestamp(), "op": op, "target": target, "before": before, "after": after})
 
     def set_world(self, name: str, xyz, *, covariance=None, use: str = "none", at: str | None = None) -> None:
         """Type or correct a point's world position (kept: when, and the value before)."""

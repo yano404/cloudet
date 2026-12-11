@@ -43,6 +43,11 @@ def record_inputs(root: str | Path, reads: Mapping[Path, bytes | None]) -> tuple
                  for path, data in sorted(reads.items()))
 
 
+def edit_timestamp() -> str:
+    """Return the current UTC time at the precision used by edit histories."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def _timestamp(value: str | None) -> str:
     stamp = datetime.now(timezone.utc) if value is None else datetime.fromisoformat(value.replace("Z", "+00:00"))
     if stamp.tzinfo is None:

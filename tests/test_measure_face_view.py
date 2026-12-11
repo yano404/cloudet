@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QDialog
 from PySide6.QtCore import Qt
 
 from cloudet.cli import main
-from cloudet.data.objects import load_objects
+from cloudet.data.object_storage import load_objects
 from cloudet.gui.measure import face_details
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey

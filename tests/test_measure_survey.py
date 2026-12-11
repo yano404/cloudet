@@ -7,7 +7,9 @@ import pytest
 
 from cloudet.cli import main
 from cloudet.data.files import content_digest
-from cloudet.data.objects import Face, Objects, Source, load_objects, save_objects
+from cloudet.data.object_faces import Face, Source
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.presence import project_cli_writer
 from cloudet.data.records import write_record
 from cloudet.data.registration_files import covariance_path, transforms_path
@@ -277,7 +279,7 @@ def test_retargeting_during_verification_preserves_the_saved_result(linked_recip
 
 
 def test_edit_history_does_not_expire_the_measurement(tmp_path):
-    from cloudet.data.objects import load_objects, save_objects
+    from cloudet.data.object_storage import load_objects, save_objects
     from cloudet.measure.measure_records import load_active_survey
 
     picked_project(tmp_path)

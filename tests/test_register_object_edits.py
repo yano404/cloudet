@@ -4,7 +4,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from cloudet.data.objects import load_objects
+from cloudet.data.object_storage import load_objects
 from photo_testbed import qapp
 from window_actions import wait_for_result
 from photo_testbed import make_photo_window

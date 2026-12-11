@@ -3,7 +3,9 @@
 import numpy as np
 
 from cloudet.data.files import project_writer
-from cloudet.data.objects import Source, load_objects, now, save_objects
+from cloudet.data.object_faces import Source
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.records import edit_timestamp
 
 
 def move_scan_sources(project, source_face, target_face, *, source_index=None, expected=None):
@@ -21,7 +23,7 @@ def move_scan_sources(project, source_face, target_face, *, source_index=None, e
         for entry in selected:
             _append_source(target, entry)
         source.sources = [entry for entry in source.sources if entry not in selected]
-        objects.edits.append({"at": now(), "op": "move scan sources", "target": target_face,
+        objects.edits.append({"at": edit_timestamp(), "op": "move scan sources", "target": target_face,
                               "before": source_face, "after": [entry.label() for entry in selected]})
         save_objects(project, objects)
         return objects

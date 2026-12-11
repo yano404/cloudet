@@ -296,7 +296,7 @@ def test_a_photogrammetry_row_with_an_error_stops_the_save(window):
 @pytest.mark.rendering
 def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp_path_factory):
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
-    from cloudet.data.objects import load_objects
+    from cloudet.data.object_storage import load_objects
     from support import sample_name_rules
     from cloudet.data.settings import CloudetSettings, save_settings
 
@@ -348,7 +348,9 @@ def test_register_settings_save_the_selected_object_id(window, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QDialog, QListWidget
 
-    from cloudet.data.objects import Face, Obj, Objects, save_objects
+    from cloudet.data.object_faces import Face, Obj
+    from cloudet.data.objects import Objects
+    from cloudet.data.object_storage import save_objects
     from cloudet.data.settings import load_settings
 
     project = window.project_state.view.root
@@ -373,7 +375,7 @@ def test_register_settings_save_the_selected_object_id(window, monkeypatch):
 def test_new_object_cannot_use_the_unassigned_name(window, monkeypatch):
     from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox
 
-    from cloudet.data.objects import objects_path
+    from cloudet.data.object_storage import objects_path
 
     pane = window.register_panes.objects_tab
     window.raise_errors = False

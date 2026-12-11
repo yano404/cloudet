@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass, field
 
-from cloudet.data.objects import Objects, Source
+from cloudet.data.objects import Objects
+from cloudet.data.object_faces import Source
 
 
 @dataclass(frozen=True)

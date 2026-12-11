@@ -58,6 +58,8 @@ _CIRCLE_FIELDS = (
 
 
 def _geometry_row(row, fields, read, write):
+    if not isinstance(row, dict):
+        return None
     entry = {key: row[key] for key in fields if key in row}
     try:
         geometry = read(entry)
@@ -76,8 +78,6 @@ def fit_summary_record(summary: dict | None) -> dict | None:
     if isinstance(planes, list):
         output["planes"] = []
         for plane in planes:
-            if not isinstance(plane, dict):
-                continue
             entry = _geometry_row(plane, _PLANE_FIELDS, plane_from_json, plane_to_json)
             if entry is not None:
                 entry.pop("abcd", None)

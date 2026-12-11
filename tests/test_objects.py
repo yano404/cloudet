@@ -9,10 +9,12 @@ import pytest
 
 from cloudet.register.assign import MarkFace
 from cloudet.measure.pick_routing import PickInfo, add_pick, face_geom, route_pick
-from cloudet.data.objects import Face, Objects, Source, load_objects, save_objects
+from cloudet.data.object_faces import Face, Source
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.references import References, World, load_references, save_references
 from cloudet.data.reference_tables import import_table
-from cloudet.data.objects import to_json
+from cloudet.data.object_storage import to_json
 from cloudet.data.input_versions import INPUTS, input_versions
 from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
 from object_samples import named_photo_points, sample_objects
@@ -287,8 +289,8 @@ def _with_regions():
 
 def test_ids_are_unique_ignoring_case_and_regions_never_share_a_file(tmp_path):
     objs = _with_regions()
-    a = objs.add_face(__import__("cloudet.data.objects", fromlist=["Face"]).Face("fj_U", "U"))
-    b = objs.add_face(__import__("cloudet.data.objects", fromlist=["Face"]).Face("fj_u", "u"))
+    a = objs.add_face(Face("fj_U", "U"))
+    b = objs.add_face(Face("fj_u", "u"))
     assert (a.id, b.id) == ("fj_U", "fj_u_2")  # exFAT / APFS: one file name for both otherwise
     for f, r in ((a, np.arange(7)), (b, np.arange(100, 104))):
         add_pick(objs, route_pick(objs, PickInfo("s__1", r), {}, add_to=f.id), PickInfo("s__1", r))
@@ -334,7 +336,7 @@ def test_a_save_stopped_half_way_leaves_the_old_objects_and_their_regions(tmp_pa
 
 
 def test_a_split_with_wrong_arguments_changes_nothing():
-    from cloudet.data.objects import Face
+    from cloudet.data.object_faces import Face
 
     objs = sample_objects(named_photo_points())
     objs.add_face(Face("BL1_existing", "existing"), "BL1")
@@ -381,7 +383,7 @@ def test_undo_split_refuses_a_changed_pick(tmp_path):
 
 
 def test_face_names_are_scoped_and_collisions_leave_the_project_intact(tmp_path):
-    from cloudet.data.objects import Face
+    from cloudet.data.object_faces import Face
 
     objs = Objects()
     objs.add_object("Block One", oid="BL1")

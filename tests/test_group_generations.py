@@ -279,3 +279,12 @@ def test_a_taken_generation_fails_the_save_and_changes_nothing(tmp_path, monkeyp
     monkeypatch.undo()
     assert (gdir / "group_001_s2.ply").read_bytes() == b"somebody wrote it meanwhile"  # not overwritten
     assert {n: b for n, b in file_snapshot(gdir).items() if "_s2" not in n} == before
+
+
+def test_fit_record_skips_incomplete_circular_entries():
+    from cloudet.data.group_fit_records import fit_summary_record
+
+    circle = {"circle_index": 0, "center": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0],
+              "diameter_mm": 20.32}
+    expected = fit_summary_record({"circles": [circle]})
+    assert fit_summary_record({"circles": [None, circle, {}]}) == expected

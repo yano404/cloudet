@@ -4,7 +4,9 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 
-from cloudet.data.objects import Face, Obj, Objects, Source, save_objects
+from cloudet.data.object_faces import Face, Obj, Source
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import save_objects
 from register_testbed import basic_project, open_window
 
 

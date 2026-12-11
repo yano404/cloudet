@@ -192,7 +192,9 @@ def test_observations_omit_only_points_assigned_to_the_excluded_objects(tmp_path
     from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
     from cloudet.register.photo_matching import photogrammetry_observations
 
-    from cloudet.data.objects import Face, Obj, Objects, save_objects
+    from cloudet.data.object_faces import Face, Obj
+    from cloudet.data.objects import Objects
+    from cloudet.data.object_storage import save_objects
 
     names = ["P1", "P2", "P3", "P4"]
     save_objects(tmp_path, Objects([Obj("rack", "Rack", faces=[Face("top", "Top", photo=("P1", "P3"))])]))

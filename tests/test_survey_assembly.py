@@ -9,7 +9,9 @@ import numpy as np
 import pytest
 
 from cloudet.cli import main
-from cloudet.data.objects import Face, Objects, Source, save_objects
+from cloudet.data.object_faces import Face, Source
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import save_objects
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.measure.face_block_fit import FaceChart

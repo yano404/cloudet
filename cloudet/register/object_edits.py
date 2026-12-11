@@ -3,7 +3,10 @@
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.objects import Face, Objects, Source, load_objects, now, save_objects
+from cloudet.data.object_faces import Face, Source
+from cloudet.data.objects import Objects
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.records import edit_timestamp
 
 
 def apply_marker_rows(root, rows, *, at=None):
@@ -39,11 +42,11 @@ def apply_marker_rows(root, rows, *, at=None):
             face = by_face.get((obj.id, target.face_name))
             if face is None:
                 face = objects.add_face(Face(f"{obj.id}_{target.direction}", target.face_name, target.direction,
-                                             made={"by": "photo-names", "at": at or now()}), obj.id)
+                                             made={"by": "photo-names", "at": at or edit_timestamp()}), obj.id)
                 by_face[obj.id, target.face_name] = face
             face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))
             filled.add(row.name)
-            objects.edits.append({"at": at or now(), "op": "assign photogrammetry by name rule",
+            objects.edits.append({"at": at or edit_timestamp(), "op": "assign photogrammetry by name rule",
                                   "target": row.name, "before": None, "after": face.id})
             proposal = objects.proposal(face.id)
             if proposal is not None:
@@ -72,7 +75,7 @@ def save_mark_assignments(root, marks, before, assignments, *, at=None):
             if fid is not None:
                 objs.face(fid).sources.append(Source("mark", mark.scan, mark.group_id, mark.plane_index,
                                                     group=mark.group or None, fingerprint=mark.fingerprint))
-            objs.edits.append({"at": at or now(), "op": "assign Mark face", "target": list(key),
+            objs.edits.append({"at": at or edit_timestamp(), "op": "assign Mark face", "target": list(key),
                                "before": before.get(key), "after": fid})
         if changes:
             save_objects(root, objs)
@@ -136,8 +139,8 @@ def _edit_objects(root, op, target, value, at):
         objs.add_object(value, oid=target or None, at=at)
     elif op == "new face":
         name = value.strip()
-        face = objs.add_face(Face(name.replace(" ", "_"), name, made={"by": "hand", "at": at or now()}), target)
-        objs.edits.append({"at": at or now(), "op": "add face", "target": face.id,
+        face = objs.add_face(Face(name.replace(" ", "_"), name, made={"by": "hand", "at": at or edit_timestamp()}), target)
+        objs.edits.append({"at": at or edit_timestamp(), "op": "add face", "target": face.id,
                           "before": None, "after": {"name": face.name, "object": target}})
     else:
         raise ValueError(f"unknown change {op!r}")
