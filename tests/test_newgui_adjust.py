@@ -165,6 +165,27 @@ def test_adjust_status_names_the_observations_actually_used(qtbot, window):
 
 
 @pytest.mark.rendering
+def test_overlap_card_explains_missing_icp_points(qtbot, project):
+    from cloudet.data.cache_paths import registration_points_paths
+    from cloudet.gui.window import NewWindow
+
+    points, _ = registration_points_paths(project, "a", PARAMS.voxel_mm)
+    points.unlink()
+    window = NewWindow(project)
+    window.raise_errors = True
+    try:
+        panes = window.register_panes
+        panes.tabs.setCurrentWidget(panes.scans_tab.page)
+        panes.scans_tab.select_overlap(("a", "b"))
+        wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+        assert "Compute overlaps" in panes.card.text()
+        assert "0 of 0" not in panes.card.text()
+    finally:
+        window.close()
+
+
+@pytest.mark.rendering
 def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
     w = window
     w.register_panes.summary.buttons["Pre-check"].click()

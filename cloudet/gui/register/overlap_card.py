@@ -134,6 +134,14 @@ class OverlapCard:
         self.look_result = look
         self.d2 = {}
         found = look.found
+        if not look.has_thinned_clouds:
+            self.look_spec = None
+            self.look_labels = np.zeros(0, dtype=int)
+            message = "Compute overlaps to show the points used by ICP."
+            self.win.register_panes.set_card("<br>".join([*self._summary, message]), [], check=self._included,
+                                            tip=f"{self._tip}\n{look.why}")
+            self.win.status(message)
+            return
         faces = named_faces(found)
         indices = {found.faces.index(face): index for index, face in enumerate(faces)}
         self.look_labels = np.array([indices.get(int(index), -1) for index in found.labels], dtype=int)

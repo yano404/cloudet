@@ -21,6 +21,7 @@ class OverlapLook:
     icp: np.ndarray  # source → target's exported frame
     found: object  # FacesFound (points in the target's exported frame)
     why: str = ""  # why no points / faces
+    has_thinned_clouds: bool = True
 
 
 def face_key(rec, params) -> tuple:
@@ -41,7 +42,7 @@ def look_at_overlap(root: str | Path, params, scans, rec, cache: dict | None = N
     a, why_a = cached_thinned_cloud(root, by_id[rec.source], params.voxel_mm)
     b, why_b = cached_thinned_cloud(root, by_id[rec.target], params.voxel_mm)
     if a is None or b is None:
-        return OverlapLook(rec.source, rec.target, T, FacesFound([], 0), why_a or why_b)
+        return OverlapLook(rec.source, rec.target, T, FacesFound([], 0), why_a or why_b, has_thinned_clouds=False)
     found = overlap_faces(a, b, T, overlap_mm=float(params.overlap_mm))
     why = "" if found.faces else "no planar patch among the ICP's points"
     if cache is not None:
