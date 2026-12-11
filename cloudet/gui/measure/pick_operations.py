@@ -27,7 +27,8 @@ class PickView:
     def matches(self, previous):
         """Whether the pointer still names the last ray in the same placed scans."""
         return (previous is not None and self.root == previous.root and self.revision == previous.revision
-                and self.display.keys() == previous.display.keys() and self.radius_mm == previous.radius_mm
+                and self.radius_mm == previous.radius_mm and self.display.keys() == previous.display.keys()
+                and all(points is previous.display[scan] for scan, points in self.display.items())
                 and all(np.array_equal(matrix, previous.poses[scan]) for scan, matrix in self.poses.items())
                 and np.allclose(self.ray.origin, previous.ray.origin)
                 and np.allclose(self.ray.direction, previous.ray.direction))
@@ -59,7 +60,8 @@ class PickOperations:
         ray = self.page.survey_ray()
         placed = self.page.placed
         revision = self.window.project_state.view
-        display = {scan: placed.points[scan] for scan in placed.scans_shown if scan in placed.points}
+        shown_points = placed.points
+        display = {scan: shown_points[scan] for scan in placed.scans_shown if scan in shown_points}
         if ray is None or not display:
             raise UserError("Place the pointer on a visible scan and press P.")
         if len(display) != len(placed.scans_shown):

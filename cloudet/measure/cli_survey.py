@@ -53,14 +53,14 @@ def _print_comparisons(result, comparisons, face_id):
     for face, compared in comparisons:
         if face_id is not None and face.face_id != face_id:
             continue
-        for source in compared:
+        for source, fitted in zip(compared, face.sources):
             tilts = " / ".join(map(_number, source.tilt_mrad or (None, None)))
             sigmas = " / ".join(map(_number, source.tilt_sigma_mrad or (None, None)))
             print(f"{face.face_id} | {source.label} | {_number(source.difference_mm, 1_000)} | "
                   f"{_number(source.sigma_mm, 1_000)} | {_number(source.position_p)} | {tilts} | "
                   f"{sigmas} | {_number(source.tilt_p)}")
-            if source.advice:
-                print(f"  {source.advice}")
+            if advice := source.advice(fitted.scan):
+                print(f"  {advice}")
             for point in source.points:
                 mark = " [check assignment]" if point.p is not None and point.p < SIGNIFICANCE else ""
                 print(f"  {point.name}: Δ {_number(point.difference_mm, 1_000)} µm, "

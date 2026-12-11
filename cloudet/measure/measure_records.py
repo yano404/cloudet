@@ -108,6 +108,12 @@ def _face_record(face, owner, shared):
     return record
 
 
+def _comparison_record(source):
+    row = asdict(source)
+    row.pop("recorded_advice")
+    return row
+
+
 def save_measure_results(project, measured, comparisons, assembly, reads: SurveyReadSet):
     """Publish all outputs for one solution in a single record with the input bytes' digests."""
     body = {
@@ -117,7 +123,7 @@ def save_measure_results(project, measured, comparisons, assembly, reads: Survey
         "point_samples": list(measured.point_samples),
         "faces": {face.face_id: _face_record(face, measured.owners[face.face_id], measured.shared)
                   for face in measured.faces},
-        "comparisons": {face.face_id: [asdict(source) for source in sources] for face, sources in comparisons},
+        "comparisons": {face.face_id: [_comparison_record(source) for source in sources] for face, sources in comparisons},
         "assembly": asdict(assembly),
     }
     if measured.photo_frame_version is not None:

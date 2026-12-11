@@ -29,6 +29,7 @@ def fitted(tmp_path, qtbot, capsys, request):
     with open_window(qtbot, root) as window:
         window.set_workspace("measure")
         page = window.measure_page
+        qtbot.waitUntil(lambda: ("face", "front") in page.browser.items)
         page.browser.tree.setCurrentItem(page.browser.items["face", "front"])
         qtbot.waitUntil(lambda: page.faces.record is not None)
         yield window, root, report
@@ -169,7 +170,7 @@ def test_a_delayed_fit_does_not_replace_the_new_solution(tmp_path, qtbot, monkey
         finally:
             release.set()
         details = window.measure_page.faces
-        qtbot.waitUntil(lambda: details.record_reads.worker is None and not window.job_queue.sequence.busy)
+        qtbot.waitUntil(lambda: details.record is not None and not window.job_queue.sequence.busy)
 
         assert details.record.solution.identity == "second"
 

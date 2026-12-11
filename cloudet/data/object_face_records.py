@@ -2,34 +2,43 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 
 from cloudet.data.files import content_digest
-from cloudet.data.object_faces import Face, Source
+from cloudet.data.object_faces import Face, PickAttachment, Source, validate_pick_indices
 
 
 def _region_name(region: np.ndarray) -> tuple[str, str]:
-    data = np.ascontiguousarray(region, dtype="<i8").tobytes()
+    data = memoryview(np.ascontiguousarray(region, dtype="<i8"))
     digest = content_digest(data)
     return f"{digest}.npy", digest
 
 
-def source_to_record(source: Source, regions: dict) -> dict:
+def source_to_record(source: Source, regions: dict | None = None) -> dict:
     """Encode a source and collect any Pick attachment to publish with it."""
     record = {"kind": source.kind, "scan": source.scan}
     if source.kind == "mark":
-        record.update(group_id=source.group_id, plane_index=source.plane_index, **({"group": source.group} if source.group else {}),
-                 **({"fingerprint": source.fingerprint} if source.fingerprint else {}))
+        record.update(group_id=source.group_id, plane_index=source.plane_index)
+        if source.group:
+            record["group"] = source.group
+        if source.fingerprint:
+            record["fingerprint"] = source.fingerprint
         return record
     if source.refs:
         record["refs"] = [{"phase": a, "group": b, "plane_index": c, **({"fingerprint": fp} if fp else {})}
                      for a, b, c, fp in source.refs]
-    if source.region is not None:
+    if regions is None and source.attachment is not None:
+        record["region"] = asdict(source.attachment)
+    elif source.region is not None:
         name, digest = _region_name(source.region)
-        regions[name] = source.region
+        if regions is not None:
+            regions[name] = source.region
         record["region"] = {"file": f"picks/{name}", "n": int(len(source.region)), "sha256": digest}
+    elif source.attachment is not None:
+        raise ValueError(f"{source.scan}: read the Pick points before saving them")
     return record
 
 
@@ -49,40 +58,73 @@ def face_to_record(face: Face, regions: dict) -> dict:
     return record
 
 
-def _source_from(d: dict, base: Path | None, where: str, regions=None) -> Source:
-    if d.get("kind") == "mark":
-        return Source("mark", str(d["scan"]), int(d["group_id"]), int(d.get("plane_index", 0)), group=d.get("group"),
-                      fingerprint=str(d.get("fingerprint", "")))
-    if d.get("kind") != "pick":
-        raise ValueError(f"{where}: a source is a Mark face or a pick, not {d.get('kind')!r}")
-    refs = tuple((str(r["phase"]), str(r["group"]), int(r.get("plane_index", 0)), str(r.get("fingerprint", "")))
-                 for r in d.get("refs") or ())
-    region = None
-    if d.get("region") is not None:
-        rec = d["region"]
-        name = Path(rec["file"]).name
-        path = base / rec["file"] if base is not None else None
+def _attachment(record):
+    return PickAttachment(record["file"], int(record["n"]), record.get("sha256"))
+
+
+def _attachment_path(base, attachment, where):
+    path = None if base is None else base / attachment.file
+    if path is None or not path.is_file():
+        raise ValueError(f"{where}: the pick's region {attachment.file} is missing")
+    return path
+
+
+def _verify_region(region, attachment, where):
+    name, digest = _region_name(region)
+    if len(region) != attachment.n or digest != attachment.sha256 or Path(attachment.file).name != name:
+        raise ValueError(f"{where}: the pick's region {attachment.file} is not the one objects.json was written with")
+
+
+def _source_from_record(record, base, where, regions, *, listing):
+    scan = str(record["scan"])
+    if record.get("kind") == "mark":
+        return Source("mark", scan, int(record["group_id"]), int(record.get("plane_index", 0)),
+                      group=record.get("group"), fingerprint=str(record.get("fingerprint", "")))
+    if record.get("kind") != "pick":
+        raise ValueError(f"{where}: a source is a Mark face or a pick, not {record.get('kind')!r}")
+    refs = tuple((str(ref["phase"]), str(ref["group"]), int(ref.get("plane_index", 0)), str(ref.get("fingerprint", "")))
+                 for ref in record.get("refs") or ())
+    attachment = points = None
+    if record.get("region") is not None:
+        attachment = _attachment(record["region"])
         if regions is not None:
-            region = regions.get(name)
-        elif path is not None and path.is_file():
-            region = np.load(path)
-        if region is None:
-            raise ValueError(f"{where}: the pick's region {rec['file']} is missing")
-        expected, digest = _region_name(region)
-        if len(region) != int(rec["n"]) or digest != rec.get("sha256") or name != expected:
-            raise ValueError(f"{where}: the pick's region {rec['file']} is not the one objects.json was written with")
-    return Source("pick", str(d["scan"]), region=region, refs=refs)
+            points = regions.get(Path(attachment.file).name)
+            if points is None:
+                raise ValueError(f"{where}: the pick's region {attachment.file} is missing")
+        else:
+            path = _attachment_path(base, attachment, where)
+            if not listing:
+                points = np.load(path)
+        if points is not None:
+            _verify_region(points, attachment, where)
+    return Source("pick", scan, region=points, refs=refs, attachment=attachment)
 
 
-def face_from_record(d: dict, base: Path | None, *, regions=None) -> Face:
-    """Read the face with attachments on disk or from the saved edit snapshot."""
-    excluded = d.get("excluded_photo", [])
+def face_from_record(record: dict, base: Path | None, *, regions=None, listing=False) -> Face:
+    """Read a face's Pick arrays, or read its source descriptions for a listing."""
+    face_id = str(record["id"])
+    excluded = record.get("excluded_photo", [])
     if not isinstance(excluded, list):
-        raise ValueError(f"face {d['id']}: excluded_photo must be an array")
-    return Face(str(d["id"]), str(d["name"]), d.get("direction"), tuple(d.get("photo") or ()),
-                [_source_from(s, base, f"face {d['id']}", regions) for s in d.get("sources") or ()],
-                dict(d.get("made") or {}),
-                d.get("assumed_error_mm"), tuple(excluded))
+        raise ValueError(f"face {face_id}: excluded_photo must be an array")
+    sources = [_source_from_record(source, base, f"face {face_id}", regions, listing=listing)
+               for source in record.get("sources") or ()]
+    return Face(face_id, str(record["name"]), record.get("direction"), tuple(record.get("photo") or ()),
+                sources, dict(record.get("made") or {}), record.get("assumed_error_mm"), tuple(excluded))
+
+
+def validate_face_attachments(record, base, seen):
+    """Check Pick attachments off thread without allocating their vertex arrays."""
+    where = f"face {record['id']}"
+    for source in record.get("sources") or ():
+        if source.get("kind") != "pick" or source.get("region") is None:
+            continue
+        attachment = _attachment(source["region"])
+        if attachment not in seen:
+            path = _attachment_path(base, attachment, where)
+            points = np.load(path, mmap_mode="r")
+            _verify_region(points, attachment, where)
+            validate_pick_indices(str(source["scan"]), points)
+            seen.add(attachment)
 
 
 def split_face_records(edits):

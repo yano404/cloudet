@@ -57,7 +57,7 @@ class _ReviewRow:
             return (f"    {point.name}", "", _numbers(point.difference_mm, signed=True), _numbers(point.sigma_mm),
                     "—", "—", "—", note)
         result = self.source.comparison
-        advice = INVESTIGATION_LABELS.get(self.source.investigation, result.advice)
+        advice = INVESTIGATION_LABELS.get(self.source.investigation, self.source.advice)
         return (self.name, str(len(result.points)) if self.source.scan is None else "—",
                 _numbers(result.difference_mm, signed=True), _numbers(result.sigma_mm),
                 _numbers(result.tilt_mrad, signed=True), _numbers(result.tilt_sigma_mrad), "—", advice)
@@ -163,7 +163,7 @@ class FaceReview(QWidget):
                 self.table.setItem(index, column, item)
             if row.source is not None and row.photo_name is None:
                 self.table.item(index, 0).setToolTip(row.source.comparison.label)
-                self.table.item(index, 7).setToolTip(row.source.comparison.advice)
+                self.table.item(index, 7).setToolTip(row.source.advice)
             _probability_mark(self.table.item(index, 6), row.probabilities(), rules)
         self.table.blockSignals(previous)
         self.table.setVisible(bool(self.rows))

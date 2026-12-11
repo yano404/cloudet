@@ -5,7 +5,20 @@ from numbers import Real
 from cloudet.data.record_validation import validate_record_payload
 from cloudet.data.records import RecordFormat
 
-MEASURE_RESULTS = RecordFormat("cloudet.measure_results", 1)
+from cloudet.measure.source_comparison import Investigation
+
+
+_INVESTIGATION_CODES = frozenset(reason.value for reason in Investigation)
+
+# These strings are part of the earlier file format, independent of current display text.
+_V1_INVESTIGATION_MESSAGES = {
+    "Review the flagged photo points before excluding or moving them.": Investigation.PHOTO_POINTS,
+    "Review the photo assignments and the face boundaries.": Investigation.PHOTO_ASSIGNMENTS,
+    "Check the regions and assignments. If the regions differ, split the face with Pick.": Investigation.REGIONS,
+    "Open {scan} in Register and check this face's assignment.": Investigation.REGISTER,
+    "comparison unavailable": Investigation.UNAVAILABLE,
+    "tilt not checked (one source)": Investigation.ONE_SOURCE,
+}
 
 
 def _mapping(value, location):
@@ -89,6 +102,10 @@ def _comparison(row, label, location):
             _vector(row[field], 2, f"{location}.{field}")
     for field in ("position_p", "tilt_p"):
         _probability(row.get(field), f"{location}.{field}")
+    reason = row.get("investigation")
+    if "investigation" not in row or (reason is not None and
+                                      (not isinstance(reason, str) or reason not in _INVESTIGATION_CODES)):
+        raise ValueError(f"{location}.investigation: invalid comparison reason")
     if not isinstance(row.get("advice", ""), str):
         raise ValueError(f"{location}.advice: expected text")
     for point in _sequence(row.get("points", ()), f"{location}.points"):
@@ -169,3 +186,25 @@ def validate_survey_record(body, identity):
     _assembly(body)
     validate_record_payload(MEASURE_RESULTS.name, body)
     return body
+
+
+def _upgrade_investigations(body):
+    """Translate only the wording used by the earlier Measure result format."""
+    faces = _mapping(body.get("faces"), "faces")
+    for face_id, rows in _mapping(body.get("comparisons"), "comparisons").items():
+        location = f"comparisons.{face_id}"
+        face = _mapping(faces.get(face_id), f"faces.{face_id}")
+        sources = _sequence(face.get("sources", ()), f"faces.{face_id}.sources")
+        for index, (row, source) in enumerate(zip(_sequence(rows, location), sources)):
+            row = _mapping(row, f"{location}[{index}]")
+            scan = _mapping(source, f"faces.{face_id}.sources[{index}]").get("scan")
+            advice = row.get("advice", "")
+            reason = next((value for wording, value in _V1_INVESTIGATION_MESSAGES.items()
+                           if advice == wording.format(scan=scan)), None)
+            row["investigation"] = reason.value if reason is not None else None
+            if reason is not None:
+                row.pop("advice", None)
+    return body
+
+
+MEASURE_RESULTS = RecordFormat("cloudet.measure_results", 2, previous_versions={1: _upgrade_investigations})

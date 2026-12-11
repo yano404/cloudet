@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from cloudet.measure.source_comparison import Investigation, PhotoPointComparison, SourceComparison, investigation_from_record
+from cloudet.measure.source_comparison import Investigation, PhotoPointComparison, SourceComparison
 
 
 @dataclass(frozen=True)
@@ -12,7 +12,15 @@ class ReviewSource:
     index: int
     scan: str | None
     comparison: SourceComparison
-    investigation: Investigation | None
+    @property
+    def investigation(self):
+        """The saved comparison's reason, when one was recorded."""
+        return self.comparison.investigation
+
+    @property
+    def advice(self):
+        """Explain where to look using this source's scan name."""
+        return self.comparison.advice(self.scan)
 
 
 def review_sources(record, face_id):
@@ -30,8 +38,9 @@ def review_sources(record, face_id):
             label=values["label"], difference_mm=values.get("difference_mm"), sigma_mm=values.get("sigma_mm"),
             position_p=values.get("position_p"), tilt_mrad=values.get("tilt_mrad"),
             tilt_sigma_mrad=values.get("tilt_sigma_mrad"), tilt_p=values.get("tilt_p"),
-            advice=values.get("advice", ""), points=points,
+            investigation=Investigation(values["investigation"]) if values["investigation"] else None,
+            points=points, recorded_advice=values.get("advice", ""),
         )
         scan = source.get("scan")
-        sources.append(ReviewSource(index, scan, row, investigation_from_record(row.advice, scan)))
+        sources.append(ReviewSource(index, scan, row))
     return tuple(sources)

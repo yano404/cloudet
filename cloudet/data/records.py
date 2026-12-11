@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -27,6 +27,7 @@ class RecordFormat:
     version: int
     legacy: Mapping[int, Callable[[dict], dict]] = field(default_factory=dict)
     default_legacy_version: int = 1
+    previous_versions: Mapping[int, Callable[[dict], dict]] = field(default_factory=dict)
 
 
 def record_input(role: str, path: str, data: bytes | None) -> dict:
@@ -102,6 +103,12 @@ def _decode(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | No
     if not isinstance(doc, dict):
         raise InvalidRecord(f"{kind.name}: top level must be an object")
     if "format" in doc:
+        version = doc.get("version")
+        upgrade = kind.previous_versions.get(version) if type(version) is int else None
+        if doc["format"] == kind.name and upgrade is not None:
+            _validate(replace(kind, version=version), doc)
+            current = {**doc, "version": kind.version, "body": upgrade(doc["body"])}
+            return _validate(kind, current), version
         return _validate(kind, doc), None
     version = doc.get("version", kind.default_legacy_version)
     if type(version) is not int or version not in kind.legacy:

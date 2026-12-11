@@ -28,3 +28,38 @@ def test_one_viewport_pick_publishes_a_fit(tmp_path, qtbot, monkeypatch):
 
         result = load_active_survey(project)
         assert {source["scan"] for source in result.body["faces"]["u1"]["sources"]} == {"first", "second"}
+
+
+
+def test_replaced_display_points_recompute_the_ray(projected_window, qtbot, monkeypatch):
+    from cloudet.gui.measure import pick_operations
+
+    window = projected_window
+    page = window.measure_page
+    shown = page.placed.points
+    seen = []
+    ray = PointerRay(np.array([0., 0., 20.]), np.array([0., 0., -1.]), np.array([0., 1., 0.]))
+    monkeypatch.setattr(window.view3d, "pointer_ray", lambda: ray)
+    monkeypatch.setattr(type(page.placed), "points", property(lambda placed: shown))
+
+    def candidates(display, *_):
+        seen.append(display["first"])
+        return ()
+
+    monkeypatch.setattr(pick_operations, "find_ray_surfaces", candidates)
+    page.picks.start()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+    shown = {**shown, "first": shown["first"].copy()}
+    page.picks.start()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    assert len(seen) == 2 and seen[-1] is shown["first"]
+
+
+@pytest.fixture
+def projected_window(tmp_path, qtbot):
+    placed_scan_project(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        qtbot.waitUntil(lambda: window.measure_page.placed.points.keys() >= {"first", "second"})
+        yield window

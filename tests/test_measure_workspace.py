@@ -1,5 +1,7 @@
 """Measure's Browser and its use of the shared window."""
 
+from threading import Event
+
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
@@ -28,6 +30,7 @@ def project(tmp_path):
 def measuring(qtbot, project):
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
+        qtbot.waitUntil(lambda: ("face", "top") in window.measure_page.browser.items)
         yield window
 
 
@@ -92,3 +95,72 @@ def test_visibility_is_shared_with_register(qtbot, project):
         window.set_workspace("measure")
 
         assert window.measure_page.placed.scans_shown == ("a",)
+
+
+
+def test_leaving_discards_an_object_listing(project, qtbot, monkeypatch):
+    from cloudet.data.object_storage import load_object_listing
+    from cloudet.gui.measure import page as measure_page
+
+    started, release = Event(), Event()
+
+    def paused_read(root):
+        objects = load_object_listing(root)
+        started.set()
+        assert release.wait(timeout=10)
+        return objects
+
+    monkeypatch.setattr(measure_page, "load_object_listing", paused_read)
+    with open_window(qtbot, project) as window:
+        try:
+            window.set_workspace("measure")
+            qtbot.waitUntil(started.is_set)
+            window.set_workspace("register")
+        finally:
+            release.set()
+        page = window.measure_page
+        qtbot.waitUntil(lambda: page.object_reads.worker is None)
+
+        assert ("face", "top") not in page.browser.items
+
+
+def test_unreadable_pick_keeps_the_browser_notice(project, qtbot):
+    from cloudet.data.object_storage import objects_path
+
+    pick, = objects_path(project).parent.joinpath("picks").glob("*.npy")
+    with open_window(qtbot, project) as window:
+        # Corrupt the region after the Register Browser has finished reading it.
+        np.save(pick, np.arange(10, 16, dtype=np.int64))
+        window.set_workspace("measure")
+        browser = window.measure_page.browser
+        qtbot.waitUntil(browser.notice.isVisible)
+
+        assert browser.notice.text() == (
+            f"Could not read objects: face top: the pick's region picks/{pick.name}"
+            " is not the one objects.json was written with")
+
+
+def test_a_return_to_measure_checks_attachments_again(project, qtbot, monkeypatch):
+    from cloudet.gui.measure import page as measure_page
+
+    validate = measure_page.validate_object_attachments
+    started, release = Event(), Event()
+    calls = []
+
+    def validate_after_switch(root, *, cancelled):
+        calls.append(root)
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(timeout=10)
+        validate(root, cancelled=cancelled)
+
+    monkeypatch.setattr(measure_page, "validate_object_attachments", validate_after_switch)
+    with open_window(qtbot, project) as window:
+        try:
+            window.set_workspace("measure")
+            qtbot.waitUntil(started.is_set)
+            window.set_workspace("register")
+            window.set_workspace("measure")
+        finally:
+            release.set()
+        qtbot.waitUntil(lambda: len(calls) == 2)

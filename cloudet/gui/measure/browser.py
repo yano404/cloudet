@@ -115,7 +115,7 @@ class MeasureBrowser(QTabWidget):
         node = self._row(("face", face.id), face.name, face_sources_text(face), parent=parent)
         for index, source in enumerate(face.sources):
             title = source.label()
-            flag = "no saved points" if source.kind == "pick" and source.region is None else ""
+            flag = "no saved points" if source.kind == "pick" and source.point_count is None else ""
             item = self._row(("source", face.id, index), title, flag, parent=node)
             set_scan_dot(item, source.scan, self.colour)
         if face.photo:
@@ -138,7 +138,7 @@ class MeasureBrowser(QTabWidget):
             comparisons = review_sources(record, face.id)
             labels = defaultdict(deque)
             for source in comparisons:
-                labels[source.comparison.label].append(source.comparison)
+                labels[source.comparison.label].append(source)
             warnings = "\n".join(fitted.warnings) if fitted else ""
             group = self.items["face", face.id]
             disagrees = any(source.comparison.disagrees for source in comparisons)
@@ -149,17 +149,17 @@ class MeasureBrowser(QTabWidget):
                 item = self.items.get(("source", face.id, index))
                 if item is not None:
                     self._flag_source(item, source.label(), labels, fitted, warnings,
-                                      missing=source.kind == "pick" and source.region is None)
+                                      missing=source.kind == "pick" and source.point_count is None)
             photo = self.items.get(("photogrammetry", face.id))
             if photo is not None:
                 self._flag_source(photo, "photogrammetry", labels, fitted, warnings)
 
     @staticmethod
     def _flag_source(item, label, labels, fitted, warnings, *, missing=False):
-        comparison = labels[label].popleft() if labels[label] else None
-        if comparison is not None and comparison.disagrees:
-            text, tip = "⚠", comparison.advice or "Check this source in Review."
-        elif fitted is not None and comparison is None:
+        review_source = labels[label].popleft() if labels[label] else None
+        if review_source is not None and review_source.comparison.disagrees:
+            text, tip = "⚠", review_source.advice or "Check this source in Review."
+        elif fitted is not None and review_source is None:
             text, tip = "not fitted", warnings
         else:
             text, tip = ("no saved points" if missing else ""), ""

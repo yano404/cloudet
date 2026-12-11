@@ -2,6 +2,7 @@
 
 from functools import partial
 
+from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_item, ask_mark_faces, ask_new_face, ask_text
 from cloudet.measure.survey_workflow import refit_active_survey
@@ -68,7 +69,7 @@ class ObjectOperations:
             edit = partial(edit_objects, root, "move photo", face.photo, target)
         else:
             index = selection[0] if kind == "source" else None
-            edit = partial(move_scan_sources, root, origin, target, source_index=index, expected=tuple(face.sources))
+            edit = partial(move_scan_sources, root, origin, target, source_index=index, expected=tuple(map(source_to_record, face.sources)))
         self.page.run_edit("Moving the sources …", self._edit_steps(root, edit, f"Sources moved to {destination}.",
                                                             selected=target, refit=True))
 

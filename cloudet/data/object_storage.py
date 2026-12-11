@@ -8,9 +8,9 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.files import project_writer, write_atomic
+from cloudet.data.files import project_reader, project_writer, write_atomic
 from cloudet.data.formats import OBJECTS, load_payload, store_payload
-from cloudet.data.object_face_records import face_from_record, face_to_record, split_face_records
+from cloudet.data.object_face_records import face_from_record, face_to_record, split_face_records, validate_face_attachments
 from cloudet.data.object_faces import Obj
 from cloudet.data.objects import Objects
 from cloudet.data.osfiles import glob_files
@@ -38,13 +38,20 @@ def to_json(objs: Objects, regions: dict | None = None) -> dict:
     }
 
 
+def _face_records(document):
+    for owner in document.get("objects") or ():
+        yield from owner.get("faces") or ()
+    yield from document.get("unassigned") or ()
+
+
+def _all_face_records(document):
+    yield from _face_records(document)
+    yield from split_face_records(document.get("edits") or ())
+
+
 def _pick_attachments(path: Path):
     document = load_payload(path, OBJECTS)
-    faces = [*document.get("unassigned", ())]
-    for obj in document.get("objects", ()):
-        faces.extend(obj.get("faces", ()))
-    faces.extend(split_face_records(document.get("edits", ())))
-    return sorted({path.parent / source["region"]["file"] for face in faces
+    return sorted({path.parent / source["region"]["file"] for face in _all_face_records(document)
                    for source in face.get("sources", ()) if source.get("region")})
 
 
@@ -77,16 +84,24 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
     return path
 
 
-def from_json(doc: dict, base: Path) -> Objects:
+def from_json(doc: dict, base: Path, *, listing=False) -> Objects:
     """The objects of ``doc`` (regions read from ``base``); refused when what must hold across faces does not."""
     if int(doc.get("version", 1)) > OBJECTS.version:
         raise ValueError(f"objects.json version {doc.get('version')} is newer than this cloudet reads")
+    objects = [
+        Obj(
+            str(owner["id"]), str(owner["name"]), owner.get("symbol"),
+            [face_from_record(face, base, listing=listing) for face in owner.get("faces") or ()],
+        )
+        for owner in doc.get("objects") or ()
+    ]
     objs = Objects(
-        [Obj(str(o["id"]), str(o["name"]), o.get("symbol"), [face_from_record(f, base) for f in o.get("faces") or ()])
-         for o in doc.get("objects") or ()],
-        [face_from_record(f, base) for f in doc.get("unassigned") or ()],
-        [dict(p) for p in doc.get("proposals") or ()], [dict(e) for e in doc.get("edits") or ()],
-        dict(doc.get("origin") or {}))
+        objects,
+        [face_from_record(face, base, listing=listing) for face in doc.get("unassigned") or ()],
+        [dict(proposal) for proposal in doc.get("proposals") or ()],
+        [] if listing else [dict(edit) for edit in doc.get("edits") or ()],
+        dict(doc.get("origin") or {}),
+    )
     for face in split_face_records(objs.edits):
         face_to_record(face_from_record(face, base), objs.split_regions)
     bad = objs.problems()
@@ -101,3 +116,27 @@ def load_objects(root: str | Path) -> Objects | None:
     if not path.is_file():
         return None
     return from_json(load_payload(path, OBJECTS), path.parent)
+
+
+
+def load_object_listing(root: str | Path) -> Objects | None:
+    """Read object assignments and counts without opening Pick arrays or loading edit history."""
+    path = objects_path(root)
+    with project_reader(root):
+        if not path.is_file():
+            return None
+        return from_json(load_payload(path, OBJECTS), path.parent, listing=True)
+
+
+def validate_object_attachments(root: str | Path, *, cancelled=None):
+    """Check current and historical Pick files in the background after listing them."""
+    path = objects_path(root)
+    with project_reader(root):
+        if not path.is_file():
+            return
+        document = load_payload(path, OBJECTS)
+        seen = set()
+        for face in _all_face_records(document):
+            if cancelled is not None and cancelled():
+                return
+            validate_face_attachments(face, path.parent, seen)

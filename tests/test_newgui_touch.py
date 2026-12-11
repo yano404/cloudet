@@ -64,6 +64,7 @@ def test_measure_review_can_visit_a_scan_after_editing_photo_use(qtbot, tmp_path
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
+        qtbot.waitUntil(lambda: ("face", "front") in page.browser.items)
         page.browser.choose_face("front")
         review = page.faces.review
         qtbot.waitUntil(lambda: review.table.rowCount() > 2)

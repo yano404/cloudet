@@ -24,6 +24,7 @@ def assembly(tmp_path, qtbot):
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
+        qtbot.waitUntil(lambda: ("object", "housing") in page.browser.items)
         page.browser.tree.setCurrentItem(page.browser.items["object", "housing"])
         window.dockset.raise_("measure_build")
         qtbot.waitUntil(page.assembly.build.centre.isEnabled)

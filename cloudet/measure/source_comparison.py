@@ -13,22 +13,29 @@ from cloudet.measure.face_covariance import RANK_TOLERANCE
 SIGNIFICANCE = 0.05  # Flag discrepancies with a two-sided probability below five percent.
 
 
-class Investigation(Enum):
-    """Places to investigate an unexpected source difference."""
+class Investigation(str, Enum):
+    """Stable reasons for the notes and actions shown with a comparison."""
 
-    PHOTO_POINTS = "Review the flagged photo points before excluding or moving them."
-    PHOTO_ASSIGNMENTS = "Review the photo assignments and the face boundaries."
-    REGIONS = "Check the regions and assignments. If the regions differ, split the face with Pick."
-    REGISTER = "Open {scan} in Register and check this face's assignment."
+    PHOTO_POINTS = "photo_points"
+    PHOTO_ASSIGNMENTS = "photo_assignments"
+    REGIONS = "regions"
+    REGISTER = "register"
+    UNAVAILABLE = "comparison_unavailable"
+    ONE_SOURCE = "one_source"
 
     def message(self, scan=None):
-        """Use the same wording in saved records and the command-line report."""
-        return self.value.format(scan=scan)
+        """Describe the reason in the review and command-line report."""
+        return _INVESTIGATION_MESSAGES[self].format(scan=scan)
 
 
-def investigation_from_record(advice, scan):
-    """Interpret a recorded investigation while preserving the stored wording."""
-    return next((reason for reason in Investigation if advice == reason.message(scan)), None)
+_INVESTIGATION_MESSAGES = {
+    Investigation.PHOTO_POINTS: "Review the flagged photo points before excluding or moving them.",
+    Investigation.PHOTO_ASSIGNMENTS: "Review the photo assignments and the face boundaries.",
+    Investigation.REGIONS: "Check the regions and assignments. If the regions differ, split the face with Pick.",
+    Investigation.REGISTER: "Open {scan} in Register and check this face's assignment.",
+    Investigation.UNAVAILABLE: "comparison unavailable",
+    Investigation.ONE_SOURCE: "tilt not checked (one source)",
+}
 
 
 @dataclass(frozen=True)
@@ -53,8 +60,13 @@ class SourceComparison:
     tilt_mrad: tuple | None = None
     tilt_sigma_mrad: tuple | None = None
     tilt_p: float | None = None
-    advice: str = ""
+    investigation: Investigation | None = None
     points: tuple[PhotoPointComparison, ...] = ()
+    recorded_advice: str = ""
+
+    def advice(self, scan=None):
+        """Show the current wording or keep an unrecognised note from an older result."""
+        return self.recorded_advice if self.investigation is None else self.investigation.message(scan)
 
     @property
     def disagrees(self):
@@ -109,11 +121,11 @@ def _photo_points(face, source, index, shared):
 
 def _compare_sources(face, shared):
     if face.gain is None:
-        return tuple(SourceComparison(source.label, advice="comparison unavailable") for source in face.sources)
+        return tuple(SourceComparison(source.label, investigation=Investigation.UNAVAILABLE) for source in face.sources)
     if len(face.sources) == 1:
         source, = face.sources
         points = _photo_points(face, source, 0, shared) if source.point_review is not None else ()
-        return (SourceComparison(source.label, advice="tilt not checked (one source)", points=points),)
+        return (SourceComparison(source.label, investigation=Investigation.ONE_SOURCE, points=points),)
     joint = face.source_joint_covariance
     estimates = np.array([source.value for source in face.sources])
     residuals = estimates - face.value
@@ -129,9 +141,9 @@ def _compare_sources(face, shared):
         position_p = _two_sided(residual[0], sigma[0])
         tilt_p = _tilt_probability(residual[1:], section[1:, 1:])
         points = _photo_points(face, source, index, shared) if source.point_review is not None else ()
-        advice = _advice(index, face.sources, joint, estimates, position_p, tilt_p, points)
+        investigation = _investigation(index, face.sources, joint, estimates, position_p, tilt_p, points)
         compared.append(SourceComparison(source.label, float(residual[0]), float(sigma[0]), position_p,
-                                         tuple(1_000 * residual[1:]), tuple(1_000 * sigma[1:]), tilt_p, advice, points))
+                                         tuple(1_000 * residual[1:]), tuple(1_000 * sigma[1:]), tilt_p, investigation, points))
     return tuple(compared)
 
 
@@ -139,22 +151,22 @@ def _flagged(p):
     return p is not None and p < SIGNIFICANCE
 
 
-def _advice(index, sources, joint, values, position_p, tilt_p, points):
+def _investigation(index, sources, joint, values, position_p, tilt_p, points):
     scan = sources[index].scan
     if any(point.disagrees for point in points):
-        return Investigation.PHOTO_POINTS.message()
+        return Investigation.PHOTO_POINTS
     if not (_flagged(position_p) or _flagged(tilt_p)):
-        return ""
+        return None
     if scan is None:
-        return Investigation.PHOTO_ASSIGNMENTS.message()
+        return Investigation.PHOTO_ASSIGNMENTS
     for other, candidate in enumerate(sources):
         if other == index or candidate.scan != scan:
             continue
         row, column = 3 * index, 3 * other
         variance = joint[row, row] + joint[column, column] - 2 * joint[row, column]
         if _flagged(_two_sided(values[index, 0] - values[other, 0], sqrt(max(0, variance)))):
-            return Investigation.REGIONS.message()
-    return Investigation.REGISTER.message(scan)
+            return Investigation.REGIONS
+    return Investigation.REGISTER
 
 
 def compare_survey(result, face_id=None):

@@ -6,10 +6,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.core.se3 import make_transform
-from cloudet.data.files import project_reader
+from cloudet.data.files import FileVersion
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_objects
+from cloudet.data.object_storage import load_object_listing, objects_path, validate_object_attachments
 from cloudet.data.pose_files import lone_scan
+from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.scene_content import (
     CameraFit, CloudMark, LabelledPoint, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR, SceneContent,
 )
@@ -51,6 +52,16 @@ class MeasurePage(QWidget):
         self.edits = ObjectOperations(self)
         self.picks = PickOperations(self)
         self.assembly = BuildOperations(self)
+        queue = window.job_queue
+        self.object_reads = queue.latest(
+            JobPurpose.REQUEST, lambda request: lambda _cancelled: load_object_listing(request.selection[0]),
+            self._show_object_listing, current=self._objects_current,
+        )
+        self.attachment_reads = queue.latest(
+            JobPurpose.REQUEST, lambda request: lambda cancelled: validate_object_attachments(
+                request.selection[0], cancelled=cancelled),
+            self._attachments_read, current=self._objects_current,
+        )
         self.faces.review.open_scan.connect(self._open_scan)
         self.faces.review.set_photo_use.connect(self._set_photo_use)
         layout = QVBoxLayout(self)
@@ -108,19 +119,64 @@ class MeasurePage(QWidget):
         self.window.files.reload_registration()
         view = self.window.project_state.view
         self.window.position_visibility.load(view.root)
-        self.faces.reload()
-        try:
-            with project_reader(view.root):
-                self.apply_objects(load_objects(view.root) or Objects())
-            self.browser.show_notice("")
-        except (OSError, ValueError) as error:
-            self.apply_objects(Objects())
-            self.browser.show_notice(f"Could not read objects: {error}")
+        self.faces.show_record(None)
+        self._read_objects()
         self.settings.load(view.settings)
         self._show_scans(view)
 
+    def _read_objects(self):
+        project = self.window.project_state
+        root = project.view.root
+        self.browser.show_notice("")
+        # A return to the same project must not reuse a cancelled attachment check.
+        self.object_reads.request(project.request("measure objects", (root, object()), self._objects_version()))
+
+    def _objects_version(self):
+        view = self.window.project_state.view
+        try:
+            version = FileVersion.from_stat(objects_path(view.root).stat())
+        except OSError:
+            version = None
+        return view.input_revision, version
+
+    def _objects_current(self, request):
+        return self.window.workspace == "measure" and self.window.project_state.accepts(request)
+
+    def _show_object_listing(self, request, worker):
+        if request.versions != self._objects_version():
+            self._read_objects()
+            return
+        if worker.error is not None:
+            self._object_read_error(worker.error)
+            self.faces.reload()
+            return
+        self.apply_objects(worker.result or Objects())
+        project = self.window.project_state
+        self.attachment_reads.request(project.request("measure Pick files", request.selection, request.versions))
+
+    def _attachments_read(self, request, worker):
+        if request.versions != self._objects_version():
+            self._read_objects()
+            return
+        if worker.error is not None:
+            self._object_read_error(worker.error)
+        self.faces.reload()
+
+    def _object_read_error(self, error):
+        if not isinstance(error, (OSError, ValueError, KeyError)):
+            raise error
+        self.apply_objects(Objects())
+        self.browser.show_notice(f"Could not read objects: {error}")
+
+    def _cancel_object_reads(self):
+        self.object_reads.cancel()
+        self.attachment_reads.cancel()
+        if self.attachment_reads.worker is not None:
+            self.attachment_reads.worker.stop()
+
     def leave(self):
         """Stop adopting read results when another workspace takes over."""
+        self._cancel_object_reads()
         self.faces.cancel_pending_reads()
         self.assembly.cancel_pending_reads()
 
@@ -260,6 +316,7 @@ class MeasurePage(QWidget):
 
     def apply_objects(self, objects, *, refitting=False):
         """Refresh assignments and clear the displayed fit when these inputs will be refitted."""
+        self._cancel_object_reads()
         if refitting:
             self.faces.show_record(None)
         self.objects = objects

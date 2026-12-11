@@ -3,6 +3,7 @@
 import numpy as np
 
 from cloudet.data.files import project_writer
+from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.records import edit_timestamp
@@ -15,9 +16,7 @@ def move_scan_sources(project, source_face, target_face, *, source_index=None, e
         source, target = objects.face(source_face), objects.face(target_face)
         if source is target:
             return objects
-        if expected is not None and (tuple(source.sources) != expected or
-                                     any(not np.array_equal(old.region, current.region)
-                                         for old, current in zip(expected, source.sources))):
+        if expected is not None and tuple(map(source_to_record, source.sources)) != expected:
             raise ValueError("The selected sources changed. Select them again.")
         selected = source.sources if source_index is None else [source.sources[source_index]]
         for entry in selected:
