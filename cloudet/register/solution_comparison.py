@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.solutions import Solution, load_solutions
+from cloudet.register.observation_prediction import ObservationPrediction
 from cloudet.register.solution_align import aligned_moves
 from cloudet.register.solution_store import solution_doc
 
@@ -129,49 +130,54 @@ def _what(pair) -> str:
     return f"overlap {a} ↔ {b}"
 
 
-def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict, cancelled=None):
-    """The overlaps and photogrammetry points ``keeper`` uses and ``leaver`` leaves out, each against ``leaver``'s
-    prediction (``leaver`` adjusted again from its inputs and settings, as Check does). Returns (rows, note):
-    rows (what, test | None, why)."""
-    from cloudet.register.adjustment_inputs import inputs_in_use
-    from cloudet.data.files import capture_reads
-    from cloudet.data.input_versions import InputSnapshot
-    from cloudet.data.registration_files import registration_provenance
-    from cloudet.register.adjustment_observations import EdgeObservation, PhotogrammetryObservations
-
+def _omitted_observations(dk, dl):
     used_k = {(e["source"], e["target"]) for e in dk.get("edges", []) if e.get("used")}
     used_l = {(e["source"], e["target"]) for e in dl.get("edges", []) if e.get("used")}
     pts_k = {p["name"] for p in (dk.get("photogrammetry") or {}).get("points", [])}
     pts_l = {p["name"] for p in (dl.get("photogrammetry") or {}).get("points", [])}
     edges, points = sorted(used_k - used_l), sorted(pts_k - pts_l)
     uk, ul = _used_markers(dk), _used_markers(dl)
-    pk, pl = dk.get("params") or {}, dl.get("params") or {}
+    pl = dl.get("params") or {}
     marks = sorted(k for k, v in uk.items() if k not in ul
                    and pl.get("use_cones" if v == "cone" else "use_stickers", True))  # one left out by its use check
+    return edges, points, marks, uk
+
+
+def _prediction_inputs(root, params, name, document):
+    """Reload the inputs that a compared adjustment actually used."""
+    from cloudet.register.adjustment_inputs import inputs_in_use
+    from cloudet.data.files import capture_reads
+    from cloudet.data.input_versions import InputSnapshot
+    from cloudet.data.registration_files import registration_provenance
+
+    with capture_reads(include_missing=True) as reads:
+        used, inputs = inputs_in_use(root, params, name)
+        provenance = registration_provenance(root, name)
+    InputSnapshot(Path(root), reads).require(provenance, observations=document.get("observation_versions"))
+    return used, inputs
+
+
+def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict, cancelled=None):
+    """The overlaps and photogrammetry points ``keeper`` uses and ``leaver`` leaves out, each against ``leaver``'s
+    prediction (``leaver`` adjusted again from its inputs and settings, as Check does). Returns (rows, note):
+    rows (what, test | None, why)."""
+    edges, points, marks, uk = _omitted_observations(dk, dl)
     if not edges and not points and not marks:
         return [], ""
     not_predicted = ([(_what(p), None, "not predicted") for p in edges]
                      + [(f"photogrammetry {n}", None, "not predicted") for n in points]
                      + [(f"{uk[k]} {k[1]} in {k[0]}", None, "not predicted") for k in marks])
     try:
-        with capture_reads(include_missing=True) as leaver_records:
-            lp, inp_l = inputs_in_use(root, params, leaver)
-            leaver_provenance = registration_provenance(root, leaver)
-        InputSnapshot(Path(root), leaver_records).require(
-            leaver_provenance, observations=dl.get("observation_versions"))
-        with capture_reads(include_missing=True) as keeper_records:
-            _kp, inp_k = inputs_in_use(root, params, keeper)
-            keeper_provenance = registration_provenance(root, keeper)
-        InputSnapshot(Path(root), keeper_records).require(
-            keeper_provenance, observations=dk.get("observation_versions"))
+        lp, inp_l = _prediction_inputs(root, params, leaver, dl)
+        _kp, inp_k = _prediction_inputs(root, params, keeper, dk)
     except (ValueError, OSError) as error:
         return not_predicted, str(error)
     wl = {k: float(c["weight_scale"]) for k, c in (dl.get("classes") or {}).items()}
     b = inp_l.adjust(lp, initial_weights=wl)
     if cancelled is not None and cancelled():
         return [], ""
-    scales = {k: c.weight_scale for k, c in b.classes.items()}
-    wk = {k: float(c["weight_scale"]) for k, c in (dk.get("classes") or {}).items()}
+    weights = {kind: float(stats["weight_scale"]) for kind, stats in (dk.get("classes") or {}).items()}
+    prediction = ObservationPrediction(b, weights)
     rows = []
     from cloudet.register.adjustment_observations import MarkerObservation
 
@@ -189,24 +195,21 @@ def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict
                                       {s.id for s in inp_k.scans.scans}, {s.id for s in inp_k.scans.enabled()}, None)
             if obs:
                 try:
-                    t = obs[0].prediction_test(b.solution, scales, None, None)
+                    t = prediction.marker_test(obs[0])
                 except (KeyError, ValueError):
                     t = None
         rows.append((f"{uk[(scan, marker)]} {marker} in {scan}", t, "" if t is not None else "not predicted"))
     by_pair = {(e.source, e.target): e for e in inp_k.edges}
     for pair in edges:
         e = by_pair.get(pair)
-        t = EdgeObservation(e).prediction_test(b.solution, scales.get("edges", wk.get("edges", 1.0))) if e else None
+        t = prediction.overlap_test(e) if e else None
         rows.append((_what(pair), t, "" if t is not None else "not predicted"))
-    b_photo = next((k for k in b.kinds if isinstance(k, PhotogrammetryObservations) and k.k), None)
     photo = inp_k.photogrammetry
     for name in points:
         t, why = None, "not predicted: no photogrammetry in it"
-        if b_photo is not None and photo is not None and name in photo.names:
+        if prediction.photogrammetry is not None and photo is not None and name in photo.names:
             j = photo.names.index(name)
-            t = b_photo.point_prediction_test(b.solution, photo.markers[j], photo.xyz[j],
-                                              photo.covariance[3 * j: 3 * j + 3, 3 * j: 3 * j + 3],
-                                              scales.get("photogrammetry", wk.get("photogrammetry", 1.0)))
+            t = prediction.photo_test(photo.markers[j], photo, j)
             why = "" if t is not None else "not predicted: its sticker is not in it"
         rows.append((f"photogrammetry {name}", t, why))
     return rows, ""

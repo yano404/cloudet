@@ -3,6 +3,7 @@ adjusted again, judged against that prediction, and saved with the adjustment ID
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
@@ -12,17 +13,14 @@ from cloudet.data.settings import RegistrationParams
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.records import record_inputs
-from cloudet.register.adjustment_observations import (
-    EdgeObservation,
-    MarkerObservation,
-    PhotogrammetryObservations,
-)
+from cloudet.register.adjustment_observations import MarkerObservation
 from cloudet.data.markers import STICKER_CLASS
 
 from cloudet.data.checks import check_for_adjustment, leave_one_out_path
 from cloudet.data.registration_files import load_registration, registration_dir, registration_provenance
 from cloudet.register.adjustment_inputs import inputs_in_use
-from cloudet.register.results import saved_test
+from cloudet.register.observation_prediction import ObservationPrediction, photo_point
+from cloudet.register.registration_serialization import saved_test
 from cloudet.data.formats import CHECK, TRANSFORMS, load_payload, store_payload
 
 __all__ = [
@@ -55,8 +53,6 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     Returns {"adjustment_id", "photogrammetry": {point: test}, "observations": {"scan/marker": test},
     "edges": {"source/target": test}} (tests as saved: chi2, dof, p, level, "exact": true) and saves it;
     Returns None when cancelled. Specify a saved solution name to check it instead of the one in use."""
-    from dataclasses import replace as dc_replace
-
     root = Path(root)
     with capture_reads(include_missing=True) as records:
         doc = load_registration(root, name)
@@ -70,6 +66,19 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
     snapshot.require(provenance, observations=doc.get("observation_versions"))
+    out = _test_observations(inp, used, doc, kinds, progress, cancelled)
+    if out is None:
+        return None
+    if save:
+        with project_writer(root):
+            if (load_registration(root, name) or {}).get("adjustment_id") != out["adjustment_id"]:
+                raise ValueError("the registration changed during the check: its result is not saved")
+            snapshot.require_current()
+            store_payload(check_path, CHECK, out, root=root, inputs=record_inputs(root, records))
+    return out
+
+
+def _test_observations(inp, used, doc, kinds, progress, cancelled):
     full = inp.adjust(used)
     w0 = {k: c.weight_scale for k, c in full.classes.items()}
     start = dict(initial_weights=w0, initial_transforms=full.transforms)  # the same answer, sooner
@@ -106,51 +115,40 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
             j = photo.names.index(r.name)
             keep = [q for q in range(len(photo.names)) if q != j]
             rows = [3 * q + c for q in keep for c in range(3)]
-            sub = dc_replace(photo, names=tuple(photo.names[q] for q in keep),
+            sub = replace(photo, names=tuple(photo.names[q] for q in keep),
                              markers=tuple(photo.markers[q] for q in keep), xyz=photo.xyz[keep],
                              covariance=photo.covariance[np.ix_(rows, rows)])
             what, key, rest = f"photogrammetry {r.name}", r.name, dict(photogrammetry=sub)
         else:
             o = inp.markers.observations[i]
             what, key = f"{o.scan}/{o.marker}", f"{o.scan}/{o.marker}"
-            rest = dict(markers=dc_replace(inp.markers, observations=inp.markers.observations[:i]
+            rest = dict(markers=replace(inp.markers, observations=inp.markers.observations[:i]
                                            + inp.markers.observations[i + 1:]))
         if progress is not None:
             progress(f"{what} left out", step / len(jobs))
         try:
-            b = dc_replace(inp, **rest).adjust(used, **start)
+            b = replace(inp, **rest).adjust(used, **start)
         except ValueError:
             continue  # without it something is undetermined: not tested
-        scales = {k: c.weight_scale for k, c in b.classes.items()}
-        b_photo = next((k for k in b.kinds if isinstance(k, PhotogrammetryObservations) and k.k), None)
+        prediction = ObservationPrediction(b)
         if kind == "edges":
-            t = EdgeObservation(e).prediction_test(b.solution, scales.get("edges", 1.0))
+            t = prediction.overlap_test(e)
             if t is not None:
                 out["edges"][key] = {**saved_test(t), "exact": True}
         elif kind == "photogrammetry":
-            if b_photo is None:
-                continue
-            t = b_photo.point_prediction_test(b.solution, r.marker, photo.xyz[j],
-                                              photo.covariance[3 * j : 3 * j + 3, 3 * j : 3 * j + 3],
-                                              scales.get("photogrammetry", 1.0))
+            t = prediction.photo_test(r.marker, photo, j)
             if t is not None:
                 out["photogrammetry"][key] = {**saved_test(t), "exact": True}
         else:
             point = None
             if photo is not None and o.marker in photo.markers:  # a sticker no other scan sees: its point predicts it
                 j = photo.markers.index(o.marker)
-                point = (photo.xyz[j], photo.covariance[3 * j : 3 * j + 3, 3 * j : 3 * j + 3])
-            t = by_obs[(o.scan, o.marker)].prediction_test(b.solution, scales, b_photo, point)
+                point = photo_point(photo, j)
+            t = prediction.marker_test(by_obs[(o.scan, o.marker)], point)
             if t is not None:
                 out["observations"][key] = {**saved_test(t), "exact": True}
     if progress is not None:
         progress("done", 1.0)
-    if save:
-        with project_writer(root):
-            if (load_registration(root, name) or {}).get("adjustment_id") != out["adjustment_id"]:
-                raise ValueError("the registration changed during the check: its result is not saved")
-            snapshot.require_current()
-            store_payload(check_path, CHECK, out, root=root, inputs=record_inputs(root, records))
     return out
 
 
