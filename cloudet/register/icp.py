@@ -146,37 +146,10 @@ def pair_icp(
     T0 = np.eye(4) if init is None else np.asarray(init, dtype=np.float64)
     init_c = pose_in_shifted_frames(T0, c)  # ICP works about the pair's centre c
 
-    src_pc = _cloud(o3d, src - c)
-    tgt_pc = _cloud(o3d, tgt - c)
-    tgt_pc.estimate_normals(
-        o3d.geometry.KDTreeSearchParamHybrid(radius=float(normal_radius_mm), max_nn=30)
+    reg, target_cloud = _search_overlap(
+        o3d, src - c, tgt - c, init_c, normal_radius_mm=normal_radius_mm, max_distance_mm=max_distance_mm,
+        max_iterations=max_iterations, robust_k_mm=robust_k_mm,
     )
-
-    reg_mod = o3d.pipelines.registration
-    criteria = reg_mod.ICPConvergenceCriteria(
-        relative_fitness=1e-12, relative_rmse=1e-12, max_iteration=int(max_iterations)
-    )
-    # Plain least squares first: the start can be off by more than the kernel
-    # width, and a tight kernel from there rejects the true correspondences.
-    reg = reg_mod.registration_icp(
-        src_pc,
-        tgt_pc,
-        float(max_distance_mm),
-        init_c,
-        reg_mod.TransformationEstimationPointToPlane(),
-        criteria,
-    )
-    if robust_k_mm is not None:
-        reg = reg_mod.registration_icp(
-            src_pc,
-            tgt_pc,
-            float(max_distance_mm),
-            reg.transformation,
-            reg_mod.TransformationEstimationPointToPlane(
-                reg_mod.TukeyLoss(k=float(robust_k_mm))
-            ),
-            criteria,
-        )
     Tc = np.asarray(reg.transformation, dtype=np.float64)
     corr = np.asarray(reg.correspondence_set, dtype=np.int64).reshape(-1, 2)
     if len(corr) < min_correspondences:
@@ -185,17 +158,7 @@ def pair_icp(
             "(too little overlap?)"
         )
 
-    p = apply(Tc, src[corr[:, 0]] - c)
-    q = tgt[corr[:, 1]] - c
-    n = np.asarray(tgt_pc.normals, dtype=np.float64)[corr[:, 1]]
-    r = np.einsum("ij,ij->i", p - q, n)
-    inl = np.ones(len(r), dtype=bool) if robust_k_mm is None else np.abs(r) <= robust_k_mm
-    if int(inl.sum()) < min_correspondences:
-        raise ValueError(
-            f"ICP kept only {int(inl.sum())} inlier correspondences within "
-            f"{robust_k_mm} mm of the target surface"
-        )
-    p, n, r = p[inl], n[inl], r[inl]
+    p, n, r = _overlap_inliers(src, tgt, corr, Tc, c, target_cloud.normals, robust_k_mm, min_correspondences)
     rmse = float(np.sqrt(np.mean(r**2)))
     sigma = max(rmse, float(sensor_sigma_mm))
 
@@ -210,7 +173,7 @@ def pair_icp(
         information=H,
         information_origin=tuple(float(v) for v in c),
         n_correspondences=int(len(corr)),
-        n_inliers=int(inl.sum()),
+        n_inliers=len(r),
         n_information=int(len(keep)),
         rmse_mm=rmse,
         sigma_mm=sigma,
@@ -218,3 +181,55 @@ def pair_icp(
         n_blocks=n_blocks,
         shape_information=point_to_plane_information(p, n, 1.0) / len(p),
     )
+
+
+def _search_overlap(o3d, source, target, initial, *, normal_radius_mm, max_distance_mm,
+                    max_iterations, robust_k_mm):
+    """Align the shifted clouds and retain the target cloud with its normals."""
+    src_pc = _cloud(o3d, source)
+    tgt_pc = _cloud(o3d, target)
+    tgt_pc.estimate_normals(
+        o3d.geometry.KDTreeSearchParamHybrid(radius=float(normal_radius_mm), max_nn=30)
+    )
+
+    reg_mod = o3d.pipelines.registration
+    criteria = reg_mod.ICPConvergenceCriteria(
+        relative_fitness=1e-12, relative_rmse=1e-12, max_iteration=int(max_iterations)
+    )
+    # Plain least squares first: the start can be off by more than the kernel
+    # width, and a tight kernel from there rejects the true correspondences.
+    reg = reg_mod.registration_icp(
+        src_pc,
+        tgt_pc,
+        float(max_distance_mm),
+        initial,
+        reg_mod.TransformationEstimationPointToPlane(),
+        criteria,
+    )
+    if robust_k_mm is not None:
+        reg = reg_mod.registration_icp(
+            src_pc,
+            tgt_pc,
+            float(max_distance_mm),
+            reg.transformation,
+            reg_mod.TransformationEstimationPointToPlane(
+                reg_mod.TukeyLoss(k=float(robust_k_mm))
+            ),
+            criteria,
+        )
+    return reg, tgt_pc
+
+
+def _overlap_inliers(src, tgt, corr, Tc, c, target_normals, robust_k_mm, min_correspondences):
+    """Keep the final pairs that agree with the target tangent planes."""
+    p = apply(Tc, src[corr[:, 0]] - c)
+    q = tgt[corr[:, 1]] - c
+    n = np.asarray(target_normals, dtype=np.float64)[corr[:, 1]]
+    r = np.einsum("ij,ij->i", p - q, n)
+    inl = np.ones(len(r), dtype=bool) if robust_k_mm is None else np.abs(r) <= robust_k_mm
+    if int(inl.sum()) < min_correspondences:
+        raise ValueError(
+            f"ICP kept only {int(inl.sum())} inlier correspondences within "
+            f"{robust_k_mm} mm of the target surface"
+        )
+    return p[inl], n[inl], r[inl]

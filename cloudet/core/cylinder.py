@@ -127,61 +127,19 @@ def refine_cylinder_geometric(
     p = p + float((centroid - p) @ u) * u
     r = max(0.5 * diam0, 1e-6)
 
-    # State: unit direction u, axis point p (near centroid), radius r.
-    n = len(pts)
     lam = float(damping)
-    eps = 1e-7
 
-    def pack() -> np.ndarray:
-        e1, e2 = _cylinder_tangents(u)
-        a = float((p - centroid) @ e1)
-        b = float((p - centroid) @ e2)
-        if lock_direction:
-            return (
-                np.array([a, b], dtype=np.float64)
-                if fixed
-                else np.array([a, b, r], dtype=np.float64)
-            )
-        # Direction as small offsets in the current tangent frame (always ~0
-        # after each successful step that reabsorbs into u).
-        if fixed:
-            return np.array([a, b, 0.0, 0.0], dtype=np.float64)
-        return np.array([a, b, 0.0, 0.0, r], dtype=np.float64)
+    def residual_vec(parameters):
+        axis_point, direction, radius = _decode_axis(parameters, u, r, centroid, lock_direction, fixed)
+        return distances_to_axis(pts, axis_point, direction) - radius
 
-    def apply(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
-        e1, e2 = _cylinder_tangents(u)
-        uu = u
-        if not lock_direction:
-            uu = u + float(x[2]) * e1 + float(x[3]) * e2
-            nu = float(np.linalg.norm(uu))
-            if nu < 1e-12:
-                uu = u
-            else:
-                uu = uu / nu
-            if float(uu @ u) < 0.0:
-                uu = -uu
-            e1, e2 = _cylinder_tangents(uu)
-        pp = centroid + float(x[0]) * e1 + float(x[1]) * e2
-        pp = pp + float((centroid - pp) @ uu) * uu
-        rr = r if fixed else max(float(x[-1]), 1e-6)
-        return pp, uu, rr
-
-    def residual_vec(x: np.ndarray) -> np.ndarray:
-        pp, uu, rr = apply(x)
-        return distances_to_axis(pts, pp, uu) - rr
-
-    x = pack()
+    x = _pack_axis(u, p, r, centroid, lock_direction, fixed)
     prev_cost = float(np.dot(residual_vec(x), residual_vec(x)))
 
     for _ in range(int(max_iterations)):
         res = residual_vec(x)
         pdim = len(x)
-        J = np.empty((n, pdim), dtype=np.float64)
-        for j in range(pdim):
-            x2 = x.copy()
-            step = eps * max(1.0, abs(float(x[j])))
-            x2[j] += step
-            J[:, j] = (residual_vec(x2) - res) / step
+        J = _axis_jacobian(x, res, residual_vec)
         JTJ = J.T @ J
         g = J.T @ res
         JTJ.flat[:: pdim + 1] += lam
@@ -199,10 +157,10 @@ def refine_cylinder_geometric(
             x_trial[-1] = max(float(x_trial[-1]), 1e-6)
         cost = float(np.dot(residual_vec(x_trial), residual_vec(x_trial)))
         if cost < prev_cost * (1.0 - 1e-12):
-            p, u, r = apply(x_trial)
+            p, u, r = _decode_axis(x_trial, u, r, centroid, lock_direction, fixed)
             prev_cost = cost
             lam = max(lam * 0.4, 1e-8)
-            x = pack()  # reabsorb direction into u; reset d1,d2
+            x = _pack_axis(u, p, r, centroid, lock_direction, fixed)  # reabsorb direction into u; reset d1,d2
         else:
             lam = min(lam * 2.5, 1e6)
             if lam >= 1e5:
@@ -214,3 +172,55 @@ def refine_cylinder_geometric(
         diameter_mm=(2.0 * r) if not fixed else diam0,
         diameter_fixed=fixed,
     )
+
+
+def _pack_axis(u, p, r, centroid, lock_direction, fixed) -> np.ndarray:
+    e1, e2 = _cylinder_tangents(u)
+    a = float((p - centroid) @ e1)
+    b = float((p - centroid) @ e2)
+    if lock_direction:
+        return (
+            np.array([a, b], dtype=np.float64)
+            if fixed
+            else np.array([a, b, r], dtype=np.float64)
+        )
+    # Direction as small offsets in the current tangent frame (always ~0
+    # after each successful step that reabsorbs into u).
+    if fixed:
+        return np.array([a, b, 0.0, 0.0], dtype=np.float64)
+    return np.array([a, b, 0.0, 0.0, r], dtype=np.float64)
+
+
+def _decode_axis(x, u, r, centroid, lock_direction, fixed) -> tuple[np.ndarray, np.ndarray, float]:
+    e1, e2 = _cylinder_tangents(u)
+    uu = u
+    if not lock_direction:
+        uu = u + float(x[2]) * e1 + float(x[3]) * e2
+        nu = float(np.linalg.norm(uu))
+        if nu < 1e-12:
+            uu = u
+        else:
+            uu = uu / nu
+        if float(uu @ u) < 0.0:
+            uu = -uu
+        e1, e2 = _cylinder_tangents(uu)
+    pp = centroid + float(x[0]) * e1 + float(x[1]) * e2
+    pp = pp + float((centroid - pp) @ uu) * uu
+    rr = r if fixed else max(float(x[-1]), 1e-6)
+    return pp, uu, rr
+
+
+# Relative step for finite differences in the geometric fit.
+_AXIS_DIFFERENCE_STEP = 1e-7
+
+
+def _axis_jacobian(x, res, residual_vec):
+    """Differentiate the radial residuals in the current tangent frame."""
+    pdim = len(x)
+    J = np.empty((len(res), pdim), dtype=np.float64)
+    for j in range(pdim):
+        x2 = x.copy()
+        step = _AXIS_DIFFERENCE_STEP * max(1.0, abs(float(x[j])))
+        x2[j] += step
+        J[:, j] = (residual_vec(x2) - res) / step
+    return J
