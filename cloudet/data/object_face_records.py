@@ -58,6 +58,21 @@ def face_to_record(face: Face, regions: dict) -> dict:
     return record
 
 
+
+def measured_object_values(document):
+    """Describe only objects that contribute faces and the values used to fit them."""
+    face_keys = ("id", "name", "direction", "photo", "excluded_photo", "sources", "assumed_error_mm")
+
+    def projected_faces(faces):
+        return [{key: face[key] for key in face_keys if key in face} for face in faces]
+
+    return {
+        "objects": [{"id": owner["id"], "name": owner["name"], "faces": projected_faces(owner["faces"])}
+                    for owner in document.get("objects", ()) if owner.get("faces")],
+        "unassigned": projected_faces(document.get("unassigned", ())),
+    }
+
+
 def _attachment(record):
     return PickAttachment(record["file"], int(record["n"]), record.get("sha256"))
 

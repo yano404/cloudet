@@ -5,6 +5,7 @@ from pathlib import Path
 from cloudet.data.files import content_digest, json_digest
 from cloudet.data.formats import EDGES, MARKERS, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, TRANSFORMS
 from cloudet.data.formats import load_payload
+from cloudet.data.object_face_records import measured_object_values
 from cloudet.data.photo_exclusions import photo_objects_from_document
 
 VALUE_VERSION = "values-v1:"
@@ -70,18 +71,10 @@ def _overlap_index(document):
     }
 
 
-def _face_values(face):
-    return _fields(face, ("id", "name", "direction", "photo", "excluded_photo", "sources", "assumed_error_mm"))
-
-
 def _objects(document, *, measurement):
-    if not measurement:
-        return sorted((obj.id, sorted(obj.points)) for obj in photo_objects_from_document(document))
-    return {
-        "objects": [{**_fields(obj, ("id", "name")), "faces": [_face_values(face) for face in obj.get("faces", ())]}
-                    for obj in document.get("objects", ())],
-        "unassigned": [_face_values(face) for face in document.get("unassigned", ())],
-    }
+    if measurement:
+        return measured_object_values(document)
+    return sorted((obj.id, sorted(obj.points)) for obj in photo_objects_from_document(document))
 
 
 def _settings(document):

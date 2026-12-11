@@ -63,6 +63,27 @@ def test_an_old_pick_needs_to_be_made_again(tmp_path):
     assert face.covariance is None
 
 
+@pytest.mark.parametrize("has_values", [False, True])
+def test_an_empty_object_keeps_the_saved_fit_current(tmp_path, has_values):
+    from cloudet.register.object_edits import edit_objects
+
+    picked_project(tmp_path)
+    saved = run_survey(tmp_path).saved
+    if not has_values:
+        document = json.loads(saved.read_bytes())
+        for entry in document["inputs"]:
+            if entry["path"] == "objects/objects.json":
+                entry.pop("values")
+        saved.write_text(json.dumps(document))
+    before = saved.read_bytes()
+
+    edit_objects(tmp_path, "new object", "housing", "Housing")
+    edit_objects(tmp_path, "new object", "frame", "Frame")
+
+    assert load_active_survey(tmp_path).is_current
+    assert saved.read_bytes() == before
+
+
 def test_shared_pose_error_does_not_average_away():
     chart = FaceChart.at(np.zeros(3), np.array([0., 0., 1.]))
     sources = [FaceSourceEstimate(name, name, np.zeros(3), np.eye(3), np.eye(3), np.zeros((3, 3)))

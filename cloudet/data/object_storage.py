@@ -8,13 +8,15 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.files import FileVersion, project_reader, project_writer, write_atomic
+from cloudet.data.files import FileVersion, project_reader, project_writer, read_bytes, write_atomic
 from cloudet.data.formats import OBJECTS, load_payload, store_payload
-from cloudet.data.object_face_records import face_from_record, face_to_record, split_face_records, validate_face_attachments
+from cloudet.data.object_face_records import (
+    face_from_record, face_to_record, measured_object_values, split_face_records, validate_face_attachments,
+)
 from cloudet.data.object_faces import Obj
 from cloudet.data.objects import Objects
 from cloudet.data.osfiles import glob_files
-from cloudet.data.records import preserve_legacy_record
+from cloudet.data.records import preserve_legacy_record, previous_record_path
 
 _PICK_FILE = re.compile(r"^[0-9a-f]{64}\.npy$")
 ANY_OBJECTS_VERSION = object()  # Edits that load their inputs afresh have no prior listing to check.
@@ -77,6 +79,7 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
     doc = to_json(objs, regions)
     with project_writer(root):
         preserve_legacy_record(path, OBJECTS, attachments=lambda: _pick_attachments(path))
+        _preserve_equivalent_measurement_input(path, doc)
         picks.mkdir(parents=True, exist_ok=True)
         for name, region in regions.items():
             if not (picks / name).is_file():
@@ -91,6 +94,25 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
                 except OSError as error:
                     warnings.warn(f"could not remove unused Pick region: {error}", stacklevel=2)
     return path
+
+
+
+def _preserve_equivalent_measurement_input(path, document):
+    # A saved measurement may record the bytes from before a non-measurement edit.
+    try:
+        previous = read_bytes(path)
+    except FileNotFoundError:
+        return
+    previous_values = measured_object_values(load_payload(path, OBJECTS, contents=previous))
+    if previous_values != measured_object_values(document):
+        return
+    backup = previous_record_path(path)
+    try:
+        saved = measured_object_values(load_payload(backup, OBJECTS))
+    except FileNotFoundError:
+        saved = None
+    if saved != previous_values:
+        write_atomic(backup, lambda file: file.write(previous), sync=True)
 
 
 def from_json(doc: dict, base: Path, *, listing=False) -> Objects:

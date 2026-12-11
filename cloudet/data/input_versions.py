@@ -12,9 +12,9 @@ from pathlib import Path
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version
 from cloudet.data.files import content_digest, json_bytes, read_bytes
-from cloudet.data.formats import MATCHES
+from cloudet.data.formats import MATCHES, OBJECTS
 from cloudet.data.osfiles import glob_files
-from cloudet.data.records import legacy_backup_path, record_inputs
+from cloudet.data.records import legacy_backup_path, previous_record_path, record_inputs
 
 
 # input -> the file (or folder) it is read from
@@ -124,16 +124,22 @@ def _is_observation(relative: str) -> bool:
 
 
 
-def _matches_legacy_version(root, relative, data, expected):
-    path = Path(root) / relative
-    for version in MATCHES.legacy:
+def _same_saved_input(root, relative, data, expected, backups, *, measurement=False):
+    for path in backups:
         try:
-            previous = read_bytes(legacy_backup_path(path, version))
+            previous = read_bytes(path)
         except FileNotFoundError:
             continue
         if content_digest(previous) == expected:
-            return calculation_input_version(root, relative, data) == calculation_input_version(root, relative, previous)
+            return (calculation_input_version(root, relative, data, measurement=measurement)
+                    == calculation_input_version(root, relative, previous, measurement=measurement))
     return False
+
+
+def _matches_legacy_version(root, relative, data, expected):
+    path = Path(root) / relative
+    backups = (legacy_backup_path(path, version) for version in MATCHES.legacy)
+    return _same_saved_input(root, relative, data, expected, backups)
 
 
 def _observation_digest(root, relative: str, data: bytes | None, expected=None) -> str | None:
@@ -186,13 +192,26 @@ def measurement_provenance(root, records):
 
 def measurement_version_changes(root, provenance):
     """Find changes that can invalidate a saved measurement."""
-    versions = {entry["path"]: entry.get("values", entry["digest"] if entry.get("present", True) else None)
-                for entry in provenance}
+    entries = {entry["path"]: entry for entry in provenance}
+    versions = {path: entry.get("values", entry["digest"] if entry.get("present", True) else None)
+                for path, entry in entries.items()}
 
     def digest(relative, data, expected):
         if isinstance(expected, str) and expected.startswith(VALUE_VERSION):
-            return calculation_input_version(root, relative, data, measurement=True)
-        return None if data is None else content_digest(data)
+            current = calculation_input_version(root, relative, data, measurement=True)
+        else:
+            current = None if data is None else content_digest(data)
+        if current == expected or relative != INPUTS["photo_objects"] or data is None or expected is None:
+            return current
+
+        original_digest = entries[relative]["digest"]
+        if content_digest(data) == original_digest:
+            return expected
+        path = Path(root) / relative
+        backups = (previous_record_path(path), *(legacy_backup_path(path, version) for version in OBJECTS.legacy))
+        if _same_saved_input(root, relative, data, original_digest, backups, measurement=True):
+            return expected
+        return current
 
     return _version_changes(root, versions, digest)
 
