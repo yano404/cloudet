@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import math
+from threading import Event
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
@@ -13,6 +14,7 @@ from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.rules import RuleValues
 from cloudet.data.settings import load_settings
 from cloudet.data.solutions import load_solutions
+from cloudet.register import overlap_review
 from cloudet.register.results import adjust_project
 from cloudet.register.solution_store import keep_solution, measure_solution, solution_names
 from register_testbed import adjusted_template, objects_root, objects_window, open_window, overlap_root, overlap_window, register, root
@@ -179,6 +181,33 @@ def saved_solutions(qtbot, overlap_root):
     with open_window(qtbot, overlap_root) as window:
         tab(window.register_panes.tabs, "Solutions")
         yield window, cones.id, combined.id
+
+
+def test_review_result_from_a_replaced_solution_is_discarded(qtbot, saved_solutions, monkeypatch):
+    window, cones, _ = saved_solutions
+    select_overlap(window)
+    wait_for_result(qtbot, lambda: not window.job_queue.active)
+    started, release = Event(), Event()
+    calculate = overlap_review.face_review
+
+    def delayed_review(*args, **kwargs):
+        started.set()
+        assert release.wait(20)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_review, "face_review", delayed_review)
+    try:
+        window.register_panes.card_table.selectRow(0)
+        qtbot.waitUntil(started.is_set)
+        tab(window.register_panes.tabs, "Solutions")
+        window.register_panes.solutions_tab.radios[cones].click()
+        select_overlap(window)
+        wait_for_result(qtbot, lambda: not (window.job_queue.active.keys() - {"review"}))
+    finally:
+        release.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.active)
+
+    assert window.register_panes.face_review.review.face is None
 
 
 def test_selecting_saved_solution_changes_registration_panel(saved_solutions):

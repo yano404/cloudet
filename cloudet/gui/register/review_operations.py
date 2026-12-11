@@ -21,6 +21,7 @@ class ReviewRequest:
     index: int
     placement: str
     registration: dict | None
+    adjustment_id: str | None
     solution: str
     rules: RuleValues
     writable: bool
@@ -44,7 +45,7 @@ class ReviewRequest:
             if cancelled():
                 return None
             raise
-        return None if cancelled() else (face, blocks.notice())
+        return None if cancelled() else (face, snapshot.pose.transforms, blocks.notice())
 
 
 class ReviewOperations:
@@ -84,22 +85,22 @@ class ReviewOperations:
 
     def _prepare(self, look, index, placement, face):
         window = self.window
-        root = Path(window.project_state.view.root)
+        view = window.project_state.view
+        root = Path(view.root)
         window.status_now(overlap_review.review_start_message(root, look, index, placement, surface=face.kind))
         if face.kind == "curved":
             window.status(f"face {LABELS[index]}: not for this surface (its shape is not told: a plane or a cylinder is reviewed)")
             return None
-        missing = [scan for scan in (look.source, look.target) if scan not in window.project_state.view.transforms]
+        missing = [scan for scan in (look.source, look.target) if scan not in view.transforms]
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
-        return ReviewRequest(root, look, index, placement, window.project_state.view.registration,
-                             window.files.run_name(), window.project_state.view.settings.rules, not window.files.read_only)
+        return ReviewRequest(root, look, index, placement, view.registration, view.adjustment_id,
+                             window.files.run_name(), view.settings.rules, not window.files.read_only)
 
     def _start(self, request, show, is_current):
         window = self.window
         view = window.register_panes.face_review
-        pose_id = None if request.registration is None else request.registration.get("adjustment_id")
-        inputs = window.project_state.request("review", request.selection, (pose_id, request.rules))
+        inputs = window.project_state.request("review", request.selection, (request.adjustment_id, request.rules))
 
         def done(result):
             if result is not None:
@@ -108,20 +109,25 @@ class ReviewOperations:
         view.begin_calculation(request, request.placement)
         window.job_queue.submit("review", request.calculate, done, inputs=inputs,
                          on_finished=lambda: view.end_calculation(request),
-                         current=lambda: window.project_state.view.settings.rules == request.rules and is_current(request))
+                         versions=self._versions, current=lambda: is_current(request))
 
-    def _present(self, request, result, look, current):
+    def _versions(self):
+        view = self.window.project_state.view
+        return view.adjustment_id, view.settings.rules
+
+    def _present(self, request, result, transforms, look, current):
         view = self.window.register_panes.face_review
         face, gaps, to_world = result
-        view.show_review(look, request.index, request.placement, face, gaps, request.solution, to_world)
+        view.show_review(look, request.index, request.placement, face, gaps, request.solution, to_world,
+                         transforms=transforms)
         view.mark_current(current)
 
     def _selected_is_current(self, request):
         return (self.window.project_state.selections.get("review") == request.selection
                 and self.positions.is_current(request.look))
 
-    def _show_selected(self, request, result, notice):
-        self._present(request, result, self.positions.look_result, True)
+    def _show_selected(self, request, result, transforms, notice):
+        self._present(request, result, transforms, self.positions.look_result, True)
         self.window.dockset.raise_("review")
         self.window.status(f"face {LABELS[request.index]} of {request.look.source} ↔ "
                            f"{request.look.target}: reviewed ({request.placement}){notice}")
@@ -132,9 +138,9 @@ class ReviewOperations:
         return (view.look is request.look and (view.face_index, view.placement) == (request.index, request.placement)
                 and Path(window.project_state.view.root) == request.root and window.files.run_name() == request.solution)
 
-    def _show_refreshed(self, request, result, notice):
+    def _show_refreshed(self, request, result, transforms, notice):
         window = self.window
         view = window.register_panes.face_review
         current = view.current and self.positions.is_current(request.look)
-        self._present(request, result, self.positions.look_result if current else request.look, current)
+        self._present(request, result, transforms, self.positions.look_result if current else request.look, current)
         window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}")

@@ -127,14 +127,14 @@ class FaceReviewView(QWidget):
         return (f"face {LABELS[self.face_index]} of {self.look.source.replace('scan_', '')}–"
                 f"{self.look.target.replace('scan_', '')}")
 
-    def show_review(self, look, face_index, placement, face, gaps, solution, to_world):
+    def show_review(self, look, face_index, placement, face, gaps, solution, to_world, *, transforms):
         """Present the computed face with its placement and solution."""
         self.face_index, self.placement, self.look = face_index, placement, look
         for button in self.place.values():
             button.setEnabled(True)
         self._select_displayed_placement()
         f = named_faces(look.found)[face_index]
-        Tt = self.win.project_state.view.transforms.get(look.target)
+        Tt = transforms.get(look.target)
         what = "radial difference from the cylinder (u: along its circumference, v: along its axis)" \
             if f.kind == "cylinder" else "heights from the common plane"
         pair = f"{look.source.replace('scan_', '')}–{look.target.replace('scan_', '')}"
@@ -147,7 +147,7 @@ class FaceReviewView(QWidget):
                                 f"used, not fitted to this face), the target as solution {solution}")
                              + "\nd: over the whole face (the faces' table: over the ICP's points)")
         gaps = dict(gaps) if isinstance(gaps, dict) else {g.scan: g for g in gaps}
-        self.review.show(face, gaps, scans=[look.target, look.source], transforms=self.win.project_state.view.transforms,
+        self.review.show(face, gaps, scans=[look.target, look.source], transforms=transforms,
                          to_world=to_world)
         self._update_heading()
         self.rows, _unseen = legend_entries(face, list(gaps.values()))
