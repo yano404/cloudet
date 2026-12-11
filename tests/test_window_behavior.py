@@ -311,3 +311,56 @@ def test_a_completed_cloud_read_keeps_a_newer_status(qtbot, register, monkeypatc
     wait_for_result(qtbot, lambda: register.placed_view.reads.worker is None)
 
     assert register.status_message() == "Pre-check: running …"
+
+
+def assert_dock_checks(window):
+    """Every visible menu action reflects whether its dock is open."""
+    for name, dock in window.dockset.docks.items():
+        action = window.menu_actions[name]
+        belongs_here = window.dockset.workspace_of[name] == window.workspace
+        assert action.isVisible() == belongs_here, name
+        if belongs_here:
+            assert action.isCheckable(), name
+            assert action.isChecked() == (not dock.isHidden()), name
+
+
+def test_view_checks_follow_workspace_switches(register):
+    for workspace in ("register", "mark", "register", "mark"):
+        register.set_workspace(workspace)
+        assert_dock_checks(register)
+
+
+def test_view_checks_follow_the_restored_layout(qtbot, root):
+    with open_window(qtbot, root) as first:
+        first.dockset.docks["compare"].hide()
+        first.dockset.raise_("review")
+
+    with open_window(qtbot, root) as reopened:
+        assert reopened.dockset.docks["compare"].isHidden()
+        assert not reopened.dockset.docks["review"].isHidden()
+        assert_dock_checks(reopened)
+
+
+@pytest.mark.parametrize("workspace", ("register", "mark"))
+def test_view_checks_follow_dock_actions_during_work(qtbot, register, workspace):
+    from concurrent.futures import Future
+
+    register.set_workspace(workspace)
+    completion = Future()
+    sequence = register.job_queue.sequence
+    sequence.start("pending work", (result for result in (completion,)),
+                   snapshot=lambda: (), apply=lambda resume: resume())
+    try:
+        assert sequence.busy
+        assert_dock_checks(register)
+        for name in register.dockset.names_of(workspace):
+            action = register.menu_actions[name]
+            action.trigger()
+            assert_dock_checks(register)
+            if name != "review":
+                action.trigger()
+                assert_dock_checks(register)
+        assert sequence.busy
+    finally:
+        completion.set_result(None)
+    qtbot.waitUntil(lambda: not sequence.busy)
