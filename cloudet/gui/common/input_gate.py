@@ -61,6 +61,9 @@ class InputGate(QObject):
     def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
         if event.type() in _USER_INPUT and self._owns(obj):
             if event.type() == QEvent.Close:
+                # Running steps and the View menu can close their own dialogs and docks.
+                if obj is not self.win and not event.spontaneous():
+                    return False
                 # Qt hides the window if the consumed close event is still accepted.
                 event.ignore()
             if self.on_drop is not None:
