@@ -86,7 +86,8 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
     matches, and markers.json written with Detect's centres."""
     from cloudet.data.store import load_settings
     from cloudet.data.markers import load_markers
-    from cloudet.data.photogrammetry import checked_pairs, load_matches, load_photogrammetry
+    from cloudet.data.photo_matches import checked_pairs, load_matches
+    from cloudet.data.photogrammetry import load_photogrammetry
     from cloudet.register.photo_matching import fit_similarity
 
     root = Path(root)

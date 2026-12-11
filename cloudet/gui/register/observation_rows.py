@@ -9,7 +9,8 @@ import numpy as np
 
 from cloudet.data.markers import load_markers
 from cloudet.data.overlap_exclusions import load_edge_exclusions
-from cloudet.data.photogrammetry import load_matches, load_photogrammetry
+from cloudet.data.photo_matches import load_matches
+from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
 from cloudet.data.scans import load_scans
 from cloudet.register import overlaps as edges_mod

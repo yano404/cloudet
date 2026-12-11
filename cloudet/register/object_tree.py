@@ -28,9 +28,8 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, load_markers, markers_path
 from cloudet.data.objects import Objects, load_objects, objects_path
 from cloudet.data.osfiles import list_dir
-from cloudet.data.photogrammetry import (
-    MatchResult, PhotoSet, load_matches, load_photogrammetry, matches_path, photogrammetry_path,
-)
+from cloudet.data.photo_matches import MatchResult, load_matches, matches_path
+from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path
 from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_transforms, transforms_path
 from cloudet.data.scans import load_scans, scans_path

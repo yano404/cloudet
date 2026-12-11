@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QAbstractItemView, QGridLayout, QLabel, QPushButto
 from cloudet.gui.register.observation_rows import sticker_pairs
 from cloudet.gui.register.overlap_rows import overlap_rows
 from cloudet.data.markers import load_markers
-from cloudet.data.photogrammetry import load_matches
+from cloudet.data.photo_matches import load_matches
 from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.scene_content import CameraFit, SceneContent

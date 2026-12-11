@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-from cloudet.data.photogrammetry import MatchPair, MatchResult, Similarity, save_matches
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from register_testbed import open_window, root

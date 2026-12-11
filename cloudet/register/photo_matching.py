@@ -36,20 +36,17 @@ from cloudet.register.constants import (
 )
 from cloudet.core.se3 import transform_point
 from cloudet.data.files import capture_reads
-from cloudet.data.photogrammetry import (
-    SAME_POINT_MM,
+from cloudet.data.constants import PHOTO_MATCH_MM, PHOTO_SAME_POINT_MM
+from cloudet.data.photo_matches import (
     MatchPair,
     MatchResult,
-    PhotoPoint,
-    PhotoSet,
     Similarity,
     photo_coordinate_tuple,
     checked_pairs,
     load_matches,
-    load_photogrammetry,
     save_matches,
 )
-from cloudet.data.constants import PHOTO_MATCH_MM
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry
 from cloudet.data.records import record_inputs
 
 __all__ = [
@@ -268,7 +265,7 @@ def _resolves(p: MatchPair, llp: dict, photo: dict) -> bool:
     """The pair's point and sticker are there, and the point is the one it was made for."""
     if p.marker not in llp or p.photo not in photo:
         return False
-    return p.photo_xyz is None or np.max(np.abs(np.asarray(photo[p.photo]) - p.photo_xyz)) <= SAME_POINT_MM
+    return p.photo_xyz is None or np.max(np.abs(np.asarray(photo[p.photo]) - p.photo_xyz)) <= PHOTO_SAME_POINT_MM
 
 
 def _split_previous(previous: MatchResult | None, llp, photo):

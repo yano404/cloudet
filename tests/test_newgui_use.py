@@ -22,15 +22,8 @@ pytestmark = pytest.mark.rendering
 def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
     from cloudet.gui.window import NewWindow
     from cloudet.data.markers import MarkerSet, Observation, save_markers
-    from cloudet.data.photogrammetry import (
-        MatchPair,
-        MatchResult,
-        PhotoPoint,
-        PhotoSet,
-        Similarity,
-        save_matches,
-        save_photogrammetry,
-    )
+    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 
     root = tmp_path / "p"
     shutil.copytree(walls, root)
@@ -144,7 +137,7 @@ def test_a_used_sticker_s_note_is_not_written_where_mark_would_drop_it(window):
 def test_a_photogrammetry_point_is_switched_through_its_pair(window):
     from PySide6.QtCore import Qt
 
-    from cloudet.data.photogrammetry import load_matches
+    from cloudet.data.photo_matches import load_matches
 
     w = window
     w.register_panes.table.set_kind("photogrammetry")

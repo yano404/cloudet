@@ -302,7 +302,8 @@ def _effect_readers(root, scans, doc):
     from cloudet.register.object_inputs_view import mark_faces
     from cloudet.data.overlap_exclusions import load_edge_exclusions
     from cloudet.register.overlaps import load_edges
-    from cloudet.data.photogrammetry import load_matches, load_photogrammetry
+    from cloudet.data.photo_matches import load_matches
+    from cloudet.data.photogrammetry import load_photogrammetry
     from cloudet.register.photo_matching import match_project
 
     def pairings(reg, rules):

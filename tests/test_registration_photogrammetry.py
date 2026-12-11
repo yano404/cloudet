@@ -226,7 +226,7 @@ def test_the_delivered_file_reads_as_it_is():
 
 # ---------------------------------------------------------------- matching to the LLP stickers
 
-from cloudet.data.photogrammetry import Similarity, load_matches, save_matches
+from cloudet.data.photo_matches import Similarity, load_matches, save_matches
 from cloudet.register.photo_matching import llp_sticker_points, match_auto, match_from_pairs
 from cloudet.core.se3 import so3_exp  # noqa: E402
 
@@ -769,15 +769,8 @@ def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivit
 def test_observations_omit_only_points_assigned_to_the_excluded_objects(tmp_path):
     from cloudet.data.store import RegistrationParams
     from cloudet.data.markers import MarkerSet, Observation
-    from cloudet.data.photogrammetry import (
-        MatchPair,
-        MatchResult,
-        PhotoPoint,
-        PhotoSet,
-        Similarity,
-        save_matches,
-        save_photogrammetry,
-    )
+    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
     from cloudet.register.photo_matching import photogrammetry_observations
 
     from cloudet.data.objects import Face, Obj, Objects, save_objects

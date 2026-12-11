@@ -70,7 +70,7 @@ def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
 
 
 def _match_result():
-    from cloudet.data.photogrammetry import MatchPair, MatchResult, Similarity
+    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
 
     S = Similarity(np.eye(3), np.zeros(3), 1.0)
     return MatchResult(S, [MatchPair("P1", "S1", (0, 0, 0), 0.1), MatchPair("P2", "S2", (1, 0, 0), 0.2),
@@ -102,7 +102,7 @@ def test_hand_changes_to_the_matches_need_a_reason_and_keep_one_point_one_sticke
 
 def test_matching_again_keeps_the_pairs_made_by_hand_and_their_notes(tmp_path):
     from cloudet.register.matching import change_match
-    from cloudet.data.photogrammetry import load_matches, save_matches
+    from cloudet.data.photo_matches import load_matches, save_matches
     from cloudet.register.photo_matching import match_auto
 
     rng = np.random.default_rng(3)
@@ -457,7 +457,7 @@ def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
 
 def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
     from cloudet.register.matching import change_match
-    from cloudet.data.photogrammetry import load_matches, save_matches
+    from cloudet.data.photo_matches import load_matches, save_matches
     from cloudet.register.photo_matching import match_from_pairs
 
     res = change_match(_match_result(), "exclude", "P3", reason="mirror face")

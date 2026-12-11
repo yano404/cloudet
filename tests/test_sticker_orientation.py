@@ -9,7 +9,7 @@ def test_outward_uses_observations_rotated_to_a_common_frame():
     """ the dot top is the face point plus its offset along the normal (xyz − face_xyz), turned by the
     scan's transform; unmatched stickers give no side."""
     from cloudet.data.markers import MarkerSet, Observation
-    from cloudet.data.photogrammetry import MatchPair, MatchResult, Similarity
+    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
 
     obs = [Observation("a", "S1", (0.0, 0.0, -0.3), kind="sticker", normal=(0.0, 0.0, -1.0), offset_mm=0.3,
                        face_xyz=(0.0, 0.0, 0.0)),  # its face below the plate: stands out to −z

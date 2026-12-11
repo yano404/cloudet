@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.photogrammetry import Similarity
+from cloudet.data.photo_matches import Similarity
 
 
 class UndeterminedScans(CalculationRefused):

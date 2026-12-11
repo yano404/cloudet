@@ -140,7 +140,7 @@ class PhotogrammetryObservations(ObservationKind):
 
     def report(self, sol: Solution, tests: list, Rg: np.ndarray, ctx: dict) -> None:
         from cloudet.register.adjust import PhotoResidual, PhotoResult
-        from cloudet.data.photogrammetry import Similarity
+        from cloudet.data.photo_matches import Similarity
 
         if not self.k:
             ctx["photogrammetry"] = PhotoResult(self.initial, np.zeros((0, 0)), np.zeros(3), [], self.unused)

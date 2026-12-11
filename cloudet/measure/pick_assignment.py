@@ -9,7 +9,8 @@ from cloudet.core.se3 import transform_rows
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.markers import load_markers
 from cloudet.data.objects import Objects, load_objects, save_objects
-from cloudet.data.photogrammetry import load_matches, load_photogrammetry
+from cloudet.data.photo_matches import load_matches
+from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.data.settings import load_settings

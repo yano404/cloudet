@@ -142,7 +142,8 @@ def reference_text(doc_or_reference) -> str:
 def photogrammetry_reference_problem(root: str | Path, params: RegistrationParams) -> str:
     """Why the photogrammetry frame cannot be the reference with these settings ("" when it can)."""
     from cloudet.data.photo_exclusions import excluded_photo_points
-    from cloudet.data.photogrammetry import load_matches, load_photogrammetry
+    from cloudet.data.photo_matches import load_matches
+    from cloudet.data.photogrammetry import load_photogrammetry
 
     if not params.use_photogrammetry:
         return "the photogrammetry is not used (Use)"
@@ -180,7 +181,7 @@ def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
     """``photo`` starting (or, in the photogrammetry frame, held) at the similarity photogrammetry →
     the anchor scan's exported frame: the one the adjustment in use estimated, carried by the
     inverse of the anchor's transform (the matching's when that adjustment has none)."""
-    from cloudet.data.photogrammetry import Similarity
+    from cloudet.data.photo_matches import Similarity
 
     try:
         doc = load_registration(root)
@@ -188,7 +189,7 @@ def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
         doc = None
     S = photo.initial  # the matching's: photogrammetry → the frame of the adjustment it was matched in
     sim = ((doc or {}).get("photogrammetry") or {}).get("similarity")
-    from cloudet.data.photogrammetry import matches_path
+    from cloudet.data.photo_matches import matches_path
 
     try:  # matched since the adjustment in use (another CSV, other pairs): the matching's is the newer
         newer = matches_path(root).stat().st_mtime_ns > transforms_path(root).stat().st_mtime_ns

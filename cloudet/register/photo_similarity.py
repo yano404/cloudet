@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from cloudet.data.photogrammetry import Similarity
+from cloudet.data.photo_matches import Similarity
 
 
 def fit_similarity(src: np.ndarray, dst: np.ndarray, *, fixed_scale: bool = False) -> Similarity:

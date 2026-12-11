@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import numpy as np
 from cloudet.data.constants import STRONG_P, SUSPECT_P
-from cloudet.data.photogrammetry import Similarity
+from cloudet.data.photo_matches import Similarity
 from cloudet.register import adjustment_observations as obs_mod
 from cloudet.core.se3 import transform_point, skew
 

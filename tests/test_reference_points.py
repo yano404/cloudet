@@ -27,7 +27,7 @@ from cloudet.register.object_tree import objects_tree
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.mark.sticker_table import export_markers, sticker_table
-from cloudet.data.photogrammetry import MatchPair, MatchResult, Similarity
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
 from cloudet.data.scans import save_scans
 
 STICKER = Observation("scan_5", "S001", (10.0, 0.0, 0.3), kind="sticker", normal=(0.0, 0.0, 1.0),

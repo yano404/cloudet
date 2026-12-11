@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.photogrammetry import MatchPair, MatchResult
+from cloudet.data.photo_matches import MatchPair, MatchResult
 
 __all__ = ["OPS", "candidates", "change_match", "change_project_match"]
 
@@ -100,7 +100,8 @@ def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, 
     distance to the sticker (registered, the matching's similarity)."""
     from cloudet.data.markers import load_markers
     from cloudet.register.photo_matching import llp_sticker_points
-    from cloudet.data.photogrammetry import load_matches, load_photogrammetry, save_matches
+    from cloudet.data.photo_matches import load_matches, save_matches
+    from cloudet.data.photogrammetry import load_photogrammetry
     from cloudet.data.registration_files import load_transforms
 
     res = load_matches(root)
@@ -133,7 +134,8 @@ def candidates(root: str | Path, photo: str, k: int = 8) -> list[tuple[str, floa
     [(sticker, mm)], nearest first; [] without a registration or matches."""
     from cloudet.data.markers import load_markers
     from cloudet.register.photo_matching import llp_sticker_points
-    from cloudet.data.photogrammetry import load_matches, load_photogrammetry
+    from cloudet.data.photo_matches import load_matches
+    from cloudet.data.photogrammetry import load_photogrammetry
     from cloudet.data.registration_files import load_transforms
 
     res, pts, markers = load_matches(root), load_photogrammetry(root), load_markers(root)

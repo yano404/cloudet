@@ -78,7 +78,7 @@ def mark_faces(root: Path, *, values=None) -> list[MarkFace]:
     a circle on none of its planes is left out), the sticker names markers.json gives them (scan, "group/cirK"),
     and the photogrammetry names matched to those stickers."""
     from cloudet.data.markers import load_markers
-    from cloudet.data.photogrammetry import load_matches
+    from cloudet.data.photo_matches import load_matches
 
     return _faces_in_register_groups(register_groups(root), load_markers(root), load_matches(root),
                                      values or RuleValues())
