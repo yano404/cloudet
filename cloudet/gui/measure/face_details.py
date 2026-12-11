@@ -80,7 +80,10 @@ class FaceDetails:
         self.map_reads.cancel()
         self.map = None
         rules = self.project.view.settings.rules
-        sources = () if face is None else review_sources(self.record, face.id)
+        sources = () if face is None else tuple(sorted(
+            review_sources(self.record, face.id),
+            key=lambda source: self.page.source_order(source.scan, source.comparison.label),
+        ))
         self.review.present(title, sources,
                             () if face is None else face.excluded_photo, rules=rules,
                             can_edit=not self.window.files.read_only, face_id=None if face is None else face.id)

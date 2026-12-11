@@ -47,7 +47,7 @@ class MeasurePage(QWidget):
         self.display_axes = None
         self._display_signature = None
         self.settings = PickSettings(window)
-        self.browser = MeasureBrowser(self.settings, placed.colour, self.select)
+        self.browser = MeasureBrowser(self.settings, placed.colour, self.select, self.source_order)
         self.faces = FaceDetails(self)
         self.next_pick = NextPick()
         self.edits = ObjectOperations(self)
@@ -351,6 +351,12 @@ class MeasurePage(QWidget):
     def face_choices(self):
         """List each face using its stable identity and displayed name."""
         return [(face.id, self.face_name(face.id)) for _, face in self.objects.faces()]
+
+    def source_order(self, scan, label):
+        """Put scan sources in catalogue order and photogrammetry last."""
+        catalogue = self.window.project_state.view.scans.scans
+        rank = next((index for index, entry in enumerate(catalogue) if entry.id == scan), len(catalogue))
+        return scan is None, rank, scan or "", label
 
     def select(self, selection):
         """Describe the object, face or source selected in the Browser."""

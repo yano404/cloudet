@@ -45,6 +45,22 @@ def test_browser_lists_the_recorded_face_sources(measuring):
     ]
 
 
+def test_sources_keep_catalogue_order_after_moving_away_and_back(project, qtbot):
+    from cloudet.register.object_source_edits import move_scan_sources
+
+    move_scan_sources(project, "top", "side", source_index=0)
+    move_scan_sources(project, "side", "top", source_index=0)
+    with open_window(qtbot, project) as window:
+        window.set_workspace("measure")
+        browser = window.measure_page.browser
+        qtbot.waitUntil(lambda: ("face", "top") in browser.items)
+        face = browser.items[("face", "top")]
+
+        assert [face.child(index).text(0) for index in range(face.childCount())] == [
+            "a: P (6 points)", "b: Mark group 1", "photogrammetry · 3 points",
+        ]
+
+
 def test_scan_source_has_the_catalogue_colour(measuring):
     browser = measuring.measure_page.browser
     source = browser.items["source", "top", 0]

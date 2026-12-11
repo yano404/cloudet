@@ -28,10 +28,11 @@ def face_sources_text(face):
 class MeasureBrowser(QTabWidget):
     """Present the saved object tree and retain its selection on reload."""
 
-    def __init__(self, settings, colour, selected):
+    def __init__(self, settings, colour, selected, source_order):
         super().__init__()
         self.colour = colour
         self.selected = selected
+        self.source_order = source_order
         self.items = {}
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -113,7 +114,8 @@ class MeasureBrowser(QTabWidget):
 
     def _face(self, parent, face):
         node = self._row(("face", face.id), face.name, face_sources_text(face), parent=parent)
-        for index, source in enumerate(face.sources):
+        ordered = sorted(enumerate(face.sources), key=lambda item: self.source_order(item[1].scan, item[1].label()))
+        for index, source in ordered:
             title = source.label()
             flag = "no saved points" if source.kind == "pick" and source.point_count is None else ""
             item = self._row(("source", face.id, index), title, flag, parent=node)
