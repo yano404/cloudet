@@ -87,6 +87,32 @@ def _touch_measure(qtbot, window):
     _settle(qtbot, window)
 
 
+def test_measure_review_can_visit_a_scan_after_editing_photo_use(qtbot, tmp_path):
+    from cloudet.measure.survey_workflow import run_survey
+    from register_testbed import open_window
+    from survey_testbed import picked_project
+
+    picked_project(tmp_path, with_photo=True)
+    run_survey(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        page.browser.choose_face("front")
+        review = page.faces.review
+        qtbot.waitUntil(lambda: review.table.rowCount() > 2)
+        page.faces.card.review.click()
+        for index in range(review.table.rowCount()):
+            review.table.selectRow(index)
+        review.photo_button.click()
+        _settle(qtbot, window)
+        review.table.selectRow(review.table.rowCount() - 1)
+        review.photo_button.click()
+        _settle(qtbot, window)
+        review.table.selectRow(0)
+        review.scan_button.click()
+        _settle(qtbot, window)
+
+
 def _items(tree):
     out = []
 
@@ -467,13 +493,12 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     }
     assert set(w.errors) <= expected_refusals, w.errors
     w.errors.clear()
-    # Compute overlaps published new inputs after the saved solution was checked above.
+    # Recomputing the same overlaps leaves the saved calculation inputs current.
     w.register_panes.summary.buttons["Check"].click()
     _settle(qtbot, w)
-    assert len(w.errors) == 1
-    assert w.errors[0].startswith("check:") and "changed since the solution was made; Adjust again" in w.errors[0]
+    assert w.statusBar().currentMessage().startswith("checked (")
     w.close()
-    assert len(w.errors) == 1, w.errors
+    assert not w.errors, w.errors
     for start in ("Pre-check: running", "Adjusting", "Checking the solution", "Computing the overlaps",
                   "Finding the points the ICP", "Reviewing face", "Applying Register settings",
                   "Applying Mark settings", "Opening "):

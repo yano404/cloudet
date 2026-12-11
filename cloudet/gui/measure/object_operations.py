@@ -88,6 +88,13 @@ class ObjectOperations:
         view = self.window.project_state.view
         self._run("Reading the Mark planes …", self._mark_steps(view.root, view.settings.rules))
 
+    def set_photo_use(self, face_id, point, use):
+        """Refit after retaining or excluding one of this face's photo points."""
+        root = self.window.project_state.view.root
+        edit = partial(edit_objects, root, "use photo point in face", face_id, (point, use))
+        result = f"{point} included in the face fit." if use else f"{point} excluded from the face fit."
+        self._run("Saving photo point use and recalculating …", self._edit_steps(root, edit, result, refit=True))
+
     def _mark_steps(self, root, rules):
         selection = yield partial(read_mark_choices, root, rules)
         dialog = MarkFacesDialog(self.window, selection.marks, selection.objects.faces(), selection.previous)

@@ -1,4 +1,4 @@
-"""Format statistical test marks consistently across Register."""
+"""Format statistical test marks consistently across observation tables."""
 
 from PySide6.QtGui import QColor
 

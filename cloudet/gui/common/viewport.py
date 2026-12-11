@@ -156,6 +156,12 @@ class View3D(QWidget):
             self._displayed = data.content
             self.scene.restyle(data)
 
+    def focus_at(self, point):
+        """Fit the visible scene around an explicitly chosen feature."""
+        if self.scene is not None:
+            self.scene.focus_at(point)
+            self.render()
+
     def update_geometry(self, data, *, camera=None):
         """Apply scene actors and the requested viewpoint before drawing once."""
         if self.scene is None:

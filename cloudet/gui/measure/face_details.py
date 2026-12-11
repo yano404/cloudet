@@ -7,9 +7,11 @@ from PySide6.QtWidgets import QDialog, QInputDialog
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.measure.face_card import FaceCard
+from cloudet.gui.measure.face_review import FaceReview
 from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.measure.face_residuals import read_face_residuals
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.review_sources import review_sources
 from cloudet.measure.survey_workflow import refit_active_survey
 from cloudet.register.object_edits import edit_objects
 
@@ -17,17 +19,21 @@ from cloudet.register.object_edits import edit_objects
 class FaceDetails:
     """Adopt only fits and maps requested for the selected Measure inputs."""
 
-    def __init__(self, window, apply_objects, record_changed):
+    def __init__(self, window, apply_objects, record_changed, show_marks):
         self.window = window
         self.project = window.project_state
         self.apply_objects = apply_objects
         self.record_changed = record_changed
+        self.show_marks = show_marks
         self.card = FaceCard()
         self.residuals = ResidualView()
+        self.review = FaceReview()
         self.record = None
         self.selection = None
-        self.card.review.clicked.connect(lambda: window.guard(lambda: window.dockset.raise_("measure_review")))
+        self.map = None
+        self.card.review.clicked.connect(lambda: window.guard(self.open_review, workspace="measure"))
         self.card.assume.clicked.connect(lambda: window.guard(self.assume_error, workspace="measure"))
+        self.review.selection_changed.connect(self._highlight_review)
         queue = window.job_queue
         self.record_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _cancelled: load_active_survey(*request.selection),
@@ -50,10 +56,24 @@ class FaceDetails:
         self.record_reads.cancel()
         self.map_reads.cancel()
 
+    def open_review(self):
+        """Open the source table and focus the fitted face once."""
+        self.window.dockset.raise_("measure_review")
+        if self.selection is not None and self.record is not None and self.record.is_current:
+            face = self.record.face(self.selection[0].id)
+            if face is not None and face.chart is not None:
+                self.window.view3d.focus_at(face.chart.origin)
+
     def select(self, face, title=""):
         """Show the selected face without fitting or editing project records."""
         self.selection = (face, title) if face is not None else None
         self.map_reads.cancel()
+        self.map = None
+        rules = self.project.view.settings.rules
+        sources = () if face is None else review_sources(self.record, face.id)
+        self.review.present(title, sources,
+                            () if face is None else face.excluded_photo, rules=rules,
+                            can_edit=not self.window.files.read_only)
         if self.selection is None:
             self.card.hide()
             self.residuals.clear()
@@ -62,7 +82,10 @@ class FaceDetails:
         saved = None if self.record is None or stale else self.record.face(face.id)
         note = ("Inputs changed since this face was measured: " + ", ".join(self.record.outdated_inputs)
                 if stale else "No fit for this face in the solution shown.")
-        self.card.present(title, saved, can_edit=not self.window.files.read_only, unavailable=note)
+        disagreement = tuple(dict.fromkeys(source.scan or "photogrammetry" for source in sources
+                                           if source.comparison.disagrees))
+        self.card.present(title, saved, can_edit=not self.window.files.read_only,
+                          disagreeing=disagreement, unavailable=note)
         if saved is None or saved.plane is None:
             self.residuals.clear("No residual map for this face.")
             return
@@ -110,7 +133,13 @@ class FaceDetails:
         elif worker.result is None:
             self.residuals.clear("No scan residuals for this face.")
         else:
-            self.residuals.present(self.selection[1], worker.result)
+            self.map = worker.result
+            self.residuals.present(self.selection[1], self.map)
+            self.review.set_scan_counts({index: points.count for index, points in self.map.scan_points.items()})
+            self._highlight_review(*self.review.highlighted())
+
+    def _highlight_review(self, source, point):
+        self.show_marks(self.map, source, point)
 
     def assume_error(self):
         """Ask for the positional 1σ assumption and refit through the survey entry point."""

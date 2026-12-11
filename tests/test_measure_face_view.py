@@ -4,6 +4,7 @@ from threading import Event
 
 import pytest
 from PySide6.QtWidgets import QDialog
+from PySide6.QtCore import Qt
 
 from cloudet.cli import main
 from cloudet.data.objects import load_objects
@@ -18,10 +19,10 @@ pytestmark = pytest.mark.rendering
 
 
 @pytest.fixture
-def fitted(tmp_path, qtbot, capsys):
+def fitted(tmp_path, qtbot, capsys, request):
     root = tmp_path / "survey"
     root.mkdir()
-    picked_project(root)
+    picked_project(root, with_photo=getattr(request, "param", False))
     assert main(["measure", "faces", str(root)]) == 0
     report = capsys.readouterr().out
     with open_window(qtbot, root) as window:
@@ -137,3 +138,49 @@ def test_leaving_measure_before_read_finishes_does_not_refit(fitted, qtbot, monk
 
     assert not window.job_queue.sequence.busy
     assert not load_active_survey(root).is_current
+
+
+def test_review_marks_the_scan_support(fitted, qtbot):
+    window, _, _ = fitted
+    page = window.measure_page
+    page.faces.card.review.click()
+    page.faces.review.table.selectRow(0)
+    qtbot.waitUntil(lambda: bool(page.placed.content.clouds))
+
+    assert len(page.faces.residuals.highlight.points()) == len(page.placed.content.clouds[0].points)
+
+
+def test_review_opens_the_source_in_positions(fitted):
+    window, _, _ = fitted
+    faces = window.measure_page.faces
+    faces.card.review.click()
+    faces.review.table.selectRow(0)
+    faces.review.scan_button.click()
+
+    assert window.register_panes.scans_tab.tree.currentItem().data(0, Qt.UserRole) == ("scan", "scan")
+
+
+@pytest.mark.parametrize("fitted", [True], indirect=True)
+def test_excluding_a_photo_point_preserves_its_assignment(fitted, qtbot):
+    window, root, _ = fitted
+    review = window.measure_page.faces.review
+    window.measure_page.faces.card.review.click()
+    point = review.table.item(2, 0).text().strip()
+    assigned = load_objects(root).face("front").photo
+    review.table.selectRow(2)
+    review.photo_button.click()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    face = load_objects(root).face("front")
+    assert (face.photo, face.excluded_photo) == (assigned, (point,))
+
+
+@pytest.mark.parametrize("fitted", [True], indirect=True)
+def test_review_shows_the_saved_photo_point_test(fitted):
+    window, root, _ = fitted
+    review = window.measure_page.faces.review
+    window.measure_page.faces.card.review.click()
+    record = load_active_survey(root)
+    first_point = record.body["comparisons"]["front"][1]["points"][0]
+
+    assert review.table.item(2, 6).text() == f"● {first_point['p']:.2g}"

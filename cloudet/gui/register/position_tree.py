@@ -59,7 +59,13 @@ class PositionTree:
 
     def select_overlap(self, pair):
         """Reveal and choose an overlap in the tree."""
-        item = self._overlap_item(pair)
+        self._select_visible(self._overlap_item(pair))
+
+    def select_scan(self, scan_id):
+        """Reveal and select a scan under its measuring position."""
+        self._select_visible(self.nodes.get(("scan", scan_id)))
+
+    def _select_visible(self, item):
         if item is not None:
             self._reveal(item)
             self.tree.setCurrentItem(item)

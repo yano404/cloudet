@@ -6,7 +6,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.register.probability_marks import test_colour
+from cloudet.gui.common.probability_marks import test_colour
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,

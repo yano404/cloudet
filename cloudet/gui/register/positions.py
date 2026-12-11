@@ -195,6 +195,10 @@ class Positions:
         """Select an overlap in the Positions tree."""
         self.index.select_overlap(pair)
 
+    def select_scan(self, scan_id):
+        """Show the scan's entry in Positions."""
+        self.index.select_scan(scan_id)
+
     def current_pair(self):
         """Return the selected overlap, if any."""
         return self.index.current_pair()

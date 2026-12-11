@@ -19,6 +19,11 @@ class PhotoPointComparison:
     sigma_mm: float
     p: float | None
 
+    @property
+    def disagrees(self):
+        """Whether the photo point differs significantly from its face."""
+        return _flagged(self.p)
+
 
 @dataclass(frozen=True)
 class SourceComparison:
@@ -31,6 +36,11 @@ class SourceComparison:
     tilt_p: float | None = None
     advice: str = ""
     points: tuple[PhotoPointComparison, ...] = ()
+
+    @property
+    def disagrees(self):
+        """Whether either prediction test or a photo point flags this source."""
+        return _flagged(self.position_p) or _flagged(self.tilt_p) or any(point.disagrees for point in self.points)
 
 
 def _two_sided(difference, sigma):
@@ -112,7 +122,7 @@ def _flagged(p):
 
 def _advice(index, sources, joint, values, position_p, tilt_p, points):
     scan = sources[index].scan
-    if any(_flagged(point.p) for point in points):
+    if any(point.disagrees for point in points):
         return "Review the flagged photo points before excluding or moving them."
     if not (_flagged(position_p) or _flagged(tilt_p)):
         return ""

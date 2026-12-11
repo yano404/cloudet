@@ -258,6 +258,22 @@ class Objects:
             self._edit("assume face error", face_id, face.assumed_error_mm, sigma_mm, at)
             face.assumed_error_mm = sigma_mm
 
+    def set_face_photo_use(self, face_id: str, name: str, use: bool, *, at: str | None = None):
+        """Retain the point assignment while changing its use in this face's fit."""
+        face = self.face(face_id)
+        if name not in face.photo:
+            raise ValueError(f"{name} is no longer assigned to {face.name}.")
+        before = name not in face.excluded_photo
+        if before == use:
+            return
+        excluded = set(face.excluded_photo)
+        if use:
+            excluded.remove(name)
+        else:
+            excluded.add(name)
+        face.excluded_photo = tuple(point for point in face.photo if point in excluded)
+        self._edit("use photo point in face", face_id, {"point": name, "use": before}, {"point": name, "use": use}, at)
+
     def add_object(self, name: str, *, oid: str | None = None, at: str | None = None,
                    symbol: str | None = None) -> Obj:
         """Create an object with a name distinct from the unassigned group."""

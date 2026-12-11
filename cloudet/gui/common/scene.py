@@ -311,11 +311,11 @@ class Scene:
     def _fit_camera(self, data):
         content = data.content
         if content.focus_point is not None:
-            self._fit_at(np.asarray(content.focus_point, float))
+            self.focus_at(content.focus_point)
         elif content.fit is CameraFit.SCENE:
             self._fit_scene(content.points)
         elif content.fit is CameraFit.MARKS and content.points:
-            self._fit_at(np.mean([np.asarray(point.position, float) for point in content.points], axis=0))
+            self.focus_at(np.mean([np.asarray(point.position, float) for point in content.points], axis=0))
         elif content.fit is CameraFit.SCANS or (content.fit is CameraFit.MARKS and data.scans):
             self.plotter.reset_camera(render=False)
 
@@ -331,7 +331,10 @@ class Scene:
             high = np.maximum(high, bounds[:, 1])
         self.plotter.reset_camera(bounds=tuple(np.column_stack((low, high)).ravel()), render=False)
 
-    def _fit_at(self, point):
+    def focus_at(self, point):
+        """Fit the camera around a point without replacing any actors."""
+        point = np.asarray(point, float)
         low, high = point - FOCUS_HALF_MM, point + FOCUS_HALF_MM
         bounds = tuple(np.column_stack((low, high)).ravel())
         self.plotter.reset_camera(bounds=bounds, render=False)
+        self.foreground.reset_clipping()

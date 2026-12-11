@@ -1,6 +1,6 @@
 """Browse the objects, faces and recorded sources being measured."""
 
-from collections import Counter
+from collections import defaultdict, deque
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -9,7 +9,9 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.common.scan_row import set_scan_dot
+from cloudet.gui.common.probability_marks import test_colour
 from cloudet.gui.common.tree_updates import current_tree_key, rebuild_tree, select_tree_key
+from cloudet.measure.review_sources import review_sources
 
 
 def face_sources_text(face):
@@ -133,20 +135,34 @@ class MeasureBrowser(QTabWidget):
         """Distinguish saved assignments from sources that produced a fit."""
         for _, face in objects.faces():
             fitted = record.face(face.id) if record is not None and record.is_current else None
-            labels = Counter(fitted.sources if fitted else ())
+            comparisons = review_sources(record, face.id)
+            labels = defaultdict(deque)
+            for source in comparisons:
+                labels[source.comparison.label].append(source.comparison)
             warnings = "\n".join(fitted.warnings) if fitted else ""
+            group = self.items["face", face.id]
+            disagrees = any(source.comparison.disagrees for source in comparisons)
+            group.setText(1, "⚠ sources disagree" if disagrees else face_sources_text(face))
+            group.setForeground(1, test_colour("suspect" if disagrees else "ok"))
+            group.setToolTip(1, face_sources_text(face))
             for index, source in enumerate(face.sources):
                 item = self.items.get(("source", face.id, index))
                 if item is not None:
-                    self._flag_source(item, source.label(), labels, fitted, warnings)
+                    self._flag_source(item, source.label(), labels, fitted, warnings,
+                                      missing=source.kind == "pick" and source.region is None)
             photo = self.items.get(("photogrammetry", face.id))
             if photo is not None:
                 self._flag_source(photo, "photogrammetry", labels, fitted, warnings)
 
     @staticmethod
-    def _flag_source(item, label, labels, fitted, warnings):
-        used = labels[label] > 0
-        if used:
-            labels[label] -= 1
-        item.setText(1, "not fitted" if fitted is not None and not used else "")
-        item.setToolTip(1, warnings if fitted is not None and not used else "")
+    def _flag_source(item, label, labels, fitted, warnings, *, missing=False):
+        comparison = labels[label].popleft() if labels[label] else None
+        if comparison is not None and comparison.disagrees:
+            text, tip = "⚠", comparison.advice or "Check this source in Review."
+        elif fitted is not None and comparison is None:
+            text, tip = "not fitted", warnings
+        else:
+            text, tip = ("no saved points" if missing else ""), ""
+        item.setText(1, text)
+        item.setToolTip(1, tip)
+        item.setForeground(1, test_colour("suspect" if text == "⚠" else "ok"))

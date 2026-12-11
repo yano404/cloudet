@@ -53,6 +53,48 @@ def _covariance(value, location):
                 _matrix(matrix, 3, 3, f"{location}.{component}")
 
 
+def _probability(value, location):
+    if value is not None:
+        _numeric(value, location)
+        if not 0 <= value <= 1:
+            raise ValueError(f"{location}: expected a probability between zero and one")
+
+
+def _comparisons(body):
+    faces = _mapping(body.get("faces"), "faces")
+    for face_id, rows in _mapping(body.get("comparisons"), "comparisons").items():
+        location = f"comparisons.{face_id}"
+        rows = _sequence(rows, location)
+        face = _mapping(faces.get(face_id), f"faces.{face_id}")
+        sources = face.get("sources", ())
+        if len(rows) != len(sources):
+            raise ValueError(f"{location}: expected one comparison for each fitted source")
+        for index, (row, source) in enumerate(zip(rows, sources)):
+            _comparison(row, source["label"], f"{location}[{index}]")
+
+
+def _comparison(row, label, location):
+    _mapping(row, location)
+    if row.get("label") != label:
+        raise ValueError(f"{location}.label: expected {label!r}")
+    for field in ("difference_mm", "sigma_mm"):
+        if row.get(field) is not None:
+            _numeric(row[field], f"{location}.{field}")
+    for field in ("tilt_mrad", "tilt_sigma_mrad"):
+        if row.get(field) is not None:
+            _vector(row[field], 2, f"{location}.{field}")
+    for field in ("position_p", "tilt_p"):
+        _probability(row.get(field), f"{location}.{field}")
+    if not isinstance(row.get("advice", ""), str):
+        raise ValueError(f"{location}.advice: expected text")
+    for point in _sequence(row.get("points", ()), f"{location}.points"):
+        point = _mapping(point, f"{location}.points")
+        _text(point.get("name"), f"{location}.points.name")
+        for field in ("difference_mm", "sigma_mm"):
+            _numeric(point.get(field), f"{location}.points.{field}")
+        _probability(point.get("p"), f"{location}.points.p")
+
+
 def _faces(body):
     for face_id, value in _mapping(body.get("faces"), "faces").items():
         location = f"faces.{face_id}"
@@ -75,6 +117,8 @@ def _faces(body):
                 source_location = f"{location}.sources[{index}]"
                 _mapping(source, source_location)
                 _text(source.get("label"), f"{source_location}.label")
+                if source.get("scan") is not None:
+                    _text(source["scan"], f"{source_location}.scan")
                 _covariance(source.get("covariance"), f"{source_location}.covariance")
 
 
@@ -114,10 +158,8 @@ def validate_survey_record(body, identity):
         row = _mapping(sample, location)
         for field in ("face", "source", "sha256_points"):
             _text(row.get(field), f"{location}.{field}")
-    for face_id, rows in _mapping(body.get("comparisons"), "comparisons").items():
-        for index, row in enumerate(_sequence(rows, f"comparisons.{face_id}")):
-            _mapping(row, f"comparisons.{face_id}[{index}]")
     _faces(body)
+    _comparisons(body)
     _assembly(body)
     validate_record_payload(MEASURE_RESULTS.name, body)
     return body
