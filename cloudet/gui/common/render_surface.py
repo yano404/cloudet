@@ -6,7 +6,19 @@ from PySide6.QtWidgets import QLabel
 
 from .errors import report_exception
 
-__all__ = ["create_render_view", "mount_render_view"]
+__all__ = ["cocoa_offscreen_window_type", "create_render_view", "mount_render_view"]
+
+
+def cocoa_offscreen_window_type():
+    """Return the Cocoa backend if it can omit the hidden NSView and NSWindow."""
+    from vtkmodules import vtkRenderingOpenGL2
+    from vtkmodules.vtkCommonCore import vtkVersion
+
+    # Older versions create the window and view even with their connection disabled.
+    version = vtkVersion.GetVTKMajorVersion(), vtkVersion.GetVTKMinorVersion()
+    if version < (9, 3):
+        return None
+    return getattr(vtkRenderingOpenGL2, "vtkCocoaRenderWindow", None)
 
 
 def create_render_view(parent, **options):
@@ -17,6 +29,9 @@ def create_render_view(parent, **options):
         return QtInteractor(parent, **options)
 
     from vtkmodules.vtkRenderingCore import vtkRenderWindow
+
+    cocoa_window_type = cocoa_offscreen_window_type()
+    render_window_type = cocoa_window_type or vtkRenderWindow
 
     class OffscreenView(QtInteractor):
         def setAttribute(self, attribute, on=True):  # noqa: N802 (Qt)
@@ -29,12 +44,16 @@ def create_render_view(parent, **options):
             # cannot reliably reparent when the dock floats.
             return 0
 
-    class OffscreenWindow(vtkRenderWindow):
+    class OffscreenWindow(render_window_type):
         def SetWindowInfo(self, _info):  # noqa: N802 (VTK)
             pass
 
     window = OffscreenWindow()
     window.SetOffScreenRendering(1)
+    if cocoa_window_type is not None:
+        # Qt offscreen has no NSView. An extra hidden Cocoa window would own a drawable
+        # that survives VTK finalization when there is no Cocoa event loop to release it.
+        window.SetConnectContextToNSView(False)
     view = OffscreenView(parent, rw=window, **options)
     # QVTK also requests its own native device context during construction.
     # Drop the native widget flag before attaching the view to a Qt layout.

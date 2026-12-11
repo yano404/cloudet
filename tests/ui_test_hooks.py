@@ -13,6 +13,8 @@ both see the same things.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from functools import lru_cache
 import os
 import sys
 import threading
@@ -114,6 +116,39 @@ def _flush_deferred_deletes():
     from PySide6.QtCore import QCoreApplication, QEvent
 
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+@lru_cache(maxsize=1)
+def _objective_c_runtime():
+    from ctypes import CDLL, c_void_p
+    from ctypes.util import find_library
+
+    runtime = CDLL(find_library("objc"))
+    runtime.objc_autoreleasePoolPush.argtypes = ()
+    runtime.objc_autoreleasePoolPush.restype = c_void_p
+    runtime.objc_autoreleasePoolPop.argtypes = (c_void_p,)
+    runtime.objc_autoreleasePoolPop.restype = None
+    return runtime
+
+
+@contextmanager
+def offscreen_cocoa_pool():
+    """Drain Cocoa's deferred releases after one offscreen test's Qt teardown."""
+    if sys.platform != "darwin" or os.environ.get("QT_QPA_PLATFORM") not in ("offscreen", "minimal"):
+        yield
+        return
+    from cloudet.gui.common.render_surface import cocoa_offscreen_window_type
+
+    if cocoa_offscreen_window_type() is None:
+        yield
+        return
+    # The offscreen Qt dispatcher does not own a Cocoa event loop, but VTK still calls AppKit.
+    runtime = _objective_c_runtime()
+    pool = runtime.objc_autoreleasePoolPush()
+    try:
+        yield
+    finally:
+        runtime.objc_autoreleasePoolPop(pool)
 
 
 def qt_test_baseline():

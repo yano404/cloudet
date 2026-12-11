@@ -84,11 +84,17 @@ def ui_errors(tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def qt_lifetime(ui_errors):
-    """Dispose of the Qt objects created by each test and its fixtures."""
-    from ui_test_hooks import dispose_test_windows, qt_test_baseline
+def qt_lifetime(ui_errors, request):
+    """Dispose of Qt objects and drain native graphics releases after each test."""
+    from contextlib import nullcontext
 
-    before = qt_test_baseline()
-    yield
-    if before is not None:
-        dispose_test_windows(before)
+    from ui_test_hooks import dispose_test_windows, offscreen_cocoa_pool, qt_test_baseline
+
+    native_resources = offscreen_cocoa_pool() if request.node.get_closest_marker("rendering") else nullcontext()
+    with native_resources:
+        before = qt_test_baseline()
+        try:
+            yield
+        finally:
+            if before is not None:
+                dispose_test_windows(before)
