@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from cloudet.register.face_gap import legend_entries
+from cloudet.register.face_plot import legend_entries
 from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 
 from .review_view import ReviewView

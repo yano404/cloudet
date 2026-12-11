@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QPushButton, QWidget
 
 from cloudet.gui.common.plot_settings import PlotSettings
-from cloudet.register.face_gap import PLANE_STEPS_UM, ZOOMS
+from cloudet.register.constants import PLANE_STEPS_UM, ZOOMS
 
 CONTROL_TEXT = "QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox { font-size: 11px; }"
 

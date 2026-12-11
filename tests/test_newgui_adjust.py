@@ -1175,7 +1175,8 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
     assert np.ptp(face.uvh[:, 0]) > 300  # u: along the circumference (unrolled), not a plane's
     p = to_world(0.0, 0.0)
     assert abs(np.hypot(p[0] - 1000.0, p[2]) - f.radius_mm) < 0.5  # (u, v) put back on the cylinder
-    from cloudet.register.face_gap import datum_words, legend_entries
+    from cloudet.register.face_plot import legend_entries
+    from cloudet.register.face_sampling import datum_words
 
     assert face.surface == "cylinder" and "the cylinder" in datum_words(face, short=True)
     rows, _u = legend_entries(face, list(gaps.values()))

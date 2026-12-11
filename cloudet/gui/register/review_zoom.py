@@ -5,7 +5,8 @@ import pyvista as pv
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from cloudet.gui.common.render_surface import mount_render_view
-from cloudet.register.face_gap import SHOWN_POINTS, plane_step_um, shown_points, thin
+from cloudet.register.constants import GAP_SHOWN_POINTS as SHOWN_POINTS
+from cloudet.register.face_sections import plane_step_um, shown_points, thin
 
 ZOOM_ELEVATION = (0.0, 30.0)  # Camera tilt limits above the local face (degrees).
 ZOOM_START_ELEVATION = 12.0  # Initial camera tilt above the local face (degrees).

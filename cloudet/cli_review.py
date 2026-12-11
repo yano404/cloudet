@@ -38,11 +38,7 @@ def _display_points(root: Path, scans) -> dict:
 
 def build_face_gap_parser() -> argparse.ArgumentParser:
     """A picked face and the shown scans' surfaces against it, as Register's Review dock shows them."""
-    from cloudet.register.face_gap import (
-        CUBE_MM,
-        SECTION_BAND_MM,
-        SMOOTH_MM,
-    )
+    from cloudet.register.constants import GAP_CUBE_MM as CUBE_MM, SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM
 
     p = argparse.ArgumentParser(
         prog="cloudet face-gap",
@@ -79,9 +75,11 @@ def run_face_gap(args) -> int:
 
     import numpy as np
     from cloudet.data.scan_colours import scan_colour
-    from cloudet.register.face_gap import (
-        CUBE_MM, MAX_CUBE_MM, CropCache, datum_words, face_gap_project, save_pictures,
-    )
+    from cloudet.register.constants import GAP_CUBE_MM as CUBE_MM, GAP_MAX_CUBE_MM as MAX_CUBE_MM
+    from cloudet.register.face_crops import CropCache
+    from cloudet.register.face_gap import face_gap_project
+    from cloudet.register.face_plot import save_pictures
+    from cloudet.register.face_sampling import datum_words
 
     scans = [s.strip() for s in args.scans.split(",") if s.strip()]
     try:

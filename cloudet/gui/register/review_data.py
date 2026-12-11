@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from cloudet.register.face_gap import line_extent, point_section, step_line
+from cloudet.register.face_sections import line_extent, point_section, step_line
 
 HEIGHT_EXAGGERATION = 100  # Ratio of height to in-plane distance in the local 3D view.
 SECTION_BAND_MM = 1.0  # Default half-width of each section's point selection.

@@ -6,7 +6,11 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem
 
-from cloudet.register.face_gap import datum_words, height_range, height_words, legend_entries, spread_per_bin, thin
+from cloudet.register.face_comparison import spread_per_bin
+from cloudet.register.face_descriptions import height_words
+from cloudet.register.face_plot import legend_entries
+from cloudet.register.face_sampling import datum_words
+from cloudet.register.face_sections import height_range, thin
 
 from .review_splitter import ReviewSplitter
 

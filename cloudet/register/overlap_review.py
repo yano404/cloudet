@@ -79,7 +79,8 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     differences on the cylinder unrolled (:func:`cylinder_review`). ``placement``: "joint" (both scans as the
     solution in the pose snapshot places them) or "alone" (the source placed by this overlap's ICP onto the target as the
     solution places it). A curved face is not reviewed (ValueError)."""
-    from cloudet.register.face_gap import CropCache, face_gap_project
+    from cloudet.register.face_crops import CropCache
+    from cloudet.register.face_gap import face_gap_project
     from cloudet.register.overlap_faces import named_faces
 
     f = named_faces(look.found)[face_index]
