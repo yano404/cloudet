@@ -38,7 +38,7 @@ def test_roundtrip_bit_exact(tmp_path):
     assert np.array_equal(back, ref)
     assert np.allclose(res.bbox_min, pts.min(axis=0))
     assert np.allclose(res.bbox_max, pts.max(axis=0))
-    assert not (tmp_path / "scan.ply.part").exists()
+    assert not list(tmp_path.glob("scan.ply.*"))
 
 
 @pytest.mark.parametrize(
@@ -109,7 +109,19 @@ def test_bad_input_leaves_no_output(tmp_path):
         with pytest.raises(ValueError):
             text_xyz_to_ply(src)
         assert not src.with_suffix(".ply").exists(), name
-        assert not (tmp_path / (src.stem + ".ply.part")).exists(), name
+        assert not list(tmp_path.glob(src.stem + ".ply.*")), name
+
+
+def test_failed_overwrite_keeps_the_existing_destination(tmp_path):
+    source = tmp_path / "coordinates.txt"
+    destination = source.with_suffix(".ply")
+    source.write_text("1,2,3\nnot,a,point\n")
+    destination.write_bytes(b"previous point cloud")
+
+    with pytest.raises(ValueError):
+        text_xyz_to_ply(source, overwrite=True, chunk_rows=1)
+
+    assert destination.read_bytes() == b"previous point cloud"
 
 
 def test_same_file_rejected(tmp_path):

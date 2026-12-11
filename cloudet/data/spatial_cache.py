@@ -17,7 +17,7 @@ import numpy as np
 from cloudet.data.cache_paths import cache_dir
 from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
-from cloudet.data.files import write_json_atomic
+from cloudet.data.files import write_atomic, write_json_atomic
 from cloudet.data.formats import cache_document, load_cache
 
 __all__ = [
@@ -116,15 +116,6 @@ def _fingerprint_matches(got: dict, want: dict, source_path) -> bool:
             and legacy_record_matches(got, source_path, path_key="source_path", size_key="size_bytes"))
 
 
-def _atomic_save_npy(path: Path, arr: np.ndarray) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.stem + ".writing.npy")
-    with open(tmp, "wb") as f:
-        np.save(f, np.asanyarray(arr))
-    tmp.replace(path)
-
-
 def _atomic_write_json(path: Path, doc: dict) -> None:
     write_json_atomic(path, cache_document(_kind(path.parent), CACHE_VERSION, doc), indent=None, sort_keys=True)
 
@@ -220,11 +211,8 @@ def save_voxel_grid(
         directory = grid_cache_path(project_dir, grid.cell_size)
         directory.mkdir(parents=True, exist_ok=True)
         arrays = grid.index_arrays()
-        _atomic_save_npy(directory / "origin.npy", arrays["origin"])
-        _atomic_save_npy(directory / "dims.npy", arrays["dims"])
-        _atomic_save_npy(directory / "cell_keys.npy", arrays["cell_keys"])
-        _atomic_save_npy(directory / "cell_starts.npy", arrays["cell_starts"])
-        _atomic_save_npy(directory / "order.npy", arrays["order"])
+        for field in ("origin", "dims", "cell_keys", "cell_starts", "order"):
+            write_atomic(directory / f"{field}.npy", lambda handle: np.save(handle, arrays[field]))
         _atomic_write_json(directory / "meta.json", fp)
         return directory
     except (OSError, ValueError, TypeError, KeyError):
@@ -305,7 +293,7 @@ def save_display_xyz(
             seed=seed,
         )
         directory.mkdir(parents=True, exist_ok=True)
-        _atomic_save_npy(directory / "xyz.npy", xyz)
+        write_atomic(directory / "xyz.npy", lambda handle: np.save(handle, xyz))
         _atomic_write_json(directory / "meta.json", fp)
         return directory
     except (OSError, ValueError, TypeError, KeyError):

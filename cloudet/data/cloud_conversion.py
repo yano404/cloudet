@@ -6,9 +6,8 @@ and Open3D-written files), so coordinates survive the conversion bit for bit
 (float32 would only resolve ~0.1 mm at ~2 m from the origin).
 
 Input is streamed in chunks, so memory use is independent of file size.
-The output is written to ``<dst>.part`` and renamed only after the vertex
-count in the header has been finalised, so an interrupted run never leaves a
-file that looks valid.
+The output is published only after the vertex count is finalised, so an
+interrupted run leaves the destination untouched.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ from typing import Callable
 
 import numpy as np
 
-from cloudet.data.files import publish_generation
+from cloudet.data.files import write_atomic
 
 __all__ = ["ConvertResult", "text_xyz_to_ply"]
 
@@ -139,86 +138,77 @@ def text_xyz_to_ply(
             f"needed (estimated {est_points} points), {free / 1e9:.2f} GB free"
         )
 
-    tmp = dst.with_name(dst.name + ".part")
-    n = 0
-    lo = np.full(3, np.inf)
-    hi = np.full(3, -np.inf)
-    try:
-        with open(src, "r", encoding="utf-8-sig", newline=None) as fin, open(
-            tmp, "wb"
-        ) as fout:
-            fout.write(
-                (
-                    "ply\n"
-                    "format binary_little_endian 1.0\n"
-                    "comment Created by cloudet convert\n"
-                    "element vertex "
-                ).encode("ascii")
-            )
-            count_pos = fout.tell()
-            fout.write(
-                (" " * _COUNT_WIDTH + "\n"
-                 "property double x\n"
-                 "property double y\n"
-                 "property double z\n"
-                 "end_header\n").encode("ascii")
-            )
-            while True:
-                lines = list(itertools.islice(fin, chunk_rows))
-                if not lines:
-                    break
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", UserWarning)  # all-blank chunk
-                    try:
-                        a = np.loadtxt(
-                            lines,
-                            dtype=np.float64,
-                            delimiter=delim,
-                            comments="#",
-                            usecols=(0, 1, 2),
-                            ndmin=2,
-                        )
-                    except IndexError as e:
-                        raise ValueError(
-                            f"{src}: expected at least 3 columns "
-                            f"(delimiter {delimiter!r}; around row {n + 1})"
-                        ) from e
-                    except ValueError as e:
-                        raise ValueError(
-                            f"{src}: could not parse numbers around row {n + 1}: {e}"
-                        ) from e
-                if a.size == 0:
-                    continue
-                if not np.isfinite(a).all():
-                    bad = int(np.argmax(~np.isfinite(a).all(axis=1)))
-                    raise ValueError(
-                        f"{src}: non-finite coordinate near data row {n + bad + 1}"
-                    )
-                a = np.ascontiguousarray(a, dtype="<f8")
-                a.tofile(fout)
-                lo = np.minimum(lo, a.min(axis=0))
-                hi = np.maximum(hi, a.max(axis=0))
-                n += len(a)
-                if progress is not None:
-                    progress(n)
-            if n == 0:
-                raise ValueError(f"{src}: no points parsed")
-            fout.seek(count_pos)
-            fout.write(f"{n:<{_COUNT_WIDTH}d}".encode("ascii"))
-        publish_generation(((tmp, dst),))
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-    return ConvertResult(
-        src=src,
-        dst=dst,
-        n_points=n,
-        bbox_min=tuple(float(v) for v in lo),
-        bbox_max=tuple(float(v) for v in hi),
+    result: ConvertResult
+
+    def write(output):
+        nonlocal result
+        with src.open("r", encoding="utf-8-sig", newline=None) as source:
+            count, lower, upper = _write_vertices(source, output, src, delimiter, delim, chunk_rows, progress)
+        result = ConvertResult(src, dst, count, tuple(float(value) for value in lower),
+                               tuple(float(value) for value in upper))
+
+    write_atomic(dst, write, mkdir=False)
+    return result
+
+
+def _write_header(output):
+    output.write(
+        b"ply\n"
+        b"format binary_little_endian 1.0\n"
+        b"comment Created by cloudet convert\n"
+        b"element vertex "
     )
+    count_position = output.tell()
+    output.write(
+        b" " * _COUNT_WIDTH + b"\n"
+        b"property double x\n"
+        b"property double y\n"
+        b"property double z\n"
+        b"end_header\n"
+    )
+    return count_position
+
+
+def _coordinate_rows(lines, src, mode, delimiter, count):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)  # an all-blank chunk
+        try:
+            points = np.loadtxt(
+                lines, dtype=np.float64, delimiter=delimiter, comments="#", usecols=(0, 1, 2), ndmin=2,
+            )
+        except IndexError as error:
+            raise ValueError(
+                f"{src}: expected at least 3 columns (delimiter {mode!r}; around row {count + 1})"
+            ) from error
+        except ValueError as error:
+            raise ValueError(f"{src}: could not parse numbers around row {count + 1}: {error}") from error
+    finite = np.isfinite(points).all(axis=1)
+    if not finite.all():
+        first_bad = int(np.argmax(~finite))
+        raise ValueError(f"{src}: non-finite coordinate near data row {count + first_bad + 1}")
+    return points
+
+
+def _write_vertices(source, output, src, mode, delimiter, chunk_rows, progress):
+    count_position = _write_header(output)
+    count = 0
+    lower, upper = np.full(3, np.inf), np.full(3, -np.inf)
+    while lines := list(itertools.islice(source, chunk_rows)):
+        points = _coordinate_rows(lines, src, mode, delimiter, count)
+        if points.size == 0:
+            continue
+        points = np.ascontiguousarray(points, dtype="<f8")
+        points.tofile(output)
+        lower = np.minimum(lower, points.min(axis=0))
+        upper = np.maximum(upper, points.max(axis=0))
+        count += len(points)
+        if progress is not None:
+            progress(count)
+    if count == 0:
+        raise ValueError(f"{src}: no points parsed")
+    output.seek(count_position)
+    output.write(f"{count:<{_COUNT_WIDTH}d}".encode("ascii"))
+    return count, lower, upper
 
 
 def conversion_output_paths(inputs: list[Path], output: str | None) -> list[Path]:
