@@ -683,7 +683,7 @@ def test_compare_still_predicts_after_the_next_adjusts_settings_changed(qtbot, a
     trial = _adjust_and_save(w, qtbot, "no a–c")
     w.register_panes.summary.boxes["hold_sticker_normal"].setChecked(True)  # the next Adjust's settings: not the trial's
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    from cloudet.register.solution_store import compare_solutions
+    from cloudet.register.solution_comparison import compare_solutions
 
     res = compare_solutions(w.project_state.view.root, w.project_state.view.settings.registration, base, trial)
     assert res["left_out"] and res["left_out"][0]["rows"][0][1] is not None, res["left_out"]
@@ -977,7 +977,7 @@ def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(qtbo
 
 @pytest.mark.rendering
 def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(qtbot, adjusted, qapp):
-    from cloudet.register.solution_store import compare_solutions
+    from cloudet.register.solution_comparison import compare_solutions
     from cloudet.register.use_switch import set_use
     from cloudet.data.markers import MarkerSet, Observation, save_markers
 
@@ -1059,17 +1059,17 @@ def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(qtbot, 
 def test_a_second_compare_while_one_runs_is_refused(qtbot, adjusted, qapp, monkeypatch):
     from threading import Event
 
-    from cloudet.register import solution_store
+    from cloudet.register import solution_comparison
     from cloudet.gui.common.errors import UserError
 
-    real = solution_store.compare_solutions
+    real = solution_comparison.compare_solutions
     release = Event()
 
     def compare_after_release(*args, **kwargs):
         assert release.wait(15), "the test did not release Compare"
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(solution_store, "compare_solutions", compare_after_release)
+    monkeypatch.setattr(solution_comparison, "compare_solutions", compare_after_release)
     w = adjusted
     _adjust_and_save(w, qtbot, "base")
     w.register_panes.tabs.setCurrentWidget(w.register_panes.solutions_tab.page)

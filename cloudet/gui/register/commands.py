@@ -189,7 +189,8 @@ class RegistrationCommands:
     def compare(self) -> None:
         """Compare solutions… (R8) in the middle (a re-adjustment of each solution leaving something out: off the UI
         thread)."""
-        from cloudet.register.solution_store import compare_solutions, solution_label, solution_names
+        from cloudet.register.solution_comparison import compare_solutions
+        from cloudet.register.solution_store import solution_label, solution_names
 
         pair = self.compare_pair()
         if pair is None:

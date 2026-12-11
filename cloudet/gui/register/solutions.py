@@ -179,7 +179,8 @@ class SolutionsTab:
 
     def _populate_rows(self, root, ids, used):
         from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
-        from cloudet.register.solution_store import left_out_text, solution_doc, solution_label, solution_stale, uses_text
+        from cloudet.register.solution_comparison import left_out_text, uses_text
+        from cloudet.register.solution_store import solution_doc, solution_label, solution_stale
 
         selectable = set()
         for sid in ids:
