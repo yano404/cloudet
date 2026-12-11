@@ -36,7 +36,7 @@ def face_geom(face: str, points: np.ndarray, normal: np.ndarray | None = None) -
     if len(P) == 0 or (normal is None and len(P) < 3):
         return None
     c = P.mean(axis=0)
-    n = np.asarray(normal, dtype=np.float64) if normal is not None else np.linalg.svd(P - c)[2][2]
+    n = np.asarray(normal, dtype=np.float64) if normal is not None else np.linalg.svd(P - c, full_matrices=False)[2][2]
     n = n / np.linalg.norm(n)
     A = _axes(n)
     q = (P - c) @ A.T

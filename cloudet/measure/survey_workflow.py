@@ -5,7 +5,7 @@ from pathlib import Path
 
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.measure.geometry_records import load_recipe
-from cloudet.measure.measure_records import save_measure_results
+from cloudet.measure.measure_records import load_active_survey, save_measure_results
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.source_comparison import compare_survey
@@ -50,3 +50,10 @@ def run_survey(project, *, solution="", recipe_path=None, required_face=None) ->
         reads = SurveyReadSet(root, records, location)
         saved = save_measure_results(root, measured, comparisons, assembly, reads)
     return SurveyRun(measured, comparisons, assembly, saved, reads)
+
+
+def refit_active_survey(project):
+    """Update the active adjustment's saved survey and return its validated view."""
+    with project_writer(project):
+        run_survey(project)
+        return load_active_survey(project)

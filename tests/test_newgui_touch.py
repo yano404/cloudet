@@ -62,9 +62,29 @@ def _settle(qtbot, window):
         return (not window.job_queue.active and not any(worker.isRunning() for worker in window.findChildren(Worker))
                 and window.register_panes.objects_tab.reads.worker is None and window.placed_view.reads.worker is None
                 and window.register_panes.scans_tab.worker is None
-                and (window.mark_page is None or not window.mark_page.outer.job_queue.sequence.busy))
+                and not window.job_queue.sequence.busy)
 
     qtbot.waitUntil(finished, timeout=120_000)
+
+
+def _touch_measure(qtbot, window):
+    window.set_workspace("measure")
+    _settle(qtbot, window)
+    page = window.measure_page
+    for item in _items(page.browser.tree):
+        page.browser.tree.setCurrentItem(item)
+    for button in (page.browser.new_object, page.next_pick.new_face, page.next_pick.mark_faces,
+                   page.browser.move, page.faces.card.review, page.faces.card.assume):
+        button.click()
+        _settle(qtbot, window)
+    page.browser.setCurrentIndex(1)
+    page.settings.defaults.click()
+    page.settings.apply.click()
+    for name in ("measure_residuals", "measure_review", "measure_build", "measure_dimensions"):
+        window.dockset.raise_(name)
+    _settle(qtbot, window)
+    window.set_workspace("register")
+    _settle(qtbot, window)
 
 
 def _items(tree):
@@ -439,6 +459,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     w.reset_layout_action.trigger()
     _settle(qtbot, w)
     press_summary(skip=("Adjust", "Check"))
+    _touch_measure(qtbot, w)
     # Some patches on the sparse walls are recognized as cylinders before either scan has enough points.
     expected_refusals = {
         "review: No cylinder bins contain enough points for Review. Check the face band.",

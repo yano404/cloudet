@@ -34,13 +34,14 @@ from tempfile import TemporaryFile
 import numpy as np
 
 from cloudet.data.cache_paths import scan_cache_dir
-from cloudet.data.cloud_identity import prepare_cloud_identity
+from cloudet.data.cloud_identity import memoized_cloud_identity, prepare_cloud_identity
 from cloudet.data.files import FileLock, project_writer
 from cloudet.data.constants import BLOCK_MM
 from cloudet.data.files import publish_generation
 from cloudet.data.formats import cache_document, load_cache
 
-__all__ = ["BLOCK_MM", "Blocks", "blocks_dir", "build_blocks", "has_source_blocks", "load_blocks"]
+__all__ = ["BLOCK_MM", "Blocks", "blocks_dir", "build_blocks", "has_source_blocks", "load_blocks",
+           "prepare_source_blocks"]
 
 VERSION = 2
 HEADER = "blocks.json"
@@ -185,11 +186,12 @@ def has_source_blocks(root: str | Path, scan_id: str, *, exact: bool = True) -> 
 
 
 def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo: bool = False,
-                exact: bool = False) -> Blocks | None:
+                exact: bool = False, hash_source: bool = True) -> Blocks | None:
     """The scan's block cache when it exists and was made from the cloud at ``path`` as it is now;
     else None. Without a header nothing is read or hashed (no file is written); with
     ``write_memo=False`` nothing is written at all (the hash memo is only read).
-    With ``exact=True`` only caches preserving the original coordinates are accepted."""
+    With ``exact=True`` only caches preserving the original coordinates are accepted. With
+    ``hash_source=False`` an existing, still-current memo is required."""
     d = blocks_dir(root, scan_id)
     head = d / HEADER
     if not head.is_file():
@@ -199,7 +201,9 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo:
         version = int(doc.get("version", 0))
         if version not in (1, VERSION) or (exact and version != VERSION):
             return None
-        if doc.get("source") != _identity(root, scan_id, Path(path), write_memo=write_memo):
+        identity = (_identity(root, scan_id, Path(path), write_memo=write_memo) if hash_source
+                    else memoized_cloud_identity(path, memo_dir=d.parent))
+        if identity is None or doc.get("source") != identity:
             return None
         xyz = np.load(d / doc["files"]["xyz"], mmap_mode="r")
         index = np.load(d / doc["files"]["index"], mmap_mode="r")
@@ -273,6 +277,14 @@ def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: 
             return _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, source_copy)
     finally:
         lock.release()
+
+
+def prepare_source_blocks(root, scan_id, path, *, hash_source=True, cancelled=None):
+    """Reuse or build a block cache preserving the acquired coordinates and row numbers."""
+    blocks = load_blocks(root, scan_id, path, exact=True, hash_source=hash_source)
+    if blocks is not None:
+        return blocks
+    return build_blocks(root, scan_id, path, should_stop=cancelled, reuse_source_read=True)
 
 
 def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, source_copy):

@@ -1,9 +1,14 @@
 """Small measured projects with known source rows."""
 
+import os
+
 import numpy as np
 
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.block_cache import prepare_source_blocks
+from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.objects import Face, Objects, Source, save_objects
+from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 
 
@@ -17,3 +22,27 @@ def picked_project(root):
     save_scans(root, ScanSet([Scan("scan", "sample.ply")]))
     face = Face("front", "Front", sources=[Source("pick", "scan", region=np.arange(len(xyz)))])
     save_objects(root, Objects(unassigned=[face]))
+
+
+def placed_scan_project(root):
+    """Write two dense patches of the same plane with a common registered frame."""
+    grid = np.arange(-100., 101.)
+    uu, vv = np.meshgrid(grid, grid)
+    points = np.c_[uu.ravel(), vv.ravel(), np.sin(uu.ravel()) * .03]
+    display = {"first": points, "second": points + (30., 0., 0.)}
+    scans = ScanSet([Scan(name, f"{name}.ply", fixed=True) for name in display])
+    for scan in scans:
+        path = root / scan.cloud
+        write_ply_xyz(path, display[scan.id])
+        os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+        prepare_source_blocks(root, scan.id, path)
+    save_scans(root, scans)
+    registration = {
+        "adjustment_id": "placed", "reference": {"kind": "scan", "scan": "first"},
+        "converged": True, "transforms": {scan.id: np.eye(4).tolist() for scan in scans},
+        "scans": {scan.id: {"fixed": True} for scan in scans},
+    }
+    store_payload(transforms_path(root), TRANSFORMS, registration, root=root)
+    np.savez(covariance_path(root), covariance=np.zeros((0, 0)), origin=np.zeros(3),
+             scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int), adjustment_id="placed")
+    return display

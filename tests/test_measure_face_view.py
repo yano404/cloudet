@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QDialog
 from cloudet.cli import main
 from cloudet.data.objects import load_objects
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.register.object_edits import edit_objects
 from survey_testbed import picked_project
 from register_testbed import open_window
 
@@ -71,3 +72,15 @@ def test_assumption_is_saved_on_the_face(fitted, qtbot, monkeypatch):
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
     assert load_objects(root).face("front").assumed_error_mm == 0.05
+
+
+def test_reopening_with_changed_inputs_flags_the_previous_fit(fitted, qtbot):
+    window, root, _ = fitted
+    window.set_workspace("register")
+    edit_objects(root, "assume face error", "front", 0.05)
+
+    window.set_workspace("measure")
+    details = window.measure_page.faces
+    qtbot.waitUntil(lambda: details.record is not None)
+
+    assert details.card.warning.text() == "Inputs changed since this face was measured: objects.json"

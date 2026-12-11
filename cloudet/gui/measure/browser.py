@@ -1,5 +1,7 @@
 """Browse the objects, faces and recorded sources being measured."""
 
+from collections import Counter
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QTabWidget, QTreeWidget,
@@ -38,6 +40,11 @@ class MeasureBrowser(QTabWidget):
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree.currentItemChanged.connect(lambda *_: self.selected(current_tree_key(self.tree)))
+        self.notice = QLabel()
+        self.notice.setTextFormat(Qt.PlainText)
+        self.notice.setWordWrap(True)
+        self.notice.hide()
+        layout.addWidget(self.notice)
         layout.addWidget(self.tree, 1)
         actions = QHBoxLayout()
         self.new_object = self._action("New object…", actions)
@@ -73,12 +80,23 @@ class MeasureBrowser(QTabWidget):
             unassigned = self._row(("unassigned",), "Unassigned", str(len(objects.unassigned)))
             for face in objects.unassigned:
                 self._face(unassigned, face)
-        item = self.items.get(selection)
+        self._reveal(self.items.get(selection))
+        if select_tree_key(self.tree, self.items, selection) is None:
+            self.selected(None)
+
+    @staticmethod
+    def _reveal(item):
         while item is not None and item.parent() is not None:
             item = item.parent()
             item.setExpanded(True)
-        if select_tree_key(self.tree, self.items, selection) is None:
-            self.selected(None)
+
+    def choose_face(self, face_id):
+        """Select and reveal a face after an edit or a Pick."""
+        item = self.items.get(("face", face_id))
+        self._reveal(item)
+        if item is not None:
+            self.tree.setCurrentItem(item)
+            self.tree.scrollToItem(item)
 
     def _row(self, key, title, flag="", *, parent=None):
         item = QTreeWidgetItem([title, flag])
@@ -105,3 +123,30 @@ class MeasureBrowser(QTabWidget):
         """Show the selected row's short description."""
         self.card.setText(text)
         self.card.setVisible(bool(text))
+
+    def show_notice(self, text):
+        """Keep an object read failure visible while the viewport reads scans."""
+        self.notice.setText(text)
+        self.notice.setVisible(bool(text))
+
+    def show_fit_usage(self, objects, record):
+        """Distinguish saved assignments from sources that produced a fit."""
+        for _, face in objects.faces():
+            fitted = record.face(face.id) if record is not None and record.is_current else None
+            labels = Counter(fitted.sources if fitted else ())
+            warnings = "\n".join(fitted.warnings) if fitted else ""
+            for index, source in enumerate(face.sources):
+                item = self.items.get(("source", face.id, index))
+                if item is not None:
+                    self._flag_source(item, source.label(), labels, fitted, warnings)
+            photo = self.items.get(("photogrammetry", face.id))
+            if photo is not None:
+                self._flag_source(photo, "photogrammetry", labels, fitted, warnings)
+
+    @staticmethod
+    def _flag_source(item, label, labels, fitted, warnings):
+        used = labels[label] > 0
+        if used:
+            labels[label] -= 1
+        item.setText(1, "not fitted" if fitted is not None and not used else "")
+        item.setToolTip(1, warnings if fitted is not None and not used else "")

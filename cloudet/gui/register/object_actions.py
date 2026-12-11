@@ -1,11 +1,10 @@
 """Apply object, face and photogrammetry assignment commands."""
 
-from pathlib import Path
-
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QInputDialog
+from PySide6.QtWidgets import QDialog
 
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.object_dialogs import ask_item, ask_new_face, ask_text
 
 from .match_dialog import ChangeMatchDialog
 
@@ -38,27 +37,8 @@ class ObjectActions:
         self.win.files.require_editable()
         self.win.name_rules.edit()
 
-    def _ask_text(self, title: str, label: str, value: str = "") -> str | None:
-        dlg = QInputDialog(self.win)
-        dlg.setWindowTitle(title)
-        dlg.setLabelText(label)
-        dlg.setTextValue(value)
-        if self.win.run_dialog(dlg) != QDialog.Accepted:
-            return None
-        return dlg.textValue()
-
-    def _ask_item(self, title: str, label: str, items: list[str]) -> str | None:
-        dlg = QInputDialog(self.win)
-        dlg.setWindowTitle(title)
-        dlg.setLabelText(label)
-        dlg.setComboBoxItems(items)
-        dlg.setComboBoxEditable(False)
-        if self.win.run_dialog(dlg) != QDialog.Accepted:
-            return None
-        return dlg.textValue()
-
     def ask_rename(self, what: str, target: str, old: str) -> None:
-        name = self._ask_text(f"Rename the {what}", f"New name of {old}:", old)
+        name = ask_text(self.win, f"Rename the {what}", f"New name of {old}:", old)
         if name is not None and name.strip() != old:
             self.edit(f"rename {what}", target, name)
 
@@ -96,13 +76,13 @@ class ObjectActions:
     def ask_move_face(self, fid: str) -> None:
         choices = {o.name: o.id for o in self.objs.objects}
         choices["Unassigned"] = None
-        got = self._ask_item("Move a face", f"Object for {fid}:", list(choices))
+        got = ask_item(self.win, "Move a face", f"Object for {fid}:", choices)
         if got:
             self.edit("move face", fid, choices[got])
 
     def new_object(self) -> None:
         self.win.files.require_editable()
-        name = self._ask_text("New object", "Name (e.g. chamber, floor, rail):")
+        name = ask_text(self.win, "New object", "Name (e.g. chamber, floor, rail):")
         if name and name.strip():
             self.edit("new object", name.strip().replace(" ", "_"), name.strip())
 
@@ -111,40 +91,31 @@ class ObjectActions:
         from cloudet.data.objects import Objects, load_objects
 
         objs = load_objects(self.win.project_state.view.root) or Objects()
-        choices = {f"{obj.name} ({obj.id})": obj.id for obj in objs.objects}
-        choices["Unassigned"] = None
-        owner = self._ask_item("New face", "Object:", list(choices)) if objs.objects else "Unassigned"
-        if owner is None:
-            return
-        name = self._ask_text("New face", "Face name:")
-        if name and name.strip():
-            self.edit("new face", choices[owner], name.strip())
+        choice = ask_new_face(self.win, objs)
+        if choice is not None:
+            owner, name = choice
+            self.edit("new face", owner, name)
             if self.objs is not None:
-                oid = choices[owner]
-                faces = self.objs.object(oid).faces if oid is not None else self.objs.unassigned
-                return next((f.id for f in faces if f.name == name.strip()), None)
+                faces = self.objs.object(owner).faces if owner is not None else self.objs.unassigned
+                return next((f.id for f in faces if f.name == name), None)
         return None
 
     def mark_faces(self) -> None:
         self.win.files.require_editable()
         from cloudet.gui.register.mark_face_assignment import MarkFacesDialog
-        from cloudet.register.object_edits import save_mark_assignments
-        from cloudet.register.assign import assign_mark_faces
-        from cloudet.data.objects import Objects, load_objects
-        from cloudet.register.object_inputs_view import mark_faces
+        from cloudet.register.mark_assignments import apply_mark_choices, read_mark_choices
 
-        root = Path(self.win.project_state.view.root)
+        view = self.win.project_state.view
         self.win.status_now("Reading the Mark planes …")
-        objs = load_objects(root) or Objects()
-        marks = mark_faces(root, values=self.win.project_state.view.settings.rules)
-        before = assign_mark_faces(objs, marks).given
-        self.win.status(f"Read {len(marks)} Mark planes")
-        dlg = MarkFacesDialog(self.win, marks, objs.faces(), before)
+        selection = read_mark_choices(view.root, view.settings.rules)
+        self.win.status(f"Read {len(selection.marks)} Mark planes")
+        dlg = MarkFacesDialog(self.win, selection.marks, selection.objects.faces(), selection.previous)
         if self.win.run_dialog(dlg) != QDialog.Accepted:
             return
-        if mark_faces(root, values=self.win.project_state.view.settings.rules) != marks:
-            raise UserError("Mark faces changed while the table was open. Open Mark faces… again.")
-        save_mark_assignments(root, marks, before, dlg.assignments())
+        try:
+            apply_mark_choices(view.root, view.settings.rules, selection, dlg.assignments())
+        except ValueError as error:
+            raise UserError(str(error)) from error
         self.refresh()
 
     def match(self) -> None:

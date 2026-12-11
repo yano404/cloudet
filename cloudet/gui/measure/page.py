@@ -1,9 +1,7 @@
 """Connect Measure's Browser, result panes and shared placed view."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QFormLayout, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
-)
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from cloudet.data.files import project_reader
 from cloudet.data.objects import Objects, load_objects
@@ -11,6 +9,10 @@ from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
 from cloudet.gui.measure.face_details import FaceDetails
+from cloudet.gui.measure.next_pick import NextPick
+from cloudet.gui.measure.object_operations import ObjectOperations
+from cloudet.gui.measure.pick_operations import PickOperations
+from cloudet.gui.measure.pick_settings import PickSettings
 
 
 PANE_TITLES = {
@@ -30,14 +32,12 @@ class MeasurePage(QWidget):
         self.window = window
         self.placed = placed
         self.objects = Objects()
-        self.settings = QWidget()
-        settings = QFormLayout(self.settings)
-        self.pick_distance = QLabel()
-        self.pick_angle = QLabel()
-        settings.addRow("Same face within", self.pick_distance)
-        settings.addRow("Same angle within", self.pick_angle)
+        self.settings = PickSettings(window)
         self.browser = MeasureBrowser(self.settings, placed.colour, self.select)
-        self.faces = FaceDetails(window, self.apply_objects)
+        self.faces = FaceDetails(window, self.apply_objects, self.show_fit_usage)
+        self.next_pick = NextPick()
+        self.edits = ObjectOperations(self)
+        self.picks = PickOperations(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.browser)
@@ -48,23 +48,7 @@ class MeasurePage(QWidget):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(6, 6, 6, 6)
-        pick = QFrame()
-        pick.setObjectName("card")
-        pick_layout = QVBoxLayout(pick)
-        pick_layout.addWidget(QLabel("<b>NEXT PICK</b>"))
-        pick_layout.addWidget(QLabel("goes to    automatic"))
-        surface = QHBoxLayout()
-        surface.addWidget(QLabel("surface"))
-        surface.addWidget(self._inactive_button("‹"))
-        surface.addWidget(QLabel("—"))
-        surface.addWidget(self._inactive_button("›"))
-        surface.addStretch(1)
-        pick_layout.addLayout(surface)
-        actions = QHBoxLayout()
-        actions.addWidget(self._inactive_button("Mark faces…"))
-        actions.addWidget(self._inactive_button("New face"))
-        pick_layout.addLayout(actions)
-        layout.addWidget(pick)
+        layout.addWidget(self.next_pick)
         self.selection = QLabel("")
         self.selection.setTextFormat(Qt.PlainText)
         self.selection.setObjectName("card")
@@ -74,12 +58,6 @@ class MeasurePage(QWidget):
         layout.addWidget(self.faces.card)
         layout.addStretch(1)
         return panel
-
-    @staticmethod
-    def _inactive_button(text):
-        button = QPushButton(text)
-        button.setEnabled(False)
-        return button
 
     def _mount_panes(self):
         docks = self.window.dockset
@@ -108,11 +86,11 @@ class MeasurePage(QWidget):
         try:
             with project_reader(view.root):
                 self.apply_objects(load_objects(view.root) or Objects())
+            self.browser.show_notice("")
         except (OSError, ValueError) as error:
             self.apply_objects(Objects())
-            self.window.status(f"Could not read objects: {error}", workspace="measure")
-        self.pick_distance.setText(f"{view.settings.rules.pick_same_face_mm:g} mm")
-        self.pick_angle.setText(f"{view.settings.rules.pick_angle_mrad:g} mrad")
+            self.browser.show_notice(f"Could not read objects: {error}")
+        self.settings.load(view.settings)
         self._show_scans(view)
 
     def _show_scans(self, view):
@@ -129,9 +107,25 @@ class MeasurePage(QWidget):
         """Refresh the Browser with the saved object assignments."""
         self.objects = objects
         self.browser.fill(objects)
+        self.next_pick.set_destinations(self.face_choices())
+        self.show_fit_usage(self.faces.record)
+
+    def show_fit_usage(self, record):
+        """Mark the assigned sources represented in the current result."""
+        self.browser.show_fit_usage(self.objects, record)
+
+    def face_name(self, identity):
+        """Describe the face in its object's scope."""
+        face, owner = self.objects.face(identity), self.objects.owner(identity)
+        return f"{owner.name} › {face.name}" if owner is not None else face.name
+
+    def face_choices(self):
+        """List each face using its stable identity and displayed name."""
+        return [(face.id, self.face_name(face.id)) for _, face in self.objects.faces()]
 
     def select(self, selection):
         """Describe the object, face or source selected in the Browser."""
+        self.edits.select(selection)
         text = ""
         face = None
         title = ""
@@ -144,8 +138,7 @@ class MeasurePage(QWidget):
                 text = "Unassigned"
             else:
                 face = self.objects.face(key[0])
-                owner = self.objects.owner(face.id)
-                title = f"{owner.name} › {face.name}" if owner else face.name
+                title = self.face_name(face.id)
                 text = f"{title}\n{face_sources_text(face)}"
                 if kind == "source":
                     text += "\n" + face.sources[key[1]].label()

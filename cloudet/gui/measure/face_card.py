@@ -52,7 +52,7 @@ class FaceCard(QFrame):
         layout.addLayout(actions)
         self.hide()
 
-    def present(self, title, face, *, can_edit):
+    def present(self, title, face, *, can_edit, unavailable="No fit for this face in the solution shown."):
         """Display a validated saved result, waiting for a fit when unavailable."""
         self.title.setText(f"FACE · {title}")
         self.show()
@@ -60,7 +60,7 @@ class FaceCard(QFrame):
         self.review.setEnabled(face is not None and bool(face.sources))
         self.assume.setEnabled(can_edit)
         if face is None:
-            self.warning.setText("No fit for this face in the solution shown.")
+            self.warning.setText(unavailable)
             self.warning.show()
             return
         self._set_errors(face)

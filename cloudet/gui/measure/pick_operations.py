@@ -1,0 +1,118 @@
+"""Dispatch a Measure Pick through the common window job sequence."""
+
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.viewport import PointerRay
+from cloudet.measure.pick_assignment import save_pick
+from cloudet.measure.pick_surface import collect_pick, find_ray_surfaces
+from cloudet.measure.survey_workflow import refit_active_survey
+
+
+@dataclass(frozen=True, eq=False)
+class PickView:
+    """A camera ray, its displayed points and the input version it came from."""
+
+    ray: PointerRay
+    root: Path
+    display: dict
+    poses: dict
+    revision: int
+    radius_mm: float
+
+    def matches(self, previous):
+        """Whether the pointer still names the last ray in the same placed scans."""
+        return (previous is not None and self.root == previous.root and self.revision == previous.revision
+                and self.display.keys() == previous.display.keys() and self.radius_mm == previous.radius_mm
+                and all(np.array_equal(matrix, previous.poses[scan]) for scan, matrix in self.poses.items())
+                and np.allclose(self.ray.origin, previous.ray.origin)
+                and np.allclose(self.ray.direction, previous.ray.direction))
+
+
+class PickOperations:
+    """Own the selected candidate on the ray and deliver the fitted destination."""
+
+    def __init__(self, page):
+        self.page = page
+        self.window = page.window
+        self.controls = page.next_pick
+        self.view = None
+        self.surfaces = ()
+        self.index = 0
+        self.controls.back.clicked.connect(lambda: self.cycle(-1))
+        self.controls.forward.clicked.connect(lambda: self.cycle(1))
+        self.window.keys.add_view_keys("measure", self.window.view3d.plotter,
+                                       {"p": lambda: self.window.guard(self.start, workspace="measure")})
+
+    def cycle(self, step):
+        """Choose which surface the next Pick will add from the same ray."""
+        self.index = max(0, min(self.index + step, len(self.surfaces) - 1))
+        self.controls.show_depth(self.index, len(self.surfaces))
+
+    def start(self):
+        """Read the active viewport and begin one input-owning Pick."""
+        self.window.files.require_editable()
+        ray = self.window.view3d.pointer_ray()
+        placed = self.page.placed
+        revision = self.window.project_state.view
+        display = {scan: placed.points[scan] for scan in placed.scans_shown if scan in placed.points}
+        if ray is None or not display:
+            raise UserError("Place the pointer on a visible scan and press P.")
+        if len(display) != len(placed.scans_shown):
+            raise UserError("Wait for the visible scans to finish loading.")
+        poses = (dict.fromkeys(display, np.eye(4)) if placed.content.own_axes else
+                 {scan: revision.transforms[scan] for scan in display})
+        view = PickView(ray, revision.root, display, poses, revision.input_revision,
+                        revision.settings.detection.local_radius_mm)
+        self.window.status_now("Picking the surface from the visible scans …", workspace="measure")
+        queue = self.window.job_queue
+        queue.sequence.start(
+            "Measure Pick", self._steps(view, self.controls.destination.currentData()),
+            snapshot=lambda: self.window.project_state.view.input_revision,
+            apply=lambda deliver: self.window.guard(deliver, workspace="measure", completing=True),
+        )
+
+    def _steps(self, view, destination):
+        ray, root = view.ray, view.root
+        try:
+            if not view.matches(self.view):
+                self.surfaces = yield partial(find_ray_surfaces, view.display, view.poses, ray.origin,
+                                              ray.direction, view.radius_mm)
+                self.index = 0
+            self.view = view
+            self.controls.show_depth(self.index, len(self.surfaces))
+            if not self.surfaces:
+                self.window.status("No surface under the pointer.", workspace="measure")
+                return
+            surface = self.surfaces[self.index]
+            self.window.status("Reading nearby points in the visible scans …", workspace="measure")
+            picked = yield partial(collect_pick, root, surface, tuple(view.display), view.display, ray.direction,
+                                   ray.up, cancelled=lambda: self.window.closed)
+            assignment = yield partial(save_pick, root, picked, destination=destination)
+        except (OSError, ValueError) as error:
+            self.window.status(f"Pick could not finish: {error}", workspace="measure")
+            return
+        if assignment.face_id is None:
+            self.window.status(assignment.reason, workspace="measure")
+            return
+        if not any(assignment.counts.values()):
+            self.window.status(f"{self.page.face_name(assignment.face_id)} · no new points", workspace="measure")
+            return
+        self.page.faces.show_record(None)
+        self.page.apply_objects(assignment.objects)
+        self.page.browser.choose_face(assignment.face_id)
+        title = self.page.face_name(assignment.face_id)
+        self.window.status(f"Measuring {title} …", workspace="measure")
+        try:
+            record = yield partial(refit_active_survey, root)
+        except (OSError, ValueError) as error:
+            self.window.status(f"Pick saved. Measure could not finish: {error}", workspace="measure")
+            return
+        self.page.faces.show_record(record)
+        counts = " · ".join(f"{scan} +{count:,} points" for scan, count in assignment.counts.items() if count)
+        self.window.status(" · ".join((title, assignment.reason, counts, "fitted and saved", *assignment.notices)),
+                           workspace="measure")

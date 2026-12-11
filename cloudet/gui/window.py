@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -48,6 +48,7 @@ class NewWindow(QMainWindow):
         self.workspace = "register"
         self.mark_page = None
         self.measure_page = None
+        self._workspace_entries = {}
         self.actions = WindowActions(self, self.status, lambda: self.job_queue.sequence.busy)
         self.project_state = ProjectState()
         self.project_state.subscribe(self._project_changed)
@@ -79,7 +80,7 @@ class NewWindow(QMainWindow):
         self.register_panes.build()
         self.layout_states = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS)
         self._workspace_entries = {
-            "mark": WorkspaceEntry(self.view3d, prepare=self._prepare_mark),
+            "mark": WorkspaceEntry(self.view3d, prepare=self._prepare_mark, command_scope=self._display_edit),
             "register": WorkspaceEntry(self.view3d, shown=self.register_panes.on_tab),
             "measure": WorkspaceEntry(self.view3d, prepare=self._prepare_measure),
         }
@@ -318,13 +319,13 @@ class NewWindow(QMainWindow):
 
     def guard(self, fn, *, workspace=None, completing=False) -> bool:
         """Run a user command through the window's shared error reporter."""
-        if workspace == "mark":
-            return self.actions.run(fn, status_line=partial(self.status, workspace="mark"), completing=completing,
-                                    on_blocked=self._show_busy, scope=self._mark_command)
-        return self.actions.run(fn, completing=completing, on_blocked=self._show_busy)
+        entry = self._workspace_entries.get(workspace)
+        status = partial(self.status, workspace=workspace) if entry is not None else None
+        scope = entry.command_scope if entry is not None else nullcontext
+        return self.actions.run(fn, status_line=status, scope=scope, completing=completing, on_blocked=self._show_busy)
 
     @contextmanager
-    def _mark_command(self):
+    def _display_edit(self):
         with self.job_queue.editing(), self.view3d.rendering_held():
             yield
 

@@ -29,7 +29,7 @@ class DepthLayer:
 
 
 def pick_depth_layers(points, hit, ray_origin, ray_direction, pick_radius_mm):
-    """Find the ordered layers on the display ray, or use the raw hit."""
+    """Find the ordered layers on the display ray, or use a supplied raw hit."""
     ray_radius = max(pick_radius_mm * DEPTH_RADIUS_FRACTION, MIN_DEPTH_RADIUS_MM)
     best = []
     for factor in DEPTH_RADIUS_FACTORS:
@@ -42,7 +42,14 @@ def pick_depth_layers(points, hit, ray_origin, ray_direction, pick_radius_mm):
         if layers and layers[0]["n_points"] >= SOLID_DEPTH_LAYER_POINTS:
             best = layers
             break
-    return tuple(DepthLayer(**layer) for layer in best) or (DepthLayer(hit, 0.0, 1),)
+    if best or hit is None:
+        return tuple(DepthLayer(**layer) for layer in best)
+    return (DepthLayer(hit, 0.0, 1),)
+
+
+def depth_search_radius(pick_radius_mm):
+    """Largest ray radius used to find a sparse displayed surface."""
+    return max(pick_radius_mm * DEPTH_RADIUS_FRACTION, MIN_DEPTH_RADIUS_MM) * max(DEPTH_RADIUS_FACTORS)
 
 
 def pick_group_plane(points, seed, grid, detection, compute, grid_build_seconds):

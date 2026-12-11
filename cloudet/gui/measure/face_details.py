@@ -4,30 +4,30 @@ from functools import partial
 
 from PySide6.QtWidgets import QDialog, QInputDialog
 
-from cloudet.data.files import project_writer
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.measure.face_card import FaceCard
 from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.measure.face_residuals import read_face_residuals
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import run_survey
+from cloudet.measure.survey_workflow import refit_active_survey
 from cloudet.register.object_edits import edit_objects
 
 
 class FaceDetails:
     """Adopt only fits and maps requested for the selected Measure inputs."""
 
-    def __init__(self, window, apply_objects):
+    def __init__(self, window, apply_objects, record_changed):
         self.window = window
         self.project = window.project_state
         self.apply_objects = apply_objects
+        self.record_changed = record_changed
         self.card = FaceCard()
         self.residuals = ResidualView()
         self.record = None
         self.selection = None
         self.card.review.clicked.connect(lambda: window.guard(lambda: window.dockset.raise_("measure_review")))
-        self.card.assume.clicked.connect(lambda: window.guard(self.assume_error))
+        self.card.assume.clicked.connect(lambda: window.guard(self.assume_error, workspace="measure"))
         queue = window.job_queue
         self.record_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _cancelled: load_active_survey(*request.selection),
@@ -40,7 +40,7 @@ class FaceDetails:
 
     def reload(self):
         """Refresh the read-only result for the adjustment in use."""
-        self.record = None
+        self.show_record(None)
         request = self.project.request("measure results", (self.project.view.root,),
                                        (self.project.view.input_revision,))
         self.record_reads.request(request)
@@ -53,8 +53,11 @@ class FaceDetails:
             self.card.hide()
             self.residuals.clear()
             return
-        saved = None if self.record is None else self.record.face(face.id)
-        self.card.present(title, saved, can_edit=not self.window.files.read_only)
+        stale = self.record is not None and not self.record.is_current
+        saved = None if self.record is None or stale else self.record.face(face.id)
+        note = ("Inputs changed since this face was measured: " + ", ".join(self.record.outdated_inputs)
+                if stale else "No fit for this face in the solution shown.")
+        self.card.present(title, saved, can_edit=not self.window.files.read_only, unavailable=note)
         if saved is None or saved.plane is None:
             self.residuals.clear("No residual map for this face.")
             return
@@ -70,7 +73,9 @@ class FaceDetails:
 
     def show_record(self, record):
         """Refresh the current selection after new results have been adopted."""
+        self.record_reads.cancel()
         self.record = record
+        self.record_changed(record)
         if self.selection is not None:
             self.select(*self.selection)
 
@@ -119,15 +124,9 @@ class FaceDetails:
         self.record = None
         self.apply_objects(objects)
         try:
-            record = yield partial(_fit_and_read, root)
+            record = yield partial(refit_active_survey, root)
         except (OSError, ValueError) as error:
             self.window.status(f"Assumption saved. Measure could not finish: {error}", workspace="measure")
             return
         self.show_record(record)
         self.window.status("Assumption saved and face measured.", workspace="measure")
-
-
-def _fit_and_read(root):
-    with project_writer(root):
-        run_survey(root)
-        return load_active_survey(root)

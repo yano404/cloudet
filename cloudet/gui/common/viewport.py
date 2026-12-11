@@ -35,6 +35,15 @@ class ActorCameraFit:
     angle: float
 
 
+@dataclass(frozen=True)
+class PointerRay:
+    """The ray under the viewport pointer in the displayed coordinate frame."""
+
+    origin: np.ndarray
+    direction: np.ndarray
+    up: np.ndarray
+
+
 class View3D(QWidget):
     """Own the native canvas, pick gestures, and actor updates."""
 
@@ -113,6 +122,27 @@ class View3D(QWidget):
         if self.plotter is not None:
             self.plotter.enable_point_picking(callback=picker, show_message=False, use_picker=True,
                                               show_point=False, tolerance=0.01)
+
+    def pointer_ray(self):
+        """Get the camera ray under the current pointer, including parallel views."""
+        plotter = self.plotter
+        if plotter is None:
+            return None
+        renderer = plotter.renderer
+        x, y = plotter.iren.interactor.GetEventPosition()
+        near, far = (self._world_point(renderer, x, y, depth) for depth in (0.0, 1.0))
+        direction = far - near
+        length = np.linalg.norm(direction)
+        if not np.isfinite(length) or length == 0:
+            return None
+        return PointerRay(near, direction / length, np.asarray(plotter.camera.GetViewUp()))
+
+    @staticmethod
+    def _world_point(renderer, x, y, depth):
+        renderer.SetDisplayPoint(x, y, depth)
+        renderer.DisplayToWorld()
+        point = np.asarray(renderer.GetWorldPoint())
+        return point[:3] / point[3] if point[3] else point[:3]
 
     def draw(self, data, overlays=()):
         """Draw the current scene, applying its requested camera fit."""

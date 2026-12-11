@@ -1,0 +1,143 @@
+"""Assign the measured region of one Pick and save its scan sources."""
+
+from dataclasses import dataclass
+from math import degrees
+
+import numpy as np
+
+from cloudet.core.se3 import transform_rows
+from cloudet.data.files import capture_reads, project_writer
+from cloudet.data.markers import load_markers
+from cloudet.data.objects import Objects, load_objects, save_objects
+from cloudet.data.photogrammetry import load_matches, load_photogrammetry
+from cloudet.data.pose_files import read_project_pose_snapshot
+from cloudet.data.scans import load_scans, resolve_cloud_path
+from cloudet.data.settings import load_settings
+from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
+from cloudet.measure.constants import MIN_PICK_POINTS
+from cloudet.measure.face_source_points import read_source_points
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.measure.pick_routing import PickInfo, Routing, add_pick, face_geom, overlaps, route_pick
+from cloudet.measure.survey_solution import identify_adjustment
+from cloudet.register.object_inputs_view import register_groups
+
+
+MARK_OVERLAP_SHARE = 0.5  # Refuse a Pick that covers most of either recorded region.
+
+
+@dataclass(frozen=True)
+class PickAssignment:
+    """A saved destination and the number of new original rows per scan."""
+
+    objects: Objects
+    face_id: str | None
+    reason: str
+    counts: dict
+    notices: tuple[str, ...] = ()
+
+
+def _parts(face):
+    return {face.scan: face.index, **{scan: region.index for scan, region in face.regions.items()}}
+
+
+def _covered_mark(project, parts):
+    for scan, group in register_groups(project, group_ids=dict.fromkeys(parts)):
+        selected = parts[scan]
+        for (kind, plane), path in group.inliers.items():
+            if kind != "planes":
+                continue
+            marked = np.load(path, allow_pickle=False)
+            common = len(np.intersect1d(selected, marked))
+            if common >= MIN_PICK_POINTS and common >= MARK_OVERLAP_SHARE * min(len(selected), len(marked)):
+                return f"{scan} › {group.doc.get('name', group.doc['group_id'])} › plane {plane}"
+    return None
+
+
+def _sticker_names(project, face, poses, scans, tolerance):
+    markers, matches = load_markers(project), load_matches(project)
+    if markers is None or matches is None:
+        return ()
+    names = {pair.marker: pair.photo for pair in matches.used_pairs()}
+    bins = set(zip(face.bins_i, face.bins_j))
+    found = set()
+    for observation in markers:
+        scan = observation.scan
+        if (observation.kind != "sticker" or not observation.use or observation.marker not in names
+                or scan not in scans):
+            continue
+        point = transform_rows(poses[scan], np.asarray(observation.xyz).reshape(1, 3))[0] - face.origin
+        if abs(point @ face.n) <= tolerance:
+            cell = tuple(np.floor(np.array([point @ face.u, point @ face.v]) / face.bin_mm).astype(int))
+            if cell in bins:
+                found.add(names[observation.marker])
+    return tuple(sorted(found))
+
+
+def _photo_coordinates(project, snapshot):
+    similarity = (snapshot.registration.get("photogrammetry") or {}).get("similarity")
+    photos = load_photogrammetry(project) if similarity is not None else None
+    return {} if photos is None else resolve_adjusted_photogrammetry(photos, snapshot, similarity).coordinates()
+
+
+def _existing_geometry(project, objects, snapshot, pick, rules, records):
+    registered = snapshot.pose.transforms
+    scans = load_scans(project)
+    clouds = {scan.id: resolve_cloud_path(project, scan) for scan in scans.enabled()}
+    photo = _photo_coordinates(project, snapshot)
+    saved = load_active_survey(project)
+    geometries = {}
+    tolerance = rules.pick_same_face_mm, degrees(rules.pick_angle_mrad * 1e-3)
+    for _, face in objects.faces():
+        fit = None if saved is None or not saved.is_current else saved.face(face.id)
+        plane = None if fit is None else fit.plane
+        if plane is not None:
+            position = np.mean(pick.points, axis=0)
+            if abs(position @ plane.normal + plane.d) > tolerance[0]:
+                continue
+        points = [np.asarray([photo[name] for name in face.photo if name in photo and name not in face.excluded_photo])]
+        for source in face.sources:
+            if source.scan not in registered:
+                continue
+            try:
+                local = read_source_points(project, source, clouds, records)
+            except (OSError, ValueError):
+                continue
+            points.append(transform_rows(registered[source.scan], local))
+        samples = [part for part in points if len(part)]
+        if samples:
+            geometry = face_geom(face.id, np.concatenate(samples), None if plane is None else plane.normal)
+            if geometry is not None and overlaps(geometry, pick.normal, pick.points,
+                                                  tol_mm=tolerance[0], tol_deg=tolerance[1])[0]:
+                geometries[face.id] = geometry
+    return geometries
+
+
+def save_pick(project, picked, *, destination=None):
+    """Route once across all supporting scans and merge only new source indices."""
+    with project_writer(project), capture_reads() as reads:
+        snapshot = read_project_pose_snapshot(project)
+        if identify_adjustment(project, "", snapshot.registration, reads) != picked.solution:
+            raise InvalidMeasurement("The adjustment changed. Pick again in the current solution.")
+        objects = load_objects(project) or Objects()
+        face = picked.face
+        parts = _parts(face)
+        mark = _covered_mark(project, parts)
+        if mark:
+            return PickAssignment(objects, None, f"Already marked on {mark}. Use Mark faces… to assign it.", {})
+        rules = load_settings(project).rules
+        names = _sticker_names(project, face, snapshot.pose.transforms, parts, rules.circle_plane_mm)
+        points = np.vstack([face.uvh, *(region.uvh for region in face.regions.values())])
+        world = face.to_world(*points.T)
+        pick = PickInfo(face.scan, face.index, names, face.n, world)
+        geometry = _existing_geometry(project, objects, snapshot, pick, rules, reads)
+        route = route_pick(objects, pick, geometry, add_to=destination, values=rules)
+        if route.rule == "refused":
+            return PickAssignment(objects, None, route.why, {})
+        counts = {}
+        for scan, indices in parts.items():
+            target, counts[scan] = add_pick(objects, route, PickInfo(scan, indices))
+            route = Routing(target.id, route.rule, route.why, route.notices)
+        if any(counts.values()):
+            save_objects(project, objects)
+        return PickAssignment(objects, route.face, route.why, counts, tuple(route.notices))

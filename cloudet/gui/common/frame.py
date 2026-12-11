@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Callable
 
@@ -212,6 +213,7 @@ class WorkspaceEntry:
     widget: QWidget
     shown: Callable | None = None
     prepare: Callable[[], Callable[[], None] | None] | None = None
+    command_scope: Callable = nullcontext
 
 
 class WorkspaceNavigation:

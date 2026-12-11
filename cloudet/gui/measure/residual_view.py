@@ -52,7 +52,7 @@ class ResidualView(QWidget):
         self.image.setRect(QRectF(u_edges[0], v_edges[0], u_edges[-1] - u_edges[0], v_edges[-1] - v_edges[0]))
         self.bar.setLevels((-limit, limit))
         self._outline_blocks(u_edges, v_edges, residuals.block_mm)
-        self.headline.setText(f"{title} · distance from the fitted plane · {residuals.block_mm:g} mm blocks")
+        self.headline.setText(f"{title} · distance from the fitted plane · {residuals.block_mm:g} mm grid")
         self.plot.show()
         self.plot.autoRange()
 

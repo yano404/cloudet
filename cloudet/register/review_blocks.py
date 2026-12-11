@@ -2,7 +2,7 @@
 
 from errno import ENOSPC
 
-from cloudet.data.block_cache import build_blocks, load_blocks
+from cloudet.data.block_cache import prepare_source_blocks
 from cloudet.data.files import ProjectWriteBusy
 
 
@@ -20,9 +20,7 @@ class ReviewBlocks:
             self._unavailable.setdefault("project is read-only", []).append(scan)
             return None
         try:
-            blocks = load_blocks(root, scan, path, exact=True)
-            if blocks is None:
-                blocks = build_blocks(root, scan, path, should_stop=self._cancelled, reuse_source_read=True)
+            blocks = prepare_source_blocks(root, scan, path, cancelled=self._cancelled)
             if blocks is not None or self._cancelled():
                 return blocks
             reason = "another operation is building blocks"

@@ -1,22 +1,76 @@
-"""M: a pick joined to a face's (measure_pick.merged_member)."""
-
-from __future__ import annotations
+"""Measure saves one Pick's original rows from its visible scans."""
 
 import numpy as np
+import pytest
 
-from cloudet.measure.pick import PickMember, fit_member_plane, merged_member
+from cloudet.measure.pick_assignment import save_pick
+from cloudet.measure.pick_surface import RaySurface, collect_pick, find_ray_surfaces
+from support import save_group
+from survey_testbed import placed_scan_project
 
 
-def test_two_picks_of_one_scan_join_their_points_and_fit_again():
-    rng = np.random.default_rng(1)
-    idx = np.arange(1000, 3000)
-    pts = np.c_[rng.uniform(0, 400, (2000, 2)), rng.normal(0, 0.02, 2000)] + [0, 0, 5.0]
-    pts[:, 2] += 1e-3 * pts[:, 0]  # tilted 1 mrad: the joined plane sees both halves
-    a = PickMember("s", idx[:1200], fit_member_plane(pts[:1200], [0, 0, -1.0]), pts[:1200])
-    b = PickMember("s", idx[800:], fit_member_plane(pts[800:], [0, 0, 1.0]), pts[800:])  # overlaps a by 400
-    m = merged_member(a, b)
-    assert np.array_equal(m.indices, idx) and np.allclose(m.points, pts)  # each vertex once, its own point
-    n = np.asarray(m.plane["normal"])
-    assert n[2] < 0  # on the side of the first's normal
-    assert abs(abs(n[0]) - 1e-3) < 2e-4 and m.plane["n_points"] > 1900
-    assert merged_member(None, b) is b and merged_member(a, None) is a
+@pytest.fixture
+def two_scans(tmp_path):
+    return tmp_path, placed_scan_project(tmp_path)
+
+
+def _pick(project, display):
+    return collect_pick(project, RaySurface("first", np.zeros(3)), tuple(display), display,
+                        np.array([0., 0., -1.]), np.array([0., 1., 0.]), cancelled=lambda: False)
+
+
+def test_one_pick_saves_rows_from_both_visible_scans(two_scans):
+    project, display = two_scans
+    assignment = save_pick(project, _pick(project, display))
+
+    assert {source.scan for source in assignment.objects.face(assignment.face_id).sources} == {"first", "second"}
+
+
+def test_existing_blocks_are_opened_without_hashing_the_source(two_scans, monkeypatch):
+    from cloudet.data import cloud_identity
+
+    project, display = two_scans
+
+    def unexpected_hash(*args, **options):
+        pytest.fail("Pick hashed the entire cloud")
+
+    monkeypatch.setattr(cloud_identity, "file_digest", unexpected_hash)
+    assert _pick(project, display).face.regions.keys() == {"second"}
+
+
+def test_another_pick_of_the_same_rows_adds_nothing(two_scans):
+    project, display = two_scans
+    picked = _pick(project, display)
+    first = save_pick(project, picked)
+    second = save_pick(project, picked)
+
+    assert second.face_id == first.face_id
+    assert second.counts == {"first": 0, "second": 0}
+
+
+def test_a_pick_over_a_marked_face_does_not_duplicate_it(two_scans):
+    project, display = two_scans
+    picked = _pick(project, display)
+    rows = picked.face.index
+    plane = {"plane_index": 0, "normal": [0., 0., 1.], "d": 0., "n_points": len(rows),
+             "inlier_local": np.arange(len(rows))}
+    save_group(project / "scans" / "first", 1, "Panel", display["first"][rows], rows,
+               None, None, fit_summary={"planes": [plane]})
+
+    assignment = save_pick(project, picked)
+
+    assert assignment.face_id is None
+    assert "Already marked on first" in assignment.reason
+
+
+def test_surfaces_are_ordered_on_the_ray():
+    axis = np.arange(-2., 2.1, .25)
+    uu, vv = np.meshgrid(axis, axis)
+    front = np.c_[uu.ravel(), vv.ravel(), np.zeros(uu.size)]
+    behind = front + (0., 0., -20.)
+    clouds = {"front": front, "behind": behind}
+    transforms = {name: np.eye(4) for name in clouds}
+
+    surfaces = find_ray_surfaces(clouds, transforms, np.array([0., 0., 20.]), np.array([0., 0., -1.]), 10.)
+
+    assert [surface.scan for surface in surfaces] == ["front", "behind"]

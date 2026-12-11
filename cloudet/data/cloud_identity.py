@@ -32,7 +32,7 @@ from pathlib import Path
 from cloudet.data.files import file_digest
 from cloudet.data.formats import cache_document, load_cache
 
-__all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches", "prepare_cloud_identity"]
+__all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches", "memoized_cloud_identity", "prepare_cloud_identity"]
 
 MEMO_FILE = "cloud_identity.json"
 RACY_NS = 2 * 10**9  # mtime resolution to allow for (exFAT: 2 s)
@@ -49,6 +49,24 @@ def _read_memo(memo: Path) -> dict:
 
 def _file_version(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _source_state(resolved, info):
+    return {"path": str(resolved), "size_bytes": int(info.st_size), "mtime_ns": int(info.st_mtime_ns)}
+
+
+def _matching_identity(memo, state):
+    entry = _read_memo(memo).get(state["path"])
+    if (isinstance(entry, dict) and all(entry.get(key) == value for key, value in state.items())
+            and entry.get("content_sha1") and int(entry.get("hashed_ns", 0)) - state["mtime_ns"] >= RACY_NS):
+        return {"size_bytes": state["size_bytes"], "content_sha1": str(entry["content_sha1"])}
+    return None
+
+
+def memoized_cloud_identity(path: str | Path, *, memo_dir: str | Path):
+    """Identify an unchanged source from its memo without hashing any cloud bytes."""
+    resolved = Path(path).expanduser().resolve()
+    return _matching_identity(Path(memo_dir) / MEMO_FILE, _source_state(resolved, resolved.stat()))
 
 
 @dataclass(frozen=True)
@@ -86,13 +104,11 @@ def prepare_cloud_identity(path: str | Path, *, memo_dir: str | Path | None = No
     resolved = path.resolve()
     info = resolved.stat()
     version = _file_version(info)
-    state = {"path": str(resolved), "size_bytes": int(info.st_size), "mtime_ns": int(info.st_mtime_ns)}
+    state = _source_state(resolved, info)
     memo = None if memo_dir is None else Path(memo_dir) / MEMO_FILE
     if memo is not None:
-        entry = _read_memo(memo).get(str(resolved))
-        if (isinstance(entry, dict) and all(entry.get(k) == v for k, v in state.items()) and entry.get("content_sha1")
-                and int(entry.get("hashed_ns", 0)) - state["mtime_ns"] >= RACY_NS):
-            identity = {"size_bytes": state["size_bytes"], "content_sha1": str(entry["content_sha1"])}
+        identity = _matching_identity(memo, state)
+        if identity is not None:
             return _PreparedCloudIdentity(identity, path, version, memo)
     hashed_ns = time.time_ns()  # a rewrite during the read must leave the record racy
     sha1 = file_digest(resolved, algorithm="sha1", chunk_bytes=_CHUNK, should_stop=should_stop)

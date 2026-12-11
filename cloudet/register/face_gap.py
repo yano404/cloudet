@@ -39,7 +39,8 @@ __all__ = ["CUBE_MM", "CropCache", "Face", "Gap", "Region", "RegionRefused", "co
 
 
 from cloudet.register.face_comparison import Gap, compare_scans, gap_summary, spread_per_bin
-from cloudet.register.face_crops import Crop, CropCache, read_pick_slab, read_slab
+from cloudet.register.face_collection import WORKERS, collect_face_regions, time_call
+from cloudet.register.face_crops import Crop, CropCache, read_slab
 from cloudet.register.face_descriptions import (
     height_words,
     words,
@@ -53,7 +54,6 @@ from cloudet.register.face_sampling import (
     Face,
     Region,
     RegionRefused,
-    region_in_face_frame,
     band_points,
     common_face,
     datum_words,
@@ -136,118 +136,36 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
         raise ValueError(f"{scan} is not in the registration")
     cache = CropCache() if cache is None else cache
     cache.begin()
-    x = np.asarray(x_reg, dtype=np.float64)
     say = progress or (lambda _text: None)
-    skipped, screen, read, secs = {}, {}, {}, {}
-    rounds = 0
-    others = [s for s in scans if s != scan]
-    surface_sigma, block = float(reg.face_gap_surface_sigma_mm), float(reg.face_gap_block_mm)
-    same_mm, same_deg = same_face if same_face is not None else (SAME_FACE_MM, SAME_FACE_DEG)
-
-    if face is None:
-        t0 = time.perf_counter()
-        say(f"reading {scan} around the pick ...")
-        crop_s = cache.get(root, scan, T[scan], x, cube_mm)
-        read[scan] = crop_s.via
-        secs[f"read {scan}"] = time.perf_counter() - t0
-        t1 = time.perf_counter()
-        say(f"picking the face on {scan} ...")
-        base = pick_face(crop_s.registered(T[scan]), crop_s.index, x, view_dir, view_up, det, scan=scan,
-                         crop_centre=crop_s.centre, cube_mm=cube_mm)
-        from dataclasses import replace as _replace
-
-        base = _replace(base, cube_mm=float(cube_mm))
-        secs["face"] = time.perf_counter() - t1
-        regions, refused = {}, {}
-    else:
-        base = face.base if face.base is not None else face
-        regions = {s: region_in_face_frame(r, face, base) for s, r in face.regions.items()}  # kept in base's u, v, h
-        refused = dict(face.refused)
-    shown = set(others)
-    regions = {s: r for s, r in regions.items() if s in shown}  # a scan no longer shown leaves the range
-    refused = {s: why for s, why in refused.items() if s in shown}
-    tried = {s: len(regions) for s in refused}  # how many picks the face had when the scan was last tried
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-
-        def timed(name, fn, *a, **k):
-            def run():
-                t = time.perf_counter()
-                try:
-                    return fn(*a, **k)
-                finally:
-                    secs[name] = time.perf_counter() - t
-            return pool.submit(run)
-
-        # The range grows with every scan taken: each round, every shown scan not yet in is screened
-        # against the union of the picks so far and picked from a seed on it (within 3 mm of the current P);
-        # P and the range are made again, until no scan joins. Whichever scan's point was pressed, a
-        # connected face ends with the same scans (each pick is the scan's whole connected face there).
-        cur = common_face(base, regions, refused, view_dir=view_dir, view_up=view_up) if regions else base
-        slabs, todo, rounds = {}, [], 0
-        for s in others:
-            if s not in T:
-                skipped[s] = "not registered"
-        for rounds in range(1, len(others) + 2):
-            picks = {}
-            for s in others:
-                if s not in T or s in regions or tried.get(s, -1) >= len(regions):
-                    continue
-                if display is not None and s in display:
-                    screen[s] = seen_count(cur, display[s], band_mm=band_mm)
-                    if screen[s] < screen_min:
-                        continue  # not read (yet): its shown points miss the range so far
-                if s not in todo:
-                    todo.append(s)
-                tried[s] = len(regions)
-                if s not in slabs:  # read once: ±10 mm of P about the pick (P moves little as scans join)
-                    t = time.perf_counter()
-                    say(f"reading {s} near the face (round {rounds}) ...")
-                    slabs[s] = read_pick_slab(root, s, T[s], cur, x, cube_mm=cube_mm, cache=cache)
-                    read[s] = slabs[s].via
-                    secs[f"read {s}"] = time.perf_counter() - t
-                f = cur
-                picks[s] = timed(f"pick {s}", lambda c, Ts, name, f=f: scan_region(f, c.registered(Ts), c.index, x, det,
-                                                                                  scan=name, same_mm=same_mm,
-                                                                                  same_deg=same_deg), slabs[s], T[s], s)
-            joined = []
-            for k, (s, fut) in enumerate(picks.items(), 1):
-                say(f"picking the face on the other scans (round {rounds}, {k}/{len(picks)}) ...")
-                try:
-                    regions[s] = region_in_face_frame(fut.result(), cur, base)
-                    refused.pop(s, None)
-                    joined.append(s)
-                except RegionRefused as e:
-                    refused[s] = str(e)
-            if not joined:
-                break
-            cur = common_face(base, regions, refused, view_dir=view_dir, view_up=view_up)
-        del slabs
-
-        say("comparing the scans on the face ...")
-        new = common_face(base, {s: regions[s] for s in others if s in regions}, refused,
-                          view_dir=view_dir, view_up=view_up)
-        for s in others:  # a scan read but not taken: compared through its band points (as before)
-            if s in refused and s not in todo and s in T:
-                todo.append(s)
-        seen = {scan: (new.uvh, np.asarray(base.index), "pick", base.mad_um)}
-        bands = {}
-        for s in others:
-            if s in new.regions:
-                r = new.regions[s]
-                seen[s] = (r.uvh, np.asarray(r.index), "pick", r.mad_um)
-            elif s in todo:  # read, without its own pick: its points in the band over the range
-                t = time.perf_counter()
-                crop = cache.get_face(root, s, T[s], new, cube_mm, band_mm=band_mm)
-                read.setdefault(s, crop.via)
-                secs[f"read {s} (face)"] = time.perf_counter() - t
-                bands[s] = timed(f"points {s}", lambda c, Ts: band_points(new, c.registered(Ts), c.index, band_mm=band_mm),
-                                 crop, T[s])
-        for s, fut in bands.items():
-            uvh, idx = fut.result()
-            seen[s] = (uvh, idx, "band", None)
+    collection = collect_face_regions(
+        root, scan, np.asarray(x_reg, dtype=np.float64), view_dir, view_up, scans, transforms=T,
+        detection=det, cache=cache, cube_mm=cube_mm, face=face, display=display, screen_min=screen_min,
+        band_mm=band_mm, same_face=(SAME_FACE_MM, SAME_FACE_DEG) if same_face is None else same_face, progress=say,
+    )
+    new = collection.face
+    skipped, screen, read, secs = collection.skipped, collection.shown_counts, collection.readings, collection.timings
+    others = [name for name in scans if name != scan]
+    base = new.base if new.base is not None else new
+    say("comparing the scans on the face ...")
+    seen = {scan: (new.uvh, np.asarray(base.index), "pick", base.mad_um)}
+    bands = {}
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        for name in others:
+            if name in new.regions:
+                region = new.regions[name]
+                seen[name] = (region.uvh, np.asarray(region.index), "pick", region.mad_um)
+            elif name in collection.examined:
+                started = time.perf_counter()
+                crop = cache.get_face(root, name, T[name], new, cube_mm, band_mm=band_mm)
+                read.setdefault(name, crop.via)
+                secs[f"read {name} (face)"] = time.perf_counter() - started
+                bands[name] = pool.submit(time_call, secs, f"points {name}", _face_band, new, crop, T[name], band_mm)
+        for name, task in bands.items():
+            uvh, indices = task.result()
+            seen[name] = (uvh, indices, "band", None)
     seen = {s: seen[s] for s in [scan] + others if s in seen}
-    new, out = compare_scans(new, seen, pose=pose, face_gap_surface_sigma_mm=surface_sigma, face_gap_block_mm=block)
+    new, out = compare_scans(new, seen, pose=pose, face_gap_surface_sigma_mm=reg.face_gap_surface_sigma_mm,
+                             face_gap_block_mm=reg.face_gap_block_mm)
     for s in others:
         if s in skipped or s in out:
             if s in out and s in new.refused:
@@ -265,10 +183,13 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
     return new, out, {"crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),
                       "skipped": skipped, "screen": screen, "read": read, "seconds": secs,
                       "regions": {s: out[s].summary["region"] for s in out if "region" in out[s].summary},
-                      "refused": dict(new.refused), "rounds": rounds}
+                      "refused": dict(new.refused), "rounds": collection.rounds}
 
 
 __all__ += ["FEW_BINS"]
 
 
 # One colour per scan, the same in every picture (by the scan's place in the project's list).
+
+def _face_band(face, crop, transform, band_mm):
+    return band_points(face, crop.registered(transform), crop.index, band_mm=band_mm)

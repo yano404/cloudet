@@ -91,7 +91,10 @@ class PlacedScans:
     def _request_clouds(self):
         missing = tuple(scan for scan in self.scans_shown if scan not in self.points and scan not in self._failures)
         if not missing:
+            request = self.reads.wanted
             self.reads.cancel()
+            if request is not None and self.is_visible():
+                self.status("", after=request)
             return
         view = self.state.view
         request = self.state.request(self._purpose, missing, (view.settings.view,))

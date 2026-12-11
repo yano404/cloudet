@@ -7,7 +7,7 @@ import re
 import numpy as np
 
 from cloudet.core.plane import Plane
-from cloudet.data.files import capture_reads, project_reader, track_publications
+from cloudet.data.files import capture_reads, file_digest_if_readable, project_reader, track_publications
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.records import read_record, write_record
 from cloudet.data.registration_files import load_registration
@@ -45,6 +45,12 @@ class RecordedSurvey:
     solution: SurveySolution
     body: dict
     inputs: tuple[dict, ...]
+    outdated_inputs: tuple[str, ...] = ()
+
+    @property
+    def is_current(self):
+        """Whether the recorded input versions still match the project."""
+        return not self.outdated_inputs
 
     def face(self, identity) -> RecordedFace | None:
         """Return the saved geometry and uncertainty for one face."""
@@ -131,7 +137,7 @@ def read_measure_result(project, solution: SurveySolution):
 
 
 def load_active_survey(project) -> RecordedSurvey | None:
-    """Look up the saved result of the adjustment in use, if already measured."""
+    """Look up the active result and check the versions it was calculated from."""
     with project_reader(project), capture_reads() as reads:
         registration = load_registration(project)
         if registration is None:
@@ -141,7 +147,24 @@ def load_active_survey(project) -> RecordedSurvey | None:
         solution = identify_adjustment(project, "", registration, reads)
         if not _results_path(project, solution.identity).is_file():
             return None
-        return _read_measure_record(project, solution)
+        record = _read_measure_record(project, solution)
+        return RecordedSurvey(record.solution, record.body, record.inputs, _changed_inputs(project, record.inputs))
+
+
+def _changed_inputs(project, inputs):
+    if not inputs:
+        return ("input versions were not recorded",)
+    root = Path(project)
+    changed = []
+    for version in inputs:
+        path = root / version["path"]
+        if version.get("present", True):
+            matches = file_digest_if_readable(path) == version["digest"]
+        else:
+            matches = not path.exists()
+        if not matches:
+            changed.append(path.name)
+    return tuple(dict.fromkeys(changed))
 
 
 def _read_measure_record(project, solution):

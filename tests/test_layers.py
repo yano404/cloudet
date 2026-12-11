@@ -81,11 +81,7 @@ def test_the_command_line_opens_the_window_only_when_asked():
 
 # Public names cloudet itself does not use, each with its reason. Do not add to this without one.
 UNUSED_PUBLIC = {
-    # the objects layer (prototype, 2026-12-01): writing and the picks' routing, for the GUI to come; the tests use them
-    ("measure/pick_routing.py", "add_pick"),
-    ("measure/pick_routing.py", "route_pick"),
     # Geometry, reduction and project operations covered without the window.
-    ("measure/pick_routing.py", "face_geom"),
     ("register/reference_points.py", "edit_note"),
     ("measure/geometry.py", "axis_arrow_points"),
     ("measure/geometry.py", "line_segment_points"),
