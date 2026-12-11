@@ -18,7 +18,7 @@ from cloudet.data.files import (
     capture_reads,
     file_digest,
     project_writer,
-    publish_generation,
+    copy_atomic,
     read_json,
 )
 from cloudet.register.adjust import Adjustment
@@ -219,7 +219,7 @@ def _use_kept(root: str | Path, name: str) -> dict:
             if filename == "transforms.json":
                 _install_record(root, src[filename], target, TRANSFORMS, doc)
             elif filename in src and src[filename].is_file():
-                _install_copy(src[filename], target)
+                copy_atomic(src[filename], target, preserve_metadata=True)
             else:
                 target.unlink(missing_ok=True)
         if staged:
@@ -253,21 +253,9 @@ def _sync(path: Path) -> None:
         os.fsync(f.fileno())
 
 
-def _copy_synced(src: Path, dst: Path) -> None:
-    """``src`` to ``dst`` with its modification time (the stale check compares it), on the disk."""
-    shutil.copy2(src, dst)
-    _sync(dst)
-
-
-def _install_copy(src: Path, target: Path) -> None:
-    temporary = target.with_name(target.name + ".tmp")
-    _copy_synced(src, temporary)
-    publish_generation(((temporary, target),))
-
-
 def _install_record(root, src, target, kind, payload):
     if "format" in read_json(src):
-        _install_copy(src, target)
+        copy_atomic(src, target, preserve_metadata=True)
     else:
         store_payload(target, kind, payload, root=root)
 
@@ -298,7 +286,7 @@ def _stage_current(root: Path) -> bool:
     files = {}
     for name in _SET:
         if (reg / name).is_file():
-            _copy_synced(reg / name, new / name)
+            copy_atomic(reg / name, new / name, preserve_metadata=True)
             files[name] = file_digest(new / name)
     store_payload(new / _COMPLETE, COMPLETE, {"files": files}, root=root)
     _sync(new / _COMPLETE)
@@ -329,7 +317,7 @@ def _install(src: Path, reg: Path, files: dict, *, explicit: bool = False) -> No
         if explicit and name == "transforms.json":
             _install_record(reg.parent, original, target, TRANSFORMS, doc)
         elif name in files:
-            _install_copy(src / name, target)
+            copy_atomic(src / name, target, preserve_metadata=True)
         else:
             target.unlink(missing_ok=True)
 
@@ -384,9 +372,6 @@ def recover_registration_on_open(root: str | Path, *, editable: bool) -> None:
     if pending_previous(root):
         with registration_writer(root):
             recover_previous(root)
-
-
-_recover_previous = recover_previous  # the name the tests and older callers use
 
 
 def _undo(root: Path) -> None:

@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from cloudet.data.files import file_digest, project_writer, publish_generation, read_json, write_atomic, write_json_atomic
+from cloudet.data.files import copy_atomic, file_digest, project_writer, publish_generation, read_json, write_json_atomic
 from cloudet.data.project_updates import project_update, recover_project_update
 
 _INDEX = "attachments.json"
@@ -30,8 +30,7 @@ def backup_attachments(record: Path, backup: Path, attachments) -> None:
         digests = {}
         for source, relative in files:
             dest = staging / relative
-            with source.open("rb") as stored:
-                write_atomic(dest, lambda output: shutil.copyfileobj(stored, output), sync=True)
+            copy_atomic(source, dest)
             digests[relative.as_posix()] = file_digest(dest)
         write_json_atomic(staging / _INDEX, digests, sync=True)
         publish_generation(((staging, folder),))
@@ -60,5 +59,4 @@ def restore_record_backup(backup: Path, target: Path) -> None:
                 raise FileExistsError(dest)
         with project_update(target.parent, tuple(dest for _, dest in copies)):
             for source, dest in copies:
-                with source.open("rb") as stored:
-                    write_atomic(dest, lambda output: shutil.copyfileobj(stored, output), sync=True)
+                copy_atomic(source, dest)

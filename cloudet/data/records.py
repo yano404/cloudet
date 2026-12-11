@@ -7,11 +7,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
 import os
-import shutil
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import content_digest, project_writer, read_bytes, write_atomic, write_json_atomic
+from cloudet.data.files import content_digest, copy_atomic, project_writer, read_bytes, write_atomic, write_json_atomic
 
 
 class InvalidRecord(CalculationRefused):
@@ -130,8 +129,7 @@ def write_record(path: str | Path, kind: RecordFormat, body: dict, *, root: str 
         preserve_legacy_record(path, kind, attachments=attachments)
         if backup_previous and path.is_file():
             backup = path.with_name(path.name + ".bak")
-            with path.open("rb") as current:
-                write_atomic(backup, lambda output: shutil.copyfileobj(current, output), sync=True)
+            copy_atomic(path, backup)
         return write_json_atomic(path, doc, sync=True)
 
 

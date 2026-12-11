@@ -23,13 +23,10 @@ are not rebuilt.
 
 from __future__ import annotations
 
-import json
-import os
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from cloudet.data.files import FileVersion, file_digest
+from cloudet.data.files import FileVersion, file_digest, write_json_atomic
 from cloudet.data.formats import cache_document, load_cache
 
 __all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches", "memoized_cloud_identity", "prepare_cloud_identity"]
@@ -85,10 +82,7 @@ class _PreparedCloudIdentity:
         try:
             doc = _read_memo(memo)
             doc[self.entry["path"]] = self.entry
-            memo.parent.mkdir(parents=True, exist_ok=True)
-            temporary = memo.with_name(f"{memo.name}.{os.getpid()}.{threading.get_ident()}.writing")
-            temporary.write_text(json.dumps(cache_document("cloud_identity", 1, doc), sort_keys=True), encoding="utf-8")
-            temporary.replace(memo)
+            write_json_atomic(memo, cache_document("cloud_identity", 1, doc), indent=None, sort_keys=True, newline=False)
         except OSError:
             pass
 

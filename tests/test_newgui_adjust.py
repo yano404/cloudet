@@ -606,27 +606,24 @@ def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(qtbot, adjus
 
 
 @pytest.mark.rendering
-def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(qtbot, adjusted, qapp, monkeypatch):
+def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(qtbot, adjusted, qapp):
     from cloudet.register.solution_store import use_in_measure
-    from cloudet.register import results
+    from cloudet.data.files import track_publications
     from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
     w = adjusted
     before = transforms_path(w.project_state.view.root).read_bytes()
     old_id = load_registration(w.project_state.view.root)["adjustment_id"]
     rid = _adjust_and_save(w, qtbot, "base")
-    real = results._copy_synced
     copies = []
 
     def failing(src, dst):  # the second file put in use fails (the disk is full, …)
-        if dst.parent == transforms_path(w.project_state.view.root).parent and dst.name.endswith(".tmp"):
+        if dst.parent == transforms_path(w.project_state.view.root).parent:
             copies.append(dst.name)
             if len(copies) == 2:
                 raise OSError("disk full")
-        return real(src, dst)
 
-    monkeypatch.setattr(results, "_copy_synced", failing)
-    with pytest.raises(OSError):
+    with track_publications(failing), pytest.raises(OSError):
         use_in_measure(w.project_state.view.root, rid)
     doc = load_registration(w.project_state.view.root)
     with np.load(covariance_path(w.project_state.view.root)) as z:
@@ -690,30 +687,29 @@ def test_compare_still_predicts_after_the_next_adjusts_settings_changed(qtbot, a
 
 
 @pytest.mark.rendering
-def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(qtbot, adjusted, qapp, monkeypatch):
+def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(qtbot, adjusted, qapp):
     import subprocess
     import sys
 
     from cloudet.register.solution_store import use_in_measure
-    from cloudet.register import results
+    from cloudet.data.files import track_publications
     from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
     w = adjusted
     rid = _adjust_and_save(w, qtbot, "base")
     new_id = load_registration(w.project_state.view.root, rid)["adjustment_id"]
-    real = results._copy_synced
     seen = []
 
     def interleaved(src, dst):  # the old window reloads (recover_previous) between two steps of this one
-        if dst.parent == transforms_path(w.project_state.view.root).parent and dst.name.endswith(".tmp") and not seen:
+        if dst.parent == transforms_path(w.project_state.view.root).parent and not seen:
             seen.append(1)
             code = ("import sys; from cloudet.register.results import recover_previous; "
                     f"recover_previous({str(w.project_state.view.root)!r})")
             subprocess.run([sys.executable, "-c", code], check=True, env={**os.environ})
-        return real(src, dst)
 
-    monkeypatch.setattr(results, "_copy_synced", interleaved)
-    use_in_measure(w.project_state.view.root, rid)
+    with track_publications(interleaved):
+        use_in_measure(w.project_state.view.root, rid)
+    assert seen
     doc = load_registration(w.project_state.view.root)
     with np.load(covariance_path(w.project_state.view.root)) as z:
         assert str(z["adjustment_id"]) == doc["adjustment_id"] == new_id  # one whole solution: the run's

@@ -647,7 +647,7 @@ def test_a_keep_or_restore_cut_short_is_finished_or_undone(project, tmp_path):
     other = adjust_project(root, replace(PARAMS, use_edges=False), save=False)
     assert r._stage_current(root)
     np.savez(reg / "covariance.npz", covariance=np.zeros((1, 1)), adjustment_id=np.array("mixed"))
-    r._recover_previous(root)
+    r.recover_previous(root)
     with np.load(reg / "covariance.npz") as z:
         assert str(z["adjustment_id"]) == first
     assert not (reg / "previous.new").exists() and _ids(root) == (first, None)
@@ -655,16 +655,16 @@ def test_a_keep_or_restore_cut_short_is_finished_or_undone(project, tmp_path):
     assert r._stage_current(root)
     r.save_registration(root, other)
     second, _ = _ids(root)
-    r._recover_previous(root)
+    r.recover_previous(root)
     assert _ids(root) == (second, first)
     # 3. cut between the two renames of the commit: previous.old/ is put back
     os.rename(reg / "previous", reg / "previous.old")
-    r._recover_previous(root)
+    r.recover_previous(root)
     assert _ids(root) == (second, first)
     # 4. staging cut short (no complete.json): dropped, nothing else touched
     (reg / "previous.new").mkdir()
     shutil.copyfile(reg / "transforms.json", reg / "previous.new" / "transforms.json")
-    r._recover_previous(root)
+    r.recover_previous(root)
     assert not (reg / "previous.new").exists() and _ids(root) == (second, first)
 
 
@@ -687,24 +687,27 @@ class _Faults:
     def __init__(self, monkeypatch, at=0):
         import types
 
-        from cloudet.data import records
         from cloudet.register import results as r
 
         self.n, self.at = 0, at
-        for mod_name, names in (("os", ("rename",)), ("shutil", ("copy2", "rmtree")), ("np", ("savez",))):
+        for mod_name, names in (("os", ("rename",)), ("shutil", ("rmtree",))):
             real = getattr(r, mod_name)
             proxy = types.SimpleNamespace(**{k: getattr(real, k) for k in dir(real) if not k.startswith("__")})
             for k in names:
                 setattr(proxy, k, self._wrap(getattr(real, k)))
             monkeypatch.setattr(r, mod_name, proxy)
-        monkeypatch.setattr(r, "publish_generation", self._wrap(r.publish_generation))
-        monkeypatch.setattr(records, "write_json_atomic", self._wrap(records.write_json_atomic))
+
+    def before_publish(self, _source, _destination):
+        self._count()
+
+    def _count(self):
+        self.n += 1
+        if self.n == self.at:
+            raise OSError(f"cut at operation {self.at}")
 
     def _wrap(self, fn):
         def run(*a, **k):
-            self.n += 1
-            if self.n == self.at:
-                raise OSError(f"cut at operation {self.at}")
+            self._count()
             return fn(*a, **k)
         return run
 
@@ -717,6 +720,7 @@ def test_every_cut_point_of_adjust_and_restore_leaves_whole_sets(project, tmp_pa
     import shutil
     from dataclasses import replace
 
+    from cloudet.data.files import track_publications
     from cloudet.register import results as r
 
     base = _unadjusted(_with_stickers(project, tmp_path / "base"))
@@ -735,7 +739,8 @@ def test_every_cut_point_of_adjust_and_restore_leaves_whole_sets(project, tmp_pa
     shutil.copytree(base, probe)
     with monkeypatch.context() as m:
         faults = _Faults(m)
-        step(probe)
+        with track_publications(faults.before_publish):
+            step(probe)
         total = faults.n
     assert total >= 8
     after = _ids(probe)
@@ -745,8 +750,8 @@ def test_every_cut_point_of_adjust_and_restore_leaves_whole_sets(project, tmp_pa
         with monkeypatch.context() as m:
             if not undo:
                 m.setattr(r, "_undo", lambda root: None)
-            _Faults(m, at)
-            with pytest.raises(OSError):
+            faults = _Faults(m, at)
+            with track_publications(faults.before_publish), pytest.raises(OSError):
                 step(root)
         r.recover_previous(root)
         reg = root / "registration"

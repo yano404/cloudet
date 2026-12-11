@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import (
-    file_digest, project_writer, publish_generation, read_json, track_publications, write_atomic, write_json_atomic,
+    copy_atomic, file_digest, project_writer, publish_generation, read_json, track_publications, write_json_atomic,
 )
 from cloudet.data.osfiles import is_os_junk
 
@@ -26,14 +26,6 @@ def _record_path(root: Path, relative: str) -> Path:
     if target == root or not target.is_relative_to(root):
         raise ValueError("a project update names a file outside the project")
     return target
-
-
-def _copy_record(source: Path, target: Path) -> None:
-    def copy(output):
-        with source.open("rb") as buffer:
-            shutil.copyfileobj(buffer, output)
-
-    write_atomic(target, copy, sync=True)
 
 
 def _discard(record: Path) -> None:
@@ -100,7 +92,7 @@ def _recover(root: Path) -> None:
                 target.unlink(missing_ok=True)
             else:
                 source = _record_path(journal, backup)
-                _copy_record(source, target)
+                copy_atomic(source, target)
         write_json_atomic(journal / _MANIFEST, {**manifest, "complete": True}, sync=True)
     _finish(journal)
 
@@ -149,7 +141,7 @@ def project_update(project: str | Path, targets: tuple[Path, ...]) -> Iterator[N
                 relative = target.resolve().relative_to(root).as_posix()
                 name = str(number) if target.is_file() else None
                 if name is not None:
-                    _copy_record(target, preparation / name)
+                    copy_atomic(target, preparation / name)
                 records[relative] = name
                 versions[relative] = [None if name is None else file_digest(preparation / name)]
             manifest = {"records": records, "versions": versions, "complete": False}

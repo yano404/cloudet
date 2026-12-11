@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 from threading import local
 from typing import Any
@@ -168,6 +169,18 @@ def write_atomic(path: str | Path, write, *, sync: bool = False, mkdir: bool = T
         tmp.unlink(missing_ok=True)
         raise
     return path
+
+
+def copy_atomic(source: Path, target: Path, *, preserve_metadata: bool = False) -> Path:
+    """Publish a durable copy, optionally keeping its source's file metadata."""
+    def copy(output):
+        with source.open("rb") as incoming:
+            shutil.copyfileobj(incoming, output)
+        if preserve_metadata:
+            output.flush()
+            shutil.copystat(source, output.name)
+
+    return write_atomic(target, copy, sync=True)
 
 
 def write_json_atomic(path: str | Path, doc: Any, *, indent: int | None = 2, ensure_ascii: bool = False,
