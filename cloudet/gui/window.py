@@ -163,7 +163,7 @@ class NewWindow(QMainWindow):
 
     def _build_view_menu(self) -> None:
         self.project_menu = self.menuBar().addMenu("Project")
-        self.project_actions = add_project_actions(self.project_menu, self.projects.choose)
+        self.project_actions = add_project_actions(self.project_menu, self.projects)
         self.project_menu.addSeparator()
         self.rules_action = self.project_menu.addAction("Name rules…")
         self.rules_action.triggered.connect(lambda: self.guard(self.name_rules.edit))

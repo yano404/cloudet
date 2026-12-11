@@ -5,7 +5,7 @@ from threading import Event
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QTreeWidget, QWidget
 
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
@@ -42,7 +42,7 @@ def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
 
     monkeypatch.setattr(windows, "choose_directory", lambda title: str(folder))
     button = next(item for item in windows.current.centralWidget().findChildren(QPushButton)
-                  if item.text() == "New Project")
+                  if item.text() == "New project…")
     button.click()
 
     assert windows.current.project_state.view.root == folder.resolve()
@@ -71,7 +71,7 @@ def test_opens_a_saved_project(windows, tmp_path, monkeypatch):
 
     monkeypatch.setattr(windows, "choose_directory", lambda title: str(folder))
     button = next(item for item in windows.current.centralWidget().findChildren(QPushButton)
-                  if item.text() == "Open Project")
+                  if item.text() == "Open project…")
     button.click()
 
     assert windows.current.project_state.view.root == folder.resolve()
@@ -321,7 +321,7 @@ def test_starting_without_a_directory_shows_the_two_buttons(windows, tmp_path, m
         window = windows.current
         assert window.isVisible()
         assert {button.text() for button in window.centralWidget().findChildren(QPushButton)} == {
-            "New Project", "Open Project",
+            "New project…", "Open project…",
         }
         return 0
 
@@ -350,8 +350,34 @@ def test_project_menu_puts_folder_commands_before_name_rules(windows, tmp_path):
     windows.start(folder)
 
     actions = windows.current.project_menu.actions()
-    assert [actions[index].text() for index in (0, 1, 3)] == ["New Project…", "Open Project…", "Name rules…"]
-    assert actions[2].isSeparator()
+    assert [actions[index].text() for index in (0, 1, 2, 4)] == [
+        "New Project…", "Open Project…", "Open Recent", "Name rules…",
+    ]
+    assert actions[3].isSeparator()
+
+
+def test_recent_menu_opens_a_saved_project(windows, tmp_path):
+    folder = tmp_path / "recent"
+    save_scans(folder, ScanSet())
+    windows.recent.record(folder)
+    windows.start(None)
+    menus = windows.current.project_menu.actions()
+    recent = next(action.menu() for action in menus if action.text() == "Open Recent")
+
+    recent.aboutToShow.emit()
+    recent.actions()[0].trigger()
+
+    assert windows.current.project_state.view.root == folder
+    assert windows.recent.entries()[0].folder == folder
+
+
+def test_welcome_keeps_unavailable_recent_projects_visible(windows, tmp_path):
+    windows.recent.record(tmp_path / "disconnected")
+    windows.start(None)
+    tree = windows.current.centralWidget().findChild(QTreeWidget)
+
+    assert tree.topLevelItemCount() == 1
+    assert tree.topLevelItem(0).text(1).endswith("folder not found")
 
 
 @pytest.mark.parametrize("start_with_project", [True, False])

@@ -3,43 +3,41 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMainWindow, QPushButton, QWidget
+from PySide6.QtWidgets import QFileDialog, QMainWindow
 
 from cloudet.data.project_state import ProjectState
 from cloudet.data.scan_projects import create_empty_project, project_folder
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.messages import WindowActions, show_status
+from cloudet.gui.common.recent_projects import RecentProjects, populate_recent_menu
+from cloudet.gui.welcome import WelcomePanel
 
 # Leave room around the project controls at first launch.
-_WELCOME_SIZE = (640, 400)
+_WELCOME_SIZE = (900, 440)
 
 
-def add_project_actions(menu, choose):
+def add_project_actions(menu, projects):
     """Give a Project menu the commands used by the opening buttons."""
     create = menu.addAction("New Project…")
     open_existing = menu.addAction("Open Project…")
-    create.triggered.connect(lambda: choose(create=True))
-    open_existing.triggered.connect(lambda: choose(create=False))
+    create.triggered.connect(lambda: projects.choose(create=True))
+    open_existing.triggered.connect(lambda: projects.choose(create=False))
+    recent = menu.addMenu("Open Recent")
+    recent.setToolTipsVisible(True)
+    recent.aboutToShow.connect(lambda: populate_recent_menu(recent, projects.recent, projects.open_recent))
     return create, open_existing
 
 
 class _WelcomeWindow(QMainWindow):
-    def __init__(self, choose):
+    def __init__(self, projects):
         super().__init__()
         self.project_state = ProjectState()
         self.actions = WindowActions(self, lambda *_: None, lambda: False)
         self.setWindowTitle("Cloudet")
         self.resize(*_WELCOME_SIZE)
         self.project_menu = self.menuBar().addMenu("Project")
-        self.project_actions = add_project_actions(self.project_menu, choose)
-        buttons = QWidget(self)
-        layout = QHBoxLayout(buttons)
-        layout.setAlignment(Qt.AlignCenter)
-        for label, action in zip(("New Project", "Open Project"), self.project_actions):
-            button = QPushButton(label, buttons)
-            button.clicked.connect(action.trigger)
-            layout.addWidget(button)
-        self.setCentralWidget(buttons)
+        self.project_actions = add_project_actions(self.project_menu, projects)
+        self.setCentralWidget(WelcomePanel(self.project_actions, projects.recent, projects.open_recent))
 
 
 class ProjectWindows:
@@ -48,21 +46,24 @@ class ProjectWindows:
     def __init__(self, window_type, *, current=None):
         self._window_type = window_type
         self.current = current
+        self.recent = RecentProjects()
         self._startup_cloud = None
 
     def start(self, folder, *, cloud_path=None):
         """Open the explicit project or the welcome window."""
         self._startup_cloud = cloud_path
         if folder is None:
-            self.current = _WelcomeWindow(self.choose)
+            window = _WelcomeWindow(self)
         else:
             root = Path(folder).expanduser()
             root.mkdir(parents=True, exist_ok=True)
             try:
-                self.current = self._prepare(root, None, None)
+                window = self._prepare(root, None, None)
             except UserError as error:
-                self.current = _WelcomeWindow(self.choose)
-                show_status(self.current.statusBar(), str(error))
+                window = _WelcomeWindow(self)
+                show_status(window.statusBar(), str(error))
+        self._set_current(window)
+        if folder is not None:
             self._open_startup_cloud()
         self.current.show()
 
@@ -78,8 +79,15 @@ class ProjectWindows:
 
     def _choose(self, create):
         chosen = self.choose_directory("New Project" if create else "Open Project")
-        if not chosen:
-            return
+        if chosen:
+            self._open(chosen, create)
+
+    def open_recent(self, folder):
+        """Open a remembered folder through the same validation and close confirmation."""
+        if not getattr(self.current, "closed", False):
+            self.current.actions.run(lambda: self._open(folder, False))
+
+    def _open(self, chosen, create):
         current = self.current
         complete = None
         layout = None
@@ -126,11 +134,17 @@ class ProjectWindows:
     def _replace(self, current, successor):
         if current.project_state.view.root is not None:
             current.finish_project_close()
-        self.current = successor
+        self._set_current(successor)
         successor.show()
         current.close()
         current.deleteLater()
         self._open_startup_cloud()
+
+    def _set_current(self, window):
+        self.current = window
+        root = window.project_state.view.root
+        if root is not None:
+            self.recent.record(root)
 
     def _open_startup_cloud(self):
         window = self.current
