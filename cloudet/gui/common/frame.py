@@ -213,6 +213,7 @@ class WorkspaceEntry:
     widget: QWidget
     shown: Callable | None = None
     prepare: Callable[[], Callable[[], None] | None] | None = None
+    leaving: Callable[[], bool] | None = None
     command_scope: Callable = nullcontext
 
 

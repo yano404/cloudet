@@ -45,6 +45,11 @@ class FaceDetails:
                                        (self.project.view.input_revision,))
         self.record_reads.request(request)
 
+    def cancel_pending_reads(self):
+        """Discard this selection's pending fits and residuals."""
+        self.record_reads.cancel()
+        self.map_reads.cancel()
+
     def select(self, face, title=""):
         """Show the selected face without fitting or editing project records."""
         self.selection = (face, title) if face is not None else None

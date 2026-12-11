@@ -1,10 +1,13 @@
 """The Measure workspace presents the CLI fit and its original point residuals."""
 
+from threading import Event
+
 import pytest
 from PySide6.QtWidgets import QDialog
 
 from cloudet.cli import main
 from cloudet.data.objects import load_objects
+from cloudet.gui.measure import face_details
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.register.object_edits import edit_objects
 from survey_testbed import picked_project
@@ -75,10 +78,6 @@ def test_assumption_is_saved_on_the_face(fitted, qtbot, monkeypatch):
 
 
 def test_stale_fit_is_labelled_while_recalculating(fitted, qtbot, monkeypatch):
-    from threading import Event
-
-    from cloudet.gui.measure import face_details
-
     window, root, _ = fitted
     window.set_workspace("register")
     edit_objects(root, "assume face error", "front", 0.05)
@@ -114,3 +113,27 @@ def test_reopening_refits_changed_inputs_of_the_same_solution(fitted, qtbot):
     assert details.record.solution.identity == identity
     assert details.record.face("front").standard_errors("assumed_error") == (125., 0., 0.)
     assert load_active_survey(root).is_current
+
+
+def test_leaving_measure_before_read_finishes_does_not_refit(fitted, qtbot, monkeypatch):
+    window, root, _ = fitted
+    window.set_workspace("register")
+    edit_objects(root, "assume face error", "front", 0.125)
+    started, release = Event(), Event()
+
+    def read_on_release(project):
+        started.set()
+        assert release.wait(timeout=10)
+        return load_active_survey(project)
+
+    monkeypatch.setattr(face_details, "load_active_survey", read_on_release)
+    try:
+        window.set_workspace("measure")
+        qtbot.waitUntil(started.is_set)
+        window.set_workspace("register")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: window.measure_page.faces.record_reads.worker is None)
+
+    assert not window.job_queue.sequence.busy
+    assert not load_active_survey(root).is_current

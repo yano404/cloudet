@@ -93,6 +93,10 @@ class MeasurePage(QWidget):
         self.settings.load(view.settings)
         self._show_scans(view)
 
+    def leave(self):
+        """Stop adopting read results when another workspace takes over."""
+        self.faces.cancel_pending_reads()
+
     def _show_scans(self, view):
         fixed = lone_scan(view.root, view.scans) if not view.transforms else None
         placed = tuple(scan for scan in view.scans if scan.id in view.transforms or scan.id == fixed)

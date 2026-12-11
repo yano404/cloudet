@@ -80,9 +80,10 @@ class NewWindow(QMainWindow):
         self.register_panes.build()
         self.layout_states = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS)
         self._workspace_entries = {
-            "mark": WorkspaceEntry(self.view3d, prepare=self._prepare_mark, command_scope=self._display_edit),
+            "mark": WorkspaceEntry(self.view3d, prepare=self._prepare_mark, leaving=self._leave_mark,
+                                   command_scope=self._display_edit),
             "register": WorkspaceEntry(self.view3d, shown=self.register_panes.on_tab),
-            "measure": WorkspaceEntry(self.view3d, prepare=self._prepare_measure),
+            "measure": WorkspaceEntry(self.view3d, prepare=self._prepare_measure, leaving=self._leave_measure),
         }
         self.navigation = WorkspaceNavigation(
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
@@ -191,9 +192,9 @@ class NewWindow(QMainWindow):
         return workspace != "mark" or not self.files.read_only
 
     def _leave_workspace(self, workspace):
-        if workspace == "mark" and self.mark_page is not None:
-            if not self.mark_page.confirm_leave():
-                return False
+        leaving = self._workspace_entries[workspace].leaving
+        if leaving is not None and not leaving():
+            return False
         if self.layout_states.ready and self.dockset.names_of(workspace):
             self.dockset.save(workspace)
         return True
@@ -243,6 +244,14 @@ class NewWindow(QMainWindow):
 
             self.measure_page = MeasurePage(self, self._bind_placed("measure", cache=False))
         return self.measure_page.enter
+
+    def _leave_mark(self):
+        return self.mark_page is None or self.mark_page.confirm_leave()
+
+    def _leave_measure(self):
+        if self.measure_page is not None:
+            self.measure_page.leave()
+        return True
 
     def _show_mark(self, first: bool) -> None:
         host = self.mark_page
