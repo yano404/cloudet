@@ -129,7 +129,7 @@ class RegistrationCommands:
 
     def check(self) -> None:
         """The exact leave-one-out diagnosis (each observation left out, adjusted again, VCE again) of the solution
-        shown; the solution is unchanged; saved with its id (leave_one_out.json). Cancelled by closing."""
+        shown; the solution is unchanged; saved with its ID. Cancelled by closing."""
         self.window.files.require_editable()
         from cloudet.register.loo import leave_one_out
 
@@ -148,10 +148,10 @@ class RegistrationCommands:
             threshold = self.window.project_state.view.settings.rules.suspect_p
             n = sum(1 for k in ("photogrammetry", "observations", "edges") for t in res[k].values()
                     if t["p"] < threshold)
-            from cloudet.register.loo import leave_one_out_path
+            from cloudet.data.checks import leave_one_out_path
 
             self.window.status(f"checked (each observation left out, adjusted again, VCE again): {n} with p < {threshold:g} · saved "
-                        f"in {leave_one_out_path(root, name).name} with the solution's id; the solution unchanged")
+                        f"in {leave_one_out_path(root, res['adjustment_id']).name} with the solution's id; the solution unchanged")
             self.window.files.reload_registration()
 
         self.window.job_queue.submit("check", lambda cancelled: leave_one_out(root, params, cancelled=cancelled, name=name,

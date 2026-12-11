@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.checks import CHECK_FILENAME, retain_check
 from cloudet.data.store import RegistrationParams
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.files import (
@@ -32,7 +33,7 @@ from cloudet.data.registration_files import (
 )
 from cloudet.register.adjustment_inputs import adjustment_inputs
 from cloudet.data.records import preserve_legacy_record, record_inputs
-from cloudet.data.formats import CHECK, COMPLETE, TRANSFORMS, load_payload, store_payload
+from cloudet.data.formats import COMPLETE, TRANSFORMS, load_payload, store_payload
 
 __all__ = [
     "RegistrationResult",
@@ -196,22 +197,16 @@ def _use_kept(root: str | Path, name: str) -> dict:
     """Make the kept adjustment ``name`` (``transforms_<name>.json`` and its covariance files, saved by
     :func:`save_registration` with ``name``) the one in use: the files the old window's Measure and every
     reader of ``transforms.json`` read. The one in use before is kept whole in ``previous/`` (Restore swaps
-    back), as Adjust keeps it; the steps and their recovery are Adjust's. Its exact check
-    (``leave_one_out_<name>.json``), when there is one, becomes the check in use. Returns the new document."""
-    from cloudet.register.loo import leave_one_out_path
+    back), as Adjust keeps it; the steps and their recovery are Adjust's. Returns the new document."""
 
     root = Path(root)
     reg = registration_dir(root)
     src = {"transforms.json": transforms_path(root, name), "covariance.npz": covariance_path(root, name),
            "covariance_perfect_photogrammetry.npz": perfect_photogrammetry_path(root, name)}
-    check_path = leave_one_out_path(root, name)
-    check = load_payload(check_path, CHECK) if name and check_path.is_file() else None
     if not name or not src["transforms.json"].is_file():
         raise ValueError(f"no kept adjustment {name!r}")
     doc = load_payload(src["transforms.json"], TRANSFORMS)
     require_converged_solution(doc)
-    if check is not None and check.get("adjustment_id") != doc.get("adjustment_id"):
-        raise ValueError(f"the kept adjustment {name!r}: its Check belongs to a different adjustment")
     with np.load(src["covariance.npz"]) as z:
         if str(z["adjustment_id"]) != doc.get("adjustment_id"):
             raise ValueError(f"the kept adjustment {name!r}: its covariance is another adjustment's; nothing changed")
@@ -223,9 +218,6 @@ def _use_kept(root: str | Path, name: str) -> dict:
             target = reg / filename
             if filename == "transforms.json":
                 _install_record(root, src[filename], target, TRANSFORMS, doc)
-            elif filename == _ACTIVE_CHECK and check is not None:
-                preserve_legacy_record(target, CHECK)
-                _install_record(root, check_path, target, CHECK, check)
             elif filename in src and src[filename].is_file():
                 _install_copy(src[filename], target)
             else:
@@ -247,8 +239,8 @@ def _use_kept(root: str | Path, name: str) -> dict:
 # replaced is told by its transforms.json's content, not by an id it may lack. recover_previous
 # finishes or undoes a sequence cut short; a failure undoes it at once.
 
-_ACTIVE_CHECK = "leave_one_out.json"
-_SET = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz", _ACTIVE_CHECK)
+_SET = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz")
+_VERIFIED_FILES = (*_SET, CHECK_FILENAME)
 _COMPLETE = "complete.json"
 
 
@@ -288,7 +280,7 @@ def _verified(d: Path) -> dict | None:
         if "transforms.json" not in files:
             return None
         for name, digest in files.items():
-            if name not in _SET or file_digest(d / name) != digest:
+            if name not in _VERIFIED_FILES or file_digest(d / name) != digest:
                 return None
         return files
     except (OSError, ValueError, KeyError, TypeError):
@@ -308,7 +300,7 @@ def _stage_current(root: Path) -> bool:
         if (reg / name).is_file():
             _copy_synced(reg / name, new / name)
             files[name] = file_digest(new / name)
-    store_payload(new / _COMPLETE, COMPLETE, {"files": files, "check_tracked": True}, root=root)
+    store_payload(new / _COMPLETE, COMPLETE, {"files": files}, root=root)
     _sync(new / _COMPLETE)
     return True
 
@@ -316,6 +308,8 @@ def _stage_current(root: Path) -> bool:
 def _commit_previous(root: Path) -> None:
     reg = registration_dir(root)
     new, prev, old = reg / "previous.new", reg / "previous", reg / "previous.old"
+    retain_check(root, old / CHECK_FILENAME)
+    retain_check(root, prev / CHECK_FILENAME)
     shutil.rmtree(old, ignore_errors=True)
     if prev.exists():
         os.rename(prev, old)
@@ -336,11 +330,6 @@ def _install(src: Path, reg: Path, files: dict, *, explicit: bool = False) -> No
             _install_record(reg.parent, original, target, TRANSFORMS, doc)
         elif name in files:
             _install_copy(src / name, target)
-        elif name == _ACTIVE_CHECK and not explicit:
-            # An older recovery manifest did not record the Check.
-            check_was_tracked = load_payload(src / _COMPLETE, COMPLETE).get("check_tracked", False)
-            if check_was_tracked:
-                target.unlink(missing_ok=True)
         else:
             target.unlink(missing_ok=True)
 
@@ -360,6 +349,7 @@ def recover_previous(root: str | Path) -> None:
     new, prev, old = reg / "previous.new", reg / "previous", reg / "previous.old"
     if old.exists():
         if prev.exists():
+            retain_check(root, old / CHECK_FILENAME)
             shutil.rmtree(old, ignore_errors=True)
         else:
             os.rename(old, prev)  # cut between the two renames
@@ -371,6 +361,8 @@ def recover_previous(root: str | Path) -> None:
         return
     cur = reg / "transforms.json"
     if cur.is_file() and file_digest(cur) == files["transforms.json"]:
+        if CHECK_FILENAME in files:
+            retain_check(root, new / CHECK_FILENAME)
         _install(new, reg, files)  # its replacement was cut short: put back the files it may have mixed
         shutil.rmtree(new, ignore_errors=True)
     else:
@@ -446,6 +438,7 @@ def _restore_previous(root: str | Path) -> dict:
         if staged:
             _commit_previous(root)
         else:
+            retain_check(root, prev / CHECK_FILENAME)
             shutil.rmtree(prev, ignore_errors=True)
     except BaseException:
         _undo(root)

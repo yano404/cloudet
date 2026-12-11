@@ -58,7 +58,10 @@ def _um(v) -> str:
 
 
 def _test(t: dict | None) -> tuple[str, float | None]:
-    return ("", None) if not t else (f"Baarda, {t['dof']} dof", float(t["p"]))
+    if not t:
+        return "", None
+    method = "Check: this observation was left out and the adjustment recalculated" if t.get("exact") else "Baarda"
+    return f"{method} ({t['dof']} dof)", float(t["p"])
 
 
 def photo_sigma(p, file_sigma, params) -> str:

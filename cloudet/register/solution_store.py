@@ -171,17 +171,12 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> Solution | None:
             perfect_photogrammetry_path,
             transforms_path,
         )
-        from cloudet.register.loo import leave_one_out_path, load_leave_one_out
 
         doc = load_registration(root)
         if doc is None or measure_solution(root) != IN_USE:
             return None
         sid = next_solution_id(root)
-        paths = [covariance_path, perfect_photogrammetry_path]
-        if load_leave_one_out(root, doc) is not None:
-            paths.append(leave_one_out_path)
-        paths.append(transforms_path)
-        for path_for in paths:
+        for path_for in (covariance_path, perfect_photogrammetry_path, transforms_path):
             if path_for(root).is_file():
                 target = path_for(root, sid)
                 temporary = target.with_name(target.name + ".tmp")

@@ -184,6 +184,7 @@ class ObservationsTable:
                 else:
                     it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                 if c == self.P and r.p is not None:
+                    it.setToolTip(f"p = {r.p:g} · {r.test}")
                     it.setData(Qt.UserRole, r.p)
                     level = win.project_state.view.settings.rules.test_level(r.p)
                     if level != "ok":

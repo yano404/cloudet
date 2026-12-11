@@ -281,7 +281,10 @@ def test_the_saved_tests_and_the_cli_list_the_suspect_points(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "exact check" in out and "leave-one-out, photogrammetry: 1 suspect (1 strongly) of 30 tested\n" in out
     assert "leave-one-out, cones" in out and f"strongly suspect  {bad.name} (sticker" in out
-    assert "leave_one_out.json" in out and (root / "registration" / "leave_one_out.json").is_file()
+    from cloudet.data.checks import leave_one_out_path
+
+    path = leave_one_out_path(root, doc["adjustment_id"])
+    assert path.name in out and path.is_file()
     assert (root / "registration" / "transforms.json").stat().st_mtime_ns == before == path_mtime  # not adjusted
 
 
@@ -392,7 +395,7 @@ def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
     """Check adjusts the adjustment in use again: markers or matches changed since (a pair excluded,
     a marker moved) would judge other data under its id. Nothing is saved; Adjust again."""
     from cloudet.data.markers import load_markers
-    from cloudet.register.run import leave_one_out, leave_one_out_path
+    from cloudet.register.run import leave_one_out
 
     root = _project(tmp_path)
     adjust_project(root, HELD)
@@ -403,11 +406,11 @@ def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
     save_markers(root, replace(m, observations=obs))
     with pytest.raises(ValueError, match="Adjust again"):
         leave_one_out(root, HELD)
-    assert not leave_one_out_path(root).exists()
+    assert not list((root / "registration" / "checks").glob("*.json"))
 
 
 def test_the_check_saves_nothing_when_the_registration_changes_meanwhile(tmp_path):
-    from cloudet.register.run import leave_one_out, leave_one_out_path
+    from cloudet.register.run import leave_one_out
 
     root = _project(tmp_path)
     adjust_project(root, HELD)
@@ -420,7 +423,7 @@ def test_the_check_saves_nothing_when_the_registration_changes_meanwhile(tmp_pat
 
     with pytest.raises(ValueError, match="changed during the check"):
         leave_one_out(root, HELD, kinds=("photogrammetry",), progress=progress)
-    assert not leave_one_out_path(root).exists()
+    assert not list((root / "registration" / "checks").glob("*.json"))
 
 
 def test_an_old_adjustment_keeps_the_reference_it_was_made_with(tmp_path):

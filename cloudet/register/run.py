@@ -18,7 +18,7 @@ Files::
       covariance.npz         posterior covariance of that adjustment
       transforms_<name>.json, covariance_<name>.npz   an adjustment kept for comparison
       previous/              the adjustment before the last Adjust (one generation; Restore swaps)
-      leave_one_out.json     the last Check (of the adjustment whose id it names)
+      checks/               exact Check records keyed by adjustment ID
     <root>/scans/<id>/cache/register_*.npy   thinned cloud used by ICP
 
 Transforms map exported coordinates into the common frame: ``x_registered = T @ x_exported``.
@@ -72,9 +72,6 @@ from cloudet.register.results import (
     save_registration,
 )
 from cloudet.register.loo import (
-    LEAVE_ONE_OUT_FILE,
-    LEAVE_ONE_OUT_VERSION,
-    leave_one_out_path,
     leave_one_out,
     load_leave_one_out,
 )
@@ -119,9 +116,6 @@ __all__ = [
     "load_previous",
     "restore_previous",
     "save_registration",
-    "LEAVE_ONE_OUT_FILE",
-    "LEAVE_ONE_OUT_VERSION",
-    "leave_one_out_path",
     "leave_one_out",
     "load_leave_one_out",
 ]

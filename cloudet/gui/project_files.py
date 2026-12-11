@@ -84,18 +84,23 @@ class ProjectFiles:
     def shown_doc(self) -> tuple[dict | None, str]:
         """The solution the summary and the table show, and what to call it: an adjustment made here and not
         saved, else the solution chosen in the Solutions tab, else the one in use."""
+        from cloudet.register.loo import load_leave_one_out
         from cloudet.register.solution_store import solution_doc, solution_label, solution_names
+        from cloudet.register.tables import with_exact
 
         if self.state.view.pending is not None:
             return self.state.view.pending[1], "adjusted, not saved"
-        if self.state.view.solution:
+        root, selected = self.state.view.root, self.state.view.solution
+        if selected:
             try:
-                return (solution_doc(self.state.view.root, self.state.view.solution),
-                        f"solution {solution_label(self.state.view.solution, solution_names(self.state.view.root))}")
-            except (OSError, ValueError) as e:
-                self.window.status(f"solution {self.state.view.solution} cannot be shown ({e}): the one in use is shown")
+                document = solution_doc(root, selected)
+                name = solution_label(selected, solution_names(root))
+                return with_exact(document, load_leave_one_out(root, document)), f"solution {name}"
+            except (OSError, ValueError) as error:
+                self.window.status(f"solution {selected} cannot be shown ({error}): the one in use is shown")
                 self.state.update(solution=None)
-        return self.state.view.registration, f"solution {self.run_name()}"
+        document = self.state.view.registration
+        return with_exact(document, load_leave_one_out(root, document)), f"solution {self.run_name()}"
 
     def select_solution(self, sid: str | None) -> None:
         """A solution chosen in the Solutions tab: the summary and the table show it ("" or None: the one in use)."""

@@ -62,7 +62,7 @@ def build_register_parser() -> argparse.ArgumentParser:
     p.add_argument("--check", action="store_true",
                    help="the leave-one-out test, exactly: adjust the registration in use again without each "
                         "photogrammetry point and marker observation (variance components estimated again) and "
-                        "list the suspect ones (registration/leave_one_out.json; a minute or two). After an "
+                        "list the suspect ones (saved with the adjustment ID; a minute or two). After an "
                         "adjustment the quick test (every weight kept) is listed anyway")
     p.add_argument("--restore-previous", action="store_true",
                    help="swap the adjustment in use and the one before the last Adjust (registration/previous/); "
@@ -394,7 +394,8 @@ def _run_check(project: Path) -> int:
     """The exact leave-one-out check of the registration in use, saved and listed."""
     from cloudet.data.store import load_settings
     from cloudet.data.registration_files import load_registration
-    from cloudet.register.run import leave_one_out, leave_one_out_path
+    from cloudet.data.checks import leave_one_out_path
+    from cloudet.register.run import leave_one_out
     from cloudet.register.tables import with_exact
 
     try:
@@ -415,7 +416,7 @@ def _run_check(project: Path) -> int:
         return 1
     print("  exact check (each observation left out, adjusted again):")
     _print_suspects(with_exact(doc, res), all_kinds=True)
-    print(f"wrote {leave_one_out_path(project)}")
+    print(f"wrote {leave_one_out_path(project, res['adjustment_id'])}")
     return 0
 
 

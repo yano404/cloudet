@@ -1,5 +1,5 @@
 """The exact leave-one-out check of the adjustment in use (Check): each observation left out,
-adjusted again, judged against that prediction; saved in ``leave_one_out.json``."""
+adjusted again, judged against that prediction, and saved with the adjustment ID."""
 
 from __future__ import annotations
 
@@ -19,15 +19,13 @@ from cloudet.register.adjustment_observations import (
 )
 from cloudet.data.markers import STICKER_CLASS
 
+from cloudet.data.checks import CHECK_VERSION, check_for_adjustment, leave_one_out_path
 from cloudet.data.registration_files import load_registration, registration_dir, registration_provenance
 from cloudet.register.adjustment_inputs import inputs_in_use
 from cloudet.register.results import saved_test
-from cloudet.data.formats import CHECK, load_payload, store_payload
+from cloudet.data.formats import CHECK, TRANSFORMS, load_payload, store_payload
 
 __all__ = [
-    "LEAVE_ONE_OUT_FILE",
-    "LEAVE_ONE_OUT_VERSION",
-    "leave_one_out_path",
     "leave_one_out",
     "load_leave_one_out",
 ]
@@ -38,18 +36,7 @@ __all__ = [
 # Adjust saves each observation's test from the update formula (the observation left out with every
 # weight kept: instant). The check adjusts again without each observation, variance components
 # estimated again (an outlier inflates its kind's variance factor and so hides itself: without it, the
-# factor is the others'), and compares the observation with that prediction. Saved in
-# leave_one_out.json with the adjustment's id: it belongs to that adjustment only.
-
-LEAVE_ONE_OUT_FILE = "leave_one_out.json"
-LEAVE_ONE_OUT_VERSION = 1
-
-
-def leave_one_out_path(root: str | Path, name: str = "") -> Path:
-    """``leave_one_out.json`` (the check of the adjustment in use), or ``leave_one_out_<name>.json`` of a kept
-    adjustment (a run's)."""
-    return registration_dir(root) / (f"leave_one_out_{name}.json" if name else LEAVE_ONE_OUT_FILE)
-
+# factor is the others'), and compares the observation with that prediction.
 
 def _block_diagonal(C: np.ndarray) -> bool:
     """Whether a 3N×3N covariance has no correlation between points."""
@@ -67,8 +54,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     scans left out, :func:`in_use`): adjusted again without it, variance components estimated again.
     Returns {"adjustment_id", "photogrammetry": {point: test}, "observations": {"scan/marker": test},
     "edges": {"source/target": test}} (tests as saved: chi2, dof, p, level, "exact": true) and saves it;
-    None when cancelled. ``name``: a kept adjustment's (a run's ``transforms_<name>.json``) instead, its result
-    saved in ``leave_one_out_<name>.json``."""
+    Returns None when cancelled. Specify a saved solution name to check it instead of the one in use."""
     from dataclasses import replace as dc_replace
 
     root = Path(root)
@@ -78,6 +64,8 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
             raise ValueError("no registration to check (Adjust first)")
         provenance = registration_provenance(root, name)
         used, inp = inputs_in_use(root, params, name)
+    adjustment_id = doc.get("adjustment_id")
+    check_path = leave_one_out_path(root, adjustment_id) if save else None
     snapshot = InputSnapshot(root, records)
     if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
@@ -104,7 +92,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     if "edges" in kinds:
         tested_edges = {(e.source, e.target) for e in full.edges if e.test is not None}
         jobs += [("edges", i) for i, e in enumerate(inp.edges) if (e.source, e.target) in tested_edges]
-    out = {"version": LEAVE_ONE_OUT_VERSION, "adjustment_id": doc.get("adjustment_id"),
+    out = {"version": CHECK_VERSION, "adjustment_id": doc.get("adjustment_id"),
            "adjustment_created": doc.get("created"), "photogrammetry": {}, "observations": {}, "edges": {}}
     by_obs = {(k.scan, k.marker): k for k in full.kinds if isinstance(k, MarkerObservation)}
     for step, (kind, i) in enumerate(jobs):
@@ -162,23 +150,20 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
             if (load_registration(root, name) or {}).get("adjustment_id") != out["adjustment_id"]:
                 raise ValueError("the registration changed during the check: its result is not saved")
             snapshot.require_current()
-            store_payload(leave_one_out_path(root, name), CHECK, out, root=root, inputs=record_inputs(root, records))
+            store_payload(check_path, CHECK, out, root=root, inputs=record_inputs(root, records))
     return out
 
 
 def load_leave_one_out(root: str | Path, doc: dict | None, *, old: bool = False) -> dict | None:
-    """The saved exact check of the adjustment ``doc`` (None when there is none, or it is another's).
-    With ``old``, also another adjustment's check, marked ``"stale": True`` (shown as old, never as
-    the adjustment's own: v2.3 E)."""
-    path = leave_one_out_path(root)
-    if doc is None or not path.is_file():
+    """Read the adjustment's Check, or mark the previous adjustment's Check as stale if requested."""
+    if not doc:
         return None
+    result = check_for_adjustment(root, doc.get("adjustment_id"))
+    if result is not None or not old:
+        return result
     try:
-        res = load_payload(path, CHECK)
+        previous = load_payload(registration_dir(root) / "previous" / "transforms.json", TRANSFORMS)
     except (OSError, ValueError):
         return None
-    if not isinstance(res, dict) or res.get("version") != LEAVE_ONE_OUT_VERSION:
-        return None
-    if res.get("adjustment_id") == doc.get("adjustment_id"):
-        return res
-    return {**res, "stale": True} if old else None
+    result = check_for_adjustment(root, previous.get("adjustment_id"))
+    return {**result, "stale": True} if result is not None else None

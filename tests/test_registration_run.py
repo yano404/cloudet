@@ -1079,22 +1079,26 @@ def test_compute_replaces_a_damaged_overlap(project, tmp_path):
     assert load_edges(root).records[("a", "b")].result is not None
 
 
-def test_restore_recovers_the_check_for_the_previous_solution(tmp_path):
+def test_switching_preserves_checks_from_older_projects(tmp_path):
     from cloudet.data.formats import CHECK, TRANSFORMS, store_payload
     from cloudet.data.registration_files import covariance_path
-    from cloudet.register.loo import leave_one_out_path, load_leave_one_out
+    from cloudet.register.loo import load_leave_one_out
     from cloudet.register.results import restore_previous, use_kept
 
     for name, identity in (("", "earlier"), ("kept", "later")):
         store_payload(transforms_path(tmp_path, name), TRANSFORMS,
                       {"adjustment_id": identity, "transforms": {}}, root=tmp_path)
         np.savez(covariance_path(tmp_path, name), adjustment_id=identity)
-        store_payload(leave_one_out_path(tmp_path, name), CHECK,
+        suffix = f"_{name}" if name else ""
+        path = tmp_path / "registration" / f"leave_one_out{suffix}.json"
+        store_payload(path, CHECK,
                       {"version": 1, "adjustment_id": identity}, root=tmp_path)
     selected = use_kept(tmp_path, "kept")
     assert load_leave_one_out(tmp_path, selected)["adjustment_id"] == "later"
     restored = restore_previous(tmp_path)
     assert load_leave_one_out(tmp_path, restored)["adjustment_id"] == "earlier"
+    assert (tmp_path / "registration" / "leave_one_out.json").is_file()
+    assert (tmp_path / "registration" / "leave_one_out_kept.json").is_file()
 
 
 
