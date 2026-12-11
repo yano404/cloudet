@@ -96,10 +96,11 @@ class OverlapCard:
         )))
 
     def same_look(self, look):
-        """Check whether the displayed analysis has the same pair and ICP transform."""
+        """Check whether the displayed faces came from the same analysis and placement."""
         current = self.look_result
         return (current is not None and look is not None
                 and (current.source, current.target) == (look.source, look.target)
+                and current.found.version is look.found.version
                 and np.array_equal(current.icp, look.icp))
 
     def is_current(self, look):

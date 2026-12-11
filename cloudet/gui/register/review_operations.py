@@ -118,7 +118,7 @@ class ReviewOperations:
         paths = [view.root / "settings.json"]
         paths.extend(resolve_cloud_path(view.root, scan) for name in (look.source, look.target)
                      if (scan := view.scans.get(name)) is not None)
-        return (view.adjustment_id, view.settings.rules, look.icp.tobytes(),
+        return (view.adjustment_id, view.settings.rules, look.icp.tobytes(), look.found.version,
                 tuple((path, _file_version(path)) for path in paths))
 
     def _present(self, request, result, transforms, look, current):

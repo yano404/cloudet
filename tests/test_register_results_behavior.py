@@ -104,6 +104,23 @@ def test_reopening_the_same_face_reuses_its_result(qtbot, overlap_window, monkey
     assert review.face is original
 
 
+def test_reanalysed_faces_are_calculated_again(qtbot, overlap_window):
+    window = overlap_window
+    review = show_review(qtbot, window)
+    original = review.face
+    panes = window.register_panes
+    positions = panes.scans_tab
+    look = positions.look_result
+    updated = replace(look, found=replace(look.found))
+
+    positions.overlap_card.show_look(updated)
+    panes.card_table.clearSelection()
+    panes.card_table.selectRow(0)
+    wait_for_result(qtbot, lambda: not window.job_queue.active)
+
+    assert review.face is not original
+
+
 def test_review_reports_gap_uncertainty_from_the_joint_poses(qtbot, overlap_window):
     """RG-034: A shared face has a finite gap and pose uncertainty for both scan directions."""
     review = show_review(qtbot, overlap_window)

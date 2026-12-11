@@ -58,6 +58,7 @@ class FacesFound:
     labels: np.ndarray = field(default_factory=lambda: np.zeros(0, int))  # each one's face (index), -1: on none
     n_correspondences: int = 0
     rms_um: float | None = None
+    version: object = field(default_factory=object, init=False, repr=False, compare=False)
 
 
 def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=None):
