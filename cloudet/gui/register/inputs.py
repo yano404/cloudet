@@ -176,7 +176,7 @@ class Inputs:
         self.win.files.require_editable()
         from cloudet.data.photo_edits import file_digest, read_points_text
         from cloudet.data.photogrammetry import describe_photogrammetry
-        from cloudet.data.files import capture_reads, read_bytes
+        from cloudet.data.files import capture_reads, project_writer, read_bytes
         from cloudet.data.records import record_inputs
         from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
         from cloudet.gui.common.long_message import LongMessage
@@ -205,10 +205,10 @@ class Inputs:
                                            ok="Save")) != QDialog.Accepted:
             self.win.status(f"Read {len(points)} photogrammetry points · import cancelled")
             return
-        if file_digest(self.root) != based_on:  # saved meanwhile (the other window, the CLI): not overwritten
-            raise UserError("registration/photogrammetry.json changed while this was asked: nothing was written; "
-                            "Read file… again")
-        out = save_photogrammetry(self.root, PhotoSet(points), inputs=record_inputs(self.root, records))
+        with project_writer(self.root):
+            if file_digest(self.root) != based_on:
+                raise UserError("registration/photogrammetry.json changed during confirmation. Read file… again.")
+            out = save_photogrammetry(self.root, PhotoSet(points), inputs=record_inputs(self.root, records))
         self.win.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
                         + self._match_note())
         self.win.files.inputs_changed()

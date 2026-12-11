@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import shutil
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cloudet.core.calculation_errors import CalculationRefused
@@ -120,12 +121,17 @@ def read_record(path: str | Path, kind: RecordFormat, *, contents: bytes | None 
 
 
 def write_record(path: str | Path, kind: RecordFormat, body: dict, *, root: str | Path | None = None,
-                 created: str | None = None, inputs: Sequence[dict] = (), attachments=None) -> Path:
-    """Validate the existing version, retain old bytes once, then publish the new record."""
+                 created: str | None = None, inputs: Sequence[dict] = (), attachments=None,
+                 backup_previous: bool = False) -> Path:
+    """Preserve the legacy version and, when requested, back up the current record before writing."""
     path = Path(path)
     doc = record_document(kind, body, created=created, inputs=inputs)
     with project_writer(root if root is not None else path.parent):
         preserve_legacy_record(path, kind, attachments=attachments)
+        if backup_previous and path.is_file():
+            backup = path.with_name(path.name + ".bak")
+            with path.open("rb") as current:
+                write_atomic(backup, lambda output: shutil.copyfileobj(current, output), sync=True)
         return write_json_atomic(path, doc, sync=True)
 
 

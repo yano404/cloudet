@@ -65,13 +65,12 @@ Observations can also be imported from CSV / pasted spreadsheet text with
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from cloudet.data.files import project_writer, read_json, write_atomic
+from cloudet.data.files import project_writer, read_json
 from cloudet.data.record_validation import validate_position_links
-from cloudet.data.records import UnsupportedRecord, preserve_legacy_record
+from cloudet.data.records import UnsupportedRecord
 from cloudet.data.formats import MARKERS, load_payload, store_payload
 
 __all__ = [
@@ -212,16 +211,10 @@ def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
     path = markers_path(project_dir)
     document = markers_doc(markers)
     with project_writer(project_dir):
-        if path.is_file():
-            preserve_legacy_record(path, MARKERS)
-            same = load_payload(path, MARKERS) == document
-            if same and "format" in read_json(path):
-                return path
-            if not same:
-                backup = path.with_name(path.name + ".bak")
-                with path.open("rb") as current:
-                    write_atomic(backup, lambda output: shutil.copyfileobj(current, output), sync=True)
-        return store_payload(path, MARKERS, document, root=project_dir)
+        same = path.is_file() and load_payload(path, MARKERS) == document
+        if same and "format" in read_json(path):
+            return path
+        return store_payload(path, MARKERS, document, root=project_dir, backup_previous=not same)
 
 
 class ChangedMeanwhile(ValueError):

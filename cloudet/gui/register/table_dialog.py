@@ -323,6 +323,8 @@ class TableDialog(QDialog):
             self.photo.set_rows(kept + new)
             self.recheck()
             return f"{len(new)} point(s) from {source} (the same names replaced; checked below)"
+        if not text.strip():
+            raise UserError("The table contains no rows.")
         from cloudet.register.reference_points import import_world, parse_rows
         from cloudet.data.references import import_table
 
@@ -342,8 +344,6 @@ class TableDialog(QDialog):
 
     def paste(self, kind: str) -> None:
         text = QApplication.clipboard().text()
-        if not text.strip():
-            raise UserError("the clipboard has no rows")
         self.summary.setText(self.add_text(kind, text, source="pasted"))
 
     def read_file(self, kind: str) -> None:

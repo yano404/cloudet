@@ -24,6 +24,7 @@ PHOTOGRAMMETRY_VERSION = 1
 
 
 PHOTOGRAMMETRY_FILE = "photogrammetry.json"
+_NO_TEXT_POINTS = "The table contains no photogrammetry points."
 
 
 UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "um": 1e-3, "µm": 1e-3, "in": 25.4}
@@ -153,7 +154,8 @@ def save_photogrammetry(root: str | Path, points: PhotoSet, *, edits: list | Non
     doc["points"] = [_point_to_json(p) for p in points.points]
     if edits:
         doc["edits"] = list(edits)
-    return store_payload(photogrammetry_path(root), PHOTOGRAMMETRY, doc, root=root, inputs=inputs)
+    return store_payload(photogrammetry_path(root), PHOTOGRAMMETRY, doc, root=root, inputs=inputs,
+                         backup_previous=True)
 
 
 def load_photogrammetry(root: str | Path) -> PhotoSet | None:
@@ -224,10 +226,11 @@ def parse_photogrammetry_text(text: str, *, units: str = "mm") -> list[PhotoPoin
     (read in mm); sigmas in mm."""
     unit = _unit_mm(units)
     sample = text.lstrip("\ufeff").strip()
-    if not sample:
-        return []
-    delim = "\t" if "\t" in sample.splitlines()[0] else ","
+    first_line = sample.partition("\n")[0]
+    delim = "\t" if "\t" in first_line else ","
     rows = [[c.strip() for c in r] for r in csv.reader(io.StringIO(sample), delimiter=delim) if any(c.strip() for c in r)]
+    if not rows:
+        raise ValueError(_NO_TEXT_POINTS)
     if len(rows[0]) >= 4 and _is_number(rows[0][1]):
         cols = {"name": 0, "x": 1, "y": 2, "z": 3}
         body = rows
@@ -246,6 +249,8 @@ def parse_photogrammetry_text(text: str, *, units: str = "mm") -> list[PhotoPoin
             raise ValueError(f"missing column(s): {', '.join(missing)}. Headers found: {found}. "
                              f"Accepted (case, spaces and units in brackets ignored): {accepted}")
         body = rows[1:]
+    if not body:
+        raise ValueError(_NO_TEXT_POINTS)
 
     def cell(row, key):
         i = cols.get(key)

@@ -142,6 +142,42 @@ def test_without_a_name_column_the_error_lists_the_headers_found_and_accepted():
     assert "point_label" in msg and "label" in msg      # what is accepted
 
 
+@pytest.mark.parametrize("text", ["", "name,x,y,z\n", ",,,\n"])
+def test_empty_import_preserves_the_saved_points(tmp_path, capsys, text):
+    from cloudet.cli import main
+    from cloudet.data.photogrammetry import photogrammetry_path
+
+    source = tmp_path / "points.csv"
+    command = ["photogrammetry", str(tmp_path), "import", str(source)]
+    source.write_text("name,x,y,z\nP1,1,2,3\n")
+    assert main(command) == 0
+    target = photogrammetry_path(tmp_path)
+    saved = target.read_bytes()
+
+    source.write_text(text)
+    assert main(command) == 1
+    assert "no photogrammetry points" in capsys.readouterr().err
+    assert target.read_bytes() == saved
+    assert not target.with_suffix(".json.bak").exists()
+
+
+def test_replacing_imported_points_backs_up_the_previous_record(tmp_path):
+    from cloudet.cli import main
+    from cloudet.data.photogrammetry import photogrammetry_path
+
+    source = tmp_path / "points.csv"
+    command = ["photogrammetry", str(tmp_path), "import", str(source)]
+    source.write_text("P1,1,2,3\n")
+    assert main(command) == 0
+    target = photogrammetry_path(tmp_path)
+    saved = target.read_bytes()
+
+    source.write_text("P2,4,5,6\n")
+    assert main(command) == 0
+    assert target.with_suffix(".json.bak").read_bytes() == saved
+    assert load_photogrammetry(tmp_path).points[0].name == "P2"
+
+
 def test_dx_is_not_taken_for_a_sigma():
     (p,) = parse_photogrammetry_text("name,x,y,z,dx,dy,dz\nA,1,2,3,0.5,0.5,0.5\n")
     assert p.covariance is None and p.sigma_mm is None

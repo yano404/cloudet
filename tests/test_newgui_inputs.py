@@ -142,6 +142,45 @@ def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_pa
 
 
 @pytest.mark.rendering
+def test_read_file_rejects_a_header_without_points(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from cloudet.data.photogrammetry import photogrammetry_path
+
+    source = tmp_path / "empty.csv"
+    source.write_text("name,x,y,z\n")
+    target = photogrammetry_path(window.project_state.view.root)
+    before = target.read_bytes()
+    dialogs = []
+    window.run_dialog = _accept(dialogs)
+    window.raise_errors = False
+    monkeypatch.setattr(window, "ask_open_file", lambda *_args: str(source))
+
+    table = window.register_panes.table
+    table.filter_buttons["photogrammetry"].click()
+    table.input_buttons["Read file…"][0].click()
+
+    warning, = window.findChildren(QMessageBox)
+    assert "no photogrammetry points" in warning.text()
+    warning.close()
+    assert dialogs == []
+    assert target.read_bytes() == before
+
+
+@pytest.mark.rendering
+@pytest.mark.parametrize("text", ["", "name,x,y,z\n"])
+def test_paste_rejects_a_table_without_points(window, text):
+    from cloudet.gui.register.table_dialog import TableDialog
+
+    dialog = TableDialog(window, window.register_panes.inputs, "photogrammetry")
+    before = dialog.photo.rows()
+    with pytest.raises(ValueError, match="no photogrammetry points"):
+        dialog.add_text("photogrammetry", text, source="pasted")
+    assert dialog.photo.rows() == before
+    dialog.close()
+
+
+@pytest.mark.rendering
 def test_a_probe_value_with_sigma_per_axis_is_an_error_on_its_row_only(window):
     from cloudet.register.reference_points import load_reference_points
 
