@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 
 from cloudet.core.array_backend import get_context
-from cloudet.core.plane import Plane
+from cloudet.core.plane_geometry import Plane, inplane_basis
 
 __all__ = ["residual_uv_map", "grid_bins_for_span"]
 
@@ -30,18 +30,6 @@ def grid_bins_for_span(
     if not np.isfinite(span_mm) or span_mm <= 0.0:
         return int(min_bins)
     return int(np.clip(int(np.ceil(float(span_mm) / bs)), min_bins, max_bins))
-
-
-def _seed_inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Any orthonormal in-plane frame; orientation is arbitrary."""
-    n = np.asarray(normal, dtype=np.float64)
-    a = np.array([1.0, 0.0, 0.0])
-    if abs(n @ a) > 0.9:
-        a = np.array([0.0, 1.0, 0.0])
-    u = np.cross(n, a)
-    u /= np.linalg.norm(u)
-    v = np.cross(n, u)
-    return u, v
 
 
 def _drop_interior(pts: np.ndarray) -> np.ndarray:
@@ -159,7 +147,7 @@ def _aligned_inplane_basis(
     """
     pts = np.asarray(pts, dtype=np.float64)
     center = pts.mean(axis=0)
-    u0, v0 = _seed_inplane_basis(normal)
+    u0, v0 = inplane_basis(np.asarray(normal, dtype=np.float64))
     if len(pts) < 3:
         if return_coords:
             zeros = np.zeros(len(pts), dtype=np.float64)
@@ -223,7 +211,7 @@ def _align_inplane_frame(
     u = u_src - (u_src @ n) * n
     un = float(np.linalg.norm(u))
     if un < 1e-12:
-        return _seed_inplane_basis(n)
+        return inplane_basis(np.asarray(n, dtype=np.float64))
     u = u / un
     v = np.cross(n, u)
     v = v / np.linalg.norm(v)

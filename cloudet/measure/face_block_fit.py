@@ -6,7 +6,7 @@ import numpy as np
 
 from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.cell_means import cell_means
-from cloudet.core.mainplane import inplane_basis
+from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.plane import Plane, fit_plane_lsq
 
 BLOCK_WIDTH_MM = 50.0  # Width of each square of approximately independent residuals.

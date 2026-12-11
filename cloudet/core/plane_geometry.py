@@ -9,6 +9,17 @@ from cloudet.core.array_backend import ArrayContext, get_context
 from cloudet.core.constants import PLANE_SCATTER_CHUNK_POINTS
 
 
+def inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return a deterministic orthonormal basis for a plane with a unit normal."""
+    axis = np.array([1.0, 0.0, 0.0])
+    if abs(normal @ axis) > 0.9:
+        axis = np.array([0.0, 1.0, 0.0])
+    u = np.cross(normal, axis)
+    u /= np.linalg.norm(u)
+    v = np.cross(normal, u)
+    return u, v
+
+
 @dataclass(frozen=True)
 class Plane:
     """Plane in Hesse normal form: normal . x + d = 0, |normal| = 1."""

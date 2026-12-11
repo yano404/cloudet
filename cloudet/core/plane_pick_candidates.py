@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 from cloudet.core.array_backend import DevicePoints, get_context
-from cloudet.core.mainplane import inplane_basis, label_components
+from cloudet.core.mainplane import label_components
+from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.plane import Plane, fit_plane_lsq, run_ransac
 
 

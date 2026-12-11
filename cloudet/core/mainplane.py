@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.array_backend import DevicePoints, get_context
 from cloudet.core.plane import FitResult, Plane, robust_fit_plane, run_ransac
 
@@ -75,16 +76,6 @@ class MainPlaneResult:
     @property
     def n_main(self) -> int:
         return int(np.count_nonzero(self.main_mask))
-
-
-def inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    a = np.array([1.0, 0.0, 0.0])
-    if abs(normal @ a) > 0.9:
-        a = np.array([0.0, 1.0, 0.0])
-    u = np.cross(normal, a)
-    u /= np.linalg.norm(u)
-    v = np.cross(normal, u)
-    return u, v
 
 
 def label_components(occupied: np.ndarray) -> np.ndarray:

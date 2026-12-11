@@ -119,58 +119,16 @@ def robust_fit_plane(
         if np.count_nonzero(fit_mask) < 3:
             raise ValueError("need at least 3 points in fit_mask")
 
-    if device_points is not None:
-        ctx = device_points.ctx
-        if ctx.name == "numpy":
-            return _robust_fit_plane_cpu(
-                points,
-                threshold,
-                sigma_factor,
-                max_iterations,
-                init,
-                min_inlier_fraction,
-                fit_mask=fit_mask,
-                max_fit_points=max_fit_points,
-                seed=seed,
-            )
-        return _robust_fit_plane_cupy(
-            points,
-            threshold,
-            sigma_factor,
-            max_iterations,
-            init,
-            min_inlier_fraction,
-            ctx,
-            pts_dev=device_points.pts,
-            fit_mask=fit_mask,
-            max_fit_points=max_fit_points,
-            seed=seed,
-        )
-
-    ctx = get_context(compute_backend, n_points=n)
-    if ctx.name == "numpy":
+    context = device_points.ctx if device_points is not None else get_context(compute_backend, n_points=n)
+    if context.name == "numpy":
         return _robust_fit_plane_cpu(
-            points,
-            threshold,
-            sigma_factor,
-            max_iterations,
-            init,
-            min_inlier_fraction,
-            fit_mask=fit_mask,
-            max_fit_points=max_fit_points,
-            seed=seed,
+            points, threshold, sigma_factor, max_iterations, init, min_inlier_fraction,
+            fit_mask=fit_mask, max_fit_points=max_fit_points, seed=seed,
         )
     return _robust_fit_plane_cupy(
-        points,
-        threshold,
-        sigma_factor,
-        max_iterations,
-        init,
-        min_inlier_fraction,
-        ctx,
-        fit_mask=fit_mask,
-        max_fit_points=max_fit_points,
-        seed=seed,
+        points, threshold, sigma_factor, max_iterations, init, min_inlier_fraction, context,
+        pts_dev=None if device_points is None else device_points.pts,
+        fit_mask=fit_mask, max_fit_points=max_fit_points, seed=seed,
     )
 
 
