@@ -81,7 +81,7 @@ class ProjectFiles:
         from cloudet.data.position_migration import load_position_catalog
         from cloudet.data.references import load_references
         from cloudet.data.scans import ScanSet
-        from cloudet.data.store import load_settings
+        from cloudet.data.settings import load_settings
         from cloudet.register.overlaps import read_index
 
         root = self.state.view.root

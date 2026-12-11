@@ -84,7 +84,7 @@ def _cones_edges(root: Path, params, markers):
 def compare_centres(root: str | Path, params=None) -> CentreComparison:
     """See the module docstring. Needs ``photogrammetry.json`` and its
     matches, and markers.json written with Detect's centres."""
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.data.markers import load_markers
     from cloudet.data.photo_matches import checked_pairs, load_matches
     from cloudet.data.photogrammetry import load_photogrammetry

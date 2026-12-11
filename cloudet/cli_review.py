@@ -16,7 +16,7 @@ def _display_points(root: Path, scans) -> dict:
     """The scans' display points as the GUI holds them (registered; capped as overlays), from their caches."""
     import numpy as np
 
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.data.scan_projects import scan_display_xyz
     from cloudet.data.pose_files import load_pose_covariance
     from cloudet.data.scans import load_scans

@@ -109,7 +109,7 @@ def _edit_objects(root, op, target, value, at):
         objs.set_face_photo_use(target, name, use, at=at)
     elif op in ("apply split", "reject split"):
         from cloudet.register.plane_levels import level_proposals
-        from cloudet.data.store import load_settings
+        from cloudet.data.settings import load_settings
         from cloudet.data.photogrammetry import load_photogrammetry
 
         points = load_photogrammetry(root)

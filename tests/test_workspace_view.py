@@ -12,7 +12,7 @@ from photo_testbed import make_photo_window, mark_window, qapp  # noqa: F401 - f
 def test_mark_saves_when_3d_is_unavailable(qtbot, make_photo_window, monkeypatch):
     from PySide6.QtWidgets import QLabel
 
-    from cloudet.data.store import load_group_doc
+    from support import load_group_doc
     from cloudet.gui.common import render_surface
 
     def unavailable(*args, **kwargs):

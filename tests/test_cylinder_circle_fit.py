@@ -9,7 +9,8 @@ import pytest
 from cloudet.core.circle import Circle, robust_fit_circle
 from cloudet.core.cylinder import Cylinder, distances_to_axis, refine_cylinder_geometric
 from cloudet.core.picking import PickParams
-from cloudet.data.store import SourceInfo, load_fitted_circle, save_manifest
+from cloudet.data.group_fits import load_group_fit
+from cloudet.data.manifest import SourceInfo, save_manifest
 from cloudet.data.schema import circle_from_json, circle_to_json
 from support import save_group
 from support import read_project_json
@@ -173,12 +174,8 @@ def test_circle_json_roundtrip(tmp_path):
         fit_summary=fit,
     )
     save_manifest(tmp_path, SourceInfo(path="s.ply", n_points=100), params, n_groups=1)
-    loaded_r = load_fitted_circle(tmp_path, name="bore")
-    assert loaded_r.circle.diameter_mm == pytest.approx(50.0)
     doc = read_project_json(tmp_path / "groups" / "group_000.json")
     assert "circles" in doc["fit"]
-
-    from cloudet.data.store import load_group_fit
 
     restored = load_group_fit(tmp_path, 0)
     assert restored is not None
@@ -186,12 +183,12 @@ def test_circle_json_roundtrip(tmp_path):
     assert restored["circles"][0]["diameter_mm"] == pytest.approx(50.0)
 
 
-def test_load_fitted_circle_by_index(tmp_path):
+def test_saved_circles_keep_their_indices(tmp_path):
     from cloudet.core.circle import Circle
     from cloudet.data.schema import circle_to_json
-    from cloudet.data.store import load_fitted_circle, save_manifest
+    from cloudet.data.manifest import save_manifest
     from support import save_group
-    from cloudet.data.store import SourceInfo
+    from cloudet.data.manifest import SourceInfo
     from cloudet.core.picking import PickParams
 
     pts = np.zeros((30, 3), dtype=np.float64)
@@ -210,16 +207,13 @@ def test_load_fitted_circle_by_index(tmp_path):
         detection=PickParams(), fit_summary=fit,
     )
     save_manifest(tmp_path, SourceInfo(path="s.ply", n_points=30), PickParams(), n_groups=1)
-    r0 = load_fitted_circle(tmp_path, name="face", circle_index=0)
-    r1 = load_fitted_circle(tmp_path, name="face", circle_index=1)
-    assert r0.circle.diameter_mm == pytest.approx(40.0)
-    assert r1.circle.diameter_mm == pytest.approx(55.0)
-    assert r1.circle_index == 1
+    circles = load_group_fit(tmp_path, 0)["circles"]
+    assert {circle["circle_index"]: circle["diameter_mm"] for circle in circles} == {0: 40.0, 1: 55.0}
 
 
 def test_circle_inlier_indices_roundtrip(tmp_path):
     """Circle inliers persist like plane ``*_p*_indices.npy``."""
-    from cloudet.data.store import load_group_fit
+    from cloudet.data.group_fits import load_group_fit
     from support import load_inlier_indices
 
     pts = _circle_cloud(n=120, seed=9)

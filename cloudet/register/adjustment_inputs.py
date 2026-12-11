@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.se3 import rotate_vector, transform_point
-from cloudet.data.store import PositionRegistrationParams, RegistrationParams, with_registration_changes
+from cloudet.data.settings import PositionRegistrationParams, RegistrationParams, with_registration_changes
 from cloudet.register.adjust import Adjustment, adjust
 from cloudet.data.markers import MarkerSet, load_markers
 from cloudet.data.observation_ownership import resolve_position_cones

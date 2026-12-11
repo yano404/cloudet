@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.store import RegistrationParams
+from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjust import UndeterminedScans
 from cloudet.register.adjustment_inputs import adjustment_inputs
 from cloudet.register.constants import OVERLAP_MIN_SHARE

@@ -9,13 +9,9 @@ from typing import Any, Protocol
 import numpy as np
 from cloudet.data.files import reserve_number
 from cloudet.data.group_files import commit_groups, scan_group_files, warn_unreadable
-from cloudet.data.store import (
-    SourceInfo,
-    load_group_fit,
-    load_group_indices,
-    save_manifest,
-    stage_group,
-)
+from cloudet.data.group_fits import load_group_fit
+from cloudet.data.group_storage import load_group_indices, stage_group
+from cloudet.data.manifest import SourceInfo, save_manifest
 from cloudet.data.layout import scan_dir
 from cloudet.data.osfiles import glob_files
 from cloudet.mark.group_state import (Group, GroupSummary, LoadedScan, log, thaw)

@@ -8,7 +8,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.data.store import RegistrationParams
+from cloudet.data.settings import RegistrationParams
 from cloudet.register.centres import compare_centres, format_comparison
 from cloudet.data.markers import MarkerSet, load_markers, save_markers
 from cloudet.register.photo_matching import match_project

@@ -126,7 +126,7 @@ def test_matching_again_keeps_the_pairs_made_by_hand_and_their_notes(tmp_path):
 
 def test_overlap_rows_say_what_the_next_adjust_does_and_where_the_adjustment_in_use_differs():
     from cloudet.gui.register.overlap_rows import overlap_rows
-    from cloudet.data.store import RegistrationParams
+    from cloudet.data.settings import RegistrationParams
     from cloudet.data.overlap_exclusions import EdgeExclusion
 
     edges = sample_edges({("scan_8", "scan_11"): (40, 9000), ("scan_13", "scan_12"): (30, 8000),
@@ -231,7 +231,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     from PySide6.QtWidgets import QInputDialog
 
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
 
     w = window
     tab = w.register_panes.objects_tab
@@ -399,7 +399,7 @@ def test_the_window_saves_reference_points_only_over_what_it_read(window):
 
 @pytest.mark.rendering
 def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_action(qtbot, window, qapp, monkeypatch):
-    from cloudet.data.store import load_settings, save_settings
+    from cloudet.data.settings import load_settings, save_settings
     from cloudet.register import overlaps as edges_mod
 
     w = window
@@ -650,7 +650,7 @@ def test_name_pattern_field_inserts_at_the_cursor_and_updates_the_preview(qtbot,
 
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
     from support import sample_name_rules
-    from cloudet.data.store import CloudetSettings
+    from cloudet.data.settings import CloudetSettings
 
     dlg = NameRulesDialog(None, CloudetSettings(name_rules=sample_name_rules()),
                           ["ZBL1D21", "ZBL1-D21"])
@@ -729,10 +729,10 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
     import cloudet.register.plane_levels as levels
     import cloudet.register.object_inputs_view as project
     import cloudet.data.objects as objects
-    from cloudet.data import photogrammetry
+    from cloudet.data import photo_matches
     from cloudet.register import photo_matching as photo
     from cloudet.gui.register.settings import settings_effects
-    from cloudet.data.store import CloudetSettings
+    from cloudet.data.settings import CloudetSettings
     from cloudet.data.scans import ScanSet
 
     before = CloudetSettings()
@@ -743,7 +743,7 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
                       step_plane_mm=2., step_parallel_deg=2., step_line_mm=3., suspect_p=.02, strong_p=.002,
                       same_plane_mm=4., same_plane_deg=11.))
     pairs = [SimpleNamespace(photo="P", marker="S", distance_mm=1.6)]
-    monkeypatch.setattr(photogrammetry, "load_matches", lambda *_: SimpleNamespace(used_pairs=lambda: pairs))
+    monkeypatch.setattr(photo_matches, "load_matches", lambda *_: SimpleNamespace(used_pairs=lambda: pairs))
     monkeypatch.setattr(photo, "match_project", lambda root, params, *, near_mm, save: (
         SimpleNamespace(used_pairs=lambda: [SimpleNamespace(photo="P", marker=str(params.photogrammetry_match_mm))])
         if not save else pytest.fail("a count must not save matches")))
@@ -1011,7 +1011,7 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
 def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
     from types import SimpleNamespace
 
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
 
     w = window
     view = w.register_panes.face_review

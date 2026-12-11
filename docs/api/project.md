@@ -9,7 +9,7 @@ On-disk project layout: manifest, settings, groups, and spatial caches.
   groups/group_000.json + group_000_s<G>.ply / _indices.npy / _p0_indices.npy ...
 ```
 
-- [`store`](project-store.md) — settings, manifest, group save/load
+- [Project records](project-store.md) — settings, manifest, group save/load
 - [`schema`](project-schema.md) — plane JSON + recipe/geometry migration
 - [`groups`](project-groups.md) — load saved groups
 - [`spatial_cache`](project-spatial-cache.md) — voxel / display caches

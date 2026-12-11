@@ -194,7 +194,7 @@ def project_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> 
 
 def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> ProjectView:
     """Use the face memberships explicitly recorded in the objects."""
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
 
     view = project_inputs(root, photo_csv=photo_csv)
     view.problems = view.objects.problems()

@@ -13,7 +13,7 @@ from cloudet.core.array_backend import set_default_backend
 from cloudet.core.neighbors import resolve_display_backend
 from cloudet.data.display_points import prepare_display_points
 from cloudet.data.spatial_cache import display_key
-from cloudet.data.store import CloudetSettings
+from cloudet.data.settings import CloudetSettings
 from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.gui.common.settings_draft import SettingsDraft
 from cloudet.gui.mark.detection_form import DetectionForm

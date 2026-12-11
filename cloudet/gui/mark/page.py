@@ -14,7 +14,7 @@ from cloudet.gui.mark.face import Face
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.mark.job_inputs import MarkInputs
 from cloudet.core.array_backend import set_default_backend
-from cloudet.data.store import load_manifest
+from cloudet.data.manifest import load_manifest
 from cloudet.data.spatial_cache import display_key
 from cloudet.gui.mark.feedback import MarkFeedback
 from cloudet.gui.mark.state import MarkState

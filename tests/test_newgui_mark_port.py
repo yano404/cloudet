@@ -284,7 +284,7 @@ def _saved_sticker(win):
 def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_from):
     from PySide6.QtWidgets import QMessageBox
 
-    from cloudet.data.store import load_group_doc
+    from support import load_group_doc
     from cloudet.data.markers import load_markers
     from cloudet.gui.mark import sticker_panel as scans_panel
 
@@ -355,7 +355,7 @@ def _assert_deleted_sticker_is_out_of_register(win):
 def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
-    from cloudet.data.store import load_group_doc
+    from support import load_group_doc
     from cloudet.data.markers import load_markers
 
     win = mark_export_window
@@ -400,7 +400,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
 
     from cloudet.gui.common.job_queue import JobQueue
     from cloudet.gui.window import NewWindow
-    from cloudet.data.store import load_group_doc
+    from support import load_group_doc
     from cloudet.data.markers import load_markers
     from cloudet.gui.mark import sticker_panel as scans_panel
     from cloudet.gui.common.errors import UserError
@@ -450,7 +450,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
 
 
 def test_save_all_saves_the_deletion_of_the_last_group(mark_export_window):
-    from cloudet.data.store import load_group_doc
+    from support import load_group_doc
 
     window = mark_export_window
     group_id = _saved_sticker(window)
@@ -515,7 +515,7 @@ def test_dirty_badge_stays_with_the_edited_scan(picked_in_first_scan):
 
 
 def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_export_window, monkeypatch):
-    from cloudet.data.store import load_group_doc
+    from support import load_group_doc
     from cloudet.data.markers import load_markers
     from cloudet.gui.mark import sticker_panel as scans_panel
     from cloudet.gui.common.errors import UserError
@@ -547,7 +547,7 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
 def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
-    from cloudet.data.store import load_group_doc
+    from support import load_group_doc
     from cloudet.data.markers import load_markers
 
     win = mark_window

@@ -534,7 +534,7 @@ def test_photogrammetry_points_of_unknown_stickers_are_left_out():
 
 from dataclasses import replace  # noqa: E402
 
-from cloudet.data.store import RegistrationParams  # noqa: E402
+from cloudet.data.settings import RegistrationParams  # noqa: E402
 from cloudet.data.markers import save_markers  # noqa: E402
 from cloudet.register.photo_matching import match_project  # noqa: E402
 from cloudet.data.registration_files import load_registration# noqa: E402
@@ -767,7 +767,7 @@ def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivit
 
 
 def test_observations_omit_only_points_assigned_to_the_excluded_objects(tmp_path):
-    from cloudet.data.store import RegistrationParams
+    from cloudet.data.settings import RegistrationParams
     from cloudet.data.markers import MarkerSet, Observation
     from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
     from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry

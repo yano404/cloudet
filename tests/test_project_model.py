@@ -726,7 +726,7 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
     """
     import json
 
-    from cloudet.data.store import load_group_docs
+    from support import load_group_docs
     from support import load_scan_docs
 
     points, gdir = _saved_scan(tmp_path)
@@ -749,7 +749,7 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
 
 def test_inlier_positions_match_the_reference_lookup(tmp_path):
     """load_group_fit maps saved inliers to group positions exactly as the dict lookup did."""
-    from cloudet.data.store import load_group_fit
+    from cloudet.data.group_fits import load_group_fit
     from support import save_group
 
     rng = np.random.default_rng(4)
@@ -859,7 +859,7 @@ def test_save_reads_the_source_before_touching_groups(tmp_path):
 def test_manifest_failure_after_the_swap_does_not_fail_the_save(tmp_path, monkeypatch, caplog):
     import cloudet.mark.group_repository as repository
     from cloudet.core.picking import PickParams
-    from cloudet.data.store import SourceInfo
+    from cloudet.data.manifest import SourceInfo
 
     points, gdir = _saved_scan(tmp_path)
     repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points,

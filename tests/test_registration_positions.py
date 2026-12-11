@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
-from cloudet.data.store import PositionRegistrationParams, RegistrationParams
+from cloudet.data.settings import PositionRegistrationParams, RegistrationParams
 from cloudet.register.adjust import PairEdge, adjust
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.observation_ownership import resolve_position_cones

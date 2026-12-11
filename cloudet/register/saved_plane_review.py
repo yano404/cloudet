@@ -109,7 +109,7 @@ def evaluate_faces(
     along the normal and its breakdown (see the module docstring), from the
     project's saved registration. ``params``: RegistrationParams (default:
     the project's settings); ``face_sigma_mm`` defaults to its ``face_sigma_mm``."""
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
 
     root = Path(root)
     params = params or load_settings(root).registration

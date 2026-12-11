@@ -93,7 +93,7 @@ def _not_exported(root: Path, scans) -> list[dict]:
 
 def registration_report(root: str | Path, params=None, *, previous: dict | None = None) -> dict:
     """The report (JSON-able) of the project's saved registration."""
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.register.adjust import adjust
     from cloudet.data.markers import MarkerSet, load_markers
     from cloudet.data.registration_files import load_registration

@@ -79,7 +79,7 @@ def test_group_readers_ignore_junk(tmp_path):
 
 def test_saving_groups_takes_junk_for_no_group_file_and_leaves_it(tmp_path):
     from cloudet.data.group_files import parse_name
-    from cloudet.data.store import load_group_indices
+    from cloudet.data.group_storage import load_group_indices
     from support import save_group
 
     pts = np.zeros((4, 3))

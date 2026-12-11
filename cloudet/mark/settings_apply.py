@@ -11,7 +11,7 @@ from dataclasses import dataclass, fields
 from typing import Any
 
 from cloudet.core.picking import PickParams
-from cloudet.data.store import ViewSettings
+from cloudet.data.settings import ViewSettings
 
 __all__ = ["ApplySideEffects", "classify_settings_apply", "values_equal"]
 

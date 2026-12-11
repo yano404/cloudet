@@ -10,7 +10,7 @@ from functools import cached_property
 from typing import Any
 import numpy as np
 from cloudet.data.files import json_bytes
-from cloudet.data.store import jsonable_fit_summary
+from cloudet.data.group_storage import jsonable_fit_summary
 
 
 log = logging.getLogger(__name__)

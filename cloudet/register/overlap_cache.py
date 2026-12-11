@@ -19,7 +19,7 @@ from pathlib import Path
 
 from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
-from cloudet.data.store import RegistrationParams
+from cloudet.data.settings import RegistrationParams
 from cloudet.data.scans import Scan, load_scans, resolve_cloud_path
 
 __all__ = ["EdgeFreshness", "ReusableEdges", "edge_freshness", "reusable_edges", "same_cloud", "scan_cloud_identity"]

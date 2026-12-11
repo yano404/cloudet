@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.data.rules import RuleValues
-from cloudet.data.store import RegistrationParams, load_settings
+from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsDraft, SettingsRefresh
 

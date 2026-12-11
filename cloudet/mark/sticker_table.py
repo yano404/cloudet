@@ -121,7 +121,7 @@ def sticker_table(
     circles = []
     skipped: list[str] = []
     held: list[str] = []  # scans with a group that cannot be read: their stickers in markers.json kept as they are
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
 
     centre_warning_mm = load_settings(root).markers.centre_warning_mm
     for sid in scan_ids:

@@ -51,7 +51,7 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
     from cloudet.core.neighbors import VoxelHashGrid
     from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
     from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.data.scans import Scan, ScanSet
     from cloudet.data.scans import resolve_cloud_path
     from cloudet.data.layout import scan_dir

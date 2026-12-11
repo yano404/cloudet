@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from cloudet.core.picking import PickParams
-from cloudet.data.store import ViewSettings
+from cloudet.data.settings import ViewSettings
 from cloudet.mark.settings_apply import classify_settings_apply
 
 

@@ -8,7 +8,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.data.store import RegistrationParams
+from cloudet.data.settings import RegistrationParams
 from support import save_group
 from support import read_project_json
 from cloudet.register.fitted_face_inputs import load_face_planes

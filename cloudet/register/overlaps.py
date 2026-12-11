@@ -21,7 +21,7 @@ from cloudet.core.calculation_errors import CalculationRefused
 
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.core.plyio import read_ply_xyz, validate_xyz
-from cloudet.data.store import RegistrationParams
+from cloudet.data.settings import RegistrationParams
 from cloudet.data.files import (
     FileLock,
     project_reader,

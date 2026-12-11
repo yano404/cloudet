@@ -7,7 +7,7 @@ from dataclasses import replace
 
 
 def _new_window_saves_its_row(root):
-    from cloudet.data.store import load_settings, save_settings
+    from cloudet.data.settings import load_settings, save_settings
 
     s = load_settings(root)
     save_settings(root, replace(s, registration=replace(s.registration, use_edges=False, hold_photogrammetry=True,
@@ -15,16 +15,15 @@ def _new_window_saves_its_row(root):
 
 
 def test_the_settings_form_saves_only_its_sections(tmp_path):
-    from cloudet.data.store import CloudetSettings, load_settings, save_settings, save_settings_sections
+    from cloudet.data.settings import CloudetSettings, load_settings, save_settings, save_settings_changes
 
     save_settings(tmp_path, CloudetSettings())
-    mine = load_settings(tmp_path)  # the old window's settings in memory
+    before = load_settings(tmp_path)
+    mine = replace(before, detection=replace(before.detection, local_radius_mm=7.0),
+                   features=replace(before.features, height_mm=1.234))
     _new_window_saves_its_row(tmp_path)
-    mine.detection = replace(mine.detection, local_radius_mm=7.0)
-    mine.features = replace(mine.features, height_mm=1.234)  # Feature's height, saved by Save as Default too
-    from cloudet.data.store import SETTINGS_SECTIONS
 
-    save_settings_sections(tmp_path, mine, [s for s in SETTINGS_SECTIONS if s != "registration"])
+    save_settings_changes(tmp_path, before, mine, sections=("detection", "features"))
     got = load_settings(tmp_path)
     assert got.detection.local_radius_mm == 7.0 and got.features.height_mm == 1.234
     assert got.registration.use_edges is False

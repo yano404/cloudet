@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from PySide6.QtWidgets import QComboBox
 
-from cloudet.data.store import ViewSettings
+from cloudet.data.settings import ViewSettings
 from cloudet.gui.mark.settings_widgets import decimal_spin_box, integer_spin_box, setting_tip, settings_card, settings_label
 
 

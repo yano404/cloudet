@@ -298,7 +298,7 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
     from cloudet.data.objects import load_objects
     from support import sample_name_rules
-    from cloudet.data.store import CloudetSettings, save_settings
+    from cloudet.data.settings import CloudetSettings, save_settings
 
     w = window
     csv = tmp_path_factory.mktemp("in") / "marker_points.csv"

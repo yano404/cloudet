@@ -10,7 +10,7 @@ import numpy as np
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
 from cloudet.mark.group_model import DiskGroupRepository
 from cloudet.data.cloud_memory_cache import CloudRamCache, cloud_cache_key
-from cloudet.data.store import SourceInfo
+from cloudet.data.manifest import SourceInfo
 from cloudet.data.layout import scan_dir
 from cloudet.data.scan_projects import is_multiscan, is_new_project
 from cloudet.data.scans import resolve_cloud_path

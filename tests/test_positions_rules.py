@@ -16,7 +16,7 @@ from cloudet.data.position_migration import migrate_positions
 from cloudet.data.input_versions import input_versions
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
 from cloudet.data.rules import RuleValues
-from cloudet.data.store import CloudetSettings, RegistrationParams, load_settings, save_settings
+from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings, save_settings
 from cloudet.register.adjust import PairEdge, adjust
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry

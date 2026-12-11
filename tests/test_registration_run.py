@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.store import RegistrationParams, load_settings, save_settings
+from cloudet.data.settings import RegistrationParams, load_settings, save_settings
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.register.run import estimate_overlap, voxel_downsample
 from cloudet.core.se3 import apply, make_transform, so3_exp
@@ -296,7 +296,7 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
     from dataclasses import replace
 
     from cloudet.cli import main
-    from cloudet.data.store import CloudetSettings
+    from cloudet.data.settings import CloudetSettings
 
     root, _ = project
     save_settings(root, CloudetSettings(registration=PARAMS))
@@ -312,7 +312,7 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
 
 def test_cli_leaves_kinds_and_undetermined_scans_out_and_restores_the_previous(project, tmp_path, capsys):
     from cloudet.cli import main
-    from cloudet.data.store import CloudetSettings
+    from cloudet.data.settings import CloudetSettings
 
     root = _with_stickers(project, tmp_path)
     _stickers_of(root, lambda o: o.scan != "c")
@@ -364,7 +364,7 @@ def test_cli_report_alone_says_nothing_was_computed_and_which_edges_are_stale(pr
 
     from cloudet.cli import main
     from cloudet.core.plyio import read_ply_xyz
-    from cloudet.data.store import CloudetSettings
+    from cloudet.data.settings import CloudetSettings
 
     root = tmp_path / "copy"
     shutil.copytree(project[0], root)
@@ -476,7 +476,7 @@ def test_each_part_of_the_sticker_noise_is_held_or_estimated(project, tmp_path, 
 
 def test_cli_holds_a_part_of_the_sticker_noise_for_one_run(project, tmp_path, capsys):
     from cloudet.cli import main
-    from cloudet.data.store import CloudetSettings
+    from cloudet.data.settings import CloudetSettings
 
     root = _with_stickers(project, tmp_path)
     save_settings(root, CloudetSettings(registration=PARAMS))
@@ -896,7 +896,7 @@ def test_the_record_of_overlaps_left_out_is_read_back_and_refuses_what_it_cannot
 
 
 def test_adjust_and_check_leave_a_recorded_overlap_out_and_computing_the_icp_again_keeps_it_out(project, tmp_path):
-    from cloudet.data.store import CloudetSettings
+    from cloudet.data.settings import CloudetSettings
     from cloudet.data.overlap_exclusions import add_edge_exclusion, exclusions_path
     from cloudet.data.registration_files import edges_dir
     from cloudet.register.run import leave_one_out
@@ -940,7 +940,7 @@ def test_check_follows_the_overlaps_the_adjustment_in_use_left_out_not_the_recor
 def test_cli_records_lists_and_removes_overlaps_left_out_and_leaves_one_out_for_a_run(project, tmp_path, capsys):
     from dataclasses import replace
     from cloudet.cli import main
-    from cloudet.data.store import CloudetSettings
+    from cloudet.data.settings import CloudetSettings
     from cloudet.data.overlap_exclusions import load_edge_exclusions
 
     root = _unadjusted(_with_stickers(project, tmp_path))

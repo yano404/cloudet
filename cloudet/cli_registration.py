@@ -148,7 +148,7 @@ def run_register(args) -> int:
     project = Path(args.project_dir)
     import numpy as np
 
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.register.run import (
         UndeterminedScans,
         adjust_project,
@@ -392,7 +392,7 @@ def run_edge_exclusions(args) -> int:
 
 def _run_check(project: Path) -> int:
     """The exact leave-one-out check of the registration in use, saved and listed."""
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.data.registration_files import load_registration
     from cloudet.data.checks import leave_one_out_path
     from cloudet.register.run import leave_one_out

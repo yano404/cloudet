@@ -9,7 +9,7 @@ from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.formats import EDGES, TRANSFORMS, store_payload
 from cloudet.data.scans import Scan, ScanSet, save_scans
-from cloudet.data.store import RegistrationParams
+from cloudet.data.settings import RegistrationParams
 from cloudet.register.overlaps import edge_key
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project

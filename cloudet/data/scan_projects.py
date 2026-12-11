@@ -28,7 +28,7 @@ from cloudet.data.scans import (
 )
 from cloudet.data.display_points import prepare_display_points
 from cloudet.data.spatial_cache import display_key
-from cloudet.data.store import load_manifest
+from cloudet.data.manifest import load_manifest
 
 
 def is_multiscan(root: str | Path) -> bool:
@@ -174,7 +174,7 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
     """
     from cloudet.core.neighbors import VoxelHashGrid
     from cloudet.data.spatial_cache import save_voxel_grid, voxel_grid_cache_fresh
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
 
     settings = settings if settings is not None else load_settings(root, warn=lambda *_: None)
     cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)

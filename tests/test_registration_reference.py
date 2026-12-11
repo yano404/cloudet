@@ -173,7 +173,7 @@ def test_an_observation_nothing_else_checks_is_not_tested():
 # ---------------------------------------------------------------- in a project
 
 
-from cloudet.data.store import RegistrationParams  # noqa: E402
+from cloudet.data.settings import RegistrationParams  # noqa: E402
 from cloudet.data.markers import save_markers  # noqa: E402
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.register.photo_matching import match_project  # noqa: E402
@@ -253,7 +253,7 @@ def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_with_its_
 
 def test_the_saved_tests_and_the_cli_list_the_suspect_points(tmp_path, capsys):
     from cloudet.cli import main
-    from cloudet.data.store import load_settings, save_settings
+    from cloudet.data.settings import load_settings, save_settings
     from cloudet.data.photogrammetry import load_photogrammetry
 
     root = _project(tmp_path)

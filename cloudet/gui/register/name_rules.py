@@ -46,7 +46,7 @@ class NameRules:
     def edit(self) -> None:
         self.window.files.require_editable()
         from cloudet.gui.register.name_rules_dialog import NameRulesDialog
-        from cloudet.data.store import load_settings
+        from cloudet.data.settings import load_settings
 
         if self.window.project_state.view.root is None:
             raise UserError("Open a project to edit its rules.")
@@ -69,7 +69,7 @@ class NameRules:
         from cloudet.gui.register.objects_ops import marker_rows
         from cloudet.register.object_edits import apply_marker_rows
         from cloudet.data.objects import Objects
-        from cloudet.data.store import load_settings, save_settings_changes
+        from cloudet.data.settings import load_settings, save_settings_changes
 
         names, objects = self._name_rules_context()
         current = load_settings(self.window.project_state.view.root, warn=self.window.status)

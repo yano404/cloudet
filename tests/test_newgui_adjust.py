@@ -21,7 +21,7 @@ from cloudet.gui.common.scene_content import CameraFit
 
 @pytest.fixture(scope="module")
 def walls(tmp_path_factory):
-    from cloudet.data.store import CloudetSettings, save_settings
+    from cloudet.data.settings import CloudetSettings, save_settings
     from cloudet.register.overlaps import compute_edges
 
     root = _project(tmp_path_factory.mktemp("walls"))
@@ -57,7 +57,7 @@ def window(qtbot, qapp, project):
 
 
 def test_precheck_says_how_each_scan_is_tied_and_stops_on_an_undetermined_one(project):
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.register.precheck import precheck
 
     params = load_settings(project).registration
@@ -83,7 +83,7 @@ def test_positions_explains_stale_icp(window):
 
 @pytest.mark.rendering
 def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(qtbot, window, qapp):
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
 
     w = window
     assert w.registration.precheck_result.ok and w.register_panes.summary.buttons["Adjust"].isEnabled()
@@ -114,7 +114,7 @@ def test_leaving_overlaps_out_runs_the_precheck_again(qtbot, window, qapp):
 
 @pytest.mark.rendering
 def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(qtbot, window, qapp):
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.data.registration_files import transforms_path
     from cloudet.register.results import adjust_project
 
@@ -241,7 +241,7 @@ def test_findings_list_the_single_tests_by_p():
 def adjusted(qtbot, qapp, project):
     """The walls with a solution in use made before runs were recorded (transforms.json, no run record)."""
     from cloudet.gui.window import NewWindow
-    from cloudet.data.store import load_settings, save_settings
+    from cloudet.data.settings import load_settings, save_settings
     from cloudet.register.results import adjust_project
 
     adjust_project(project, load_settings(project).registration)
@@ -642,7 +642,7 @@ def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(qtbot, adjust
 def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
     from dataclasses import replace as dc_replace
 
-    from cloudet.data.store import load_settings, save_settings
+    from cloudet.data.settings import load_settings, save_settings
 
     w = window
     s = load_settings(w.project_state.view.root)  # the old window saves another setting; this window has not read it
@@ -725,7 +725,7 @@ def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(qtbot, a
 
 
 def test_precheck_lists_the_scans_largest_first_with_their_ties_and_no_mark(project):
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.register.precheck import precheck
 
     pc = precheck(project, load_settings(project).registration, face_cache={})
@@ -738,7 +738,7 @@ def test_precheck_lists_the_scans_largest_first_with_their_ties_and_no_mark(proj
 
 
 def test_an_overlap_is_written_by_the_faces_it_rests_on(project):
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.register.precheck import precheck
 
     cache = {}
@@ -805,7 +805,7 @@ def test_parallel_faces_hold_one_direction_and_shares_are_of_the_whole_overlap()
 
 
 def test_a_broken_cloud_cache_never_stops_the_precheck(project):
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.register.precheck import precheck
 
     for npy in (project / "scans").glob("*/cache/register_v*.npy"):
@@ -832,7 +832,7 @@ def test_one_face_is_written_short_and_the_change_since_the_last_precheck_is_giv
 
 
 def test_the_icp_points_found_again_are_the_icp_s_own(project):
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.register.overlaps import load_edges
     from cloudet.register.overlap_faces import cached_thinned_cloud, icp_points, overlap_faces
     from cloudet.data.scans import load_scans
@@ -853,7 +853,7 @@ def test_the_icp_points_found_again_are_the_icp_s_own(project):
 
 @pytest.mark.rendering
 def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjusted, qapp, monkeypatch):
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.register import face_gap
     from cloudet.register.overlap_faces import named_faces
 
@@ -1106,7 +1106,7 @@ def test_with_icp_overlaps_off_the_tree_and_card_say_so_without_marks(qtbot, adj
 
 
 def test_leaving_an_overlap_out_never_makes_a_precheck_sigma_smaller(project):
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.data.overlap_exclusions import add_edge_exclusion
     from cloudet.register.precheck import precheck
 
@@ -1196,7 +1196,7 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
 @pytest.mark.rendering
 def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import overlap_review
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.register.overlap_faces import FacesFound, OverlapFace
 
     w = adjusted

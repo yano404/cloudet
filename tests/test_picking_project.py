@@ -8,15 +8,9 @@ import pytest
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.picking import PickParams, pick_plane_region
 from cloudet.data.group_files import scan_group_files
-from cloudet.data.store import (
-    CloudetSettings,
-    SourceInfo,
-    load_group_indices,
-    load_settings,
-    load_manifest,
-    save_settings,
-    save_manifest,
-)
+from cloudet.data.group_storage import load_group_indices
+from cloudet.data.manifest import SourceInfo, load_manifest, save_manifest
+from cloudet.data.settings import CloudetSettings, load_settings, save_settings
 from support import load_inlier_indices, save_group
 from support import read_project_json
 
@@ -412,7 +406,7 @@ def test_settings_missing_file_defaults(tmp_path):
 
 def test_legacy_view_compute_backend_migrates_to_detection(tmp_path):
     """Old settings stored compute_backend under view; load into detection."""
-    from cloudet.data.store import ViewSettings
+    from cloudet.data.settings import ViewSettings
 
     doc = {
         "version": 1,

@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.checks import CHECK_FILENAME, retain_check
-from cloudet.data.store import RegistrationParams
+from cloudet.data.settings import RegistrationParams
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.files import (
     capture_reads,

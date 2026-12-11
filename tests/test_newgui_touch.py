@@ -24,7 +24,7 @@ pytestmark = pytest.mark.rendering
 @pytest.fixture(scope="module")
 def walls_with_inputs(tmp_path_factory):
     from cloudet.register.position_edits import edit_position, move_scans
-    from cloudet.data.store import CloudetSettings, save_settings
+    from cloudet.data.settings import CloudetSettings, save_settings
     from cloudet.register.overlaps import compute_edges
     from cloudet.data.markers import MarkerSet, Observation, save_markers
     from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
@@ -190,7 +190,7 @@ def test_every_row_button_and_dialog_of_the_new_window_raises_no_error(qapp, wal
     from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabBar, QToolTip
 
     from cloudet.gui.window import NewWindow
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
 
     def unexpected_cursor(*_):
         pytest.fail("the new window requested a native override cursor")

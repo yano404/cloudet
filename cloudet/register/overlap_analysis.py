@@ -273,7 +273,7 @@ def check_overlap(root: str | Path, a: str, b: str, *, params=None, clouds: dict
     """The overlap check of scans ``a`` and ``b`` of a registered project (read only). ``params``:
     RegistrationParams (default: the project's; block_mm, overlap_mm); ``clouds``: registered-frame
     clouds already read, by scan id (filled with those read here)."""
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.data.pose_files import load_pose_covariance
 
     root = Path(root)

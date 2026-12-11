@@ -108,7 +108,7 @@ class MarkState:
         groups = self.project.mark.groups()
         if not groups:
             return None
-        from cloudet.data.store import load_manifest
+        from cloudet.data.manifest import load_manifest
 
         src_n = ((load_manifest(self.project_dir) or {}).get("source") or {}).get("n_points") \
             if self.project_dir is not None else None

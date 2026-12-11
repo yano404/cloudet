@@ -8,7 +8,7 @@ from typing import Callable
 
 import numpy as np
 
-from cloudet.data.store import RegistrationParams
+from cloudet.data.settings import RegistrationParams
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.records import record_inputs

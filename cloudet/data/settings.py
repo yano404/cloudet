@@ -276,16 +276,6 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
         return merged
 
 
-def save_settings_sections(project_dir: str | Path, settings: CloudetSettings, sections, warn=print) -> Path:
-    """Put the whole of ``sections`` of ``settings`` on settings.json as it is now (read just before); the other
-    sections stay as the file has them (another window may have saved them)."""
-    from dataclasses import replace
-
-    with project_writer(project_dir):
-        now = load_settings(project_dir, warn=warn)
-        return save_settings(project_dir, replace(now, **{sec: getattr(settings, sec) for sec in sections}))
-
-
 def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     path = Path(project_dir) / "settings.json"
     if not path.exists():

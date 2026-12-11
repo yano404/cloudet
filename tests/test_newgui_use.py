@@ -155,7 +155,7 @@ def test_an_overlap_left_out_by_the_rule_cannot_be_switched(window):
 
     from PySide6.QtCore import Qt
 
-    from cloudet.data.store import load_settings, save_settings
+    from cloudet.data.settings import load_settings, save_settings
 
     w = window
     s = load_settings(w.project_state.view.root)

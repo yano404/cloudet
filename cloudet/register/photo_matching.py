@@ -406,7 +406,7 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
     (``transforms.json``). ``pairs``: at least 3 ``(sticker, point)`` given
     by hand (:func:`match_from_pairs`), else automatic. Pairs fixed or
     excluded in the previous matches are kept. ``params``:
-    :class:`cloudet.data.store.RegistrationParams`.
+    :class:`cloudet.data.settings.RegistrationParams`.
     """
     from cloudet.data.markers import load_markers
     from cloudet.data.registration_files import load_transforms

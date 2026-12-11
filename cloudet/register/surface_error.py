@@ -89,7 +89,7 @@ def estimate_delta(
     out, said). Normals are fitted with either sign, so a plate's two sides
     closer than ``max_gap_mm`` would pass as one face: keep it below the
     thickness of such plates."""
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
 
     root = Path(root)
     params = params or load_settings(root).registration

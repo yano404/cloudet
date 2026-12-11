@@ -14,9 +14,9 @@ from typing import Iterable, Sequence
 import numpy as np
 
 from cloudet.core.picking import PickParams
-from cloudet.data.group_files import commit_groups, scan_group_files
+from cloudet.data.group_files import commit_groups, recover, scan_group_docs, scan_group_files, warn_unreadable
 from cloudet.mark.group_model import Group, GroupSummary, LoadedScan
-from cloudet.data.store import load_group_docs, stage_group
+from cloudet.data.group_storage import group_files_for_id, stage_group
 from cloudet.register.adjust import Adjustment, PairEdge
 from cloudet.data.layout import scan_dir
 from cloudet.register.adjustment_observations import EdgeObservation
@@ -29,6 +29,21 @@ from cloudet.core.pose_uncertainty import (
     scan_block,
     twist_jacobian_point,
 )
+
+
+def load_group_doc(project_dir: Path, group_id: int) -> dict | None:
+    """Read a fixture's group document through the project reader."""
+    files = group_files_for_id(project_dir, group_id)
+    return None if files is None else files.doc
+
+
+def load_group_docs(project_dir: str | Path) -> list[dict]:
+    """Read the fixture's group documents after opening any pending update."""
+    directory = Path(project_dir)
+    recover(directory)
+    docs, unreadable = scan_group_docs(directory)
+    warn_unreadable(directory, unreadable)
+    return docs
 
 
 def read_project_json(path: Path) -> dict:

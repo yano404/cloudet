@@ -37,7 +37,7 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
 
 def run_photogrammetry(args) -> int:
     project = Path(args.project_dir)
-    from cloudet.data.store import load_settings
+    from cloudet.data.settings import load_settings
     from cloudet.data.photogrammetry import (
         PhotoSet,
         load_photogrammetry,

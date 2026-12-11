@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.store import SourceInfo, save_manifest
+from cloudet.data.manifest import SourceInfo, save_manifest
 from support import save_group
 from support import read_project_json
 from cloudet.core.picking import PickParams
