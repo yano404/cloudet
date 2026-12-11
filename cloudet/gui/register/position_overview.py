@@ -44,7 +44,7 @@ class PositionOverview:
         view = self.window.placed_view
         matrices = view.registered()
         scans = self.window.project_state.view.scans
-        colours = {}
+        visible = []
         points = []
         omitted = Counter()
         for position_id in (*(position.id for position in scans.positions), ""):
@@ -55,11 +55,10 @@ class PositionOverview:
             omitted.update(missing)
             if representative is None:
                 continue
-            colours.update({scan.id: view.colour(scan.id) for scan in members if scan.id in matrices})
+            visible.extend(scan.id for scan in members if scan.id in matrices)
             points.extend(marks)
         show_position_scene(self.window, SceneContent(
-            scans=tuple(colours), points=tuple(points), scan_colours=colours, fit=fit,
+            scans=tuple(visible), points=tuple(points), fit=fit,
             label="All positions · cones × · stickers ● paired, ○ unpaired",
             retain_scans=frozenset(scan.id for scan in scans if scan.id in matrices),
-            show_scan_legend=True,
         ), omitted, preserve_scene=fit is CameraFit.KEEP)

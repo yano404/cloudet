@@ -117,7 +117,6 @@ class Scene:
 
     def _draw_scans(self, data, expected):
         content = data.content
-        colours = content.scan_colours or {}
         for scan in data.scans:
             points = data.points.get(scan)
             if points is None or not len(points) or (not content.own_axes and scan not in data.transforms):
@@ -125,7 +124,7 @@ class Scene:
             transform = np.eye(4) if content.own_axes else np.asarray(data.transforms[scan], float)
             selected = scan == content.selected_scan
             requested_colour = content.selected_scan_colour if selected else content.uniform_scan_colour
-            colour = requested_colour or colours.get(scan) or data.scan_colour(scan)
+            colour = requested_colour or data.scan_colour(scan)
             key = ("scan", scan)
             expected.add(key)
             name = self._name(key)

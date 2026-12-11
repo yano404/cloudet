@@ -133,7 +133,6 @@ class SceneContent:
     transforms: Mapping[str, np.ndarray] | None = None
     own_axes: bool = False
     uniform_scan_colour: str | None = None
-    scan_colours: Mapping[str, str] | None = None
     selected_scan_colour: str | None = None
     selected_scan: str | None = None
     scan_opacity: float = 0.5
@@ -143,4 +142,3 @@ class SceneContent:
     caption_prefix: str = "registered · "
     display_result: str | None = None
     retain_scans: frozenset[str] = frozenset()
-    show_scan_legend: bool = False

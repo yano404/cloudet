@@ -1,7 +1,6 @@
 """Prepare and display scans with an optional placement for each cloud."""
 
 from dataclasses import dataclass, replace
-from html import escape
 from pathlib import Path
 
 import numpy as np
@@ -38,7 +37,6 @@ class PlacedScans:
         self.status_now = status_now
         self.content = None
         self.points = {}
-        self._colours = {}
         self._failures = {}
         self.overlay_lines = []
         self._fit_when_ready = False
@@ -59,9 +57,7 @@ class PlacedScans:
 
     def colour(self, scan_id: str) -> str:
         """Return the scan's stable display colour."""
-        if scan_id not in self._colours:
-            self._colours[scan_id] = scan_colour(scan_id, self.state.view.scans.ids())
-        return self._colours[scan_id]
+        return scan_colour(scan_id, self.state.view.scans.ids())
 
     def show_focus(self, content, *, preserve_scene=False):
         """Open a scene, or change visibility within the currently selected scene."""
@@ -138,21 +134,13 @@ class PlacedScans:
         """Forget the active selection, all placements and their cached display contents."""
         self.reads.cancel()
         self.points.clear()
-        self._colours.clear()
         self.show_focus(None)
 
     def _set_caption(self):
         content = self.content
         label = content.label if content is not None else ", ".join(self.scans_shown) or "select a row to see it here"
         prefix = "registered · " if content is None else content.caption_prefix
-        caption = prefix + label
-        if content is not None and content.show_scan_legend and content.scan_colours:
-            swatches = "　".join(
-                f'<span style="color:{escape(colour)}">●</span>&nbsp;{escape(scan)}'
-                for scan, colour in content.scan_colours.items()
-            )
-            caption = f"<div>{escape(caption)}<br>{swatches}</div>"
-        self.viewport.caption.setText(caption)
+        self.viewport.caption.setText(prefix + label)
 
     def _scene_data(self):
         content = self.content or SceneContent(fit=CameraFit.KEEP)

@@ -6,6 +6,7 @@ from threading import Event
 import numpy as np
 import pytest
 from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 
 from cloudet.data.formats import TRANSFORMS, store_payload
@@ -78,21 +79,18 @@ def test_uses_the_position_colour_for_each_member(overview):
 
 
 def test_the_overview_colours_each_scan_separately(overview):
-    colours = overview.placed_view.content.scan_colours
-
-    assert len(set(colours.values())) == len(overview.placed_view.scans_shown)
-
-
-def test_the_legend_tracks_the_scans_on_display(overview, qtbot):
+    scene = overview.view3d.scene
     positions = overview.register_panes.scans_tab
-    caption = overview.view3d.caption
-    assert f'color:{overview.placed_view.colour("a_second")}' in caption.text()
-    assert "a_second" in caption.text()
 
-    click_visibility(qtbot, positions, "datum")
+    for scan in overview.placed_view.scans_shown:
+        actor, = scene.actors_for("scan", scan)
+        colour = QColor.fromRgbF(*actor.GetProperty().GetColor())
+        icon = positions.nodes["scan", scan].icon(0).pixmap(16).toImage()
+        assert colour.name() == icon.pixelColor(icon.rect().center()).name()
 
-    assert "a_second" not in caption.text()
-    assert overview.placed_view.colour("a_second") not in caption.text()
+
+def test_the_caption_has_no_scan_legend(overview):
+    assert overview.view3d.caption.text() == "registered · All positions · cones × · stickers ● paired, ○ unpaired"
 
 
 def in_camera(view, point):
