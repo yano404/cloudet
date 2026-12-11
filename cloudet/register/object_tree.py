@@ -22,7 +22,7 @@ __all__ = [
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
-from cloudet.data.files import project_reader
+from cloudet.data.files import FileVersion, project_reader
 from cloudet.data.group_file_names import parse_name
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, load_markers, markers_path
@@ -204,18 +204,16 @@ class ObjectsBrowser:
     references: ReferenceState | None
     reference_error: str
     groups: dict[str, set[int]]
-    versions: tuple
+    versions: tuple[tuple[Path, FileVersion | None], ...]
 
 
-def _file_version(path):
+def _file_version(path: Path) -> FileVersion | None:
     try:
         info = path.stat()
     except FileNotFoundError:
         return None
-    if S_ISDIR(info.st_mode):
-        # Unassigned files in the folder do not change the displayed tree.
-        return info.st_dev, info.st_ino
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # Unassigned files in the folder do not change the displayed tree.
+    return FileVersion.from_stat(info, identity_only=S_ISDIR(info.st_mode))
 
 
 def _browser_versions(root, groups):

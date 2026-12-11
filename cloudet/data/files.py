@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -19,6 +20,24 @@ from cloudet.core.calculation_errors import CalculationRefused
 _reads = ContextVar("project_reads", default=None)
 _before_publish = ContextVar("before_project_publish", default=None)
 _held = local()
+
+
+@dataclass(frozen=True)
+class FileVersion:
+    """Identity and timestamps used to detect a changed file within a session."""
+
+    device: int
+    inode: int
+    size_bytes: int | None = None
+    modified_ns: int | None = None
+    changed_ns: int | None = None
+
+    @classmethod
+    def from_stat(cls, info: os.stat_result, *, identity_only: bool = False) -> FileVersion:
+        """Capture file state, or only the identity of a container being watched."""
+        if identity_only:
+            return cls(info.st_dev, info.st_ino)
+        return cls(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def file_digest(path: str | Path, *, algorithm: str = "sha256", chunk_bytes: int = 1024 * 1024,

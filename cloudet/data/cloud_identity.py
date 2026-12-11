@@ -29,7 +29,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from cloudet.data.files import file_digest
+from cloudet.data.files import FileVersion, file_digest
 from cloudet.data.formats import cache_document, load_cache
 
 __all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches", "memoized_cloud_identity", "prepare_cloud_identity"]
@@ -45,10 +45,6 @@ def _read_memo(memo: Path) -> dict:
         return doc if isinstance(doc, dict) else {}
     except (OSError, ValueError):
         return {}
-
-
-def _file_version(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _source_state(resolved, info):
@@ -73,13 +69,13 @@ def memoized_cloud_identity(path: str | Path, *, memo_dir: str | Path):
 class _PreparedCloudIdentity:
     identity: dict
     path: Path
-    version: tuple
+    version: FileVersion
     memo: Path | None
     entry: dict | None = None
 
     def matches_source(self) -> bool:
         """Check that the open source still refers to the file whose hash was read."""
-        return _file_version(self.path.stat()) == self.version
+        return FileVersion.from_stat(self.path.stat()) == self.version
 
     def remember(self) -> None:
         """Publish the small memo after a successful lookup or build."""
@@ -103,7 +99,7 @@ def prepare_cloud_identity(path: str | Path, *, memo_dir: str | Path | None = No
     path = Path(path).expanduser()
     resolved = path.resolve()
     info = resolved.stat()
-    version = _file_version(info)
+    version = FileVersion.from_stat(info)
     state = _source_state(resolved, info)
     memo = None if memo_dir is None else Path(memo_dir) / MEMO_FILE
     if memo is not None:

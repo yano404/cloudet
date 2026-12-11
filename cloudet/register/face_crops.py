@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 import numpy as np
 from cloudet.register.constants import (
     CROP_CHUNK_POINTS,
@@ -19,6 +20,20 @@ from cloudet.data.scans import scan_cloud_path
 from cloudet.core.se3 import untransform_rows
 
 
+class _CropSource(NamedTuple):
+    path: str
+    modified_ns: int
+    size_bytes: int
+
+
+class _CropKey(NamedTuple):
+    scan: str
+    source: _CropSource
+    centre: tuple[float, ...]
+    size_mm: float
+    placement: bytes
+
+
 @dataclass(frozen=True)
 class Crop:
     scan: str
@@ -26,7 +41,7 @@ class Crop:
     cube_mm: float
     points: np.ndarray  # float32, the cloud's own (exported) frame, relative to ``offset``
     index: np.ndarray  # their vertex numbers in the source cloud (the acquisition order)
-    source: tuple = ()  # (path, mtime_ns, size) of the file read
+    source: _CropSource | None = None
     T: np.ndarray | None = None  # the transform the cube was placed with
     offset: np.ndarray = field(default_factory=lambda: np.zeros(3))  # mm, exported frame
     via: str = "file"  # "blocks": read from the block cache; "file": through the source cloud
@@ -52,9 +67,9 @@ class Crop:
         return bool(np.all(np.asarray(lo) >= self.centre - half) and np.all(np.asarray(hi) <= self.centre + half))
 
 
-def _identity(path: Path) -> tuple:
+def _identity(path: Path) -> _CropSource:
     st = path.stat()
-    return (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+    return _CropSource(str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
 
 
 def _exact_cube(blocks, rotation, translation, centre, centre_exported, half, inside, offset):
@@ -214,8 +229,8 @@ class CropCache:
         self._prepare_blocks = prepare_blocks
         self._read_blocks = read_blocks
         self._cancelled = cancelled or (lambda: False)
-        self._crops: OrderedDict = OrderedDict()
-        self._in_use: set = set()
+        self._crops: OrderedDict[_CropKey, Crop] = OrderedDict()
+        self._in_use: set[_CropKey] = set()
 
     def begin(self) -> None:
         """A new computation: nothing is in use yet."""
@@ -268,7 +283,7 @@ class CropCache:
         self._check_cancelled()
         if exact and len(crop.points) > self.max_block_points:
             return crop
-        key = (scan, ident, tuple(np.round(crop.centre, 3)), size, T.tobytes())
+        key = _CropKey(scan, ident, tuple(np.round(crop.centre, 3)), size, T.tobytes())
         self._crops[key] = crop
         self._in_use.add(key)
         self._evict()
