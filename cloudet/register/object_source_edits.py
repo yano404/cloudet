@@ -5,14 +5,15 @@ import numpy as np
 from cloudet.data.files import project_writer
 from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_faces import Source
-from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects
 from cloudet.data.records import edit_timestamp
 
 
-def move_scan_sources(project, source_face, target_face, *, source_index=None, expected=None):
+def move_scan_sources(project, source_face, target_face, *, source_index=None, expected=None,
+                      expected_version=ANY_OBJECTS_VERSION):
     """Move one or all scan sources, merging Picks from the same scan."""
     with project_writer(project):
-        objects = load_objects(project)
+        objects = load_objects(project, expected_version=expected_version)
         source, target = objects.face(source_face), objects.face(target_face)
         if source is target:
             return objects

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.measure.pick_assignment import save_pick
@@ -66,15 +67,16 @@ class PickOperations:
             raise UserError("Place the pointer on a visible scan and press P.")
         if len(display) != len(placed.scans_shown):
             raise UserError("Wait for the visible scans to finish loading.")
+        destination = self.controls.destination.currentData()
+        version = self.page.require_object_listing() if destination is not None else ANY_OBJECTS_VERSION
         survey_poses = self.page.survey_poses()
         poses = {scan: survey_poses[scan] for scan in display}
         view = PickView(ray, revision.root, display, poses, revision.input_revision,
                         revision.settings.detection.local_radius_mm)
         self.window.status_now("Picking the surface from the visible scans …", workspace="measure")
-        self.window.run_steps("Measure Pick", self._steps(view, self.controls.destination.currentData()),
-                              workspace="measure")
+        self.window.run_steps("Measure Pick", self._steps(view, destination, version), workspace="measure")
 
-    def _steps(self, view, destination):
+    def _steps(self, view, destination, version):
         ray, root = view.ray, view.root
         try:
             if not view.matches(self.view):
@@ -90,7 +92,7 @@ class PickOperations:
             self.window.status("Reading nearby points in the visible scans …", workspace="measure")
             picked = yield partial(collect_pick, root, surface, tuple(view.display), view.display, ray.direction,
                                    ray.up, cancelled=lambda: self.window.closed)
-            assignment = yield partial(save_pick, root, picked, destination=destination)
+            assignment = yield partial(save_pick, root, picked, destination=destination, expected_version=version)
         except (OSError, ValueError) as error:
             self.window.status(f"Pick could not finish: {error}", workspace="measure")
             return

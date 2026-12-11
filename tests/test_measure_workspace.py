@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import save_objects
+from cloudet.data.object_storage import load_objects, save_objects
 from register_testbed import basic_project, open_window
 
 
@@ -22,7 +22,8 @@ def project(tmp_path):
     basic_project(root)
     face = Face("top", "Top", photo=("P1", "P2", "P3"),
                 sources=[Source("pick", "a", region=np.arange(6)), Source("mark", "b", group_id=1)])
-    save_objects(root, Objects([Obj("fixture", "Fixture", faces=[face])]))
+    save_objects(root, Objects([Obj("fixture", "Fixture", faces=[face])],
+                               unassigned=[Face("side", "Side"), Face("base", "Base")]))
     return root
 
 
@@ -164,3 +165,35 @@ def test_a_return_to_measure_checks_attachments_again(project, qtbot, monkeypatc
         finally:
             release.set()
         qtbot.waitUntil(lambda: len(calls) == 2)
+
+
+def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtbot, monkeypatch):
+    from cloudet.gui.measure import object_operations, page as measure_page
+
+    window = measuring
+    page = window.measure_page
+    page.browser.tree.setCurrentItem(page.browser.items["photogrammetry", "top"])
+    window.set_workspace("register")
+    window.register_panes.objects_tab.edit("move photo", "P1", "side")
+    read_objects = measure_page.load_object_listing
+    started, release = Event(), Event()
+
+    def paused_read(root):
+        started.set()
+        assert release.wait(timeout=10)
+        return read_objects(root)
+
+    def select_base(*args):
+        return "Unassigned › Base"
+
+    monkeypatch.setattr(measure_page, "load_object_listing", paused_read)
+    monkeypatch.setattr(object_operations, "ask_item", select_base)
+    try:
+        window.set_workspace("measure")
+        qtbot.waitUntil(started.is_set)
+        page.browser.move.click()
+        assert "object list is being read again" in window.status_message(workspace="measure")
+        assert load_objects(project).face("side").photo == ("P1",)
+        assert load_objects(project).face("base").photo == ()
+    finally:
+        release.set()

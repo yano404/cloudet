@@ -5,8 +5,9 @@ import pytest
 
 from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_faces import Face, Source
-from cloudet.data.object_storage import load_object_listing, load_objects, save_objects
+from cloudet.data.object_storage import load_object_listing, load_objects, objects_version, save_objects
 from cloudet.data.objects import Objects
+from cloudet.register.object_edits import edit_objects
 from cloudet.register.object_source_edits import move_scan_sources
 
 
@@ -46,3 +47,24 @@ def test_moving_a_listed_pick_resolves_its_points(object_project):
 
     moved, = load_objects(object_project).face("second").sources
     np.testing.assert_array_equal(moved.region, np.arange(8))
+
+
+def test_move_requires_the_current_photo_points_to_belong_to_the_source(tmp_path):
+    objects = Objects(unassigned=[Face("source", "Source", photo=("P1",)),
+                                 Face("other", "Other", photo=("P2",)), Face("target", "Target")])
+    save_objects(tmp_path, objects)
+
+    with pytest.raises(ValueError, match="photogrammetry points have moved"):
+        edit_objects(tmp_path, "move photo", ("P1", "P2"), "target", from_face="source")
+
+    assert load_objects(tmp_path).face("target").photo == ()
+
+
+def test_edit_refuses_the_version_from_an_old_listing(object_project):
+    version = objects_version(object_project)
+    edit_objects(object_project, "rename face", "first", "Current")
+
+    with pytest.raises(ValueError, match="object list changed"):
+        edit_objects(object_project, "rename face", "first", "Outdated", expected_version=version)
+
+    assert load_objects(object_project).face("first").name == "Current"

@@ -9,7 +9,7 @@ from cloudet.core.se3 import transform_rows
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.markers import load_markers
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects
 from cloudet.data.photo_matches import load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
@@ -115,13 +115,13 @@ def _existing_geometry(project, objects, snapshot, pick, rules, records):
     return geometries
 
 
-def save_pick(project, picked, *, destination=None):
+def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS_VERSION):
     """Route once across all supporting scans and merge only new source indices."""
     with project_writer(project), capture_reads() as reads:
         snapshot = read_project_pose_snapshot(project)
         if identify_adjustment(project, "", snapshot.registration, reads) != picked.solution:
             raise InvalidMeasurement("The adjustment changed. Pick again in the current solution.")
-        objects = load_objects(project) or Objects()
+        objects = load_objects(project, expected_version=expected_version) or Objects()
         face = picked.face
         parts = _parts(face)
         mark = _covered_mark(project, parts)

@@ -43,33 +43,37 @@ class ObjectOperations:
 
     def new_face(self):
         """Save an empty face and route the next Pick to it."""
+        version = self.page.require_object_listing()
         choice = ask_new_face(self.window, self.page.objects)
         if choice is None:
             return
         owner, name = choice
         root = self.window.project_state.view.root
-        edit = partial(edit_objects, root, "new face", owner, name)
+        edit = partial(edit_objects, root, "new face", owner, name, expected_version=version)
         self.page.run_edit("Saving the face …", self._edit_steps(root, edit, "Face saved.", route_to=choice))
 
     def move(self):
         """Move the selected source or face's scan sources to a chosen face."""
         if not self.selection or self.selection[0] in ("object", "unassigned"):
             raise UserError("Select a face or one of its sources.")
+        version = self.page.require_object_listing()
+        root = self.window.project_state.view.root
         kind, origin, *selection = self.selection
+        face = self.page.objects.face(origin)
         candidates = {label: identity for identity, label in self.page.face_choices() if identity != origin}
         if not candidates:
             raise UserError("Make a destination face first.")
         destination = ask_item(self.window, "Move to face", "Move the selected points to:", candidates)
         if destination is None:
             return
-        root = self.window.project_state.view.root
-        face = self.page.objects.face(origin)
         target = candidates[destination]
         if kind == "photogrammetry":
-            edit = partial(edit_objects, root, "move photo", face.photo, target)
+            edit = partial(edit_objects, root, "move photo", face.photo, target, from_face=origin,
+                           expected_version=version)
         else:
             index = selection[0] if kind == "source" else None
-            edit = partial(move_scan_sources, root, origin, target, source_index=index, expected=tuple(map(source_to_record, face.sources)))
+            edit = partial(move_scan_sources, root, origin, target, source_index=index,
+                           expected=tuple(map(source_to_record, face.sources)), expected_version=version)
         self.page.run_edit("Moving the sources …", self._edit_steps(root, edit, f"Sources moved to {destination}.",
                                                             selected=target, refit=True))
 
@@ -80,8 +84,9 @@ class ObjectOperations:
 
     def set_photo_use(self, face_id, point, use):
         """Refit after retaining or excluding one of this face's photo points."""
+        version = self.page.require_object_listing()
         root = self.window.project_state.view.root
-        edit = partial(edit_objects, root, "use photo point in face", face_id, (point, use))
+        edit = partial(edit_objects, root, "use photo point in face", face_id, (point, use), expected_version=version)
         result = f"{point} included in the face fit." if use else f"{point} excluded from the face fit."
         self.page.run_edit("Saving photo point use and recalculating …", self._edit_steps(root, edit, result, refit=True))
 

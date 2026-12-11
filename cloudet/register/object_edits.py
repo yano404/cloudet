@@ -5,7 +5,7 @@ from pathlib import Path
 from cloudet.data.files import project_writer
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects
 from cloudet.data.records import edit_timestamp
 
 
@@ -82,15 +82,16 @@ def save_mark_assignments(root, marks, before, assignments, *, at=None):
         return objs
 
 
-def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str | None = None) -> Objects:
+def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str | None = None,
+                 expected_version=ANY_OBJECTS_VERSION, from_face: str | None = None) -> Objects:
     """One change to the project's objects, written. ``target``: the object id, face id or photogrammetry name;
     ``value``: the new name, the face / object to move to, or the new object's name."""
     with project_writer(root):
-        return _edit_objects(root, op, target, value, at)
+        objects = load_objects(root, expected_version=expected_version) or Objects()
+        return _edit_objects(root, objects, op, target, value, at, from_face=from_face)
 
 
-def _edit_objects(root, op, target, value, at):
-    objs = load_objects(root) or Objects()
+def _edit_objects(root, objs, op, target, value, at, *, from_face):
     if op == "rename object":
         objs.rename_object(target, value, at=at)
     elif op == "rename face":
@@ -99,6 +100,10 @@ def _edit_objects(root, op, target, value, at):
         from cloudet.data.photogrammetry import load_photogrammetry
 
         names = (target,) if isinstance(target, str) else target
+        if from_face is not None:
+            recorded = set(objs.face(from_face).photo)
+            if not recorded.issuperset(names):
+                raise ValueError("The photogrammetry points have moved. Select their current face.")
         photo = load_photogrammetry(root)
         for name in names:
             known = photo is not None and photo.get(name) is not None

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.files import project_reader, project_writer, write_atomic
+from cloudet.data.files import FileVersion, project_reader, project_writer, write_atomic
 from cloudet.data.formats import OBJECTS, load_payload, store_payload
 from cloudet.data.object_face_records import face_from_record, face_to_record, split_face_records, validate_face_attachments
 from cloudet.data.object_faces import Obj
@@ -17,10 +17,19 @@ from cloudet.data.osfiles import glob_files
 from cloudet.data.records import preserve_legacy_record
 
 _PICK_FILE = re.compile(r"^[0-9a-f]{64}\.npy$")
+ANY_OBJECTS_VERSION = object()  # Edits that load their inputs afresh have no prior listing to check.
 
 
 def objects_path(root: str | Path) -> Path:
     return Path(root) / "objects" / "objects.json"
+
+
+def objects_version(root: str | Path) -> FileVersion | None:
+    """Identify the saved assignments, including their absence in a new project."""
+    try:
+        return FileVersion.from_stat(objects_path(root).stat())
+    except FileNotFoundError:
+        return None
 
 
 def to_json(objs: Objects, regions: dict | None = None) -> dict:
@@ -110,8 +119,10 @@ def from_json(doc: dict, base: Path, *, listing=False) -> Objects:
     return objs
 
 
-def load_objects(root: str | Path) -> Objects | None:
-    """``objects/objects.json``, or None when the project has none yet."""
+def load_objects(root: str | Path, *, expected_version=ANY_OBJECTS_VERSION) -> Objects | None:
+    """Read assignments, optionally checking the version inside the caller's writer lock."""
+    if expected_version is not ANY_OBJECTS_VERSION and objects_version(root) != expected_version:
+        raise ValueError("The object list changed. Read it again before editing.")
     path = objects_path(root)
     if not path.is_file():
         return None

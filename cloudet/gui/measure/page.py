@@ -6,10 +6,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.core.se3 import make_transform
-from cloudet.data.files import FileVersion
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_object_listing, objects_path, validate_object_attachments
+from cloudet.data.object_storage import load_object_listing, objects_version, validate_object_attachments
 from cloudet.data.pose_files import lone_scan
+from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.scene_content import (
     CameraFit, CloudMark, LabelledPoint, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR, SceneContent,
@@ -43,6 +43,7 @@ class MeasurePage(QWidget):
         self.window = window
         self.placed = placed
         self.objects = Objects()
+        self._object_listing = None
         self.display_axes = None
         self._display_signature = None
         self.settings = PickSettings(window)
@@ -133,11 +134,16 @@ class MeasurePage(QWidget):
 
     def _objects_version(self):
         view = self.window.project_state.view
-        try:
-            version = FileVersion.from_stat(objects_path(view.root).stat())
-        except OSError:
-            version = None
-        return view.input_revision, version
+        return view.input_revision, objects_version(view.root)
+
+    def require_object_listing(self):
+        """Return the adopted record version or let its replacement finish first."""
+        listing = self._object_listing
+        if listing is not None and self.window.job_queue.accepts(listing, self._objects_version):
+            return listing.versions[1]
+        if self.object_reads.wanted is None:
+            self._read_objects()
+        raise UserError("The object list is being read again. Wait for it to update, then try again.")
 
     def _objects_current(self, request):
         return self.window.workspace == "measure" and self.window.project_state.accepts(request)
@@ -150,7 +156,8 @@ class MeasurePage(QWidget):
             self._object_read_error(worker.error)
             self.faces.reload()
             return
-        self.apply_objects(worker.result or Objects())
+        self._object_listing = request
+        self._show_objects(worker.result or Objects())
         project = self.window.project_state
         self.attachment_reads.request(project.request("measure Pick files", request.selection, request.versions))
 
@@ -165,7 +172,9 @@ class MeasurePage(QWidget):
     def _object_read_error(self, error):
         if not isinstance(error, (OSError, ValueError, KeyError)):
             raise error
-        self.apply_objects(Objects())
+        self._cancel_object_reads()
+        self._object_listing = None
+        self._show_objects(Objects())
         self.browser.show_notice(f"Could not read objects: {error}")
 
     def _cancel_object_reads(self):
@@ -319,6 +328,10 @@ class MeasurePage(QWidget):
         self._cancel_object_reads()
         if refitting:
             self.faces.show_record(None)
+        self._show_objects(objects)
+        self._read_objects()
+
+    def _show_objects(self, objects):
         self.objects = objects
         self.browser.fill(objects)
         self.next_pick.set_destinations(self.face_choices())
