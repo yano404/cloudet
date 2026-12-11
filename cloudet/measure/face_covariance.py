@@ -5,19 +5,21 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.linalg import block_diag
 
+from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_RADIAN
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_block_fit import FaceChart
 
 RANK_TOLERANCE = 1e-10  # Relative tolerance after putting height and slope on comparable scales.
 FACE_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
-MICRO_UNITS_PER_MILLI_UNIT = 1_000
 
 
 def face_standard_errors(covariance):
     """Return height uncertainty in µm and tangent tilt uncertainties in µrad."""
     if covariance is None:
         return None
-    return tuple(np.sqrt(np.maximum(np.diag(covariance), 0)) * MICRO_UNITS_PER_MILLI_UNIT)
+    height, tilt_u, tilt_v = np.sqrt(np.maximum(np.diag(covariance), 0))
+    return (height * MICROMETRES_PER_MILLIMETRE,
+            tilt_u * MICRORADIANS_PER_RADIAN, tilt_v * MICRORADIANS_PER_RADIAN)
 
 
 @dataclass(frozen=True)

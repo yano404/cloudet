@@ -1,16 +1,15 @@
 """Read the values, units and uncertainty components of a recorded assembly."""
 
 from dataclasses import dataclass, replace
-from math import radians
 
 import numpy as np
 
-from cloudet.measure.face_covariance import MICRO_UNITS_PER_MILLI_UNIT
+from cloudet.core.constants import (
+    MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE, MICRORADIANS_PER_RADIAN,
+)
 from cloudet.measure.ops import RECIPE_OPERAND_KEYS
 
 
-MICRORADIANS_PER_RADIAN = 1_000_000  # A small direction change is in radians.
-MICRORADIANS_PER_DEGREE = radians(1) * MICRORADIANS_PER_RADIAN  # The angle operations use degrees.
 ASSEMBLY_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
 
 
@@ -53,7 +52,7 @@ def _geometry_errors(kind, result, components):
         part = result.get("uncertainty", {}).get(name)
         if part is None:
             continue
-        sigma = tuple(float(part["sigma"][index]) * MICRO_UNITS_PER_MILLI_UNIT for index in components)
+        sigma = tuple(float(part["sigma"][index]) * MICROMETRES_PER_MILLIMETRE for index in components)
         if kind != "point":
             directions = (slice(0, 3) if kind == "plane" else slice(3, 6))
             covariance = np.asarray(part["covariance"], dtype=float)
@@ -83,7 +82,7 @@ def _geometry_row(identity, result, kind, relative_to):
 def _measurement_row(result, *, name=None, sources=None, nominal=False):
     kind = "distance" if result["unit"] == "mm" else "angle"
     length = kind == "distance"
-    scale = MICRO_UNITS_PER_MILLI_UNIT if length else MICRORADIANS_PER_DEGREE
+    scale = MICROMETRES_PER_MILLIMETRE if length else MICRORADIANS_PER_DEGREE
     if sources is None:
         sources = tuple(result[key] for key in RECIPE_OPERAND_KEYS if key in result)
     return AssemblyRow(result["id"], name or result.get("label", result["id"]), kind, sources,
@@ -106,7 +105,7 @@ def _centre_rows(shortcut, points, measures, frame):
         else:
             component = "xyz".index(letter)
             rows.append(AssemblyRow(axis["center"], quantity, "centre", origin, (point["xyz"][component],), "mm",
-                                    _scalar_errors(point, MICRO_UNITS_PER_MILLI_UNIT, component), ("µm",), frame,
+                                    _scalar_errors(point, MICROMETRES_PER_MILLIMETRE, component), ("µm",), frame,
                                     geometry={"xyz_mm": point["xyz"]}, nominal=nominal))
         if size := measures.get(axis.get("size")):
             rows.append(_measurement_row(size, name=f"{shortcut['object']} width {letter}", sources=origin, nominal=nominal))

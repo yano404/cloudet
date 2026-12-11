@@ -18,7 +18,7 @@ from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors
 from cloudet.measure import survey_workflow
 from cloudet.measure import survey_reads
 from cloudet.measure.measure_survey import measure_survey
-from cloudet.measure.measure_records import read_measure_result, select_recorded_solution
+from cloudet.measure.measure_records import load_active_survey, read_measure_result, select_recorded_solution
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_record_format import MEASURE_RESULTS
 from cloudet.measure.source_comparison import compare_survey
@@ -33,6 +33,17 @@ def test_measure_faces_uses_the_cli_entry_point(tmp_path, capsys):
     assert "laser only" in report
     assert "front (Front) | face | fit |" in report
     assert "unavailable" not in report
+
+
+def test_cli_reports_face_tilts_in_microradians(tmp_path, capsys):
+    picked_project(tmp_path)
+    assert main(["measure", "faces", str(tmp_path)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    row = next(line for line in lines if "front (Front) | face | combined |" in line)
+    face = load_active_survey(tmp_path).face("front")
+    tilt = np.sqrt(np.diag(face.covariance["combined"])[1:])
+
+    assert row.rsplit("|", 1)[1].strip() == f"{tilt[0] * 1e6:.3f} / {tilt[1] * 1e6:.3f}"
 
 
 def test_pick_provenance_is_the_selected_rows(tmp_path):

@@ -9,8 +9,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_MILLIRADIAN
 from cloudet.gui.common.probability_marks import test_colour, test_probability_text
-from cloudet.measure.face_covariance import MICRO_UNITS_PER_MILLI_UNIT
 from cloudet.measure.source_comparison import Investigation, PhotoPointComparison, SIGNIFICANCE
 from cloudet.measure.review_sources import ReviewSource
 
@@ -20,12 +20,12 @@ INVESTIGATION_LABELS = {Investigation.REGISTER: "Its alignment → Register", In
                         Investigation.PHOTO_POINTS: "Check photo points", Investigation.PHOTO_ASSIGNMENTS: "Check assignments"}
 
 
-def _numbers(value, *, signed=False):
+def _numbers(value, *, signed=False, scale=MICROMETRES_PER_MILLIMETRE):
     if value is None:
         return "—"
     values = value if isinstance(value, (tuple, list)) else (value,)
     spec = "+.1f" if signed else ".1f"
-    return " / ".join(format(part * MICRO_UNITS_PER_MILLI_UNIT, spec).replace("-", "−") for part in values)
+    return " / ".join(format(part * scale, spec).replace("-", "−") for part in values)
 
 
 def _probability_mark(item, probabilities, rules):
@@ -60,7 +60,8 @@ class _ReviewRow:
         advice = INVESTIGATION_LABELS.get(self.source.investigation, self.source.advice)
         return (self.name, str(len(result.points)) if self.source.scan is None else "—",
                 _numbers(result.difference_mm, signed=True), _numbers(result.sigma_mm),
-                _numbers(result.tilt_mrad, signed=True), _numbers(result.tilt_sigma_mrad), "—", advice)
+                _numbers(result.tilt_mrad, signed=True, scale=MICRORADIANS_PER_MILLIRADIAN),
+                _numbers(result.tilt_sigma_mrad, scale=MICRORADIANS_PER_MILLIRADIAN), "—", advice)
 
     def probabilities(self):
         if self.excluded is not None:

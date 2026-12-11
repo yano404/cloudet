@@ -6,8 +6,8 @@ from pathlib import Path
 from cloudet.data.files import project_reader
 from cloudet.data.osfiles import glob_files
 from cloudet.data.solutions import load_solutions
-from cloudet.measure.assembly_rows import MICRORADIANS_PER_DEGREE, assembly_rows
-from cloudet.measure.face_covariance import MICRO_UNITS_PER_MILLI_UNIT
+from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE
+from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.measure_records import (
     RESULT_ID, incompatible_assemblies, read_recorded_survey, same_photogrammetry_frame,
 )
@@ -67,7 +67,7 @@ def saved_assemblies(project):
 def _row_delta(left, right, reason, *, shared_frame):
     row = right or left
     length = row.unit == "mm"
-    scale = MICRO_UNITS_PER_MILLI_UNIT if length else MICRORADIANS_PER_DEGREE
+    scale = MICROMETRES_PER_MILLIMETRE if length else MICRORADIANS_PER_DEGREE
     old, new = left.values if left is not None else (), right.values if right is not None else ()
     if not reason:
         if not old or not new or len(old) != len(new) or left.kind != right.kind:

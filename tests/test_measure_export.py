@@ -2,12 +2,13 @@
 
 import json
 
+import numpy as np
 import pytest
 
 from cloudet.cli import main
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
-from cloudet.measure.editable_recipe import available_geometry, recipe_from_result
+from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_export import export_measure
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
@@ -24,6 +25,8 @@ def dimensions(tmp_path):
     planes = {choice.identity: choice for choice in available_geometry(record, {})}
     pairs = (OppositeFaces("x", planes["left"], planes["right"]), OppositeFaces("y", None, None), OppositeFaces("z", None, None))
     recipe = add_centre_sizes(recipe_from_result(record), "housing", "Housing", pairs)
+    add_operation(recipe, action="offset", name="raised", choices={"plane": planes["left"]},
+                  values={"distance_mm": 2.0})
     save_survey_recipe(project, record, recipe)
     run = run_survey(project)
     return project, run.saved, tmp_path / "dimensions.json"
@@ -62,6 +65,19 @@ def test_marking_a_point_excludes_unmarked_dimensions(dimensions):
     assert point["kind"] == "point"
     assert point["name"] == "Housing centre x"
     assert len(point["xyz_mm"]) == 3
+
+
+def test_plane_export_uses_microradians_for_largest_tilt(dimensions):
+    project, saved, destination = dimensions
+    name = "raised"
+    export_measure(project, destination, chosen=(name,))
+    plane, = json.loads(destination.read_text())["body"]["constructions"]
+    recorded = json.loads(saved.read_text())["body"]["assembly"]["planes"][name]
+    covariance = np.asarray(recorded["uncertainty"]["combined"]["covariance"])
+    tilt_rad = np.sqrt(np.linalg.eigvalsh(covariance[:3, :3])[-1])
+
+    assert plane["uncertainty_units"] == ["µm", "µrad"]
+    assert plane["uncertainty"]["combined"][1] == pytest.approx(tilt_rad * 1e6)
 
 
 def test_export_does_not_overwrite_a_measurement_record(dimensions):

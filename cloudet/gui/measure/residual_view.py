@@ -7,7 +7,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
-from cloudet.measure.face_covariance import MICRO_UNITS_PER_MILLI_UNIT
+from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 
 
 COLOUR_PERCENTILE = 95  # A few large points should not flatten the residual colour range.
@@ -47,7 +47,7 @@ class ResidualView(QWidget):
 
     def present(self, title, residuals):
         """Use the same plane and sign as the saved surface fit."""
-        values = residuals.mean_mm * MICRO_UNITS_PER_MILLI_UNIT
+        values = residuals.mean_mm * MICROMETRES_PER_MILLIMETRE
         magnitudes = np.abs(values[np.isfinite(values)])
         limit = MIN_COLOUR_SPAN_UM
         if magnitudes.size:

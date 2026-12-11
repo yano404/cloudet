@@ -2,6 +2,7 @@
 
 from threading import Event
 
+import numpy as np
 import pytest
 from PySide6.QtWidgets import QDialog
 from PySide6.QtCore import Qt
@@ -42,6 +43,15 @@ def test_card_shows_the_cli_uncertainty(fitted):
     labels = window.measure_page.faces.card.values["combined"]
 
     assert tuple(label.text() for label in labels) == expected
+
+
+def test_card_shows_saved_tilts_in_microradians(fitted):
+    window, root, _ = fitted
+    face = load_active_survey(root).face("front")
+    tilt = np.sqrt(np.diag(face.covariance["combined"])[1:])
+    label = window.measure_page.faces.card.values["combined"][1]
+
+    assert label.text() == f"{tilt[0] * 1e6:.3f} / {tilt[1] * 1e6:.3f}"
 
 
 def test_residual_map_shows_the_saved_fit(fitted, qtbot):

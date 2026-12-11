@@ -1,4 +1,6 @@
-"""Defaults and limits used by this package."""
+"""Defaults, limits and unit scales used by this package."""
+
+from math import radians
 
 # Maximum residual allowed when fitting a feature in Mark (mm).
 FIT_MAX_THRESHOLD_MM = 0.5
@@ -14,3 +16,9 @@ PLANE_SCATTER_CHUNK_POINTS = 262_144
 # Angular sectors and radial cells used to measure occupancy of an annulus.
 ANNULUS_SECTORS = 24
 ANNULUS_RADIAL_CELLS = 4
+
+# Presentation scales for geometry computed in millimetres, radians or degrees.
+MICROMETRES_PER_MILLIMETRE = 1_000
+MICRORADIANS_PER_RADIAN = 1_000_000
+MICRORADIANS_PER_MILLIRADIAN = 1_000
+MICRORADIANS_PER_DEGREE = radians(1) * MICRORADIANS_PER_RADIAN
