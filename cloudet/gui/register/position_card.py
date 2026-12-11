@@ -39,7 +39,7 @@ class PositionCard:
         self.measured = QLabel()
         self.measured.setWordWrap(True)
         card.addWidget(self.measured)
-        for label, fn in (("Change scans…", edits.change_scans), ("Change cones…", edits.change_cones)):
+        for label, fn in (("Choose scans for this position…", edits.change_scans), ("Change cones…", edits.change_cones)):
             button = QPushButton(label)
             button.clicked.connect(lambda _=False, f=fn: win.guard(lambda: f(self.card_pid)))
             card.addWidget(button)

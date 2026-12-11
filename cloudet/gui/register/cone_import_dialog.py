@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHeaderView, QLabel,
-                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from cloudet.gui.common.checked_choices import CheckedChoices
 from cloudet.register.polyworks_cones import apply_mappings, read_polyworks_cones
@@ -19,6 +19,7 @@ class PolyWorksDialog(QDialog):
         self.proposals = proposals
         self.scans = scans
         self.members = [p.scan_ids for p in proposals]
+        self.scan_labels = []
         self.position_boxes = []
         self.new_positions = {}
         layout = QVBoxLayout(self)
@@ -51,9 +52,19 @@ class PolyWorksDialog(QDialog):
             self.table.setCellWidget(i, 1, combo)
             combo.currentTextChanged.connect(self.preview)
             combo.activated.connect(lambda _=False, row=i: self.use_position_members(row))
-            button = QPushButton(self._members_text(i))
+            cell = QWidget()
+            content = QVBoxLayout(cell)
+            content.setContentsMargins(3, 3, 3, 3)
+            selected = QLabel(self._members_text(i))
+            selected.setTextFormat(Qt.PlainText)
+            selected.setWordWrap(True)
+            self.scan_labels.append(selected)
+            content.addWidget(selected)
+            button = QPushButton("Choose scans for this position…")
             button.clicked.connect(lambda _checked=False, row=i: self.choose_scans(row))
-            self.table.setCellWidget(i, 2, button)
+            content.addWidget(button)
+            self.table.setCellWidget(i, 2, cell)
+        self.table.resizeRowsToContents()
         self.preview()
 
     def mappings(self):
@@ -83,7 +94,8 @@ class PolyWorksDialog(QDialog):
 
     def set_members(self, row, members):
         self.members[row] = members
-        self.table.cellWidget(row, 2).setText(self._members_text(row))
+        self.scan_labels[row].setText(self._members_text(row))
+        self.table.resizeRowToContents(row)
         self.preview()
 
     def preview(self):

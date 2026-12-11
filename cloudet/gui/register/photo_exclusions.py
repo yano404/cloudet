@@ -1,6 +1,6 @@
 """Edit the objects whose photo points will be left out of Adjust."""
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.data.photo_exclusions import read_photo_objects
@@ -22,7 +22,11 @@ class PhotoExclusions(QWidget):
         title = QLabel("Leave photogrammetry points out of Adjust")
         title.setWordWrap(True)
         layout.addWidget(title)
-        self.choose = QPushButton()
+        self.selected = QLabel()
+        self.selected.setTextFormat(Qt.PlainText)
+        self.selected.setWordWrap(True)
+        layout.addWidget(self.selected)
+        self.choose = QPushButton("Choose objects to leave out…")
         self.choose.clicked.connect(lambda: window.guard(self._choose))
         layout.addWidget(self.choose)
         self.notice = QLabel()
@@ -55,7 +59,14 @@ class PhotoExclusions(QWidget):
             self.changed.emit()
 
     def _update(self):
-        self.choose.setText(f"Choose objects… ({len(self.ids)} selected)")
+        if self.ids:
+            files = self.window.files
+            root = self.window.project_state.view.root
+            objects = files.read_for_view("Objects for exclusions", lambda: read_photo_objects(root), default=())
+            names = {obj.id: obj.name for obj in objects}
+            self.selected.setText("Left out: " + ", ".join(names.get(identity, identity) for identity in self.ids))
+        else:
+            self.selected.setText("Left out: none — every object's points are used")
         self.choose.setEnabled(not self.window.files.read_only)
         self.notice.setText("Could not map exclusions: " + ", ".join(self.unmapped) if self.unmapped else "")
         self.notice.setVisible(bool(self.unmapped))

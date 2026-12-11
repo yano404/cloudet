@@ -41,6 +41,8 @@ def _accept(seen=None):
 
 @pytest.mark.rendering
 def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window, tmp_path):
+    from PySide6.QtWidgets import QLabel
+
     from cloudet.data.references import load_references
     from cloudet.data.markers import load_markers
     from cloudet.data.scans import load_scans
@@ -50,8 +52,8 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
         file.write_text(f"P{i}-T12,{i},2,3\n", encoding="utf-8")
 
     def confirm(dlg):
-        assert dlg.table.cellWidget(0, 2).text() == "scan_1"
-        assert dlg.table.cellWidget(2, 2).text() == "—"
+        assert dlg.table.cellWidget(0, 2).findChild(QLabel).text() == "scan_1"
+        assert dlg.table.cellWidget(2, 2).findChild(QLabel).text() == "—"
         assert "位置 15 has no scan" in dlg.details.text()
         dlg.position_boxes[0].setEditText("arm west")
         dlg.position_boxes[1].setEditText("arm east")
@@ -366,6 +368,8 @@ def test_register_settings_save_the_selected_object_id(window, monkeypatch):
 
     monkeypatch.setattr(window, "run_dialog", choose)
     settings.photo_exclusions.choose.click()
+    assert settings.photo_exclusions.selected.text() == "Left out: Fixture"
+    assert load_settings(project).registration.photogrammetry_exclude == ()
     settings.apply_btn.click()
 
     assert load_settings(project).registration.photogrammetry_exclude == ("fixture",)
