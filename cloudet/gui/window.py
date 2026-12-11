@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import sys
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QLabel, QMainWindow
+from PySide6.QtWidgets import QApplication, QMainWindow
 
 from cloudet.data.project_state import ProjectState
 from cloudet.gui.common.frame import (
@@ -18,9 +19,11 @@ from cloudet.gui.common.frame import (
     WorkspaceEntry, WorkspaceKeys, WorkspacePages,
 )
 from cloudet.gui.common.messages import WindowActions, WindowStatus
+from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessions
 from cloudet.gui.mark.scene import MarkScene
+from cloudet.gui.measure.page import LAYOUT as MEASURE_LAYOUT, MeasurePage
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.input_gate import BUSY_MESSAGE
 from cloudet.gui.project_files import ProjectFiles
@@ -45,6 +48,7 @@ class NewWindow(QMainWindow):
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.workspace = "register"
         self.mark_page = None
+        self.measure_page = None
         self.actions = WindowActions(self, self.status, lambda: self.job_queue.sequence.busy)
         self.project_state = ProjectState()
         self.project_state.subscribe(self._project_changed)
@@ -69,21 +73,17 @@ class NewWindow(QMainWindow):
         self._assemble_viewport()
         self.keys = WorkspaceKeys(self)
         self.pages = WorkspacePages()
-        self.other_page = QLabel("")
-        self.other_page.setAlignment(Qt.AlignCenter)
-        self.other_page.setWordWrap(True)
         self.pages.addWidget(self.view3d)
-        self.pages.addWidget(self.other_page)
         self.setCentralWidget(self.pages)
         self.dockset = DockSet(self)
+        self.position_visibility = PositionVisibility(lambda: self.dockset.settings())
         self.register_panes.build()
         self.layout_states = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS)
         self._workspace_entries = {
             "mark": WorkspaceEntry(self.view3d, prepare=self._prepare_mark),
             "register": WorkspaceEntry(self.view3d, shown=self.register_panes.on_tab),
-            "measure": WorkspaceEntry(self.other_page, shown=self.files.reload_registration),
+            "measure": WorkspaceEntry(self.view3d, prepare=self._prepare_measure),
         }
-        self.other_page.setText("Measure is not available in the window yet.")
         self.navigation = WorkspaceNavigation(
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
         )
@@ -120,12 +120,16 @@ class NewWindow(QMainWindow):
         self.view3d = View3D(axes_options=placed.axes_options, axes_size=placed.axes_size,
                              receive_mark=placed.receive_mark)
         self.view_sessions = ViewportSessions(self.view3d, placed)
-        self.placed_view = self.view_sessions.bind_placed(
-            placed, self.project_state, self.job_queue, workspace="register",
-            can_cache=lambda: not self.files.read_only, status=self.status, status_now=self.status_now,
-        )
         self.mark_view = MarkScene(self.view3d, self.view_sessions)
-        self._presentations = {"register": placed, "mark": self.mark_view.presentation}
+        self._presentations = {"register": placed, "mark": self.mark_view.presentation, "measure": replace(placed)}
+        self.placed_view = self._bind_placed("register")
+
+    def _bind_placed(self, workspace, *, cache=True):
+        return self.view_sessions.bind_placed(
+            self._presentations[workspace], self.project_state, self.job_queue, workspace=workspace,
+            can_cache=lambda: cache and not self.files.read_only,
+            status=partial(self.status, workspace=workspace), status_now=partial(self.status_now, workspace=workspace),
+        )
 
     def _receive_mark(self, command):
         if not self.closed:
@@ -144,6 +148,7 @@ class NewWindow(QMainWindow):
             "areas": {"left": ["mark_browser"], "right": ["mark_face"], "bottom": ["mark_markers"]},
             "sizes": {"mark_browser": (380, None), "mark_face": (390, None), "mark_markers": (None, 0.30)},
         },
+        "measure": MEASURE_LAYOUT,
     }
 
     MENU_TITLES = {"browser": "Browser", "observations": "Observations", "review": "Review",
@@ -226,6 +231,11 @@ class NewWindow(QMainWindow):
         if first:
             self._build_mark_page()
         return partial(self._show_mark, first)
+
+    def _prepare_measure(self):
+        if self.measure_page is None:
+            self.measure_page = MeasurePage(self, self._bind_placed("measure", cache=False))
+        return self.measure_page.enter
 
     def _show_mark(self, first: bool) -> None:
         host = self.mark_page

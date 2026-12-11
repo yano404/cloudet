@@ -121,10 +121,10 @@ class Positions:
         self.rows = overlap_rows(self.edges, self.win.project_state.view.settings.registration, self.exclusions, self.win.project_state.view.registration,
                                  positions=self.win.project_state.view.scans.position_representatives())
         self.membership = PositionMembership.read(root, self.win.project_state.view.scans)
-        self.overview.read_visibility()
+        self.win.position_visibility.load(root)
         self._describe(bad)
         if not self.index.fill(self.win.project_state.view.scans, self.membership, self.rows, self.win.files.read_only,
-                               self.overview.is_visible):
+                               self.win.position_visibility.includes):
             self.selected(None)
 
     def _describe(self, bad):
@@ -153,8 +153,8 @@ class Positions:
         position = key[1]
         if col == 1:
             visible = item.checkState(1) == Qt.Checked
-            if visible != self.overview.is_visible(position):
-                self.overview.set_visible(position, visible)
+            if visible != self.win.position_visibility.includes(position):
+                self.win.position_visibility.set_visible(position, visible)
                 selected = self.tree.currentItem()
                 if selected is not None and selected.data(0, Qt.UserRole) == ALL_POSITIONS:
                     self.overview.show(self.membership, fit=CameraFit.KEEP)

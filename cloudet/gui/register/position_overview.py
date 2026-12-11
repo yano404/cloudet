@@ -1,7 +1,6 @@
-"""Show registered positions together and keep their visibility preferences."""
+"""Show registered positions together in the solution frame."""
 
 from collections import Counter
-from hashlib import sha256
 
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 
@@ -12,33 +11,10 @@ OVERVIEW_SCAN_OPACITY = 1.0  # Opaque clouds avoid compositing every point when 
 
 
 class PositionOverview:
-    """Keep a project-specific view of positions without editing the project."""
+    """Build the scene of visible positions and their reference points."""
 
     def __init__(self, window):
         self.window = window
-        self._hidden = set()
-        self._preference_key = None
-
-    def read_visibility(self):
-        """Read the window preference for the open project's positions."""
-        root = self.window.project_state.view.root.resolve()
-        project = sha256(bytes(root)).hexdigest()
-        self._preference_key = f"position-overview/{project}/hidden"
-        self._hidden = set(self.window.dockset.settings().value(self._preference_key, [], type=list))
-
-    def is_visible(self, position_id):
-        """Whether this position is included in the overview."""
-        return position_id not in self._hidden
-
-    def set_visible(self, position_id, visible):
-        """Save the position's display preference."""
-        if visible:
-            self._hidden.discard(position_id)
-        else:
-            self._hidden.add(position_id)
-        preferences = self.window.dockset.settings()
-        preferences.setValue(self._preference_key, sorted(self._hidden))
-        preferences.sync()
 
     def show(self, membership, *, fit):
         """Display the included scans and observations in the solution frame."""
@@ -49,7 +25,7 @@ class PositionOverview:
         points = []
         omitted = Counter()
         for position_id in (*(position.id for position in scans.positions), ""):
-            if not self.is_visible(position_id):
+            if not self.window.position_visibility.includes(position_id):
                 continue
             members = position_members(scans, position_id)
             representative, marks, missing = position_marks(membership, scans, position_id, members, matrices)
