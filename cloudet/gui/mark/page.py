@@ -25,6 +25,7 @@ from cloudet.gui.mark.scans import MarkScans
 from cloudet.gui.mark.scan_import import ScanImport
 from cloudet.gui.mark.scan_markers import ScanMarkers
 from cloudet.gui.mark.sticker_panel import StickerPanel
+from cloudet.mark.sticker_export import StickerRecording
 
 __all__ = ["MarkPage"]
 
@@ -70,6 +71,7 @@ class MarkPage(QWidget):
         self.scan_markers = ScanMarkers(self)
         self.scans_panel = MarkScans(self)
         self.scan_import = ScanImport(self)
+        self.sticker_recording = StickerRecording(window.project_state.view.root)
         self.stickers = StickerPanel(self)
         self.groups_panel = Browser(
             self, self.settings_panel.widget,
@@ -83,13 +85,13 @@ class MarkPage(QWidget):
         layout.addWidget(plot_header)
 
         self.settings_panel.move_point_sizes(plot_header)
-        self.groups_panel.refresh_tree()
+        self.groups_panel.groups.refresh_tree()
         self._bind_widget_input()
         writes = (self.groups_panel.save_all_btn, self.stickers.export_button, self.settings_panel.apply_btn)
         for pane in (self, self.groups_panel.dock, self.uv_panel.dock, self.stickers.dock):
             follow_button_colours(pane, writes=writes)
         self._bind_keys(window.keys)
-        window.view_sessions.attach_controls(window.mark_view.presentation, self, self.groups_panel.pick_point)
+        window.view_sessions.attach_controls(window.mark_view.presentation, self, self.groups_panel.planes.pick_point)
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
         self._unsubscribe_project = window.project_state.subscribe(self._project_changed)
 
@@ -100,15 +102,15 @@ class MarkPage(QWidget):
 
     def _bind_keys(self, keys):
         keys.add("mark", {
-            "Ctrl+S": lambda: self.window().guard(self.groups_panel.save_all_groups, workspace="mark"),
-            "F": lambda: self.window().guard(self.groups_panel.fit_active_group, workspace="mark"),
-            "Backspace": lambda: self.window().guard(self.groups_panel.delete_active_selection, workspace="mark"),
+            "Ctrl+S": lambda: self.window().guard(self.groups_panel.planes.save_all_groups, workspace="mark"),
+            "F": lambda: self.window().guard(self.groups_panel.planes.fit_active_group, workspace="mark"),
+            "Backspace": lambda: self.window().guard(self.groups_panel.groups.delete_active_selection, workspace="mark"),
             "M": self.groups_panel.append_cb.toggle,
             "V": self.groups_panel.solo_cb.toggle,
         })
         # The VTK interactor handles depth keys even while its canvas has focus.
         keys.add_view_keys("mark", self.window().view3d.plotter, {
-            key: lambda delta=delta: self.window().guard(lambda: self.groups_panel.cycle_pick_depth(delta), workspace="mark")
+            key: lambda delta=delta: self.window().guard(lambda: self.groups_panel.planes.cycle_pick_depth(delta), workspace="mark")
             for key, delta in (("greater", 1), (">", 1), ("less", -1), ("<", -1))
         })
 
@@ -128,7 +130,7 @@ class MarkPage(QWidget):
 
     def _prepare_view_inputs(self) -> None:
         if not self.closed and len(self.state.full_points) and self.state.base_display_xyz is None:
-            self.groups_panel.prepare_display_points()
+            self.groups_panel.cloud.prepare_display_points()
 
     def publish_view(self, camera=None) -> None:
         """Publish the prepared Mark geometry and optional scan viewpoint together."""
@@ -142,7 +144,7 @@ class MarkPage(QWidget):
 
     def _edit_changed(self, change):
         with self.window().view3d.rendering_held():
-            self.groups_panel.refresh_tree()
+            self.groups_panel.groups.refresh_tree()
             self.uv_panel.show_uv_for_selection()
             self.state.view_inputs_changed()
             self.groups_panel.sync_action_states()
@@ -179,12 +181,12 @@ class MarkPage(QWidget):
     def prepare_leave(self, *, closing=False) -> Callable[[], None] | None:
         """Ask how to handle Mark changes and return the action to apply later."""
         stickers = self.stickers
-        if not (self.scans_panel.has_dirty_groups() or stickers.export_pending):
+        if not (self.scans_panel.has_dirty_groups() or self.sticker_recording.export_pending):
             return lambda: None
         action = "closing" if closing else "leaving"
         message = f"Save Mark changes before {action}?"
         buttons = QMessageBox.Save | QMessageBox.Cancel
-        if stickers.export_pending:
+        if self.sticker_recording.export_pending:
             message = f"Sticker export is still pending. Save and export before {action}?"
         else:
             buttons |= QMessageBox.Discard
@@ -200,7 +202,7 @@ class MarkPage(QWidget):
 
     def _save_pending_sticker_export(self):
         stickers = self.stickers
-        if not stickers.export_pending or self.scans_panel.has_dirty_groups():
+        if not self.sticker_recording.export_pending or self.scans_panel.has_dirty_groups():
             return False
         # A retry uses the groups already committed to disk.
         stickers.save_all_scans()
@@ -214,5 +216,5 @@ class MarkPage(QWidget):
             widget.removeEventFilter(self)
         self.uv_panel.features.close_review()
         self.uv_panel.stop_background()
-        self.groups_panel.finish_background()
+        self.groups_panel.cloud.finish_background()
         self.render_panel.finish_background()

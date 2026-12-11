@@ -29,7 +29,7 @@ def test_append_adds_a_second_surface_to_the_active_group(mark, qtbot):
     group = pick_back(mark, qtbot)
     mark.groups_panel.mode_append_rb.click()
     mark.groups_panel.snap_front_cb.setChecked(False)
-    mark.groups_panel.pick_point((0.0, 0.0, BACK_Z))
+    mark.groups_panel.planes.pick_point((0.0, 0.0, BACK_Z))
     wait_for_mark(qtbot, mark)
     assert [item["id"] for item in mark.edits.groups] == [group["id"]]
     assert len(mark.edits.active_group()["indices"]) > len(group["indices"])
@@ -71,19 +71,19 @@ def test_delete_removes_the_selected_group(mark, project, monkeypatch):
 
 def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
     """MK-019"""
-    from cloudet.gui.mark import sticker_panel as scans_panel
+    from cloudet.mark import sticker_export
 
     root, points = project
     group = put_sticker(mark, points, name="RETRY_ME")
     mark.groups_panel.save_all_btn.click()
     assert [entry.marker for entry in load_markers(root).observations] == ["RETRY_ME"]
-    mark.groups_panel.delete_circles([(group, 0)])
+    mark.groups_panel.groups.delete_circles([(group, 0)])
 
     def reject_export(*args, **kwargs):
         raise PermissionError("destination is not writable")
 
     with monkeypatch.context() as failure:
-        failure.setattr(scans_panel, "export_markers", reject_export)
+        failure.setattr(sticker_export, "export_markers", reject_export)
         mark.groups_panel.save_all_btn.click()
     assert pending_export_message(root)
     assert [entry.marker for entry in load_markers(root).observations] == ["RETRY_ME"]
@@ -212,7 +212,7 @@ def test_export_previews_changes_before_writing_stickers(mark, project, monkeypa
     save_markers(root, MarkerSet([Observation("sample", "A1", (1.0, 2.0, 3.0), kind="cone")]))
     group = put_sticker(mark, points, name="Before")
     mark.groups_panel.save_all_btn.click()
-    mark.groups_panel.rename_circle("After", group, 0)
+    mark.groups_panel.groups.rename_circle("After", group, 0)
     previews = []
 
     def confirm(dialog):

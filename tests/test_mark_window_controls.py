@@ -115,7 +115,7 @@ def test_save_shortcut_follows_mark_workspace(mark_window, qtbot, monkeypatch):
     window = mark_window
     host = window.mark_page
     calls = []
-    monkeypatch.setattr(host.groups_panel, "save_all_groups", lambda: calls.append("save"))
+    monkeypatch.setattr(host.groups_panel.planes, "save_all_groups", lambda: calls.append("save"))
     window.activateWindow()
     for count, widget in enumerate((host.window().view3d.plotter, host.groups_panel.tree), 1):
         widget.setFocus()

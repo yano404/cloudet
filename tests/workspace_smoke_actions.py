@@ -255,7 +255,7 @@ def apply_workspace_settings(qtbot, w, root):
     host.groups_panel.tree.itemDoubleClicked.emit(scan_item, 0)
     settle_window(qtbot, w)
     assert host.state.open_scan == sid
-    host.groups_panel.schedule_grid_build()
+    host.groups_panel.cloud.schedule_grid_build()
     settle_window(qtbot, w)
     help_text = host.settings_panel.settings_help_label.text()
     assert "Hover a setting for what it controls." in help_text and mark.s_radius.toolTip()

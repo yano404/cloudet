@@ -437,7 +437,7 @@ class FaceMarkers(QTableWidget):
         box.deleteLater()
         if reply == QMessageBox.Yes and self.face == face and not self.host.closed:
             targets = [(face[1], marker.index) for marker in markers]
-            self.host.window().guard(lambda: self.host.groups_panel.delete_circles(targets), workspace="mark")
+            self.host.window().guard(lambda: self.host.groups_panel.groups.delete_circles(targets), workspace="mark")
 
     def _select_circle(self, index):
         if self.face is None:
@@ -464,4 +464,4 @@ class FaceMarkers(QTableWidget):
     @Slot(object, int, str)
     def _rename_current(self, face, index, text):
         if self.face == face and face is not None and not self.host.closed:
-            self.host.window().guard(lambda: self.host.groups_panel.rename_circle(text, face[1], index), workspace="mark")
+            self.host.window().guard(lambda: self.host.groups_panel.groups.rename_circle(text, face[1], index), workspace="mark")

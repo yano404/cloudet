@@ -88,7 +88,11 @@ class PlaneActions:
         return lambda: pick_depth_layers(display, world, origin, direction, pick_radius)
 
     def pick_point(self, picked_point, *_):
-        """Dispatch a 3D hit to the current workspace's pick operation."""
+        """Anchor Mark's depth candidates at a picker hit on the open scan.
+
+        Measure instead starts from the cursor ray and considers all visible
+        registered scans, so it can find surfaces without a nearest point hit.
+        """
         world = np.asarray(picked_point, dtype=np.float64)
         self.page.window().guard(lambda: self._start_pick_at(world), workspace="mark")
 

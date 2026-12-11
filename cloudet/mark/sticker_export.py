@@ -1,8 +1,111 @@
-"""Durable record of Mark group saves awaiting a sticker export."""
+"""Save Mark groups and publish their sticker observations."""
 
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
+from uuid import uuid4
 
+from cloudet.data.files import project_writer
 from cloudet.data.formats import EXPORT_PENDING, load_payload, store_payload
+from cloudet.data.group_files import scan_group_docs
+from cloudet.data.layout import scan_dir
+from cloudet.data.markers import STICKER_CLASS, manual_digest, markers_path
+from cloudet.mark.group_model import ProjectModel
+from cloudet.mark.sticker_table import StickerRow, export_markers, sticker_table
+from cloudet.mark.stickers import StickerMerge
+
+
+class ExportPreviewChanged(RuntimeError):
+    """The approved preview no longer describes what is saved."""
+
+
+@dataclass(frozen=True)
+class StickerExportOptions:
+    """Criteria for selecting stickers and their observation uncertainty."""
+
+    diameter_mm: float | None
+    include_warned: bool
+    sigma_mm: float
+
+
+@dataclass(frozen=True)
+class ExportInputs:
+    """Saved group generations and marker contents used for a preview."""
+
+    groups: dict[str, str]
+    markers: bytes | None
+
+
+@dataclass(frozen=True)
+class StickerExport:
+    """Sticker rows, proposed observations and the input files they describe."""
+
+    rows: list[StickerRow]
+    merged: StickerMerge
+    inputs: ExportInputs
+
+
+class StickerRecording:
+    """Manage group saves and subsequent sticker publication for a project."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.export_pending = bool(pending_export_message(root))
+
+    def save_groups(self, model: ProjectModel) -> list[str]:
+        """Record which scans need export before saving their groups."""
+        dirty_scans = model.dirty_sids()
+        saved_scans = []
+        if dirty_scans:
+            with project_writer(self.root):
+                pending = pending_scans(self.root)
+                for scan_id in dirty_scans:
+                    pending[scan_id] = uuid4().hex
+                    save_pending_scans(self.root, pending)
+                    self.export_pending = True
+                    if model.save(scan_id):
+                        saved_scans.append(scan_id)
+        self.export_pending = bool(pending_export_message(self.root))
+        return saved_scans
+
+    def preview(self, scan_ids: Sequence[str], options: StickerExportOptions) -> StickerExport:
+        """Build an export from the saved groups, including any repairs."""
+        with project_writer(self.root):
+            inputs = self._inputs()
+            groups = {scan_id: scan_group_docs(scan_dir(self.root, scan_id), editable=True) for scan_id in scan_ids}
+            rows, merged = sticker_table(
+                self.root, scan_ids, {scan_id: docs for scan_id, (docs, _) in groups.items()},
+                unreadable={scan_id: bad for scan_id, (_, bad) in groups.items()},
+                diameter_mm=options.diameter_mm,
+                include_warned=options.include_warned,
+                sigma_mm=options.sigma_mm,
+            )
+        return StickerExport(rows, merged, inputs)
+
+    def publish(self, preview: StickerExport) -> Path:
+        """Write an approved preview if its saved inputs still match."""
+        with project_writer(self.root):
+            inputs = self._inputs()
+            if inputs != preview.inputs:
+                raise ExportPreviewChanged(
+                    "Mark groups or markers changed while preparing the sticker export. Retry the export."
+                )
+            merged = preview.merged
+            manual = [obs for obs in merged.markers.observations if obs.kind != STICKER_CLASS]
+            path = export_markers(self.root, merged, based_on=manual_digest(manual))
+            remaining = {scan_id: generation for scan_id, generation in inputs.groups.items()
+                         if scan_id not in merged.replaced_scans}
+            if remaining != inputs.groups:
+                save_pending_scans(self.root, remaining)
+            self.export_pending = bool(remaining)
+        return path
+
+    def _inputs(self) -> ExportInputs:
+        try:
+            markers = markers_path(self.root).read_bytes()
+        except FileNotFoundError:
+            markers = None
+        return ExportInputs(pending_scans(self.root), markers)
 
 
 def pending_path(root: str | Path) -> Path:

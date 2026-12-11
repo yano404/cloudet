@@ -88,7 +88,7 @@ def wait_for_mark(qtbot, mark):
 
 def pick_back(mark, qtbot):
     """Send a hit on the rear surface through the public Pick callback."""
-    mark.groups_panel.pick_point((0.0, 0.0, BACK_Z))
+    mark.groups_panel.planes.pick_point((0.0, 0.0, BACK_Z))
     wait_for_mark(qtbot, mark)
     return mark.edits.active_group()
 

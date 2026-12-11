@@ -14,29 +14,29 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
 
     from support import load_group_doc
     from cloudet.data.markers import load_markers
-    from cloudet.gui.mark import sticker_panel as scans_panel
+    from cloudet.mark import sticker_export
 
     window = mark_window
     host = window.mark_page
-    stickers = host.stickers
+    recording = host.sticker_recording
     gid = save_sticker(window)
-    host.groups_panel.delete_circles([(gid, 0)])
-    export = scans_panel.export_markers
+    host.groups_panel.groups.delete_circles([(gid, 0)])
+    export = sticker_export.export_markers
     prompts = []
 
     def fail_once(*args, **kwargs):
-        monkeypatch.setattr(scans_panel, "export_markers", export)
+        monkeypatch.setattr(sticker_export, "export_markers", export)
         raise PermissionError("registration not writable")
 
     def save(box):
         prompts.append(box.text())
         return QMessageBox.Save
 
-    monkeypatch.setattr(scans_panel, "export_markers", fail_once)
+    monkeypatch.setattr(sticker_export, "export_markers", fail_once)
     monkeypatch.setattr(window, "run_dialog", save)
     window.raise_errors = False
     window.ws_buttons["register"].click()
-    assert window.workspace == "mark" and stickers.export_pending and not host.scans_panel.has_dirty_groups()
+    assert window.workspace == "mark" and recording.export_pending and not host.scans_panel.has_dirty_groups()
     assert "Sticker export still pending" in window.errors[-1]
     assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
     assert any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
@@ -46,7 +46,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     if retry_from == "save_all":
         host.groups_panel.save_all_btn.click()
     window.ws_buttons["register"].click()
-    assert window.workspace == "register" and not stickers.export_pending
+    assert window.workspace == "register" and not recording.export_pending
     assert len(prompts) == (2 if retry_from == "workspace" else 1)
     if retry_from == "workspace":
         assert prompts[-1].startswith("Sticker export is still pending")
@@ -82,7 +82,7 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: QMessageBox.Ok)
     host.window().project_state.mark.discard("scan_1")
     assert broken_id in host.window().project_state.mark.doc("scan_1").unreadable
-    host.groups_panel.delete_circles([(gid, 0)])
+    host.groups_panel.groups.delete_circles([(gid, 0)])
     monkeypatch.setattr(window, "run_dialog", lambda _dialog: QMessageBox.Save)
 
     window.raise_errors = False
@@ -113,19 +113,19 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
     from cloudet.gui.window import ProjectWindow
     from support import load_group_doc
     from cloudet.data.markers import load_markers
-    from cloudet.gui.mark import sticker_panel as scans_panel
+    from cloudet.mark import sticker_export
     from cloudet.gui.common.errors import UserError
 
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
-    host.groups_panel.delete_circles([(gid, 0)])
+    host.groups_panel.groups.delete_circles([(gid, 0)])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
 
     with monkeypatch.context() as failure:
-        failure.setattr(scans_panel, "export_markers", fail_export)
+        failure.setattr(sticker_export, "export_markers", fail_export)
         with pytest.raises(UserError, match="Sticker export still pending"):
             host.stickers.save_all_scans()
         assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
@@ -163,20 +163,20 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
 def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_export_window, monkeypatch):
     from support import load_group_doc
     from cloudet.data.markers import load_markers
-    from cloudet.gui.mark import sticker_panel as scans_panel
+    from cloudet.mark import sticker_export
     from cloudet.gui.common.errors import UserError
 
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
     assert len(host.edits.groups) == 1
-    host.groups_panel.delete_groups([gid])
+    host.groups_panel.groups.delete_groups([gid])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
 
     with monkeypatch.context() as failure:
-        failure.setattr(scans_panel, "export_markers", fail_export)
+        failure.setattr(sticker_export, "export_markers", fail_export)
         with pytest.raises(UserError, match="Sticker export still pending"):
             host.stickers.save_all_scans()
 
@@ -199,7 +199,7 @@ def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch
     window = mark_window
     host = window.mark_page
     gid = save_sticker(window)
-    host.groups_panel.delete_circles([(gid, 0)])
+    host.groups_panel.groups.delete_circles([(gid, 0)])
     decisions = iter((QMessageBox.Cancel, QMessageBox.Save))
     monkeypatch.setattr(window, "run_dialog", lambda box: next(decisions))
     assert not window.close()

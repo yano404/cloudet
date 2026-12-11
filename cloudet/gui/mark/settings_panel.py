@@ -206,7 +206,7 @@ class MarkSettings:
             host.window().status_now("Refreshing the display — please wait …", workspace="mark")
             backend = resolve_display_backend(saved.view.display_downsample_backend)
             if len(host.state.full_points) and host.state.base_display_xyz is None:
-                points, source = host.state.full_points, host.groups_panel.source_cloud_path()
+                points, source = host.state.full_points, host.groups_panel.cloud.source_cloud_path()
                 cache = host.scans_panel.scan_cache_dir()
                 configuration = display_key(saved.view)
                 display = yield lambda: prepare_display_points(cache, source, len(points), lambda: points, configuration).points

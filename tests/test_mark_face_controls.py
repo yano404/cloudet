@@ -134,7 +134,7 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, mon
     edit.setText("Renamed")
     QTest.keyClick(edit, Qt.Key_Return)
     wait_for_result(qtbot, lambda: table.item(table.currentRow(), 1).text() == "Renamed", timeout=30_000)
-    host.groups_panel.delete_circles([(gid, 0)])
+    host.groups_panel.groups.delete_circles([(gid, 0)])
     assert {table.item(i, 1).text() for i in range(table.rowCount())} == {"High", "Missing"}
 
 
@@ -144,7 +144,7 @@ def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp
     # A perfectly flat lattice collapses the legacy fitter's adaptive threshold.
     points = host.state.full_points.copy()
     points[:1600, 0] += np.random.default_rng(0).normal(0, 0.02, 1600)
-    host.groups_panel.cancel_grid_build()
+    host.groups_panel.cloud.cancel_grid_build()
     host.state.replace_cloud(points, path=host.state.cloud_path)
     face = host.uv_panel
     circles = [{"circle_index": i, "name": f"S{i}", "center": [1000, 40 + i * 15, 60],

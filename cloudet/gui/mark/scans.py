@@ -36,7 +36,6 @@ class MarkScans:
 
         Starts a fresh edit model for the project and opens a scan (index only).
         """
-        self.page.stickers.begin_project(path)
         self._cloud_cache = CloudRamCache(
             max_entries=self.CLOUD_CACHE_ENTRIES,
             max_points=self._cloud_cache_budget(),
@@ -52,7 +51,7 @@ class MarkScans:
         )
         self.page.edits.open(repo)
         self.page.scan_import.sync_actions()
-        self.page.groups_panel.refresh_tree()
+        self.page.groups_panel.groups.refresh_tree()
         n = len(self.project_scan_ids())
         if n:
             self._open_first_scan(n)
@@ -257,7 +256,7 @@ class MarkScans:
             self._switch_now(sid, load_cloud=load_cloud, prepared=prepared)
             camera = self._camera_for_open_scan()
         if load_cloud and self.page.state.grid is None and len(self.page.state.full_points):
-            self.page.groups_panel.schedule_grid_build()
+            self.page.groups_panel.cloud.schedule_grid_build()
 
     def _switch_now(self, sid: str, *, load_cloud: bool, prepared=None) -> None:
         host = self.page
@@ -281,7 +280,7 @@ class MarkScans:
             if prev is not None and prev != sid and len(self.page.state.full_points):
                 self._remember_open_cloud(prev)
         if not keep_cloud:
-            self.page.groups_panel.cancel_grid_build()
+            self.page.groups_panel.cloud.cancel_grid_build()
             self.page.state.replace_cloud(None)
         self.page.groups_panel.reset_scan_view()
         d = scan_dir(self.page.window().project_state.view.root, sid)
@@ -297,9 +296,9 @@ class MarkScans:
             elif prepared is None:
                 # Defer pick-index build until first P — switching is for viewing
                 # groups/markers most of the time.
-                self.page.groups_panel.load_cloud()
+                self.page.groups_panel.cloud.load_cloud()
             else:
-                self.page.groups_panel.load_cloud(prepared=prepared)
+                self.page.groups_panel.cloud.load_cloud(prepared=prepared)
         self.page.stickers.refresh_marker_rows(reload_disk=False)
         if load_cloud:
             self.page.window().status(

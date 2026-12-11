@@ -109,7 +109,7 @@ def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
     window.scans_panel.has_dirty_groups()
     window.scan_markers.count("scan_6")
     window.stickers.refresh_marker_rows()
-    window.groups_panel.refresh_tree()
+    window.groups_panel.groups.refresh_tree()
     assert tuple(model.doc(scan.id) for scan in scans) == docs
     with pytest.raises(TypeError):
         window.edits.groups[0]["name"] = "x"  # views are read-only
@@ -131,7 +131,7 @@ def test_scan_switch_reuses_cloud_from_ram_cache(open_mark, tmp_path):
         window.state.replace_cloud(np.zeros((50, 3)), path=window.state.cloud_edit_path, display=np.zeros((10, 3)),
                        display_key=display_key(window.state.settings.view), grid=object())  # grid: stand-in
 
-    window.groups_panel.load_cloud = counting_load
+    window.groups_panel.cloud.load_cloud = counting_load
 
     assert len(window.state.full_points) == 50  # scan_5, opened with the project
     window.scans_panel.switch_scan("scan_6", load_cloud=True)

@@ -110,7 +110,7 @@ class ScanImport:
         if self.page.state.open_scan is None:
             self.scans.switch_scan(ids[0])
         else:
-            self.page.groups_panel.refresh_tree()
+            self.page.groups_panel.groups.refresh_tree()
         return ids
 
     def _edit_scans(self, proposed):

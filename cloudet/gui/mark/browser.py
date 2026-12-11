@@ -19,8 +19,6 @@ from cloudet.gui.mark.plane_actions import PlaneActions
 class Browser:
     """The Mark controls, cloud access and tree for one project window."""
 
-    use_wait_cursor = False
-
     def __init__(self, page, settings_widget, *, on_grid_cache_read=None, save_pending_export=None):
         self.page = page
         self.cloud = CloudAccess(page, on_grid_cache_read)
@@ -29,78 +27,6 @@ class Browser:
         self.planes = PlaneActions(page, self, self.cloud, save_pending_export)
         self.dock = self._build_dock(settings_widget)
 
-    def pick_point(self, point, *picker):
-        """Pick a surface at the hit reported by the 3D view."""
-        return self.planes.pick_point(point, *picker)
-
-    def cycle_pick_depth(self, delta):
-        """Move the last pick to an adjacent depth candidate."""
-        return self.planes.cycle_pick_depth(delta)
-
-    def camera_ray_through(self, world):
-        """Read the view ray through a world point."""
-        return self.planes.camera_ray_through(world)
-
-    def reset_pick_tools(self):
-        """Clear the previous depth candidates."""
-        self.planes.reset_pick_tools()
-
-    def fit_active_group(self):
-        """Fit the selected group."""
-        self.planes.fit_active_group()
-
-    def save_all_groups(self):
-        """Save the edited groups and refresh their exported stickers."""
-        self.planes.save_all_groups()
-
-    def selected_group_ids(self):
-        """Read the identifiers of the selected groups."""
-        return self.groups.selected_group_ids()
-
-    def refresh_tree(self):
-        """Synchronize the tree with the edit model."""
-        self.groups.refresh_tree()
-
-    def delete_active_selection(self):
-        """Remove the selected Mark entities."""
-        self.groups.delete_active_selection()
-
-    def delete_circles(self, targets):
-        """Remove the identified circles from their groups."""
-        self.groups.delete_circles(targets)
-
-    def delete_groups(self, group_ids):
-        """Remove the identified groups."""
-        self.groups.delete_groups(group_ids)
-
-    def rename_circle(self, text, group_id, circle_index):
-        """Rename a circle after checking for another marker with that name."""
-        self.groups.rename_circle(text, group_id, circle_index)
-
-    def load_cloud(self, *, prepared=None):
-        """Open the selected point cloud and publish its display."""
-        self.cloud.load_cloud(prepared=prepared)
-
-    def source_cloud_path(self):
-        """Return the path of the selected point cloud."""
-        return self.cloud.source_cloud_path()
-
-    def prepare_display_points(self):
-        """Read or prepare the points used in the 3D view."""
-        return self.cloud.prepare_display_points()
-
-    def cancel_grid_build(self):
-        """Discard the index request for the previous cloud."""
-        self.cloud.cancel_grid_build()
-
-    def schedule_grid_build(self):
-        """Ensure that the open scan has an index for Pick."""
-        self.cloud.schedule_grid_build()
-
-    def finish_background(self):
-        """Wait for outstanding cloud work before closing."""
-        self.cloud.finish_background()
-
     def reset_scan_view(self):
         """Forget per-scan drawing state before another scan (or project) is shown.
 
@@ -108,7 +34,7 @@ class Browser:
         ``enter_scan``) are not touched.
         """
         self.page.state.view_inputs_changed()
-        self.reset_pick_tools()
+        self.planes.reset_pick_tools()
         self.page.uv_panel.features.reset_cloud_candidates()
         self.page.uv_panel.uv_fit_circle_btn.setChecked(False)
         self.page.render_panel.reset_plane_box()
@@ -143,7 +69,7 @@ class Browser:
         self.fit_all_btn.setEnabled(bool(group_count) and has_cloud)
         self.merge_btn.setEnabled(selected >= 2 and has_cloud)
         self.delete_btn.setEnabled(active)
-        can_save = self.page.scans_panel.has_dirty_groups() or self.page.stickers.export_pending
+        can_save = self.page.scans_panel.has_dirty_groups() or self.page.sticker_recording.export_pending
         self.save_all_btn.setEnabled(can_save and not self.page.window().files.read_only)
 
     def _build_groups_tab(self) -> QWidget:
@@ -297,7 +223,7 @@ class Browser:
         self.depth_prev_btn.setObjectName("depthArrow")
         self.depth_prev_btn.setToolTip("Nearer surface on the view ray (key <)")
         self.depth_prev_btn.clicked.connect(
-            lambda: self.page.window().guard(lambda: self.cycle_pick_depth(-1), workspace="mark")
+            lambda: self.page.window().guard(lambda: self.planes.cycle_pick_depth(-1), workspace="mark")
         )
         depth_row.addWidget(self.depth_prev_btn)
         self.depth_label = QLabel("— / —")
@@ -309,7 +235,7 @@ class Browser:
         self.depth_next_btn.setObjectName("depthArrow")
         self.depth_next_btn.setToolTip("Farther surface on the view ray (key >)")
         self.depth_next_btn.clicked.connect(
-            lambda: self.page.window().guard(lambda: self.cycle_pick_depth(+1), workspace="mark")
+            lambda: self.page.window().guard(lambda: self.planes.cycle_pick_depth(+1), workspace="mark")
         )
         depth_row.addWidget(self.depth_next_btn)
         depth_box.addLayout(depth_row)
@@ -370,7 +296,7 @@ class Browser:
             "Fit a plane to the active group (key F). Needed when Auto-fit after pick is off, "
             "or to re-fit after changing settings."
         )
-        self.fit_btn.clicked.connect(lambda: self.page.window().guard(self.fit_active_group, workspace="mark"))
+        self.fit_btn.clicked.connect(lambda: self.page.window().guard(self.planes.fit_active_group, workspace="mark"))
         toolbar.addWidget(self.fit_btn, 0, 0)
         self.fit_all_btn = QPushButton("Fit All")
         self.fit_all_btn.setObjectName("secondaryBtn")
@@ -388,7 +314,7 @@ class Browser:
             "group row is selected. Backspace does the same. Double-click a "
             "name to rename."
         )
-        self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.delete_active_selection, workspace="mark"))
+        self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.groups.delete_active_selection, workspace="mark"))
         toolbar.addWidget(self.delete_btn, 0, 3)
         layout.addLayout(toolbar)
         self.save_all_btn = QPushButton("Save All")
@@ -398,7 +324,7 @@ class Browser:
             "In a multi-scan project, visited scans kept in the session are "
             "written too — not only the open one."
         )
-        self.save_all_btn.clicked.connect(lambda: self.page.window().guard(self.save_all_groups, workspace="mark"))
+        self.save_all_btn.clicked.connect(lambda: self.page.window().guard(self.planes.save_all_groups, workspace="mark"))
         layout.addWidget(self.save_all_btn)
 
     def show_depth(self, layers, selected_index):

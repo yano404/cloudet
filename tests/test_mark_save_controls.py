@@ -48,7 +48,7 @@ def picked_in_first_scan(qapp, qtbot, tmp_path):
             mark.settings_panel.s_radius.setValue(22)
             mark.settings_panel.apply_btn.click()
             browser.snap_front_cb.setChecked(False)
-            browser.pick_point((1000, 100, 100))
+            browser.planes.pick_point((1000, 100, 100))
             qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
             assert len(mark.edits.groups) == 1
 
