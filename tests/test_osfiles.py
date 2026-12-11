@@ -124,7 +124,7 @@ def test_importing_a_single_scan_project_does_not_copy_junk(tmp_path):
     assert (dest / "groups" / "group_001.json").is_file() and (dest / "cache" / "display" / "meta.json").is_file()
 
 
-def test_legacy_cache_cleanup_preserves_foreign_files(tmp_path):
+def test_display_cache_save_preserves_other_files(tmp_path):
     import numpy as np
 
     from cloudet.core.plyio import write_ply_xyz
@@ -142,9 +142,8 @@ def test_legacy_cache_cleanup_preserves_foreign_files(tmp_path):
     write_ply_xyz(source, xyz)
 
     assert save_display_xyz(tmp_path, xyz, source, len(xyz), voxel_size=1, max_points=100, backend="numpy")
-    assert not (cache / legacy).exists()
-    assert foreign.is_file()
-    assert all((cache / filename).exists() for filename in (".DS_Store", f"._{legacy}", "Thumbs.db"))
+    for filename in (legacy, foreign.name, ".DS_Store", f"._{legacy}", "Thumbs.db"):
+        assert (cache / filename).is_file()
 
 
 def test_no_unfiltered_folder_listing_in_cloudet():

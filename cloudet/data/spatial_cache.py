@@ -14,13 +14,9 @@ from pathlib import Path
 
 import numpy as np
 
-import re
-from zipfile import BadZipFile, ZipFile
-
 from cloudet.data.cache_paths import cache_dir
 from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
-from cloudet.data.osfiles import glob_files
 from cloudet.data.files import write_json_atomic
 from cloudet.data.formats import cache_document, load_cache
 
@@ -144,40 +140,6 @@ def _read_meta(directory: Path) -> dict | None:
     return load_cache(meta_path, _kind(directory), CACHE_VERSION)
 
 
-_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
-_GRID_ZIP = re.compile(rf"voxel_grid_c{_NUMBER}\.npz")
-_DISPLAY_ZIP = re.compile(rf"display_v{_NUMBER}_n\d+_[\w-]+\.npz")
-
-
-def _old_cache_archive(path: Path) -> bool:
-    if _GRID_ZIP.fullmatch(path.name):
-        arrays = {"origin.npy", "dims.npy", "cell_keys.npy", "cell_starts.npy", "order.npy"}
-    elif _DISPLAY_ZIP.fullmatch(path.name):
-        arrays = {"xyz.npy"}
-    else:
-        return False
-    try:
-        with ZipFile(path) as archive:
-            names = set(archive.namelist())
-    except (BadZipFile, OSError):
-        return False
-    return arrays <= names and bool(names & {"meta.npy", "metadata.npy", "fingerprint.npy"})
-
-
-def _remove_legacy_zips(project_dir: str | Path) -> None:
-    """Drop old np.savez caches without loading them (they can be ~1 GB in RAM)."""
-    cache = cache_dir(project_dir)
-    if not cache.is_dir():
-        return
-    for p in glob_files(cache, "*.npz"):
-        if not _old_cache_archive(p):
-            continue
-        try:
-            p.unlink()
-        except OSError:
-            pass
-
-
 def _display_fingerprint(
     source_path: str | Path,
     n_points: int,
@@ -253,7 +215,6 @@ def save_voxel_grid(
     source_path: str | Path,
 ) -> Path | None:
     """Write ``grid`` next to the project. Returns the directory, or ``None`` on failure."""
-    _remove_legacy_zips(project_dir)
     try:
         fp = source_fingerprint(source_path, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir), write_memo=True)
         directory = grid_cache_path(project_dir, grid.cell_size)
@@ -322,7 +283,6 @@ def save_display_xyz(
     seed: int = 0,
 ) -> Path | None:
     """Write display XYZ next to the project. Returns the directory, or ``None`` on failure."""
-    _remove_legacy_zips(project_dir)
     try:
         xyz = np.asarray(xyz, dtype=np.float64)
         if xyz.ndim != 2 or xyz.shape[1] != 3:
