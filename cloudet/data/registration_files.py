@@ -11,7 +11,6 @@ from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.records import read_record
 
 __all__ = [
-    "TRANSFORMS_VERSION",
     "registration_dir",
     "edges_dir",
     "transforms_path",
@@ -23,7 +22,6 @@ __all__ = [
 ]
 
 
-TRANSFORMS_VERSION = 1
 
 
 def registration_dir(root: str | Path) -> Path:
@@ -60,10 +58,7 @@ def load_registration(root: str | Path, name: str = "") -> dict | None:
     path = transforms_path(root, name)
     if not path.is_file():
         return None
-    doc = load_payload(path, TRANSFORMS)
-    if doc.get("version") != TRANSFORMS_VERSION:
-        raise ValueError(f"{path}: unsupported version {doc.get('version')}")
-    return doc
+    return load_payload(path, TRANSFORMS)
 
 
 def require_converged_solution(document: dict) -> None:

@@ -19,7 +19,7 @@ from cloudet.register.adjustment_observations import (
 )
 from cloudet.data.markers import STICKER_CLASS
 
-from cloudet.data.checks import CHECK_VERSION, check_for_adjustment, leave_one_out_path
+from cloudet.data.checks import check_for_adjustment, leave_one_out_path
 from cloudet.data.registration_files import load_registration, registration_dir, registration_provenance
 from cloudet.register.adjustment_inputs import inputs_in_use
 from cloudet.register.results import saved_test
@@ -92,7 +92,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
     if "edges" in kinds:
         tested_edges = {(e.source, e.target) for e in full.edges if e.test is not None}
         jobs += [("edges", i) for i, e in enumerate(inp.edges) if (e.source, e.target) in tested_edges]
-    out = {"version": CHECK_VERSION, "adjustment_id": doc.get("adjustment_id"),
+    out = {"version": CHECK.version, "adjustment_id": doc.get("adjustment_id"),
            "adjustment_created": doc.get("created"), "photogrammetry": {}, "observations": {}, "edges": {}}
     by_obs = {(k.scan, k.marker): k for k in full.kinds if isinstance(k, MarkerObservation)}
     for step, (kind, i) in enumerate(jobs):

@@ -10,7 +10,6 @@ import numpy as np
 from cloudet.data.files import publish_generation
 from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.registration_files import (
-    TRANSFORMS_VERSION,
     covariance_path,
     perfect_photogrammetry_path,
     transforms_path,
@@ -39,7 +38,7 @@ def registration_doc(res: RegistrationResult) -> dict:
     a = res.adjustment
     used = {(e.source, e.target): e for e in a.edges}
     doc = {
-        "version": TRANSFORMS_VERSION,
+        "version": TRANSFORMS.version,
         "units": "mm",
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "params": asdict(res.params),

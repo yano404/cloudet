@@ -39,7 +39,6 @@ from cloudet.data.formats import EDGES, load_payload, store_payload
 from cloudet.data.formats import cache_document, load_cache
 
 __all__ = [
-    "EDGES_VERSION",
     "EDGE_KEYS",
     "Progress",
     "EdgeRecord",
@@ -53,7 +52,6 @@ __all__ = [
 ]
 
 
-EDGES_VERSION = 1
 
 # Settings that change the ICP result (a cached pair is reused only if equal).
 EDGE_KEYS = ("voxel_mm", "overlap_mm", "min_overlap_points", "block_mm", "max_iterations")
@@ -216,14 +214,13 @@ def read_index(root: Path, *, strict: bool = False) -> dict | None:
     """Read the overlap index, optionally reporting damage to a caller that displays it."""
     path = edges_dir(root) / "index.json"
     try:
-        doc = load_payload(path, EDGES)
+        return load_payload(path, EDGES)
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
         if strict:
             raise
         return None
-    return doc if isinstance(doc, dict) and doc.get("version") == EDGES_VERSION else None
 
 
 def load_edges(root: str | Path, scans: ScanSet | None = None, *,
@@ -446,7 +443,7 @@ def _write_index(root: Path, edges: EdgeSet, fps: dict, key: dict) -> None:
     store_payload(
         edges_dir(root) / "index.json", EDGES,
         {
-            "version": EDGES_VERSION,
+            "version": EDGES.version,
             "units": "mm",
             "params": key,
             "generation": uuid4().hex,

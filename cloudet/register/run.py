@@ -28,7 +28,6 @@ from __future__ import annotations
 
 from cloudet.register.adjust import UndeterminedScans
 from cloudet.register.overlaps import (
-    EDGES_VERSION,
     EDGE_KEYS,
     Progress,
     EdgeRecord,
@@ -78,7 +77,6 @@ from cloudet.register.loo import (
 
 __all__ = [
     "UndeterminedScans",
-    "EDGES_VERSION",
     "EDGE_KEYS",
     "Progress",
     "EdgeRecord",

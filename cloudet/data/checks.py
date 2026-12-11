@@ -7,7 +7,6 @@ from cloudet.data.formats import CHECK, load_payload
 from cloudet.data.osfiles import glob_files
 from cloudet.data.registration_files import registration_dir
 
-CHECK_VERSION = 1
 CHECK_FILENAME = "leave_one_out.json"
 
 
@@ -24,10 +23,9 @@ def leave_one_out_path(root: str | Path, adjustment_id: str) -> Path:
 
 def _read_check(path: Path) -> dict | None:
     try:
-        payload = load_payload(path, CHECK)
+        return load_payload(path, CHECK)
     except (OSError, ValueError):
         return None
-    return payload if payload.get("version") == CHECK_VERSION else None
 
 
 def check_for_adjustment(root: str | Path, adjustment_id: str) -> dict | None:
