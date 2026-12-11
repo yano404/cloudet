@@ -3,14 +3,14 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloudet.data.files import capture_reads, project_writer, read_bytes
+from cloudet.data.files import capture_reads, project_writer
+from cloudet.measure.geometry_records import load_recipe
 from cloudet.measure.measure_records import save_measure_results
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.reduction_session import load_recipe
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
-from cloudet.measure.survey_reads import SurveyReadSet
+from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
 
 
 @dataclass(frozen=True)
@@ -24,14 +24,13 @@ class SurveyRun:
     reads: SurveyReadSet
 
 
-def _assembly_recipe(project, explicit):
-    path = project / "objects" / "measure_recipe.json" if explicit is None else Path(explicit)
-    if explicit is None and not path.is_file():
-        try:
-            read_bytes(path)
-        except FileNotFoundError:
+def _assembly_recipe(location, *, optional):
+    try:
+        return load_recipe(location.target)
+    except FileNotFoundError as error:
+        if optional and error.filename == str(location.target):
             return None
-    return load_recipe(path)
+        raise
 
 
 def run_survey(project, *, solution="", recipe_path=None, required_face=None) -> SurveyRun:
@@ -40,11 +39,14 @@ def run_survey(project, *, solution="", recipe_path=None, required_face=None) ->
     if not root.is_dir():
         raise InvalidMeasurement(f"project directory does not exist: {root}")
     with project_writer(root), capture_reads(include_missing=True) as records:
+        selected = root / "objects" / "measure_recipe.json" if recipe_path is None else Path(recipe_path)
+        location = RecipeLocation.capture(selected)
+        recipe = _assembly_recipe(location, optional=recipe_path is None)
         measured = measure_survey(root, solution=solution)
         comparisons = compare_survey(measured)
         if required_face is not None and not any(face.face_id == required_face for face, _ in comparisons):
             raise InvalidMeasurement(f"no face {required_face!r}")
-        assembly = build_survey(measured, _assembly_recipe(root, recipe_path))
-        reads = SurveyReadSet(root, records)
+        assembly = build_survey(measured, recipe)
+        reads = SurveyReadSet(root, records, location)
         saved = save_measure_results(root, measured, comparisons, assembly, reads)
     return SurveyRun(measured, comparisons, assembly, saved, reads)

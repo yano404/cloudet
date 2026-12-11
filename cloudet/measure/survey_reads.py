@@ -10,11 +10,41 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
 @dataclass(frozen=True)
+class RecipeLocation:
+    """The chosen path and the file it named when Measure started."""
+
+    selected: Path
+    target: Path
+
+    @classmethod
+    def capture(cls, path: Path):
+        """Resolve a selection without dropping the path that the caller chose."""
+        selected = path.absolute()
+        try:
+            target = selected.resolve()
+        except (OSError, RuntimeError) as error:
+            raise InvalidMeasurement(f"could not resolve recipe {selected}: {error}") from error
+        return cls(selected, target)
+
+    def require_current(self):
+        """Refuse a result for an input selected through a retargeted link."""
+        try:
+            unchanged = self.selected.resolve() == self.target
+        except (OSError, RuntimeError):
+            unchanged = False
+        if not unchanged:
+            raise InvalidMeasurement(
+                f"{self.selected.name} changed its target during Measure; its result was not saved"
+            )
+
+
+@dataclass(frozen=True)
 class SurveyReadSet:
     """The record bytes used by Measure, including recipes outside the project."""
 
     root: Path
     records: Mapping[Path, bytes | None]
+    recipe: RecipeLocation | None = None
 
     def provenance(self):
         """Describe the versions in the saved result's provenance header."""
@@ -22,6 +52,8 @@ class SurveyReadSet:
 
     def require_current(self):
         """Refuse publication if a file used by this measurement no longer matches."""
+        if self.recipe is not None:
+            self.recipe.require_current()
         for path, contents in self.records.items():
             if contents is None:
                 unchanged = not path.exists()

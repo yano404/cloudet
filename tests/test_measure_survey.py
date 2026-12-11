@@ -1,5 +1,7 @@
 """The Measure CLI uses one saved input set and keeps shared errors correlated."""
 
+import json
+
 import numpy as np
 import pytest
 
@@ -13,8 +15,10 @@ from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
+from cloudet.measure import survey_workflow
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.measure_records import read_measure_result, select_recorded_solution
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_record_format import MEASURE_RESULTS
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_workflow import run_survey
@@ -182,11 +186,6 @@ def test_an_editor_can_publish_a_survey_through_the_shared_entry(tmp_path):
 
 
 def test_an_external_recipe_change_refuses_publication(tmp_path, monkeypatch):
-    import json
-
-    from cloudet.measure import survey_workflow
-    from cloudet.measure.measurement_errors import InvalidMeasurement
-
     project = tmp_path / "project"
     project.mkdir()
     _picked_project(project)
@@ -202,3 +201,27 @@ def test_an_external_recipe_change_refuses_publication(tmp_path, monkeypatch):
     monkeypatch.setattr(survey_workflow, "build_survey", change_recipe)
     with pytest.raises(InvalidMeasurement, match="recipe.json changed"):
         run_survey(project, recipe_path=recipe)
+
+
+def test_retargeted_recipe_link_refuses_publication(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    _picked_project(project)
+    original = tmp_path / "original.json"
+    original.write_text(json.dumps({"faces": {"front": {"face_id": "front"}}}))
+    replacement = tmp_path / "replacement.json"
+    replacement.write_text(json.dumps({"faces": {"renamed": {"face_id": "front"}}}))
+    selected = tmp_path / "selected.json"
+    selected.symlink_to(original)
+    build = survey_workflow.build_survey
+
+    def retarget_recipe(*args):
+        assembly = build(*args)
+        selected.unlink()
+        selected.symlink_to(replacement)
+        return assembly
+
+    monkeypatch.setattr(survey_workflow, "build_survey", retarget_recipe)
+    with pytest.raises(InvalidMeasurement, match="selected.json changed its target"):
+        run_survey(project, recipe_path=selected)
+    assert not list((project / "objects" / "measure_results").glob("*.json"))
