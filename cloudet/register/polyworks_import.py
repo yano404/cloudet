@@ -33,9 +33,6 @@ def preview_polyworks(root: str | Path, files) -> PolyWorksPreview:
     root = Path(root)
     before = _versions(root)
     scans = read_position_catalog(root, load_scans(root))
-    state = load_reference_points(root)
-    if state.unfinished:
-        raise ValueError("Finish the pending save in Edit table… before importing PolyWorks observations.")
     scans = scans if scans is not None else ScanSet()
     proposals = tuple(propose_polyworks_mappings(files, scans, load_markers(root) or ()))
     if _versions(root) != before:

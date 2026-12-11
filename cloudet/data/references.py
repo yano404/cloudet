@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.files import project_writer, read_bytes, write_atomic
 from cloudet.data.objects import now
 from cloudet.data.record_validation import validate_position_links
 from cloudet.data.formats import REFERENCES, load_payload, store_payload
@@ -88,9 +89,7 @@ class RefPoint:
 class References:
     points: list = field(default_factory=list)
     edits: list = field(default_factory=list)
-    # the save's commit record against markers.json (cloudet.register.reference_points): the hand-entered
-    # observations' digest markers.json had before the save and the one it is written with; None: not recorded
-    sync: dict | None = None
+    read_notice: str = field(default="", compare=False, repr=False)
 
     def point(self, name: str) -> RefPoint:
         hit = next((p for p in self.points if p.name == name), None)
@@ -168,7 +167,7 @@ def to_json(refs: References) -> dict:
     return {"version": REFERENCES_VERSION, "units": "mm",
             "points": [{"name": p.name, **({"world": _world_json(p.world)} if p.world is not None else {}),
                         "observations": [_obs_json(o) for o in p.observations]} for p in refs.points],
-            "edits": [dict(e) for e in refs.edits], **({"sync": dict(refs.sync)} if refs.sync else {})}
+            "edits": [dict(e) for e in refs.edits]}
 
 
 def from_json(doc: dict) -> References:
@@ -184,18 +183,67 @@ def from_json(doc: dict) -> References:
                                             str(o.get("kind", "cone")), str(o.get("position", "")),
                                             str(o.get("position_id", "")))
                              for o in d.get("observations") or ()]))
-    return References(pts, [dict(e) for e in doc.get("edits") or ()], dict(doc["sync"]) if doc.get("sync") else None)
+    return References(pts, [dict(e) for e in doc.get("edits") or ()])
+
+
+def _prior_observation_version(root, document):
+    sync = document.get("sync") or {}
+    if not sync or sync.get("before") == sync.get("after"):
+        return None
+    from cloudet.data.markers import load_markers, manual_digest
+
+    markers = load_markers(root)
+    version = manual_digest([row for row in markers or () if row.kind != "sticker"])
+    return version if version == sync.get("before") else None
+
+
+def _before_interrupted_save(path: Path, version: str) -> References:
+    for backup in (path.with_name(path.name + ".bak"), path.with_suffix(f".v{REFERENCES_VERSION}.bak.json")):
+        try:
+            document = load_payload(backup, REFERENCES)
+        except (OSError, ValueError):
+            continue
+        if (document.get("sync") or {}).get("after") == version:
+            references = from_json(document)
+            references.read_notice = "An interrupted save was left out. Showing the preceding reference points."
+            return references
+    return References(read_notice=(
+        "An interrupted save was left out. Showing the preceding cone observations. "
+        "The former reference details were not recorded separately."
+    ))
+
+
+def _keep_interrupted_record(root, path):
+    try:
+        previous = read_bytes(path)
+    except FileNotFoundError:
+        return
+    if _prior_observation_version(root, load_payload(path, REFERENCES, contents=previous)) is None:
+        return
+    copy = path.with_name(path.name + ".interrupted")
+    if copy.is_file():
+        if read_bytes(copy) != previous:
+            raise ValueError("A different interrupted reference record is already kept.")
+    else:
+        write_atomic(copy, lambda output: output.write(previous), sync=True)
 
 
 def save_references(root: str | Path, refs: References) -> Path:
-    return store_payload(references_path(root), REFERENCES, to_json(refs), root=root)
+    """Save the reference details, retaining the original of an interrupted save."""
+    path = references_path(root)
+    with project_writer(root):
+        _keep_interrupted_record(root, path)
+        return store_payload(path, REFERENCES, to_json(refs), root=root)
 
 
 def load_references(root: str | Path) -> References | None:
+    """Read committed reference details without rewriting the on-disk record."""
     path = references_path(root)
     try:
-        references = from_json(load_payload(path, REFERENCES))
+        document = load_payload(path, REFERENCES)
     except FileNotFoundError:
         return None
+    prior = _prior_observation_version(root, document)
+    references = from_json(document) if prior is None else _before_interrupted_save(path, prior)
     validate_position_links(root, (observation for point in references.points for observation in point.observations))
     return references

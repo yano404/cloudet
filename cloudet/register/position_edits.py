@@ -92,8 +92,6 @@ def move_cone_file(root, old, filename, pid):
     with project_writer(root):
         scans = load_position_catalog(root)
         state = load_reference_points(root)
-        if state.unfinished:
-            raise ValueError("Finish the pending cone save in Edit table… first.")
         changes = _cone_moves(scans, state.references, old, filename, pid)
         if changes:
             with project_update(root, position_record_paths(root)):

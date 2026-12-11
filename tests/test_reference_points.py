@@ -261,33 +261,128 @@ def test_reimporting_a_file_keeps_its_rows_source_and_a_sigma_changed_in_mark_is
     assert np.allclose(o.covariance, np.eye(3) * 0.07 ** 2) and o.source == "markers.json" and st.notes
 
 
-def test_a_save_stopped_between_the_two_files_keeps_the_hand_edits_and_says_so(tmp_path, monkeypatch):
-    """Review: references.json is written first with its commit record; a save that stops before markers.json
-    shows the values being saved (edits kept, not passed off as Mark's), and saving again finishes it."""
-    import cloudet.data.markers as ms
+@pytest.mark.parametrize("published_markers", [False, True])
+def test_reopening_restores_the_references_before_an_interrupted_save(tmp_path, published_markers):
+    import subprocess
+    import sys
+
+    from cloudet.data.markers import markers_path
+    from cloudet.data.project_updates import recover_project_update
+    from cloudet.data.references import references_path
 
     root = _project(tmp_path, CONES)
-    st = load_reference_points(root)
-    rows = observation_rows(st.references)
-    next(r for r in rows if r["scan"] == "scan_5").update(z="3.25", source="typed")
-    parsed, _ = check_rows(rows, ["scan_5", "scan_6"])
-    new = apply_rows(st.references, rows, parsed, at="2026-12-01T10:00:00+00:00")
+    references = load_reference_points(root).references
+    references.set_world("T1", (1., 2., 3.))
+    save_reference_points(root, references)
+    paths = (markers_path(root), references_path(root))
+    before = tuple(path.read_bytes() for path in paths)
+    writer = """
+from pathlib import Path
+import os
+import sys
+from cloudet.data import markers
+from cloudet.register.reference_points import load_reference_points, save_reference_points
 
-    def fail(*_a, **_k):
-        raise OSError("disk full")
+root = Path(sys.argv[1])
+state = load_reference_points(root)
+state.references.set_observation("T1", "scan_5", (1., 2., 3.25))
+save = markers.save_markers
 
-    monkeypatch.setattr(ms, "save_markers", fail)
-    with pytest.raises(OSError):
-        save_reference_points(root, new)
-    monkeypatch.undo()
-    assert load_markers(root).observations[0].xyz == (1.0, 2.0, 3.0)  # markers.json as it was
-    half = load_reference_points(root)
-    assert half.unfinished and "Save again" in half.notes[0]
-    t1 = next(o for o in half.references.point("T1").observations if o.scan == "scan_5")
-    assert t1.xyz == (1.0, 2.0, 3.25) and t1.source == "typed"
-    assert any(e["target"] == "T1@scan_5" for e in half.references.edits)
-    save_reference_points(root, half.references)  # saved again: finished
-    done = load_reference_points(root)
-    assert not done.unfinished and not done.notes
-    assert load_markers(root).observations[0].xyz == (1.0, 2.0, 3.25)
-    assert edit_note(done.references, "scan_5", "T1") == "12-01 · was 1.000, 2.000, 3.000"
+def stop(*arguments, **options):
+    if sys.argv[2] == "True":
+        save(*arguments, **options)
+    os._exit(23)
+
+markers.save_markers = stop
+save_reference_points(root, state.references, based_on=state.based_on)
+"""
+    process = subprocess.run([sys.executable, "-B", "-c", writer, str(root), str(published_markers)], check=False)
+    assert process.returncode == 23
+
+    recover_project_update(root)
+
+    assert tuple(path.read_bytes() for path in paths) == before
+
+
+def _interrupted_references(root, *, keep_before):
+    from cloudet.data.formats import REFERENCES, store_payload
+    from cloudet.data.markers import manual_digest
+    from cloudet.data.references import references_path, to_json
+
+    current = load_reference_points(root).references
+    current.set_world("T1", (6., 7., 8.))
+    before = manual_digest(CONES)
+    target = references_path(root)
+    if keep_before:
+        store_payload(target.with_name("references.json.bak"), REFERENCES,
+                      {**to_json(current), "sync": {"before": before, "after": before}}, root=root)
+    current.set_observation("T1", "scan_5", (1., 2., 3.25))
+    current.set_world("T1", (9., 9., 9.))
+    after = manual_digest([Observation("scan_5", "T1", (1., 2., 3.25)), *CONES[1:]])
+    return store_payload(target, REFERENCES, {**to_json(current), "sync": {"before": before, "after": after}}, root=root)
+
+
+def test_an_older_interrupted_save_reads_the_prior_cones_without_writing(tmp_path):
+    root = _project(tmp_path, CONES)
+    target = _interrupted_references(root, keep_before=False)
+    original = target.read_bytes()
+
+    restored = load_reference_points(root)
+
+    point = restored.references.point("T1")
+    assert point.observations[0].xyz == (1.0, 2.0, 3.0)
+    assert point.world is None
+    assert "former reference details were not recorded" in restored.notes[0]
+    assert target.read_bytes() == original
+
+
+def test_an_older_interrupted_save_uses_the_verified_reference_backup(tmp_path):
+    root = _project(tmp_path, CONES)
+    _interrupted_references(root, keep_before=True)
+
+    restored = load_reference_points(root)
+
+    assert restored.references.point("T1").world.xyz == (6., 7., 8.)
+
+
+def test_saving_keeps_the_interrupted_reference_file(tmp_path):
+    root = _project(tmp_path, CONES)
+    target = _interrupted_references(root, keep_before=False)
+    original = target.read_bytes()
+    state = load_reference_points(root)
+
+    save_reference_points(root, state.references, based_on=state.based_on)
+
+    assert target.with_name("references.json.interrupted").read_bytes() == original
+
+
+def test_a_saved_world_edit_cannot_be_replaced_by_an_older_table(tmp_path):
+    from cloudet.data.markers import ChangedMeanwhile
+
+    root = _project(tmp_path, CONES)
+    old = load_reference_points(root)
+    pending = load_reference_points(root)
+    pending.references.set_world("T1", (2., 3., 4.))
+    _, saved = save_reference_points(root, pending.references, based_on=pending.based_on)
+    before = saved.stat().st_mtime_ns
+
+    with pytest.raises(ChangedMeanwhile, match="references.json changed"):
+        save_reference_points(root, old.references, based_on=old.based_on)
+
+    assert saved.stat().st_mtime_ns == before
+
+
+def test_an_enclosing_position_update_keeps_its_catalog_change(tmp_path):
+    from cloudet.data.position_migration import position_record_paths
+    from cloudet.data.project_updates import project_update
+    from cloudet.data.scans import load_scans
+    from cloudet.register.position_edits import edit_position
+
+    root = _project(tmp_path, CONES)
+    with project_update(root, position_record_paths(root)):
+        position = edit_position(root, None, "Added position")
+        state = load_reference_points(root)
+        state.references.set_observation("T1", "scan_5", (1., 2., 4.))
+        save_reference_points(root, state.references, based_on=state.based_on)
+
+    assert any(item.id == position for item in load_scans(root).positions)

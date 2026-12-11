@@ -7,7 +7,7 @@ from cloudet.data.files import project_reader, project_writer
 from cloudet.data.project_updates import project_update
 from cloudet.data.references import references_path
 from cloudet.data.references import load_references, save_references
-from cloudet.data.markers import load_markers, manual_digest, markers_path, save_markers
+from cloudet.data.markers import load_markers, markers_path, save_markers
 from cloudet.data.scans import DevicePosition, load_scans, save_scans, scans_path
 
 
@@ -70,13 +70,6 @@ def _migrate_positions(root: Path) -> bool:
         return False
     scans = upgraded
     rows = [resolve_position(scans, o) for o in observations]
-    before = manual_digest([o for o in observations if o.kind != "sticker"])
-    after = manual_digest([o for o in rows if o.kind != "sticker"])
-    if refs and refs.sync:
-        sync = refs.sync
-        if before == sync.get("before") and before != sync.get("after"):
-            raise ValueError("Finish the pending cone save in Edit table… before migrating positions.")
-        refs = replace(refs, sync={key: after if value == before else value for key, value in sync.items()})
     targets = position_record_paths(root)
     with project_update(root, targets):
         for original in targets:

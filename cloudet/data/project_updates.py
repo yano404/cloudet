@@ -118,6 +118,9 @@ def _finish(journal: Path) -> None:
 def recover_project_update(project: str | Path) -> None:
     """Restore the records of an interrupted update on an editable open."""
     root = Path(project).resolve()
+    current = _active_update.get()
+    if current is not None and current[0] == root:
+        return
     if (root / _UPDATE_DIR).exists():
         with project_writer(root):
             _recover(root)
