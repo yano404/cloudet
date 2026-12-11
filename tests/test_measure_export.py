@@ -5,11 +5,11 @@ import json
 import pytest
 
 from cloudet.cli import main
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import available_geometry, recipe_from_result
 from cloudet.measure.measure_export import export_measure
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from survey_testbed import opposing_faces_project
 
@@ -68,7 +68,38 @@ def test_export_does_not_overwrite_a_measurement_record(dimensions):
     project, saved, _ = dimensions
     before = saved.read_bytes()
 
-    with pytest.raises(InvalidMeasurement, match="outside the records used"):
+    with pytest.raises(CalculationRefused, match="outside the project records"):
         export_measure(project, saved)
 
     assert saved.read_bytes() == before
+
+def test_cli_export_protects_existing_reference_points(dimensions, capsys):
+    from cloudet.data.references import References, RefPoint, World, save_references
+
+    project, _, _ = dimensions
+    target = save_references(project, References([RefPoint("datum", World((1., 2., 3.)))]))
+    original = target.read_bytes()
+
+    assert main(["measure", "export", str(project), str(target)]) == 1
+    assert "outside the project records" in capsys.readouterr().err
+    assert target.read_bytes() == original
+
+
+def test_export_protects_an_existing_document_outside_the_project(dimensions):
+    project, _, destination = dimensions
+    original = b'{"note": "keep this"}\n'
+    destination.write_bytes(original)
+
+    with pytest.raises(CalculationRefused, match="not an existing .* export"):
+        export_measure(project, destination)
+
+    assert destination.read_bytes() == original
+
+
+def test_an_export_can_replace_an_earlier_export(dimensions):
+    project, _, destination = dimensions
+    export_measure(project, destination)
+
+    export_measure(project, destination, chosen=("centre:housing:x:centre",))
+
+    assert json.loads(destination.read_bytes())["body"]["constructions"][0]["kind"] == "point"

@@ -156,15 +156,11 @@ def _export_body(project, record, selected):
 def export_measure(project, destination, *, solution="", chosen=None, expected=None):
     """Export the displayed saved results without changing the project records."""
     root = Path(project).resolve(strict=True)
-    target = Path(destination).resolve()
     with project_reader(root):
         record = read_recorded_survey(root, solution) if solution else load_active_survey(root)
         if record is None:
             raise InvalidMeasurement("Measure this solution before exporting it.")
         if not record.is_current or (expected is not None and expected != record):
             raise InvalidMeasurement("The measured inputs changed. Measure the current faces and export again.")
-        reserved = {root / entry["path"] for entry in record.inputs}
-        if target.is_relative_to(root / "objects" / "measure_results") or any(target == file.resolve() for file in reserved):
-            raise InvalidMeasurement("Choose a file outside the records used by Measure.")
-        body = _export_body(root, record, chosen)
-    return write_export(destination, "measure", body)
+        protected = tuple(root / entry["path"] for entry in record.inputs)
+        return write_export(destination, "measure", _export_body(root, record, chosen), project=root, protected=protected)
