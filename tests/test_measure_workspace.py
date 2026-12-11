@@ -213,3 +213,14 @@ def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtb
         assert load_objects(project).face("base").photo == ()
     finally:
         release.set()
+
+
+
+def test_empty_measure_explains_what_to_add(tmp_path, qtbot):
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        button = window.measure_page.assembly.build.fit
+
+        button.click()
+
+        assert "Add scans and objects with assigned faces first" in window.status_message(workspace="measure")

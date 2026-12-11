@@ -162,6 +162,9 @@ class BuildOperations:
     def measure_faces(self):
         """Measure the assigned surfaces before any assembly is defined."""
         root = self.window.project_state.view.root
+        if not self.window.project_state.view.scans.scans or not self.page.objects.faces():
+            self.window.status("Add scans and objects with assigned faces first.", workspace="measure")
+            return
         self.page.run_edit("Measuring the assigned faces …", self._fitting(root))
 
     def operation(self, definition, measuring):
