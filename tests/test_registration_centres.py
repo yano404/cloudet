@@ -15,7 +15,7 @@ from cloudet.register.photo_matching import match_project
 from cloudet.register.report import centre_differences
 from cloudet.register.results import adjust_project
 
-import test_registration_photogrammetry as tp
+from photo_network_testbed import TRUE_POSES, write_photo_network
 
 PARAMS = RegistrationParams(use_edges=False, variance_components=False)
 
@@ -30,7 +30,7 @@ def _with_detect(root, shift):
 
 
 def _matched(tmp_path):
-    root, _truth = tp._project(tmp_path)
+    root, _truth = write_photo_network(tmp_path)
     adjust_project(root, PARAMS)
     match_project(root, PARAMS)
     return root

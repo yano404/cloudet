@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PySide6")
+
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.layout import scan_dir
+from cloudet.data.scan_projects import (
+    add_scans,
+    import_single_project,
+    is_multiscan,
+    is_new_project,
+    ply_files_in,
+    propose_scans,
+    scan_display_xyz,
+)
+from support import load_scan_docs
+from cloudet.data.scans import load_scans
+from scan_project_testbed import open_scan, sticker_feature, write_scan_project, scan_rows, write_saved_features, open_mark
+
+
+def test_new_project_gets_scans_from_files_without_copying(tmp_path):
+    root = tmp_path / "new"
+    root.mkdir()
+    (root / "settings.json").write_text("{}")
+    assert is_new_project(root) and not is_multiscan(root)
+    data = tmp_path / "data"
+    data.mkdir()
+    for k in (6, 5):
+        write_ply_xyz(data / f"surface_scan_{k}.ply", np.zeros((10 + k, 3)))
+    (data / "notes.txt").write_text("")
+    files = ply_files_in(data)
+    assert [f.name for f in files] == ["surface_scan_5.ply", "surface_scan_6.ply"]
+
+    new = propose_scans(root, files)
+    assert [(s.id, s.n_points, s.fixed) for s in new] == [("scan_5", 15, True), ("scan_6", 16, False)]
+    assert new[0].cloud == "../data/surface_scan_5.ply"
+    scans = add_scans(root, new)
+    assert is_multiscan(root) and not is_new_project(root)
+    assert scan_dir(root, "scan_6").is_dir() and not list(root.rglob("*.ply"))
+
+    assert propose_scans(root, files, scans) == []
+    other = tmp_path / "other"
+    other.mkdir()
+    write_ply_xyz(other / "scan_5.ply", np.zeros((3, 3)))
+    (again,) = propose_scans(root, [other / "scan_5.ply"], scans)
+    assert again.id == "scan_5_2" and not again.fixed
+
+    old = tmp_path / "old"
+    write_saved_features(old, [])
+    assert not is_new_project(old)
+
+
+def test_scan_display_points_are_decimated_once_and_cached_in_the_scan(tmp_path):
+    root = write_scan_project(tmp_path, n_points=500)
+    scan = load_scans(root).get("scan_6")
+    calls = []
+    kw = dict(voxel_size=0.0, max_points=100, backend="numpy")
+    xyz = scan_display_xyz(root, scan, on_decimate=calls.append, **kw)
+    assert calls == [500] and 0 < len(xyz) <= 100
+    again = scan_display_xyz(root, scan, on_decimate=calls.append, **kw)
+    assert calls == [500] and np.array_equal(again, xyz)
+    assert (scan_dir(root, "scan_6") / "cache").is_dir()
+
+
+def test_import_single_project_checks_size_and_refuses_overwrite(tmp_path):
+    root = write_scan_project(tmp_path)
+    src = tmp_path / "single"
+    write_saved_features(src, [sticker_feature(0, (0, 0, 0))])
+    with pytest.raises(ValueError, match="100"):
+        import_single_project(root, "scan_5", src, expected_n_points=99)
+    dest = import_single_project(root, "scan_5", src, expected_n_points=100)
+    assert dest == scan_dir(root, "scan_5")
+    assert len(load_scan_docs(root, "scan_5")) == 1
+    assert (dest / "manifest.json").is_file()
+    with pytest.raises(FileExistsError):
+        import_single_project(root, "scan_5", src, expected_n_points=100)
+    assert is_multiscan(root) and not is_multiscan(src)
+    assert load_scan_docs(root, "scan_6") == []
+
+
+@pytest.mark.rendering
+def test_project_open_opens_the_fixed_scan_with_its_cloud(open_mark, tmp_path):
+    """The scan shown as open is: its groups and its cloud."""
+    root = write_scan_project(tmp_path)
+    write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
+    win = open_mark(root)
+    assert win.state.open_scan == "scan_5"
+    assert len(win.state.full_points) == 100
+    assert len(win.edits.groups) == 1 and win.edits.groups[0]["fit"]["circles"]
+    open_scan(win, "scan_5")  # Open again: the same cloud, kept
+    assert len(win.state.full_points) == 100 and len(win.edits.groups) == 1
+
+
+@pytest.mark.rendering
+def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(open_mark, tmp_path):
+    """A cloud on a disk not mounted: the project still opens (groups, markers); Open loads it later."""
+    root = write_scan_project(tmp_path)
+    write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
+    (root / "ply" / "scan_5.ply").rename(root / "ply" / "away.ply")
+    win = open_mark(root)
+    assert win.state.open_scan == "scan_5" and len(win.state.full_points) == 0 and len(win.edits.groups) == 1
+    assert any("groups only, its cloud is not found" in m for m in win.status_messages)
+
+
+@pytest.mark.rendering
+def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
+    root = tmp_path / "new"
+    root.mkdir()
+    win = open_mark(root)
+    assert not scan_rows(win)
+    assert not win.scan_import.import_action.isEnabled() and win.scan_import.add_files_action.isEnabled()
+
+    data = tmp_path / "data"
+    data.mkdir()
+    for k in (5, 6):
+        write_ply_xyz(data / f"s_{k}.ply", np.zeros((20 + k, 3)))
+    assert win.scan_import.add_clouds(ply_files_in(data), confirm=False) == ["scan_5", "scan_6"]
+    assert win.state.open_scan == "scan_5" and len(win.state.full_points) == 25
+    assert win.state.project_dir == scan_dir(root, "scan_5") and win.scan_import.import_action.isEnabled()
+    assert list(scan_rows(win)) == ["scan_5", "scan_6"]
+
+    win.scan_import.open_startup_cloud(data / "s_6.ply")
+    assert win.state.open_scan == "scan_6" and len(win.state.full_points) == 26
+    write_ply_xyz(data / "s_7.ply", np.zeros((27, 3)))
+    win.scan_import.open_startup_cloud(data / "s_7.ply")
+    assert win.state.open_scan == "scan_6" and list(scan_rows(win)) == ["scan_5", "scan_6", "scan_7"]
+    open_scan(win, "scan_7")
+    assert win.state.open_scan == "scan_7" and len(win.state.full_points) == 27
+
+
+@pytest.mark.rendering
+def test_an_older_single_scan_folder_opens_as_a_project_without_scans(open_mark, tmp_path):
+    """Every project is a multi-scan project (decisions D57): an older single-scan folder (groups/ at
+    its root, no scans.json) opens with no scan, says its groups are not read, and writes nothing."""
+    d = tmp_path / "single"
+    write_saved_features(d, [])
+    before = {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()}
+    win = open_mark(d)
+    assert win.outer.project_state.view.root == d and win.scans_panel.project_scan_ids() == []
+    assert not win.scans_panel.has_dirty_groups()
+    assert any("older single-scan project" in m for m in win.status_messages)
+    assert win.outer.close()
+    assert {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()} == before

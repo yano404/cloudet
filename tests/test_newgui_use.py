@@ -11,7 +11,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from test_newgui_adjust import qapp, walls  # noqa: E402,F401 - fixtures
+from adjustment_window_testbed import qapp, walls  # noqa: E402,F401 - fixtures
 from window_actions import wait_for_result
 
 

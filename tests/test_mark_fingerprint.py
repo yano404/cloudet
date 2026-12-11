@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from test_registration_run import _cones_project, project
+from overlap_testbed import project_with_cones, project
 from photo_testbed import qapp  # noqa: F401 - fixtures
 
 
@@ -24,7 +24,7 @@ def test_save_in_mark_writes_the_cones_of_the_file_and_refuses_after_a_change_me
     from cloudet.data.markers import load_markers
     from cloudet.gui.common.errors import UserError
 
-    root, _ = _cones_project(project, tmp_path)
+    root, _ = project_with_cones(project, tmp_path)
     from cloudet.gui.window import NewWindow
 
     win = NewWindow(root)

@@ -17,7 +17,7 @@ from cloudet.data.layout import scan_dir
 from cloudet.register.photo_matching import match_project
 from cloudet.register.results import adjust_project
 
-import test_registration_photogrammetry as tp
+from photo_network_testbed import TRUE_POSES, write_photo_network
 
 PARAMS = RegistrationParams(use_edges=False, variance_components=False)
 
@@ -36,7 +36,7 @@ def _face(rng, centre, u, v, size=(200.0, 100.0), n=4000, noise=0.03):
 def _project(tmp_path, *, photo=False):
     """The photogrammetry test network (scans a, b, c), adjusted, with a face
     group in Measure: a: two parallel faces (F_a1, F_a2), b and c: one each."""
-    root, _truth = tp._project(tmp_path)
+    root, _truth = write_photo_network(tmp_path)
     if not photo:
         (root / "registration" / "photogrammetry.json").unlink()
     adjust_project(root, PARAMS)
@@ -206,15 +206,15 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
     off by N(0, delta_regions)."""
     from cloudet.core.se3 import apply
 
-    root, _truth = tp._project(tmp_path)
+    root, _truth = write_photo_network(tmp_path)
     adjust_project(root, PARAMS)
     match_project(root, PARAMS)
     adjust_project(root, PARAMS)
     rng = np.random.default_rng(7)
-    gid = {s: 0 for s in tp.TRUE_POSES}
+    gid = {s: 0 for s in TRUE_POSES}
 
     def save(sid, world_pts, name):
-        pts = apply(np.linalg.inv(tp.TRUE_POSES[sid]), world_pts)
+        pts = apply(np.linalg.inv(TRUE_POSES[sid]), world_pts)
         c = pts.mean(axis=0)
         _, _, vt = np.linalg.svd(pts - c, full_matrices=False)
         n = vt[2]
@@ -233,7 +233,7 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
     for k in range(n_faces):
         R, t = frame(rng)
         local = _bumpy_face(rng, 0.0, n=3000)
-        for sid in tp.TRUE_POSES:
+        for sid in TRUE_POSES:
             lp = local + [0.0, 0.0, rng.normal(scale=delta_faces)]
             save(sid, (lp - [100.0, 50.0, 0.0]) @ R.T + t, f"F{k}")
     for k in range(20):

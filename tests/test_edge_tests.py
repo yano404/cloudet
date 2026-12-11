@@ -10,8 +10,8 @@ from cloudet.register.adjust import adjust
 from cloudet.register.adjust import PairEdge
 from support import edge_prediction_test
 from cloudet.core.se3 import translate
-from test_registration_photogrammetry import _photo
-from test_registration_reference import _case
+from photo_network_testbed import photo_observations
+from reference_testbed import observation_case
 
 
 def _exact(scans, markers, edges, k, **kw):
@@ -23,8 +23,8 @@ def _exact(scans, markers, edges, k, **kw):
 def test_without_variance_components_the_exact_test_is_the_quick_one():
     """Leaving the edge out and predicting it equals Baarda's test with every weight kept (linear
     case): the prediction's Jacobian and covariance are right, in the edge's own frame."""
-    scans, markers, names, xyz, edges = _case()
-    photo = _photo(names, xyz, fixed_scale=True)
+    scans, markers, names, xyz, edges = observation_case()
+    photo = photo_observations(names, xyz, fixed_scale=True)
     full = adjust(scans, markers, edges, photogrammetry=photo, variance_components=False)
     for k, e in enumerate(full.edges):
         assert e.test is not None and e.test.dof == 6
@@ -33,8 +33,8 @@ def test_without_variance_components_the_exact_test_is_the_quick_one():
 
 
 def test_an_edge_off_by_a_millimetre_is_strongly_suspect_and_the_reference_changes_nothing():
-    scans, markers, names, xyz, edges = _case()
-    photo = _photo(names, xyz, fixed_scale=True)
+    scans, markers, names, xyz, edges = observation_case()
+    photo = photo_observations(names, xyz, fixed_scale=True)
     bad = list(edges)
     bad[1] = PairEdge(bad[1].source, bad[1].target, translate([0.0, 1.0, 0.0]) @ bad[1].transform,
                       bad[1].information, information_origin=bad[1].information_origin)
@@ -52,8 +52,8 @@ def test_an_edge_off_by_a_millimetre_is_strongly_suspect_and_the_reference_chang
 
 def test_a_direction_the_edge_does_not_observe_is_not_tested():
     """An edge that sees nothing along one direction: a gap there does not count (dof 5)."""
-    scans, markers, names, xyz, edges = _case()
-    photo = _photo(names, xyz, fixed_scale=True)
+    scans, markers, names, xyz, edges = observation_case()
+    photo = photo_observations(names, xyz, fixed_scale=True)
     e = edges[0]
     H = np.array(e.information)
     p = np.asarray(e.information_origin)

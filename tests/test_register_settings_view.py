@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from photo_testbed import qapp
+from window_actions import wait_for_result
+from photo_testbed import make_photo_window
+from register_view_testbed import window
+
+
+@pytest.mark.rendering
+def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(qtbot, window, qapp):
+    from PySide6.QtCore import QPoint, QRect
+
+    window.resize(1240, 700)
+    window.show()
+    qtbot.waitUntil(lambda: window.windowHandle().isExposed())
+    view = window.view3d.size()
+    window.register_panes.tabs.setCurrentWidget(window.register_panes.register_settings.page)
+    qtbot.waitUntil(window.register_panes.register_settings.page.isVisible)
+    settings = window.register_panes.register_settings
+    assert window.size().width() == 1240 and window.size().height() == 700
+    assert window.view3d.width() >= view.width() and window.view3d.height() >= view.height()
+    viewport = settings.scroll.viewport()
+    scrollbar = settings.scroll.verticalScrollBar()
+    for editor in settings.editors.values():
+        scrollbar.setValue(scrollbar.value() + editor.mapTo(viewport, QPoint()).y())
+        qtbot.waitUntil(lambda: viewport.rect().contains(QRect(editor.mapTo(viewport, QPoint()), editor.size())))
+        assert editor.isVisibleTo(window)
+        assert viewport.rect().contains(QRect(editor.mapTo(viewport, QPoint()), editor.size()))
+    assert settings.page.rect().contains(
+        QRect(settings.apply_btn.mapTo(settings.page, QPoint()), settings.apply_btn.size()))
+
+
+def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import cloudet.gui.register.observation_rows as observations
+    import cloudet.gui.register.overlap_rows as overlaps
+    import cloudet.register.plane_levels as levels
+    import cloudet.register.object_inputs_view as project
+    import cloudet.data.objects as objects
+    from cloudet.data import photo_matches
+    from cloudet.register import photo_matching as photo
+    from cloudet.gui.register.settings import settings_effects
+    from cloudet.data.settings import CloudetSettings
+    from cloudet.data.scans import ScanSet
+
+    before = CloudetSettings()
+    r, v = before.registration, before.rules
+    after = replace(before,
+        registration=replace(r, photogrammetry_match_mm=2.5, min_blocks=11, min_inliers=4000),
+        rules=replace(v, photo_near_mm=1.7, circle_plane_mm=4., circle_plane_deg=11., step_gap_mm=4.,
+                      step_plane_mm=2., step_parallel_deg=2., step_line_mm=3., suspect_p=.02, strong_p=.002,
+                      same_plane_mm=4., same_plane_deg=11.))
+    pairs = [SimpleNamespace(photo="P", marker="S", distance_mm=1.6)]
+    monkeypatch.setattr(photo_matches, "load_matches", lambda *_: SimpleNamespace(used_pairs=lambda: pairs))
+    monkeypatch.setattr(photo, "match_project", lambda root, params, *, near_mm, save: (
+        SimpleNamespace(used_pairs=lambda: [SimpleNamespace(photo="P", marker=str(params.photogrammetry_match_mm))])
+        if not save else pytest.fail("a count must not save matches")))
+    monkeypatch.setattr(project, "mark_faces", lambda root, *, values: [
+        SimpleNamespace(key="face", circle_indices=(values.circle_plane_mm, values.circle_plane_deg))])
+    monkeypatch.setattr(objects, "load_objects", lambda *_: object())
+    monkeypatch.setattr(levels, "level_proposals", lambda objects, photo, rules: {
+        "spacing": {"parallel": True, "levels_without_plane": []} if rules.step_gap_mm == 3 else None,
+        "thickness": {"parallel": True, "levels_without_plane": []} if rules.step_plane_mm == 1 else None,
+        "classified": {"parallel": rules.step_parallel_deg == 1, "levels_without_plane": [rules.step_line_mm]},
+    })
+    monkeypatch.setattr(overlaps, "overlap_rows", lambda edges, params, *a, **kw: [
+        SimpleNamespace(pair="blocks", used_next=params.min_blocks <= 10),
+        SimpleNamespace(pair="inliers", used_next=params.min_inliers <= 3000)])
+    monkeypatch.setattr(observations, "observation_rows", lambda *a, **kw: [
+        SimpleNamespace(key="suspect", p=.015, status="use"),
+        SimpleNamespace(key="strong", p=.0015, status="use")])
+
+    lines = settings_effects(tmp_path, ScanSet(), None, before, after).splitlines()
+    assert len(lines) == 14
+    expected = (
+        "on Match to stickers, 1 photogrammetry points pair",
+        "1 pairs change their ⚠",
+        "1 Mark planes change", "1 Mark planes change",
+        "1 faces change whether they can be split", "1 faces change whether they can be split",
+        "1 faces change whether their levels are parallel", "1 faces change which levels have no tilt",
+        "1 overlaps change", "1 overlaps change",
+        "1 observation rows change", "1 observation rows change",
+        "the next Review compares planes", "the next Review compares planes",
+    )
+    assert all(m in line for m, line in zip(expected, lines))
+    assert not (tmp_path / "settings.json").exists()
+
+
+@pytest.mark.rendering
+def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
+    from types import SimpleNamespace
+
+    from cloudet.data.settings import load_settings
+
+    w = window
+    view = w.register_panes.face_review
+    view.look = object()
+    view.review.face = SimpleNamespace(mad_um=52)
+    view.refresh_spread_warning()
+    assert "52 µm (suspect)" in view.head.toolTip()
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.register_settings.page)
+    settings = w.register_panes.register_settings
+    control = settings.editors["v", "review_suspect_mad_um"]
+    assert control.value() == 40
+    control.setValue(60)
+    assert load_settings(w.project_state.view.root).rules.review_suspect_mad_um == 40
+    messages = []
+    w.statusBar().messageChanged.connect(messages.append)
+    settings.apply_btn.click()
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=30_000)
+    assert any("new spread threshold" in message for message in messages), messages
+    assert load_settings(w.project_state.view.root).rules.review_suspect_mad_um == 60
+    assert "suspect" not in view.head.toolTip()

@@ -18,13 +18,13 @@ from support import edge_prediction_test
 from cloudet.register.adjustment_observations import MarkerObservation, PhotogrammetryObservations
 from cloudet.data.scans import ScanSet
 from cloudet.core.se3 import adjoint_of, translate
-from test_registration_photogrammetry import _photo
-from test_registration_reference import _case
+from photo_network_testbed import photo_observations
+from reference_testbed import observation_case
 
 def _kinds():
-    scans, markers, names, xyz, edges = _case()
+    scans, markers, names, xyz, edges = observation_case()
     cones = replace(markers, observations=[o for o in markers.observations if o.kind != "sticker"])
-    photo = _photo(names, xyz, fixed_scale=True)
+    photo = photo_observations(names, xyz, fixed_scale=True)
     # anisotropic, as the delivered CSV's Sigma X/Y/Z: a weight that is not turned into the common frame shows
     photo = replace(photo, covariance=np.kron(np.eye(len(names)), np.diag([0.05, 0.1, 0.25]) ** 2))
     return {
@@ -183,7 +183,7 @@ def test_moving_one_scans_own_frame_changes_nothing(kind):
     """Large rotations and shifts of the scans' own frames (the frames really differ, unlike the
     synthetic survey's 0.03°): every relative pose (brought back) and every quick and exact test
     stays. A Jacobian taken in the wrong scan's frame or a normal not turned with its scan shows."""
-    from test_registration_photogrammetry import TRUE_POSES
+    from photo_network_testbed import TRUE_POSES
 
     from cloudet.core.se3 import make_transform, so3_exp
 

@@ -7,7 +7,7 @@ from threading import Barrier, Event
 
 import numpy as np
 import pytest
-from test_newgui_adjust import project, qapp, walls, window  # noqa: F401
+from adjustment_window_testbed import project, qapp, walls, window  # noqa: F401
 from window_actions import wait_for_result
 
 
@@ -96,9 +96,9 @@ def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeyp
     from cloudet.register import reference_points
     from cloudet.register.use_switch import _set_sticker
     from cloudet.data.markers import load_markers
-    from test_registration_run import _cones_project
+    from overlap_testbed import project_with_cones
 
-    root, sticker = _cones_project((project,), tmp_path)
+    root, sticker = project_with_cones((project,), tmp_path)
     state = reference_points.load_reference_points(root)
     state.references.set_observation("NEW", "a", (10., 20., 30.))
     entered, resume, sticker_done = Event(), Event(), Event()

@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+pytest.importorskip("open3d")
+
+from window_actions import wait_for_result
+from cloudet.gui.common.scene_content import CameraFit
+from adjustment_window_testbed import adjusted, project, qapp, walls
+
+
+@pytest.mark.rendering
+def test_r3_shows_where_the_icp_looks_and_reviews_a_face_two_ways(qtbot, adjusted, qapp, monkeypatch):
+    from cloudet.data.settings import load_settings
+    from cloudet.register import face_gap
+    from cloudet.register.overlap_faces import named_faces
+
+    w = adjusted
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    st = w.register_panes.scans_tab
+    key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
+    st.tree.setCurrentItem(st.items[key])
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    lk = st.look_result
+    assert lk is not None and lk.found.n_overlap > 0 and lk.found.faces
+    scene = w.placed_view.content
+    assert scene.clouds and scene.scan_opacity < 0.5  # the ICP's points over the faint scans
+    assert sum(len(cloud.points) for cloud in scene.clouds) == lk.found.n_overlap  # every ICP point drawn
+    shown = named_faces(lk.found)
+    assert len({cloud.colour for cloud in scene.clouds}) == len(shown) + (1 if (st.look_labels < 0).any() else 0)  # distinct
+    text = w.register_panes.card.text()
+    assert "ICP: " in text and " pairs (" in text and "d over the ICP's points (2 mm)" in text
+    t = w.register_panes.card_table
+    assert t.isVisibleTo(w) and t.rowCount() == len(shown) and t.horizontalHeaderItem(3).text() == "d · Solution"
+    assert "d over the ICP's points (2 mm)" in w.register_panes.card.text()
+    # every row's d filled before any Review (from the ICP's 2 mm points), both placements
+    assert all(t.item(i, j).text().endswith("µm") or t.item(i, j).text() == "—" for i in range(t.rowCount())
+               for j in (3, 4))
+    n_cached = len(w.registration.face_d_cache)
+    st.show_look(lk)  # the same overlap again: nothing computed again
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert len(w.registration.face_d_cache) == n_cached and t.item(0, 3).text().endswith("µm")
+    assert not any(k.startswith("Review face") for k in w.register_panes.card_button)  # a table, not a button per face
+    t.selectRow(0)  # a face chosen: its Review
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    fr = w.register_panes.face_review
+    assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
+    assert "face A of" in w.register_panes.review_dock.toolTip() and "From the previous selection." not in w.register_panes.review_dock.toolTip()
+    assert "Solution" in fr.head.toolTip() and "d over the whole face" in fr.head.toolTip()
+    assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
+    assert len(w.placed_view.overlay_lines) == 2  # the two section lines on the new window's 3D view
+    assert w.register_panes.card_table.item(0, 3).text().endswith("µm")  # its d in the table (from the start)
+    assert w.placed_view.content.fit is CameraFit.KEEP and "face A chosen" in w.placed_view.content.label  # the face strong
+    big = [cloud for cloud in w.placed_view.content.clouds if cloud.size == 7]
+    assert len(big) == 1 and len(big[0].points) == int((st.look_labels == 0).sum())
+    fr.place["alone"].click()
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
+    assert w.register_panes.card_table.item(0, 4).text().endswith("µm")
+    st.picked_in_3d(0)  # a coloured face clicked in 3D: its Review
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert fr.face_index == 0 and fr.placement == "joint"
+
+    before, reviewed_look = fr.review.face, fr.look
+    reviewed_bands = []
+    real = face_gap.face_gap_project
+
+    def record_band(*args, **kwargs):
+        reviewed_bands.append(kwargs["band_mm"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(face_gap, "face_gap_project", record_band)
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.register_settings.page)
+    settings = w.register_panes.register_settings
+    editor = settings.editors["v", "review_band_mm"]
+    assert editor.value() == 3.0
+    editor.setValue(2.0)
+    assert load_settings(w.project_state.view.root).rules.review_band_mm == 3.0
+    messages = []
+    w.statusBar().messageChanged.connect(messages.append)
+    settings.apply_btn.click()
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert load_settings(w.project_state.view.root).rules.review_band_mm == 2.0
+    assert reviewed_bands == [2.0]
+    assert fr.review.face is not before and fr.look is reviewed_look and fr.face_index == 0
+    assert w.register_panes.tabs.currentWidget() is settings.page
+    assert any("Review updated with points within 2 mm" in message for message in messages)
+
+
+@pytest.mark.rendering
+def test_this_overlap_alone_places_the_source_by_the_icp(qtbot, adjusted, qapp, monkeypatch):
+    import numpy as np
+
+    from cloudet.register import overlap_review
+    from cloudet.register import face_gap
+
+    w = adjusted
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    st = w.register_panes.scans_tab
+    key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
+    st.tree.setCurrentItem(st.items[key])
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    lk = st.look_result
+    seen = {}
+
+    from cloudet.data.pose_files import read_pose_snapshot
+
+    def spy(*a, transforms=None, snapshot=None, **k):
+        seen[k.get("progress") or len(seen)] = transforms if transforms is not None else snapshot.pose.transforms
+        raise ValueError("stop here")
+    monkeypatch.setattr(face_gap, "face_gap_project", spy)
+    T = w.project_state.view.transforms
+    for place in ("joint", "alone"):
+        seen.clear()
+        with pytest.raises(ValueError):
+            overlap_review.face_review(w.project_state.view.root, lk, 0, place, read_pose_snapshot(w.project_state.view.root))
+        tr = next(iter(seen.values()))
+        assert tr is not None
+        want = T[lk.target] @ lk.icp if place == "alone" else T[lk.source]
+        np.testing.assert_allclose(tr[lk.source], want)
+        np.testing.assert_allclose(tr[lk.target], T[lk.target])
+
+
+@pytest.mark.rendering
+def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(qtbot, adjusted, qapp):
+    w = adjusted
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    st = w.register_panes.scans_tab
+    keys = [k for k in st.items if k[1]]
+    st.tree.setCurrentItem(st.items[keys[0]])
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    st.review_face(0, "joint")
+    st.tree.setCurrentItem(st.items[next(k for k in keys if set(k[1]) != set(keys[0][1]))])  # another, meanwhile
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert w.register_panes.face_review.look is None or not w.register_panes.face_review.current  # not shown as the current one
+
+
+@pytest.mark.rendering
+def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(adjusted, qapp, tmp_path):
+    from cloudet.register.cylinder_surface import cylinder_review
+    from cloudet.register.overlap_review import OverlapLook
+    from cloudet.core.plyio import write_ply_xyz
+    from cloudet.data.scans import Scan, ScanSet, save_scans
+    from cloudet.register.overlap_faces import overlap_faces
+
+    rng = np.random.default_rng(5)
+    t = rng.uniform(0, np.pi, 60000)
+    y = rng.uniform(0, 300, 60000)
+
+    def cyl(r):
+        return np.c_[150 * 0 + r * np.cos(t), y, r * np.sin(t)] + np.array([1000.0, 0.0, 0.0])
+
+    root = tmp_path / "cyl"
+    (root / "ply").mkdir(parents=True)
+    write_ply_xyz(root / "ply" / "t.ply", cyl(120.0))
+    write_ply_xyz(root / "ply" / "s.ply", cyl(120.2))  # the source's surface 0.2 mm outside
+    save_scans(root, ScanSet([Scan("t", "ply/t.ply", fixed=True), Scan("s", "ply/s.ply")]))
+    found = overlap_faces(cyl(120.2), cyl(120.0), np.eye(4), overlap_mm=3.0)
+    f = found.faces[0]
+    assert f.kind == "cylinder" and f.radius_mm == pytest.approx(120.1, abs=0.2)
+    look = OverlapLook("s", "t", np.eye(4), found)
+    face, gaps, to_world = cylinder_review(root, look, f, {"s": np.eye(4), "t": np.eye(4)})
+    assert gaps["s"].summary["median_um"] == pytest.approx(200, abs=20)  # its radial difference
+    assert gaps["t"].summary["median_um"] == pytest.approx(-200, abs=20)
+    assert np.ptp(face.uvh[:, 0]) > 300  # u: along the circumference (unrolled), not a plane's
+    p = to_world(0.0, 0.0)
+    assert abs(np.hypot(p[0] - 1000.0, p[2]) - f.radius_mm) < 0.5  # (u, v) put back on the cylinder
+    from cloudet.register.face_plot import legend_entries
+    from cloudet.register.face_sampling import datum_words
+
+    assert face.surface == "cylinder" and "the cylinder" in datum_words(face, short=True)
+    rows, _u = legend_entries(face, list(gaps.values()))
+    assert all("outside" in r.short or "inside" in r.short for r in rows)  # radial words, not "in front"
+    assert not any(k.startswith("tilt_") for g in gaps.values() for k in g.summary)  # no plane's tilt
+    w = adjusted
+    w.register_panes.face_review.review.show(face, gaps, scans=["t", "s"], transforms={"s": np.eye(4), "t": np.eye(4)},
+                              to_world=to_world)
+    assert "cylinder" in w.register_panes.face_review.review.legend_list.item(0).text()
+    assert w.register_panes.face_review.review.current_section("u") is not None and len(w.register_panes.face_review.review.section_lines()) == 2
+
+
+@pytest.mark.rendering
+def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjusted, qapp, monkeypatch):
+    from cloudet.register import overlap_review
+    from cloudet.data.settings import load_settings
+    from cloudet.register.overlap_faces import FacesFound, OverlapFace
+
+    w = adjusted
+    view = w.register_panes.face_review
+    cylinder = OverlapFace((0, 1, 0), 100, (0, 0, 0), kind="cylinder", radius_mm=120)
+    look = overlap_review.OverlapLook("a", "b", np.eye(4), FacesFound([cylinder], 100))
+    view.look = look
+    view.placement = "alone"
+    seen_bands, completed = [], []
+    result = object()
+
+    def review_cylinder(_root, _look, face, _transforms, *, band_mm, **_kwargs):
+        assert face is cylinder
+        seen_bands.append(band_mm)
+        return result, {}, None
+
+    def show_review(look_now, index, placement, face, *_args, **_kwargs):
+        completed.append((look_now is look, index, placement, face))
+
+    monkeypatch.setattr(overlap_review, "cylinder_review", review_cylinder)
+    monkeypatch.setattr(view, "show_review", show_review)
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.register_settings.page)
+    w.register_panes.register_settings.editors["v", "review_band_mm"].setValue(1.0)
+    w.register_panes.register_settings.apply_btn.click()
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert load_settings(w.project_state.view.root).rules.review_band_mm == 1.0
+    assert seen_bands == [1.0]
+    assert completed == [(True, 0, "alone", result)]
+
+
+@pytest.mark.rendering
+def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(qtbot, adjusted, qapp):
+    w = adjusted
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    st = w.register_panes.scans_tab
+    from PySide6.QtCore import Qt
+
+    keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
+    st.tree.setCurrentItem(st.items[keys[0]])
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    w.register_panes.card_table.selectRow(0)
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    fr = w.register_panes.face_review
+    assert fr.current and len(w.placed_view.overlay_lines) == 2
+    w.placed_view.redraw()  # a redraw keeps the lines drawn
+    if w.view3d.plotter is not None:
+        assert len(w.view3d.scene.section_actors) == 2
+    st.tree.setCurrentItem(st.items[keys[1]])
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert w.placed_view.overlay_lines == [] and not fr.isEnabled()  # greyed, its dock says what it shows
+    assert "From the previous selection." in w.register_panes.review_dock.toolTip() and "face A of" in w.register_panes.review_dock.toolTip()
+    fr.review.step("v", 1)  # a step on the Review left behind: nothing drawn on the other overlap's view
+    assert w.placed_view.overlay_lines == []
+
+
+@pytest.mark.rendering
+def test_a_review_asked_for_just_before_a_use_switch_still_comes(qtbot, adjusted, qapp):
+    w = adjusted
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    st = w.register_panes.scans_tab
+    key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
+    st.tree.setCurrentItem(st.items[key])
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    w.register_panes.card_table.selectRow(0)  # the Review asked for …
+    w.register_panes.card_check.setChecked(not w.register_panes.card_check.isChecked())  # … and the use switched before it comes
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert w.register_panes.face_review.current and w.register_panes.face_review.rows
+
+
+@pytest.mark.rendering
+def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_the_review(qtbot, adjusted, qapp, monkeypatch):
+    from threading import Event
+
+    from PySide6.QtCore import Qt
+
+    from cloudet.register import overlap_review
+
+    w = adjusted
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    st = w.register_panes.scans_tab
+    from cloudet.register import overlap_residuals
+
+    real_d, real_look = overlap_residuals.faces_d, overlap_review.look_at_overlap
+    release_faces = Event()
+
+    def faces_after_release(*args, **kwargs):
+        assert release_faces.wait(15), "the test did not release face residuals"
+        return real_d(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_residuals, "faces_d", faces_after_release)
+    keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
+    st.tree.setCurrentItem(st.items[keys[0]])
+    try:
+        wait_for_result(qtbot, lambda: st.look_result is not None and "faced" in w.job_queue.active, timeout=60_000)
+        scan_item = st.nodes["scan", keys[0][0]]
+        st.tree.setCurrentItem(scan_item)
+        assert scan_item.data(0, Qt.UserRole)[0] == "scan"
+    finally:
+        release_faces.set()
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert "SCAN " in w.register_panes.card.text() and not w.register_panes.card_table.isVisible()
+    # a Review finishing after another overlap is chosen (its look slower than the Review)
+    st.tree.setCurrentItem(st.items[keys[0]])
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    release_look = Event()
+
+    def look_after_release(*args, **kwargs):
+        assert release_look.wait(60), "the test did not release the new overlap"
+        return real_look(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_review, "look_at_overlap", look_after_release)
+    w.registration.face_cache.clear()
+    try:
+        st.review_face(0, "joint")
+        st.tree.setCurrentItem(st.items[keys[1]])
+        wait_for_result(qtbot, lambda: "review" not in w.job_queue.active, timeout=60_000)
+    finally:
+        release_look.set()
+    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
+    assert not w.register_panes.face_review.current and "From the previous selection." in w.register_panes.review_dock.toolTip() \
+        or w.register_panes.face_review.look is None
