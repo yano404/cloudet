@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.checks import CHECK_FILENAME, retain_check
-from cloudet.data.settings import RegistrationParams
+from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.files import (
     capture_reads,
@@ -92,11 +92,7 @@ def adjust_project(
     """
     root = Path(root)
     params = params or RegistrationParams()
-    with capture_reads(include_missing=True) as records:
-        inp = adjustment_inputs(root, params, exclude=exclude, exclude_edges=exclude_edges, require_overlaps=True)
-    inputs = record_inputs(root, records)
-    out = RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded, inp.edge_exclusions, inputs,
-                             InputSnapshot(root, records))
+    out = _compute_adjustment(root, params, exclude=exclude, exclude_edges=exclude_edges)
     if save:
         with registration_writer(root):
             out.snapshot.require_current()
@@ -117,6 +113,25 @@ def adjust_project(
                 _undo(root)
                 raise
     return out
+
+
+def adjustment_with_inputs(root: str | Path, params: RegistrationParams) -> tuple[RegistrationResult, dict]:
+    """Compute an unsaved adjustment and record the settings and inputs read by the worker."""
+    root = Path(root)
+    with project_writer(root), capture_reads() as checked_records:
+        if load_settings(root).registration != params:
+            raise ValueError("Registration settings changed. Run Pre-check again.")
+        result = _compute_adjustment(root, params)
+        return result, InputSnapshot(root, checked_records).versions()
+
+
+def _compute_adjustment(root, params, *, exclude=(), exclude_edges=None) -> RegistrationResult:
+    # Keep the calculation records distinct from the settings checked by the worker.
+    with capture_reads(include_missing=True) as records:
+        inp = adjustment_inputs(root, params, exclude=exclude, exclude_edges=exclude_edges, require_overlaps=True)
+    inputs = record_inputs(root, records)
+    return RegistrationResult(inp.adjust(params), params, inp.edge_status, inp.excluded, inp.edge_exclusions, inputs,
+                             InputSnapshot(root, records))
 
 
 #

@@ -92,7 +92,7 @@ class RegistrationCommands:
         (:func:`adjust_project`, nothing saved here); the window stays usable while it runs."""
         self.window.files.require_editable()
         from cloudet.register.adjustment_inputs import adjusted_kinds_text
-        from cloudet.register.adjustment_job import adjustment_with_inputs
+        from cloudet.register.results import adjustment_with_inputs
 
         if message := pending_export_message(self.window.project_state.view.root):
             raise UserError(message)

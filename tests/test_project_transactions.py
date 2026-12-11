@@ -48,11 +48,11 @@ def test_adjust_versions_describe_the_markers_read_by_the_worker(project, monkey
     from cloudet.data.input_versions import input_versions
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
     from cloudet.data.settings import load_settings
-    from cloudet.register import adjustment_job
+    from cloudet.register import results
 
     save_markers(project, MarkerSet([Observation("a", "T1", (0, 0, 0))], sigma_mm=0.03))
     before = input_versions(project)["markers"]
-    write_project = adjustment_job.project_writer
+    write_project = results.project_writer
 
     @contextmanager
     def update_before_reading(root):
@@ -62,8 +62,8 @@ def test_adjust_versions_describe_the_markers_read_by_the_worker(project, monkey
             save_markers(root, replace(markers, observations=rows))
             yield
 
-    monkeypatch.setattr(adjustment_job, "project_writer", update_before_reading)
-    _, versions = adjustment_job.adjustment_with_inputs(project, load_settings(project).registration)
+    monkeypatch.setattr(results, "project_writer", update_before_reading)
+    _, versions = results.adjustment_with_inputs(project, load_settings(project).registration)
     assert versions["markers"] != before
     assert versions["markers"] == input_versions(project)["markers"]
 
