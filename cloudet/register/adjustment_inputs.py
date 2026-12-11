@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.se3 import rotate_vector, transform_point
+from cloudet.data.calculation_values import registered_matching_frame
 from cloudet.data.settings import PositionRegistrationParams, RegistrationParams, with_registration_changes
 from cloudet.register.adjust import Adjustment, adjust
 from cloudet.data.markers import MarkerSet, load_markers
@@ -195,7 +196,7 @@ def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
         newer = matches_path(root).stat().st_mtime_ns > transforms_path(root).stat().st_mtime_ns
     except OSError:
         newer = False
-    if sim and not newer:
+    if sim and (not newer or registered_matching_frame(root, doc)):
         S = Similarity(np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float), float(sim["scale"]))
     T = ((doc or {}).get("transforms") or {}).get(anchor)
     if T is not None:

@@ -208,15 +208,31 @@ def test_matching_the_same_values_keeps_an_older_solution_current(old_correspond
     assert not check_solution(root, solution)[0]
 
 
-def test_an_older_solution_accepts_the_same_pairs_expressed_in_another_matching_frame(old_correspondences):
+def test_matching_frame_change_without_a_solved_photogrammetry_frame_marks_the_solution_outdated(old_correspondences):
     root, _ = old_correspondences
     solution = record_solution("original", input_versions(root))
     matched = load_matches(root)
-    moved_frame = replace(matched.similarity, translation=matched.similarity.translation + (0, 0, 1000))
+    moved_frame = replace(matched.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matched.similarity.rotation)
 
     save_matches(root, replace(matched, similarity=moved_frame))
 
+    assert check_solution(root, solution)[0]
+
+
+def test_adjust_uses_the_solved_frame_for_equivalent_migrated_pairs(old_correspondences):
+    root, path = old_correspondences
+    before = adjust_project(root, PHOTO_SETTINGS)
+    solution = record_solution("original", input_versions(root))
+    matched = load_matches(root)
+    moved_frame = replace(matched.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matched.similarity.rotation)
+    save_matches(root, replace(matched, similarity=moved_frame))
+
+    after = adjust_project(root, PHOTO_SETTINGS, save=False)
+
     assert not check_solution(root, solution)[0]
+    assert after.adjustment.converged
+    for scan, pose in before.adjustment.transforms.items():
+        np.testing.assert_allclose(pose, after.adjustment.transforms[scan], atol=1e-9)
 
 
 def test_changing_a_pair_marks_the_older_solution_outdated(old_correspondences):

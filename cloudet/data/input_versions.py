@@ -10,11 +10,12 @@ from os.path import abspath
 from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, matching_pair_values
+from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
 from cloudet.data.files import content_digest, json_bytes, read_bytes
-from cloudet.data.formats import MATCHES, OBJECTS, load_payload
+from cloudet.data.formats import MATCHES, OBJECTS
 from cloudet.data.osfiles import glob_files
 from cloudet.data.records import legacy_backup_path, previous_record_path, record_inputs
+from cloudet.data.registration_files import load_registration
 
 
 # input -> the file (or folder) it is read from
@@ -147,11 +148,9 @@ def _matches_legacy_version(root, relative, data, expected):
     previous = _saved_input_with_digest(backups, expected)
     if previous is None:
         return False
-    # A rematch expresses its starting similarity in the frame currently in use.
-    # The legacy matched measurements are identified by their point and sticker pairs.
-    current_pairs = matching_pair_values(load_payload(path, MATCHES, contents=data))
-    previous_pairs = matching_pair_values(load_payload(path, MATCHES, contents=previous))
-    return current_pairs == previous_pairs
+    if calculation_input_version(root, relative, data) == calculation_input_version(root, relative, previous):
+        return True
+    return registered_matching_frame(root, load_registration(root), current=data, previous=previous)
 
 
 def _observation_digest(root, relative: str, data: bytes | None, expected=None) -> str | None:
