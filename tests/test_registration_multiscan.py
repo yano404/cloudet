@@ -467,7 +467,7 @@ def _choose(win, sid):
 
 
 def _rows(win):
-    tree = win.tree
+    tree = win.groups_panel.tree
     return {row.data(0, Qt.UserRole)[1]: row
             for index in range(tree.topLevelItemCount()) if (row := tree.topLevelItem(index)).data(0, Qt.UserRole)}
 
