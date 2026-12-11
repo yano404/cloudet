@@ -5,7 +5,7 @@ from graphlib import CycleError, TopologicalSorter
 import math
 
 from cloudet.measure.dimension_recipe import OPPOSITE_SIDES, SIDE_NAMES
-from cloudet.measure.editable_recipe import GeometryChoice, add_operation, bind_choice
+from cloudet.measure.editable_recipe import GeometryChoice, add_operation, bind_choice, operation_identity
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.ops import RECIPE_OPERAND_KEYS
 
@@ -37,7 +37,9 @@ def _id(prefix, part):
 def _replace_previous(recipe, owner):
     shortcuts = recipe.setdefault("centre_sizes", {})
     existing = shortcuts.get(owner, {})
-    commands = {identity for row in existing.get("axes", ()) for identity in row.get("operations", ())}
+    axes = existing.get("axes", ())
+    commands = {identity for row in axes for identity in row.get("operations", ())}
+    commands.update(operation_identity(row["size"], measurement=True) for row in axes if row.get("size"))
     for storage in ("construct", "measures"):
         recipe[storage] = [step for step in recipe[storage] if step["id"] not in commands]
     return shortcuts
@@ -45,7 +47,7 @@ def _replace_previous(recipe, owner):
 
 def _op(recipe, name, op, choices, *, values=(), measurement=False):
     add_operation(recipe, action=op, name=name, choices=choices, values=values, measurement=measurement)
-    return name
+    return operation_identity(name, measurement=measurement)
 
 
 def _nominal_plane(recipe, prefix, measured, offset):

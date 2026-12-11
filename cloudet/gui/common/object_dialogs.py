@@ -28,7 +28,7 @@ def ask_item(window, title, label, items):
 
 def ask_new_face(window, objects):
     """Choose the object's identity and a name for its new face."""
-    choices = {f"{obj.name} ({obj.id})": obj.id for obj in objects.objects}
+    choices = {obj.name: obj.id for obj in objects.objects}
     choices["Unassigned"] = None
     owner = ask_item(window, "New face", "Object:", choices) if objects.objects else "Unassigned"
     if owner is None:

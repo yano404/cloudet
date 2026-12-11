@@ -7,6 +7,7 @@ import numpy as np
 from cloudet.core.constants import (
     MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE, MICRORADIANS_PER_RADIAN,
 )
+from cloudet.measure.editable_recipe import operation_identity
 from cloudet.measure.ops import RECIPE_OPERAND_KEYS
 
 
@@ -90,6 +91,18 @@ def _measurement_row(result, *, name=None, sources=None, nominal=False):
                        ("µm" if length else "µrad",), "difference (shared errors cancel)", nominal=nominal)
 
 
+def _centre_geometry_labels(shortcut):
+    names = {}
+    suffixes = {"near": "near point", "far": "far point", "axis": "axis", "nominal": "nominal face"}
+    for axis in shortcut["axes"]:
+        label = f"{shortcut['object']} {axis['axis']}"
+        for identity in axis.get("operations", ()):
+            suffix = identity.rsplit(":", 1)[-1]
+            if suffix in suffixes:
+                names[identity] = f"{label} {suffixes[suffix]}"
+    return names
+
+
 def _centre_rows(shortcut, points, measures, frame):
     hidden = set()
     rows = []
@@ -107,7 +120,10 @@ def _centre_rows(shortcut, points, measures, frame):
             rows.append(AssemblyRow(axis["center"], quantity, "centre", origin, (point["xyz"][component],), "mm",
                                     _scalar_errors(point, MICROMETRES_PER_MILLIMETRE, component), ("µm",), frame,
                                     geometry={"xyz_mm": point["xyz"]}, nominal=nominal))
-        if size := measures.get(axis.get("size")):
+        size_id = axis.get("size")
+        size = None if size_id is None else measures.get(operation_identity(size_id, measurement=True))
+        if size is not None:
+            hidden.add(size["id"])
             rows.append(_measurement_row(size, name=f"{shortcut['object']} width {letter}", sources=origin, nominal=nominal))
         hidden.update(axis.get("operations", ()))
     return rows, hidden
@@ -125,6 +141,7 @@ def assembly_rows(record, *, include_helpers=False):
     hidden = set()
     names = {}
     for shortcut in recipe.get("centre_sizes", {}).values():
+        names.update(_centre_geometry_labels(shortcut))
         centres, used = _centre_rows(shortcut, assembly["points"], estimates, frame)
         rows.extend(centres)
         hidden.update(used)
@@ -138,4 +155,4 @@ def assembly_rows(record, *, include_helpers=False):
                 row = _geometry_row(identity, value, kind, frame)
                 rows.append(replace(row, name=names[identity]) if identity in names else row)
     rows.extend(_measurement_row(value) for name, value in estimates.items() if name not in hidden)
-    return tuple(rows)
+    return tuple(replace(row, sources=tuple(names.get(source, source) for source in row.sources)) for row in rows)

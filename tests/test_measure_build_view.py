@@ -7,6 +7,7 @@ import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from cloudet.cli import main
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
@@ -44,6 +45,24 @@ def test_the_shortcut_builds_the_axes_that_have_faces(assembly, qtbot, monkeypat
     build = window.measure_page.assembly.build
     assert build.table.item(0, 0).text() == "Housing centre x"
     assert load_active_survey(root).body["assembly"]["measurements"][0]["value"] == pytest.approx(30., abs=.001)
+
+
+def test_dimensions_show_the_object_name_instead_of_its_internal_identity(tmp_path, qtbot, monkeypatch):
+    opposing_faces_project(tmp_path)
+    objects = load_objects(tmp_path)
+    objects.objects[0].id = "internal housing"
+    save_objects(tmp_path, objects)
+    run_survey(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        qtbot.waitUntil(lambda: ("object", "internal housing") in page.browser.items)
+        page.browser.tree.setCurrentItem(page.browser.items["object", "internal housing"])
+        qtbot.waitUntil(page.assembly.build.centre.isEnabled)
+
+        _build(window, qtbot, monkeypatch)
+
+        assert page.assembly.dimensions.table.item(0, 0).text() == "Housing width x"
 
 
 def test_the_construction_menu_uses_the_shared_operands(assembly, qtbot, monkeypatch):

@@ -75,10 +75,16 @@ def bind_choice(recipe, choice):
     return alias
 
 
+def operation_identity(name, *, measurement):
+    """Use the same identifier for a recipe operation and its references."""
+    label = name.strip()
+    return re.sub(r"\s+", "_", label) if measurement else label
+
+
 def add_operation(recipe, *, action, name, choices, values=(), measurement=False):
     """Append one operation named by the user, keeping all earlier instructions."""
     label = name.strip()
-    identity = re.sub(r"\s+", "_", label) if measurement else label
+    identity = operation_identity(label, measurement=measurement)
     if not identity or is_aligned_id(identity) or identity in _used_ids(recipe):
         raise InvalidMeasurement("Enter a new name for this operation.")
     operands = {field: bind_choice(recipe, choice) for field, choice in choices.items()}
