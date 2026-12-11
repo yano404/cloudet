@@ -14,14 +14,16 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from cloudet.data.project_state import ProjectState
+from cloudet.gui.common.docks import DockSet
 from cloudet.gui.common.frame import (
-    CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceLayout, WorkspaceNavigation,
+    CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceNavigation,
     WorkspaceEntry, WorkspaceKeys, WorkspacePages,
 )
 from cloudet.gui.common.messages import WindowActions, WindowStatus
 from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessions
+from cloudet.gui.common.workspace_layout import WorkspaceLayout
 from cloudet.gui.mark.scene import MarkScene
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.input_gate import BUSY_MESSAGE
@@ -45,7 +47,8 @@ class NewWindow(QMainWindow):
         self.closed = False
         self.status_line = WindowStatus(self.statusBar())
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
-        self.workspace = "register"
+        self.dockset = DockSet(self)
+        self.dock_layout = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS, initial="register")
         self.mark_page = None
         self.measure_page = None
         self._workspace_entries = {}
@@ -65,8 +68,6 @@ class NewWindow(QMainWindow):
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE + DOCK_SEPARATOR_STYLE)
 
-        from cloudet.gui.common.docks import DockSet
-
         toolbar = WindowToolbar(self, self._select_workspace)
         self.ws_group, self.ws_buttons = toolbar.group, toolbar.buttons
         self.mark_path, self.run_label, self.frame_label = toolbar.mark_path, toolbar.solution, toolbar.frame
@@ -75,10 +76,8 @@ class NewWindow(QMainWindow):
         self.pages = WorkspacePages()
         self.pages.addWidget(self.view3d)
         self.setCentralWidget(self.pages)
-        self.dockset = DockSet(self)
         self.position_visibility = PositionVisibility(lambda: self.dockset.settings())
         self.register_panes.build()
-        self.layout_states = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS)
         self._workspace_entries = {
             "mark": WorkspaceEntry(self.view3d, prepare=self._prepare_mark, leaving=self._leave_mark,
                                    command_scope=self._display_edit),
@@ -90,15 +89,18 @@ class NewWindow(QMainWindow):
         )
         self._build_view_menu()
         self.status_line.show("Ready")
-        self._layout_ready = False
         try:
             self._open_project(project_dir)
-            self.layout_states.initialize(self.workspace, captured=register_layout)
-            self._layout_ready = True
+            self.dock_layout.restore(captured=register_layout)
             self.set_workspace(self.workspace)
         except Exception:
             self.finish_project_close(keep_layout=False)
             raise
+
+    @property
+    def workspace(self):
+        """The workspace displayed by this window."""
+        return self.dock_layout.workspace
 
     def _open_project(self, project_dir):
         if not self.files.open_project(project_dir):
@@ -108,8 +110,6 @@ class NewWindow(QMainWindow):
         editable = not self.files.read_only
         self.ws_buttons["mark"].setEnabled(editable)
         self.rules_action.setEnabled(editable)
-        if self.workspace == "mark" and not editable:
-            self.workspace = "register"
         self.setWindowTitle(f"cloudet (new window) - {self.project_state.view.root.name}")
         self.placed_view.clear_project()
         self.set_workspace(self.workspace)
@@ -172,12 +172,11 @@ class NewWindow(QMainWindow):
 
     def reset_layout(self) -> None:
         """Restore the active workspace’s default dock arrangement."""
-        if self.dockset.names_of(self.workspace):
-            self.layout_states.reset(self.workspace)
+        self.dock_layout.reset()
 
     def showEvent(self, event):  # noqa: N802 (Qt)
         super().showEvent(event)
-        self.layout_states.shown(self.workspace)
+        self.dock_layout.shown()
 
     def set_workspace(self, workspace: str) -> None:
         """Show a workspace if the current page can be left."""
@@ -195,15 +194,14 @@ class NewWindow(QMainWindow):
         leaving = self._workspace_entries[workspace].leaving
         if leaving is not None and not leaving():
             return False
-        if self.layout_states.ready and self.dockset.names_of(workspace):
-            self.dockset.save(workspace)
+        self.dock_layout.save()
         return True
 
     def _activate_workspace(self, workspace, *, changed):
-        self.layout_states.activate(workspace)
+        if changed:
+            self.dock_layout.select(workspace)
         if workspace != "mark":
             self.mark_path.hide()
-        self.workspace = workspace
         self.keys.select(workspace)
         self.view_sessions.select(self._presentations.get(workspace))
         self.frame_label.setVisible(workspace == "mark")
@@ -214,14 +212,11 @@ class NewWindow(QMainWindow):
 
     def _show_workspace(self, entry, *, changed):
         shown = entry.shown
-        if changed:
-            self.dockset.show_workspace(self.workspace)
-            if entry.prepare is not None:
-                shown = entry.prepare()
+        if changed and entry.prepare is not None:
+            shown = entry.prepare()
         self.pages.setCurrentWidget(entry.widget)
-        if changed and self.layout_states.ready:
-            if self.dockset.names_of(self.workspace):
-                self.layout_states.enter(self.workspace)
+        if changed:
+            self.dock_layout.restore()
             if shown is not None:
                 shown()
 
@@ -376,12 +371,6 @@ class NewWindow(QMainWindow):
         """Ask how to handle edits, leaving them intact until the decision is applied."""
         return (lambda: None) if self.mark_page is None else self.mark_page.prepare_leave(closing=True)
 
-    def capture_register_layout(self):
-        """Carry the active Register arrangement to a successor window."""
-        if self.workspace == "register":
-            return self.dockset.capture()
-        return None
-
     def closeEvent(self, event):  # noqa: N802 (Qt's name)
         """Confirm edits before ending the current window's work."""
         if not self.closed and self.mark_page is not None:
@@ -401,8 +390,8 @@ class NewWindow(QMainWindow):
         """Stop all workers, close the views, and release the open project."""
         if self.closed:
             return
-        if keep_layout and self._layout_ready and self.dockset.names_of(self.workspace):
-            self.dockset.save(self.workspace)
+        if keep_layout:
+            self.dock_layout.save()
         self.name_rules.close()
         self.closed = True
         self.keys.select(None)

@@ -89,7 +89,7 @@ class ProjectWindows:
                 complete = current.prepare_project_close()
                 if complete is None:
                     return
-                layout = current.capture_register_layout()
+                layout = current.dock_layout.capture("register")
             if create:
                 create_empty_project(root)
             successor = self._prepare(root, current, layout)

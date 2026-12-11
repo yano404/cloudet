@@ -74,3 +74,15 @@ def test_workspaces_only_show_their_own_project_docks(qtbot, make_photo_window):
         for name in window.dockset.names_of(workspace):
             assert window.dockset.docks[name].parentWidget() is window
         assert all(window.dockset.docks[name].isHidden() for name in window.dockset.names_of(inactive))
+
+
+def test_a_floating_compare_pane_does_not_follow_measure(make_photo_window):
+    window = make_photo_window()
+    window.show()
+    compare = window.dockset.docks["compare"]
+    compare.setFloating(True)
+    compare.move(100, 100)
+
+    window.set_workspace("measure")
+
+    assert compare.isHidden()

@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolBar, QWidget,
@@ -137,73 +137,6 @@ class WorkspaceKeys:
         for owner, shortcuts in self.shortcuts.items():
             for shortcut in shortcuts:
                 shortcut.setEnabled(owner == workspace)
-
-
-class WorkspaceLayout:
-    """Restore saved docks or settle the defaults after Qt lays out the window."""
-
-    def __init__(self, window, docks, default_layouts):
-        self.window = window
-        self.docks = docks
-        self.defaults = default_layouts
-        self.ready = False
-        self._default_before_show = False
-        self._active = None
-        self._placement = 0
-
-    def initialize(self, workspace, *, captured=None):
-        """Load the first workspace's layout before the first show."""
-        self.activate(workspace)
-        self._default_before_show = self.enter(workspace, captured=captured)
-        self.ready = True
-
-    def enter(self, workspace, *, captured=None):
-        """Restore a workspace or arrange its default panes before its first draw."""
-        self._placement += 1
-        self.docks.show_workspace(workspace)
-        use_default = not self.docks.restore(workspace, captured=captured)
-        if use_default:
-            self.arrange(workspace)
-        self.docks.show_workspace(workspace)
-        self.docks.show_required(workspace)
-        if not self.window.isVisible():
-            self._default_before_show = use_default
-        return use_default
-
-    def activate(self, workspace):
-        """Limit queued placement to the workspace currently shown."""
-        if workspace != self._active:
-            self._active = workspace
-            self._placement += 1
-
-    def arrange(self, workspace):
-        """Apply the default layout while preserving the outer window size."""
-        self._placement += 1
-        size = self.window.size()
-        self.docks.arrange(self.defaults[workspace])
-        self.docks.show_workspace(workspace)
-        self.window.resize(size)
-
-    def reset(self, workspace):
-        """Forget a saved arrangement and put its docks back in place."""
-        self.docks.forget(workspace)
-        self.arrange(workspace)
-
-    def shown(self, workspace):
-        """Complete placement once the native window has its real bounds."""
-        revision = self._placement
-        use_default_sizes = self._default_before_show
-        self._default_before_show = False
-
-        def settle():
-            if self._active != workspace or self._placement != revision or not self.window.isVisible():
-                return
-            self.docks.bring_back_lost(workspace)
-            if use_default_sizes:
-                self.docks.apply_sizes(self.defaults[workspace])
-
-        # Qt assigns floating-window bounds and dock sizes after Show.
-        QTimer.singleShot(0, self.window, settle)
 
 
 @dataclass(frozen=True)

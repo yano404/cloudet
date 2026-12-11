@@ -1,4 +1,4 @@
-"""Arrange docks and retain each workspace’s layout."""
+"""Manage the project window’s docks and tab help."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ __all__ = ["LAYOUT_VERSION", "DockSet", "layout_settings"]
 
 LAYOUT_VERSION = 3  # raise when the docks change: a layout saved for other docks is not restored
 ORG, APP = "cloudet", "cloudet-new-window"
-KEY = "layout/{workspace}"
 
 
 def layout_settings() -> QSettings:
@@ -37,8 +36,7 @@ class _DockTabHelp(QObject):
 
 
 class DockSet:
-    """The window's docks: ``add`` each (its name, title, content); ``arrange`` the default layout;
-    ``save`` / ``restore`` a workspace's; ``mark`` a dock current or not."""
+    """Hold the window's docks and apply their layout and visibility."""
 
     def __init__(self, win: QMainWindow, *, settings=None):
         self.win = win
@@ -48,7 +46,6 @@ class DockSet:
         self.required = set()
         self.docks: dict[str, QDockWidget] = {}
         self._tab_help = _DockTabHelp(self)
-        self.layouts: dict[str, bytes] = {}
         win.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
 
     def _default_corners(self):
@@ -126,8 +123,8 @@ class DockSet:
     def names_of(self, workspace: str) -> list[str]:
         return [n for n in self.docks if self.workspace_of.get(n, "register") == workspace]
 
-    def show_workspace(self, workspace: str | None) -> None:
-        """The docks of ``workspace`` shown (as its layout has them), every other one hidden."""
+    def hide_other_workspaces(self, workspace: str) -> None:
+        """Hide panes that belong to another workspace."""
         for n, d in self.docks.items():
             if self.workspace_of.get(n, "register") != workspace:
                 d.setVisible(False)
@@ -137,26 +134,6 @@ class DockSet:
         for name in self.names_of(workspace):
             if name in self.required and self.docks[name].isHidden():
                 self.docks[name].show()
-
-    def save(self, workspace: str) -> None:
-        state = self.capture()
-        self.layouts[workspace] = state
-        s = self.settings()
-        s.setValue(KEY.format(workspace=workspace), state)
-        s.sync()
-
-    def capture(self):
-        """Capture the current layout without changing preferences."""
-        return self.win.saveState(LAYOUT_VERSION)
-
-    def restore(self, workspace: str, *, captured=None) -> bool:
-        state = captured if captured is not None else self.layouts.get(workspace)
-        if state is None:
-            state = self.settings().value(KEY.format(workspace=workspace))
-        ok = bool(state is not None and self.win.restoreState(state, LAYOUT_VERSION))
-        if ok:
-            self.bring_back_lost(workspace)
-        return ok
 
     def bring_back_lost(self, workspace=None) -> None:
         """A floating dock whose place is on no screen now (a display taken away): docked into the window again."""
@@ -177,12 +154,6 @@ class DockSet:
         for d in self.docks.values():
             if d.isFloating():
                 d.hide()
-
-    def forget(self, workspace: str) -> None:
-        self.layouts.pop(workspace, None)
-        s = self.settings()
-        s.remove(KEY.format(workspace=workspace))
-        s.sync()
 
     def mark(self, name: str, what: str = "", *, current: bool = True) -> None:
         """Describe the pane on hover and gray out an earlier result."""
