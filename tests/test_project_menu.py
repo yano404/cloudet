@@ -395,3 +395,40 @@ def test_workspaces_share_the_project_window_menu(windows, tmp_path, monkeypatch
         assert window.findChildren(QMenuBar) == [bar]
         assert bar.isVisible()
         assert [action.text() for action in bar.actions() if action.isVisible()] == ["Project", "View"]
+
+
+def test_opening_reports_corrupt_pose_covariance_once(windows, tmp_path, qtbot):
+    from cloudet.data.registration_files import covariance_path
+    from survey_testbed import fixed_adjustment
+
+    save_scans(tmp_path, ScanSet())
+    fixed_adjustment(tmp_path, "active")
+    covariance_path(tmp_path).write_bytes(b"invalid covariance archive")
+
+    windows.start(tmp_path)
+
+    def notices():
+        return [label for label in windows.current.statusBar().findChildren(QLabel)
+                if label.isVisible() and label.text().startswith("Could not read:")]
+
+    qtbot.waitUntil(lambda: bool(notices()))
+    assert sum(label.text().count("covariance.npz") for label in notices()) == 1
+
+
+def test_opening_reports_the_unreadable_saved_solution(windows, tmp_path, qtbot):
+    from cloudet.data.registration_files import transforms_path
+    from survey_testbed import fixed_adjustment
+
+    save_scans(tmp_path, ScanSet())
+    fixed_adjustment(tmp_path, "active")
+    fixed_adjustment(tmp_path, "kept", name="stored")
+    body = transforms_path(tmp_path, "stored")
+    body.write_bytes(b"{")
+
+    windows.start(tmp_path)
+
+    def shows_filename():
+        return any(body.name in label.text() and label.isVisible()
+                   for label in windows.current.statusBar().findChildren(QLabel))
+
+    qtbot.waitUntil(shows_filename)

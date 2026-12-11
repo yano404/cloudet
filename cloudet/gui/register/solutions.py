@@ -180,16 +180,15 @@ class SolutionsTab:
     def _populate_rows(self, root, ids, used):
         from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
         from cloudet.register.solution_comparison import left_out_text, uses_text
-        from cloudet.register.solution_store import solution_doc, solution_label, solution_stale
+        from cloudet.register.solution_store import solution_label, solution_stale
 
         selectable = set()
         for sid in ids:
-            try:
-                doc = solution_doc(root, sid)
-            except (OSError, ValueError) as e:
+            doc = self.win.files.read_solution(sid, solutions=self.sols)
+            if doc is None:
                 it = QTreeWidgetItem(["", solution_label(sid, self.names)])
                 it.setData(NAME, INPUTS_MARK, "⚠")
-                it.setToolTip(NAME, f"Solution cannot be read: {e}")
+                it.setToolTip(NAME, "See the file warning in the status bar.")
                 it.setData(0, Qt.UserRole, sid)
                 self.tree.addTopLevelItem(it)
                 self.items[sid] = it

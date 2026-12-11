@@ -141,8 +141,7 @@ class ObjectsTab(ObjectActions):
             if self._loaded is None:
                 clear_tree(self.tree)
                 self.items.clear()
-            self.summary.setText(f"the objects cannot be read: {worker.error}")
-            self.win.status(f"Objects not read: {worker.error}", after=request)
+            self.summary.setText("")
             return
         self.win.files.note_read_problem("Objects", None)
         self._display(worker.result)

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from zipfile import BadZipFile
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
-from cloudet.data.pose_files import active_adjustment_id
+from cloudet.data.files import FileVersion
+from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
@@ -22,6 +24,7 @@ class ProjectFiles:
         self.presence = ProjectPresence()
         self._display_records = {}
         self._read_problems = {}
+        self._covariance_version = None
 
     def open_project(self, project_dir) -> bool:
         """Read or recover the project before publishing the open document."""
@@ -38,30 +41,54 @@ class ProjectFiles:
             self.window.status(f"Could not recover the project records: {error}")
             return False
         self.state.open(root)
+        self._check_saved_solutions(root)
         return True
 
-    def read_for_view(self, record, load, *, default=None):
+    def read_for_view(self, record, load, *, default=None, blocks_adjust=True, keep_last=True):
         """Show the last readable value and retain the reason for a failed read."""
         try:
             value = load()
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            self.note_read_problem(record, error)
-            return self._display_records.get(record, default)
-        self._display_records[record] = value
+        except (OSError, ValueError, KeyError, TypeError, BadZipFile) as error:
+            self.note_read_problem(record, error, blocks_adjust=blocks_adjust)
+            return self._display_records.get(record, default) if keep_last else default
+        if keep_last:
+            self._display_records[record] = value
         self.note_read_problem(record, None)
         return value
 
-    def note_read_problem(self, record, error) -> None:
-        """Keep a named read error until that record can be read again."""
+    def _check_saved_solutions(self, root):
+        from cloudet.data.solutions import load_solutions
+
+        rows = self.read_for_view("Solutions", lambda: load_solutions(root), default=(), keep_last=False)
+        for solution in rows:
+            self.read_solution(solution.id, solutions=rows)
+
+    def read_solution(self, identity, *, solutions=None):
+        """Read a saved solution without substituting older data for a broken record."""
+        from cloudet.data.registration_files import transforms_path
+        from cloudet.register.solution_store import solution_doc
+
+        root = self.state.view.root
+        name = transforms_path(root, identity).name
+        return self.read_for_view(name, lambda: solution_doc(root, identity, solutions=solutions),
+                                  blocks_adjust=not identity, keep_last=False)
+
+    def note_read_problem(self, record, error, *, blocks_adjust=True) -> None:
+        """Keep each consumer's read failure until that consumer can read it again."""
         if error is None:
             self._read_problems.pop(record, None)
         else:
-            self._read_problems[record] = str(error)
-        self.window.status_line.show_read_problems(self._read_problems)
+            name, reason = _record_problem(record, error)
+            self._read_problems[record] = name, reason, blocks_adjust
+        self.window.status_line.show_read_problems(self._problems())
+
+    def _problems(self, *, adjustment_only=False):
+        return {name: reason for name, reason, blocks_adjust in self._read_problems.values()
+                if blocks_adjust or not adjustment_only}
 
     def read_problem(self) -> str:
-        """Summarize unreadable project records for operations that rely on them."""
-        return "; ".join(f"{name}: {reason}" for name, reason in self._read_problems.items())
+        """Summarize unreadable inputs that must be repaired before Adjust."""
+        return "; ".join(f"{name}: {reason}" for name, reason in self._problems(adjustment_only=True).items())
 
     @property
     def read_only(self) -> bool:
@@ -109,12 +136,36 @@ class ProjectFiles:
 
         registration, identity = self.read_for_view("transforms.json", read_poses, default=(None, None))
         doc = registration or {}
+        self._check_covariance(view.root, doc, identity)
         import numpy as np
 
         transforms = {scan: np.asarray(matrix, float) for scan, matrix in (doc.get("transforms") or {}).items()}
         previous = view.adjustment_id if identity != view.adjustment_id else view.previous_adjustment_id
         self.state.update(registration=registration, transforms=transforms, adjustment_id=identity,
                           previous_adjustment_id=previous, **values)
+
+    def _check_covariance(self, root, registration, identity):
+        from cloudet.data.registration_files import covariance_path
+
+        path = covariance_path(root)
+        if not registration or registration.get("converged") is False or not path.is_file():
+            self._covariance_version = None
+            self.note_read_problem(path.name, None)
+            return
+        try:
+            version = identity, FileVersion.from_stat(path.stat())
+        except OSError as error:
+            self._covariance_version = None
+            self.note_read_problem(path.name, error, blocks_adjust=False)
+            return
+        if version == self._covariance_version:
+            return
+        self._covariance_version = version
+
+        def validate():
+            read_pose_snapshot(root)
+
+        self.read_for_view(path.name, validate, blocks_adjust=False)
 
     def shown_doc(self) -> tuple[dict | None, str]:
         """The solution the summary and the table show, and what to call it: an adjustment made here and not
@@ -218,3 +269,17 @@ class ProjectFiles:
     def inputs_changed(self, *, saved_settings=None) -> None:
         """Refresh the project view and notify readers that an input was saved."""
         self.refresh_from_disk(saved_settings=saved_settings, input_revision=self.state.view.input_revision + 1)
+
+
+
+def _record_problem(record, error):
+    """Use a file's name once even when two panels read it."""
+    reason = str(error)
+    filename = getattr(error, "filename", None)
+    name = Path(filename).name if filename else record
+    while True:
+        prefix, colon, message = reason.partition(":")
+        if not colon or not prefix.strip().endswith((".json", ".npz", ".npy")):
+            return name, reason
+        name = Path(prefix.strip()).name
+        reason = message.strip()

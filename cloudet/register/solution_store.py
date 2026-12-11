@@ -170,7 +170,7 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> Solution | None:
         return sol
 
 
-def solution_doc(root: str | Path, sid: str) -> dict:
+def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
     """A solution's adjustment (its kept transforms_<id>.json, checked to be the one its record names; ``IN_USE``:
     transforms.json)."""
     from cloudet.data.registration_files import load_registration
@@ -180,7 +180,8 @@ def solution_doc(root: str | Path, sid: str) -> dict:
         if doc is None:
             raise ValueError("there is no solution in use")
         return doc
-    sol = next((r for r in load_solutions(root) if r.id == sid), None)
+    rows = load_solutions(root) if solutions is None else solutions
+    sol = next((row for row in rows if row.id == sid), None)
     if sol is None:
         raise ValueError(f"no solution {sid!r}")
     doc = load_registration(root, sid)
