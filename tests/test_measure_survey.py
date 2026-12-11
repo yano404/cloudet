@@ -258,6 +258,39 @@ def test_edit_history_does_not_expire_the_measurement(tmp_path):
     assert run.saved.read_bytes() == before
 
 
+@pytest.mark.parametrize("field, updated", [("name", "Upper"), ("direction", "U")])
+def test_a_face_changes_the_assembly_inputs(tmp_path, field, updated):
+    from cloudet.measure.measure_records import load_active_survey
+
+    picked_project(tmp_path)
+    objects = load_objects(tmp_path)
+    owner = objects.add_object("Frame")
+    objects.move_face("front", owner.id)
+    save_objects(tmp_path, objects)
+    run_survey(tmp_path)
+
+    setattr(objects.face("front"), field, updated)
+    save_objects(tmp_path, objects)
+
+    assert load_active_survey(tmp_path).outdated_inputs == ("objects.json",)
+
+
+def test_renaming_an_object_expires_the_assembly(tmp_path):
+    from cloudet.measure.measure_records import load_active_survey
+
+    picked_project(tmp_path)
+    objects = load_objects(tmp_path)
+    owner = objects.add_object("Frame")
+    objects.move_face("front", owner.id)
+    save_objects(tmp_path, objects)
+    run_survey(tmp_path)
+
+    objects.rename_object(owner.id, "Cradle")
+    save_objects(tmp_path, objects)
+
+    assert load_active_survey(tmp_path).outdated_inputs == ("objects.json",)
+
+
 def test_refitting_a_survey_uses_its_selected_recipe(linked_recipe):
     from cloudet.measure.measure_records import load_active_survey
     from cloudet.measure.survey_workflow import refit_active_survey

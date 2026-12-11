@@ -71,14 +71,14 @@ def _overlap_index(document):
 
 
 def _face_values(face):
-    return _fields(face, ("id", "photo", "excluded_photo", "sources", "assumed_error_mm"))
+    return _fields(face, ("id", "name", "direction", "photo", "excluded_photo", "sources", "assumed_error_mm"))
 
 
 def _objects(document, *, measurement):
     if not measurement:
         return sorted((obj.id, sorted(obj.points)) for obj in photo_objects_from_document(document))
     return {
-        "objects": [{"id": obj["id"], "faces": [_face_values(face) for face in obj.get("faces", ())]}
+        "objects": [{**_fields(obj, ("id", "name")), "faces": [_face_values(face) for face in obj.get("faces", ())]}
                     for obj in document.get("objects", ())],
         "unassigned": [_face_values(face) for face in document.get("unassigned", ())],
     }
