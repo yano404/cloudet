@@ -62,6 +62,21 @@ def test_residual_map_shows_the_saved_fit(fitted, qtbot):
     assert "distance from the fitted plane" in view.headline.text()
 
 
+def test_review_source_stays_selected_when_returning_from_register(fitted, qtbot):
+    window, _, _ = fitted
+    details = window.measure_page.faces
+    details.card.review.click()
+    details.review.table.selectRow(0)
+    source, _ = details.review.highlighted()
+
+    details.review.scan_button.click()
+    assert window.workspace == "register"
+    window.set_workspace("measure")
+    qtbot.waitUntil(lambda: details.record is not None)
+
+    assert details.review.highlighted()[0].comparison.label == source.comparison.label
+
+
 def test_assumed_error_is_saved_in_the_result(fitted, qtbot, monkeypatch):
     window, root, _ = fitted
 

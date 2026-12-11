@@ -48,6 +48,12 @@ class _ReviewRow:
     def photo_name(self):
         return self.excluded if self.point is None else self.point.name
 
+    @property
+    def identity(self):
+        if self.photo_name is not None:
+            return "point", self.photo_name
+        return "source", self.source.comparison.label
+
     def cells(self):
         if self.excluded is not None:
             return (f"    {self.excluded}", "", "—", "—", "—", "—", "—", "Excluded from the face fit")
@@ -100,6 +106,8 @@ class FaceReview(QWidget):
     def __init__(self):
         super().__init__()
         self.rows = ()
+        self._face = None
+        self._chosen_row = None
         self.can_edit = False
         layout = QVBoxLayout(self)
         self.heading = QLabel("Choose a face in Objects.")
@@ -136,8 +144,10 @@ class FaceReview(QWidget):
         table.currentCellChanged.connect(self._selection_changed)
         return table
 
-    def present(self, title, sources, excluded, *, rules, can_edit):
+    def present(self, title, sources, excluded, *, rules, can_edit, face_id=None):
         """Show only results belonging to the currently selected face."""
+        if face_id != self._face:
+            self._face, self._chosen_row = face_id, None
         self.rows = tuple(_review_rows(sources, excluded))
         self.can_edit = can_edit
         if rules is not None:
@@ -166,9 +176,14 @@ class FaceReview(QWidget):
                 self.table.item(index, 0).setToolTip(row.source.comparison.label)
                 self.table.item(index, 7).setToolTip(row.source.advice)
             _probability_mark(self.table.item(index, 6), row.probabilities(), rules)
+        selected = next((index for index, row in enumerate(self.rows) if row.identity == self._chosen_row), None)
+        if selected is not None:
+            self.table.selectRow(selected)
+        elif self.rows:
+            self._chosen_row = None
         self.table.blockSignals(previous)
         self.table.setVisible(bool(self.rows))
-        self._selection_changed()
+        self._publish_selection()
 
     def set_scan_counts(self, counts):
         """Show how many input points backed each scan source."""
@@ -187,6 +202,11 @@ class FaceReview(QWidget):
         return (row.source, row.photo_name) if row is not None else (None, None)
 
     def _selection_changed(self, *_):
+        row = self._selected()
+        self._chosen_row = None if row is None else row.identity
+        self._publish_selection()
+
+    def _publish_selection(self):
         row = self._selected()
         source, point = self.highlighted()
         scan = None if source is None else source.scan

@@ -83,7 +83,7 @@ class FaceDetails:
         sources = () if face is None else review_sources(self.record, face.id)
         self.review.present(title, sources,
                             () if face is None else face.excluded_photo, rules=rules,
-                            can_edit=not self.window.files.read_only)
+                            can_edit=not self.window.files.read_only, face_id=None if face is None else face.id)
         if self.selection is None:
             self.card.hide()
             self.residuals.clear()
