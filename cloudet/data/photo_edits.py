@@ -17,6 +17,8 @@ from cloudet.data.photogrammetry import (
     PhotoSet,
     parse_photogrammetry_text,
     photogrammetry_path,
+    photo_point_from_cells,
+    photo_use,
     photogrammetry_warnings,
     save_photogrammetry,
 )
@@ -91,7 +93,7 @@ def _unchanged(r: dict) -> PhotoPoint | None:
         return None
     sx, sy, sz = _sigmas(p)
     same = (r.get("name", "").strip() == p.name and [r.get(k, "").strip() for k in ("sx", "sy", "sz")] == [sx, sy, sz]
-            and r.get("note", "") == p.note and _use(r.get("use", "")) == p.use)
+            and r.get("note", "") == p.note and photo_use(r.get("use", "")) == p.use)
     if not same:
         return None
     try:
@@ -99,45 +101,6 @@ def _unchanged(r: dict) -> PhotoPoint | None:
     except (KeyError, ValueError):
         return None
     return p if xyz == list(p.xyz) else None
-
-
-def _use(text: str) -> bool:
-    return str(text).strip().lower() not in ("false", "0", "no", "n", "f", "off")
-
-
-def _point_of(r: dict) -> PhotoPoint:
-    """A row as a point (ValueError: why not)."""
-    name = r.get("name", "").strip()
-    if not name:
-        raise ValueError("no name")
-    try:
-        xyz = tuple(float(r.get(k, "")) for k in ("x", "y", "z"))
-    except ValueError:
-        raise ValueError(f"{name}: a coordinate is not a number") from None
-    if not all(math.isfinite(v) for v in xyz):
-        raise ValueError(f"{name}: a coordinate is not a number")
-    texts = [r.get(k, "").strip() for k in ("sx", "sy", "sz")]
-    sigma, cov = None, None
-    if any(texts):
-        if not all(texts):
-            raise ValueError(f"{name}: σ given for some axes only")
-        try:
-            s = [float(t) for t in texts]
-        except ValueError:
-            raise ValueError(f"{name}: σ is not a number") from None
-        if min(s) <= 0 or not all(math.isfinite(v) for v in s):
-            raise ValueError(f"{name}: σ must be more than 0")
-        old = r.get("point")
-        if old is not None and old.covariance is not None and texts == _sigmas(old):
-            cov = old.covariance  # σ not changed: its covariance as it was (correlations too)
-        elif len(set(s)) == 1:
-            sigma = s[0]
-        else:
-            cov = tuple(tuple(s[i] ** 2 if i == j else 0.0 for j in range(3)) for i in range(3))
-    use_text = str(r.get("use", "")).strip().lower()
-    if use_text not in ("", "true", "1", "yes", "y", "t", "on", "false", "0", "no", "n", "f", "off"):
-        raise ValueError(f"{name}: use is {r.get('use')!r} (true or false)")
-    return PhotoPoint(name, xyz, use=_use(use_text), sigma_mm=sigma, covariance=cov, note=r.get("note", ""))
 
 
 def check_rows(rows: list[dict], *, default_sigma_mm: float | None = None,
@@ -149,7 +112,12 @@ def check_rows(rows: list[dict], *, default_sigma_mm: float | None = None,
     seen: dict[str, int] = {}
     for i, r in enumerate(rows):
         try:
-            p = _unchanged(r) or _point_of(r)
+            p = _unchanged(r)
+            if p is None:
+                previous = r.get("point")
+                axes = [r.get(key, "").strip() for key in ("sx", "sy", "sz")]
+                covariance = previous.covariance if previous is not None and axes == _sigmas(previous) else None
+                p = photo_point_from_cells(r, editing=True, retained_covariance=covariance)
         except ValueError as e:
             checks.append(PointCheck(i, "error", str(e)))
             out.append(None)

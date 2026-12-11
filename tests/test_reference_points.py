@@ -21,7 +21,8 @@ from cloudet.register.reference_points import (
     save_reference_points,
     world_rows,
 )
-from cloudet.data.references import RefObservation, RefPoint, References, World, import_table, load_references
+from cloudet.data.references import RefObservation, RefPoint, References, World, load_references
+from cloudet.data.reference_tables import import_table
 from cloudet.register.object_tree import objects_tree
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet

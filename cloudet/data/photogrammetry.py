@@ -1,8 +1,6 @@
 """Photogrammetry point and match files, and their domain values."""
 from __future__ import annotations
 
-import csv
-import io
 import math
 import re
 from dataclasses import dataclass, field
@@ -10,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.table_input import enabled_cell, finite_number, named_cells, table_columns, text_table_rows
 from cloudet.data.constants import (
     PHOTO_SAME_POINT_MM as SAME_POINT_MM,
     TWO_NAMES_MM,
@@ -201,6 +200,12 @@ _COLUMNS = {
 
 
 _NO = {"0", "no", "n", "false", "f", "off"}
+_YES = {"1", "yes", "y", "true", "t", "on"}
+
+
+def photo_use(text: str, *, editing: bool = False) -> bool:
+    """Interpret a photo table's use flag with the input's accepted words."""
+    return enabled_cell(str(text), false_words=_NO, true_words=_YES if editing else None)
 
 
 def _norm_header(h: str) -> str:
@@ -225,23 +230,14 @@ def parse_photogrammetry_text(text: str, *, units: str = "mm") -> list[PhotoPoin
     header the columns are ``name, x, y, z``. Coordinates are in ``units``
     (read in mm); sigmas in mm."""
     unit = _unit_mm(units)
-    sample = text.lstrip("\ufeff").strip()
-    first_line = sample.partition("\n")[0]
-    delim = "\t" if "\t" in first_line else ","
-    rows = [[c.strip() for c in r] for r in csv.reader(io.StringIO(sample), delimiter=delim) if any(c.strip() for c in r)]
+    rows = text_table_rows(text.lstrip("\ufeff").strip(), separators=("\t", ","))
     if not rows:
         raise ValueError(_NO_TEXT_POINTS)
     if len(rows[0]) >= 4 and _is_number(rows[0][1]):
         cols = {"name": 0, "x": 1, "y": 2, "z": 3}
         body = rows
     else:
-        head = [_norm_header(c) for c in rows[0]]
-        cols = {}
-        for key, names in _COLUMNS.items():
-            for i, h in enumerate(head):
-                if h in names and i not in cols.values():
-                    cols[key] = i
-                    break
+        cols = table_columns(rows[0], _COLUMNS, normalize=_norm_header)
         missing = [k for k in ("name", "x", "y", "z") if k not in cols]
         if missing:
             found = ", ".join(repr(c) for c in rows[0])
@@ -252,30 +248,60 @@ def parse_photogrammetry_text(text: str, *, units: str = "mm") -> list[PhotoPoin
     if not body:
         raise ValueError(_NO_TEXT_POINTS)
 
-    def cell(row, key):
-        i = cols.get(key)
-        return row[i] if i is not None and i < len(row) else ""
-
     out = []
-    for k, row in enumerate(body, start=1):
+    for number, row in enumerate(body, start=1):
         try:
-            sx, sy, sz = (cell(row, c) for c in ("sx", "sy", "sz"))
-            cov = None
-            if sx and sy and sz:
-                cov = tuple(tuple(float(v) ** 2 if i == j else 0.0 for j, v in enumerate((sx, sy, sz)))
-                            for i in range(3))
-            sigma = cell(row, "sigma_mm")
-            out.append(PhotoPoint(
-                name=cell(row, "name"),
-                xyz=tuple(float(cell(row, c)) * unit for c in ("x", "y", "z")),
-                use=cell(row, "use").lower() not in _NO,
-                sigma_mm=float(sigma) if sigma else None,
-                covariance=cov,
-                note=cell(row, "note"),
-            ))
-        except ValueError as e:
-            raise ValueError(f"row {k}: {e}") from None
+            out.append(photo_point_from_cells(named_cells(row, cols), unit=unit))
+        except ValueError as error:
+            raise ValueError(f"row {number}: {error}") from None
     return out
+
+
+def photo_point_from_cells(row: dict, *, unit: float = 1.0, editing: bool = False, retained_covariance=None) -> PhotoPoint:
+    """Read one row of photo coordinates and uncertainty from named cells."""
+    name = row.get("name", "").strip()
+    if editing and not name:
+        raise ValueError("no name")
+    number = finite_number if editing else float
+    try:
+        xyz = tuple(number(row.get(key, "")) * unit for key in ("x", "y", "z"))
+    except ValueError:
+        if not editing:
+            raise
+        raise ValueError(f"{name}: a coordinate is not a number") from None
+    sigma, covariance = _photo_cell_uncertainty(row, name, editing, retained_covariance)
+    text = row.get("use", "")
+    try:
+        use = photo_use(text, editing=editing)
+    except ValueError:
+        raise ValueError(f"{name}: use is {text!r} (true or false)") from None
+    return PhotoPoint(name, xyz, use=use, sigma_mm=sigma, covariance=covariance, note=row.get("note", ""))
+
+
+def _photo_cell_uncertainty(row, name, editing, retained_covariance):
+    axes = [row.get(key, "").strip() for key in ("sx", "sy", "sz")]
+    sigma = row.get("sigma_mm", "")
+    if editing and any(axes) and not all(axes):
+        raise ValueError(f"{name}: σ given for some axes only")
+    if not all(axes):
+        return (float(sigma) if sigma else None), None
+    try:
+        values = [float(axis) for axis in axes]
+    except ValueError:
+        if not editing:
+            raise
+        raise ValueError(f"{name}: σ is not a number") from None
+    if editing:
+        if min(values) <= 0 or not all(math.isfinite(value) for value in values):
+            raise ValueError(f"{name}: σ must be more than 0")
+        if retained_covariance is not None:
+            return None, retained_covariance
+        if len(set(values)) == 1:
+            return values[0], None
+    return (float(sigma) if sigma else None), tuple(
+        tuple(value ** 2 if row_index == axis else 0.0 for axis, value in enumerate(values))
+        for row_index in range(3)
+    )
 
 
 def read_photogrammetry_csv(path: str | Path, *, units: str = "mm") -> list[PhotoPoint]:

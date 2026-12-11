@@ -119,7 +119,8 @@ class Inputs:
             parse_rows,
             save_reference_points,
         )
-        from cloudet.data.references import RefPoint, References, import_table
+        from cloudet.data.references import RefPoint, References
+        from cloudet.data.reference_tables import import_table
         from cloudet.gui.common.long_message import LongMessage
 
         self.win.files.refresh_from_disk()
@@ -134,10 +135,9 @@ class Inputs:
                                for p in st.references.points])
             kw = dict(world=st.references, sticker_names=st.sticker_names, also=kept,
                       default_sigma_mm=st.default_sigma_mm)
-            _, checks = check_rows(rows, scans, **kw)
+            parsed, checks = check_rows(rows, scans, **kw)
             bad = {c.row for c in checks if c.level == "error"}
             taken = [r for i, r in enumerate(rows) if i not in bad]
-            parsed, _ = check_rows(taken, scans, **kw)
             new = apply_rows(st.references, taken, parsed, remove_missing=False)
             points = {r["id"].strip() for r in taken}
             multi = sum(1 for p in new.points if p.name in points and len({o.scan for o in p.observations}) >= 2)

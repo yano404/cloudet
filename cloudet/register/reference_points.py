@@ -17,30 +17,27 @@ neither, markers.json was changed after (in Mark): each observation is matched b
 half way never loses the hand edits nor passes them off as Mark's. markers.json holds one σ per observation (> 0)
 or none: a covariance it cannot hold (σ 0, different per axis) is refused, never turned into "not given".
 
-The table's rows are checked as a file's are (:func:`cloudet.data.references.import_table`: an ID twice in a
+The table's rows are checked as a file's are (:func:`cloudet.data.reference_tables.import_table`: an ID twice in a
 scan, an unknown scan, a value that is not a number, no σ), and an ID tied to nothing: an observation whose ID no
 other scan observes (no other probe value, no sticker of that name) and that has no world position links no scans.
 """
 
 from __future__ import annotations
 
-import csv
-import io
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
 from cloudet.data.files import project_writer
+from cloudet.data.reference_tables import RowCheck, check_reference_rows, reference_columns
+from cloudet.data.table_input import named_cells, text_table_rows
 from cloudet.data.markers import ChangedMeanwhile, manual_digest
 from cloudet.data.references import (
     RefObservation,
     RefPoint,
     References,
-    RowCheck,
-    import_table,
     load_references,
-    reference_columns,
     save_references,
 )
 
@@ -190,29 +187,25 @@ def parse_rows(text: str, *, source: str = "pasted") -> tuple[list[dict], bool]:
     (as :func:`import_table` reads them); without, they are taken in the table's order (scan, id, x, y, z, σ, use,
     class, note). Nothing is checked here (:func:`check_rows`). ``source``: each row's source (``file`` makes
     ``file:<line>``)."""
-    lines = [ln for ln in text.splitlines() if ln.strip()]
-    if not lines:
+    table = text_table_rows(text, separators=("\t", ","), skip_empty=False)
+    table = [row for row in table if row and (len(row) > 1 or row[0].strip())]
+    if not table:
         return [], True
-    delim = "\t" if "\t" in lines[0] else ","
-    table = list(csv.reader(lines, delimiter=delim))
-    col = reference_columns(table[0])
-    has_head = col["x"] is not None and col["y"] is not None
-    if has_head:
+    columns = reference_columns(table[0])
+    header = "x" in columns and "y" in columns
+    if header:
         body, first = table[1:], 2
-        per_scan = col["scan"] is not None
+        per_scan = "scan" in columns
     else:
         body, first, per_scan = table, 1, True
-        col = {k: (i if i < 9 else None) for i, k in enumerate(("scan", "name", "x", "y", "z", "sigma", "use",
-                                                                   "class", "note"))}
+        columns = {key: i for i, key in enumerate(OBS_COLUMNS)}
     out = []
-    for k, r in enumerate(body):
-        def cell(key):
-            i = col.get(key)
-            return r[i].strip() if i is not None and i < len(r) else ""
-
-        row = {"scan": cell("scan"), "id": cell("name"), "x": cell("x"), "y": cell("y"), "z": cell("z"),
-               "sigma": cell("sigma"), "use": cell("use") or "true", "class": cell("class") or "cone",
-               "note": cell("note"), "source": f"{source}:{first + k}" if source != "pasted" else "pasted"}
+    for line, raw in enumerate(body, start=first):
+        cells = named_cells(raw, columns)
+        cell = lambda key: cells.get(key, "")
+        row = {key: cell(key) for key in OBS_COLUMNS}
+        row.update(use=cell("use") or "true", source=f"{source}:{line}" if source != "pasted" else "pasted")
+        row["class"] = cell("class") or "cone"
         if not per_scan:
             row.update(sx=cell("sx") or cell("sigma"), sy=cell("sy") or cell("sigma"), sz=cell("sz") or cell("sigma"))
         elif not row["sigma"] and any(cell(k) for k in ("sx", "sy", "sz")):
@@ -235,15 +228,6 @@ def edit_note(refs: References, scan: str, name: str) -> str:
     return f"{(e.get('at') or '')[5:10]} · was " + ", ".join(f"{v:.3f}" for v in xyz)
 
 
-def _csv(rows: list[dict], columns) -> str:
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["sigma" if c == "sigma" else c for c in columns])
-    for r in rows:
-        w.writerow([str(r.get(c, "")) for c in columns])
-    return buf.getvalue()
-
-
 def check_rows(rows: list[dict], scans, *, world: References | None = None, sticker_names=frozenset(),
                also: References | None = None, default_sigma_mm: float | None = None) -> tuple[References, list[RowCheck]]:
     """The probe-value rows as observations, and every row's checks (``RowCheck.row``: the row's index in
@@ -254,26 +238,9 @@ def check_rows(rows: list[dict], scans, *, world: References | None = None, stic
     per axis is an error on that row)."""
     if not rows:
         return References(), []
-    refs, checks = import_table(_csv(rows, OBS_COLUMNS), scans=scans, source="table",
-                                default_sigma_mm=default_sigma_mm)
-    checks = [RowCheck(c.row - 2, c.level, c.text) for c in checks]
-    bad = {c.row for c in checks if c.level == "error"}
-    for i, r in enumerate(rows):
-        if i in bad:
-            continue
-        if r.get("class", "").strip().lower() == STICKER:
-            checks.append(RowCheck(i, "error", f"{r['id']}: class 'sticker' comes from the fitted circles"))
-            bad.add(i)
-            continue
-        sig = str(r.get("sigma", "")).strip()
-        try:
-            zero = sig != "" and float(sig) == 0.0
-        except ValueError:
-            zero = False
-        if zero:
-            checks.append(RowCheck(i, "error", f"{r['id']}: σ 0 cannot be written to markers.json (the adjustment "
-                                                "needs σ > 0); leave it empty for 'not given'"))
-            bad.add(i)
+    refs, checks = check_reference_rows(rows, per_scan=True, scans=scans, source="table",
+                                       default_sigma_mm=default_sigma_mm, marker_storage=True)
+    bad = {check.row for check in checks if check.level == "error"}
     # tied: another scan observes the ID (a probe value or a sticker), or it has a world position
     taken = [(i, r) for i, r in enumerate(rows) if i not in bad]
     scans_of: dict[str, set] = {}

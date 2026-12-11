@@ -326,7 +326,7 @@ class TableDialog(QDialog):
         if not text.strip():
             raise UserError("The table contains no rows.")
         from cloudet.register.reference_points import import_world, parse_rows
-        from cloudet.data.references import import_table
+        from cloudet.data.reference_tables import import_table
 
         rows, per_scan = parse_rows(text, source=source if source == "pasted" else "file")
         for r in rows:

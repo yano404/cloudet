@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import csv
-import io
 from pathlib import Path
-from cloudet.data.marker_types import (DEFAULT_CLASS, Observation)
+from cloudet.data.marker_types import DEFAULT_CLASS, Observation
+from cloudet.data.table_input import enabled_cell, named_cells, table_columns, text_table_rows
 
 
 _TRUE = {"1", "true", "yes", "y", "t", "on", "はい"}
@@ -33,29 +32,6 @@ _DEFAULT_ORDER = ("scan", "marker", "x", "y", "z")
 COLUMN_ORDER = (*_DEFAULT_ORDER, "use", "sigma_mm", "note", "class")
 
 
-def _split_rows(text: str) -> list[list[str]]:
-    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
-    if not lines:
-        return []
-    first = lines[0]
-    for cand in (",", "\t", ";"):
-        if cand in first:
-            return [
-                [c.strip() for c in row]
-                for row in csv.reader(io.StringIO("\n".join(lines)), delimiter=cand)
-            ]
-    return [ln.split() for ln in lines]  # whitespace separated
-
-
-def _parse_bool(s: str, where: str) -> bool:
-    v = s.strip().lower()
-    if v in _TRUE:
-        return True
-    if v in _FALSE:
-        return False
-    raise ValueError(f"{where}: cannot read {s!r} as yes/no")
-
-
 def parse_markers_text(text: str) -> list[Observation]:
     """Parse CSV / tab / semicolon / whitespace separated observations.
 
@@ -70,7 +46,8 @@ def parse_markers_text(text: str) -> list[Observation]:
     bad row.
     """
     text = text.lstrip("﻿")
-    rows = _split_rows(text)
+    rows = text_table_rows(text, separators=(",", "\t", ";"), whitespace=True, comments=True, skip_empty=False)
+    rows = [[cell.strip() for cell in row] for row in rows]
     if not rows:
         raise ValueError("no data rows found")
 
@@ -79,13 +56,7 @@ def parse_markers_text(text: str) -> list[Observation]:
     # A header row names its columns; a data row has numbers in x, y, z.
     has_header = sum(c.strip().lower() in known for c in first) >= 3
     if has_header:
-        names = [c.strip().lower() for c in first]
-        index: dict[str, int] = {}
-        for key, aliases in _ALIASES.items():
-            for i, name in enumerate(names):
-                if name in aliases:
-                    index[key] = i
-                    break
+        index = table_columns(first, _ALIASES)
         missing = [k for k in _DEFAULT_ORDER if k not in index]
         if missing:
             raise ValueError(
@@ -106,11 +77,11 @@ def parse_markers_text(text: str) -> list[Observation]:
         first_line = 1
 
     out: list[Observation] = []
+    required_width = max(index[key] for key in _DEFAULT_ORDER) + 1
     for n, row in enumerate(body, start=first_line):
         where = f"row {n}"
-        need = max(index[k] for k in _DEFAULT_ORDER) + 1
-        if len(row) < need:
-            raise ValueError(f"{where}: expected at least {need} columns, got {len(row)}")
+        if len(row) < required_width:
+            raise ValueError(f"{where}: expected at least {required_width} columns, got {len(row)}")
         extra = [c for i, c in enumerate(row) if c.strip() and i not in index.values()]
         if extra:
             raise ValueError(
@@ -119,26 +90,23 @@ def parse_markers_text(text: str) -> list[Observation]:
                    else f"(without a header the columns are {', '.join(COLUMN_ORDER)})")
             )
 
-        def cell(key: str) -> str | None:
-            i = index.get(key)
-            return row[i].strip() if i is not None and i < len(row) else None
-
+        values = named_cells(row, index)
         try:
-            xyz = tuple(float(cell(k)) for k in ("x", "y", "z"))  # type: ignore[arg-type]
-        except (TypeError, ValueError):
+            xyz = tuple(float(values[k]) for k in ("x", "y", "z"))  # type: ignore[arg-type]
+        except ValueError:
             raise ValueError(f"{where}: x, y, z must be numbers (got {row[index['x']:index['z'] + 1]})") from None
-        use_s = cell("use")
-        sigma_s = cell("sigma_mm")
+        use = values.get("use", "")
+        sigma = values.get("sigma_mm", "")
         try:
             out.append(
                 Observation(
-                    scan=cell("scan") or "",
-                    marker=cell("marker") or "",
+                    scan=values["scan"],
+                    marker=values["marker"],
                     xyz=xyz,  # type: ignore[arg-type]
-                    use=True if not use_s else _parse_bool(use_s, where),
-                    sigma_mm=float(sigma_s) if sigma_s else None,
-                    note=cell("note") or "",
-                    kind=(cell("class") or DEFAULT_CLASS).lower(),
+                    use=enabled_cell(use, false_words=_FALSE, true_words=_TRUE),
+                    sigma_mm=float(sigma) if sigma else None,
+                    note=values.get("note", ""),
+                    kind=(values.get("class") or DEFAULT_CLASS).lower(),
                 )
             )
         except ValueError as e:

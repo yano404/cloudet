@@ -10,7 +10,8 @@ import pytest
 from cloudet.register.assign import MarkFace
 from cloudet.measure.pick_routing import PickInfo, add_pick, face_geom, route_pick
 from cloudet.data.objects import Face, Objects, Source, load_objects, save_objects
-from cloudet.data.references import References, World, import_table, load_references, save_references
+from cloudet.data.references import References, World, load_references, save_references
+from cloudet.data.reference_tables import import_table
 from cloudet.data.objects import to_json
 from cloudet.data.input_versions import INPUTS, input_versions
 from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution

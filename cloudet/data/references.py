@@ -6,15 +6,10 @@ A world position is used as one of: ``none`` (estimated: the default, and how ev
 the file (None) or given — and a given 0 is 0, not "unknown". Values typed or corrected by hand keep when and
 the value before (``edits``).
 
-:func:`import_table` reads a table: with a scan column, observations per scan (``cones_import.csv`` as it is);
-without, world positions (ID, X, Y, Z, σ). Each row is checked before anything is taken: an ID twice, an unknown
-scan, a value that is not a number, no σ, an ID tied to nothing.
 """
 
 from __future__ import annotations
 
-import csv
-import io
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +20,7 @@ from cloudet.data.objects import now
 from cloudet.data.record_validation import validate_position_links
 from cloudet.data.formats import REFERENCES, load_payload, store_payload
 
-__all__ = ["RefObservation", "RefPoint", "References", "RowCheck", "WORLD_USES", "World", "import_table",
+__all__ = ["RefObservation", "RefPoint", "References", "WORLD_USES", "World",
            "load_references", "references_path", "save_references"]
 
 REFERENCES_VERSION = 1
@@ -204,146 +199,3 @@ def load_references(root: str | Path) -> References | None:
         return None
     validate_position_links(root, (observation for point in references.points for observation in point.observations))
     return references
-
-
-# ---------------------------------------------------------------------- tables
-
-
-@dataclass(frozen=True)
-class RowCheck:
-    row: int  # 1-based, the header is row 1
-    level: str  # "error" (the row is not taken) | "notice" | "info" (said, not counted as a notice)
-    text: str
-
-
-_HEAD = {"name": ("id", "name", "marker", "point", "label", "point_label"), "scan": ("scan", "scan_id"),
-         "x": ("x",), "y": ("y",), "z": ("z",), "sigma": ("sigma", "sigma_mm", "s", "σ"),
-         "use": ("use",), "class": ("class", "kind"), "note": ("note", "comment"),
-         "sx": ("sx", "sigma_x"), "sy": ("sy", "sigma_y"), "sz": ("sz", "sigma_z")}
-
-
-def _norm(h: str) -> str:
-    h = h.strip().lower().replace(" ", "_").replace("-", "_")
-    return h.split("[")[0].split("(")[0].strip("_")
-
-
-def reference_columns(header: list[str]) -> dict[str, int | None]:
-    """Map reference point fields to column indices in a table header."""
-    normalized = [_norm(label) for label in header]
-    return {key: next((index for index, label in enumerate(normalized) if label in names), None)
-            for key, names in _HEAD.items()}
-
-
-def _num(s: str) -> float:
-    v = float(s)
-    if not math.isfinite(v):
-        raise ValueError(s)
-    return v
-
-
-def import_table(text_or_path, *, scans=(), known_ids=None, source: str = "",
-                 default_sigma_mm: float | None = None) -> tuple[References, list[RowCheck]]:
-    """A table as reference points, and the checks of its rows (rows with an error are not taken). With a scan
-    column: observations per scan; without: world positions (used as ``none`` until a person chooses). σ (or
-    sx, sy, sz) gives a diagonal covariance; without it the covariance is not in the file (None).
-    ``scans``: the project's scans (an unknown one is an error); ``known_ids``: names something else carries
-    (markers, Mark's points) — an ID among none of them is said.
-
-    ``default_sigma_mm`` (the σ an observation without its own takes: markers.json's ``sigma_mm``): given, an
-    observation per scan without σ is told as ``info`` ("σ: file default …", not a notice: it is how the file is
-    meant to be read), and one with σ different per axis (sx, sy, sz, or "a / b / c") is an error on that row
-    (markers.json holds one σ per observation). Not given: both as before (a notice "no σ"; per axis kept)."""
-    if isinstance(text_or_path, Path) or (isinstance(text_or_path, str) and "\n" not in text_or_path
-                                           and Path(text_or_path).is_file()):
-        p = Path(text_or_path)
-        text, source = p.read_text(encoding="utf-8-sig"), source or p.name
-    else:
-        text = str(text_or_path)
-    rows = list(csv.reader(io.StringIO(text)))
-    rows = [r for r in rows if any(c.strip() for c in r)]
-    if not rows:
-        return References(), [RowCheck(1, "error", "the table is empty")]
-    col = reference_columns(rows[0])
-    checks = []
-    for need in ("name", "x", "y", "z"):
-        if col[need] is None:
-            return References(), [RowCheck(1, "error", f"no {need} column (header: {', '.join(rows[0])})")]
-    per_scan = col["scan"] is not None
-    scans = set(scans)
-    refs, seen = References(), set()
-
-    def cell(r, k):
-        i = col[k]
-        return r[i].strip() if i is not None and i < len(r) else ""
-
-    for i, r in enumerate(rows[1:], start=2):
-        name = cell(r, "name")
-        if not name:
-            checks.append(RowCheck(i, "error", "no ID"))
-            continue
-        try:
-            xyz = tuple(_num(cell(r, k)) for k in ("x", "y", "z"))
-        except ValueError:
-            checks.append(RowCheck(i, "error", f"{name}: a coordinate is not a number"))
-            continue
-        cov = None
-        try:
-            if default_sigma_mm is not None and "/" in cell(r, "sigma"):  # per axis, as the table writes one ("a / b / c")
-                parts = [t.strip() for t in cell(r, "sigma").split("/")]
-                if len(parts) != 3:
-                    raise ValueError(cell(r, "sigma"))
-                sig = [_num(t) for t in parts]
-            elif cell(r, "sigma"):
-                sig = [_num(cell(r, "sigma"))] * 3
-            elif any(cell(r, k) for k in ("sx", "sy", "sz")):
-                if not all(cell(r, k) for k in ("sx", "sy", "sz")):
-                    checks.append(RowCheck(i, "error", f"{name}: σ given for some axes only"))
-                    continue
-                sig = [_num(cell(r, k)) for k in ("sx", "sy", "sz")]
-            else:
-                sig = None
-            if sig is not None:
-                if min(sig) < 0:
-                    raise ValueError("negative")
-                cov = np.diag(np.square(sig))
-        except ValueError:
-            checks.append(RowCheck(i, "error", f"{name}: σ is not a number of 0 or more"))
-            continue
-        scan = cell(r, "scan") if per_scan else None
-        if per_scan and default_sigma_mm is not None and cov is not None and len(set(np.diag(cov))) > 1:
-            checks.append(RowCheck(i, "error", f"{name}: σ differs per axis ({' / '.join(f'{v:g}' for v in np.sqrt(np.diag(cov)))}); "
-                                               "markers.json holds one σ per observation: give one σ"))
-            continue
-        if per_scan and not scan:
-            checks.append(RowCheck(i, "error", f"{name}: no scan"))
-            continue
-        use_text = cell(r, "use").lower()
-        if use_text not in ("", "true", "1", "yes", "false", "0", "no"):
-            checks.append(RowCheck(i, "error", f"{name}: use is {cell(r, 'use')!r} (true or false)"))
-            continue
-        key = (scan, name)
-        if key in seen:
-            checks.append(RowCheck(i, "error", f"{name}" + (f" in {scan}" if scan else "") + " twice; the first is kept"))
-            continue
-        if per_scan and scans and scan not in scans:
-            checks.append(RowCheck(i, "error", f"{name}: unknown scan {scan!r}"))
-            continue
-        seen.add(key)
-        if cov is None and per_scan and default_sigma_mm is not None:
-            checks.append(RowCheck(i, "info", f"{name}: σ: file default {default_sigma_mm:g} mm"))
-        elif cov is None:
-            checks.append(RowCheck(i, "notice", f"{name}: no σ (its covariance is not in the file)"))
-        if known_ids is not None and name not in known_ids:
-            checks.append(RowCheck(i, "notice", f"{name}: tied to no marker or Mark point"))
-        try:
-            p = refs.point(name)
-        except KeyError:
-            p = RefPoint(name)
-            refs.points.append(p)
-        if per_scan:
-            use = use_text not in ("false", "0", "no")
-            p.observations.append(RefObservation(scan, xyz, cov, use, cell(r, "note"), f"{source}:{i}",
-                                                 cell(r, "class").lower() or "cone"))
-        else:
-            p.world = World(xyz, cov, "none")
-    return refs, checks
