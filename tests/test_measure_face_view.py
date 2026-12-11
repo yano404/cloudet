@@ -5,7 +5,7 @@ from threading import Event
 import numpy as np
 import pytest
 from PySide6.QtWidgets import QDialog
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 
 from cloudet.cli import main
 from cloudet.data.object_storage import load_objects
@@ -60,6 +60,26 @@ def test_residual_map_shows_the_saved_fit(fitted, qtbot):
     qtbot.waitUntil(view.plot.isVisible)
 
     assert "distance from the fitted plane" in view.headline.text()
+
+
+def test_short_click_on_a_measured_face_selects_its_row(fitted, qtbot):
+    window, _, _ = fitted
+    page = window.measure_page
+    page.browser.tree.clearSelection()
+    page.browser.tree.setCurrentItem(None)
+    target = next(target for target in page.placed.content.targets if target.key == "front")
+    canvas = window.view3d.plotter
+    centre = np.asarray(target.points).mean(axis=0)
+    canvas.camera_position = [tuple(centre + (0., 0., 400.)), tuple(centre), (0., 1., 0.)]
+    canvas.renderer.SetWorldPoint(*centre, 1.)
+    canvas.renderer.WorldToDisplay()
+    x, y, _ = canvas.renderer.GetDisplayPoint()
+    width, height = canvas.ren_win.GetSize()
+
+    qtbot.mouseClick(canvas, Qt.LeftButton,
+                     pos=QPoint(round(x * canvas.width() / width), round((1 - y / height) * canvas.height())))
+
+    qtbot.waitUntil(lambda: page.browser.tree.currentItem() is page.browser.items["face", "front"])
 
 
 def test_review_source_stays_selected_when_returning_from_register(fitted, qtbot):

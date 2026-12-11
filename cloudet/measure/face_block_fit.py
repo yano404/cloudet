@@ -51,6 +51,7 @@ class BlockPlane:
     chart: FaceChart
     covariance: np.ndarray | None
     blocks: int
+    outline: np.ndarray | None = None
 
 
 def fit_block_plane(points) -> BlockPlane:
@@ -61,24 +62,27 @@ def fit_block_plane(points) -> BlockPlane:
     chart = FaceChart.at(center, plane.normal)
     relative = points - center
     coordinates = relative @ chart.axes
+    low, high = coordinates.min(axis=0), coordinates.max(axis=0)
+    corners = np.array((low, (high[0], low[1]), high, (low[0], high[1])))
+    outline = chart.origin + corners @ chart.axes.T
     residuals = relative @ chart.normal
     cells = np.floor(coordinates / BLOCK_WIDTH_MM).astype(np.int64)
     _, index = np.unique(cells, axis=0, return_inverse=True)
     means, _ = cell_means(index, (*coordinates.T, residuals), minimum_count=MIN_POINTS_PER_BLOCK)
     num_blocks = len(means)
     if num_blocks <= PLANE_PARAMETERS:
-        return BlockPlane(chart, None, num_blocks)
+        return BlockPlane(chart, None, num_blocks, outline)
 
     # Residuals are from one LS plane. Fit their block means about the mean block
     # position, then carry the intercept covariance back to the reported center.
     pivot = means[:, :2].mean(axis=0)
     design = np.column_stack((np.ones(num_blocks), means[:, :2] - pivot))
     if np.linalg.matrix_rank(design) != PLANE_PARAMETERS:
-        return BlockPlane(chart, None, num_blocks)
+        return BlockPlane(chart, None, num_blocks, outline)
     orthogonal, triangular = np.linalg.qr(design)
     error = means[:, 2] - orthogonal @ (orthogonal.T @ means[:, 2])
     variance = float(error @ error) / (num_blocks - PLANE_PARAMETERS)
     transport = np.eye(PLANE_PARAMETERS)
     transport[0, 1:] = -pivot
     gain = np.linalg.solve(triangular.T, transport.T).T
-    return BlockPlane(chart, variance * (gain @ gain.T), num_blocks)
+    return BlockPlane(chart, variance * (gain @ gain.T), num_blocks, outline)

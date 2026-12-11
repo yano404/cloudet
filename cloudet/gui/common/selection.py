@@ -66,6 +66,11 @@ def nearest_mark(marks, projection, size, pointer):
             between, between_depths = _distance_to_segments(screen, offset, visible, depths)
             distances = np.concatenate((distances, between))
             depths = np.concatenate((depths, between_depths))
+        if target.filled and len(positions) >= 3 and np.all(visible):
+            depth = _depth_inside_face(screen, depths, pointer)
+            if depth is not None:
+                distances = np.append(distances, 0.)
+                depths = np.append(depths, depth)
         index = int(np.argmin(distances))
         score = (distances[index], depths[index])
         if score < best:
@@ -80,3 +85,21 @@ def _distance_to_segments(screen, start_offset, visible, depths):
     fraction = np.clip(np.divide(along, length_squared, out=np.zeros_like(along), where=length_squared > 0), 0, 1)
     distance = np.sum((start_offset[:-1] + fraction[:, None] * direction) ** 2, axis=1)
     return np.where(visible[:-1] & visible[1:], distance, np.inf), depths[:-1] + fraction * np.diff(depths)
+
+
+
+def _depth_inside_face(screen, depths, pointer):
+    # A convex face is a fan of triangles. Interpolate its screen-space depth at the pointer.
+    origin = screen[0]
+    offset = np.asarray(pointer) - origin
+    for index in range(1, len(screen) - 1):
+        first, second = screen[index] - origin, screen[index + 1] - origin
+        determinant = first[0] * second[1] - first[1] * second[0]
+        if determinant == 0:
+            continue
+        weight_a = (offset[0] * second[1] - offset[1] * second[0]) / determinant
+        weight_b = (first[0] * offset[1] - first[1] * offset[0]) / determinant
+        weight_origin = 1 - weight_a - weight_b
+        if min(weight_origin, weight_a, weight_b) >= 0:
+            return weight_origin * depths[0] + weight_a * depths[index] + weight_b * depths[index + 1]
+    return None

@@ -115,6 +115,7 @@ class PickTarget:
     key: Hashable
     points: np.ndarray
     connected: bool = False
+    filled: bool = False
 
 
 @dataclass(frozen=True, eq=False)

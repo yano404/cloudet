@@ -97,7 +97,8 @@ def _face_record(face, owner, shared):
                        "axes": chart.axes.tolist()}
     record["sources"] = [
         {"label": source.label, "scan": source.scan, "parameters": source.value.tolist(), "blocks": source.blocks,
-         "covariance": _as_covariances(covariance_parts_of_source(source, shared))}
+         "covariance": _as_covariances(covariance_parts_of_source(source, shared)),
+         **({"outline_xyz_mm": source.outline.tolist()} if source.outline is not None else {})}
         for source in face.sources
     ]
     if face.value is not None:

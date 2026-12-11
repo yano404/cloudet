@@ -17,6 +17,7 @@ from cloudet.gui.common.scene_content import (
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
 from cloudet.gui.measure.build_operations import BuildOperations
 from cloudet.gui.measure.face_details import FaceDetails
+from cloudet.gui.measure.face_marks import face_marks
 from cloudet.gui.measure.next_pick import NextPick
 from cloudet.gui.measure.object_operations import ObjectOperations
 from cloudet.gui.measure.pick_operations import PickOperations
@@ -235,8 +236,9 @@ class MeasurePage(QWidget):
         content = self.placed.content
         if content is not None and (clouds or labels or content.clouds or content.points):
             context = REVIEW_CONTEXT_COLOUR if clouds or labels else None
-            self.placed.restyle(replace(content, clouds=tuple(clouds), points=tuple(labels), fit=CameraFit.KEEP,
-                                        uniform_scan_colour=context))
+            update = replace(content, clouds=tuple(clouds), points=tuple(labels), fit=CameraFit.KEEP,
+                             uniform_scan_colour=context)
+            self.placed.restyle(self._with_face_marks(update, self.faces.record))
 
     def _show_scans(self, view):
         poses = self.survey_poses()
@@ -250,9 +252,15 @@ class MeasurePage(QWidget):
         if self.display_axes is not None:
             prefix = "display axes · "
             transforms = self.display_axes.place_transforms(poses)
-        self.placed.show_focus(SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit,
-                                            own_axes=fixed and transforms is None,
-                                            transforms=transforms, caption_prefix=prefix))
+        content = SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit,
+                               own_axes=fixed and transforms is None, transforms=transforms, caption_prefix=prefix)
+        self.placed.show_focus(self._with_face_marks(content, self.faces.record))
+
+    def _with_face_marks(self, content, record):
+        outlines, centres, targets = face_marks(record, content.scans, self._display_points)
+        points = tuple(point for point in content.points if not isinstance(point.key, tuple) or point.key[0] != "face")
+        return replace(content, strokes=outlines, points=(*points, *centres), targets=targets,
+                       on_pick=self.browser.choose_face if targets else None)
 
     def survey_poses(self):
         """Return placements used by measurement, including a lone unadjusted scan."""
@@ -315,7 +323,8 @@ class MeasurePage(QWidget):
             point = row.geometry.get("xyz_mm", row.geometry.get("point_xyz_mm"))
             marks = (LabelledPoint(row.identity, self._display_points(point), PHOTO_MARK_COLOUR, row.name,
                                    size=7, symbol="circle", front=True),)
-        self.placed.restyle(replace(content, clouds=(), points=marks, uniform_scan_colour=None, fit=CameraFit.KEEP))
+        update = replace(content, clouds=(), points=marks, uniform_scan_colour=None, fit=CameraFit.KEEP)
+        self.placed.restyle(self._with_face_marks(update, self.faces.record))
 
     def run_edit(self, status, steps):
         """Start a saved Measure edit with the shared input guard."""
@@ -340,6 +349,9 @@ class MeasurePage(QWidget):
     def show_fit_usage(self, record):
         """Mark the assigned sources represented in the current result."""
         self.browser.show_fit_usage(self.objects, record)
+        content = self.placed.content
+        if content is not None:
+            self.placed.restyle(self._with_face_marks(content, record))
         self.assembly.show_record(record)
         self._update_nominal()
 

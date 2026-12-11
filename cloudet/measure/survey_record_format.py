@@ -141,6 +141,8 @@ def _faces(body):
                 if source.get("scan") is not None:
                     _text(source["scan"], f"{source_location}.scan")
                 _covariance(source.get("covariance"), f"{source_location}.covariance")
+                if "outline_xyz_mm" in source:
+                    _matrix(source["outline_xyz_mm"], 4, 3, f"{source_location}.outline_xyz_mm")
 
 
 def _assembly(body):

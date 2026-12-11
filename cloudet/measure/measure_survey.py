@@ -84,7 +84,8 @@ def _scan_source(label, scan, fitted, chart, inputs):
     if column is not None:
         jacobian[:, column:column + 6] = (by_center @ twist_jacobian_point(local.origin, pose.origin) +
                                          by_normal @ np.column_stack((-skew(local.normal), np.zeros((3, 3)))))
-    return FaceSourceEstimate(label, scan, value, jacobian, fit, np.zeros((3, 3)), fitted.blocks)
+    return FaceSourceEstimate(label, scan, value, jacobian, fit, np.zeros((3, 3)), fitted.blocks,
+                              outline=fitted.outline)
 
 
 def _face_measurement(face, inputs, point_samples):

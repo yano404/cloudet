@@ -67,6 +67,7 @@ class FaceSourceEstimate:
     photo_noise: np.ndarray
     blocks: int | None = None
     point_review: object = None
+    outline: np.ndarray | None = None
 
 
 @dataclass(frozen=True)

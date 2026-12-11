@@ -45,3 +45,13 @@ def test_returning_to_press_position_does_not_turn_a_drag_into_a_click(qtbot):
         move(start)
         qtbot.mouseRelease(viewport, Qt.LeftButton, pos=start)
     assert not received
+
+
+def test_point_inside_a_projected_face_selects_it():
+    from cloudet.gui.common.scene_content import PickTarget
+    from cloudet.gui.common.selection import nearest_mark
+
+    vertices = [[-.5, -.5, 0.], [.5, -.5, 0.], [.5, .5, 0.], [-.5, .5, 0.]]
+    target = PickTarget("front", vertices, filled=True)
+
+    assert nearest_mark((target,), np.eye(4), (200, 200), (105, 100)) == "front"
