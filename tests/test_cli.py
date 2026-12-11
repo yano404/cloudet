@@ -1,18 +1,13 @@
-"""CLI dispatch: default app launch; reduce; migrate; version."""
+"""CLI dispatch: default app launch, caching and retired commands."""
 
 from __future__ import annotations
 
-import json
 
 import numpy as np
 import pytest
 
 import cloudet
-from cloudet.cli import build_app_parser, build_reduce_parser, main
-from cloudet.core.picking import PickParams
-from cloudet.core.plane import Plane
-from cloudet.data.store import SourceInfo, save_manifest
-from support import save_group
+from cloudet.cli import build_app_parser, main
 
 
 def test_version():
@@ -49,78 +44,6 @@ def test_default_dispatches_to_app():
 
 def test_package_version_matches():
     assert cloudet.__version__
-
-
-def test_reduce_cli(tmp_path):
-    params = PickParams()
-    plane = Plane(np.array([0.0, 0.0, 1.0]), -10.0)
-    save_group(
-        tmp_path,
-        0,
-        "target",
-        np.zeros((3, 3)),
-        None,
-        plane.as_array(),
-        None,
-        detection=params,
-        fit_summary={
-            "planes": [{
-                "plane_index": 0,
-                "abcd": plane.as_array().tolist(),
-                "n_points": 3,
-                "status": "ok",
-                "reasons": [],
-                "bimodal": False,
-                "mad_sigma_mm": 0.04,
-                "threshold_mm": 0.15,
-            }]
-        },
-    )
-    save_manifest(
-        tmp_path, SourceInfo(path="s.ply", n_points=3), params, n_groups=1
-    )
-    recipe = {
-        "version": 1,
-        "units": "mm",
-        "faces": {"target": {"from": "group", "name": "target"}},
-        "construct": [],
-        "export": ["target"],
-    }
-    recipe_path = tmp_path / "recipe.json"
-    recipe_path.write_text(json.dumps(recipe))
-    out = tmp_path / "out" / "geometry.json"
-    assert main([
-        "reduce",
-        str(tmp_path),
-        "--recipe",
-        str(recipe_path),
-        "-o",
-        str(out),
-    ]) == 0
-    exported = json.loads(out.read_text())
-    assert set(exported) == {"format", "version", "units", "created", "inputs", "body"}
-    assert exported["format"] == "cloudet.export.geometry"
-    assert exported["version"] == 1 and exported["units"] == "mm"
-    assert isinstance(exported["inputs"], list)
-    doc = exported["body"]
-    assert "target" in doc["planes"]
-    assert doc["planes"]["target"]["provenance"] == "scanned"
-    summary_export = json.loads((tmp_path / "out" / "geometry_summary.json").read_text())
-    assert summary_export["format"] == "cloudet.export.geometry_summary"
-    summary = summary_export["body"]
-    assert summary["frame"] == "survey"
-    assert "export" not in summary
-    assert "normal" in summary["planes"]["target"]
-    assert "d" in summary["planes"]["target"]
-    assert "provenance" not in summary["planes"]["target"]
-
-
-def test_reduce_parser_requires_recipe():
-    p = build_reduce_parser()
-    args = p.parse_args(["proj", "--recipe", "r.json", "-o", "g.json"])
-    assert args.project_dir == "proj"
-    assert args.recipe == "r.json"
-    assert args.output == "g.json"
 
 
 def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
@@ -177,11 +100,11 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
     assert "could not write the display points" in capsys.readouterr().err
 
 
-def test_a_removed_command_says_so_and_opens_nothing(tmp_path, monkeypatch, capsys):
-    """'cloudet pair-diff' (removed) is refused, never read as a project folder for the GUI to open."""
+@pytest.mark.parametrize("command", ["pair-diff", "reduce", "faces"])
+def test_removed_command_refuses_to_open_project(tmp_path, monkeypatch, capsys, command):
     import cloudet.cli as cli
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "_run_app", lambda args: pytest.fail("the GUI was started"))
-    assert cli.main(["pair-diff"]) == 2
-    assert "was removed" in capsys.readouterr().err and not (tmp_path / "pair-diff").exists()
+    assert cli.main([command]) == 2
+    assert "was removed" in capsys.readouterr().err and not (tmp_path / command).exists()

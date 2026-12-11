@@ -125,11 +125,10 @@ scan's mean residual against its pose 1σ. `--json` writes every residual
 ### Evaluate pairs of faces
 
 ```bash
-cloudet evaluate-faces <project_dir> [--phase measure|register] [--limit-um 100] [--json faces.json]
+cloudet evaluate-faces <project_dir> [--limit-um 100] [--json faces.json]
 ```
 
-Every pair of fitted faces (the planes of the Measure groups, or of the
-Register groups with `--phase register`): the signed distance of a point of
+For every pair of saved Mark planes, this reports the signed distance of a point of
 face A to face B along B's normal and its 1σ from the saved registration,
 evaluated at A's centre and four corners (the largest is reported). The 1σ
 is split into the **scan connection** (the pose covariance with its cross
@@ -169,23 +168,18 @@ taking `long_sigma_mm`:
 
 Read only; set `long_sigma_mm` from it when it is well determined.
 
-### Batch reduction
+### Measure a survey
 
 ```bash
-cloudet reduce <project_dir> --recipe recipe.json [-o geometry.json]
-cloudet reduce <multi-scan project> --recipe recipe.json [--phase measure|register] [-o geometry.json]
-cloudet reduce <multi-scan project> --suggest-faces [--phase ...]
-cloudet reduce <multi-scan project> --check geometry.json
+cloudet measure faces <project> [--solution ID]
+cloudet measure compare <project> [--solution ID] [--face FACE_ID]
+cloudet measure build <project> [--solution ID] [--recipe recipe.json]
+cloudet measure diff <project> FIRST_SOLUTION SECOND_SOLUTION
+cloudet measure export <project> dimensions.json [--solution ID] [--item QUANTITY_ID]
 ```
 
-| Argument | Description |
-|----------|-------------|
-| `project_dir` | Project directory containing saved groups |
-| `--recipe PATH` | Recipe JSON file |
-| `-o PATH` | Output geometry.json path (default: `geometry.json` in project dir) |
-
-Also writes a sibling `geometry_summary.json` (slim names + coordinates;
-aligned frame when available).
+Faces and constructions are based on saved object face IDs. See the
+[Measure guide](measure.md) for recipes, recorded results and export.
 
 ### Migrate on-disk JSON
 
@@ -277,30 +271,3 @@ cloudet version
 |----------|---------|-------------|
 | `CLOUDET_COMPUTE_BACKEND` | `auto` | Force compute backend: `auto`, `numpy`, or `cupy` |
 | `CLOUDET_VTK_LOG` | `<project>/vtk.log` | VTK log path; set to `0` to use PyVista default |
-
-
-### Reduce across scans
-
-A recipe face may name the scan it is fitted in (`"scan": "scan_1a", "name": "G0", "plane_index": 0`) or
-several observations of one physical face (`"scans": [{"scan": …, "name": …}, …]`, merged by GLS with the
-registration's pose covariance). Such a recipe is **version 3** (older cloudet refuses it; single-scan
-recipes stay version 2). `cloudet reduce` runs it on the multi-scan project's root: faces are read from
-the Measure groups (`--phase register` for Register's), moved into the registered frame, and every plane,
-line, point and measure gets a 1σ split into scan connection, plane fit and the photogrammetry share
-(`sigma` in geometry.json, which keeps its other keys; survey and, with a frame, aligned coordinates).
-
-- Plane fit: each face's offset error σ_surface² + σ²/N along its normal and its tilt error, from the face cut into
-  regions of `block_mm` (their measured scatter with 6+ regions, else surface error per region); at most
-  `--max-tilt-regions` (default 9, as 3 × 3) regions count as independent, so a large face's tilt error
-  does not shrink with its size.
-- Photogrammetry share: from `registration/covariance_perfect_photogrammetry.npz`, written by an
-  adjustment that uses photogrammetry (the posterior conditioned on the photogrammetry's sticker layout);
-  not given when it is missing or of another adjustment. `cloudet evaluate-faces` reads the same file for its photogrammetry
-  column.
-- Refused: a merge whose observations disagree (normals > 2° or offsets beyond their χ²), a face whose sign
-  convention flips between frames, a scan neither fixed nor in covariance.npz, registration files of
-  different adjustments.
-- Warned (`uncertainty.warnings`): faces in an accepted ICP overlap (their surface error is in the edge too;
-  the 1σ may be optimistic).
-- `--suggest-faces` lists faces of two scans that look like one face; `--check` says whether a geometry.json
-  is still up to date (registration, groups used). In the GUI: the Reduction dock's ACROSS SCANS card.

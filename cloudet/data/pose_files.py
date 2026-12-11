@@ -8,7 +8,7 @@ import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.pose_uncertainty import PoseCovariance
-from cloudet.data.files import read_bytes
+from cloudet.data.files import file_digest_if_readable, read_bytes
 from cloudet.data.registration_files import (
     covariance_path, load_registration, require_converged_solution, transforms_path,
 )
@@ -165,7 +165,6 @@ def lone_scan(root: str | Path, scans=None) -> str | None:
 
 def active_adjustment_id(project, registration, scans=None):
     """Identify the poses in use without opening their covariance or measured results."""
-    from cloudet.data.files import file_digest_if_readable
 
     if registration is not None:
         return registration.get("adjustment_id") or file_digest_if_readable(transforms_path(project))

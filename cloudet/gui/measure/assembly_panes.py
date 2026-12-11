@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.measure.assembly_comparison import AssemblyComparisonPicker, AssemblyComparisonTable
-from cloudet.measure.ops import MEASURE_OPS, REDUCTION_OPS
+from cloudet.measure.ops import MEASURE_OPS, CONSTRUCTION_OPS
 
 
 COLUMNS = ("quantity", "from", "value", "1σ", "connection", "fit", "photo", "σ relative to")
@@ -90,7 +90,7 @@ class BuildPane(QWidget):
         self.history = AssemblyComparisonPicker()
         layout.addWidget(self.history)
         actions = QHBoxLayout()
-        self.construct = self._menu("Construct", REDUCTION_OPS, False)
+        self.construct = self._menu("Construct", CONSTRUCTION_OPS, False)
         self.measure = self._menu("Measure", MEASURE_OPS, True)
         self.fit = QPushButton("Measure faces")
         self.fit.clicked.connect(self.measure_faces)

@@ -16,7 +16,7 @@ def build_migrate_parser() -> argparse.ArgumentParser:
             "keys (v2), plane records (normal+d), and entity parents. Always "
             "scans <project>/groups/group_*.json; optionally migrates recipe "
             "and geometry files. A multi-scan project (scans.json) also migrates "
-            "every scan folder (scans/<id>/, measure/<id>/) and "
+            "every scan folder (scans/<id>/) and "
             "registration/markers.json of version 1 or 2 (its stickers have no "
             "silver-dot point: kept as not used until a sticker export)."
         ),

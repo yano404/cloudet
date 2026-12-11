@@ -33,11 +33,11 @@ from cloudet.measure.construction_derivatives import (
     rotate_point_derivative, rotate_vector_derivative, unit_direction,
 )
 from cloudet.measure.differential import Differential, vector_cross, vector_dot
-from cloudet.measure.ops import REDUCTION_OP_BY_RECIPE
+from cloudet.measure.ops import CONSTRUCTION_BY_OP
 
 
 @dataclass
-class ReductionEntity:
+class GeometryEntity:
     """Geometry and its recorded construction metadata."""
 
     kind: str  # plane | line | point
@@ -46,7 +46,7 @@ class ReductionEntity:
 
 
 def _require_plane(
-    store: dict[str, ReductionEntity],
+    store: dict[str, GeometryEntity],
     key: str,
     *,
     where: str,
@@ -67,7 +67,7 @@ def _require_plane(
 
 
 def _require_line(
-    store: dict[str, ReductionEntity],
+    store: dict[str, GeometryEntity],
     key: str,
     *,
     where: str,
@@ -88,7 +88,7 @@ def _require_line(
 
 
 def _require_point(
-    store: dict[str, ReductionEntity],
+    store: dict[str, GeometryEntity],
     key: str,
     *,
     where: str,
@@ -108,11 +108,11 @@ def _require_point(
     return np.asarray(ent.value, dtype=np.float64).reshape(3)
 
 
-def _store_entity(store: dict[str, ReductionEntity], entity_id: str, kind: str, value: Any, record: dict) -> None:
+def _store_entity(store: dict[str, GeometryEntity], entity_id: str, kind: str, value: Any, record: dict) -> None:
     """Store one entity without replacing existing geometry."""
     if entity_id in store:
         raise InvalidMeasurement(f"duplicate id {entity_id!r}")
-    store[entity_id] = ReductionEntity(kind=kind, value=value, record=record)
+    store[entity_id] = GeometryEntity(kind=kind, value=value, record=record)
 
 
 @dataclass(frozen=True)
@@ -348,7 +348,7 @@ def run_construction(store, step, *, extra_lines, extra_planes, extra_points, an
         anchors=anchors,
     )
     value, metadata = _CONSTRUCTIONS[op].value(step, operands)
-    kind = REDUCTION_OP_BY_RECIPE[op].result_kind
+    kind = CONSTRUCTION_BY_OP[op].result_kind
     _store_entity(store, entity_id, kind, value, {**_geometry_fields(kind, value), **metadata})
 
 

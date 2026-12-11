@@ -472,18 +472,20 @@ def test_older_markers_are_read_in_memory_and_migrate_preserves_the_original(tmp
     assert not load_markers(tmp_path).observations[0].use
 
 
-def test_cloudet_migrate_converts_the_groups_of_every_scan_of_a_multi_scan_project(tmp_path):
+def test_migration_reads_groups_from_the_scan_folder(tmp_path):
     from cloudet.data.schema import migrate_project
 
     (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
         {"id": "a", "cloud": "a.ply", "fixed": True}]}))
-    for phase in ("scans", "measure"):
-        g = tmp_path / phase / "a" / "groups"
-        g.mkdir(parents=True)
-        (g / "group_000.json").write_text(json.dumps({"group_id": 0, "fit": {"planes": [
-            {"plane_index": 0, "abcd": [0.0, 0.0, 1.0, -2.0]}]}}))
-    changed = migrate_project(tmp_path)
-    assert sorted(Path(p).parts[-4] for p in changed) == ["measure", "scans"]
+    paths = [tmp_path / folder / "a" / "groups" / "group_000.json" for folder in ("scans", "measure")]
+    old = json.dumps({"group_id": 0, "fit": {"planes": [
+        {"plane_index": 0, "abcd": [0.0, 0.0, 1.0, -2.0]}]}})
+    for path in paths:
+        path.parent.mkdir(parents=True)
+        path.write_text(old)
+
+    assert migrate_project(tmp_path) == [str(paths[0])]
+    assert paths[1].read_text() == old
     assert migrate_project(tmp_path) == []
 
 

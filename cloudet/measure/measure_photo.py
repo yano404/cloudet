@@ -10,7 +10,7 @@ from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogramme
 from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SIGMA_MM
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, shared_face_errors
-from cloudet.measure.sticker_faces import shape_outward, sticker_outward
+from cloudet.measure.sticker_orientation import shape_outward, sticker_outward
 
 
 @dataclass(frozen=True)

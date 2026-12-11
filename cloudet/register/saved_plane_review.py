@@ -1,7 +1,6 @@
 """Pairs of fitted faces across scans: the 1σ of their relative position along the normal.
 
-For measured faces, every plane of the Measure groups
-(``measure/<scan>/groups/``, read only) is a face; for each pair (A, B) the
+Every plane saved by Mark is a face; for each pair (A, B) the
 signed distance of a point of A to plane B along ``n_B`` and its posterior
 1σ (:func:`cloudet.core.pose_uncertainty.plane_pair_gap`), evaluated at A's
 centre and A's four corners (the largest is reported), split into:
@@ -14,9 +13,7 @@ centre and A's four corners (the largest is reported), split into:
   connection a perfect photogrammetry would remove (the difference of the
   variances).
 
-GUI-independent; ``cloudet evaluate-faces`` prints it. :func:`estimate_delta`
-measures surface error itself from the faces (``cloudet evaluate-faces --estimate-delta``;
-see the section "measuring surface error" below).
+GUI-independent; ``cloudet evaluate-faces`` prints it.
 """
 
 from __future__ import annotations
@@ -28,28 +25,12 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.registration_files import transforms_path
-from cloudet.core.plane_uncertainty import delta_from_gaps, region_offsets
 from cloudet.core.se3 import rotate_vector, transform_point
-from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.pose_uncertainty import PlaneObservation, PoseCovariance, plane_pair_gap
 from cloudet.data.pose_files import load_pose_covariance
 from cloudet.data.formats import TRANSFORMS, load_payload
 
-__all__ = [
-    "DeltaEstimate", "FacePair", "FacePlane", "FaceReport", "delta_from_gaps", "estimate_delta", "evaluate_faces",
-    "load_face_planes", "region_offsets",
-]
-
-
-from cloudet.measure.fitted_face_inputs import (
-    FacePlane,
-    entry_face_plane,
-    face_planes,
-    face_planes_shown,
-    load_face_planes,
-    scan_groups_dir,
-)
-from cloudet.measure.surface_error import DeltaEstimate, _edge_pairs, _pose_without, estimate_delta
+from cloudet.register.fitted_face_inputs import FacePlane, load_face_planes
 
 DOMINANT = ("scan connection", "plane fit", "photogrammetry")
 
@@ -119,13 +100,12 @@ def _perfect_photogrammetry_pose(root: Path, params) -> PoseCovariance | None:
 def evaluate_faces(
     root: str | Path,
     *,
-    phase: str = "measure",
     params=None,
     limit_um: float = 100.0,
     corners: bool = True,
     face_sigma_mm: float | None = None,
 ) -> FaceReport:
-    """Every pair of faces of ``phase`` with the 1σ of their relative position
+    """Every pair of Mark faces with the 1σ of their relative position
     along the normal and its breakdown (see the module docstring), from the
     project's saved registration. ``params``: RegistrationParams (default:
     the project's settings); ``face_sigma_mm`` defaults to its ``face_sigma_mm``."""
@@ -134,7 +114,7 @@ def evaluate_faces(
     root = Path(root)
     params = params or load_settings(root).registration
     delta = float(params.face_sigma_mm if face_sigma_mm is None else face_sigma_mm)
-    planes = load_face_planes(root, phase)
+    planes = load_face_planes(root)
     pose = load_pose_covariance(root)
     notes = []
     perfect = None
@@ -172,24 +152,4 @@ def evaluate_faces(
             angle_deg=float(np.degrees(np.arccos(min(1.0, cos)))), sigma_um=g.sigma_mm * 1e3,
             pose_um=g.sigma_pose_mm * 1e3, fit_um=g.sigma_fit_mm * 1e3, photo_um=photo_um, worst_point=where,
         ))
-    return FaceReport(planes, pairs, float(limit_um), delta, phase, perfect is not None, notes)
-
-
-#
-# surface error is the error of a fitted face's position along its normal that more points
-# do not reduce (surface-correlated scanner errors). It is measured two ways:
-#
-# * faces seen by 2+ scans: the same face fitted in each scan, after the
-#   registration without the ICP edge between the two scans (that edge
-#   aligned these very faces, so with it their gaps are residuals). For a pair, the gap g (A's centre to plane B along n_B) has
-#   E[g²] = v0 + (1 + cos²)·σ_surface², v0 the pose and point-noise variance the
-#   registration and the fits give (surface error left out). σ_surface² is the weighted moment
-#   estimate Σ w (g² − v0) / Σ w (1 + cos²), w = 1 / (v0 + 2σ_surface²)², iterated;
-#   its 1σ assumes independent Gaussian gaps (pairs sharing a scan are not
-#   independent, so it is optimistic).
-# * faces seen by one scan: the face cut into a grid of regions in its plane;
-#   each region's mean offset from the whole face's fitted plane along the
-#   normal. Their scatter (K − 3 degrees of freedom: the plane took 3) less
-#   the point noise σ²/N_r of each region is σ_surface² at the region scale, taken as
-#   the face's surface error (not divided by the number of regions: a deformation of the
-#   face is not averaged away by fitting it).
+    return FaceReport(planes, pairs, float(limit_um), delta, "register", perfect is not None, notes)

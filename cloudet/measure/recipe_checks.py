@@ -3,12 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from cloudet.measure.reduction_session import ReductionSession
-
-from cloudet.measure.frame import ALIGNED_KIND, is_aligned_id
+from cloudet.measure.frame import is_aligned_id
 from cloudet.data.schema import (
     MULTISCAN_RECIPE_VERSION,
     migrate_construct_step,
@@ -16,7 +11,7 @@ from cloudet.data.schema import (
     migrate_recipe,
 )
 from cloudet.measure.measurement_errors import InvalidMeasurement, UnknownGeometry
-from cloudet.measure.ops import MEASURE_OPERAND_FIELDS, REDUCTION_OP_BY_RECIPE
+from cloudet.measure.ops import MEASURE_OPERAND_FIELDS, CONSTRUCTION_BY_OP
 
 
 @dataclass(frozen=True)
@@ -52,6 +47,10 @@ def check_recipe(recipe: dict) -> CheckedRecipe:
     faces = recipe.get("faces") or {}
     if not isinstance(faces, dict) or not faces:
         raise InvalidMeasurement("recipe.faces must be a non-empty object")
+    for name, spec in faces.items():
+        face_id = spec.get("face_id") if isinstance(spec, dict) else None
+        if not isinstance(face_id, str) or not face_id.strip():
+            raise InvalidMeasurement(f"recipe.faces.{name}: choose a saved object face ID")
     construct = recipe.get("construct") or []
     if not isinstance(construct, list):
         raise InvalidMeasurement("recipe.construct must be a list")
@@ -151,25 +150,12 @@ def _parse_recipe_frame(spec) -> dict | None:
     origin = spec.get("origin")
     if not axis or not origin:
         raise InvalidMeasurement("recipe.frame needs axis and origin ids")
-    yaw_line = spec.get("yaw_line")
-    yaw_plane = spec.get("yaw_plane")
-    if yaw_line and yaw_plane:
-        raise InvalidMeasurement("recipe.frame: use yaw_line or yaw_plane, not both")
-    yaw_kind = "plane" if yaw_plane else "line" if yaw_line else None
-    yaw_ref = yaw_plane or yaw_line
-    return build_frame_spec(
-        axis=str(axis),
-        origin=str(origin),
-        flip_z=bool(spec.get("flip_z", False)),
-        yaw_to=spec.get("yaw_to"),
-        yaw_kind=yaw_kind,
-        yaw_ref=str(yaw_ref) if yaw_ref else None,
-    )
+    return normalize_frame_spec(spec)
 
 
 def _construct_step_schema(op: str) -> tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], bool]:
-    if op in REDUCTION_OP_BY_RECIPE:
-        defn = REDUCTION_OP_BY_RECIPE[op]
+    if op in CONSTRUCTION_BY_OP:
+        defn = CONSTRUCTION_BY_OP[op]
         operands = tuple((field.step_key, field.kind) for field in defn.operands)
         scalars = tuple(field.step_key for field in defn.scalars)
         return defn.result_kind, operands, scalars, defn.operands_must_differ
@@ -230,48 +216,6 @@ def parse_construct_step(step, *, where: str) -> ConstructionStep:
     return ConstructionStep(dict(step), values)
 
 
-def validate_construct_step_refs(
-    session: "ReductionSession",
-    step: ConstructionStep,
-    allowed: set[str],
-    *,
-    where: str,
-) -> None:
-    """Ensure construct operands exist with the expected kinds."""
-    parsed = step.values
-    op = parsed["op"]
-    _result_kind, operands, _scalars, _must_differ = _construct_step_schema(op)
-    for key, kind in operands:
-        eid = str(parsed[key])
-        if is_aligned_id(eid):
-            if ALIGNED_KIND[eid] != kind:
-                raise InvalidMeasurement(f"{where}.{key} {eid!r} must be a {kind}")
-            if eid not in session.available_aligned_ids(kind=kind, before=allowed):
-                raise UnknownGeometry(
-                    f"{where}.{key}: aligned {eid!r} not available yet"
-                )
-            continue
-        if eid not in allowed:
-            raise UnknownGeometry(f"{where}.{key}: id {eid!r} not available yet")
-        try:
-            got = session.kind_of(eid)
-        except KeyError as exc:
-            raise UnknownGeometry(f"{where}.{key}: unknown id {eid!r}") from exc
-        if got != kind:
-            raise InvalidMeasurement(f"{where}.{key} {eid!r} must be a {kind}")
-
-
-def _frame_yaw_direction(session: "ReductionSession", spec: dict):
-    """Line direction or plane normal used to fix yaw, or ``None``."""
-    yaw_plane = spec.get("yaw_plane")
-    if yaw_plane:
-        return session.plane(yaw_plane).normal, "plane", str(yaw_plane)
-    yaw_line = spec.get("yaw_line")
-    if yaw_line:
-        return session.line(yaw_line).direction, "line", str(yaw_line)
-    return None, "", ""
-
-
 def frame_ref_ids(spec: dict | None) -> set[str]:
     """Return the geometry IDs that define an aligned frame."""
     if not spec:
@@ -286,40 +230,6 @@ def frame_ref_ids(spec: dict | None) -> set[str]:
         )
         if x
     }
-
-
-def _validate_frame_spec(session: "ReductionSession", spec: dict) -> None:
-    axis = spec["axis"]
-    origin = spec["origin"]
-    if is_aligned_id(axis):
-        raise InvalidMeasurement("recipe.frame.axis cannot be an aligned entity")
-    if is_aligned_id(origin):
-        raise InvalidMeasurement("recipe.frame.origin cannot be an aligned entity")
-    if axis not in session._store:
-        raise UnknownGeometry(f"recipe.frame.axis: unknown id {axis!r}")
-    if origin not in session._store:
-        raise UnknownGeometry(f"recipe.frame.origin: unknown id {origin!r}")
-    if session.kind_of(axis) != "line":
-        raise InvalidMeasurement(f"recipe.frame.axis {axis!r} must be a line")
-    if session.kind_of(origin) != "point":
-        raise InvalidMeasurement(f"recipe.frame.origin {origin!r} must be a point")
-    yaw_plane = spec.get("yaw_plane")
-    if yaw_plane:
-        if is_aligned_id(yaw_plane):
-            raise InvalidMeasurement("recipe.frame.yaw_plane cannot be an aligned entity")
-        if yaw_plane not in session._store:
-            raise UnknownGeometry(f"recipe.frame.yaw_plane: unknown id {yaw_plane!r}")
-        if session.kind_of(yaw_plane) != "plane":
-            raise InvalidMeasurement(f"recipe.frame.yaw_plane {yaw_plane!r} must be a plane")
-        return
-    yaw_line = spec.get("yaw_line")
-    if yaw_line:
-        if is_aligned_id(yaw_line):
-            raise InvalidMeasurement("recipe.frame.yaw_line cannot be an aligned entity")
-        if yaw_line not in session._store:
-            raise UnknownGeometry(f"recipe.frame.yaw_line: unknown id {yaw_line!r}")
-        if session.kind_of(yaw_line) != "line":
-            raise InvalidMeasurement(f"recipe.frame.yaw_line {yaw_line!r} must be a line")
 
 
 _MEASURE_OPS = MEASURE_OPERAND_FIELDS
@@ -354,23 +264,17 @@ def _parse_measure_spec(spec) -> dict:
     return out
 
 
-def _validate_measure_spec(session: "ReductionSession", spec: dict) -> None:
+def validate_measure_operands(geometry, spec: dict) -> None:
+    """Require the operand types specified by the selected measurement."""
     mid = spec["id"]
     op = spec["op"]
     for key, kind in _MEASURE_OPS[op]:
         eid = spec[key]
         try:
-            got = session.kind_of(eid)
+            got = geometry.kind_of(eid)
         except KeyError as exc:
             raise UnknownGeometry(f"recipe.measures.{mid}.{key}: unknown id {eid!r}") from exc
         if got != kind:
             raise InvalidMeasurement(
                 f"recipe.measures.{mid}.{key} {eid!r} must be a {kind}"
             )
-
-
-def _measure_operand_ids(spec: dict) -> set[str]:
-    op = spec.get("op")
-    if op not in _MEASURE_OPS:
-        return set()
-    return {spec[key] for key, _kind in _MEASURE_OPS[op] if spec.get(key)}

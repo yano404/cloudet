@@ -62,7 +62,7 @@ nav:
   - User Guide:
       - GUI Workflow: guide/gui.md
       - Registration Inputs: guide/registration.md
-      - Geometry Reduction: guide/reduction.md
+      - Measure: guide/measure.md
       - CLI Reference: guide/cli.md
   - Developer Guide: dev/architecture.md
   - API Reference:
@@ -80,9 +80,8 @@ nav:
           - mainplane: api/fit-mainplane.md
           - multiplane: api/fit-multiplane.md
           - pipeline: api/fit-pipeline.md
-      - reduction:
+      - measure:
           - Overview: api/reduction.md
-          - session: api/reduction-session.md
           - ops: api/reduction-ops.md
           - geometry: api/reduction-geometry.md
           - frame: api/reduction-frame.md

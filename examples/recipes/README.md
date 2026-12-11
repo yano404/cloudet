@@ -1,20 +1,15 @@
-# Sample reduction recipes
+# Measure recipes
 
-Copy into a project as `recipe.json`, adjust `faces.*.name` / indices to match
-your Groups, then:
+Replace the `face_id` entries with the saved object face IDs in your project,
+then run:
 
 ```bash
-cloudet reduce <project> --recipe recipe.json -o geometry.json
+cloudet measure build <project> --recipe recipe.json
 ```
 
-Or **Load recipe…** in the GUI Reduction dock (**Import from Groups** can bind
-the same entities interactively).
+| Recipe | Construction |
+|--------|--------------|
+| [`tracker_planes.json`](tracker_planes.json) | Offset two planes, intersect them as a line, and find its intersection with a third plane. |
+| [`face_baseline.json`](face_baseline.json) | Construct two corners from object faces and measure their distance. |
 
-| File | Use case |
-|------|----------|
-| [`tracker_planes.json`](tracker_planes.json) | Two tracker walls + target → beam axis ∩ target |
-| [`marker_baseline.json`](marker_baseline.json) | Two marker circles → chord / baseline between centers |
-
-Circle faces use `kind`: `circle` with optional
-`circle_index`, `diameter_mm`, and `diameter_fixed`. See
-[Geometry reduction](../../docs/guide/reduction.md).
+See the [Measure guide](../../docs/guide/measure.md).

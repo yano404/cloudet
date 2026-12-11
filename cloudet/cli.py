@@ -3,17 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 
 import cloudet
-from cloudet.data.formats import load_payload
-
-
-from cloudet import cli_measure, cli_photogrammetry, cli_registration, cli_review, cli_storage
+from cloudet import cli_photogrammetry, cli_registration, cli_review, cli_storage
 from cloudet.cli_project import run_project_command
-from cloudet.cli_measure import build_reduce_parser
-from cloudet.cli_storage import build_migrate_parser
 from cloudet.measure import cli_survey
 
 
@@ -30,8 +24,8 @@ def build_app_parser() -> argparse.ArgumentParser:
             "  cloudet --cloud scan.ply\n"
             "  cloudet ~/surveys/run1 --cloud scan.ply\n"
             "  cloudet register ~/surveys/run1\n"
-            "  cloudet reduce ~/surveys/run1 --recipe recipe.json -o geometry.json\n"
             "  cloudet measure faces ~/surveys/run1\n"
+            "  cloudet measure build ~/surveys/run1 --recipe recipe.json\n"
             "  cloudet migrate ~/surveys/run1 --dry-run\n"
             "  cloudet convert scan_1.txt scan_2.txt -o ply/\n"
             "  cloudet version\n"
@@ -94,12 +88,10 @@ PROJECT_COMMANDS = {
     "register": (cli_registration.build_register_parser, cli_registration.run_register),
     "edge-exclusions": (cli_registration.build_edge_exclusions_parser, cli_registration.run_edge_exclusions),
     "check-overlap": (cli_registration.build_check_overlap_parser, cli_registration.run_check_overlap),
-    "reduce": (cli_measure.build_reduce_parser, cli_measure.run_reduce),
     "measure": (cli_survey.build_measure_parser, cli_survey.run_measure),
-    "evaluate-faces": (cli_measure.build_evaluate_faces_parser, cli_measure.run_evaluate_faces),
-    "objects": (cli_measure.build_objects_parser, cli_measure.run_objects),
+    "evaluate-faces": (cli_review.build_evaluate_faces_parser, cli_review.run_evaluate_faces),
+    "objects": (cli_review.build_objects_parser, cli_review.run_objects),
     "photogrammetry": (cli_photogrammetry.build_photogrammetry_parser, cli_photogrammetry.run_photogrammetry),
-    "faces": (cli_review.build_faces_parser, cli_review.run_faces),
     "face-gap": (cli_review.build_face_gap_parser, cli_review.run_face_gap),
     "migrate": (cli_storage.build_migrate_parser, cli_storage.run_migrate),
     "convert": (cli_storage.build_convert_parser, cli_storage.run_convert),
@@ -108,7 +100,11 @@ PROJECT_COMMANDS = {
 
 
 # subcommands that are gone, with what replaces them (never read as a project folder to open)
-REMOVED_COMMANDS = {"pair-diff": "use the Review dock in Register (the gap between scans at a picked face)"}
+REMOVED_COMMANDS = {
+    "pair-diff": "use the Review dock in Register (the gap between scans at a picked face)",
+    "reduce": "use 'cloudet measure build' with a recipe that binds object face IDs",
+    "faces": "assign Mark planes to object faces in Register; use 'cloudet measure faces' to measure them",
+}
 
 
 if __name__ == "__main__":

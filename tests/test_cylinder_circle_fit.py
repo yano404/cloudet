@@ -136,58 +136,6 @@ def test_robust_fit_circle_locks_provided_plane():
     assert res.circle.diameter_mm == pytest.approx(true_d)
 
 
-def test_recipe_binds_a_circle(tmp_path):
-    from cloudet.measure.reduction_session import ReductionSession
-
-    params = PickParams()
-    cir_pts = _circle_cloud(n=200, seed=1)
-    cir = Circle(
-        center=[0, 0, 0],
-        normal=[0, 0, 1],
-        diameter_mm=50.0,
-        diameter_fixed=True,
-    )
-    save_group(
-        tmp_path,
-        1,
-        "hole",
-        cir_pts,
-        None,
-        None,
-        None,
-        detection=params,
-        fit_summary={
-            "circles": [
-                {
-                    "circle_index": 0,
-                    **circle_to_json(cir),
-                    "n_points": 200,
-                    "status": "ok",
-                }
-            ]
-        },
-    )
-    save_manifest(tmp_path, SourceInfo(path="s.ply", n_points=200), params, n_groups=1)
-    recipe = {
-        "version": 2,
-        "units": "mm",
-        "faces": {
-            "hole_center": {
-                "from": "group",
-                "name": "hole",
-                "kind": "circle",
-                "diameter_mm": 50.0,
-                "diameter_fixed": True,
-            },
-        },
-        "construct": [],
-        "export": ["hole_center"],
-    }
-    sess = ReductionSession.from_recipe(recipe, project_dir=tmp_path)
-    assert sess.kind_of("hole_center") == "point"
-    assert sess._face_specs["hole_center"]["diameter_fixed"] is True
-
-
 def test_circle_json_roundtrip(tmp_path):
     cir = Circle(
         center=[1.0, 2.0, 3.0],

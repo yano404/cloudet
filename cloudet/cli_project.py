@@ -20,8 +20,6 @@ def _changes_project(command, args) -> bool:
         return args.action != "list"
     if command == "photogrammetry":
         return args.action != "compare-centres"
-    if command == "faces":
-        return args.cmd in ("add", "remove", "rename")
     if command == "migrate":
         return not args.dry_run
     return command == "cache"
@@ -32,11 +30,6 @@ def _outputs(command, args) -> tuple[Path, ...]:
         from cloudet.data.cloud_conversion import conversion_output_paths
 
         return tuple(conversion_output_paths([Path(path) for path in args.inputs], args.output))
-    if command == "reduce" and not (args.check or args.suggest_faces):
-        from cloudet.measure.geometry_records import geometry_summary_path
-
-        output = Path(args.output)
-        return output, geometry_summary_path(output)
     if command == "register" and args.report:
         output = Path(args.report)
         return output, output.with_suffix(".json")
@@ -46,8 +39,6 @@ def _outputs(command, args) -> tuple[Path, ...]:
         directory = Path(args.out)
         redirected = tuple(child for child in list_dir(directory) if child.is_symlink()) if directory.is_dir() else ()
         return directory, *redirected
-    if command == "faces" and args.cmd == "recipe":
-        return (Path(args.output),)
     if command == "measure" and args.command == "export":
         return (Path(args.output),)
     if command in ("evaluate-faces", "photogrammetry") and getattr(args, "json", None):

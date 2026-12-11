@@ -9,13 +9,14 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.measure.measurement_errors import InvalidMeasurement, UndefinedDerivative
 from cloudet.measure.aligned_derivatives import aligned_derivatives
 from cloudet.measure.construct_steps import construction_anchor_parent, construction_derivative
+from cloudet.measure.construction_geometry import ConstructionGeometry
 from cloudet.measure.construction_derivatives import PlaneDerivative, measurement_derivative
 from cloudet.measure.differential import Differential, vector_dot, vector_length
 from cloudet.measure.dimension_recipe import dimension_recipe
 from cloudet.measure.face_covariance import assembly_covariance_parts
-from cloudet.measure.frame import is_aligned_id, with_aligned_copy
+from cloudet.measure.frame import is_aligned_id, transform_record
+from cloudet.measure.measurement_values import evaluate_measurement
 from cloudet.measure.recipe_checks import check_recipe
-from cloudet.measure.reduction_session import ReductionSession
 
 
 @dataclass(frozen=True)
@@ -52,49 +53,49 @@ def _propagate(gradient, parts):
             for name, matrix in covariance.items()}
 
 
-def _remember_anchor(step, entity_id, session, values, anchors, get):
-    if entity_id not in session.anchors:
+def _remember_anchor(step, entity_id, geometry, values, anchors, get):
+    if entity_id not in geometry.anchors:
         return
     if step["op"] == "line_from_two_points":
         anchors[entity_id] = (get(step["point_a"]) + get(step["point_b"])) / 2
         return
-    if session.kind_of(entity_id) == "point":
+    if geometry.kind_of(entity_id) == "point":
         anchors[entity_id] = values[entity_id]
         return
     parent = construction_anchor_parent(step)
     point = step.get("point")
-    if point and session.kind_of(point) == "point":
+    if point and geometry.kind_of(point) == "point":
         anchors[entity_id] = get(point)
     elif parent in anchors:
         anchors[entity_id] = anchors[parent]
     elif is_aligned_id(parent):
         anchors[entity_id] = get("aligned.origin")
-    elif session.kind_of(entity_id) == "line":
+    elif geometry.kind_of(entity_id) == "line":
         anchors[entity_id] = values[entity_id].point
 
 
-def _compute_entities(session, steps, values, anchors, get, warnings):
+def _compute_entities(geometry, steps, values, anchors, get, warnings):
     for operation in steps:
         step = operation.values
         entity_id = step["id"]
         try:
-            session.apply_construction(operation)
+            geometry.construct(operation)
         except CalculationRefused as error:
             warnings.append(f"{entity_id}: cannot compute ({error})")
             continue
-        kind = session.kind_of(entity_id)
-        nominal = getattr(session, kind)(entity_id)
+        kind = geometry.kind_of(entity_id)
+        nominal = geometry.value(entity_id)
         try:
             values[entity_id] = construction_derivative(kind, step, get, anchors, nominal)
-            _remember_anchor(step, entity_id, session, values, anchors, get)
+            _remember_anchor(step, entity_id, geometry, values, anchors, get)
         except CalculationRefused as error:
             warnings.append(f"{entity_id}: uncertainty unavailable ({error})")
 
 
-def _measurements(session, checked, original, get, parts, warnings):
+def _measurements(geometry, checked, original, get, parts, warnings):
     for spec, source in zip(checked, original):
         try:
-            measurement = session.evaluate_checked_measure(spec)
+            measurement = evaluate_measurement(geometry, spec)
         except CalculationRefused as error:
             warnings.append(f"{spec['id']}: cannot compute ({error})")
             continue
@@ -107,31 +108,33 @@ def _measurements(session, checked, original, get, parts, warnings):
         yield measurement
 
 
-def _assemble_records(session, values, parts, warnings):
-    nominal = session.to_result()
-    geometry = (nominal.planes, nominal.lines, nominal.points)
-    for group in geometry:
+def _assemble_records(geometry, values, parts, warnings):
+    records = geometry.records()
+    for group in records.values():
         for entity_id, row in group.items():
             if entity_id in values:
                 derivative = values[entity_id]
                 gradient = derivative.jacobian if isinstance(derivative, Differential) else derivative.matrix()
                 row["uncertainty"] = _propagate(gradient, parts)
-    if not session.frame_spec:
-        return (*geometry, None, None)
+    if not geometry.frame_spec:
+        return (*records.values(), None, None)
     try:
-        aligned = with_aligned_copy(nominal, session.rigid_frame())
+        frame = geometry.rigid_frame()
     except CalculationRefused as error:
         warnings.append(f"display frame: cannot compute ({error})")
-        return (*geometry, None, None)
+        return (*records.values(), None, None)
     # The aligned view carries the nominal display geometry. Uncertainty is
     # kept with the measured survey geometry, in the coordinate frame it uses.
-    for group in aligned.aligned.values():
-        for row in group.values():
-            row.pop("uncertainty", None)
-    return (*geometry, aligned.aligned, aligned.frame)
+    aligned = {group: {identity: transform_record(group.removesuffix("s"), _nominal(row), frame)
+                       for identity, row in rows.items()} for group, rows in records.items()}
+    return (*records.values(), aligned, frame.to_dict())
 
 
-def _bind_faces(session, specs, measured, warnings):
+def _nominal(row):
+    return {name: value for name, value in row.items() if name != "uncertainty"}
+
+
+def _bind_faces(geometry, specs, measured, warnings):
     usable = {}
     selected = {}
     for alias, spec in specs.items():
@@ -147,8 +150,7 @@ def _bind_faces(session, specs, measured, warnings):
     values, anchors = {}, {}
     for alias, face in usable.items():
         plane, center = _input_plane(face, columns[face.face_id], width)
-        session.bind_scanned(alias, face.chart.plane(face.value), group_name=face.face_id, group_id=0,
-                             anchor=center.value, face_spec={"face_id": face.face_id})
+        geometry.bind_face(alias, face.face_id, face.chart.plane(face.value), center.value)
         values[alias], anchors[alias] = plane, center
     return values, anchors, list(selected.values())
 
@@ -161,11 +163,9 @@ def build_survey(result, recipe=None):
         raise InvalidMeasurement("the recipe must bind at least one face ID")
     if result.frame != "photogrammetry":
         warnings.append("laser only — for diagnosis")
-    session = ReductionSession()
-    if checked is not None:
-        session.frame_spec = checked.frame
+    geometry = ConstructionGeometry(checked.frame if checked is not None else None)
     measured = {face.face_id: face for face in result.faces}
-    values, anchors, faces = _bind_faces(session, recipe["faces"], measured, warnings)
+    values, anchors, faces = _bind_faces(geometry, recipe["faces"], measured, warnings)
     if not values:
         return SurveyAssembly({}, {}, {}, (), None, None, tuple(warnings), recipe)
     parts = assembly_covariance_parts(faces, result.shared)
@@ -173,12 +173,12 @@ def build_survey(result, recipe=None):
     def get(entity_id):
         try:
             if is_aligned_id(entity_id):
-                return aligned_derivatives(session, values)[entity_id]
+                return aligned_derivatives(geometry, values)[entity_id]
             return values[entity_id]
         except KeyError as error:
             raise UndefinedDerivative(str(error)) from error
 
-    _compute_entities(session, checked.constructions, values, anchors, get, warnings)
-    measurements = tuple(_measurements(session, checked.measurements, recipe.get("measures") or (), get, parts, warnings))
-    planes, lines, points, aligned, frame = _assemble_records(session, values, parts, warnings)
+    _compute_entities(geometry, checked.constructions, values, anchors, get, warnings)
+    measurements = tuple(_measurements(geometry, checked.measurements, recipe.get("measures") or (), get, parts, warnings))
+    planes, lines, points, aligned, frame = _assemble_records(geometry, values, parts, warnings)
     return SurveyAssembly(planes, lines, points, measurements, aligned, frame, tuple(warnings), recipe)

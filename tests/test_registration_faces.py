@@ -11,8 +11,9 @@ import pytest
 from cloudet.data.store import RegistrationParams
 from support import save_group
 from support import read_project_json
-from cloudet.measure.saved_faces import evaluate_faces, load_face_planes
-from cloudet.data.layout import measure_dir
+from cloudet.register.fitted_face_inputs import load_face_planes
+from cloudet.register.saved_plane_review import evaluate_faces
+from cloudet.data.layout import scan_dir
 from cloudet.register.photo_matching import match_project
 from cloudet.register.run import adjust_project
 
@@ -49,12 +50,12 @@ def _project(tmp_path, *, photo=False):
     for sid, items in faces.items():
         for gid, (c, u, v) in enumerate(items):
             pts, plane = _face(rng, c, u, v)
-            save_group(measure_dir(root, sid), gid, f"F_{sid}{gid + 1}", points=pts, indices=np.arange(len(pts)) + 10 * gid,
+            save_group(scan_dir(root, sid), gid, f"F_{sid}{gid + 1}", points=pts, indices=np.arange(len(pts)) + 10 * gid,
                        coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
     return root
 
 
-def test_face_planes_are_read_from_the_measure_groups(tmp_path):
+def test_face_planes_are_read_from_saved_scan_groups(tmp_path):
     root = _project(tmp_path)
     planes = load_face_planes(root)
     assert sorted(p.label for p in planes) == ["a/F_a1/p0", "a/F_a2/p0", "b/F_b1/p0", "c/F_c1/p0"]
@@ -140,7 +141,7 @@ def test_cli_evaluates_the_faces(tmp_path, capsys):
 
 
 def test_delta_from_gaps_recovers_delta_beside_known_variances():
-    from cloudet.measure.saved_faces import delta_from_gaps
+    from cloudet.core.plane_uncertainty import delta_from_gaps
 
     rng = np.random.default_rng(0)
     v0 = rng.uniform(0.02, 0.08, 2000) ** 2                    # pose + noise, 20-80 um, known per pair
@@ -167,7 +168,7 @@ def _bumpy_face(rng, delta, *, grid=3, n=9000, noise=0.03, tilt=(0.0, 0.0), size
 
 
 def _face_plane_of(pts, noise=0.03):
-    from cloudet.measure.saved_faces import FacePlane
+    from cloudet.register.fitted_face_inputs import FacePlane
 
     c = pts.mean(axis=0)
     _, _, vt = np.linalg.svd(pts - c, full_matrices=False)
@@ -181,7 +182,7 @@ def _face_plane_of(pts, noise=0.03):
 
 
 def test_region_offsets_measure_the_surface_error_at_the_region_scale():
-    from cloudet.measure.saved_faces import region_offsets
+    from cloudet.core.plane_uncertainty import region_offsets
 
     rng = np.random.default_rng(1)
     scat, noise = [], []
@@ -219,7 +220,7 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
         n = vt[2]
         plane = {"plane_index": 0, "normal": n.tolist(), "d": float(-n @ c), "n_points": len(pts), "status": "ok",
                  "mad_sigma_mm": 0.03, "threshold_mm": 0.1, "inlier_local": np.arange(len(pts))}
-        save_group(measure_dir(root, sid), gid[sid], name, points=pts, indices=np.arange(len(pts)),
+        save_group(scan_dir(root, sid), gid[sid], name, points=pts, indices=np.arange(len(pts)),
                    coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
         gid[sid] += 1
 
@@ -242,7 +243,7 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
 
 
 def test_delta_is_measured_from_faces_in_several_scans_and_from_regions(tmp_path):
-    from cloudet.measure.saved_faces import estimate_delta
+    from cloudet.register.surface_error import estimate_delta
 
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.08)
     est = estimate_delta(root, max_gap_mm=3.0)
@@ -273,10 +274,10 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     """An ICP edge between a and b aligns their overlapping faces, so in the
     registration their gaps are residuals; surface error comes from the adjustment
     without the a–b edge (with it, surface error is too small)."""
-    import cloudet.measure.surface_error as faces_mod
+    import cloudet.register.surface_error as faces_mod
     import cloudet.register.adjustment_inputs as inputs_mod
     import cloudet.register.run as run_mod
-    from cloudet.measure.saved_faces import estimate_delta
+    from cloudet.register.surface_error import estimate_delta
     from cloudet.register.icp import IcpResult
     from cloudet.register.run import EdgeRecord
     from cloudet.data.registration_files import load_transforms
@@ -311,18 +312,17 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
 
     est = estimate_delta(root, params=params, max_gap_mm=3.0)
     assert len(est.pairs) == 18 and ab_rms(est) > 150.0           # surface error √2 ≈ 420 um, not absorbed
-    monkeypatch.setattr(faces_mod, "_edge_pairs", lambda root, params: set())  # as before: the edge kept
+    monkeypatch.setattr(faces_mod, "accepted_overlap_pairs", lambda root, params: set())  # as before: the edge kept
     kept = estimate_delta(root, params=params, max_gap_mm=3.0)
     assert ab_rms(kept) < 30.0                                    # the edge made them residuals
     assert kept.multi_delta_um < est.multi_delta_um
 
 
 def test_regions_need_the_faces_own_inliers_and_the_delta_sigma_is_continuous(tmp_path):
-    from cloudet.measure.saved_faces import estimate_delta
+    from cloudet.register.surface_error import estimate_delta
 
     root = _delta_project(tmp_path, delta_faces=0.0, delta_regions=0.05, n_faces=2)
-    f = next((root / "measure" / "a" / "groups").glob("group_*.json"), None) or next(
-        p for p in (root).rglob("group_*.json") if "/a/" in str(p))
+    f = next((scan_dir(root, "a") / "groups").glob("group_*.json"))
     doc = read_project_json(f)
     for pl in doc["fit"]["planes"]:
         pl.pop("inlier_indices_file", None)

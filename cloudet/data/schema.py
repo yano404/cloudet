@@ -43,9 +43,8 @@ __all__ = [
     "migrate_project",
 ]
 
-RECIPE_VERSION = 2  # the version a single-scan recipe is written with
-# Faces may name scans ("scan" / "scans": cloudet.measure.multiscan). Such a recipe is written with
-# this version, so an older cloudet refuses it instead of binding another scan's group of that name.
+RECIPE_VERSION = 2
+# Version accepted for recipes recorded before object face IDs were used.
 MULTISCAN_RECIPE_VERSION = 3
 
 # recipe_op → {old_key: new_key}
@@ -345,7 +344,7 @@ def migrate_project(
     """Migrate group docs and optional recipe/geometry files. Returns changed paths.
 
     A multi-scan project (``scans.json``) also migrates every scan folder
-    (``scans/<id>/``, ``measure/<id>/``) and ``registration/markers.json``
+    (``scans/<id>/``) and ``registration/markers.json``
     (older versions: :func:`cloudet.data.markers.migrate_markers_doc`).
 
     Each file is migrated on its own: a file that cannot be read or migrated is
@@ -399,11 +398,11 @@ def _migrate_into(root: Path, recipe_path, geometry_path, dry_run: bool, changed
         from cloudet.data.osfiles import list_dir
         from cloudet.data.markers import markers_path, migrate_markers_doc
 
-        for phase in ("scans", "measure"):
-            if (root / phase).is_dir():
-                for d in list_dir(root / phase):
-                    if d.is_dir():
-                        _migrate_into(d, None, None, dry_run, changed, errors)
+        directory = root / "scans"
+        if directory.is_dir():
+            for scan in list_dir(directory):
+                if scan.is_dir():
+                    _migrate_into(scan, None, None, dry_run, changed, errors)
         mp = markers_path(root)
         if mp.is_file():
             _migrate_file(mp, MARKERS, migrate_markers_doc, dry_run, changed, errors)

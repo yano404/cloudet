@@ -22,9 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 
-from cloudet.data.group_files import PartialCommit, commit_groups
-from cloudet.data.store import save_manifest
-from cloudet.data.layout import PHASE_REGISTER
+from cloudet.data.group_files import PartialCommit
 
 __all__ = [
     "Change",
@@ -45,20 +43,6 @@ __all__ = [
 ]
 
 
-# Deep freeze / thaw
-
-
-# Values
-
-# GUI dict keys that are view state, not group content
-
-
-# Repositories
-
-
-# Model
-
-
 from cloudet.mark.group_repository import DiskGroupRepository, GroupRepository
 from cloudet.mark.group_state import (
     FOCUS_KINDS,
@@ -67,7 +51,6 @@ from cloudet.mark.group_state import (
     Group,
     GroupSummary,
     LoadedScan,
-    PHASES,
     ScanDoc,
     ScanView,
     entity_indices,
@@ -83,7 +66,7 @@ from cloudet.mark.group_state import (
 class Change:
     """What a command (or transaction) changed. Listeners re-query the model."""
 
-    kinds: frozenset[str]  # "opened", "phase", "groups", "view", "saved", "discarded"
+    kinds: frozenset[str]  # "opened", "groups", "view", "saved", "discarded"
     sids: frozenset[str]
 
 
@@ -93,15 +76,12 @@ _UPDATABLE = frozenset({"name", "indices", "clicked", "coarse_plane", "fit", "ex
 
 
 class ProjectModel:
-    """Edit state of all scans, keyed by ``(phase, scan id)``. See module docstring."""
+    """Edit state of all scans, keyed by scan ID. See module docstring."""
 
-    def __init__(self, repository: GroupRepository, *, phase: str = PHASE_REGISTER):
-        if phase not in PHASES:
-            raise ValueError(f"unknown phase {phase!r}")
+    def __init__(self, repository: GroupRepository):
         self._repo = repository
-        self._phase = phase
         self._open: str | None = None
-        self._docs: dict[tuple[str, str], ScanDoc] = {}
+        self._docs: dict[str, ScanDoc] = {}
         self._listeners: list[Listener] = []
         self._notifying = False
         self._tx_depth = 0
@@ -122,32 +102,27 @@ class ProjectModel:
     # -- queries (never write) ---------------------------------------------
 
     @property
-    def phase(self) -> str:
-        return self._phase
-
-    @property
     def open_sid(self) -> str | None:
         return self._open
 
-    def is_loaded(self, sid: str, *, phase: str | None = None) -> bool:
-        return (phase or self._phase, sid) in self._docs
+    def is_loaded(self, sid: str) -> bool:
+        return sid in self._docs
 
-    def doc(self, sid: str | None = None, *, phase: str | None = None) -> ScanDoc | None:
+    def doc(self, sid: str | None = None) -> ScanDoc | None:
         """The loaded doc of ``sid`` (default: open scan), or None if unread."""
         sid = self._open if sid is None else sid
         if sid is None:
             return None
-        return self._docs.get((phase or self._phase, sid))
+        return self._docs.get(sid)
 
-    def unreadable(self, sid: str, *, phase: str | None = None) -> dict[int, str]:
+    def unreadable(self, sid: str) -> dict[int, str]:
         """The groups of ``sid`` that cannot be read (id -> why): the loaded doc's, else what the repository
         finds ({} for a repository that cannot say)."""
-        ph = phase or self._phase
-        d = self._docs.get((ph, sid))
+        d = self._docs.get(sid)
         if d is not None:
             return dict(d.unreadable)
         peek = getattr(self._repo, "peek_unreadable", None)
-        return {} if peek is None else peek(ph, sid)
+        return {} if peek is None else peek(sid)
 
     def groups(self, sid: str | None = None) -> tuple[Group, ...]:
         """Groups of a loaded scan (default: the open one); () if unread."""
@@ -155,16 +130,15 @@ class ProjectModel:
         return () if d is None else d.groups
 
     def loaded_groups(self, sid: str) -> tuple[Group, ...]:
-        """Groups of ``sid`` in the current phase, read from the repository first if unread (no edit)."""
+        """Groups of ``sid``, read from the repository first if unread (no edit)."""
         return self._require(sid).groups
 
-    def summaries(self, sid: str, *, phase: str | None = None) -> tuple[GroupSummary, ...]:
+    def summaries(self, sid: str) -> tuple[GroupSummary, ...]:
         """Preview of ``sid``: its edit state if loaded, else what the repository holds."""
-        ph = phase or self._phase
-        d = self._docs.get((ph, sid))
+        d = self._docs.get(sid)
         if d is not None:
             return tuple(GroupSummary.of(g) for g in d.groups)
-        return tuple(sorted(self._repo.peek(ph, sid), key=lambda s: s.id))
+        return tuple(sorted(self._repo.peek(sid), key=lambda s: s.id))
 
     def group(self, gid: int, sid: str | None = None) -> Group:
         for g in self.groups(sid):
@@ -180,13 +154,12 @@ class ProjectModel:
     def active_group_id(self) -> int | None:
         return self.view().active_group_id
 
-    def is_dirty(self, sid: str | None = None, *, phase: str | None = None) -> bool:
-        d = self.doc(sid, phase=phase)
+    def is_dirty(self, sid: str | None = None) -> bool:
+        d = self.doc(sid)
         return d is not None and d.dirty
 
-    def dirty_sids(self, *, phase: str | None = None) -> list[str]:
-        ph = phase or self._phase
-        return sorted(sid for (p, sid), d in self._docs.items() if p == ph and d.dirty)
+    def dirty_sids(self) -> list[str]:
+        return sorted(sid for sid, doc in self._docs.items() if doc.dirty)
 
     # -- commands -----------------------------------------------------------
 
@@ -202,19 +175,6 @@ class ProjectModel:
             if self._open is not None:
                 self._touch("opened", self._open)
             self._open = None
-
-    def set_phase(self, phase: str) -> None:
-        if phase not in PHASES:
-            raise ValueError(f"unknown phase {phase!r}")
-        with self._command():
-            if phase == self._phase:
-                return
-            self._phase = phase
-            if self._open is not None:
-                self._require(self._open)
-                self._touch("phase", self._open)
-            else:
-                self._pending_kinds.add("phase")
 
     def add_group(
         self,
@@ -232,7 +192,7 @@ class ProjectModel:
             sid, d = self._target(sid)
             gid = d.next_group_id
             if isinstance(self._repo, DiskGroupRepository):
-                gid = self._repo.reserve_group_id(self._phase, sid, gid)
+                gid = self._repo.reserve_group_id(sid, gid)
             g = Group(
                 id=gid,
                 name=f"G{gid}" if name is None else name,
@@ -307,19 +267,18 @@ class ProjectModel:
             h = d.view.hidden | gids if hidden else d.view.hidden - gids
             self._put(sid, d.evolve(view=replace(d.view, hidden=frozenset(h))), "view")
 
-    def save(self, sid: str | None = None, *, phase: str | None = None) -> bool:
+    def save(self, sid: str | None = None) -> bool:
         """Write ``sid`` (default: open scan) if dirty. Returns whether it wrote."""
         self._no_tx("save")
-        ph = phase or self._phase
         partial: PartialCommit | None = None
         with self._command():
             sid = self._sid(sid)
-            d = self._docs.get((ph, sid))
+            d = self._docs.get(sid)
             if d is None or not d.dirty:
                 return False
             disk = {g.id: g.digest for g in d.groups}
             try:
-                self._repo.save(ph, sid, d.changed_groups(), delete=d.deleted_ids())
+                self._repo.save(sid, d.changed_groups(), delete=d.deleted_ids())
             except PartialCommit as e:
                 # what reached the disk is saved (kept, not rolled back with the
                 # command): the next save writes only the rest
@@ -328,7 +287,7 @@ class ProjectModel:
                 disk.update({g.id: g.digest for g in d.changed_groups() if g.id in e.committed})
                 for gid in e.deleted:
                     disk.pop(gid, None)
-            self._docs[(ph, sid)] = ScanDoc.make(
+            self._docs[sid] = ScanDoc.make(
                 d.groups,
                 disk=disk,
                 view=d.view,
@@ -340,28 +299,27 @@ class ProjectModel:
             raise partial
         return True
 
-    def save_all(self, *, phase: str | None = None) -> list[str]:
-        """Save every dirty scan of ``phase`` (default: current); returns the saved ids.
+    def save_all(self) -> list[str]:
+        """Save every dirty scan and return the saved IDs.
 
         Scans saved before a failure stay saved; the error propagates.
         """
-        return [sid for sid in self.dirty_sids(phase=phase) if self.save(sid, phase=phase)]
+        return [sid for sid in self.dirty_sids() if self.save(sid)]
 
-    def discard(self, sid: str | None = None, *, phase: str | None = None) -> None:
+    def discard(self, sid: str | None = None) -> None:
         """Drop edits of ``sid``. A closed scan becomes unread; the open scan reloads."""
         self._no_tx("discard")
-        ph = phase or self._phase
         with self._command():
             sid = self._sid(sid)
-            self._docs.pop((ph, sid), None)
-            if sid == self._open and ph == self._phase:
+            self._docs.pop(sid, None)
+            if sid == self._open:
                 self._require(sid)
             self._touch("discarded", sid)
 
-    def discard_all(self, *, phase: str | None = None) -> list[str]:
-        dropped = self.dirty_sids(phase=phase)
+    def discard_all(self) -> list[str]:
+        dropped = self.dirty_sids()
         for sid in dropped:
-            self.discard(sid, phase=phase)
+            self.discard(sid)
         return dropped
 
     @contextmanager
@@ -387,14 +345,14 @@ class ProjectModel:
         if self._running:
             raise RuntimeError("model command issued while another command is running")
         outer = self._tx_depth == 0
-        snapshot = (dict(self._docs), self._phase, self._open) if outer else None
+        snapshot = (dict(self._docs), self._open) if outer else None
         self._tx_depth += 1
         self._running = body
         try:
             yield
         except BaseException:
             if outer:
-                self._docs, self._phase, self._open = snapshot
+                self._docs, self._open = snapshot
                 self._pending_kinds.clear()
                 self._pending_sids.clear()
             raise
@@ -432,12 +390,11 @@ class ProjectModel:
         return sid
 
     def _require(self, sid: str) -> ScanDoc:
-        """Loaded doc of ``sid`` in the current phase, reading the repository if unread."""
-        key = (self._phase, sid)
-        d = self._docs.get(key)
+        """Loaded doc of ``sid``, reading the repository if unread."""
+        d = self._docs.get(sid)
         if d is None:
-            d = ScanDoc.loaded(self._repo.load(self._phase, sid))
-            self._docs[key] = d
+            d = ScanDoc.loaded(self._repo.load(sid))
+            self._docs[sid] = d
         return d
 
     def _target(self, sid: str | None) -> tuple[str, ScanDoc]:
@@ -445,5 +402,5 @@ class ProjectModel:
         return sid, self._require(sid)
 
     def _put(self, sid: str, d: ScanDoc, kind: str) -> None:
-        self._docs[(self._phase, sid)] = d
+        self._docs[sid] = d
         self._touch(kind, sid)

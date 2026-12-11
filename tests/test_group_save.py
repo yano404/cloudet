@@ -74,7 +74,7 @@ def _consistent(gdir: Path, gid: int) -> None:
 
 
 def _loaded(root: Path) -> dict[int, np.ndarray]:
-    return {g.id: g.indices for g in DiskGroupRepository(root).load("register", "s1").groups}
+    return {g.id: g.indices for g in DiskGroupRepository(root).load("s1").groups}
 
 
 # -- names and generations -------------------------------------------------------------------------
@@ -304,7 +304,7 @@ def test_after_a_partial_commit_the_model_knows_what_reached_the_disk(tmp_path, 
     m.save()
     assert _doc(gdir, 0)["name"] == "G0"
     assert not (gdir / f"group_{new:03d}.json").exists() and not (gdir / "group_001.json").exists()
-    assert [g.name for g in DiskGroupRepository(tmp_path).load("register", "s1").groups] == \
+    assert [g.name for g in DiskGroupRepository(tmp_path).load("s1").groups] == \
         [g.name for g in m.doc().groups] == ["G0", "G2"]
 
 
@@ -911,4 +911,4 @@ def test_a_partial_commit_with_a_deletion_is_reflected_in_the_model(tmp_path, mo
     assert m.doc().deleted_ids() == (2,)  # group 1 is known gone: only group 2 is left to delete
     m.save()
     assert not (gdir / "group_002.json").exists() and not (gdir / "group_001.json").exists()
-    assert [g.id for g in DiskGroupRepository(tmp_path).load("register", "s1").groups] == [0]
+    assert [g.id for g in DiskGroupRepository(tmp_path).load("s1").groups] == [0]

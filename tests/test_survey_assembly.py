@@ -1,5 +1,8 @@
 """Construction keeps established geometry and carries analytic uncertainty."""
 
+from dataclasses import replace
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -11,7 +14,7 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
-from cloudet.measure.reduction_session import ReductionSession
+from cloudet.measure.construction_geometry import ConstructionGeometry
 from cloudet.measure import survey_assembly
 from cloudet.measure.survey_assembly import build_survey
 
@@ -77,17 +80,12 @@ def _assembly_input():
     ])
 
 
-def _legacy_assembly(result, recipe, offsets):
-    faces = {face.face_id: (face, face.value + delta) for face, delta in zip(result.faces, offsets.reshape(-1, 3))}
-
-    def bind(alias, spec):
-        face, value = faces[spec["face_id"]]
-        anchor = face.chart.origin + value[0] * face.chart.normal
-        return face.chart.plane(value), {"group_name": alias}, anchor
-
-    session = ReductionSession()
-    session.apply_recipe(recipe, bind_face=bind)
-    return session.to_result()
+def _with_face_offsets(result, offsets):
+    faces = tuple(
+        replace(face, value=face.value + delta)
+        for face, delta in zip(result.faces, offsets.reshape(-1, 3))
+    )
+    return SimpleNamespace(**{**vars(result), "faces": faces})
 
 
 def _record_values(record):
@@ -96,8 +94,7 @@ def _record_values(record):
 
 
 def _values(assembled):
-    measures = assembled.measurements if hasattr(assembled, "measurements") else assembled.measures
-    return {**{name: np.array([entry["value"]]) for entry in measures for name in (entry["id"],)},
+    return {**{name: np.array([entry["value"]]) for entry in assembled.measurements for name in (entry["id"],)},
             **{name: _record_values(row) for group in (assembled.planes, assembled.lines, assembled.points)
                for name, row in group.items()}}
 
@@ -111,12 +108,13 @@ def _uncertainties(assembled):
 def test_assembly_values_follow_the_existing_recipe():
     measured, recipe = _assembly_input(), _recipe()
     actual = build_survey(measured, recipe)
-    old = _values(_legacy_assembly(measured, recipe, np.zeros(9)))
+    fixture = Path(__file__).with_name("fixtures") / "survey_construction.json"
+    expected = json.loads(fixture.read_text())
     observed = _values(actual)
     assert not actual.warnings
-    assert observed.keys() == old.keys()
-    for name in old:
-        np.testing.assert_allclose(observed[name], old[name], atol=1e-9, rtol=0, err_msg=name)
+    assert observed.keys() == expected.keys()
+    for name in expected:
+        np.testing.assert_allclose(observed[name], expected[name], atol=1e-9, rtol=0, err_msg=name)
 
 
 def test_assembly_covariance_matches_central_differences():
@@ -125,8 +123,8 @@ def test_assembly_covariance_matches_central_differences():
     step = 1e-6
     differences = []
     for delta in np.eye(9) * step:
-        hi = _values(_legacy_assembly(measured, recipe, delta))
-        lo = _values(_legacy_assembly(measured, recipe, -delta))
+        hi = _values(build_survey(_with_face_offsets(measured, delta), recipe))
+        lo = _values(build_survey(_with_face_offsets(measured, -delta), recipe))
         differences.append({name: (hi[name] - lo[name]) / (2 * step) for name in actual})
     covariance = np.kron(np.eye(3), np.diag([0.01, 1e-6, 2e-6]))
     for name, propagated in actual.items():
@@ -181,7 +179,7 @@ def test_unexpected_geometry_error_is_propagated(monkeypatch):
     def broken(*args, **kwargs):
         raise ValueError("calculation failed unexpectedly")
 
-    monkeypatch.setattr(ReductionSession, "apply_construction", broken)
+    monkeypatch.setattr(ConstructionGeometry, "construct", broken)
 
     with pytest.raises(ValueError, match="calculation failed unexpectedly"):
         build_survey(_assembly_input(), _recipe())

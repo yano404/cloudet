@@ -2,9 +2,9 @@
   "version": 2,
   "units": "mm",
   "faces": {
-    "tracker_left": { "from": "group", "name": "G0" },
-    "tracker_front": { "from": "group", "name": "G1" },
-    "target": { "from": "group", "name": "G2" }
+    "tracker_left": { "face_id": "f0000" },
+    "tracker_front": { "face_id": "f0001" },
+    "target": { "face_id": "f0002" }
   },
   "construct": [
     {

@@ -8,14 +8,11 @@ from cloudet.measure.frame import (
     aligned_axis_line,
     aligned_origin_point,
     aligned_plane,
-    result_in_frame,
     rotation_mapping_to_z,
     transform_record,
-    with_aligned_copy,
 )
 from cloudet.measure.geometry import Line
 from cloudet.core.plane import Plane
-from cloudet.measure.reduction_session import ReductionSession
 
 
 def test_rotation_x_axis_to_z():
@@ -151,71 +148,6 @@ def test_line_through_origin_becomes_z_axis():
     p = frame.apply_points(origin + 7.0 * line.direction)
     assert abs(p[0]) < 1e-12
     assert abs(p[1]) < 1e-12
-
-
-def test_transform_record_and_result_in_frame():
-    sess = ReductionSession()
-    sess.bind_scanned(
-        "left", Plane(np.array([1.0, 0.0, 0.0]), 0.0), group_name="G0", group_id=0
-    )
-    sess.bind_scanned(
-        "front", Plane(np.array([0.0, 1.0, 0.0]), 0.0), group_name="G1", group_id=1
-    )
-    sess.bind_scanned(
-        "target", Plane(np.array([0.0, 0.0, 1.0]), -10.0), group_name="G2", group_id=2
-    )
-    sess.intersect_planes("axis", "left", "front")
-    sess.intersect_line_plane("hit", "axis", "target")
-
-    origin = np.array(sess.point("hit"), dtype=np.float64)
-    direction = np.array(sess.line("axis").direction, dtype=np.float64)
-    frame = RigidFrame.align_z(direction, origin, axis_id="axis", origin_id="hit")
-
-    rec = transform_record("point", sess.record_of("hit"), frame)
-    assert np.allclose(rec["xyz"], [0.0, 0.0, 0.0])
-
-    survey = sess.to_result(source_project="/tmp/proj")
-    aligned = result_in_frame(survey, frame)
-    assert aligned.frame["kind"] == "aligned"
-    assert aligned.frame["axis"] == "axis"
-    assert np.allclose(aligned.points["hit"]["xyz"], [0.0, 0.0, 0.0])
-    assert np.allclose(np.abs(aligned.lines["axis"]["direction"]), [0.0, 0.0, 1.0])
-    # Recipe echo and the live session stay in survey coordinates.
-    assert aligned.recipe["echo"]["construct"][-1]["id"] == "hit"
-    assert "frame" not in survey.to_dict()
-    assert aligned.to_dict()["frame"]["origin"] == "hit"
-    assert np.allclose(sess.point("hit"), [0.0, 0.0, 10.0])
-    assert np.allclose(survey.points["hit"]["xyz"], [0.0, 0.0, 10.0])
-
-
-def test_with_aligned_copy_keeps_survey_and_adds_aligned():
-    sess = ReductionSession()
-    sess.bind_scanned(
-        "left", Plane(np.array([1.0, 0.0, 0.0]), 0.0), group_name="G0", group_id=0
-    )
-    sess.bind_scanned(
-        "front", Plane(np.array([0.0, 1.0, 0.0]), 0.0), group_name="G1", group_id=1
-    )
-    sess.bind_scanned(
-        "target", Plane(np.array([0.0, 0.0, 1.0]), -10.0), group_name="G2", group_id=2
-    )
-    sess.intersect_planes("axis", "left", "front")
-    sess.intersect_line_plane("hit", "axis", "target")
-    survey = sess.to_result(source_project="/tmp/proj")
-    frame = RigidFrame.align_z(
-        sess.line("axis").direction,
-        sess.point("hit"),
-        axis_id="axis",
-        origin_id="hit",
-    )
-    both = with_aligned_copy(survey, frame)
-    doc = both.to_dict()
-    assert np.allclose(doc["points"]["hit"]["xyz"], [0.0, 0.0, 10.0])
-    assert np.allclose(doc["aligned"]["points"]["hit"]["xyz"], [0.0, 0.0, 0.0])
-    assert np.allclose(np.abs(doc["aligned"]["lines"]["axis"]["direction"]), [0.0, 0.0, 1.0])
-    assert doc["frame"]["kind"] == "aligned"
-    assert doc["frame"]["origin"] == "hit"
-    assert "aligned" not in survey.to_dict()
 
 
 def test_aligned_axis_lines_match_view_triad():

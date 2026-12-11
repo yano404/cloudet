@@ -87,12 +87,6 @@ UNUSED_PUBLIC = {
     ("measure/geometry.py", "line_segment_points"),
     ("measure/geometry.py", "plane_patch_corners"),
     ("measure/geometry.py", "project_point_to_line"),
-    ("measure/multiscan.py", "named_face_plane"),
-    ("measure/ops.py", "build_construct_step"),
-    ("measure/ops.py", "form_values_from_step"),
-    ("measure/pick.py", "merged_member"),
-    ("measure/sticker_faces.py", "extract_group"),
-    ("measure/sticker_faces.py", "sticker_groups"),
     ("register/tables.py", "judgement"),
     # Explicit recovery can restore to a caller-selected folder.
     ("data/record_backups.py", "restore_record_backup"),

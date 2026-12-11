@@ -36,9 +36,9 @@ def _yaw_axes(z_axis, reference, target):
     return vector_cross(horizontal, z_axis), horizontal, z_axis
 
 
-def aligned_derivatives(session, values):
+def aligned_derivatives(geometry, values):
     """Use the same axes and origin as the nominal recipe, keeping their Jacobians."""
-    spec = session.frame_spec
+    spec = geometry.frame_spec
     if not spec:
         return {}
     origin = values[spec["origin"]]
@@ -50,7 +50,7 @@ def aligned_derivatives(session, values):
     if yaw_plane or yaw_line:
         reference = values[yaw_plane].normal if yaw_plane else values[yaw_line].direction
         axes = _yaw_axes(axes[2], reference, spec.get("yaw_to") or "x")
-    nominal_axes, nominal_planes = session.aligned_axis_lines(), session.aligned_planes()
+    nominal_axes, nominal_planes = geometry.aligned_axis_lines(), geometry.aligned_planes()
     result = {ALIGNED_ORIGIN_ID: origin}
     for name, axis in zip(ALIGNED_AXIS_IDS, axes):
         result[name] = LineDerivative(origin, axis).aligned(nominal_axes[name])

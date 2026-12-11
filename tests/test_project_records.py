@@ -120,20 +120,3 @@ def test_cache_accepts_legacy_conditions_and_rejects_unknown_version(tmp_path, n
     assert load_cache(path, name, 1) == payload
     with pytest.raises(ValueError, match="cache version"):
         load_cache(path, name, 2)
-
-
-def test_group_references_use_an_id_only_when_the_name_is_unambiguous(tmp_path):
-    import numpy as np
-
-    from cloudet.data.group_refs import group_reference
-    from cloudet.data.layout import phase_dir
-    from support import save_group
-
-    scan = phase_dir(tmp_path, "a", "register")
-    points = np.zeros((3, 3))
-    save_group(scan, 10, "floor", points, None, None, None)
-    assert group_reference(tmp_path, "a", "register", "floor", cache={}) == (10, "floor")
-    save_group(scan, 11, "floor", points, None, None, None)
-    with pytest.warns(UserWarning, match="candidate IDs: .*10.*11"):
-        assert group_reference(tmp_path, "a", "register", "floor", cache={}) == (None, "floor")
-    assert group_reference(tmp_path, "a", "register", "old label", 11, cache={}) == (11, "floor")

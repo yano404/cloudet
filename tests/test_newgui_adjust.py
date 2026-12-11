@@ -433,7 +433,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     w.register_panes.solutions_tab.radios[other].click()
     assert not asked
     assert load_registration(w.project_state.view.root)["adjustment_id"] == sols[other].extra["adjustment_id"]
-    T = load_transforms(w.project_state.view.root)  # what the old window's Measure reads
+    T = load_transforms(w.project_state.view.root)
     kept = load_registration(w.project_state.view.root, other)["transforms"]
     assert all(np.allclose(T[s], np.asarray(v)) for s, v in kept.items())
     assert measure_solution(w.project_state.view.root) == other
@@ -441,13 +441,8 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     assert "Solution: <b>no a–c" in w.run_label.text()
     st = w.register_panes.solutions_tab
     assert st.radios[other].isChecked() and not st.radios[base].isChecked()
-    # The new window changes solutions independently of the old Measure files.
-    faces = w.project_state.view.root / "measure" / "faces.json"
-    faces.parent.mkdir(exist_ok=True)
-    faces.write_text("{not a document")
     st.radios[base].click()
     assert not asked and measure_solution(w.project_state.view.root) == base
-    assert faces.read_text() == "{not a document"
     # one chosen: compared with the one Measure uses
     w.register_panes.solutions_tab.tree.clearSelection()
     w.register_panes.solutions_tab.items[other].setSelected(True)

@@ -246,15 +246,18 @@ def test_the_versions_are_those_read_not_those_at_the_end(tmp_path):
     assert stale and {c.input for c in checks if c.status == "changed"} == {"markers"}
 
 
-# ---------------------------------------------------------------------- faces.json
-
-
 def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     """The CLI on a test project (no objects.json, no run record): it reads, prints and writes nothing."""
-    import test_named_faces as tnf
     from cloudet.cli import main
+    from cloudet.data.layout import scan_dir
+    from cloudet.data.scans import Scan, ScanSet, save_scans
+    from support import save_group
 
-    root = tnf._project(tmp_path)
+    root = tmp_path
+    save_scans(root, ScanSet([Scan("a", "scan.ply", fixed=True)]))
+    points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+    save_group(scan_dir(root, "a"), 0, "floor", points, None, None, None,
+               fit_summary={"planes": [{"plane_index": 0, "normal": [0, 0, 1], "d": 0, "status": "ok"}]})
     csv = tmp_path / "photo.csv"
     csv.write_text("name,x,y,z,sx,sy,sz\n" + "".join(f"{n},{x:.3f},{y:.3f},{z:.3f},0.1,0.1,0.1\n"
                                                     for n, (x, y, z) in named_photo_points().items()))
@@ -266,7 +269,7 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     assert main(["objects", str(root), "--photogrammetry", str(csv)]) == 0
     out = capsys.readouterr().out
     assert "== Objects › faces › sources" in out and "Objects: none saved" in out
-    assert "Block One  [BL1]" not in out and "faces.json" not in out
+    assert "Block One  [BL1]" not in out
     assert "== Mark faces:" in out and "== Solutions" in out and "no solution record" in out
     assert state() == before  # no file written, changed or touched
 

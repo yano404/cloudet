@@ -11,7 +11,7 @@ from cloudet.data.objects import load_objects
 from cloudet.data.markers import load_markers, save_markers
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings, save_settings
-from cloudet.register import object_inputs_view
+from cloudet.register import mark_assignments
 from cloudet.register.assign import MarkFace, assign_mark_faces
 from cloudet.register.overlaps import edge_key, load_edges, read_index
 from register_testbed import objects_root, objects_window, open_window, register, root
@@ -108,7 +108,7 @@ def test_mark_plane_assignment_is_explicit(objects_window, monkeypatch):
     window = objects_window
     marks = [MarkFace("a", 4, 0, "side", 1, ("S12",), ("P1",)),
              MarkFace("b", 3, 1, "corner", 1, ("S12",), ("P1",))]
-    monkeypatch.setattr(object_inputs_view, "mark_faces", lambda _, **options: marks)
+    monkeypatch.setattr(mark_assignments, "mark_faces", lambda _, **options: marks)
 
     def choose_face(dialog):
         assert dialog.table.item(0, 1).text() == "S12"

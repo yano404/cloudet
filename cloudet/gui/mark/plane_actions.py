@@ -326,7 +326,7 @@ class PlaneActions:
         self.win.groups_panel.sync_action_states()
 
     def save_all_groups(self):
-        """Write every scan with unsaved groups (multi-scan: all scans of the phase).
+        """Write every scan with unsaved groups.
 
         Fit groups in the open scan before saving if their points are available.
         """

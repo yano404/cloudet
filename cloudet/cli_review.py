@@ -1,4 +1,4 @@
-"""Cli review."""
+"""Command-line review of registered scans and saved Mark planes."""
 
 from __future__ import annotations
 
@@ -143,98 +143,110 @@ def run_face_gap(args) -> int:
     return 0
 
 
-def build_faces_parser() -> argparse.ArgumentParser:
-    """Named faces of a multi-scan project (measure/faces.json): Mark's (or Measure's) planes by name."""
-
-    from cloudet.measure import named_faces as nf
-
-    p = argparse.ArgumentParser(prog="cloudet faces",
-                                description="Name the planes that are one face (measure/faces.json), list and check "
-                                            "them, compare their planes, make the Reduce recipe of the names.")
-    p.add_argument("project_dir")
-    sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("list", help="names, their planes (status, quality) and their planes' differences")
-    for name in ("add", "remove"):
-        q = sub.add_parser(name, help=f"{name} a plane to/from a name")
-        q.add_argument("name")
-        q.add_argument("scan")
-        q.add_argument("group")
-        q.add_argument("--phase", choices=nf.PHASES, default="register", help="Mark's planes: register (default)")
-        q.add_argument("--plane", type=int, default=0, help="plane index (default 0)")
-    q = sub.add_parser("rename")
-    q.add_argument("old")
-    q.add_argument("new")
-    q = sub.add_parser("recipe", help="the version-3 Reduce recipe of the names")
-    q.add_argument("--names", nargs="*")
-    q.add_argument("-o", "--output", required=True)
-    q = sub.add_parser("relation", help="distance and angle of two names with 1σ")
-    q.add_argument("a")
-    q.add_argument("b")
-    q = sub.add_parser("suggest", help="planes of two scans that look like one face (nothing is named)")
-    q.add_argument("--phase", choices=nf.PHASES + ("both",), default="both")
-    q.add_argument("--no-overlap", action="store_true",
-                   help="also one plane seen where the scans do not overlap (angle 0.5°, 1 mm)")
+def build_evaluate_faces_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="cloudet evaluate-faces",
+        description=(
+            "Every pair of fitted faces (planes saved in Mark): the 1σ of "
+            "their relative position along the normal, from the saved registration, "
+            "split into scan connection, plane fit (face error, not reduced "
+            "by the number of points) and the photogrammetry's share. Read only."
+        ),
+    )
+    p.add_argument("project_dir", help="multi-scan project directory (scans.json)")
+    p.add_argument("--phase", default="register", choices=("register",), help="review saved Mark planes")
+    p.add_argument("--limit-um", type=float, default=100.0, help="pairs above this are listed (default 100)")
+    p.add_argument("--face-sigma-mm", "--delta-mm", type=float, default=None, help="surface error per face (1σ)")
+    p.add_argument("--json", metavar="FILE", default=None, help="write every face and pair to FILE")
+    p.add_argument("--top", type=int, default=20, help="pairs listed (worst first; default 20)")
+    d = p.add_argument_group("measuring surface error (--estimate-delta)")
+    d.add_argument("--estimate-delta", action="store_true",
+                   help="measure surface error instead: from faces seen by 2+ scans (their gaps after the registration) and "
+                        "from the regions of faces seen by one scan")
+    d.add_argument("--max-angle-deg", type=float, default=1.0, help="same face in two scans: normals within (default 1)")
+    d.add_argument("--max-gap-mm", type=float, default=2.0, help="same face in two scans: gap within (default 2)")
+    d.add_argument("--grid", type=int, default=3, help="regions per side of a face (default 3)")
     return p
 
 
-def run_faces(args) -> int:
-    from cloudet.measure import named_faces as nf
+def _run_estimate_delta(args) -> int:
+    from cloudet.register.surface_error import estimate_delta
 
-    root = Path(args.project_dir)
     try:
-        with (capture_reads() if args.cmd == "recipe" else nullcontext()) as reads:
-            faces = nf.load_faces(root)
-        if args.cmd in ("add", "remove", "list"):
-            planes = nf.current_planes(root)
-        if args.cmd == "add":
-            nf.save_faces(root, faces.with_member(args.name, nf.member_for(planes, args.scan, args.phase, args.group,
-                                                                            args.plane)))
-        elif args.cmd == "remove":
-            nf.save_faces(root, faces.without_member(args.name, (args.scan, args.phase, args.group, args.plane)))
-        elif args.cmd == "rename":
-            nf.save_faces(root, faces.renamed(args.old, args.new))
-        elif args.cmd == "recipe":
-            out = Path(args.output)
-            write_export(out, "face_recipe", nf.recipe_from_faces(faces, args.names), inputs=record_inputs(root, reads))
-            print(f"wrote {out}")
-        elif args.cmd == "list":
-            checks = nf.check_faces(faces, planes)
-            for name in faces.names():
-                print(name)
-                for c in checks[name]:
-                    q = c.quality or {}
-                    frac = q.get("inlier_fraction")
-                    print(f"  {c.member.label:36} {c.status:8}"
-                          + (f" {q['n_points']:>8,} pts  inliers {frac * 100:3.0f}%" if frac is not None else
-                             (f" {q['n_points']:>8,} pts" if q else ""))
-                          + (f"  mad {q['mad_um']:.0f} µm {q['status']}" if q else ""))
-                for r in nf.compare_members(root, faces, name, planes):
-                    flag = "  <-- over 3" if abs(r["ratio"]) > 3 else ""
-                    print(f"    {r['a']} → {r['b']}: {r['diff_um']:+.0f} µm, {r['angle_deg']:.3f}°, σ {r['sigma_um']:.0f} µm, "
-                          f"ratio {r['ratio']:+.2f}{flag}")
-        elif args.cmd == "relation":
-            from cloudet.measure.multiscan import face_relation
-
-            r = face_relation(root, nf.recipe_from_faces(faces, [args.a, args.b]), args.a, args.b)
-            def fmt(v, unit):
-                return "—" if v is None else f"{v:.1f} {unit}"
-            print(f"distance {args.b} from {args.a}: {r['distance_um']:.0f} µm, 1σ {fmt(r['distance_sigma_total_um'], 'µm')} "
-                  f"(connection {fmt(r['distance_sigma_connection_um'], 'µm')}, fit {fmt(r['distance_sigma_fit_um'], 'µm')}, "
-                  f"photogrammetry {fmt(r['distance_sigma_photogrammetry_um'], 'µm')})")
-            print(f"angle {r['angle_deg']:.4f}°, 1σ {fmt(r['angle_sigma_total_deg'] and r['angle_sigma_total_deg'] * 1e3, 'mdeg')}")
-            for w in r["warnings"]:
-                print(f"  warning: {w}")
-        elif args.cmd == "suggest":
-            from cloudet.measure.multiscan import suggest_face_merges
-
-            phases = nf.PHASES if args.phase == "both" else (args.phase,)
-            kw = dict(require_overlap=False, max_angle_deg=0.5, max_gap_mm=1.0) if args.no_overlap else {}
-            got = suggest_face_merges(root, phases=phases, **kw)
-            print(f"{len(got)} candidate(s) (nothing is named: add the ones that are one face)")
-            for s in got:
-                print(f"  {s['faces'][0]} + {s['faces'][1]}: {s['angle_deg']:.3f}°, {s['gap_mm'] * 1e3:+.0f} µm, "
-                      f"{s['centre_distance_mm']:.0f} mm apart, overlap {s['overlap'] * 100:.0f}%, ratio {s['ratio']:+.2f}")
+        with (capture_reads() if args.json else nullcontext()) as reads:
+            est = estimate_delta(args.project_dir, max_angle_deg=args.max_angle_deg,
+                                 max_gap_mm=args.max_gap_mm, grid=args.grid)
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    if est.multi_delta_um is None:
+        print("faces in 2+ scans: no face matched in another scan")
+    else:
+        print(f"faces in 2+ scans: {len(est.pairs)} pairs; surface error {est.multi_delta_um:.0f} um (1σ {est.multi_sigma_um:.0f} um)")
+        for p in sorted(est.pairs, key=lambda p: -abs(p.gap_um))[: args.top]:
+            print(f"  {p.a:28s} {p.b:28s} gap {p.gap_um:+7.0f} um  pose + noise {p.v0_um:5.0f} um")
+    one = [r for r in est.regions if r.single_scan]
+    single = "none" if est.single_delta_um is None else f"{est.single_delta_um:.0f} um"
+    every = "none" if est.all_regions_delta_um is None else f"{est.all_regions_delta_um:.0f} um"
+    print(f"faces in one scan: {len(one)} faces, {args.grid}×{args.grid} regions; surface error {single} "
+          f"(every face's regions: {every})")
+    for r in sorted(one, key=lambda r: -r.delta_um)[: args.top]:
+        print(f"  {r.face:28s} {r.n_regions} regions  scatter {r.scatter_um:5.0f} um  noise {r.noise_um:4.0f} um  "
+              f"surface error {r.delta_um:5.0f} um")
+    for n in est.notes:
+        print(f"  note: {n}")
+    if args.json:
+        write_export(args.json, "face_surface_error", est.to_json(), inputs=record_inputs(args.project_dir, reads))
+        print(f"wrote {args.json}")
+    return 0
+
+
+def run_evaluate_faces(args) -> int:
+    from cloudet.register.saved_plane_review import evaluate_faces
+
+    if args.estimate_delta:
+        return _run_estimate_delta(args)
+    try:
+        with (capture_reads() if args.json else nullcontext()) as reads:
+            res = evaluate_faces(args.project_dir, limit_um=args.limit_um,
+                                 face_sigma_mm=args.face_sigma_mm)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    over = res.over_limit()
+    print(f"{len(res.planes)} faces ({args.phase}), {len(res.pairs)} pairs; surface error {res.face_sigma_mm:g} mm; "
+          f"photogrammetry {'split out' if res.photogrammetry else 'not used'}; "
+          f"{len(over)} pair(s) above {res.limit_um:g} um")
+    print(f"  {'face A':28s} {'face B':28s} {'1σ um':>7s} {'scans':>7s} {'fit':>6s} {'photo':>6s}  dominant")
+    for p in sorted(res.pairs, key=lambda p: -p.sigma_um)[: args.top]:
+        photo = "" if p.photo_um is None else f"{p.photo_um:6.0f}"
+        print(f"  {p.a:28s} {p.b:28s} {p.sigma_um:7.0f} {p.pose_um:7.0f} {p.fit_um:6.0f} {photo:>6s}  {p.dominant}")
+    for n in res.notes:
+        print(f"  note: {n}")
+    if args.json:
+        write_export(args.json, "face_evaluation", res.to_json(), inputs=record_inputs(args.project_dir, reads))
+        print(f"wrote {args.json}")
+    return 0
+
+
+def build_objects_parser() -> argparse.ArgumentParser:
+    """Describe the read-only Objects report."""
+    parser = argparse.ArgumentParser(prog="cloudet objects", description="Show a project's objects, faces and sources.")
+    parser.add_argument("project")
+    parser.add_argument("--photogrammetry", metavar="CSV", default=None,
+                        help="use this table instead of the project's photogrammetry record")
+    return parser
+
+
+def run_objects(args) -> int:
+    """Show objects, sources and the status of solution inputs."""
+    from cloudet.register.object_inputs_view import project_view
+    from cloudet.measure.object_report import format_view
+
+    try:
+        v = project_view(args.project, photo_csv=args.photogrammetry)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    sys.stdout.write(format_view(v))
     return 0

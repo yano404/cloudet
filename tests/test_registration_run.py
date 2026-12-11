@@ -836,16 +836,16 @@ def test_adjusting_again_without_an_edge_follows_the_adjustment_in_use(project, 
     settings of now: with the edges off there, dropping one changes nothing."""
     from dataclasses import replace
 
-    from cloudet.measure.saved_faces import _edge_pairs, _pose_without
+    from cloudet.register.surface_error import accepted_overlap_pairs, pose_without_overlap
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     used = adjust_project(root, replace(PARAMS, use_edges=False)).adjustment
-    assert _edge_pairs(root, PARAMS) == set()  # none used, though the settings of now accept them
-    pose = _pose_without(root, PARAMS, frozenset(("a", "b")))
+    assert accepted_overlap_pairs(root, PARAMS) == set()  # none used, though the settings of now accept them
+    pose = pose_without_overlap(root, PARAMS, frozenset(("a", "b")))
     np.testing.assert_allclose(pose.covariance, used.covariance, rtol=1e-6, atol=1e-15)
     with_edges = adjust_project(root, PARAMS).adjustment
-    assert _edge_pairs(root, PARAMS) == {frozenset(p) for p in (("a", "b"), ("a", "c"), ("b", "c"))}
-    pose = _pose_without(root, PARAMS, frozenset(("a", "b")))
+    assert accepted_overlap_pairs(root, PARAMS) == {frozenset(p) for p in (("a", "b"), ("a", "c"), ("b", "c"))}
+    pose = pose_without_overlap(root, PARAMS, frozenset(("a", "b")))
     assert not np.allclose(pose.covariance, with_edges.covariance)
 
 
@@ -1018,13 +1018,13 @@ def test_every_re_adjustment_leaves_out_what_the_adjustment_in_use_left_out(proj
 
     from cloudet.register.centres import _cones_edges
     from cloudet.data.overlap_exclusions import temporary_exclusions
-    from cloudet.measure.saved_faces import _pose_without
+    from cloudet.register.surface_error import pose_without_overlap
     from cloudet.data.markers import load_markers
     from cloudet.register.report import registration_report
 
     root = _unadjusted(_with_stickers(project, tmp_path))
     adjust_project(root, PARAMS, exclude_edges=temporary_exclusions([("b", "c")]))
-    pose = _pose_without(root, PARAMS, frozenset(("a", "b")))
+    pose = pose_without_overlap(root, PARAMS, frozenset(("a", "b")))
     neither = adjust_project(root, PARAMS, save=False, exclude_edges=temporary_exclusions([("b", "c"), ("a", "b")]))
     np.testing.assert_allclose(pose.covariance, neither.adjustment.covariance, rtol=1e-6, atol=1e-15)
 

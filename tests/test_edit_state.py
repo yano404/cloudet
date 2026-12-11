@@ -24,7 +24,6 @@ MODEL_OWNED = {
     "_active_plane_index",
     "_active_circle_index",
     "open_scan",
-    "phase",
 }
 
 
@@ -53,7 +52,7 @@ def _edits(groups):
     changes = []
     project = ProjectState()
     edits = MarkEdits(project, changed=changes.append, unreadable=lambda count, message: None)
-    edits.open(InMemoryRepository({("register", "s"): tuple(groups)}))
+    edits.open(InMemoryRepository({"s": tuple(groups)}))
     project.mark.open_scan("s")
     changes.clear()
     return edits, changes

@@ -7,7 +7,7 @@ from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 
 import numpy as np
-from cloudet.mark.group_model import PHASES, FrozenDict, ProjectModel, entity_indices, thaw
+from cloudet.mark.group_model import FrozenDict, ProjectModel, entity_indices, thaw
 from cloudet.gui.common.widgets import group_color
 
 # Keys of the GUI caches that used to be stored in fit entries.
@@ -75,13 +75,12 @@ class MarkEdits:
         self._entity_aux = EntityAux()
         self._unreadable_reported = set()
 
-    def open(self, repository, *, phase: str | None = None) -> None:
+    def open(self, repository) -> None:
         """Start a fresh model (new project). Old edits are gone."""
         unsub = self._model_unsub
         if unsub is not None:
             unsub()
-        kw = {} if phase is None else {"phase": phase}
-        model = ProjectModel(repository, **kw)
+        model = ProjectModel(repository)
         self.project.bind_mark(model)
         self._model_unsub = model.subscribe(self._on_model_changed)
         self._group_views = (None, ())
@@ -144,9 +143,9 @@ class MarkEdits:
         return self.circle_index if self.focus_kind == "circle" else None
 
     def unsaved_scan_ids(self) -> list[str]:
-        """Scans in any phase whose groups differ from disk."""
+        """Scans whose groups differ from disk."""
         model = self.project.mark
-        return [] if model is None else sorted({sid for phase in PHASES for sid in model.dirty_sids(phase=phase)})
+        return [] if model is None else model.dirty_sids()
 
     def get_group(self, gid):
         for g in self.groups:
@@ -234,7 +233,7 @@ class MarkEdits:
         if self._entity_aux is None:
             self._entity_aux = EntityAux()
         model = self.project.mark
-        scope = None if model is None else (model.phase, model.open_sid)
+        scope = None if model is None else model.open_sid
         return self._entity_aux.slot(scope, entry)
 
     def aux_peek(self, entry: Mapping) -> Mapping:
@@ -242,7 +241,7 @@ class MarkEdits:
         if self._entity_aux is None:
             return {}
         model = self.project.mark
-        scope = None if model is None else (model.phase, model.open_sid)
+        scope = None if model is None else model.open_sid
         return self._entity_aux.peek(scope, entry)
 
     # ------------------------------------------------------------------
@@ -267,7 +266,7 @@ class MarkEdits:
         doc = self.project.mark.doc()
         if doc is None or not doc.unreadable:
             return
-        key = (self.project.mark.phase, self.project.mark.open_sid, tuple(sorted(doc.unreadable)))
+        key = (self.project.mark.open_sid, tuple(sorted(doc.unreadable)))
         if key in self._unreadable_reported:
             return
         self._unreadable_reported.add(key)

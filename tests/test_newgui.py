@@ -295,7 +295,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
 @pytest.mark.rendering
 def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     from cloudet.register.object_edits import edit_objects
-    from cloudet.register import object_inputs_view as project_module
+    from cloudet.register import mark_assignments, object_inputs_view
     from cloudet.register.assign import MarkFace, assign_mark_faces
     from cloudet.data.objects import Objects
 
@@ -305,7 +305,8 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     edit_objects(root, "move photo", ("ZBOXL12",), "Rail_bracket")
     marks = [MarkFace("scan_1", 4, 0, "side", 1, ("S12",), ("ZBOXL12",)),
              MarkFace("scan_2", 3, 1, "corner", 1, ("S12",), ("ZBOXL12",))]
-    monkeypatch.setattr(project_module, "mark_faces", lambda _, **kwargs: marks)
+    for owner in (mark_assignments, object_inputs_view):
+        monkeypatch.setattr(owner, "mark_faces", lambda _, **kwargs: marks)
     assert assign_mark_faces(load_objects(root), marks).given == {}
 
     def choose(dlg):
@@ -318,7 +319,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     window.register_panes.objects_tab.mark_faces()
     saved = load_objects(root) or Objects()
     assert assign_mark_faces(saved, marks).given == {marks[0].key: "Rail_bracket"}
-    view = project_module.project_view(root)
+    view = object_inputs_view.project_view(root)
     assert [source.mark_key for source in view.mark_sources["Rail_bracket"]] == [marks[0].key]
 
     def clear(dlg):

@@ -63,7 +63,10 @@ def test_missing_observations_are_recorded(tmp_path):
 
 def test_new_observations_prevent_reproduction(tmp_path):
     relative = "registration/markers.json"
-    snapshot = InputSnapshot(tmp_path, {tmp_path / relative: b"added"})
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
+
+    path = save_markers(tmp_path, MarkerSet([Observation("scan", "marker", (1, 2, 3))]))
+    snapshot = InputSnapshot(tmp_path, {path: path.read_bytes()})
     with pytest.raises(ValueError, match="markers.json changed since"):
         snapshot.require([], observations={relative: None})
 

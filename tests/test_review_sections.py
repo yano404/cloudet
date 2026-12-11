@@ -233,17 +233,17 @@ def test_closing_during_block_preparation_skips_the_point_file_read(overlap_wind
     entered, release = Event(), Event()
     reads = []
 
-    def wait_for_cancel(*_args, should_stop, **_options):
+    def wait_for_cancel(*_args, cancelled, **_options):
         entered.set()
         assert release.wait(30), "the window did not request cancellation"
-        assert should_stop()
+        assert cancelled()
         return None
 
     def read_points(*args, **kwargs):
         reads.append(args[1])
         raise AssertionError("a cancelled Review must not read a point file")
 
-    monkeypatch.setattr(review_blocks, "build_blocks", wait_for_cancel)
+    monkeypatch.setattr(review_blocks, "prepare_source_blocks", wait_for_cancel)
     monkeypatch.setattr(face_crops, "read_crop", read_points)
     window.register_panes.card_table.selectRow(0)
     try:

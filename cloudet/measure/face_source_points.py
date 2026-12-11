@@ -7,7 +7,7 @@ import numpy as np
 from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.data.files import content_digest, read_bytes
 from cloudet.data.group_files import read_group
-from cloudet.measure.fitted_face_inputs import scan_groups_dir
+from cloudet.data.layout import scan_dir
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
@@ -32,7 +32,7 @@ def points_digest(points):
 
 
 def _mark_points(root, source, records):
-    folder = scan_groups_dir(root, source.scan, "register")
+    folder = scan_dir(root, source.scan) / "groups"
     group = read_group(folder, source.group_id)
     digest = content_digest(records[group.source.resolve()])
     if source.fingerprint and source.fingerprint != digest:

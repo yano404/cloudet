@@ -10,7 +10,7 @@ from cloudet.core.plane_uncertainty import delta_from_gaps, region_offsets
 from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
 from cloudet.core.pose_uncertainty import PlaneObservation, PoseCovariance, plane_pair_gap
 from cloudet.data.pose_files import load_pose_covariance
-from cloudet.measure.fitted_face_inputs import (face_planes)
+from cloudet.register.fitted_face_inputs import face_planes
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,7 @@ class DeltaEstimate:
                 "pairs": [vars(p) for p in self.pairs], "regions": [vars(r) for r in self.regions]}
 
 
-def _pose_without(root: Path, params, pair: frozenset) -> PoseCovariance:
+def pose_without_overlap(root: Path, params, pair: frozenset) -> PoseCovariance:
     """The registration's pose covariance with the accepted edge between the two scans of ``pair``
     left out, everything else as the adjustment in use has it (its kinds of observation, its scans
     left out: :func:`cloudet.register.run.in_use`)."""
@@ -61,7 +61,7 @@ def _pose_without(root: Path, params, pair: frozenset) -> PoseCovariance:
     return PoseCovariance(a.covariance, a.origin, a.scan_columns, a.transforms)
 
 
-def _edge_pairs(root: Path, params) -> set[frozenset]:
+def accepted_overlap_pairs(root: Path, params) -> set[frozenset]:
     """The scan pairs whose ICP edge the adjustment in use used."""
     from cloudet.register.run import edge_pairs_in_use
 
@@ -71,7 +71,6 @@ def _edge_pairs(root: Path, params) -> set[frozenset]:
 def estimate_delta(
     root: str | Path,
     *,
-    phase: str = "measure",
     params=None,
     max_angle_deg: float = 1.0,
     max_gap_mm: float = 2.0,
@@ -94,7 +93,7 @@ def estimate_delta(
 
     root = Path(root)
     params = params or load_settings(root).registration
-    faces = face_planes(root, phase)
+    faces = face_planes(root)
     pose = load_pose_covariance(root)
     notes: list[str] = []
     reg = {}
@@ -119,7 +118,7 @@ def estimate_delta(
             continue
         if inside(ca, kb) and inside(cb, ka):
             found.append((ia, ib, float(na @ nb) ** 2))
-    with_edge = _edge_pairs(root, params) if found else set()
+    with_edge = accepted_overlap_pairs(root, params) if found else set()
     poses: dict[frozenset, PoseCovariance | None] = {}
     pairs, matched = [], set()
     for ia, ib, cos2 in found:
@@ -127,7 +126,7 @@ def estimate_delta(
         key = frozenset((pa.scan, pb.scan))
         if key not in poses:
             try:
-                poses[key] = _pose_without(root, params, key) if key in with_edge else pose
+                poses[key] = pose_without_overlap(root, params, key) if key in with_edge else pose
             except ValueError as e:
                 poses[key] = None
                 notes.append(f"{pa.scan}–{pb.scan}: without their edge the scans are not linked ({e}); "

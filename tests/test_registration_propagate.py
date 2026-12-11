@@ -253,7 +253,8 @@ def test_merge_monte_carlo_offset():
         offsets[i] = 0.5 * (o1 + o2)
     # Analytic merge is GLS not necessarily 0.5*(o1+o2) when pose vars differ.
     # Compare sigma of equal-weight mean against a equal-weight prediction.
-    from cloudet.core.pose_uncertainty import observation_offset_covariance, register_plane as _rp
+    from cloudet.core.pose_uncertainty import register_plane as _rp
+    from support import observation_offset_covariance
 
     reg = [_rp(o, pose) for o in obs]
     Cobs = observation_offset_covariance(reg, pose, n_ref, include_cross=True)

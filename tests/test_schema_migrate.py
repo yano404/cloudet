@@ -6,11 +6,9 @@ import json
 
 import numpy as np
 
-from cloudet.cli import build_migrate_parser, main
+from cloudet.cli import main
+from cloudet.cli_storage import build_migrate_parser
 from cloudet.core.plane import Plane
-from cloudet.core.picking import PickParams
-from cloudet.data.store import SourceInfo, save_manifest
-from support import save_group
 from support import read_project_json
 from cloudet.data.schema import (
     RECIPE_VERSION,
@@ -21,7 +19,6 @@ from cloudet.data.schema import (
     plane_from_json,
     plane_to_json,
 )
-from cloudet.measure.reduction_session import load_recipe, run_reduction, write_geometry_json, write_recipe_json
 
 
 def test_plane_json_roundtrip():
@@ -119,103 +116,6 @@ def test_migrate_group_doc():
     assert p["normal"] == [1.0, 0.0, 0.0]
     assert p["d"] == -2.0
     assert "abcd" not in p
-
-
-def test_v1_recipe_loads_and_runs(tmp_path):
-    params = PickParams()
-    left = Plane(np.array([1.0, 0.0, 0.0]), 50.0)
-    front = Plane(np.array([0.0, 1.0, 0.0]), 20.0)
-    target = Plane(np.array([0.0, 0.0, 1.0]), -100.0)
-    for i, (name, plane) in enumerate(
-        [("tracker_left", left), ("tracker_front", front), ("target", target)]
-    ):
-        save_group(
-            tmp_path,
-            i,
-            name,
-            np.zeros((3, 3)),
-            None,
-            plane.as_array(),
-            None,
-            detection=params,
-            fit_summary={
-                "planes": [
-                    {
-                        "plane_index": 0,
-                        "abcd": plane.as_array().tolist(),
-                        "n_points": 3,
-                        "status": "ok",
-                        "reasons": [],
-                        "bimodal": False,
-                        "mad_sigma_mm": 0.04,
-                        "threshold_mm": 0.15,
-                    }
-                ]
-            },
-        )
-    save_manifest(tmp_path, SourceInfo(path="s.ply", n_points=3), params, n_groups=3)
-
-    recipe_v1 = {
-        "version": 1,
-        "units": "mm",
-        "faces": {
-            "tracker_left": {"from": "group", "name": "tracker_left"},
-            "tracker_front": {"from": "group", "name": "tracker_front"},
-            "target": {"from": "group", "name": "target"},
-        },
-        "construct": [
-            {
-                "id": "left_in",
-                "op": "offset",
-                "of": "tracker_left",
-                "distance_mm": 50.0,
-            },
-            {
-                "id": "front_in",
-                "op": "offset",
-                "of": "tracker_front",
-                "distance_mm": 20.0,
-            },
-            {
-                "id": "beam_axis",
-                "op": "intersect_planes",
-                "a": "left_in",
-                "b": "front_in",
-            },
-            {
-                "id": "beam_on_target",
-                "op": "intersect_line_plane",
-                "line": "beam_axis",
-                "plane": "target",
-            },
-        ],
-        "export": ["beam_axis", "beam_on_target"],
-    }
-    recipe_path = tmp_path / "recipe.json"
-    recipe_path.write_text(json.dumps(recipe_v1))
-    loaded = load_recipe(recipe_path)
-    assert loaded["version"] == RECIPE_VERSION
-    assert loaded["construct"][0]["plane"] == "tracker_left"
-    assert "of" not in loaded["construct"][0]
-
-    result = run_reduction(tmp_path, loaded)
-    assert "beam_axis" in result.lines
-    assert "beam_on_target" in result.points
-
-    out = tmp_path / "geometry.json"
-    write_geometry_json(out, result)
-    doc = read_project_json(out)
-    wall = doc["planes"]["tracker_left"]
-    assert "normal" in wall and "d" in wall
-    assert "abcd" not in wall
-    assert doc["recipe"]["echo"]["version"] == RECIPE_VERSION
-    assert doc["recipe"]["echo"]["construct"][0]["plane"] == "tracker_left"
-
-    saved = tmp_path / "saved_recipe.json"
-    write_recipe_json(saved, loaded)
-    on_disk = read_project_json(saved)
-    assert on_disk["version"] == RECIPE_VERSION
-    assert on_disk["construct"][2]["plane_a"] == "left_in"
 
 
 def test_migrate_project_and_cli(tmp_path):

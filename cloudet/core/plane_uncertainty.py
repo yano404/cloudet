@@ -5,11 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 import numpy as np
-from cloudet.core.constants import (
-    DEFAULT_MAX_TILT_REGIONS,
-    DEFAULT_SURFACE_SIGMA_MM,
-    MIN_REGIONS_MEASURED,
-)
+from cloudet.core.constants import DEFAULT_SURFACE_SIGMA_MM
 
 class _FaceGeometry(Protocol):
     corners: np.ndarray
@@ -79,71 +75,6 @@ def plane_fit_variance(
     if d < 0.0 or s < 0.0:
         raise ValueError("face_sigma_mm and sigma_point_mm must be non-negative")
     return d * d + (s * s) / n
-
-
-def face_axes(plane: _FaceGeometry) -> tuple[np.ndarray, np.ndarray, float, float]:
-    a1 = plane.corners[1] - plane.corners[0]
-    a2 = plane.corners[3] - plane.corners[0]
-    L1, L2 = float(np.linalg.norm(a1)), float(np.linalg.norm(a2))
-    return a1 / L1, a2 / L2, L1, L2
-
-
-def face_tilt_covariance(points: np.ndarray, plane: _FaceGeometry, *, region_mm: float, face_sigma_mm: float,
-                         min_points: int = 50,
-                         max_regions: int | None = DEFAULT_MAX_TILT_REGIONS) -> tuple[np.ndarray, dict]:
-    """The 2 × 2 covariance (rad²) of a face's tilt about its in-plane axes ``a1``, ``a2`` (the long
-    and short sides of its inlier extent), as ``evaluate-faces --estimate-delta`` sees a face: cut
-    into regions of ``region_mm`` (at least 2 along each side), each region's mean offset has an
-    error of variance v + σ²/N_k independent between regions; the tilt is that of a plane fitted
-    to the regions' offsets (GLS; its covariance (AᵀWA)⁻¹, A = [1, u_k, v_k] about the centroid).
-    v is the regions' measured scatter about the face's own plane (K − 3 degrees of freedom, less
-    the point noise; clipped at 0) when there are at least MIN_REGIONS_MEASURED regions, else σ_surface².
-    At most ``max_regions`` regions count as independent: with K above it the covariance is scaled
-    by K / max_regions (as many regions' worth; None: no cap). Until measured faces show how their
-    errors correlate, this keeps large faces from a tilt error that shrinks with their size."""
-    pts = np.asarray(points, dtype=np.float64)
-    n, c = plane.normal, plane.center
-    a1, a2, L1, L2 = face_axes(plane)
-    n1 = max(2, int(round(L1 / float(region_mm))))
-    n2 = max(2, int(round(L2 / float(region_mm))))
-    q = pts - plane.corners[0]
-    s1, s2 = q @ a1, q @ a2
-    h = (pts - c) @ n
-    A_pts = np.c_[np.ones(len(pts)), s1, s2]
-    coef, *_ = np.linalg.lstsq(A_pts, h, rcond=None)
-    r = h - A_pts @ coef
-    cell = np.clip((s1 / L1 * n1).astype(int), 0, n1 - 1) * n2 + np.clip((s2 / L2 * n2).astype(int), 0, n2 - 1)
-    u0, v0 = float((c - plane.corners[0]) @ a1), float((c - plane.corners[0]) @ a2)
-    rows, offs, counts = [], [], []
-    for k in range(n1 * n2):
-        m = cell == k
-        if int(m.sum()) >= min_points:
-            rows.append([1.0, float(s1[m].mean()) - u0, float(s2[m].mean()) - v0])
-            offs.append(float(r[m].mean()))
-            counts.append(int(m.sum()))
-    K = len(rows)
-    sigma_point = float(plane.sigma_point_mm)
-    info = {"n_regions": K, "region_mm": float(region_mm)}
-    if K < 3:
-        raise ValueError(f"{plane.label}: {K} region(s) of {region_mm:g} mm with {min_points}+ points: its tilt "
-                         "cannot be estimated")
-    noise = sigma_point ** 2 / np.asarray(counts, dtype=np.float64)
-    if K >= MIN_REGIONS_MEASURED:
-        v = max(float(np.sum(np.square(offs))) / (K - 3) - float(noise.mean()), 0.0)
-        info.update(source="regions", region_sigma_mm=float(np.sqrt(v)))
-    else:
-        v = float(face_sigma_mm) ** 2
-        info.update(source="delta", region_sigma_mm=float(face_sigma_mm))
-    A = np.asarray(rows)
-    W = np.diag(1.0 / (v + noise))
-    cov = np.linalg.inv(A.T @ W @ A)[1:, 1:]
-    cov = 0.5 * (cov + cov.T)
-    counted = K if max_regions is None else min(K, int(max_regions))
-    if counted < K:
-        cov = cov * (K / counted)
-    info["counted_regions"] = counted
-    info["tilt_urad"] = [float(np.sqrt(max(x, 0.0))) * 1e6 for x in np.diag(cov)]
-    return cov, info
 
 
 def delta_from_gaps(g_mm, v0_mm2, cos2=None, *, rounds: int = 50) -> tuple[float, float]:

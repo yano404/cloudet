@@ -117,7 +117,7 @@ class MarkScans:
         return self.win.state.project_dir
 
     def dirty_scan_ids(self) -> list[str]:
-        """Scan ids in the current phase with groups that differ from disk."""
+        """Scan IDs with groups that differ from disk."""
         if self.win.outer.project_state.mark is None:
             return []
         return self.win.outer.project_state.mark.dirty_sids()
@@ -126,7 +126,7 @@ class MarkScans:
         return bool(self.dirty_scan_ids())
 
     def discard_dirty_groups(self) -> None:
-        """Drop the edits of every dirty scan in the phase (the open scan reloads)."""
+        """Drop the edits of every dirty scan (the open scan reloads)."""
         self.win.outer.project_state.mark.discard_all()
 
     def _cloud_cache_budget(self) -> int:

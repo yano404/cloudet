@@ -11,7 +11,6 @@ import pytest
 from cloudet.mark.group_model import DiskGroupRepository, Group, ProjectModel, ScanDoc, fingerprint
 from support import InMemoryRepository
 from support import read_project_json
-from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER
 
 
 def _g(gid: int, name: str | None = None, n: int = 3, fit=None) -> Group:
@@ -29,7 +28,7 @@ def _fit(n_planes: int = 1, n_circles: int = 0) -> dict:
 
 
 def _model(**scans) -> tuple[ProjectModel, InMemoryRepository]:
-    repo = InMemoryRepository({(PHASE_REGISTER, sid): tuple(gs) for sid, gs in scans.items()})
+    repo = InMemoryRepository({sid: tuple(gs) for sid, gs in scans.items()})
     return ProjectModel(repo), repo
 
 
@@ -228,16 +227,16 @@ def test_save_marks_clean_and_writes_repository():
     m.update_group(0, name="x")
     assert m.save() is True
     assert not m.is_dirty()
-    assert [g.name for g in repo.data[(PHASE_REGISTER, "a")]] == ["x"]
+    assert [g.name for g in repo.data["a"]] == ["x"]
     assert m.save() is False
 
 
 def test_save_failure_leaves_state_dirty():
     class Failing(InMemoryRepository):
-        def save(self, phase, sid, groups, *, delete=()):
+        def save(self, sid, groups, *, delete=()):
             raise OSError("disk full")
 
-    m = ProjectModel(Failing({(PHASE_REGISTER, "a"): (_g(0),)}))
+    m = ProjectModel(Failing({"a": (_g(0),)}))
     m.open_scan("a")
     m.update_group(0, name="x")
     with pytest.raises(OSError):
@@ -264,24 +263,6 @@ def test_revert_to_disk_content_is_clean():
     m.update_group(0, name="x")
     m.update_group(0, name="G0")
     assert not m.is_dirty()
-
-
-def test_phases_do_not_mix():
-    repo = InMemoryRepository({
-        (PHASE_REGISTER, "a"): (_g(0, "reg"),),
-        (PHASE_MEASURE, "a"): (_g(0, "meas"),),
-    })
-    m = ProjectModel(repo)
-    m.open_scan("a")
-    m.update_group(0, name="reg-edit")
-    m.set_phase(PHASE_MEASURE)
-    assert m.group(0).name == "meas"
-    assert m.dirty_sids() == []
-    m.delete_groups([0])
-    m.set_phase(PHASE_REGISTER)
-    assert m.group(0).name == "reg-edit"
-    assert m.dirty_sids() == ["a"]
-    assert m.dirty_sids(phase=PHASE_MEASURE) == ["a"]
 
 
 def test_queries_on_unread_scan_do_not_adopt():
@@ -368,7 +349,7 @@ def test_transaction_batches_and_rolls_back():
 def _check_invariants(m: ProjectModel, repo: InMemoryRepository) -> None:
     if m.open_sid is not None:
         assert m.is_loaded(m.open_sid)
-    for (ph, sid), d in m._docs.items():
+    for sid, d in m._docs.items():
         ids = d.ids
         assert len(set(ids)) == len(ids)
         assert all(i < d.next_group_id for i in ids)
@@ -384,12 +365,12 @@ def _check_invariants(m: ProjectModel, repo: InMemoryRepository) -> None:
                 assert g.entities(d.view.focus)
         assert d.dirty == (fingerprint(d.groups) != d.disk_fp)
         if not d.dirty:
-            assert fingerprint(repo.data.get((ph, sid), ())) == d.disk_fp
+            assert fingerprint(repo.data.get(sid, ())) == d.disk_fp
 
 
 def _queries(m: ProjectModel) -> tuple:
     return (
-        m.phase, m.open_sid, tuple(m.dirty_sids()), m.active_group_id,
+        m.open_sid, tuple(m.dirty_sids()), m.active_group_id,
         tuple((sid, tuple((x.id, x.name, x.n_points) for x in m.summaries(sid))) for sid in "abc"),
         tuple(m.is_dirty(sid) for sid in "abc"),
     )
@@ -399,8 +380,8 @@ def _queries(m: ProjectModel) -> tuple:
 def test_random_sequences_keep_invariants(seed):
     rng = random.Random(seed)
     repo = InMemoryRepository({
-        (ph, sid): tuple(_g(i, fit=_fit(rng.randint(0, 2), rng.randint(0, 2))) for i in range(rng.randint(0, 3)))
-        for ph in (PHASE_REGISTER, PHASE_MEASURE) for sid in "abc"
+        sid: tuple(_g(i, fit=_fit(rng.randint(0, 2), rng.randint(0, 2))) for i in range(rng.randint(0, 3)))
+        for sid in "abc"
     })
     m = ProjectModel(repo)
     m.open_scan("a")
@@ -411,13 +392,12 @@ def test_random_sequences_keep_invariants(seed):
 
     for _ in range(80):
         snapshot = dict(m._docs)
-        other_phase = {k: v for k, v in m._docs.items() if k[0] != m.phase}
         q1 = _queries(m)
         assert _queries(m) == q1  # queries are pure
         assert m._docs == snapshot
 
         op = rng.choice(["open", "add", "rename", "fit", "delete", "active", "focus",
-                         "hide", "save", "save_all", "discard", "phase", "merge"])
+                         "hide", "save", "save_all", "discard", "merge"])
         gid = any_gid()
         if op == "open":
             m.open_scan(rng.choice("abc"))
@@ -446,8 +426,6 @@ def test_random_sequences_keep_invariants(seed):
             m.save_all()
         elif op == "discard":
             m.discard(rng.choice("abc"))
-        elif op == "phase":
-            m.set_phase(rng.choice([PHASE_REGISTER, PHASE_MEASURE]))
         elif op == "merge" and len(m.doc().ids) >= 2:
             a, b = m.doc().ids[:2]
             with m.transaction():
@@ -455,11 +433,6 @@ def test_random_sequences_keep_invariants(seed):
                 m.delete_groups([a, b])
                 m.add_group(idx)
 
-        if op not in ("phase",):
-            # a command in one phase never touches the other phase
-            for k, v in other_phase.items():
-                if k[0] != m.phase:
-                    assert m._docs.get(k) is v
         _check_invariants(m, repo)
 
 
@@ -469,25 +442,25 @@ def test_random_sequences_keep_invariants(seed):
 def test_disk_repository_roundtrip(tmp_path):
     points = np.random.default_rng(0).normal(size=(50, 3))
     repo = DiskGroupRepository(tmp_path, points_for=lambda sid: points)
-    assert repo.load(PHASE_REGISTER, "s1").groups == ()
+    assert repo.load("s1").groups == ()
     m = ProjectModel(repo)
     m.open_scan("s1")
     g0 = m.add_group(np.arange(10), coarse_plane=[0, 0, 1, 0], clicked=[0, 0, 0])
     m.add_group(np.arange(10, 30), name="wall")
     m.save()
-    loaded = repo.load(PHASE_REGISTER, "s1").groups
+    loaded = repo.load("s1").groups
     assert [g.name for g in loaded] == ["G0", "wall"]
     assert fingerprint(loaded) == m.doc().disk_fp
     m.delete_groups([g0])
     m.save()
-    assert [g.name for g in repo.load(PHASE_REGISTER, "s1").groups] == ["wall"]
+    assert [g.name for g in repo.load("s1").groups] == ["wall"]
     assert not list((tmp_path / "scans" / "s1" / "groups").glob("group_000*"))
 
 
 def test_disk_repository_rejects_out_of_range_indices(tmp_path):
     repo = DiskGroupRepository(tmp_path, points_for=lambda sid: np.zeros((5, 3)))
     with pytest.raises(ValueError):
-        repo.save(PHASE_REGISTER, "s1", [_g(0, n=10)])
+        repo.save("s1", [_g(0, n=10)])
     assert not (tmp_path / "scans" / "s1" / "groups").exists()
 
 
@@ -553,11 +526,11 @@ def test_save_deletes_only_groups_deleted_in_the_session():
     calls = []
 
     class Recording(InMemoryRepository):
-        def save(self, phase, sid, groups, *, delete=()):
+        def save(self, sid, groups, *, delete=()):
             calls.append(sorted(delete))
-            super().save(phase, sid, groups, delete=delete)
+            super().save(sid, groups, delete=delete)
 
-    m = ProjectModel(Recording({(PHASE_REGISTER, "a"): (_g(0), _g(1), _g(2))}))
+    m = ProjectModel(Recording({"a": (_g(0), _g(1), _g(2))}))
     m.open_scan("a")
     m.delete_groups([1])
     new = m.add_group(np.arange(3))
@@ -604,14 +577,14 @@ def test_command_issued_while_saving_is_refused():
     refused = []
 
     class Slow(InMemoryRepository):
-        def save(self, phase, sid, groups, *, delete=()):
+        def save(self, sid, groups, *, delete=()):
             try:  # what an event loop pumped here would do
                 m.update_group(0, name="clicked meanwhile", sid="a")
             except RuntimeError as e:
                 refused.append(str(e))
-            super().save(phase, sid, groups, delete=delete)
+            super().save(sid, groups, delete=delete)
 
-    m = ProjectModel(Slow({(PHASE_REGISTER, "a"): (_g(0),), (PHASE_REGISTER, "b"): (_g(0),)}))
+    m = ProjectModel(Slow({"a": (_g(0),), "b": (_g(0),)}))
     m.open_scan("a")
     m.update_group(0, name="edited")
     m.open_scan("b")
@@ -622,13 +595,13 @@ def test_command_issued_while_saving_is_refused():
 
 def test_command_issued_while_loading_is_refused():
     class Reentrant(InMemoryRepository):
-        def load(self, phase, sid):
+        def load(self, sid):
             if sid == "b":
                 with pytest.raises(RuntimeError, match="another command"):
                     m.add_group(np.arange(3), sid="a")
-            return super().load(phase, sid)
+            return super().load(sid)
 
-    m = ProjectModel(Reentrant({(PHASE_REGISTER, "a"): (_g(0),), (PHASE_REGISTER, "b"): ()}))
+    m = ProjectModel(Reentrant({"a": (_g(0),), "b": ()}))
     m.open_scan("a")
     m.open_scan("b")
     assert m.doc("a").ids == (0,)
@@ -713,7 +686,7 @@ def test_any_broken_group_is_unreadable_not_fatal(tmp_path, corrupt):
     m = ProjectModel(repo)
     m.open_scan("s1")
     assert m.doc().ids == (1, 2) and set(m.doc().unreadable) == {0}
-    assert [s.id for s in repo.peek(PHASE_REGISTER, "s1")] == [1, 2]
+    assert [s.id for s in repo.peek("s1")] == [1, 2]
 
 
 def test_save_interrupted_between_the_two_renames_is_recovered_on_read(tmp_path):
@@ -754,7 +727,7 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
     import json
 
     from cloudet.data.store import load_group_docs
-    from support import load_phase_docs
+    from support import load_scan_docs
 
     points, gdir = _saved_scan(tmp_path)
     (gdir / "group_000.json").write_text("[]", encoding="utf-8")
@@ -769,7 +742,7 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
     m.open_scan("s1")
     assert m.doc().ids == () and set(m.doc().unreadable) == {0, 1, 2}
     assert "not editable" in m.doc().unreadable[2]
-    assert [d["group_id"] for d in load_phase_docs(tmp_path, "s1", PHASE_REGISTER)] == [2]
+    assert [d["group_id"] for d in load_scan_docs(tmp_path, "s1")] == [2]
     assert [d["group_id"] for d in load_group_docs(tmp_path / "scans" / "s1")] == [2]
     assert "group 0" in caplog.text and "group 1" in caplog.text
 
@@ -821,7 +794,7 @@ def _set_fit(gdir, gid, fit):
 
 
 def test_older_flat_fit_is_not_editable_and_survives_saving(tmp_path):
-    from support import load_phase_docs
+    from support import load_scan_docs
 
     points, gdir = _saved_scan(tmp_path, n_groups=2)
     _set_fit(gdir, 0, {"normal": [0, 0, 1], "d": 0.5, "status": "ok"})  # what registration still reads
@@ -832,7 +805,7 @@ def test_older_flat_fit_is_not_editable_and_survives_saving(tmp_path):
     m.update_group(1, name="renamed")
     m.save()
     assert (gdir / "group_000.json").read_bytes() == before
-    assert 0 in [d["group_id"] for d in load_phase_docs(tmp_path, "s1", PHASE_REGISTER)]
+    assert 0 in [d["group_id"] for d in load_scan_docs(tmp_path, "s1")]
 
 
 def test_unchanged_groups_keep_their_files(tmp_path):

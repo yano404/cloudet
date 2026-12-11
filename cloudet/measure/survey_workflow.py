@@ -8,7 +8,7 @@ from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
-from cloudet.measure.geometry_records import load_recipe
+from cloudet.measure.recipe_files import load_recipe
 from cloudet.measure.measure_records import load_active_survey, save_measure_results
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement

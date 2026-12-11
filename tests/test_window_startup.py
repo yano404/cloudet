@@ -45,5 +45,6 @@ def test_an_input_edit_publishes_the_saved_view_once(root, qtbot):
         window.files.inputs_changed()
 
         assert [fields for fields in changes if "registration" in fields] == [
-            frozenset({"registration", "transforms", "scans", "settings", "input_revision"})
+            frozenset({"registration", "transforms", "scans", "settings", "input_revision",
+                       "adjustment_id", "previous_adjustment_id"})
         ]

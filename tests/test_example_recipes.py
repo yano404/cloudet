@@ -6,18 +6,19 @@ from pathlib import Path
 
 import pytest
 
-from cloudet.measure.reduction_session import check_recipe, load_recipe
+from cloudet.measure.recipe_checks import check_recipe
+from cloudet.measure.recipe_files import load_recipe
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "recipes"
 
 _SAMPLE_FILES = (
     "tracker_planes.json",
-    "marker_baseline.json",
+    "face_baseline.json",
 )
 
 
 @pytest.mark.parametrize("name", _SAMPLE_FILES)
-def test_example_recipe_loads_and_checks(name: str):
+def test_recipe_validates(name: str):
     path = _EXAMPLES / name
     assert path.is_file(), f"missing sample recipe {path}"
     recipe = load_recipe(path)

@@ -15,7 +15,7 @@ from cloudet.core.picking import PickParams
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.data.markers import markers_path
-from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER, measure_dir, phase_dir, scan_dir
+from cloudet.data.layout import scan_dir
 from cloudet.data.scan_projects import (
     add_scans,
     import_single_project,
@@ -26,7 +26,7 @@ from cloudet.data.scan_projects import (
     scan_display_xyz,
 )
 from cloudet.mark.sticker_table import marker_rows, sticker_table, export_markers
-from support import load_phase_docs, load_scan_docs
+from support import load_scan_docs
 from cloudet.data.scans import load_scans, save_scans
 from cloudet.mark.stickers import merge_stickers, StickerCircle
 
@@ -80,21 +80,6 @@ def _root(tmp_path, ids=("scan_5", "scan_6"), n_points=100):
         scans.append(Scan(sid, f"ply/{sid}.ply", fixed=k == 0))
     save_scans(root, ScanSet(scans))
     return root
-
-
-def test_phase_dirs_keep_register_and_measure_groups_apart(tmp_path):
-    root = _root(tmp_path, ids=("scan_5",))
-    assert phase_dir(root, "scan_5", PHASE_REGISTER) == scan_dir(root, "scan_5")
-    assert phase_dir(root, "scan_5", PHASE_MEASURE) == measure_dir(root, "scan_5")
-    _save_project(scan_dir(root, "scan_5"), [_feature(0, (1, 2, 3))])
-    _save_project(measure_dir(root, "scan_5"), [], gid=0)
-    save_group(
-        measure_dir(root, "scan_5"), 1, "Det", points=np.zeros((10, 3)), indices=np.arange(10),
-        coarse_plane=None, clicked=None, fit_summary={"planes": [_plane()], "circles": []},
-    )
-    assert len(load_scan_docs(root, "scan_5")) == 1
-    assert len(load_phase_docs(root, "scan_5", PHASE_MEASURE)) == 2
-    assert load_phase_docs(root, "scan_5", PHASE_REGISTER)[0]["name"] == "G0"
 
 
 def test_new_project_gets_scans_from_files_without_copying(tmp_path):

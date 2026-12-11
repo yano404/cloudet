@@ -109,16 +109,6 @@ def test_window_opens_read_only_during_a_cli_write(tmp_path):
 
 
 
-def test_faces_cannot_rename_in_an_open_project(tmp_path, capsys):
-    presence = ProjectPresence()
-    presence.open(tmp_path, lambda text: pytest.fail(text))
-    try:
-        assert main(["faces", str(tmp_path), "rename", "a", "b"]) == 1
-    finally:
-        presence.close()
-    assert "open for editing" in capsys.readouterr().err
-
-
 def test_export_cannot_write_into_another_open_project(tmp_path, capsys):
     from cloudet.data.scans import ScanSet, save_scans
 
@@ -130,7 +120,7 @@ def test_export_cannot_write_into_another_open_project(tmp_path, capsys):
     presence = ProjectPresence()
     presence.open(destination, lambda text: pytest.fail(text))
     try:
-        assert main(["faces", str(source), "recipe", "-o", str(destination / "recipe.json")]) == 1
+        assert main(["measure", "export", str(source), str(destination / "dimensions.json")]) == 1
     finally:
         presence.close()
     assert "open for editing" in capsys.readouterr().err

@@ -7,12 +7,5 @@ FIT_MAX_THRESHOLD_MM = 0.5
 # Default surface uncertainty (mm).
 DEFAULT_SURFACE_SIGMA_MM = 0.05
 
-# Maximum regions used to estimate a plane's tilt.
-DEFAULT_MAX_TILT_REGIONS = 9
-
-# Minimum measured regions supporting a tilt estimate.
-MIN_REGIONS_MEASURED = 6
-
-
 # Maximum working rows of coordinates in a plane scatter calculation.
 PLANE_SCATTER_CHUNK_POINTS = 262_144

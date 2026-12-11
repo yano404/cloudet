@@ -18,15 +18,16 @@ from cloudet.data.group_files import commit_groups, scan_group_files
 from cloudet.mark.group_model import Group, GroupSummary, LoadedScan
 from cloudet.data.store import load_group_docs, stage_group
 from cloudet.register.adjust import Adjustment, PairEdge
-from cloudet.data.layout import PHASE_REGISTER, phase_dir
+from cloudet.data.layout import scan_dir
 from cloudet.register.adjustment_observations import EdgeObservation
 from cloudet.mark.stickers import StickerCircle, circles_from_docs
 from cloudet.core.pose_uncertainty import (
     PlaneObservation,
     PoseCovariance,
     RegisteredPlane,
-    observation_offset_covariance,
     register_plane,
+    scan_block,
+    twist_jacobian_point,
 )
 
 
@@ -82,15 +83,10 @@ def load_inlier_indices(project_dir: str | Path, group_id: int, kind: str, index
     return None if path is None else np.load(path)
 
 
-def load_phase_docs(root: str | Path, scan_id: str, phase: str) -> list[dict]:
-    """The saved group documents of one scan of a project in ``phase`` ([] if it has none yet)."""
-    d = phase_dir(root, scan_id, phase)
-    return load_group_docs(d) if (d / "groups").is_dir() else []
-
-
 def load_scan_docs(root: str | Path, scan_id: str) -> list[dict]:
-    """The saved Register-phase group documents of one scan of a project."""
-    return load_phase_docs(root, scan_id, PHASE_REGISTER)
+    """The saved group documents for one scan."""
+    directory = scan_dir(root, scan_id)
+    return load_group_docs(directory) if (directory / "groups").is_dir() else []
 
 
 def sticker_observations(project: str | Path, scan: str, *, select=None) -> list[StickerCircle]:
@@ -112,25 +108,59 @@ def edge_prediction_test(b: Adjustment, edge: PairEdge, weight_scale: float = 1.
 class InMemoryRepository:
     """A ``ProjectModel`` repository that keeps the groups in memory and counts loads and saves."""
 
-    data: dict[tuple[str, str], tuple[Group, ...]] = field(default_factory=dict)
+    data: dict[str, tuple[Group, ...]] = field(default_factory=dict)
     n_loads: int = 0
     n_saves: int = 0
 
-    def load(self, phase: str, sid: str) -> LoadedScan:
+    def load(self, sid: str) -> LoadedScan:
         self.n_loads += 1
-        return LoadedScan(tuple(self.data.get((phase, sid), ())))
+        return LoadedScan(tuple(self.data.get(sid, ())))
 
-    def peek(self, phase: str, sid: str) -> list[GroupSummary]:
-        return [GroupSummary.of(g) for g in self.data.get((phase, sid), ())]
+    def peek(self, sid: str) -> list[GroupSummary]:
+        return [GroupSummary.of(g) for g in self.data.get(sid, ())]
 
-    def save(self, phase: str, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
+    def save(self, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
         self.n_saves += 1
         gone = {int(i) for i in delete} | {g.id for g in groups}
-        kept = [g for g in self.data.get((phase, sid), ()) if g.id not in gone]
-        self.data[(phase, sid)] = tuple(sorted([*kept, *groups], key=lambda g: g.id))
+        kept = [g for g in self.data.get(sid, ()) if g.id not in gone]
+        self.data[sid] = tuple(sorted([*kept, *groups], key=lambda g: g.id))
 
 
 # --------------------------------------------------------------------------- the GLS merge of one plane
+
+
+def _offset_pose_jacobian(center_world, normal, origin) -> np.ndarray:
+    """1×6 Jacobian of ``n · c_w`` w.r.t. the scan twist (``n`` held fixed)."""
+    G = twist_jacobian_point(center_world, origin)
+    return (np.asarray(normal, dtype=np.float64).reshape(3) @ G).reshape(1, 6)
+
+
+def observation_offset_covariance(
+    registered: list[RegisteredPlane],
+    pose: PoseCovariance,
+    normal: np.ndarray,
+    *,
+    include_cross: bool = True,
+    include_fit: bool = True,
+    include_pose: bool = True,
+) -> np.ndarray:
+    """Full covariance of the per-observation offsets ``o_i = n · c_i``."""
+    m = len(registered)
+    C = np.zeros((m, m))
+    Js = [
+        _offset_pose_jacobian(r.center, normal, pose.origin) if include_pose else np.zeros((1, 6))
+        for r in registered
+    ]
+    for i, ri in enumerate(registered):
+        if include_fit:
+            C[i, i] += float(ri.fit_var_mm2)
+        for j, rj in enumerate(registered):
+            if not include_pose:
+                continue
+            Q = scan_block(pose, ri.scan, rj.scan, include_cross=include_cross)
+            C[i, j] += float((Js[i] @ Q @ Js[j].T).item())
+    # Numerical symmetry.
+    return 0.5 * (C + C.T)
 
 
 @dataclass(frozen=True)

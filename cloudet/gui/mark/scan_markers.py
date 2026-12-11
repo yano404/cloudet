@@ -3,7 +3,6 @@
 import numpy as np
 import pyvista as pv
 
-from cloudet.data.layout import PHASE_REGISTER
 from cloudet.data.markers import load_markers
 from cloudet.data.schema import circle_from_json
 from cloudet.gui.common.scene_content import CloudMark, MeshMark, ScreenLabels
@@ -77,7 +76,7 @@ class ScanMarkers:
 
     def _sticker_circles(self, sid: str) -> list:
         """Sticker / circular-feature rings for 3D markers (Register only)."""
-        return [c for g in self.win.outer.project_state.mark.summaries(sid, phase=PHASE_REGISTER) for c in g.entities("circle")]
+        return [c for g in self.win.outer.project_state.mark.summaries(sid) for c in g.entities("circle")]
 
     def reload_observations(self) -> None:
         """Read markers.json: the window's one read of it. A file that cannot be read (malformed,

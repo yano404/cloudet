@@ -16,17 +16,17 @@ from cloudet.data.store import (
     save_manifest,
     stage_group,
 )
-from cloudet.data.layout import phase_dir
+from cloudet.data.layout import scan_dir
 from cloudet.data.osfiles import glob_files
 from cloudet.mark.group_state import (Group, GroupSummary, LoadedScan, log, thaw)
 
 
 class GroupRepository(Protocol):
-    def load(self, phase: str, sid: str) -> LoadedScan: ...
+    def load(self, sid: str) -> LoadedScan: ...
 
-    def peek(self, phase: str, sid: str) -> list[GroupSummary]: ...
+    def peek(self, sid: str) -> list[GroupSummary]: ...
 
-    def save(self, phase: str, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
+    def save(self, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
         """Write ``groups`` (new or changed) and remove the groups ``delete``; leave every other group alone."""
 
 
@@ -44,8 +44,7 @@ def _dir_signature(groups_dir: Path) -> tuple:
 class DiskGroupRepository:
     """Groups in project folders on disk.
 
-    ``dir_for(phase, sid)`` is the folder holding ``groups/`` (default:
-    ``<root>/scans/<id>/`` for Register, ``<root>/measure/<id>/`` for Measure).
+    Each scan keeps its groups under ``<root>/scans/<id>/``.
     Saving needs ``points_for(sid)`` (the scan's source cloud, to write each
     group's PLY); with ``source_for(sid)`` it also writes ``manifest.json``.
 
@@ -55,27 +54,22 @@ class DiskGroupRepository:
     own are never touched.
     """
 
-    root: Path | None = None
+    root: Path
     points_for: Callable[[str], np.ndarray] | None = None
     source_for: Callable[[str], SourceInfo | None] | None = None
     detection_for: Callable[[], Any] | None = None
-    dir_for: Callable[[str, str], Path] | None = None
     _peek_cache: dict = field(default_factory=dict, repr=False)
 
-    def folder(self, phase: str, sid: str) -> Path:
-        if self.dir_for is not None:
-            return Path(self.dir_for(phase, sid))
-        if self.root is None:
-            raise ValueError("DiskGroupRepository needs root or dir_for")
-        return phase_dir(self.root, sid, phase)
+    def folder(self, sid: str) -> Path:
+        """Return the folder holding this scan's groups."""
+        return scan_dir(self.root, sid)
 
-    def reserve_group_id(self, phase: str, sid: str, minimum: int) -> int:
-        folder = self.folder(phase, sid)
-        project = self.root if self.root is not None else folder
-        return reserve_number(project, folder / ".next-group-id", minimum)
+    def reserve_group_id(self, sid: str, minimum: int) -> int:
+        folder = self.folder(sid)
+        return reserve_number(self.root, folder / ".next-group-id", minimum)
 
-    def load(self, phase: str, sid: str) -> LoadedScan:
-        d = self.folder(phase, sid)
+    def load(self, sid: str) -> LoadedScan:
+        d = self.folder(sid)
         found, bad = scan_group_files(d, editable=True)
         out = []
         for files in found:
@@ -98,8 +92,8 @@ class DiskGroupRepository:
         warn_unreadable(d, bad)
         return LoadedScan(tuple(out), bad)
 
-    def peek(self, phase: str, sid: str) -> list[GroupSummary]:
-        d = self.folder(phase, sid)
+    def peek(self, sid: str) -> list[GroupSummary]:
+        d = self.folder(sid)
         sig = _dir_signature(d / "groups")
         hit = self._peek_cache.get(d)
         if hit is not None and hit[0] == sig:
@@ -109,13 +103,13 @@ class DiskGroupRepository:
         self._peek_cache[d] = (_dir_signature(d / "groups"), tuple(out), dict(bad))
         return out
 
-    def peek_unreadable(self, phase: str, sid: str) -> dict[int, str]:
+    def peek_unreadable(self, sid: str) -> dict[int, str]:
         """The groups of ``sid`` on disk that cannot be read (id -> why), as :meth:`peek` found them."""
-        self.peek(phase, sid)
-        return dict(self._peek_cache[self.folder(phase, sid)][2])
+        self.peek(sid)
+        return dict(self._peek_cache[self.folder(sid)][2])
 
-    def save(self, phase: str, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
-        d = self.folder(phase, sid)
+    def save(self, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
+        d = self.folder(sid)
         delete = {int(i) for i in delete} - {g.id for g in groups}
         if not groups and not delete:
             return

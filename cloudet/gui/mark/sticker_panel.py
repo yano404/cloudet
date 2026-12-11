@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainText
 
 from cloudet.data.files import project_writer
 from cloudet.data.group_files import scan_group_docs
-from cloudet.data.layout import PHASE_REGISTER, scan_dir
+from cloudet.data.layout import scan_dir
 from cloudet.data.markers import STICKER_CLASS, markers_path
 from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.errors import UserError
@@ -85,7 +85,7 @@ class StickerPanel:
     def _build_rows(self):
         sids = self.scans.project_scan_ids()
         docs = {
-            sid: [g.doc() for g in self.win.outer.project_state.mark.summaries(sid, phase=PHASE_REGISTER)] for sid in sids
+            sid: [g.doc() for g in self.win.outer.project_state.mark.summaries(sid)] for sid in sids
         }
         d = float(self.diameter.value())
         return sticker_table(
@@ -93,7 +93,7 @@ class StickerPanel:
             diameter_mm=d if d > 0 else None,
             include_warned=self.include_warned.isChecked(),
             sigma_mm=float(self.sigma.value()),
-            unreadable={sid: self.win.outer.project_state.mark.unreadable(sid, phase=PHASE_REGISTER) for sid in sids},
+            unreadable={sid: self.win.outer.project_state.mark.unreadable(sid) for sid in sids},
         )
 
     def refresh_marker_rows(self, *, reload_disk=False):

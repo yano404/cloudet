@@ -11,13 +11,11 @@ from typing import Any
 import numpy as np
 from cloudet.data.files import json_bytes
 from cloudet.data.store import jsonable_fit_summary
-from cloudet.data.layout import PHASE_MEASURE, PHASE_REGISTER
 
 
 log = logging.getLogger(__name__)
 
 
-PHASES = (PHASE_REGISTER, PHASE_MEASURE)
 
 
 ENTITY_KINDS = ("plane", "circle")
@@ -293,7 +291,7 @@ def _normalize_view(view: ScanView, groups: Sequence[Group]) -> ScanView:
 
 @dataclass(frozen=True)
 class ScanDoc:
-    """Edit state of one scan in one phase. Build with :meth:`make` (normalizes)."""
+    """Edit state of one scan. Build with :meth:`make` (normalizes)."""
 
     groups: tuple[Group, ...]
     next_group_id: int

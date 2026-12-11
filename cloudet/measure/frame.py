@@ -36,11 +36,9 @@ __all__ = [
     "is_aligned_id",
     "is_aligned_origin_id",
     "is_aligned_plane_id",
-    "result_in_frame",
     "rotation_mapping_to_z",
     "rotation_yaw_about_z",
     "transform_record",
-    "with_aligned_copy",
 ]
 
 _ALIGN_EPS = 1e-12
@@ -346,48 +344,3 @@ def transform_record(kind: str, record: dict, frame: RigidFrame) -> dict:
             rec["through"] = frame.apply_points(rec["through"]).tolist()
         return rec
     return rec
-
-
-def result_in_frame(result, frame: RigidFrame):
-    """Return a copy of ``ReductionResult`` with geometry in ``frame``.
-
-    Recipe echo stays in survey coordinates. ``result.frame`` describes the pose.
-    """
-    from cloudet.measure.reduction_session import ReductionResult
-
-    out = ReductionResult(
-        recipe=copy.deepcopy(result.recipe),
-        source_project=result.source_project,
-        exported=list(result.exported),
-        frame=frame.to_dict(),
-        measures=copy.deepcopy(result.measures) if result.measures else None,
-    )
-    for eid, rec in result.planes.items():
-        out.planes[eid] = transform_record("plane", rec, frame)
-    for eid, rec in result.lines.items():
-        out.lines[eid] = transform_record("line", rec, frame)
-    for eid, rec in result.points.items():
-        out.points[eid] = transform_record("point", rec, frame)
-    return out
-
-
-def with_aligned_copy(result, frame: RigidFrame):
-    """Keep survey geometry and attach an ``aligned`` copy plus ``frame`` pose."""
-    from cloudet.measure.reduction_session import ReductionResult
-
-    aligned = result_in_frame(result, frame)
-    return ReductionResult(
-        planes=result.planes,
-        lines=result.lines,
-        points=result.points,
-        recipe=result.recipe,
-        source_project=result.source_project,
-        exported=list(result.exported),
-        frame=aligned.frame,
-        aligned={
-            "planes": aligned.planes,
-            "lines": aligned.lines,
-            "points": aligned.points,
-        },
-        measures=list(result.measures) if result.measures else None,
-    )

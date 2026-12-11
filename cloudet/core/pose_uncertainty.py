@@ -213,45 +213,6 @@ def register_plane(
 
 
 # ---------------------------------------------------------------------------
-# Merge same physical plane across scans (GLS with cross-terms)
-# ---------------------------------------------------------------------------
-
-
-def _offset_pose_jacobian(center_world, normal, origin) -> np.ndarray:
-    """1×6 Jacobian of ``n · c_w`` w.r.t. the scan twist (``n`` held fixed)."""
-    G = twist_jacobian_point(center_world, origin)
-    return (np.asarray(normal, dtype=np.float64).reshape(3) @ G).reshape(1, 6)
-
-
-def observation_offset_covariance(
-    registered: list[RegisteredPlane],
-    pose: PoseCovariance,
-    normal: np.ndarray,
-    *,
-    include_cross: bool = True,
-    include_fit: bool = True,
-    include_pose: bool = True,
-) -> np.ndarray:
-    """Full covariance of the per-observation offsets ``o_i = n · c_i``."""
-    m = len(registered)
-    C = np.zeros((m, m))
-    Js = [
-        _offset_pose_jacobian(r.center, normal, pose.origin) if include_pose else np.zeros((1, 6))
-        for r in registered
-    ]
-    for i, ri in enumerate(registered):
-        if include_fit:
-            C[i, i] += float(ri.fit_var_mm2)
-        for j, rj in enumerate(registered):
-            if not include_pose:
-                continue
-            Q = scan_block(pose, ri.scan, rj.scan, include_cross=include_cross)
-            C[i, j] += float((Js[i] @ Q @ Js[j].T).item())
-    # Numerical symmetry.
-    return 0.5 * (C + C.T)
-
-
-# ---------------------------------------------------------------------------
 # Plane-pair gap (marker-handoff §6e)
 # ---------------------------------------------------------------------------
 

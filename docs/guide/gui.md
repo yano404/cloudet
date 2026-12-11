@@ -44,7 +44,7 @@ it is next saved.
 | `F` | Fit active group |
 | `V` | Show only active group |
 | `Ctrl+S` | Save groups |
-| `Ctrl+1`…`4` | Workspace Mark / Register / Measure / Reduce |
+| `Ctrl+1`…`3` | Workspace Mark / Register / Measure |
 | `Cmd/Ctrl+drag` | Rectangle selection |
 
 ## Workflow
@@ -55,28 +55,15 @@ it is next saved.
 4. **Fit** to compute the plane equation
 5. Inspect the residual u–v map and histogram in the **Face** dock
 6. **Save** groups to the project folder
-7. Proceed to **Reduce** to derive geometry (see [Geometry Reduction](reduction.md))
+7. Assign sources in **Register**, then open **Measure** to derive dimensions.
 
-## Workspaces (Mark / Register / Measure / Reduce)
+## Workspaces
 
-The top **Workspace** bar (dropdown + coloured label + toolbar, shortcuts
-`Ctrl+1`…`Ctrl+4`) chooses the current job. Folder layout is unchanged;
-Mark and Register both edit `scans/<id>/` (UI split only).
-
-| Workspace | Data | Right docks (skeleton) |
-|-----------|------|------------------------|
-| **Mark** | `scans/<id>/`, export to `registration/markers.json` | Face, Markers |
-| **Register** | `registration/` (edges, adjust) | Registration |
-| **Measure** | `measure/<id>/`, `measure/faces.json` | Residuals, Review, Reduction, Dimensions (tabs) |
-| **Reduce** | `reduction/` | Reduction |
-
-The left **Browser** is one tree: **scan → group → plane / circle** (same
-geometry / quality columns as before). Double-click a scan to open it; groups
-of the open scan hang under that row. Pick / Fit / Save stay below the tree.
-**PROJECT** / **SOURCE** cards are hidden (open a project from the **Project**
-menu). Per-workspace dock layouts are remembered (`QMainWindow` saveState).
-Toolbar buttons are placeholders until the next migration step. Every project
-offers the four workspaces; a project of one scan has nothing to register.
+| Workspace | Task |
+|-----------|------|
+| Mark | Pick and fit scan features |
+| Register | Align scans and assign sources to object faces |
+| Measure | Fit object faces, review sources, construct geometry and measure dimensions |
 
 ## Multi-scan projects
 
@@ -91,14 +78,9 @@ or is new (no `manifest.json` or saved groups):
   registration/edges/, transforms.json, covariance.npz   from `cloudet register`
   settings.json              settings shared by all scans
   scans/<scan_id>/           Mark / Register groups (manifest.json, groups/, cache/)
-  measure/<scan_id>/         Measure groups (manifest.json, groups/; cache = scans/<id>/cache/)
+  objects/measure_results/  Results by solution
 ```
 
-- Switching Mark↔Measure (or Register↔Measure) asks about unsaved groups, then
-  reloads that scan's groups from the other folder. Display and pick caches
-  always live in `scans/<id>/cache/`. In Measure, overlays sit where the last
-  adjustment put them; picking and fitting stay on the open scan's exported
-  coordinates.
 - **PROJECT → Add scans** (also in the **Project** menu) adds PLY files, or
   all PLY files of a folder. The clouds are referenced where they are
   (`scans.json` holds paths relative to the project folder), not copied.
@@ -114,8 +96,7 @@ or is new (no `manifest.json` or saved groups):
   There is no Load All: groups are restored whenever a project or scan is opened.
 - The legacy **PROJECT** scan list (Groups dock) still lists scans; the open
   scan is bold. Switching keeps the unsaved groups of every scan, including the
-  selected group / face / circle, hidden groups and the Reduction steps (only one
-  cloud is in memory).
+  selected group / face / circle and hidden groups.
   **Save All** writes every dirty scan in the data phase, reading the clouds of
   closed scans as needed; closing or changing workspace asks if any are still
   dirty. The first visit
@@ -232,44 +213,11 @@ they are. **Add scans** there asks first (it makes the folder a multi-scan
 project); `--cloud` does not add a scan to it. To keep its groups, make a
 multi-scan project and use **Project → Import single-scan project into a scan…**.
 
-## Measure: groups over the scans
+## Measure
 
-Measure treats the registered scans as one cloud and keeps the single-scan
-Browser (one pick row, then the Groups tab and the Scans tab). Scans are added in
-Mark (**Add scans** at the top of its Browser).
-
-- The pick row: Mode **New** / **Append** (key M), **Only active** (key V) and
-  `<` depth `>` (the face pick's surfaces on the view ray).
-- **P** picks a face on every shown scan: a group `G0`, `G1`, … (one past the
-  highest G number in use). **M** then **P** adds a pick to the selected group;
-  `<` / `>` replace the last pick (also after Save All).
-- The **GROUPS** tree has the columns name, geometry, points, quality. A
-  group's children are its planes: **p0** is its scans' planes (and its
-  photogrammetry plane, when it has stickers) merged by GLS; **p1, p2, …** come
-  from a rectangle on the Residuals map. After **Fit** a plane row shows n, d
-  (registered frame), its 1σ, the χ² verdict (PASS / WARN) and ⚠ for a
-  suspicious pick (pointer for the reason).
-- Buttons (two rows): Fit, Fit All, Merge (two or more selected groups made
-  one), Delete / Load All (read the saved groups again), Clear (empty the tree;
-  the project keeps the groups), From stickers…, Save All. Every change —
-  picks, merges, renames (double-click), deletions, scans left out, new planes,
-  surface error and LLP — waits for **Save All** (`*` marks it). **Fit** works before Save
-  All: it uses the changes as they are (the quality says "not saved").
-- The **FIT** card (under the buttons) holds what Fit uses for the selected
-  group, saved or not: its scans with checks (uncheck one to leave its pick out
-  of that group; `excluded_scans` in `measure/faces.json`, its group file
-  kept), surface error and the LLP use, and the stickers of the selected plane. Greyed,
-  with the reason, when no group is selected or the group is marked deleted.
-- **Colour** (the tabs' corner): *planes* (default) draws every group's planes
-  in their colours (the plane rows' swatches) over grey clouds; *scans* draws
-  each scan in its Scans-tab colour and the selected group in red.
-- **Residuals** (right, first tab; Review is the next tab): the u–v map and
-  histogram of the selected plane, shown as soon as it is fitted (F), over
-  the group's points of every scan in it; `Cmd/Ctrl+drag` refits the rectangle
-  as the next plane (each scan's plane `k` of the group; listed under `planes`
-  in `measure/faces.json`, with the group's stickers inside the rectangle).
-- The steps import a group's planes as `G6_p0`, `plate_p1`, … (group_plane).
-- Names whose planes are all Register's (Mark's) are not shown in Measure.
+Choose the alignment in Register, then fit and inspect object faces in Measure.
+Use **Build** to construct geometry and **Dimensions** to read values and export.
+See the [Measure guide](measure.md) for recipes and source comparisons.
 
 ## Residual QC
 
@@ -280,7 +228,6 @@ After Fit, the right dock shows:
 
 Use `Cmd/Ctrl+drag` for rectangle selection to refit a subset.
 Refit adds extra planes (p1, p2, …) on the same group.
-Import them into Reduction as `G6_p1`. Circle centers import as points (`G6_cir0`).
 
 ## VTK logging
 

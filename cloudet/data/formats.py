@@ -60,7 +60,6 @@ _AXES = {
     "cloudet.markers": "scan_export_xyz",
     "cloudet.mark_group": "scan_export_xyz_planes_normal_xyz_offset_mm",
     "cloudet.geometry": "survey_xyz_and_aligned_xyz_in_aligned_section",
-    "cloudet.geometry_summary": "xyz_in_the_frame_named_by_frame",
     "cloudet.overlap_index": "scan_export_xyz",
     "cloudet.photogrammetry_matches": "photogrammetry_xyz_and_registration_xyz",
     "cloudet.photogrammetry": "photogrammetry_xyz",
@@ -89,7 +88,7 @@ def _coordinates(doc, name, *, reverse=False):
             ]
     if name == "cloudet.mark_group":
         result = _group_geometry(result, reverse)
-    elif name in ("cloudet.geometry", "cloudet.geometry_summary"):
+    elif name == "cloudet.geometry":
         result = _geometry_coordinates(result, reverse)
     if reverse:
         result.pop("coordinate_convention", None)
@@ -141,10 +140,8 @@ REFERENCES = _schema("reference_points", 1)
 OBJECTS = _schema("objects", 1)
 SOLUTION = _schema("solution", 1)
 SOLUTION_NAMES = _schema("solution_names", 1)
-FACES = _schema("named_faces", 2, (1, 2))
 RECIPE = _schema("recipe", 3, (1, 2, 3), body=_recipe_body)
 GEOMETRY = _schema("geometry", 2, (1, 2))
-GEOMETRY_SUMMARY = _schema("geometry_summary", 1)
 EXPORT_PENDING = _schema("sticker_export_pending", 1)
 PRESENCE = _schema("project_presence", 1)
 COMPLETE = _schema("registration_previous", 1)
@@ -152,7 +149,7 @@ COMPLETE = _schema("registration_previous", 1)
 # These codecs are used at the boundary. Computations still receive their domain
 # data, with the same counters, names and orientation conventions as before.
 _UNITLESS = {EXCLUSIONS.name, CHECK.name, SOLUTION.name, SOLUTION_NAMES.name,
-             FACES.name, COMPLETE.name, PRESENCE.name, EXPORT_PENDING.name}
+             COMPLETE.name, PRESENCE.name, EXPORT_PENDING.name}
 
 
 def validate_payload(path: Path, kind: RecordFormat, contents: dict, *, units: str = "mm", version: int | None = None) -> dict:
@@ -163,7 +160,7 @@ def validate_payload(path: Path, kind: RecordFormat, contents: dict, *, units: s
         version = body.pop("recipe_version", version)
     elif kind is MARKERS:
         version = body.pop("observation_version", version)
-    if kind not in (COMPLETE, EXPORT_PENDING, PRESENCE, GEOMETRY_SUMMARY):
+    if kind not in (COMPLETE, EXPORT_PENDING, PRESENCE):
         body["version"] = version
     if kind.name not in _UNITLESS:
         body["units"] = body.pop("legacy_units", units)

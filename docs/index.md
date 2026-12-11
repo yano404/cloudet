@@ -23,7 +23,7 @@ pip install -e ".[dev]"
 cloudet /path/to/project
 
 # Batch reduction
-cloudet reduce ~/surveys/proj1 --recipe recipe.json -o geometry.json
+cloudet measure build ~/surveys/proj1 --recipe recipe.json
 ```
 
 See [Getting Started](getting-started.md) for installation and
