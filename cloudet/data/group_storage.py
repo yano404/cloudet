@@ -9,101 +9,8 @@ import numpy as np
 import cloudet
 from cloudet.core.picking import PickParams
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.schema import (
-    circle_from_json,
-    circle_to_json,
-    plane_from_json,
-    plane_to_json,
-)
+from cloudet.data.group_fit_records import fit_summary_record
 from cloudet.data.group_files import GroupFiles, GroupWriter, scan_group_files
-
-
-def jsonable_fit_summary(fit_summary: dict | None) -> dict | None:
-    """Drop GUI-only numpy caches; keep plane and circle equations."""
-    if not fit_summary:
-        return fit_summary
-    out: dict = {}
-
-    planes = fit_summary.get("planes")
-    if isinstance(planes, list):
-        keep = (
-            "plane_index",
-            "normal",
-            "d",
-            "abcd",  # accepted on input; rewritten below
-            "n_points",
-            "status",
-            "reasons",
-            "bimodal",
-            "mad_sigma_mm",
-            "threshold_mm",
-            "source_plane_index",
-            "n_selected",
-            "name",
-            "inlier_indices_file",
-            "inlier_n",
-            "feature_side",  # no longer read (detection tries both sides); kept as saved
-        )
-        out_planes = []
-        for p in planes:
-            if not isinstance(p, dict):
-                continue
-            entry = {k: p[k] for k in keep if k in p}
-            try:
-                plane = plane_from_json(entry)
-            except (KeyError, TypeError, ValueError):
-                continue
-            entry.update(plane_to_json(plane))
-            entry.pop("abcd", None)
-            out_planes.append(entry)
-        out["planes"] = out_planes
-
-    cir_keep = (
-        "circle_index",
-        "center",
-        "normal",
-        "diameter_mm",
-        "diameter_fixed",
-        "n_points",
-        "status",
-        "reasons",
-        "mad_sigma_mm",
-        "threshold_mm",
-        "name",
-        "name_auto",
-        "support_plane_index",
-        "n_selected",
-        "inlier_indices_file",
-        "inlier_n",
-        "center_sigma_mm",
-        "normal_offset_mm",
-        "feature_normal",
-        "feature_quality",
-        "feature_params",
-        "dot",  # marker point record: local face + silver-dot height (core.circle.marker_dot)
-        "rim_check",  # rim fits: scan lines and an independent centre (stickers.rim_check)
-        "rim_refit",  # Detect's circles: the rim fit started at its centre (moved, or why it failed)
-        "rim_finish",  # rim fits made before the finish: how far it moved them (or why it failed)
-    )
-    circles = fit_summary.get("circles")
-    if isinstance(circles, list):
-        out_cir = []
-        for c in circles:
-            if not isinstance(c, dict):
-                continue
-            entry = {k: c[k] for k in cir_keep if k in c}
-            try:
-                cir = circle_from_json(entry)
-            except (KeyError, TypeError, ValueError):
-                continue
-            entry.update(circle_to_json(cir))
-            out_cir.append(entry)
-        out["circles"] = out_cir
-
-    # Retain non-primitive fit metadata without re-emitting removed fits.
-    if not out:
-        return {key: value for key, value in fit_summary.items() if key != "cylinders"} or None
-    return out
 
 
 def stage_group(
@@ -178,12 +85,6 @@ def load_group_indices(project_dir: str | Path, group_id: int, files: GroupFiles
     return np.load(files.indices)  # plain int64 npy, no pickle
 
 
-def _load_inliers(project_dir, group_id: int, kind: str, index: int) -> np.ndarray | None:
-    files = group_files_for_id(project_dir, group_id)
-    path = None if files is None else files.inliers.get((kind, int(index)))
-    return None if path is None else np.load(path)
-
-
 def _source_inliers_from_entry(
     src: dict,
     group_indices: np.ndarray | None,
@@ -212,7 +113,7 @@ def _write_fit_inlier_files(writer: GroupWriter, group_indices: np.ndarray | Non
                             fit_summary: dict | None) -> dict | None:
     """Write each entity's inliers through ``writer``; return the JSON-safe fit naming them
     (``inlier_indices_file`` null for an entity without inliers)."""
-    summary = jsonable_fit_summary(fit_summary)
+    summary = fit_summary_record(fit_summary)
     if not summary or not isinstance(summary, dict):
         return summary
     gidx = None if group_indices is None else np.asarray(group_indices, dtype=np.int64)

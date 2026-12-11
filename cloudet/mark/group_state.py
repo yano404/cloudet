@@ -10,7 +10,7 @@ from functools import cached_property
 from typing import Any
 import numpy as np
 from cloudet.data.files import json_bytes
-from cloudet.data.group_storage import jsonable_fit_summary
+from cloudet.data.group_fit_records import fit_summary_record
 
 
 log = logging.getLogger(__name__)
@@ -199,7 +199,7 @@ class Group:
         h.update(self.indices.tobytes())
         for a in (self.clicked, self.coarse_plane):
             h.update(b"-" if a is None else a.tobytes())
-        fit = None if self.fit is None else jsonable_fit_summary(thaw(self.fit))
+        fit = None if self.fit is None else fit_summary_record(thaw(self.fit))
         h.update(json_bytes(fit, default=_json_default))
         return h.hexdigest()
 
