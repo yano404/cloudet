@@ -116,3 +116,24 @@ def test_surfaces_are_ordered_on_the_ray():
     surfaces = find_ray_surfaces(clouds, transforms, np.array([0., 0., 20.]), np.array([0., 0., -1.]), 10.)
 
     assert [surface.scan for surface in surfaces] == ["front", "behind"]
+
+
+def test_automatic_pick_refuses_rows_already_on_more_than_one_face(two_scans):
+    from cloudet.data.object_faces import Face
+    from cloudet.data.objects import Objects
+    from cloudet.data.object_storage import save_objects
+
+    project, display = two_scans
+    save_objects(project, Objects(unassigned=[Face("left", "Left"), Face("right", "Right")]))
+    picked = _pick(project, display)
+    face = picked.face
+    partial = replace(picked, face=replace(face, index=face.index[1:-1], uvh=face.uvh[1:-1]))
+    save_pick(project, partial, destination="left")
+    save_pick(project, picked, destination="right")
+
+    ambiguous = save_pick(project, picked)
+
+    assert ambiguous.face_id is None
+    assert "Left (first, second), Right (first, second)" in ambiguous.reason
+    assert "Choose the destination" in ambiguous.reason
+    assert len(ambiguous.objects.face("left").sources[0].region) == len(partial.face.index)

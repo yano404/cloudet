@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -83,7 +84,7 @@ def overlaps(g: FaceGeom, normal: np.ndarray, P: np.ndarray, *, tol_mm: float = 
 
 
 def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None = None,
-               tol_mm: float = OVERLAP_MM, tol_deg: float | None = None, values=None, same_rows: str | None = None) -> Routing:
+               tol_mm: float = OVERLAP_MM, tol_deg: float | None = None, values=None, shared_faces: Mapping[str, tuple[str, ...]] | None = None) -> Routing:
     """Choose an explicit face, matched stickers, shared source rows or matching geometry, in that order."""
     if values is not None:
         tol_mm = values.pick_same_face_mm
@@ -118,14 +119,20 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
         return r
     if two:
         return Routing(None, "refused", f"the stickers in the range point to two faces: {stickers}; not added")
+    if shared_faces and len(shared_faces) > 1:
+        names = ", ".join(sorted(f"{_face_label(objs, identity)} ({', '.join(scans)})"
+                                 for identity, scans in shared_faces.items()))
+        return Routing(None, "refused", f"These scan points already belong to {names}. "
+                       "Choose the destination face in Next Pick.")
     if by_face:
         fid, ns = next(iter(by_face.items()))
         r = Routing(fid, 2, f"{len(ns)} sticker(s) in the range are on {fid} ({', '.join(ns)})")
         if over and over[0][2] != fid:
             r.notices.append(f"it also overlaps {over[0][2]} ({over[0][0]:.1f} mm, {np.radians(over[0][1]) * 1000:.2f} mrad)")
         return r
-    if same_rows is not None:
-        return Routing(same_rows, 3, f"it shares the same source points as {same_rows}")
+    if shared_faces:
+        identity, = shared_faces
+        return Routing(identity, 3, f"it shares the same source points as {identity}")
     if over:
         d, a, fid = over[0]
         r = Routing(fid, 3, f"it overlaps {fid} in the registered frame ({d:.1f} mm, {np.radians(a) * 1000:.2f} mrad)")
@@ -133,6 +140,13 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
             r.notices.append("it overlaps " + ", ".join(f"{x[2]} ({x[0]:.1f} mm)" for x in over[1:]) + " too")
         return r
     return Routing(None, 4, "no sticker in the range and no face it overlaps: a new face (Unassigned)")
+
+
+
+def _face_label(objects, identity):
+    face = objects.face(identity)
+    owner = objects.owner(identity)
+    return face.name if owner is None else f"{owner.name} › {face.name}"
 
 
 def add_pick(objs: Objects, routing: Routing, pick: PickInfo, *, name: str | None = None,

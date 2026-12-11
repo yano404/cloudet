@@ -61,15 +61,15 @@ def _covered_mark(project, parts):
 
 
 
-def _same_pick_face(objects, parts):
-    overlaps = []
+def _matching_pick_faces(objects, parts):
+    matching = {}
     for _, face in objects.faces():
-        count = sum(_shared_region_rows(parts[source.scan], source.region)
-                    for source in face.sources if source.kind == "pick" and source.scan in parts
-                    and source.region is not None)
-        if count:
-            overlaps.append((-count, face.id))
-    return min(overlaps)[1] if overlaps else None
+        scans = {source.scan for source in face.sources
+                 if source.kind == "pick" and source.scan in parts and source.region is not None
+                 and _shared_region_rows(parts[source.scan], source.region)}
+        if scans:
+            matching[face.id] = tuple(sorted(scans))
+    return matching
 
 
 def _sticker_names(project, face, poses, scans, tolerance):
@@ -149,8 +149,8 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
         world = face.to_world(*points.T)
         pick = PickInfo(face.scan, face.index, names, face.n, world)
         geometry = _existing_geometry(project, objects, snapshot, pick, rules, reads)
-        same_rows = _same_pick_face(objects, parts)
-        route = route_pick(objects, pick, geometry, add_to=destination, values=rules, same_rows=same_rows)
+        shared_faces = _matching_pick_faces(objects, parts)
+        route = route_pick(objects, pick, geometry, add_to=destination, values=rules, shared_faces=shared_faces)
         if route.rule == "refused":
             return PickAssignment(objects, None, route.why, {})
         counts = {}
