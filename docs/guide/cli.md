@@ -38,7 +38,7 @@ The first command computes eligible overlaps by ICP, reusing results where possi
 | `--reference SCAN` or `--reference photogrammetry` | Set the reference frame for this run |
 | `--no-cones`, `--no-stickers`, `--no-edges`, `--no-photogrammetry` | Leave out the corresponding observation kind |
 | `--exclude-photogrammetry OBJECTS` | Leave out points assigned to a comma-separated list of object names |
-| `--exclude-edge SCAN-SCAN` | Leave out an overlap in this run; repeat for more pairs |
+| `--exclude-edge SCAN-SCAN` | With `--adjust-only` or `--force`, leave out an overlap in this run; repeat for more pairs |
 | `--leave-out-undetermined` | Adjust only the parts with determined poses |
 | `--sticker-sigma-normal MM`, `--sticker-sigma-tangent MM` | Override starting sticker noise |
 | `--hold-sticker-normal`, `--hold-sticker-tangent` | Keep that noise fixed; the corresponding `--no-hold-…` flags let it be estimated |

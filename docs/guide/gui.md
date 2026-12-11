@@ -22,9 +22,9 @@ Use **Project › Import single-scan project into a scan…** to bring saved gro
 ## Register scans and assign sources
 
 1. In **Positions**, group scans taken at the same device position. Select **All positions** to inspect the project in 3D. Use **Compute overlaps** if ICP is part of the adjustment.
-2. Use **Observations** to import cones and photogrammetry. For matching photogrammetry to stickers, start with an adjustment using the observations already linked, then use **Objects › Match to stickers**.
+2. Use **Observations** to import cones and photogrammetry. For matching photogrammetry to stickers, first adjust using the observations already linked. Save that result and select its radio button in **Solutions**, then use **Objects › Match to stickers**.
 3. Run **Pre-check**, then **Adjust**. Inspect the network fit and observations that disagree. To inspect a local surface gap, select an overlap in **Positions**, then choose one of its surfaces for **Review**.
-4. Use **Save solution…** to keep a result. In **Solutions**, choose the solution Measure will use. Select two solutions to enable **Compare the two**.
+4. Use **Save solution…** to keep the result or check it with **Check**. In **Solutions**, select the radio button beside a result to put it in use for Measure. Select two solutions to enable **Compare the two**.
 5. In **Objects**, create or choose the object and its face. Use **Mark faces…** to assign a saved plane and **Move to face…** to assign selected photogrammetry points. **Name rules…** can fill otherwise unassigned entries.
 
 See [Registration inputs](registration.md) for observation files and the reference frame.

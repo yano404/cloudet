@@ -28,16 +28,16 @@ Sticker noise is modelled separately along the local normal and in the local pla
 ## Photogrammetry
 
 1. Use **Observations › Photogrammetry › Read file…** to import a CSV or TSV. Supply `name`, `x`, `y`, `z`, with optional `sigma_mm` or `sx,sy,sz`, `use` and `note`. Confirm the units of the coordinates.
-2. After an initial adjustment, use **Objects › Match to stickers**. Check the proposed pairs and any warnings. The matching starts from the sticker positions in that adjustment. Manual pairs and exclusions are retained.
+2. Make an initial adjustment, save it, and select its radio button in **Solutions**. Then use **Objects › Match to stickers**. Matching uses the sticker positions in the adjustment in use. Check the proposed pairs and any warnings. Manual pairs and exclusions are retained.
 3. Run **Pre-check** and **Adjust** again with the inputs you intend to use. A pair refers to the name and coordinates of its point. If reimporting points invalidates pairs, update the matches before adjusting.
 
 The photogrammetry relationship uses a similarity transform. The adjustment can estimate scale or hold it at one. Photogrammetry points assigned to faces in **Objects** can also be used as independent sources in **Measure**. Project **Name rules…** can suggest assignments; existing manual assignments are preserved.
 
 ## Inspect the result
 
-**Pre-check** reports weak or underdetermined parts of the network. **Adjust** stores the current transforms and pose covariance in `registration/`. **Check** evaluates the solution against its recorded inputs. Inspect individual residuals in **Observations** and local surface differences in **Review**. A small residual is evidence of agreement for that observation, and may coexist with a weak constraint in another direction.
+**Pre-check** reports weak or underdetermined parts of the network. **Adjust** shows a result in the window. Use **Save solution…** to keep that result for comparison or run **Check** against its recorded inputs. In **Solutions**, select the radio button beside a saved result to make it the project’s adjustment in use. This updates the current transforms and covariance in `registration/`.
 
-Save distinct results in **Solutions** to compare other input choices or reference frames. Changing an input leaves prior solutions available with an input-change indication.
+Inspect individual residuals in **Observations** and local surface differences in **Review**. A small residual is evidence of agreement for that observation and can coexist with a weak constraint in another direction. Changing an input leaves earlier solutions available with an input-change indication.
 
 ## Records
 
