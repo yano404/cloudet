@@ -32,11 +32,6 @@ class ReviewRequest:
     def selection(self):
         return self.look.source, self.look.target, self.index, self.placement
 
-    def matches(self, other):
-        """Keep the result only while the overlap analysis and its inputs still match."""
-        return (self.root == other.root and self.look.found is other.look.found
-                and self.selection == other.selection and self.versions == other.versions)
-
     def calculate(self, cancelled):
         """Read the matching solution and calculate the specified face."""
         if cancelled():
@@ -61,7 +56,6 @@ class ReviewOperations:
     def __init__(self, window, positions):
         self.window = window
         self.positions = positions
-        self._shown = None
 
     def open_face(self, look, index, placement):
         """Open a face of the active overlap after its data is ready."""
@@ -73,11 +67,6 @@ class ReviewOperations:
         request = self._prepare(look, index, placement, face)
         if request is None:
             self.window.register_panes.review_left_behind()
-        elif self._shown is not None and request.matches(self._shown[0]) and self._selected_is_current(request):
-            # Supersede any in-flight request before redisplaying this result.
-            self.window.project_state.request("review", request.selection, request.versions)
-            self.window.register_panes.face_review.abandon_calculation()
-            self._show_selected(request, *self._shown[1:])
         else:
             self._start(request, self._show_selected, self._selected_is_current)
 
@@ -122,29 +111,29 @@ class ReviewOperations:
         view.begin_calculation(request, request.placement)
         window.job_queue.submit("review", request.calculate, done, inputs=inputs,
                          on_finished=lambda: view.end_calculation(request),
-                         versions=lambda: self._versions(request.look), current=lambda: is_current(request))
+                         versions=lambda: self._versions(request.look), current=lambda: is_current(request), reuse=True)
 
     def _versions(self, look):
         view = self.window.project_state.view
         paths = [view.root / "settings.json"]
         paths.extend(resolve_cloud_path(view.root, scan) for name in (look.source, look.target)
                      if (scan := view.scans.get(name)) is not None)
-        return view.adjustment_id, view.settings.rules, tuple((path, _file_version(path)) for path in paths)
+        return (view.adjustment_id, view.settings.rules, look.icp.tobytes(),
+                tuple((path, _file_version(path)) for path in paths))
 
-    def _present(self, request, result, transforms, notice, look, current):
+    def _present(self, request, result, transforms, look, current):
         view = self.window.register_panes.face_review
         face, gaps, to_world = result
         view.show_review(look, request.index, request.placement, face, gaps, request.solution, to_world,
                          transforms=transforms)
         view.mark_current(current)
-        self._shown = request, result, transforms, notice
 
     def _selected_is_current(self, request):
         return (self.window.project_state.selections.get("review") == request.selection
                 and self.positions.is_current(request.look))
 
     def _show_selected(self, request, result, transforms, notice):
-        self._present(request, result, transforms, notice, self.positions.look_result, True)
+        self._present(request, result, transforms, self.positions.look_result, True)
         self.window.dockset.raise_("review")
         self.window.status(f"face {LABELS[request.index]} of {request.look.source} ↔ "
                            f"{request.look.target}: reviewed ({request.placement}){notice}")
@@ -159,7 +148,7 @@ class ReviewOperations:
         window = self.window
         view = window.register_panes.face_review
         current = view.current and self.positions.is_current(request.look)
-        self._present(request, result, transforms, notice, self.positions.look_result if current else request.look, current)
+        self._present(request, result, transforms, self.positions.look_result if current else request.look, current)
         window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}")
 
 

@@ -67,6 +67,36 @@ def test_rechecks_the_input_version_at_delivery(work, qtbot):
     assert applied == []
 
 
+def test_reuses_adopted_results_for_recent_selections(work, qtbot):
+    queue, state, _ = work
+    applied = []
+    computed = []
+
+    for selection in ("first", "second", "first"):
+        inputs = state.request("look", (selection,), ("original",))
+        queue.submit("look", lambda _, name=selection: computed.append(name) or name,
+                     applied.append, inputs=inputs, reuse=True)
+        qtbot.waitUntil(lambda: not queue.active)
+
+    assert computed == ["first", "second"]
+    assert applied == ["first", "second", "first"]
+
+
+def test_result_reuse_checks_the_current_input_version(work, qtbot):
+    queue, state, _ = work
+    applied = []
+    versions = ["original"]
+    inputs = state.request("look", versions=tuple(versions))
+    queue.submit("look", lambda _: 1, applied.append, inputs=inputs, reuse=True, versions=lambda: tuple(versions))
+    qtbot.waitUntil(lambda: not queue.active)
+
+    versions[0] = "replaced"
+    queue.submit("look", lambda _: 2, applied.append, inputs=inputs, reuse=True, versions=lambda: tuple(versions))
+    qtbot.waitUntil(lambda: not queue.active)
+
+    assert applied == [1]
+
+
 def test_read_result_waits_until_editing_ends(work, qtbot):
     queue, _, _ = work
     applied = []

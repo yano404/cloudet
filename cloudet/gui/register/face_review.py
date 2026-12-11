@@ -146,6 +146,9 @@ class FaceReviewView(QWidget):
                                 f"the source placed by this overlap's ICP (one transform from all the points the ICP "
                                 f"used, not fitted to this face), the target as solution {solution}")
                              + "\nd: over the whole face (the faces' table: over the ICP's points)")
+        if self.review.face is face:
+            self._update_heading()
+            return
         gaps = dict(gaps) if isinstance(gaps, dict) else {g.scan: g for g in gaps}
         self.review.show(face, gaps, scans=[look.target, look.source], transforms=transforms,
                          to_world=to_world)

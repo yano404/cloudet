@@ -1,5 +1,6 @@
 """Run requests off thread and deliver current results outside an edit."""
 
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -20,6 +21,7 @@ from .workers import Worker
 _DELIVER_DURING_EDIT = frozenset({
     JobPurpose.OPERATION_STEP, JobPurpose.PICK_INDEX, JobPurpose.DISPLAY_POINTS, JobPurpose.MARKER_VIEWS,
 })
+_RETAINED_RESULTS_PER_COMMAND = 3  # Revisit a few selections without retaining all their point arrays.
 
 
 @dataclass(frozen=True, eq=False)
@@ -39,6 +41,12 @@ class _Request:
 class _Ticket:
     inputs: object
     generation: int
+
+
+@dataclass(frozen=True, eq=False)
+class _SavedResult:
+    inputs: object
+    value: object
 
 
 class JobRequests:
@@ -132,6 +140,7 @@ class JobQueue:
         self._closed = closed
         self._changed = changed
         self._named = {}
+        self._saved = {}
         self._requests = []
         self._completed = []
         self._edit_depth = 0
@@ -160,8 +169,8 @@ class JobQueue:
         return lane
 
     def submit(self, name, calculate, done, *, inputs=None, on_finished=None, on_error=None,
-               error_label=None, queue=True, versions=None, current=None, on_outdated=None):
-        """Start a named command or retain only its latest replacement."""
+               error_label=None, queue=True, versions=None, current=None, on_outdated=None, reuse=False):
+        """Start a named command, optionally reusing a recently adopted result for the same inputs."""
         lane = self._named.get(name)
         if lane is None:
             lane = self.latest(
@@ -174,11 +183,32 @@ class JobQueue:
             raise UserError(f"{name} is running already")
         if inputs is None:
             inputs = self._project.request(name)
+        if reuse:
+            results = self._saved.setdefault(name, deque(maxlen=_RETAINED_RESULTS_PER_COMMAND))
+            saved = next((result for result in reversed(results) if result.inputs == inputs), None)
+            if saved is not None and self.accepts(inputs, versions) and (
+                    current is None or current()):
+                lane.cancel()
+                results.remove(saved)
+                results.append(saved)
+                try:
+                    done(saved.value)
+                finally:
+                    if on_finished is not None:
+                        on_finished()
+                return
+            done = partial(self._save_result, results, inputs, done)
         idle = lane.worker is None
         lane.request(_Request(calculate, done, inputs, on_finished, on_error, error_label or name,
                               versions, current, on_outdated))
         if idle:
             self._changed()
+
+    @staticmethod
+    def _save_result(results, inputs, done, value):
+        done(value)
+        if value is not None:
+            results.append(_SavedResult(inputs, value))
 
     def _named_current(self, request):
         return self.accepts(request.inputs, request.versions) and (request.current is None or request.current())
@@ -249,6 +279,7 @@ class JobQueue:
 
     def close(self):
         """Stop the project's work and wait for it before releasing the window."""
+        self._saved.clear()
         for lane in self._requests:
             lane.cancel()
         workers = self._parent.findChildren(Worker)
