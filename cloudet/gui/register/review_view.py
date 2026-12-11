@@ -20,7 +20,6 @@ class ReviewView:
                                  lambda u, v: guard(lambda: self.select_at(u, v)),
                                  lambda scan: guard(lambda: self.choose(scan)))
         self.zoom_view = ReviewZoom(self.data, colour, point_size)
-        self.zoom = self.zoom_view.zoom
         self.controls = ReviewControls(self, self.plots, self.data, guard)
         self.controls.zoom_settings.setEnabled(self.zoom is not None)
         self._build_widget(self.zoom_view.widget)
@@ -57,6 +56,11 @@ class ReviewView:
         self.body_split.setStretchFactor(0, 2)
         self.body_split.setStretchFactor(1, 3)
         outer.addWidget(self.body_split, 1)
+
+    @property
+    def zoom(self):
+        """Return the canvas while the Review view owns it."""
+        return self.zoom_view.zoom
 
     @property
     def face(self):

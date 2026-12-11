@@ -1,7 +1,7 @@
 """Mount embedded VTK views with local error handling and visibility control."""
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QPlatformSurfaceEvent
 from PySide6.QtWidgets import QLabel
 
 from .errors import report_exception
@@ -34,21 +34,42 @@ def create_render_view(parent, **options):
 
         def render(self):
             # Qt delivers to the canvas thread without PyVistaQt's extra Darwin emitter thread.
-            if not self._closing_canvas:
+            if self._can_draw():
                 self.render_signal.emit()
 
+        def _can_draw(self):
+            return not self._closing_canvas and (self._visibility is None or self._visibility.ready)
+
         def paintEvent(self, event):  # noqa: N802 (Qt)
-            if not self._closing_canvas:
+            if self._can_draw():
                 super().paintEvent(event)
 
         def resizeEvent(self, event):  # noqa: N802 (Qt)
             if not self._closing_canvas:
                 super().resizeEvent(event)
 
+        def CreateTimer(self, caller, event):  # noqa: N802 (VTK)
+            if not self._closing_canvas:
+                super().CreateTimer(caller, event)
+
+        def TimerEvent(self):  # noqa: N802 (VTK)
+            if self._can_draw():
+                super().TimerEvent()
+
+        def CursorChangedEvent(self, caller, event):  # noqa: N802 (VTK)
+            if not self._closing_canvas:
+                super().CursorChangedEvent(caller, event)
+
+        def ShowCursor(self):  # noqa: N802 (VTK)
+            # VTK defers cursor updates until after the observer has returned.
+            if self._can_draw():
+                super().ShowCursor()
+
         def close(self):
             if self._closing_canvas:
                 return
             self._closing_canvas = True
+            self.DestroyTimer(None, None)
             if self._visibility is not None:
                 self._visibility.stop()
                 self.setUpdatesEnabled(False)
@@ -107,6 +128,8 @@ class _RenderVisibility(QObject):
     def __init__(self, plotter):
         super().__init__(plotter)
         self.plotter = plotter
+        self._surface = CocoaSurfaceBinding(plotter) if QGuiApplication.platformName() == "cocoa" else None
+        self.ready = False
         # Scene updates request a render. On macOS PyVistaQt delivers these
         # through a queued signal, including requests made just before Hide.
         self.auto_update = plotter.render_timer.isActive()
@@ -118,6 +141,7 @@ class _RenderVisibility(QObject):
         self._set_visible(False)
 
     def _set_visible(self, visible: bool) -> None:
+        self.ready = visible
         if self.auto_update:
             if visible:
                 self.plotter.render_timer.start()
@@ -128,12 +152,36 @@ class _RenderVisibility(QObject):
             self.plotter.iren.interactor.SetEnableRender(visible)
 
     def eventFilter(self, obj, event):  # noqa: N802 (Qt)
-        if event.type() == QEvent.Hide:
+        kind = event.type()
+        if kind == QEvent.Hide or (kind == QEvent.PlatformSurface and
+                                  event.surfaceEventType() == QPlatformSurfaceEvent.SurfaceAboutToBeDestroyed):
             self._set_visible(False)
-        elif event.type() == QEvent.Show:
-            self._set_visible(True)
-            self.plotter.update()
+        elif kind == QEvent.Show or (self._surface is not None and kind in (QEvent.WinIdChange, QEvent.PlatformSurface)):
+            self._set_visible(False)
+            if self.plotter.isVisible() and (self._surface is None or self._surface.bind()):
+                self._set_visible(True)
+                self.plotter.update()
         return False
+
+
+class CocoaSurfaceBinding:
+    """Keep VTK attached to the canvas's current NSView across native window changes."""
+
+    def __init__(self, plotter):
+        self.plotter = plotter
+        self.identity = plotter.internalWinId()
+
+    def bind(self):
+        """Rebind only after Qt has a native surface, while drawing is disabled."""
+        identity = self.plotter.internalWinId()
+        if not identity:
+            return False
+        if identity != self.identity:
+            render_window = self.plotter.GetRenderWindow()
+            render_window.Finalize()
+            render_window.SetWindowInfo(str(identity))
+            self.identity = identity
+        return True
 
 
 def mount_render_view(parent, layout, configure, *, name, **options):
