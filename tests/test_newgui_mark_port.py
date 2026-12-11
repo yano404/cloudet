@@ -63,6 +63,28 @@ def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
     assert host.edits.active_group_id == gid and host.edits.focus_kind == "circle" and host.edits.circle_index == 0
 
 
+
+@pytest.mark.parametrize("binary", [True, False])
+def test_add_scans_refuses_a_truncated_cloud(mark_window, tmp_path, monkeypatch, binary):
+    import numpy as np
+    from PySide6.QtWidgets import QFileDialog
+
+    from cloudet.core.plyio import write_ply_xyz
+
+    path = tmp_path / "incomplete.ply"
+    write_ply_xyz(path, np.array([[1., 2., 3.], [4., 5., 6.]]), binary=binary)
+    content = path.read_bytes()
+    path.write_bytes(content[:-1] if binary else b"".join(content.splitlines(keepends=True)[:-1]))
+    catalog = mark_window.project_state.view.root / "scans.json"
+    before = catalog.read_bytes()
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_: ([str(path)], ""))
+
+    mark_window.mark_page.scan_import.add_files_action.trigger()
+
+    assert "PLY truncated" in mark_window.statusBar().currentMessage()
+    assert catalog.read_bytes() == before
+
+
 def test_save_shortcut_follows_mark_workspace(mark_window, qtbot, monkeypatch):
     from PySide6.QtCore import Qt
 

@@ -320,14 +320,29 @@ def read_ply_count(path: str | Path) -> int:
         return _parse_header(f)[1]
 
 
+def _check_ascii_payload(stream, n_vertex, columns):
+    read = 0
+    for line in stream:
+        fields = line.partition(b"#")[0].split()
+        if not fields:
+            continue
+        if len(fields) < columns:
+            raise InvalidPointCloud(f"ascii PLY truncated at vertex {read + 1}")
+        read += 1
+        if read == n_vertex:
+            return
+    raise InvalidPointCloud(f"ascii PLY truncated: got {read} vertices, expected {n_vertex}")
+
+
 def check_ply(path: str | Path) -> int:
-    """Number of vertices of a PLY file; raises if the header cannot be read
-    or a binary payload is shorter than the header says (header only)."""
+    """Read the vertex count and verify that the file contains the declared vertex records."""
     path = Path(path)
-    with open(path, "rb") as f:
-        fmt, n_vertex, props, offset = _parse_header(f)
-    if fmt == "binary_little_endian":
-        _check_binary_payload(path, offset, n_vertex, _vertex_dtype(props).itemsize)
+    with path.open("rb") as stream:
+        fmt, n_vertex, props, offset = _parse_header(stream)
+        if fmt == "ascii":
+            _check_ascii_payload(stream, n_vertex, len(props))
+        else:
+            _check_binary_payload(path, offset, n_vertex, _vertex_dtype(props).itemsize)
     return n_vertex
 
 

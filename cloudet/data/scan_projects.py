@@ -13,7 +13,7 @@ import numpy as np
 from cloudet.data.cache_paths import cache_dir
 from cloudet.data.files import project_write_lock_path, project_writer
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.core.plyio import read_ply_count, read_ply_xyz
+from cloudet.core.plyio import check_ply, read_ply_count, read_ply_xyz
 from cloudet.data.layout import scan_dir
 from cloudet.data.osfiles import copy_tree, glob_files, list_dir
 from cloudet.data.scans import (
@@ -85,7 +85,7 @@ def propose_scans(
     Ids come from the file names (see ``scan_set_from_files``), made unique
     against ``existing``; files already in ``existing`` are skipped. The
     first scan of an empty project is the fixed one. ``n_points`` is read
-    from the PLY headers.
+    from the PLY headers and checked against the payload.
     """
     root = Path(root)
     existing = existing or ScanSet()
@@ -106,9 +106,9 @@ def propose_scans(
         used.add(sid)
         path = resolve_cloud_path(root, s)
         try:
-            n = read_ply_count(path)
-        except (OSError, ValueError, KeyError) as e:
-            raise ValueError(f"{path.name}: not a readable PLY ({e})") from e
+            n = check_ply(path)
+        except (OSError, ValueError, KeyError) as error:
+            raise CalculationRefused(f"{path.name}: not a readable PLY ({error})") from error
         out.append(replace(s, id=sid, n_points=n))
     return out
 
