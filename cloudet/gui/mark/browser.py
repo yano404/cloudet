@@ -394,7 +394,7 @@ class Browser:
         self.save_all_btn = QPushButton("Save All")
         self.save_all_btn.setObjectName("primaryBtn")
         self.save_all_btn.setToolTip(
-            "Save groups for every dirty scan (Ctrl+S). "
+            "Save groups for every scan with unsaved changes (Ctrl+S). "
             "In a multi-scan project, visited scans kept in the session are "
             "written too — not only the open one."
         )

@@ -41,6 +41,7 @@ def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
     assert win.state.open_scan == "scan_6" and len(win.edits.groups) == 1
     assert load_scan_docs(root, "scan_5") == []  # not on disk yet
     assert win.scans_panel.has_dirty_groups()  # scan_5 still dirty in session
+    assert scan_rows(win)["scan_5"].text(1) == "1 markers · unsaved"
 
     # Back to scan_5 restores the session edit.
     open_scan(win, "scan_5")

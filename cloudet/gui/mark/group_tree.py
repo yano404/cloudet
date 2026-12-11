@@ -149,6 +149,7 @@ class GroupTree(QObject):
                     self.tree.addTopLevelItem(item)
                 item.setExpanded(True)
             self._restore_tree_selection()
+        self.tree.setColumnWidth(0, max(self.tree.columnWidth(0), self.tree.sizeHintForColumn(0)))
         self.update_actions()
         # Marker table refresh is owned by switch / save paths — not every
         # tree rebuild (that was re-reading every scan's JSON twice).
@@ -158,7 +159,7 @@ class GroupTree(QObject):
         """Summarise the stickers and cones associated with one scan."""
         count = self.win.scan_markers.count(scan_id)
         dirty = self.win.outer.project_state.mark.is_dirty(scan_id)
-        return f"{count} markers" + (" · dirty" if dirty else "")
+        return f"{count} markers" + (" · unsaved" if dirty else "")
 
     def _add_scan_items(self):
         """Multi-scan Browser: a row per scan (closed ones with their saved groups); returns the open scan's row."""
