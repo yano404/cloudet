@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from cloudet.core.calculation_errors import DegenerateGeometry
+from cloudet.core.se3 import make_transform
 from cloudet.measure.geometry import Line
 from cloudet.core.plane import Plane
 
@@ -273,6 +274,15 @@ class RigidFrame:
     def apply_direction(self, direction) -> np.ndarray:
         d = np.asarray(direction, dtype=np.float64).reshape(3)
         return self.rotation @ d
+
+    def inverse_direction(self, direction) -> np.ndarray:
+        """Map a displayed direction back to survey coordinates."""
+        return self.rotation.T @ direction
+
+    def place_transforms(self, transforms) -> dict:
+        """Express each scan's placement in the display coordinate system."""
+        view = make_transform(self.rotation, -self.rotation @ self.origin)
+        return {scan: view @ pose for scan, pose in transforms.items()}
 
     def apply_plane(self, plane: Plane) -> Plane:
         n = np.asarray(plane.normal, dtype=np.float64).reshape(3)

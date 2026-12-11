@@ -1,0 +1,139 @@
+"""Read the values, units and uncertainty components of a recorded assembly."""
+
+from dataclasses import dataclass
+from math import radians
+
+import numpy as np
+
+from cloudet.measure.face_covariance import MICRO_UNITS_PER_MILLI_UNIT
+from cloudet.measure.ops import RECIPE_OPERAND_KEYS
+
+
+MICRORADIANS_PER_RADIAN = 1_000_000  # A small direction change is in radians.
+MICRORADIANS_PER_DEGREE = radians(1) * MICRORADIANS_PER_RADIAN  # The angle operations use degrees.
+ASSEMBLY_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
+
+
+@dataclass(frozen=True)
+class AssemblyRow:
+    """One construction or dimension displayed from a complete result."""
+
+    identity: str
+    name: str
+    kind: str
+    sources: tuple[str, ...]
+    values: tuple[float, ...]
+    unit: str
+    uncertainty: dict[str, tuple[float, ...]]
+    sigma_units: tuple[str, ...]
+    relative_to: str
+    geometry: dict | None = None
+    warning: str = ""
+    nominal: bool = False
+
+    @property
+    def measurement(self):
+        """Whether this row represents a relative length or angle."""
+        return self.kind in ("distance", "angle")
+
+
+def _scalar_errors(result, scale, component=0):
+    return {name: (float(part["sigma"][component]) * scale,) for name in ASSEMBLY_COMPONENTS
+            if (part := result.get("uncertainty", {}).get(name)) is not None}
+
+
+def _largest_direction_error(covariance):
+    symmetric = (covariance + covariance.T) / 2
+    return float(np.sqrt(max(0, np.linalg.eigvalsh(symmetric)[-1]))) * MICRORADIANS_PER_RADIAN
+
+
+def _geometry_errors(kind, result, components):
+    errors = {}
+    for name in ASSEMBLY_COMPONENTS:
+        part = result.get("uncertainty", {}).get(name)
+        if part is None:
+            continue
+        sigma = tuple(float(part["sigma"][index]) * MICRO_UNITS_PER_MILLI_UNIT for index in components)
+        if kind != "point":
+            directions = (slice(0, 3) if kind == "plane" else slice(3, 6))
+            covariance = np.asarray(part["covariance"], dtype=float)
+            sigma += (_largest_direction_error(covariance[directions, directions]),)
+        errors[name] = sigma
+    return errors
+
+
+def _geometry_row(identity, result, kind, relative_to):
+    if kind == "plane":
+        normal, offset = np.asarray(result["normal"]), result["d"]
+        geometry = {"point_xyz_mm": (-offset * normal).tolist(), "normal": normal.tolist()}
+        unit, components, sigma_units = "mm", (3,), ("µm", "µrad")
+        values = (offset,)
+    elif kind == "line":
+        geometry = {"point_xyz_mm": result["point"], "direction": result["direction"]}
+        unit, components, sigma_units = "mm", (0, 1, 2), ("µm", "µm", "µm", "µrad")
+        values = tuple(result["point"])
+    else:
+        geometry = {"xyz_mm": result["xyz"]}
+        unit, components, sigma_units = "mm", (0, 1, 2), ("µm", "µm", "µm")
+        values = tuple(result["xyz"])
+    return AssemblyRow(identity, identity, kind, tuple(result.get("parents", ())), values, unit,
+                       _geometry_errors(kind, result, components), sigma_units, relative_to, geometry=geometry)
+
+
+def _measurement_row(result, *, name=None, sources=None, nominal=False):
+    kind = "distance" if result["unit"] == "mm" else "angle"
+    length = kind == "distance"
+    scale = MICRO_UNITS_PER_MILLI_UNIT if length else MICRORADIANS_PER_DEGREE
+    if sources is None:
+        sources = tuple(result[key] for key in RECIPE_OPERAND_KEYS if key in result)
+    return AssemblyRow(result["id"], name or result.get("label", result["id"]), kind, sources,
+                       (result["value"],), "mm" if length else "°", _scalar_errors(result, scale),
+                       ("µm" if length else "µrad",), "difference (shared errors cancel)", nominal=nominal)
+
+
+def _centre_rows(shortcut, points, measures, frame):
+    hidden = set()
+    rows = []
+    for axis in shortcut["axes"]:
+        letter = axis["axis"]
+        quantity = f"{shortcut['object']} centre {letter}"
+        origin = tuple(axis["from"])
+        point = points.get(axis.get("center"))
+        nominal = "nominal_offset_mm" in axis
+        if point is None:
+            rows.append(AssemblyRow(axis.get("center", quantity), quantity, "centre", origin, (), "mm", {}, ("µm",),
+                                    frame, warning=axis.get("reason", "opposite face geometry unavailable")))
+        else:
+            component = "xyz".index(letter)
+            rows.append(AssemblyRow(axis["center"], quantity, "centre", origin, (point["xyz"][component],), "mm",
+                                    _scalar_errors(point, MICRO_UNITS_PER_MILLI_UNIT, component), ("µm",), frame,
+                                    geometry={"xyz_mm": point["xyz"]}, nominal=nominal))
+        if size := measures.get(axis.get("size")):
+            rows.append(_measurement_row(size, name=f"{shortcut['object']} width {letter}", sources=origin, nominal=nominal))
+        hidden.update(axis.get("operations", ()))
+    return rows, hidden
+
+
+def assembly_rows(record, *, include_helpers=False):
+    """Present the saved assembly without re-evaluating a construction or a covariance."""
+    if record is None or not record.is_current:
+        return ()
+    assembly = record.body["assembly"]
+    recipe = assembly["recipe"]
+    frame = "photogrammetry frame" if record.body["frame"] == "photogrammetry" else "survey frame (laser only)"
+    estimates = {row["id"]: row for row in assembly["measurements"]}
+    rows = []
+    hidden = set()
+    for shortcut in recipe.get("centre_sizes", {}).values():
+        centres, used = _centre_rows(shortcut, assembly["points"], estimates, frame)
+        rows.extend(centres)
+        hidden.update(used)
+    if include_helpers:
+        hidden = set()
+        rows = [row for row in rows if not row.measurement]
+    for kind in ("plane", "line", "point"):
+        for identity, value in assembly[kind + "s"].items():
+            if identity not in hidden and identity not in recipe.get("faces", {}):
+                rows.append(_geometry_row(identity, value, kind, frame))
+    rows.extend(_measurement_row(value) for name, value in estimates.items() if name not in hidden)
+    return tuple(rows)

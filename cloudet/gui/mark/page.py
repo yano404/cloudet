@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from functools import partial
 from typing import Callable
 
 from PySide6.QtCore import QEvent, Qt, QTimer
@@ -47,10 +46,7 @@ class MarkPage(QWidget):
 
     def run_mark_operation(self, steps):
         """Submit a work sequence through the Mark edit boundary."""
-        self.outer.job_queue.sequence.start(
-            "mark operation", steps, snapshot=self.mark_operation_snapshot,
-            apply=partial(self.outer.guard, workspace="mark", completing=True),
-        )
+        self.outer.run_steps("mark operation", steps, workspace="mark", snapshot=self.mark_operation_snapshot)
 
     def __init__(self, outer):
         super().__init__(outer.pages)

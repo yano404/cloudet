@@ -1,16 +1,21 @@
 """Calculate and publish a complete survey result for a project."""
 
 from dataclasses import dataclass
+from copy import deepcopy
 from pathlib import Path
 
 from cloudet.data.files import capture_reads, project_writer
+from cloudet.data.formats import RECIPE, store_payload
 from cloudet.measure.geometry_records import load_recipe
 from cloudet.measure.measure_records import load_active_survey, save_measure_results
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
+
+SURVEY_RECIPE = Path("objects", "measure_recipe.json")
 
 
 @dataclass(frozen=True)
@@ -39,7 +44,7 @@ def run_survey(project, *, solution="", recipe_path=None, required_face=None) ->
     if not root.is_dir():
         raise InvalidMeasurement(f"project directory does not exist: {root}")
     with project_writer(root), capture_reads(include_missing=True) as records:
-        selected = root / "objects" / "measure_recipe.json" if recipe_path is None else Path(recipe_path)
+        selected = root / SURVEY_RECIPE if recipe_path is None else Path(recipe_path)
         location = RecipeLocation.capture(selected)
         recipe = _assembly_recipe(location, optional=recipe_path is None)
         measured = measure_survey(root, solution=solution)
@@ -55,14 +60,28 @@ def run_survey(project, *, solution="", recipe_path=None, required_face=None) ->
 def refit_active_survey(project, *, stale_solution=None):
     """Update the active survey, optionally only if a named adjustment has stale results."""
     with project_writer(project):
-        recipe_path = None
+        record = load_active_survey(project)
         if stale_solution is not None:
-            record = load_active_survey(project)
             if record is None or record.is_current or record.solution.identity != stale_solution:
                 return record
-            recipe_path = _stored_recipe(project, record)
+        recipe_path = _stored_recipe(project, record) if record is not None else None
         run_survey(project, recipe_path=recipe_path)
         return load_active_survey(project)
+
+
+def save_survey_recipe(project, previous, recipe):
+    """Save the project recipe if the unchanged displayed result is still active."""
+    root = Path(project).resolve(strict=True)
+    with project_writer(root):
+        active = load_active_survey(root)
+        if active is None or not active.is_current or active != previous:
+            raise InvalidMeasurement("The measured inputs changed. Open Build again before saving the recipe.")
+        recipe = deepcopy(recipe)
+        check_recipe(recipe)
+        destination = root / SURVEY_RECIPE
+        if not destination.parent.resolve().is_relative_to(root):
+            raise InvalidMeasurement("The project recipe folder points outside the project.")
+        return store_payload(destination, RECIPE, recipe, root=root, backup_previous=True)
 
 
 def _stored_recipe(project, record):
@@ -71,7 +90,7 @@ def _stored_recipe(project, record):
             path = Path(item["recipe_selection"])
             if path.is_absolute():
                 raise InvalidMeasurement("The saved recipe selection is not project-relative.")
-            if path == Path("objects", "measure_recipe.json"):
+            if path == SURVEY_RECIPE:
                 return None
             return Path(project) / path
     return None

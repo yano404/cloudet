@@ -56,7 +56,7 @@ class PickOperations:
     def start(self):
         """Read the active viewport and begin one input-owning Pick."""
         self.window.files.require_editable()
-        ray = self.window.view3d.pointer_ray()
+        ray = self.page.survey_ray()
         placed = self.page.placed
         revision = self.window.project_state.view
         display = {scan: placed.points[scan] for scan in placed.scans_shown if scan in placed.points}
@@ -64,17 +64,13 @@ class PickOperations:
             raise UserError("Place the pointer on a visible scan and press P.")
         if len(display) != len(placed.scans_shown):
             raise UserError("Wait for the visible scans to finish loading.")
-        poses = (dict.fromkeys(display, np.eye(4)) if placed.content.own_axes else
-                 {scan: revision.transforms[scan] for scan in display})
+        survey_poses = self.page.survey_poses()
+        poses = {scan: survey_poses[scan] for scan in display}
         view = PickView(ray, revision.root, display, poses, revision.input_revision,
                         revision.settings.detection.local_radius_mm)
         self.window.status_now("Picking the surface from the visible scans …", workspace="measure")
-        queue = self.window.job_queue
-        queue.sequence.start(
-            "Measure Pick", self._steps(view, self.controls.destination.currentData()),
-            snapshot=lambda: self.window.project_state.view.input_revision,
-            apply=lambda deliver: self.window.guard(deliver, workspace="measure", completing=True),
-        )
+        self.window.run_steps("Measure Pick", self._steps(view, self.controls.destination.currentData()),
+                              workspace="measure")
 
     def _steps(self, view, destination):
         ray, root = view.ray, view.root

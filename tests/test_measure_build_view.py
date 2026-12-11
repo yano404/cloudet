@@ -1,0 +1,97 @@
+"""Exercise the Build controls through the shared survey entry point."""
+
+import pytest
+import numpy as np
+from PySide6.QtWidgets import QDialog
+
+from cloudet.gui.common.viewport import PointerRay
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.survey_workflow import run_survey
+from register_testbed import open_window
+from survey_testbed import opposing_faces_project
+
+
+pytestmark = pytest.mark.rendering
+
+
+@pytest.fixture
+def assembly(tmp_path, qtbot):
+    opposing_faces_project(tmp_path)
+    run_survey(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        page.browser.tree.setCurrentItem(page.browser.items["object", "housing"])
+        window.dockset.raise_("measure_build")
+        qtbot.waitUntil(page.assembly.build.centre.isEnabled)
+        yield window, tmp_path
+
+
+def _build(window, qtbot, monkeypatch):
+    monkeypatch.setattr(window, "run_dialog", lambda dialog: QDialog.Accepted)
+    window.measure_page.assembly.build.centre.click()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+
+def test_the_shortcut_builds_the_axes_that_have_faces(assembly, qtbot, monkeypatch):
+    window, root = assembly
+    _build(window, qtbot, monkeypatch)
+
+    build = window.measure_page.assembly.build
+    assert build.table.item(0, 0).text() == "Housing centre x"
+    assert load_active_survey(root).body["assembly"]["measurements"][0]["value"] == pytest.approx(30., abs=.001)
+
+
+def test_the_construction_menu_uses_the_shared_operands(assembly, qtbot, monkeypatch):
+    window, root = assembly
+
+    def enter(dialog):
+        dialog.name.setText("Inspection limit")
+        dialog.operands["plane"].setCurrentIndex(1)
+        dialog.scalars["distance_mm"].setValue(2.5)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window, "run_dialog", enter)
+    actions = window.measure_page.assembly.build.construct.menu().actions()
+    actions[0].trigger()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    assert "Inspection limit" in load_active_survey(root).body["assembly"]["planes"]
+
+
+def _align(window, qtbot, monkeypatch):
+    def enter(dialog):
+        dialog.enabled.setChecked(True)
+        dialog.axis.setCurrentIndex(1)
+        dialog.origin.setCurrentIndex(1)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window, "run_dialog", enter)
+    window.measure_page.assembly.build.frame.click()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+
+def test_the_display_frame_keeps_the_measured_distance(assembly, qtbot, monkeypatch):
+    window, root = assembly
+    _build(window, qtbot, monkeypatch)
+    before = load_active_survey(root).body["assembly"]["measurements"][0]["value"]
+    _align(window, qtbot, monkeypatch)
+
+    record = load_active_survey(root)
+    assert record.body["assembly"]["aligned"] is not None
+    assert record.body["assembly"]["measurements"][0]["value"] == before
+
+
+def test_picking_in_display_axes_uses_the_survey_ray(assembly, qtbot, monkeypatch):
+    window, _ = assembly
+    _build(window, qtbot, monkeypatch)
+    _align(window, qtbot, monkeypatch)
+    page = window.measure_page
+    frame = page.display_axes
+    origin, direction, up = np.array([12., 20., 30.]), np.array([1., 0., 0.]), np.array([0., 0., 1.])
+    displayed = PointerRay(frame.apply_points(origin), frame.apply_direction(direction), frame.apply_direction(up))
+    monkeypatch.setattr(window.view3d, "pointer_ray", lambda: displayed)
+
+    ray = page.survey_ray()
+
+    np.testing.assert_allclose(np.stack((ray.origin, ray.direction, ray.up)), np.stack((origin, direction, up)), atol=1e-12)

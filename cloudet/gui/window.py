@@ -333,6 +333,13 @@ class NewWindow(QMainWindow):
         scope = entry.command_scope if entry is not None else nullcontext
         return self.actions.run(fn, status_line=status, scope=scope, completing=completing, on_blocked=self._show_busy)
 
+    def run_steps(self, name, steps, *, workspace, snapshot=None):
+        """Start a window operation with the page's guard and input revision."""
+        if snapshot is None:
+            snapshot = lambda: self.project_state.view.input_revision
+        self.job_queue.sequence.start(name, steps, snapshot=snapshot,
+                                      apply=partial(self.guard, workspace=workspace, completing=True))
+
     @contextmanager
     def _display_edit(self):
         with self.job_queue.editing(), self.view3d.rendering_held():

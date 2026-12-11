@@ -3,18 +3,21 @@
 from dataclasses import replace
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
+from cloudet.core.se3 import make_transform
 from cloudet.data.files import project_reader
 from cloudet.data.objects import Objects, load_objects
 from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.scene_content import CameraFit, CloudMark, LabelledPoint, SceneContent
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
+from cloudet.gui.measure.build_operations import BuildOperations
 from cloudet.gui.measure.face_details import FaceDetails
 from cloudet.gui.measure.next_pick import NextPick
 from cloudet.gui.measure.object_operations import ObjectOperations
 from cloudet.gui.measure.pick_operations import PickOperations
 from cloudet.gui.measure.pick_settings import PickSettings
+from cloudet.measure.frame import RigidFrame
 
 
 PANE_TITLES = {
@@ -38,12 +41,15 @@ class MeasurePage(QWidget):
         self.window = window
         self.placed = placed
         self.objects = Objects()
+        self.display_axes = None
+        self._display_signature = None
         self.settings = PickSettings(window)
         self.browser = MeasureBrowser(self.settings, placed.colour, self.select)
-        self.faces = FaceDetails(window, self.apply_objects, self.show_fit_usage, self._show_review_marks)
+        self.faces = FaceDetails(window, self.apply_objects, self.show_fit_usage, self._show_review_marks, self.focus)
         self.next_pick = NextPick()
         self.edits = ObjectOperations(self)
         self.picks = PickOperations(self)
+        self.assembly = BuildOperations(self)
         self.faces.review.open_scan.connect(self._open_scan)
         self.faces.review.set_photo_use.connect(self._set_photo_use)
         layout = QVBoxLayout(self)
@@ -63,6 +69,10 @@ class MeasurePage(QWidget):
         self.selection.setWordWrap(True)
         self.selection.hide()
         layout.addWidget(self.selection)
+        self.nominal = QPushButton("Use nominal size…")
+        self.nominal.clicked.connect(self.assembly.build.centre_and_size)
+        self.nominal.hide()
+        layout.addWidget(self.nominal)
         layout.addWidget(self.faces.card)
         layout.addStretch(1)
         return panel
@@ -74,12 +84,12 @@ class MeasurePage(QWidget):
             "measure_card": self.card,
             "measure_residuals": self.faces.residuals,
             "measure_review": self.faces.review,
-            "measure_build": QWidget(),
-            "measure_dimensions": QWidget(),
+            "measure_build": self.assembly.build,
+            "measure_dimensions": self.assembly.dimensions,
         }
         for key, widget in panes.items():
             docks.add(key, PANE_TITLES[key], widget,
-                      scroll=key not in ("measure_browser", "measure_residuals", "measure_review"),
+                      scroll=key == "measure_card",
                       workspace="measure")
             self.window.view_controls.add_dock(key, PANE_TITLES[key])
 
@@ -127,7 +137,8 @@ class MeasurePage(QWidget):
             points = residuals.scan_points.get(source.index)
             if points is not None:
                 colour = self.placed.colour(source.scan)
-                clouds.append(CloudMark(source.index, points.xyz, colour, REVIEW_POINT_SIZE, front=True))
+                clouds.append(CloudMark(source.index, self._display_points(points.xyz), colour, REVIEW_POINT_SIZE,
+                                        front=True))
                 region = points, colour
         elif residuals is not None:
             names = [point.name for point in source.comparison.points] if source is not None else []
@@ -138,7 +149,7 @@ class MeasurePage(QWidget):
                 if points is not None:
                     selected = name == selected_point
                     colour = SELECTED_MARK_COLOUR if selected else PHOTO_MARK_COLOUR
-                    labels.append(LabelledPoint(name, points.xyz[0], colour, name if selected else "",
+                    labels.append(LabelledPoint(name, self._display_points(points.xyz[0]), colour, name if selected else "",
                                                 size=7 if selected else 4, symbol="circle", front=True))
                     photo_marks.append((points.uv[0], colour))
         self.faces.residuals.highlight_points(region, photo_marks)
@@ -149,14 +160,83 @@ class MeasurePage(QWidget):
                                         uniform_scan_colour=context))
 
     def _show_scans(self, view):
-        fixed = lone_scan(view.root, view.scans) if not view.transforms else None
-        placed = tuple(scan for scan in view.scans if scan.id in view.transforms or scan.id == fixed)
+        poses = self.survey_poses()
+        fixed = not view.transforms and bool(poses)
+        placed = tuple(scan for scan in view.scans if scan.id in poses)
         visible = tuple(scan.id for scan in placed if self.window.position_visibility.includes(scan.position_key))
         label = "scans shown: all" if visible and len(placed) == len(visible) else f"scans shown: {len(visible)}"
         fit = CameraFit.SCENE if self.placed.content is None else CameraFit.KEEP
         prefix = "scan's own axes · " if fixed else "registered · "
+        transforms = None
+        if self.display_axes is not None:
+            prefix = "display axes · "
+            transforms = self.display_axes.place_transforms(poses)
         self.placed.show_focus(SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit,
-                                            own_axes=fixed is not None, caption_prefix=prefix))
+                                            own_axes=fixed and transforms is None,
+                                            transforms=transforms, caption_prefix=prefix))
+
+    def survey_poses(self):
+        """Return placements used by measurement, including a lone unadjusted scan."""
+        view = self.window.project_state.view
+        if view.transforms:
+            return view.transforms
+        fixed = lone_scan(view.root, view.scans)
+        return {fixed: make_transform()} if fixed else {}
+
+    def _display_points(self, points):
+        return points if self.display_axes is None else self.display_axes.apply_points(points)
+
+    def focus(self, point):
+        """Focus on a point specified in the measured survey coordinates."""
+        self.window.view3d.focus_at(self._display_points(point))
+
+    def show_display_axes(self, enabled):
+        """Display the assembled coordinate frame with the same physical geometry."""
+        saved = self.faces.record
+        frame = saved.body["assembly"].get("frame") if enabled and saved is not None else None
+        signature = None if frame is None else (tuple(frame["origin_xyz"]), tuple(map(tuple, frame["rotation"])))
+        if self._display_signature == signature:
+            return
+        previous = self.display_axes
+        self._display_signature = signature
+        self.display_axes = None if frame is None else RigidFrame(*signature)
+        viewport = self.window.view3d
+        camera = viewport.camera_state()
+        with viewport.rendering_held():
+            self._show_scans(self.window.project_state.view)
+            self._show_review_marks(self.faces.map, *self.faces.review.highlighted())
+            if camera is not None:
+                viewport.restore_camera(replace(camera, position=self._camera_position(camera.position, previous)))
+
+    def _camera_position(self, position, previous):
+        eye, focus, up = position
+        if previous is not None:
+            eye, focus, up = previous.inverse_points(eye), previous.inverse_points(focus), previous.inverse_direction(up)
+        frame = self.display_axes
+        if frame is not None:
+            eye, focus, up = frame.apply_points(eye), frame.apply_points(focus), frame.apply_direction(up)
+        return tuple(map(tuple, (eye, focus, up)))
+
+    def survey_ray(self):
+        """Return the shared pointer ray expressed in the saved survey frame."""
+        ray = self.window.view3d.pointer_ray()
+        frame = self.display_axes
+        if ray is None or frame is None:
+            return ray
+        return replace(ray, origin=frame.inverse_points(ray.origin), direction=frame.inverse_direction(ray.direction),
+                       up=frame.inverse_direction(ray.up))
+
+    def show_construction(self, row):
+        """Label the selected constructed point or geometry anchor in the shared scene."""
+        content = self.placed.content
+        if content is None:
+            return
+        marks = ()
+        if row is not None and row.geometry:
+            point = row.geometry.get("xyz_mm", row.geometry.get("point_xyz_mm"))
+            marks = (LabelledPoint(row.identity, self._display_points(point), PHOTO_MARK_COLOUR, row.name,
+                                   size=7, symbol="circle", front=True),)
+        self.placed.restyle(replace(content, clouds=(), points=marks, uniform_scan_colour=None, fit=CameraFit.KEEP))
 
     def apply_objects(self, objects):
         """Refresh the Browser with the saved object assignments."""
@@ -168,6 +248,8 @@ class MeasurePage(QWidget):
     def show_fit_usage(self, record):
         """Mark the assigned sources represented in the current result."""
         self.browser.show_fit_usage(self.objects, record)
+        self.assembly.show_record(record)
+        self._update_nominal()
 
     def face_name(self, identity):
         """Describe the face in its object's scope."""
@@ -183,12 +265,14 @@ class MeasurePage(QWidget):
         self.edits.select(selection)
         text = ""
         face = None
+        owner_id = None
         title = ""
         if selection:
             kind, *key = selection
             if kind == "object":
                 owner = self.objects.object(key[0])
                 text = owner.name
+                owner_id = owner.id
             elif kind == "unassigned":
                 text = "Unassigned"
             else:
@@ -200,4 +284,12 @@ class MeasurePage(QWidget):
         self.browser.show_card(text.partition("\n")[0])
         self.selection.setText(text)
         self.selection.setVisible(bool(text) and face is None)
+        self.assembly.select_object(owner_id)
+        self._update_nominal()
         self.faces.select(face, title)
+
+    def _update_nominal(self):
+        self.nominal.setVisible(self.assembly.build.centre.isEnabled())
+        description = self.assembly.describe_object()
+        if description:
+            self.selection.setText(description)

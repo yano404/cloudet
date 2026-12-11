@@ -1,0 +1,63 @@
+"""Create survey geometry from explicit saved face choices."""
+
+import pytest
+
+from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
+from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from survey_testbed import opposing_faces_project
+
+
+@pytest.fixture
+def fitted(tmp_path):
+    opposing_faces_project(tmp_path)
+    run_survey(tmp_path)
+    record = load_active_survey(tmp_path)
+    choices = {choice.identity: choice for choice in available_geometry(record, {})}
+    return tmp_path, record, choices
+
+
+def _centre(fitted, *, nominal=None):
+    root, record, choices = fitted
+    opposite = None if nominal is not None else choices["right"]
+    pairs = (OppositeFaces("x", choices["left"], opposite, nominal), OppositeFaces("y", None, None),
+             OppositeFaces("z", None, None))
+    recipe = add_centre_sizes(recipe_from_result(record), "housing", "Housing", pairs)
+    save_survey_recipe(root, record, recipe)
+    run_survey(root)
+    return {row.name: row for row in assembly_rows(load_active_survey(root))}
+
+
+def test_centre_uses_the_chosen_opposite_faces(fitted):
+    rows = _centre(fitted)
+
+    assert rows["Housing centre x"].values[0] == pytest.approx(0, abs=.05)
+    assert rows["Housing width x"].values[0] == pytest.approx(30, abs=.001)
+
+
+def test_missing_side_leaves_the_axis_unmeasured(fitted):
+    rows = _centre(fitted)
+
+    row = rows["Housing centre y"]
+    assert not row.values and row.warning == "no opposite faces"
+
+
+def test_nominal_width_requires_an_explicit_offset(fitted):
+    rows = _centre(fitted, nominal=40.)
+
+    row = rows["Housing width x"]
+    assert row.nominal and row.values[0] == pytest.approx(40.)
+
+
+def test_authored_operations_bind_stable_face_ids(fitted):
+    root, record, choices = fitted
+    recipe = add_operation(recipe_from_result(record), action="offset", name="Clearance limit",
+                           choices={"plane": choices["left"]}, values={"distance_mm": 4.5})
+    save_survey_recipe(root, record, recipe)
+    run_survey(root)
+
+    assembled = load_active_survey(root).body["assembly"]
+    operand = assembled["recipe"]["construct"][0]["plane"]
+    assert assembled["recipe"]["faces"][operand] == {"face_id": "left"}

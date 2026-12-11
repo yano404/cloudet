@@ -12,6 +12,7 @@ from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.measure.face_residuals import read_face_residuals
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.review_sources import review_sources
+from cloudet.measure.survey_solution import displayed_adjustment_id
 from cloudet.measure.survey_workflow import refit_active_survey
 from cloudet.register.object_edits import edit_objects
 
@@ -19,12 +20,13 @@ from cloudet.register.object_edits import edit_objects
 class FaceDetails:
     """Adopt only fits and maps requested for the selected Measure inputs."""
 
-    def __init__(self, window, apply_objects, record_changed, show_marks):
+    def __init__(self, window, apply_objects, record_changed, show_marks, focus):
         self.window = window
         self.project = window.project_state
         self.apply_objects = apply_objects
         self.record_changed = record_changed
         self.show_marks = show_marks
+        self.focus = focus
         self.card = FaceCard()
         self.residuals = ResidualView()
         self.review = FaceReview()
@@ -36,8 +38,8 @@ class FaceDetails:
         self.review.selection_changed.connect(self._highlight_review)
         queue = window.job_queue
         self.record_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _cancelled: load_active_survey(*request.selection),
-            self._record_done, current=self.project.accepts, report_as="Measure results",
+            JobPurpose.REQUEST, lambda request: lambda _cancelled: load_active_survey(request.selection[0]),
+            self._record_done, current=self._record_current, report_as="Measure results",
         )
         self.map_reads = queue.latest(
             JobPurpose.FACE_MAP, lambda request: lambda _cancelled: read_face_residuals(*request.selection),
@@ -47,9 +49,16 @@ class FaceDetails:
     def reload(self):
         """Refresh the read-only result for the adjustment in use."""
         self.show_record(None)
-        request = self.project.request("measure results", (self.project.view.root,),
-                                       (self.project.view.input_revision,))
+        view = self.project.view
+        request = self.project.request("measure results", (view.root, self._adjustment_id()), (view.input_revision,))
         self.record_reads.request(request)
+
+    def _adjustment_id(self):
+        view = self.project.view
+        return displayed_adjustment_id(view.root, view.registration, view.scans)
+
+    def _record_current(self, request):
+        return self.project.accepts(request) and request.selection[1] == self._adjustment_id()
 
     def cancel_pending_reads(self):
         """Discard this selection's pending fits and residuals."""
@@ -62,7 +71,7 @@ class FaceDetails:
         if self.selection is not None and self.record is not None and self.record.is_current:
             face = self.record.face(self.selection[0].id)
             if face is not None and face.chart is not None:
-                self.window.view3d.focus_at(face.chart.origin)
+                self.focus(face.chart.origin)
 
     def select(self, face, title=""):
         """Show the selected face without fitting or editing project records."""
@@ -93,21 +102,20 @@ class FaceDetails:
         root = self.project.view.root
         self.map_reads.request(self.project.request("measure residuals", (root, self.record, face.id)))
 
-    def _record_done(self, _request, worker):
+    def _record_done(self, request, worker):
         if worker.error is not None:
             self.window.status(f"Could not read Measure results: {worker.error}", workspace="measure")
             return
         record = worker.result
+        if record is not None and record.solution.identity != request.selection[1]:
+            return
         self.show_record(record)
         if record is None or record.is_current or self.window.files.read_only:
             return
         root = self.project.view.root
         self.window.status("Measure inputs changed. Recalculating …", workspace="measure")
-        self.window.job_queue.sequence.start(
-            "Measure changed inputs", self._refit_stale_steps(root, record.solution.identity),
-            snapshot=lambda: self.project.view.input_revision,
-            apply=lambda deliver: self.window.guard(deliver, completing=True),
-        )
+        self.window.run_steps("Measure changed inputs", self._refit_stale_steps(root, record.solution.identity),
+                              workspace="measure")
 
     def _refit_stale_steps(self, root, identity):
         try:
@@ -163,11 +171,8 @@ class FaceDetails:
             return
         self.window.status_now(f"Measuring {title} with the new assumption …", workspace="measure")
         root = self.project.view.root
-        self.window.job_queue.sequence.start(
-            "Measure face assumption", self._assume_and_refit(root, face.id, sigma_mm),
-            snapshot=lambda: self.project.view.input_revision,
-            apply=lambda deliver: self.window.guard(deliver, completing=True),
-        )
+        self.window.run_steps("Measure face assumption", self._assume_and_refit(root, face.id, sigma_mm),
+                              workspace="measure")
 
     def _assume_and_refit(self, root, face_id, sigma_mm):
         try:

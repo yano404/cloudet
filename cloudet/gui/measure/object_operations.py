@@ -37,10 +37,7 @@ class ObjectOperations:
     def _run(self, label, steps):
         self.window.files.require_editable()
         self.window.status_now(label, workspace="measure")
-        self.window.job_queue.sequence.start(
-            label, steps, snapshot=lambda: self.window.project_state.view.input_revision,
-            apply=lambda deliver: self.window.guard(deliver, workspace="measure", completing=True),
-        )
+        self.window.run_steps(label, steps, workspace="measure")
 
     def new_object(self):
         """Ask for an object name and save the empty object."""

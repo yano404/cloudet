@@ -10,8 +10,9 @@ from cloudet.cli import main
 from cloudet.data.objects import load_objects
 from cloudet.gui.measure import face_details
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.survey_workflow import run_survey
 from cloudet.register.object_edits import edit_objects
-from survey_testbed import picked_project
+from survey_testbed import fixed_adjustment, picked_project
 from register_testbed import open_window
 
 
@@ -138,6 +139,39 @@ def test_leaving_measure_before_read_finishes_does_not_refit(fitted, qtbot, monk
 
     assert not window.job_queue.sequence.busy
     assert not load_active_survey(root).is_current
+
+
+def test_a_delayed_fit_does_not_replace_the_new_solution(tmp_path, qtbot, monkeypatch):
+    picked_project(tmp_path)
+    fixed_adjustment(tmp_path, "first")
+    fixed_adjustment(tmp_path, "second", name="s0001", height=2.)
+    run_survey(tmp_path)
+    run_survey(tmp_path, solution="s0001")
+    started, release = Event(), Event()
+
+    def paused_read(project):
+        record = load_active_survey(project)
+        if record.solution.identity == "first":
+            started.set()
+            assert release.wait(timeout=10)
+        return record
+
+    monkeypatch.setattr(face_details, "load_active_survey", paused_read)
+    with open_window(qtbot, tmp_path) as window:
+        try:
+            window.set_workspace("measure")
+            qtbot.waitUntil(started.is_set)
+            window.set_workspace("register")
+            solutions = window.register_panes.solutions_tab
+            window.register_panes.tabs.setCurrentWidget(solutions.page)
+            solutions.radios["s0001"].click()
+            window.set_workspace("measure")
+        finally:
+            release.set()
+        details = window.measure_page.faces
+        qtbot.waitUntil(lambda: details.record_reads.worker is None)
+
+        assert details.record.solution.identity == "second"
 
 
 def test_review_marks_the_scan_support(fitted, qtbot):

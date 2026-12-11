@@ -4,13 +4,14 @@ import os
 
 import numpy as np
 
-from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.block_cache import prepare_source_blocks
 from cloudet.data.formats import TRANSFORMS, store_payload
-from cloudet.data.objects import Face, Objects, Source, save_objects
+from cloudet.data.objects import Face, Obj, Objects, Source, save_objects
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.solutions import record_solution, save_solution
 
 
 def picked_project(root, *, with_photo=False):
@@ -41,6 +42,32 @@ def _photo_face(root):
     np.savez(covariance_path(root), covariance=np.zeros((0, 0)), origin=np.zeros(3),
              scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int), adjustment_id="with_photo")
     return tuple(point.name for point in points)
+
+
+def opposing_faces_project(root):
+    """Assign two opposing, slightly rough faces to the same object and scan."""
+    picked_project(root)
+    source_path = root / "sample.ply"
+    xyz = read_ply_xyz(source_path)[:, [2, 0, 1]]
+    write_ply_xyz(source_path, np.vstack((xyz - (15, 0, 0), xyz + (15, 0, 0))))
+    faces = [Face(identity, label, direction=direction,
+                  sources=[Source("pick", "scan", region=np.arange(len(xyz)) + index * len(xyz))])
+             for index, (identity, label, direction) in enumerate((("left", "Left", "L"), ("right", "Right", "R")))]
+    save_objects(root, Objects(objects=[Obj("housing", "Housing", faces=faces)]))
+
+
+def fixed_adjustment(root, identity, *, name="", height=0.):
+    """Save a pose with a known translation and matching covariance identity."""
+    pose = np.eye(4)
+    pose[2, 3] = height
+    registration = {"adjustment_id": identity, "reference": {"kind": "scan", "scan": "scan"},
+                    "transforms": {"scan": pose.tolist()}, "scans": {"scan": {"fixed": True}}, "converged": True}
+    transforms = transforms_path(root, name)
+    store_payload(transforms, TRANSFORMS, registration, root=root)
+    np.savez(covariance_path(root, name), covariance=np.zeros((0, 0)), origin=np.zeros(3),
+             scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int), adjustment_id=identity)
+    if name:
+        save_solution(root, record_solution(name, {}, adjustment_id=identity, transforms=transforms.name))
 
 
 def placed_scan_project(root):
