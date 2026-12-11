@@ -92,3 +92,6 @@ FACE_GAP_BLOCK_MM = 100.0
 
 # Default surface uncertainty of an unnamed Measure face (mm).
 FACE_SIGMA_MM = 0.05
+
+# Largest manually assumed positional uncertainty for a measured face, in mm.
+MAX_ASSUMED_FACE_ERROR_MM = 100.0

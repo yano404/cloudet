@@ -8,6 +8,7 @@ import math
 
 import numpy as np
 
+from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_to_record
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.records import edit_timestamp
@@ -24,6 +25,17 @@ def _object_name(value):
 
 def _key(s: str) -> str:
     return str(s).casefold()
+
+
+
+def assumed_face_error(sigma_mm):
+    """Validate a manual position uncertainty and treat zero as no assumption."""
+    if sigma_mm is None:
+        return None
+    if (type(sigma_mm) not in (int, float) or not math.isfinite(sigma_mm)
+            or not 0 <= sigma_mm <= MAX_ASSUMED_FACE_ERROR_MM):
+        raise ValueError(f"Enter a position uncertainty from 0 to {MAX_ASSUMED_FACE_ERROR_MM:g} mm.")
+    return sigma_mm or None
 
 
 @dataclass
@@ -151,6 +163,7 @@ class Objects:
 
     def assume_face_error(self, face_id: str, sigma_mm: float | None, *, at: str | None = None):
         """Record a manually assumed uncertainty or remove the assumption."""
+        sigma_mm = assumed_face_error(sigma_mm)
         face = self.face(face_id)
         if face.assumed_error_mm != sigma_mm:
             self._edit("assume face error", face_id, face.assumed_error_mm, sigma_mm, at)

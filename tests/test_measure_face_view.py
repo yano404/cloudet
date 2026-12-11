@@ -125,6 +125,37 @@ def test_assumption_is_saved_on_the_face(fitted, qtbot, monkeypatch):
     assert load_objects(root).face("front").assumed_error_mm == 0.05
 
 
+def test_zero_removes_a_position_assumption(fitted, qtbot, monkeypatch):
+    window, root, _ = fitted
+    entered = iter(("0.05", "0"))
+
+    def reply(dialog):
+        dialog.setTextValue(next(entered))
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window, "run_dialog", reply)
+    button = window.measure_page.faces.card.assume
+    for _ in range(2):
+        button.click()
+        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    assert load_objects(root).face("front").assumed_error_mm is None
+
+
+def test_a_position_assumption_above_the_limit_is_refused(fitted, monkeypatch):
+    window, root, _ = fitted
+
+    def reply(dialog):
+        dialog.setTextValue("1000")
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window, "run_dialog", reply)
+    window.measure_page.faces.card.assume.click()
+
+    assert load_objects(root).face("front").assumed_error_mm is None
+    assert "0 to 100 mm" in window.status_message(workspace="measure")
+
+
 def test_stale_fit_is_labelled_while_recalculating(fitted, qtbot, monkeypatch):
     window, root, _ = fitted
     window.set_workspace("register")

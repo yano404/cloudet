@@ -4,6 +4,8 @@ from functools import partial
 
 from PySide6.QtWidgets import QDialog, QInputDialog
 
+from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
+from cloudet.data.objects import assumed_face_error
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.measure.face_card import FaceCard
@@ -201,16 +203,20 @@ class FaceDetails:
         face, title = self.selection
         dialog = QInputDialog(self.window)
         dialog.setWindowTitle("Assume an error")
-        dialog.setLabelText(f"{title}\nPosition 1σ (mm). Leave empty to remove the assumption.")
+        dialog.setLabelText(f"{title}\nPosition 1σ (0–{MAX_ASSUMED_FACE_ERROR_MM:g} mm). Empty or 0 removes the assumption.")
         if face.assumed_error_mm is not None:
             dialog.setTextValue(f"{face.assumed_error_mm:g}")
         if self.window.run_dialog(dialog) != QDialog.Accepted:
             return
         text = dialog.textValue().strip()
         try:
-            sigma_mm = float(text) if text else None
+            sigma = float(text) if text else None
         except ValueError as error:
             raise UserError("Enter the position uncertainty in millimetres.") from error
+        try:
+            sigma_mm = assumed_face_error(sigma)
+        except ValueError as error:
+            raise UserError(str(error)) from error
         if sigma_mm == face.assumed_error_mm:
             return
         self.window.status_now(f"Measuring {title} with the new assumption …", workspace="measure")
