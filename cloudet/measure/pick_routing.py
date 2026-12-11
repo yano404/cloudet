@@ -83,8 +83,8 @@ def overlaps(g: FaceGeom, normal: np.ndarray, P: np.ndarray, *, tol_mm: float = 
 
 
 def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None = None,
-               tol_mm: float = OVERLAP_MM, tol_deg: float | None = None, values=None) -> Routing:
-    """Where ``pick`` goes (rules 1–4, see the module docstring). ``geoms``: face id -> FaceGeom (registered)."""
+               tol_mm: float = OVERLAP_MM, tol_deg: float | None = None, values=None, same_rows: str | None = None) -> Routing:
+    """Choose an explicit face, matched stickers, shared source rows or matching geometry, in that order."""
     if values is not None:
         tol_mm = values.pick_same_face_mm
     if tol_deg is None:
@@ -124,6 +124,8 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
         if over and over[0][2] != fid:
             r.notices.append(f"it also overlaps {over[0][2]} ({over[0][0]:.1f} mm, {np.radians(over[0][1]) * 1000:.2f} mrad)")
         return r
+    if same_rows is not None:
+        return Routing(same_rows, 3, f"it shares the same source points as {same_rows}")
     if over:
         d, a, fid = over[0]
         r = Routing(fid, 3, f"it overlaps {fid} in the registered frame ({d:.1f} mm, {np.radians(a) * 1000:.2f} mrad)")

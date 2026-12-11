@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from cloudet.data.object_storage import load_objects
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.measure.measure_records import load_active_survey
 from register_testbed import open_window
@@ -29,6 +30,21 @@ def test_one_viewport_pick_publishes_a_fit(tmp_path, qtbot, monkeypatch):
         result = load_active_survey(project)
         assert {source["scan"] for source in result.body["faces"]["u1"]["sources"]} == {"first", "second"}
 
+
+
+def test_a_repeat_pick_keeps_one_face(projected_window, qtbot, monkeypatch):
+    window = projected_window
+    page = window.measure_page
+    ray = PointerRay(np.array([0., 0., 20.]), np.array([0., 0., -1.]), np.array([0., 1., 0.]))
+    monkeypatch.setattr(window.view3d, "pointer_ray", lambda: ray)
+    page.picks.start()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    page.picks.start()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    assert len(load_objects(window.project_state.view.root).unassigned) == 1
+    assert "no new points" in window.status_message(workspace="measure")
 
 
 def test_replaced_display_points_recompute_the_ray(projected_window, qtbot, monkeypatch):

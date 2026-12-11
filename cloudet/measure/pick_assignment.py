@@ -25,7 +25,7 @@ from cloudet.measure.survey_solution import identify_adjustment
 from cloudet.register.object_inputs_view import register_groups
 
 
-MARK_OVERLAP_SHARE = 0.5  # Refuse a Pick that covers most of either recorded region.
+SHARED_REGION_FRACTION = 0.5  # Original rows shared with the smaller of two matching regions.
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,11 @@ def _parts(face):
     return {face.scan: face.index, **{scan: region.index for scan, region in face.regions.items()}}
 
 
+def _shared_region_rows(selected, recorded):
+    common = len(np.intersect1d(selected, recorded))
+    return common if common >= MIN_PICK_POINTS and common >= SHARED_REGION_FRACTION * min(len(selected), len(recorded)) else 0
+
+
 def _covered_mark(project, parts):
     for scan, group in register_groups(project, group_ids=dict.fromkeys(parts)):
         selected = parts[scan]
@@ -50,10 +55,21 @@ def _covered_mark(project, parts):
             if kind != "planes":
                 continue
             marked = np.load(path, allow_pickle=False)
-            common = len(np.intersect1d(selected, marked))
-            if common >= MIN_PICK_POINTS and common >= MARK_OVERLAP_SHARE * min(len(selected), len(marked)):
+            if _shared_region_rows(selected, marked):
                 return f"{scan} › {group.doc.get('name', group.doc['group_id'])} › plane {plane}"
     return None
+
+
+
+def _same_pick_face(objects, parts):
+    overlaps = []
+    for _, face in objects.faces():
+        count = sum(_shared_region_rows(parts[source.scan], source.region)
+                    for source in face.sources if source.kind == "pick" and source.scan in parts
+                    and source.region is not None)
+        if count:
+            overlaps.append((-count, face.id))
+    return min(overlaps)[1] if overlaps else None
 
 
 def _sticker_names(project, face, poses, scans, tolerance):
@@ -133,7 +149,8 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
         world = face.to_world(*points.T)
         pick = PickInfo(face.scan, face.index, names, face.n, world)
         geometry = _existing_geometry(project, objects, snapshot, pick, rules, reads)
-        route = route_pick(objects, pick, geometry, add_to=destination, values=rules)
+        same_rows = _same_pick_face(objects, parts)
+        route = route_pick(objects, pick, geometry, add_to=destination, values=rules, same_rows=same_rows)
         if route.rule == "refused":
             return PickAssignment(objects, None, route.why, {})
         counts = {}

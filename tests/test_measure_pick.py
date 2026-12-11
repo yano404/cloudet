@@ -1,12 +1,14 @@
 """Measure saves one Pick's original rows from its visible scans."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import RaySurface, collect_pick, find_ray_surfaces
 from support import save_group
-from survey_testbed import placed_scan_project
+from survey_testbed import fixed_adjustment, placed_scan_project
 
 
 @pytest.fixture
@@ -46,6 +48,46 @@ def test_another_pick_of_the_same_rows_adds_nothing(two_scans):
 
     assert second.face_id == first.face_id
     assert second.counts == {"first": 0, "second": 0}
+
+
+def test_same_rows_reuse_the_face_with_a_different_pick_normal(two_scans):
+    project, display = two_scans
+    picked = _pick(project, display)
+    first = save_pick(project, picked)
+    angle = np.deg2rad(1)
+    normal = np.array([np.sin(angle), 0., np.cos(angle)])
+    again = replace(picked, face=replace(picked.face, n=normal))
+
+    second = save_pick(project, again)
+
+    assert second.face_id == first.face_id
+    assert second.counts == {"first": 0, "second": 0}
+
+
+def test_shared_rows_include_only_the_new_points(two_scans):
+    project, display = two_scans
+    picked = _pick(project, display)
+    kept = picked.face.index[1:-1]
+    partial = replace(picked, face=replace(picked.face, index=kept, uvh=picked.face.uvh[1:-1]))
+    first = save_pick(project, partial)
+
+    extended = save_pick(project, picked)
+
+    assert extended.face_id == first.face_id
+    assert extended.counts == {"first": 2, "second": 0}
+
+
+def test_same_source_rows_reuse_the_face_after_switching_solution(two_scans):
+    project, display = two_scans
+    first = save_pick(project, _pick(project, display))
+    fixed_adjustment(project, "different", translations={name: (0., 0., 30.) for name in display})
+    picked = collect_pick(project, RaySurface("first", np.array([0., 0., 30.])), tuple(display), display,
+                          np.array([0., 0., -1.]), np.array([0., 1., 0.]), cancelled=lambda: False)
+
+    again = save_pick(project, picked)
+
+    assert again.face_id == first.face_id
+    assert again.counts == {"first": 0, "second": 0}
 
 
 def test_a_pick_over_a_marked_face_does_not_duplicate_it(two_scans):
