@@ -231,7 +231,7 @@ def _alignment_inputs(root, da: dict, db: dict) -> dict:
 
 
 def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=None) -> dict:
-    """Two solutions (ids; ``IN_USE`` for the one in use without a record). Returns, in the order shown:
+    """Two solutions (ids; ``ACTIVE_SOLUTION`` for the one in use without a record). Returns, in the order shown:
     {"differs": [(what, in a, in b)], "moves": Aligned (each scan's difference after the two are put on each
     other by all scans; "align": what to align them again another way), "left_out": [{"leaver", "keeper", "rows":
     [(what, test, why)], "total": (chi2, dof, p) | None, "note"}], "sigmas": {word: (a, b)}, "inputs": [...]}.

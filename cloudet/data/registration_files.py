@@ -22,6 +22,8 @@ __all__ = [
 ]
 
 
+# The active pose and covariance use filenames without a saved solution suffix.
+ACTIVE_SOLUTION = ""
 
 
 def registration_dir(root: str | Path) -> Path:
@@ -38,22 +40,22 @@ def _suffix(name: str) -> str:
     return f"_{name}" if name else ""
 
 
-def transforms_path(root: str | Path, name: str = "") -> Path:
+def transforms_path(root: str | Path, name: str = ACTIVE_SOLUTION) -> Path:
     """``transforms.json``, or ``transforms_<name>.json`` of a kept adjustment."""
     return registration_dir(root) / f"transforms{_suffix(name)}.json"
 
 
-def covariance_path(root: str | Path, name: str = "") -> Path:
+def covariance_path(root: str | Path, name: str = ACTIVE_SOLUTION) -> Path:
     return registration_dir(root) / f"covariance{_suffix(name)}.npz"
 
 
-def perfect_photogrammetry_path(root: str | Path, name: str = "") -> Path:
+def perfect_photogrammetry_path(root: str | Path, name: str = ACTIVE_SOLUTION) -> Path:
     """The pose covariance of the same adjustment with a perfect photogrammetry (saved with it when it
     uses photogrammetry; the photogrammetry share of an uncertainty is the difference)."""
     return registration_dir(root) / f"covariance_perfect_photogrammetry{_suffix(name)}.npz"
 
 
-def load_registration(root: str | Path, name: str = "") -> dict | None:
+def load_registration(root: str | Path, name: str = ACTIVE_SOLUTION) -> dict | None:
     """The saved ``transforms.json`` (or ``transforms_<name>.json``) document, or ``None``."""
     path = transforms_path(root, name)
     if not path.is_file():
@@ -76,6 +78,6 @@ def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:
     return {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()}
 
 
-def registration_provenance(root: str | Path, name: str = "") -> list[dict]:
+def registration_provenance(root: str | Path, name: str = ACTIVE_SOLUTION) -> list[dict]:
     """The input bytes named by the saved adjustment."""
     return read_record(transforms_path(root, name), TRANSFORMS)["inputs"]

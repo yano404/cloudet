@@ -97,7 +97,7 @@ class PositionCard:
         if members is None:
             members = self.window.project_state.view.scans.members(self.card_pid)
         ids = {s.id for s in members}
-        precheck = self.window.registration.precheck_result
+        precheck = self.window.register_panes.precheck.result
         pose = next((row for row in precheck.scans if row.scan in ids), None) if precheck and precheck.ok else None
         if pose is None:
             text = "—"

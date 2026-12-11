@@ -64,6 +64,8 @@ class CompareView(QWidget):
         lay.addWidget(self.tabs, 1)
         self.table = self.moved  # (tests and older callers)
         self.res = None
+        self.pair: tuple[str, str] | None = None
+        self.labels: tuple[str, str] | None = None
         self._geometry = None
         self._shown_scene = None
 
@@ -81,17 +83,17 @@ class CompareView(QWidget):
         return t
 
     def realign(self) -> None:
-        if self.res is not None:
+        if self.res is not None and self.labels is not None and self.pair is not None:
             self.res["moves"] = aligned_moves(**{**self.res["align"], "mode": self.align.currentText()})
-            self.show_result(self.res, *self.labels, keep_tab=True)
+            self.show_result(self.res, *self.labels, pair=self.pair, keep_tab=True)
 
     # ---------------------------------------------------------------- the tables
 
-    def show_result(self, res: dict, la: str, lb: str, keep_tab: bool = False) -> None:
+    def show_result(self, res: dict, la: str, lb: str, *, pair: tuple[str, str], keep_tab: bool = False) -> None:
         """The two solutions' comparison shown; the scan chosen before chosen again by its name (its row moves),
         none when it is not in the result. A new comparison opens Scans moved; another alignment keeps the tab."""
         chosen = self.chosen()
-        self.res, self.labels = res, (la, lb)
+        self.res, self.pair, self.labels = res, pair, (la, lb)
         self._geometry = comparison_geometry(res, self.labels, self.picked)
         self._shown_scene = None
         what = "; ".join(f"{w} {b}" + (f" (was {a})" if a else "") for w, a, b in res["differs"]) or "nothing"

@@ -6,6 +6,7 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 
+from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import project_writer, reserve_number
 from cloudet.data.records import edit_timestamp
 from cloudet.data.solutions import (
@@ -20,10 +21,9 @@ from cloudet.data.solutions import (
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION_NAMES, load_payload, store_payload
 
-__all__ = ["IN_USE", "check_solution_name", "keep_in_use", "keep_solution", "measure_solution", "next_solution_id",
+__all__ = ["check_solution_name", "keep_in_use", "keep_solution", "measure_solution", "next_solution_id",
            "rename_solution", "solution_doc", "solution_label", "solution_names", "solution_stale", "use_in_measure"]
 
-IN_USE = ""  # the solution in use without a record (transforms.json made before solutions were recorded)
 _ID = re.compile(r"^s(\d{4,})$")
 
 
@@ -83,7 +83,7 @@ def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = N
 def solution_label(sid: str | None, names: dict) -> str:
     if sid is None:
         return "—"
-    if sid == IN_USE:
+    if sid == ACTIVE_SOLUTION:
         return "in use (no record)"
     return names.get(sid, f"#{sid}")
 
@@ -149,7 +149,7 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> Solution | None:
         )
 
         doc = load_registration(root)
-        if doc is None or measure_solution(root) != IN_USE:
+        if doc is None or measure_solution(root) != ACTIVE_SOLUTION:
             return None
         sid = next_solution_id(root)
         for path_for in (covariance_path, perfect_photogrammetry_path, transforms_path):
@@ -171,11 +171,11 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> Solution | None:
 
 
 def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
-    """A solution's adjustment (its kept transforms_<id>.json, checked to be the one its record names; ``IN_USE``:
+    """A solution's adjustment (its kept transforms_<id>.json, checked to be the one its record names; ``ACTIVE_SOLUTION``:
     transforms.json)."""
     from cloudet.data.registration_files import load_registration
 
-    if sid == IN_USE:
+    if sid == ACTIVE_SOLUTION:
         doc = load_registration(root)
         if doc is None:
             raise ValueError("there is no solution in use")
@@ -193,7 +193,7 @@ def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
 
 
 def measure_solution(root: str | Path, sols=None) -> str | None:
-    """The solution Measure uses: the one whose adjustment id transforms.json carries (``IN_USE``: there is one,
+    """The solution Measure uses: the one whose adjustment id transforms.json carries (``ACTIVE_SOLUTION``: there is one,
     without a record; None: there is none)."""
     from cloudet.data.registration_files import load_registration
 
@@ -209,7 +209,7 @@ def solution_for_registration(root, doc, solutions=None) -> str | None:
     if not doc:
         return None
     rows = load_solutions(root) if solutions is None else solutions
-    return next((row.id for row in rows if row.extra.get("adjustment_id") == doc.get("adjustment_id")), IN_USE)
+    return next((row.id for row in rows if row.extra.get("adjustment_id") == doc.get("adjustment_id")), ACTIVE_SOLUTION)
 
 
 def use_in_measure(root: str | Path, sid: str) -> dict:
@@ -219,7 +219,7 @@ def use_in_measure(root: str | Path, sid: str) -> dict:
         from cloudet.data.registration_files import require_converged_solution
         from cloudet.register.results import use_kept
 
-        if sid == IN_USE:
+        if sid == ACTIVE_SOLUTION:
             raise ValueError("the solution in use is in use already")
         require_converged_solution(solution_doc(root, sid))
         keep_in_use(root)  # the one in use without a record is kept as a solution before it leaves Measure

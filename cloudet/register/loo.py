@@ -9,6 +9,7 @@ from typing import Callable
 
 import numpy as np
 
+from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.settings import RegistrationParams
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.input_versions import InputSnapshot
@@ -47,7 +48,7 @@ def _block_diagonal(C: np.ndarray) -> bool:
 def leave_one_out(root: str | Path, params: RegistrationParams, *,
                   kinds=("photogrammetry", "cones", "stickers", "edges"),
                   progress: Callable[[str, float], None] | None = None,
-                  cancelled: Callable[[], bool] | None = None, save: bool = True, name: str = "") -> dict | None:
+                  cancelled: Callable[[], bool] | None = None, save: bool = True, name: str = ACTIVE_SOLUTION) -> dict | None:
     """The exact leave-one-out test of every observation of the adjustment in use (its settings and
     scans left out, :func:`in_use`): adjusted again without it, variance components estimated again.
     Returns {"adjustment_id", "photogrammetry": {point: test}, "observations": {"scan/marker": test},

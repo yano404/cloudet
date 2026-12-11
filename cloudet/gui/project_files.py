@@ -8,6 +8,7 @@ from zipfile import BadZipFile
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
+from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import FileVersion
 from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot
 from cloudet.data.presence import ProjectPresence
@@ -121,8 +122,8 @@ class ProjectFiles:
         self.read_for_view("references.json", lambda: load_references(root))
         self.read_for_view("Overlaps index", lambda: read_index(Path(root), strict=True))
         self.reload_registration(scans=current, settings=settings, **changes)
-        if precheck and self.window.registration.precheck_stale():
-            self.window.registration.precheck_after_reload()
+        if precheck and self.window.register_panes.precheck.stale():
+            self.window.register_panes.precheck.after_reload()
 
     def reload_registration(self, **values) -> None:
         """Publish the registration in use and any related project changes."""
@@ -175,7 +176,7 @@ class ProjectFiles:
         from cloudet.register.tables import with_exact
 
         if self.state.view.pending is not None:
-            return self.state.view.pending[1], "adjusted, not saved"
+            return self.state.view.pending.document, "adjusted, not saved"
         root, selected = self.state.view.root, self.state.view.solution
         if selected:
             try:
@@ -186,7 +187,7 @@ class ProjectFiles:
                 self.window.status(f"solution {selected} cannot be shown ({error}): the one in use is shown")
                 self.state.update(solution=None)
         document = self.state.view.registration
-        return with_exact(document, load_leave_one_out(root, document)), f"solution {self.run_name()}"
+        return with_exact(document, load_leave_one_out(root, document)), f"solution {self.active_solution_name()}"
 
     def select_solution(self, sid: str | None) -> None:
         """A solution chosen in the Solutions tab: the summary and the table show it ("" or None: the one in use)."""
@@ -200,16 +201,16 @@ class ProjectFiles:
         self.require_editable()
         from cloudet.register.solution_store import keep_solution, solution_label, solution_names
 
-        if self.state.view.pending is None:
+        pending = self.state.view.pending
+        if pending is None:
             raise UserError("Adjust first: there is no adjustment to save")
-        res, _doc, versions = self.state.view.pending
         dlg = QInputDialog(self.window)
         dlg.setWindowTitle("Save solution")
         dlg.setLabelText("Name of the solution (empty: its id):")
         if self.window.run_dialog(dlg) != QDialog.Accepted:
             return
         try:
-            sol, name_failed = keep_solution(self.state.view.root, res, versions, name=dlg.textValue().strip())
+            sol, name_failed = keep_solution(self.state.view.root, pending.result, pending.versions, name=dlg.textValue().strip())
         except (OSError, ValueError) as e:
             raise UserError(f"not saved: {e}") from e
         self.state.update(pending=None, solution=sol.id)
@@ -249,18 +250,18 @@ class ProjectFiles:
         self.publish_settings(saved, SettingsRefresh.REGISTRATION)
         self.window.status("settings of the next Adjust saved (settings.json): "
                            + ", ".join(f"{name} {value}" for name, value in changes.items()) + "; Pre-check runs again")
-        self.window.registration.precheck_after_reload()
+        self.window.register_panes.precheck.after_reload()
 
-    def run_name(self) -> str:
+    def active_solution_name(self) -> str:
         """The name of the solution Measure uses (the top row)."""
-        from cloudet.register.solution_store import IN_USE, solution_for_registration, solution_label, solution_names
+        from cloudet.register.solution_store import solution_for_registration, solution_label, solution_names
 
         doc = self.state.view.registration
         if doc is None:
             return "none (not adjusted)"
         try:
             sid = solution_for_registration(self.state.view.root, doc)
-            if sid not in (None, IN_USE):
+            if sid not in (None, ACTIVE_SOLUTION):
                 return solution_label(sid, solution_names(self.state.view.root))
         except (OSError, ValueError, KeyError):
             pass

@@ -25,7 +25,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     w.register_panes.tabs.setCurrentWidget(w.register_panes.solutions_tab.page)
     assert "" in w.register_panes.solutions_tab.items and base in w.register_panes.solutions_tab.items  # the one in use without a record: a row
     w.register_panes.scans_tab.exclude(("a", "c"), "a solution without it")
-    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.registration.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
     other = adjust_and_save(w, qtbot, "no a–c")
     assert transforms_path(w.project_state.view.root).read_bytes() == before
     sols = {r.id: r for r in load_solutions(w.project_state.view.root)}
@@ -93,7 +93,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     assert all(np.allclose(T[s], np.asarray(v)) for s, v in kept.items())
     assert measure_solution(w.project_state.view.root) == other
     assert (w.project_state.view.root / "registration" / "previous" / "transforms.json").read_bytes() == before
-    assert "Solution: <b>no a–c" in w.run_label.text()
+    assert "Solution: <b>no a–c" in w.solution_label.text()
     st = w.register_panes.solutions_tab
     assert st.radios[other].isChecked() and not st.radios[base].isChecked()
     st.radios[base].click()
@@ -208,7 +208,8 @@ def _inspect_comparison_marks(window, qtbot, compare, table):
 
 @pytest.mark.rendering
 def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(qtbot, adjusted, qapp):
-    from cloudet.register.solution_store import IN_USE, measure_solution, solution_names
+    from cloudet.data.registration_files import ACTIVE_SOLUTION
+    from cloudet.register.solution_store import measure_solution, solution_names
 
     w = adjusted
     base = adjust_and_save(w, qtbot, "base")
@@ -223,11 +224,11 @@ def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(qtb
     assert any("another solution is called 'base'" in e for e in w.errors)
     assert solution_names(w.project_state.view.root)[other] == "second" and st.items[other].text(1) == "second"
     # the one in use without a record, named: kept as a solution with that name; Measure still uses it
-    assert IN_USE in st.items
-    st.items[IN_USE].setText(1, "first")
+    assert ACTIVE_SOLUTION in st.items
+    st.items[ACTIVE_SOLUTION].setText(1, "first")
     names = solution_names(w.project_state.view.root)
     sid = next(k for k, v in names.items() if v == "first")
-    assert measure_solution(w.project_state.view.root) == sid and IN_USE not in st.items and st.radios[sid].isChecked()
+    assert measure_solution(w.project_state.view.root) == sid and ACTIVE_SOLUTION not in st.items and st.radios[sid].isChecked()
 
 
 def accepted_dialog_result():
@@ -355,7 +356,7 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(q
     first = load_registration(w.project_state.view.root)["adjustment_id"]  # in use, no record
     s1 = adjust_and_save(w, qtbot, "one")
     w.register_panes.scans_tab.exclude(("a", "c"), "")
-    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.registration.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
     s2 = adjust_and_save(w, qtbot, "two")
     use_in_measure(w.project_state.view.root, s1)
     use_in_measure(w.project_state.view.root, s2)
@@ -412,19 +413,20 @@ def test_a_key_on_the_measure_radios_changes_nothing(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import solution_store
-    from cloudet.register.solution_store import IN_USE, measure_solution
+    from cloudet.data.registration_files import ACTIVE_SOLUTION
+    from cloudet.register.solution_store import measure_solution
 
     w = adjusted
     adjust_and_save(w, qtbot, "base")
     w.register_panes.tabs.setCurrentWidget(w.register_panes.solutions_tab.page)
     st = w.register_panes.solutions_tab
-    assert IN_USE in st.items
+    assert ACTIVE_SOLUTION in st.items
 
     def broken(*_a, **_k):
         raise OSError("disk full")
     monkeypatch.setattr(solution_store, "rename_solution", broken)
     w.raise_errors = False
-    st.items[IN_USE].setText(1, "first")
+    st.items[ACTIVE_SOLUTION].setText(1, "first")
     w.raise_errors = True
     kept = measure_solution(w.project_state.view.root)
-    assert kept != IN_USE and IN_USE not in st.items and kept in st.items and st.radios[kept].isChecked()
+    assert kept != ACTIVE_SOLUTION and ACTIVE_SOLUTION not in st.items and kept in st.items and st.radios[kept].isChecked()

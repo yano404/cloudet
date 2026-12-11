@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from cloudet.data.project_state import ProjectState
+from cloudet.gui.project_state import ProjectState
 from cloudet.mark.group_model import Group  # noqa: E402
 from support import InMemoryRepository  # noqa: E402
 from cloudet.gui.mark.edit_state import MarkEdits, EntityAux, entity_signature  # noqa: E402

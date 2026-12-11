@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.gui.common.tree_updates import (
     current_tree_key, rebuild_tree, restore_selected_rows, select_tree_key,
 )
@@ -119,12 +120,11 @@ class SolutionsTab:
 
     def shown(self) -> None:
         self.refresh()
-        if getattr(self.window.register_panes.compare_view, "pair", None) is not None and self.window.register_panes.compare_view.isEnabled():
+        if self.window.register_panes.compare_view.pair is not None and self.window.register_panes.compare_view.isEnabled():
             self.window.register_panes.compare_view.show_arrows()
 
     def refresh(self, *, select: str | None = None) -> None:
         from cloudet.register.solution_store import (
-            IN_USE,
             measure_solution,
             solution_names,
         )
@@ -149,7 +149,7 @@ class SolutionsTab:
             current_id, chosen = select, [select]
         with rebuild_tree(t):
             self.items = {}
-            ids = ([IN_USE] if used == IN_USE else []) + [r.id for r in self.sols]
+            ids = ([ACTIVE_SOLUTION] if used == ACTIVE_SOLUTION else []) + [r.id for r in self.sols]
             selectable = self._populate_rows(root, ids, used)
             for b in self.measure_group.buttons():
                 self.measure_group.removeButton(b)
@@ -302,7 +302,6 @@ class SolutionsTab:
         one in use without a record gets a record first (it becomes a solution, named so)."""
         self.window.files.require_editable()
         from cloudet.register.solution_store import (
-            IN_USE,
             keep_in_use,
             rename_solution,
             solution_label,
@@ -329,8 +328,8 @@ class SolutionsTab:
         try:
             from cloudet.register.solution_store import check_solution_name
 
-            check_solution_name(root, new, None if sid == IN_USE else sid)
-            if sid == IN_USE:  # named: kept as a solution now
+            check_solution_name(root, new, None if sid == ACTIVE_SOLUTION else sid)
+            if sid == ACTIVE_SOLUTION:  # named: kept as a solution now
                 sol = keep_in_use(root)
                 if sol is None:
                     raise ValueError("the solution in use could not be kept")
@@ -349,12 +348,12 @@ class SolutionsTab:
         """A row's Measure radio chosen: that solution is used in Measure (transforms.json; the one before is kept
         in previous/ and as a solution)."""
         self.window.files.require_editable()
-        from cloudet.register.solution_store import IN_USE, solution_label, use_in_measure
+        from cloudet.register.solution_store import solution_label, use_in_measure
 
         if sid == getattr(self, "used", None):
             return
         root = self.window.project_state.view.root
-        if sid == IN_USE:
+        if sid == ACTIVE_SOLUTION:
             raise UserError("the solution in use is in use already")
         now = solution_label(self.used, self.names) if self.used is not None else "none"
         try:

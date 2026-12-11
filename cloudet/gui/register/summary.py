@@ -251,7 +251,7 @@ class SummaryPanel:
         sol_lines, w = summary_lines(doc)
         name = label.removeprefix("solution ") if doc else "—"
         pending = window.project_state.view.pending
-        settings_changed = pending is not None and pending[0].params != window.project_state.view.settings.registration
+        settings_changed = pending is not None and pending.result.params != window.project_state.view.settings.registration
         notice = ' · <span style="color:#b45309">Settings changed since this Adjust</span>' if settings_changed else ""
         self.solution.setText(f"Solution shown: <b>{escape(name)}</b>{notice}")
         self.solution.setToolTip("<br>".join(map(escape, sol_lines)))
@@ -327,11 +327,11 @@ class SummaryPanel:
         writable = not window.files.read_only
         for checkbox in self.boxes.values():
             checkbox.setEnabled(writable)
-        pc = window.registration.precheck_result
+        pc = window.register_panes.precheck.result
         self.buttons["Pre-check"].setEnabled(not busy)
-        ok = pc is not None and pc.ok and not window.registration.precheck_stale()
+        ok = pc is not None and pc.ok and not window.register_panes.precheck.stale()
         self.buttons["Adjust"].setEnabled(writable and not busy and ok)
-        self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or window.registration.precheck_stale() else
+        self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or window.register_panes.precheck.stale() else
                                                           f"stopped by the Pre-check: {pc.reason}"))
         self.buttons["Check"].setEnabled(writable and not busy and window.registration.check_target() is not None)
         self.buttons["Save solution…"].setVisible(window.project_state.view.pending is not None)

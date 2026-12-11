@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus, twist_jacobian_point
@@ -131,7 +132,7 @@ def _face_measurement(face, inputs, point_samples):
     return combine_face(face, chart, sources, warnings, inputs.shared)
 
 
-def measure_survey(project, *, solution=""):
+def measure_survey(project, *, solution=ACTIVE_SOLUTION):
     """Load one project generation and estimate every face, with its input versions."""
     root = Path(project).resolve(strict=True)
     with project_reader(root), capture_reads() as records:

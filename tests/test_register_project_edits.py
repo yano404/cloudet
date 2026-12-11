@@ -66,7 +66,7 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     assert w.register_panes.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"  # use and p only
     assert "1 treated otherwise by the solution shown" in w.register_panes.scans_tab.summary.text()  # read again: said in words
-    assert "2026-12-02" in w.run_label.text()
+    assert "2026-12-02" in w.solution_label.text()
     from dataclasses import replace
 
     s = load_settings(w.project_state.view.root)  # changed in the old window

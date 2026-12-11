@@ -34,7 +34,7 @@ def test_overlap_rows_say_what_the_next_adjust_does_and_where_the_adjustment_in_
 @pytest.mark.rendering
 def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
     w = window
-    assert "adjustment of 2026-12-01" in w.run_label.text() and "scan_1 fixed" in w.run_label.toolTip() and w.frame_label.isHidden()
+    assert "adjustment of 2026-12-01" in w.solution_label.text() and "scan_1 fixed" in w.solution_label.toolTip() and w.frame_label.isHidden()
     assert w.register_panes.summary.convergence.isHidden() and "uses:" not in w.register_panes.summary.solution.toolTip()
     assert w.register_panes.summary.solution.text().startswith("Solution shown:")
     assert len(w.register_panes.summary.solution.text().split("<br>")) <= 4  # a card: about 4 lines

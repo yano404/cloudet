@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 import cloudet
+from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.exports import write_export
 from cloudet.data.files import project_reader
 from cloudet.data.pose_files import active_adjustment_id
@@ -153,7 +154,7 @@ def _export_body(project, record, selected):
             "measurements": dimensions, "constructions": constructions}
 
 
-def export_measure(project, destination, *, solution="", chosen=None, expected=None):
+def export_measure(project, destination, *, solution=ACTIVE_SOLUTION, chosen=None, expected=None):
     """Export the displayed saved results without changing the project records."""
     root = Path(project).resolve(strict=True)
     with project_reader(root):

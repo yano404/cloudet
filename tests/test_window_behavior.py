@@ -31,8 +31,8 @@ def test_workspace_controls_switch_pages(register):
 
 def test_current_solution_label_explains_frame(register):
     """WN-002: The current solution identifies the frame and where to change it."""
-    tooltip = register.run_label.toolTip()
-    assert register.run_label.text().startswith("Solution:")
+    tooltip = register.solution_label.toolTip()
+    assert register.solution_label.text().startswith("Solution:")
     assert "Frame:" in tooltip
     assert "Solutions tab" in tooltip
 

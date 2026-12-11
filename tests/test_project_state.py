@@ -1,6 +1,6 @@
 """Project changes notify consumers independently of the window."""
 
-from cloudet.data.project_state import ProjectState
+from cloudet.gui.project_state import ProjectState
 
 
 def test_opening_another_project_discards_the_previous_request(tmp_path):

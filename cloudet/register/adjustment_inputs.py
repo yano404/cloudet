@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.data.calculation_values import registered_matching_frame
 from cloudet.data.settings import PositionRegistrationParams, RegistrationParams, with_registration_changes
@@ -289,7 +290,7 @@ def _read_adjustment_inputs(root, params, exclude, exclude_edges, require_overla
                             edges.centers or None, photo, status, excluded, datum, exclusions)
 
 
-def in_use(root: str | Path, params: RegistrationParams, name: str = "") -> tuple[RegistrationParams, tuple[str, ...]]:
+def in_use(root: str | Path, params: RegistrationParams, name: str = ACTIVE_SOLUTION) -> tuple[RegistrationParams, tuple[str, ...]]:
     """The settings and the scans left out of the adjustment in use (``transforms.json``; ``name``: a kept one's,
     ``transforms_<name>.json``), for the computations that adjust it again; ``params`` where it records none."""
     try:
@@ -311,7 +312,7 @@ def in_use(root: str | Path, params: RegistrationParams, name: str = "") -> tupl
     return with_registration_changes(params, saved), tuple(doc.get("excluded_scans") or ())
 
 
-def edge_exclusions_in_use(root: str | Path, name: str = ""):
+def edge_exclusions_in_use(root: str | Path, name: str = ACTIVE_SOLUTION):
     """The overlaps the adjustment in use left out (its ``transforms.json`` "excluded_edges": [] for one made
     before they were kept; ``name``: a kept one's), for the computations that adjust it again; None without an
     adjustment (they then take the project's record). A transforms.json that cannot be read raises (not taken
@@ -322,7 +323,7 @@ def edge_exclusions_in_use(root: str | Path, name: str = ""):
     return exclusions_from_doc(doc.get("excluded_edges") or [])
 
 
-def exclusions_for(root: str | Path, name: str = "") -> list:
+def exclusions_for(root: str | Path, name: str = ACTIVE_SOLUTION) -> list:
     """The overlaps a re-adjustment of the project leaves out: the adjustment in use's (``name``: a kept
     one's), else (none yet) the project's record. The one choice for every computation that adjusts the
     project again."""
@@ -331,7 +332,7 @@ def exclusions_for(root: str | Path, name: str = "") -> list:
 
 
 def inputs_in_use(root: str | Path, params: RegistrationParams,
-                  name: str = "") -> tuple[RegistrationParams, AdjustmentInputs]:
+                  name: str = ACTIVE_SOLUTION) -> tuple[RegistrationParams, AdjustmentInputs]:
     """The settings and the inputs of the adjustment in use (its settings, scans and overlaps left out; ``name``:
     a kept one's), for the computations that adjust it again (Check, the faces' re-adjustments, Compare)."""
     used, excluded = in_use(root, params, name)

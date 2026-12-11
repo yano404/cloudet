@@ -138,7 +138,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
     monkeypatch.setattr(reopened, "run_dialog", lambda dialog: pytest.fail(f"unexpected dialog: {dialog.text()}"))
     try:
         assert reopened.workspace == "register"
-        reopened.guard(reopened.registration.run_precheck)
+        reopened.guard(reopened.register_panes.precheck.run)
         reopened.guard(reopened.registration.adjust)
         assert not {"precheck", "adjust"}.intersection(started)
         messages = " ".join([*reopened.errors, reopened.statusBar().currentMessage()]).lower()
@@ -154,7 +154,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
         assert reopened.workspace == "register"
         assert_sticker_removed(reopened)
 
-        reopened.registration.run_precheck()
+        reopened.register_panes.precheck.run()
         assert "precheck" in started
     finally:
         close_without_retry(reopened)

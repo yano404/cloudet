@@ -9,7 +9,7 @@ from threading import Event, get_ident
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton, QWidget
 
-from cloudet.data.project_state import ProjectState
+from cloudet.gui.project_state import ProjectState
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.mark.job_inputs import MarkInputs

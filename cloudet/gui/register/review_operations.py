@@ -97,7 +97,7 @@ class ReviewOperations:
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
         return ReviewRequest(root, look, index, placement, view.registration, self._versions(look),
-                             window.files.run_name(), view.settings.rules, not window.files.read_only)
+                             window.files.active_solution_name(), view.settings.rules, not window.files.read_only)
 
     def _start(self, request, show, is_current):
         window = self.window
@@ -142,7 +142,7 @@ class ReviewOperations:
         window = self.window
         view = window.register_panes.face_review
         return (view.look is request.look and (view.face_index, view.placement) == (request.index, request.placement)
-                and Path(window.project_state.view.root) == request.root and window.files.run_name() == request.solution)
+                and Path(window.project_state.view.root) == request.root and window.files.active_solution_name() == request.solution)
 
     def _show_refreshed(self, request, result, transforms, notice):
         window = self.window

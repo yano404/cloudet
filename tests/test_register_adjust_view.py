@@ -41,16 +41,16 @@ def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(qtbot
     from cloudet.data.settings import load_settings
 
     w = window
-    assert w.registration.precheck_result.ok and w.register_panes.summary.buttons["Adjust"].isEnabled()
+    assert w.register_panes.precheck.result.ok and w.register_panes.summary.buttons["Adjust"].isEnabled()
     w.register_panes.summary.boxes["use_edges"].setChecked(False)  # the settings row
     assert load_settings(w.project_state.view.root).registration.use_edges is False  # saved in the project's settings
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert not w.registration.precheck_result.ok and set(w.registration.precheck_result.undetermined) == {"b", "c"}
+    assert not w.register_panes.precheck.result.ok and set(w.register_panes.precheck.result.undetermined) == {"b", "c"}
     assert not w.register_panes.summary.buttons["Adjust"].isEnabled()
     assert "not linked" in w.register_panes.summary.buttons["Adjust"].toolTip()
     w.register_panes.summary.boxes["use_edges"].setChecked(True)
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert w.registration.precheck_result.ok and w.register_panes.summary.buttons["Adjust"].isEnabled()
+    assert w.register_panes.precheck.result.ok and w.register_panes.summary.buttons["Adjust"].isEnabled()
 
 
 @pytest.mark.rendering
@@ -59,12 +59,12 @@ def test_leaving_overlaps_out_runs_the_precheck_again(qtbot, window, qapp):
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     w.register_panes.scans_tab.exclude(("a", "b"), "test: left out")
     w.register_panes.scans_tab.exclude(("a", "c"), "test: left out")
-    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.registration.precheck_stale(), timeout=60_000)
-    assert not w.registration.precheck_result.ok and set(w.registration.precheck_result.undetermined) == {"b", "c"}
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
+    assert not w.register_panes.precheck.result.ok and set(w.register_panes.precheck.result.undetermined) == {"b", "c"}
     assert not w.register_panes.summary.buttons["Adjust"].isEnabled()
     w.register_panes.scans_tab.include(("a", "c"))
-    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.registration.precheck_stale(), timeout=60_000)
-    assert w.registration.precheck_result.ok
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
+    assert w.register_panes.precheck.result.ok
 
 
 @pytest.mark.rendering
@@ -79,11 +79,11 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(qtbot
     assert w.registration.busy()  # off the UI thread
     assert w.statusBar().currentMessage() == "Adjusting …"
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    res, doc, versions = w.project_state.view.pending
+    pending = w.project_state.view.pending
     ref = adjust_project(w.project_state.view.root, load_settings(w.project_state.view.root).registration, save=False)
     for s, T in ref.adjustment.transforms.items():
-        np.testing.assert_array_equal(res.adjustment.transforms[s], T)  # the same computation, the same numbers
-    assert {k: c.weight_scale for k, c in res.adjustment.classes.items()} == \
+        np.testing.assert_array_equal(pending.result.adjustment.transforms[s], T)
+    assert {k: c.weight_scale for k, c in pending.result.adjustment.classes.items()} == \
         {k: c.weight_scale for k, c in ref.adjustment.classes.items()}
     assert not transforms_path(w.project_state.view.root).exists()  # nothing saved by Adjust
     assert "adjusted, not saved" in w.register_panes.summary.solution.text()
@@ -93,7 +93,7 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(qtbot
     assert ("below p 0.01" in w.register_panes.summary.cards["findings"].text()
             or "No solution yet" in w.register_panes.summary.cards["findings"].text())
     assert "adjusted, not saved · residuals of the fit" in w.register_panes.table.table.horizontalHeader().toolTip()
-    assert versions["scans"]["sha256"]  # the inputs' versions taken when it read them
+    assert pending.versions["scans"]["sha256"]
 
 
 @pytest.mark.rendering
@@ -163,7 +163,7 @@ def test_closing_during_adjust_waits_for_it(qtbot, qapp, project):
 
     w = ProjectWindow(project)
     w.raise_errors = True
-    wait_for_result(qtbot, lambda: not w.job_queue.active and w.registration.precheck_result is not None, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and w.register_panes.precheck.result is not None, timeout=60_000)
     w.registration.adjust()
     job = w.job_queue.active["adjust"]
     w.close()  # asks it to stop and waits: no thread destroyed while running

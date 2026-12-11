@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from copy import deepcopy
 from pathlib import Path
 
+from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.pose_files import active_adjustment_id
@@ -40,7 +41,7 @@ def _assembly_recipe(location, *, optional):
         raise
 
 
-def run_survey(project, *, solution="", recipe_path=None, required_face=None) -> SurveyRun:
+def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_face=None) -> SurveyRun:
     """Measure one adjustment and publish the result under the caller's editing rights."""
     root = Path(project).resolve(strict=True)
     if not root.is_dir():

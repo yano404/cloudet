@@ -10,6 +10,7 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.data.files import file_digest_if_readable, read_bytes
 from cloudet.data.registration_files import (
+    ACTIVE_SOLUTION,
     covariance_path, load_registration, require_converged_solution, transforms_path,
 )
 
@@ -130,7 +131,7 @@ def _photo_covariance(archive, pose: PoseCovariance):
     return tuple(map(str, names)), cross, covariance
 
 
-def read_pose_snapshot(root: str | Path, name: str = "") -> PoseSnapshot:
+def read_pose_snapshot(root: str | Path, name: str = ACTIVE_SOLUTION) -> PoseSnapshot:
     """Read one adjustment's poses and covariance, rejecting a mixed publication."""
     registration = load_registration(root, name)
     if registration is None:
@@ -172,7 +173,7 @@ def active_adjustment_id(project, registration, scans=None):
     return f"scan-{fixed}" if fixed is not None else None
 
 
-def read_project_pose_snapshot(root: str | Path, name: str = "", *, scans=None) -> PoseSnapshot:
+def read_project_pose_snapshot(root: str | Path, name: str = ACTIVE_SOLUTION, *, scans=None) -> PoseSnapshot:
     """Read a converged adjustment or use the sole unregistered scan as a fixed frame."""
     fixed_scan = lone_scan(root, scans) if not name else None
     if fixed_scan is None:

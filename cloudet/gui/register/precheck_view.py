@@ -1,11 +1,12 @@
-"""R4 in the middle: the Pre-check's table — per scan, how it is tied to the world, what links it to other scans,
-its weakest direction (1σ); per ICP overlap used, which translation directions it holds; and whether Adjust may
-run (an undetermined unknown stops it, with why)."""
+"""Show the network ties, weakest directions, and readiness to Adjust."""
 
 from __future__ import annotations
 
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+
+from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
+from cloudet.register.precheck import changes
 
 __all__ = ["PrecheckView"]
 
@@ -13,9 +14,8 @@ RED = QColor("#b00020")
 
 
 class PrecheckView(QWidget):
-    def __init__(self, window):
+    def __init__(self):
         super().__init__()
-        self.window = window
         lay = QVBoxLayout(self)
         self.head = QLabel("Run Pre-check to see how the scans are linked.")
         lay.addWidget(self.head)
@@ -30,13 +30,9 @@ class PrecheckView(QWidget):
         self.foot.setWordWrap(True)
         lay.addWidget(self.foot)
 
-    def show_result(self, pc, params) -> None:
-        from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
-
-        from cloudet.register.precheck import changes
-
+    def show_result(self, pc, previous, params) -> None:
         t = self.table
-        moved = changes(self.window.registration.precheck_before, pc)
+        moved = changes(previous, pc)
         positions = any(r.position for r in pc.scans)
         t.horizontalHeaderItem(0).setText("device position" if positions else "scan")
         rows = [((f"{r.position} · {', '.join(r.members)}" if r.position else r.scan),

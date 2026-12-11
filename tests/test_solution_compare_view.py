@@ -15,7 +15,7 @@ def test_compare_the_two_is_available_in_either_selection_order(qtbot, adjusted,
     from PySide6.QtCore import QPoint, Qt
 
     from cloudet.gui.register.solutions import NAME
-    from cloudet.register.solution_store import IN_USE
+    from cloudet.data.registration_files import ACTIVE_SOLUTION
 
     window = adjusted
     window.show()
@@ -24,7 +24,7 @@ def test_compare_the_two_is_available_in_either_selection_order(qtbot, adjusted,
     solutions = panes.solutions_tab
     panes.tabs.setCurrentWidget(solutions.page)
     tree = solutions.tree
-    first, second = (IN_USE, saved) if used_first else (saved, IN_USE)
+    first, second = (ACTIVE_SOLUTION, saved) if used_first else (saved, ACTIVE_SOLUTION)
 
     def click_row(solution, modifiers=Qt.NoModifier):
         rect = tree.visualItemRect(solutions.items[solution])
@@ -34,7 +34,7 @@ def test_compare_the_two_is_available_in_either_selection_order(qtbot, adjusted,
     click_row(first)
     click_row(second, Qt.ControlModifier)
 
-    assert set(solutions.chosen()) == {saved, IN_USE}
+    assert set(solutions.chosen()) == {saved, ACTIVE_SOLUTION}
     assert [panes.card_buttons.itemAt(i).widget().text() for i in range(panes.card_buttons.count())] == ["Compare the two"]
 
 
@@ -43,7 +43,7 @@ def test_compare_still_predicts_after_the_next_adjusts_settings_changed(qtbot, a
     w = adjusted
     base = adjust_and_save(w, qtbot, "base")
     w.register_panes.scans_tab.exclude(("a", "c"), "trial")
-    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.registration.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
     trial = adjust_and_save(w, qtbot, "no a–c")
     w.register_panes.summary.boxes["hold_sticker_normal"].setChecked(True)  # the next Adjust's settings: not the trial's
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
@@ -64,18 +64,18 @@ def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(
                                             Observation("b", "T1", (2100.0, -400.0, 1100.0)),
                                             Observation("c", "T1", (2100.0, -400.0, 1100.0))], sigma_mm=0.03))
     w.files.refresh_from_disk()
-    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.registration.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
     s1 = adjust_and_save(w, qtbot, "all")
     w.register_panes.scans_tab.exclude(("a", "b"), "")
     set_use(w.project_state.view.root, ("cone", "c", "T1"), False)
     w.files.refresh_from_disk()
-    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.registration.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
     s2 = adjust_and_save(w, qtbot, "no a–b, no T1@c")
     w.register_panes.scans_tab.include(("a", "b"))
     w.register_panes.scans_tab.exclude(("a", "c"), "")
     set_use(w.project_state.view.root, ("cone", "c", "T1"), True)
     w.files.refresh_from_disk()
-    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.registration.precheck_stale(), timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
     s3 = adjust_and_save(w, qtbot, "no a–c")
     res = compare_solutions(w.project_state.view.root, w.project_state.view.settings.registration, s1, s2)
     assert any(d[0] == "cones used" and "T1@c" in d[1] for d in res["differs"])  # the cone unticked

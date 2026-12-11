@@ -37,10 +37,10 @@ def test_overlap_faces_can_be_reviewed_in_both_placements(qtbot, adjusted, qapp,
     # every row's d filled before any Review (from the ICP's 2 mm points), both placements
     assert all(t.item(i, j).text().endswith("µm") or t.item(i, j).text() == "—" for i in range(t.rowCount())
                for j in (3, 4))
-    n_cached = len(w.registration.face_d_cache)
+    n_cached = len(w.register_panes.scans_tab.overlap_card.face_residuals)
     st.show_look(lk)  # the same overlap again: nothing computed again
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert len(w.registration.face_d_cache) == n_cached and t.item(0, 3).text().endswith("µm")
+    assert len(w.register_panes.scans_tab.overlap_card.face_residuals) == n_cached and t.item(0, 3).text().endswith("µm")
     assert not any(k.startswith("Review face") for k in w.register_panes.card_button)  # a table, not a button per face
     t.selectRow(0)  # a face chosen: its Review
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
@@ -295,7 +295,7 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
         return real_look(*args, **kwargs)
 
     monkeypatch.setattr(overlap_review, "look_at_overlap", look_after_release)
-    w.registration.face_cache.clear()
+    w.register_panes.overlap_faces.clear()
     try:
         st.review_face(0, "joint")
         st.tree.setCurrentItem(st.items[keys[1]])

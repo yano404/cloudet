@@ -4,11 +4,16 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QHBoxLayout, QPushButton, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
 
 
+from .precheck_control import PrecheckControl
+
+
 class RegisterPanes:
     """Connect register panes to the window and their current selection."""
 
     def __init__(self, window):
         self.window = window
+        self.precheck = PrecheckControl(window)
+        self.overlap_faces = {}
 
     def build(self) -> None:
         """Register's panes, each a dock (:mod:`cloudet.gui.common.docks`)."""
@@ -42,13 +47,13 @@ class RegisterPanes:
 
         from cloudet.gui.register.face_review import FaceReviewView
 
-        self.face_review = FaceReviewView(self.window)  # R3: a face's Review
+        self.face_review = FaceReviewView(self.window)
         self.table = ObservationsTable(self.window)
         self.summary = SummaryPanel(self.window)
-        for text, fn in (("Pre-check", self.window.registration.show_precheck), ("Adjust", self.window.registration.adjust), ("Check", self.window.registration.check),
+        for text, fn in (("Pre-check", self.window.register_panes.precheck.show), ("Adjust", self.window.registration.adjust), ("Check", self.window.registration.check),
                          ("Save solution…", self.window.files.save_solution)):
             self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.window.guard(f))
-        self.precheck_view = PrecheckView(self.window)
+        self.precheck_view = PrecheckView()
         self.compare_view = CompareView(self.window)
         ds = self.window.dockset
         ds.add("browser", "Browser", left)

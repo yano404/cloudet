@@ -10,6 +10,7 @@ import numpy as np
 from cloudet.data.files import publish_generation
 from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.registration_files import (
+    ACTIVE_SOLUTION,
     covariance_path,
     perfect_photogrammetry_path,
     transforms_path,
@@ -94,7 +95,7 @@ def registration_doc(res: RegistrationResult) -> dict:
     return doc
 
 
-def save_registration(root: str | Path, res: RegistrationResult, *, name: str = "") -> Path:
+def save_registration(root: str | Path, res: RegistrationResult, *, name: str = ACTIVE_SOLUTION) -> Path:
     """Write ``transforms.json`` and ``covariance.npz`` (``name``: the
     ``_<name>`` pair kept for comparison; the registration in use is unchanged)."""
     root = Path(root)

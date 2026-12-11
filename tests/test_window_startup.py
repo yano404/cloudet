@@ -20,7 +20,7 @@ def test_startup_reuses_inputs_for_precheck(root, qtbot, monkeypatch):
 
     monkeypatch.setattr(ProjectFiles, "reload_registration", record_read)
     with open_window(qtbot, root) as window:
-        qtbot.waitUntil(lambda: window.registration.precheck_result is not None)
+        qtbot.waitUntil(lambda: window.register_panes.precheck.result is not None)
         assert reads == [root]
 
 

@@ -5,7 +5,7 @@ from threading import Event
 import pytest
 from PySide6.QtWidgets import QStatusBar, QWidget
 
-from cloudet.data.project_state import ProjectState
+from cloudet.gui.project_state import ProjectState
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.messages import WindowStatus

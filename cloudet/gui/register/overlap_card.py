@@ -39,6 +39,7 @@ class OverlapCard:
         self.look_spec = None
         self.look_labels = np.zeros(0, dtype=int)
         self._clouds = {}
+        self.face_residuals = {}
         self.d2 = {}
         self._summary = []
         self._details = []
@@ -75,7 +76,7 @@ class OverlapCard:
         return parts, self._diagnostics_tip(row, solution)
 
     def _diagnostics_tip(self, row, solution):
-        precheck = self.window.registration.precheck_result
+        precheck = self.window.register_panes.precheck.result
         held = next((item for item in precheck.overlaps if {item.source, item.target} == {row.source, row.target}),
                     None) if precheck is not None and precheck.ok else None
         weakest = ""
@@ -114,7 +115,7 @@ class OverlapCard:
         if record is None or record.result is None:
             return
         root, params, scans = Path(self.window.project_state.view.root), self.window.project_state.view.settings.registration, self.window.project_state.view.scans
-        cache = self.window.registration.face_cache
+        cache = self.window.register_panes.overlap_faces
         key = overlap_review.face_key(record, params)
         request = self.window.project_state.request("look", pair, key)
 
@@ -196,7 +197,7 @@ class OverlapCard:
         root = Path(self.window.project_state.view.root)
         transforms = dict(self.window.project_state.view.transforms)
         voxel = float(self.window.project_state.view.settings.registration.voxel_mm)
-        cache, clouds = self.window.registration.face_d_cache, self._clouds
+        cache, clouds = self.face_residuals, self._clouds
         if index == 0:
             self.window.status_now("Measuring the faces over the ICP points …")
 

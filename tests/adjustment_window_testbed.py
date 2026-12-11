@@ -35,7 +35,7 @@ def window(qtbot, qapp, project):
 
     w = ProjectWindow(project)
     w.raise_errors = True
-    wait_for_result(qtbot, lambda: not w.job_queue.active and w.registration.precheck_result is not None, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and w.register_panes.precheck.result is not None, timeout=60_000)
     yield w
     w.close()
 
@@ -52,7 +52,7 @@ def adjusted(qtbot, qapp, project):
     save_settings(project, replace(s, detection=replace(s.detection, local_radius_mm=30.0)))
     w = ProjectWindow(project)
     w.raise_errors = True
-    wait_for_result(qtbot, lambda: not w.job_queue.active and w.registration.precheck_result is not None, timeout=60_000)
+    wait_for_result(qtbot, lambda: not w.job_queue.active and w.register_panes.precheck.result is not None, timeout=60_000)
     yield w
     w.close()
 

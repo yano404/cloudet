@@ -13,7 +13,7 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from cloudet.data.project_state import ProjectState
+from cloudet.gui.project_state import ProjectState
 from cloudet.gui.common.docks import DockSet
 from cloudet.gui.common.frame import (
     CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceNavigation,
@@ -72,7 +72,7 @@ class ProjectWindow(QMainWindow):
 
         toolbar = WindowToolbar(self, self._select_workspace)
         self.ws_group, self.ws_buttons = toolbar.group, toolbar.buttons
-        self.mark_path, self.run_label, self.frame_label = toolbar.mark_path, toolbar.solution, toolbar.frame
+        self.mark_path, self.solution_label, self.frame_label = toolbar.mark_path, toolbar.solution, toolbar.frame
         self._assemble_viewport()
         self.keys = WorkspaceKeys(self)
         self.pages = WorkspacePages()
@@ -288,9 +288,9 @@ class ProjectWindow(QMainWindow):
         from cloudet.register.adjustment_inputs import reference_text
 
         doc = self.project_state.view.registration
-        self.run_label.setText(f"Solution: <b>{self.files.run_name()}</b>")
+        self.solution_label.setText(f"Solution: <b>{self.files.active_solution_name()}</b>")
         frame = reference_text(doc) if doc else "—"
-        self.run_label.setToolTip(f"Measure uses this solution. Frame: {frame}. Choose another in the Solutions tab.")
+        self.solution_label.setToolTip(f"Measure uses this solution. Frame: {frame}. Choose another in the Solutions tab.")
         self.frame_label.setText("frame: the scan's own (as exported)" if self.workspace == "mark" else
                                  f"  frame: {frame}")
 

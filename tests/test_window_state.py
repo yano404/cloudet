@@ -4,7 +4,7 @@ import pytest
 
 
 def _view_state(log):
-    from cloudet.data.project_state import ProjectState
+    from cloudet.gui.project_state import ProjectState
     from cloudet.gui.mark.state import MarkState
 
     w = MarkState(ProjectState())

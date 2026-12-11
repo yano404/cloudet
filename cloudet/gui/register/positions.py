@@ -307,7 +307,7 @@ class Positions:
     def _computed(self, edges) -> None:
         self.refresh()
         self.window.status_now(f"Overlaps computed: {len(edges.records)} pairs — Pre-check runs again")
-        self.window.registration.run_precheck()
+        self.window.register_panes.precheck.run()
 
     def review_face(self, index, placement):
         """Review one face of the selected overlap."""

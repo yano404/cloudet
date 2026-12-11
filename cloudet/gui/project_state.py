@@ -11,6 +11,17 @@ import numpy as np
 from cloudet.data.input_versions import input_versions
 from cloudet.data.scans import ScanSet
 from cloudet.data.settings import CloudetSettings
+from cloudet.mark.group_model import ProjectModel
+from cloudet.register.results import RegistrationResult
+
+
+@dataclass(frozen=True)
+class PendingAdjustment:
+    """The unsaved adjustment, its displayed document and the input versions it used."""
+
+    result: RegistrationResult
+    document: dict
+    versions: dict
 
 
 @dataclass(frozen=True)
@@ -25,7 +36,7 @@ class ProjectView:
     adjustment_id: str | None = None
     previous_adjustment_id: str | None = None
     solution: str | None = None
-    pending: tuple | None = None
+    pending: PendingAdjustment | None = None
     input_revision: int = 0
 
 
@@ -40,11 +51,15 @@ class WorkInputs:
 
 
 class ProjectState:
-    """Publish one project's current view and hold the Mark editing session."""
+    """Publish one project's current view and link to its Mark editing session.
+
+    Selections hold the current keys of rows or faces, indexed by the
+    workspace area that owns them (Objects, Positions, Observations, Review).
+    """
 
     def __init__(self):
         self.view = ProjectView()
-        self.mark = None
+        self.mark: ProjectModel | None = None
         self.selections: dict[str, tuple] = {}
         self._opening = 0
         self._requests: dict[str, WorkInputs] = {}
@@ -75,12 +90,12 @@ class ProjectState:
         self.view = replace(self.view, **values)
         self._notify(*values)
 
-    def bind_mark(self, session) -> None:
+    def bind_mark(self, session: ProjectModel) -> None:
         """Attach the editing session, which retains ownership of its group edits."""
         self._connect_mark(session)
         self._notify("mark")
 
-    def _connect_mark(self, session):
+    def _connect_mark(self, session: ProjectModel | None):
         if self._unsubscribe_mark is not None:
             self._unsubscribe_mark()
         self.mark = session

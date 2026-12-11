@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.project_state import WorkInputs
+from cloudet.gui.project_state import WorkInputs
 from cloudet.data.scan_colours import scan_colour
 from cloudet.data.scan_projects import placed_display_key, read_display_clouds
 
