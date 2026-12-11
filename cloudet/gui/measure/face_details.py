@@ -9,10 +9,11 @@ from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.measure.face_card import FaceCard
 from cloudet.gui.measure.face_review import FaceReview
 from cloudet.gui.measure.residual_view import ResidualView
+from cloudet.measure.assembly_history import assembly_names
+from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.face_residuals import read_face_residuals
-from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.measure_records import has_recorded_survey, load_active_survey
 from cloudet.measure.review_sources import review_sources
-from cloudet.measure.survey_solution import displayed_adjustment_id
 from cloudet.measure.survey_workflow import refit_active_survey
 from cloudet.register.object_edits import edit_objects
 
@@ -20,19 +21,18 @@ from cloudet.register.object_edits import edit_objects
 class FaceDetails:
     """Adopt only fits and maps requested for the selected Measure inputs."""
 
-    def __init__(self, window, apply_objects, record_changed, show_marks, focus):
-        self.window = window
+    def __init__(self, page):
+        self.page = page
+        self.window = window = page.window
         self.project = window.project_state
-        self.apply_objects = apply_objects
-        self.record_changed = record_changed
-        self.show_marks = show_marks
-        self.focus = focus
         self.card = FaceCard()
         self.residuals = ResidualView()
         self.review = FaceReview()
         self.record = None
         self.selection = None
         self.map = None
+        self._last_adjustment = None
+        self._switch_from = None
         self.card.review.clicked.connect(lambda: window.guard(self.open_review, workspace="measure"))
         self.card.assume.clicked.connect(lambda: window.guard(self.assume_error, workspace="measure"))
         self.review.selection_changed.connect(self._highlight_review)
@@ -48,17 +48,18 @@ class FaceDetails:
 
     def reload(self):
         """Refresh the read-only result for the adjustment in use."""
-        self.show_record(None)
         view = self.project.view
-        request = self.project.request("measure results", (view.root, self._adjustment_id()), (view.input_revision,))
+        identity = view.adjustment_id
+        if identity != self._last_adjustment:
+            self._switch_from = (self._last_adjustment or view.previous_adjustment_id) if identity is not None else None
+            self._last_adjustment = identity
+            self.page.show_solution_notice("")
+        self.show_record(None)
+        request = self.project.request("measure results", (view.root, identity), (view.input_revision,))
         self.record_reads.request(request)
 
-    def _adjustment_id(self):
-        view = self.project.view
-        return displayed_adjustment_id(view.root, view.registration, view.scans)
-
     def _record_current(self, request):
-        return self.project.accepts(request) and request.selection[1] == self._adjustment_id()
+        return self.project.accepts(request) and request.selection[1] == self.project.view.adjustment_id
 
     def cancel_pending_reads(self):
         """Discard this selection's pending fits and residuals."""
@@ -71,7 +72,7 @@ class FaceDetails:
         if self.selection is not None and self.record is not None and self.record.is_current:
             face = self.record.face(self.selection[0].id)
             if face is not None and face.chart is not None:
-                self.focus(face.chart.origin)
+                self.page.focus(face.chart.origin)
 
     def select(self, face, title=""):
         """Show the selected face without fitting or editing project records."""
@@ -109,6 +110,9 @@ class FaceDetails:
         record = worker.result
         if record is not None and record.solution.identity != request.selection[1]:
             return
+        if self._switch_from is not None and self.page.objects.faces():
+            self._measure_switch(request.selection[1], record)
+            return
         self.show_record(record)
         if record is None or record.is_current or self.window.files.read_only:
             return
@@ -116,6 +120,42 @@ class FaceDetails:
         self.window.status("Measure inputs changed. Recalculating …", workspace="measure")
         self.window.run_steps("Measure changed inputs", self._refit_stale_steps(root, record.solution.identity),
                               workspace="measure")
+
+    def _measure_switch(self, identity, existing):
+        root = self.project.view.root
+        previous = self._switch_from
+        names = assembly_names(root)
+        before, current = names.get(previous, previous), names.get(identity, identity)
+        change = f"Measure now uses {current} (was {before})."
+        if self.window.files.read_only:
+            self.show_record(existing)
+            self.page.show_solution_notice(change + "\nRead-only project. Showing saved results when available.")
+            self._switch_from = None
+            return
+        self.page.show_solution_notice(change + "\nMeasuring the faces and assembly …")
+        self.window.status_now(f"Measuring the faces and assembly with {current} …", workspace="measure")
+        kept = before if has_recorded_survey(root, previous) else None
+        self.window.run_steps("Measure with the active adjustment", self._switch_steps(root, identity, previous, change, kept),
+                              workspace="measure")
+
+    def _switch_steps(self, root, identity, previous, change, kept):
+        try:
+            record = yield partial(refit_active_survey, root, switched_to=identity)
+        except (OSError, ValueError) as error:
+            message = f"Measure could not finish: {error}"
+            self.page.show_solution_notice(f"{change}\n{message}")
+            self.window.status(message, workspace="measure")
+            return
+        self._switch_from = None
+        self.page.assembly.prefer_previous(previous)
+        self.show_record(record)
+        fitted = sum(face.get("plane") is not None for face in record.body["faces"].values())
+        built = sum(bool(row.values) for row in assembly_rows(record))
+        text = f"Measured {fitted} faces and built {built} quantities."
+        if kept is not None:
+            text += f" Results of {kept} kept."
+        self.page.show_solution_notice(f"{change}\n{text}")
+        self.window.status(f"{change} {text}", workspace="measure")
 
     def _refit_stale_steps(self, root, identity):
         try:
@@ -131,7 +171,7 @@ class FaceDetails:
         """Refresh the current selection after new results have been adopted."""
         self.record_reads.cancel()
         self.record = record
-        self.record_changed(record)
+        self.page.show_fit_usage(record)
         if self.selection is not None:
             self.select(*self.selection)
 
@@ -147,7 +187,7 @@ class FaceDetails:
             self._highlight_review(*self.review.highlighted())
 
     def _highlight_review(self, source, point):
-        self.show_marks(self.map, source, point)
+        self.page.show_review_marks(self.map, source, point)
 
     def assume_error(self):
         """Ask for the positional 1σ assumption and refit through the survey entry point."""
@@ -181,7 +221,7 @@ class FaceDetails:
             self.window.status(f"Could not save the assumption: {error}", workspace="measure")
             return
         self.record = None
-        self.apply_objects(objects)
+        self.page.apply_objects(objects)
         try:
             record = yield partial(refit_active_survey, root)
         except (OSError, ValueError) as error:

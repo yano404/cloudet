@@ -169,7 +169,7 @@ def test_a_delayed_fit_does_not_replace_the_new_solution(tmp_path, qtbot, monkey
         finally:
             release.set()
         details = window.measure_page.faces
-        qtbot.waitUntil(lambda: details.record_reads.worker is None)
+        qtbot.waitUntil(lambda: details.record_reads.worker is None and not window.job_queue.sequence.busy)
 
         assert details.record.solution.identity == "second"
 

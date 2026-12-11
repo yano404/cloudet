@@ -163,6 +163,16 @@ def lone_scan(root: str | Path, scans=None) -> str | None:
     return enabled[0] if len(enabled) == 1 else None
 
 
+def active_adjustment_id(project, registration, scans=None):
+    """Identify the poses in use without opening their covariance or measured results."""
+    from cloudet.data.files import file_digest_if_readable
+
+    if registration is not None:
+        return registration.get("adjustment_id") or file_digest_if_readable(transforms_path(project))
+    fixed = lone_scan(project, scans)
+    return f"scan-{fixed}" if fixed is not None else None
+
+
 def read_project_pose_snapshot(root: str | Path, name: str = "", *, scans=None) -> PoseSnapshot:
     """Read a converged adjustment or use the sole unregistered scan as a fixed frame."""
     fixed_scan = lone_scan(root, scans) if not name else None

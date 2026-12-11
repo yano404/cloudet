@@ -45,7 +45,7 @@ class MeasurePage(QWidget):
         self._display_signature = None
         self.settings = PickSettings(window)
         self.browser = MeasureBrowser(self.settings, placed.colour, self.select)
-        self.faces = FaceDetails(window, self.apply_objects, self.show_fit_usage, self._show_review_marks, self.focus)
+        self.faces = FaceDetails(self)
         self.next_pick = NextPick()
         self.edits = ObjectOperations(self)
         self.picks = PickOperations(self)
@@ -63,6 +63,12 @@ class MeasurePage(QWidget):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.addWidget(self.next_pick)
+        self.solution_notice = QLabel()
+        self.solution_notice.setTextFormat(Qt.PlainText)
+        self.solution_notice.setObjectName("card")
+        self.solution_notice.setWordWrap(True)
+        self.solution_notice.hide()
+        layout.addWidget(self.solution_notice)
         self.selection = QLabel("")
         self.selection.setTextFormat(Qt.PlainText)
         self.selection.setObjectName("card")
@@ -115,6 +121,12 @@ class MeasurePage(QWidget):
     def leave(self):
         """Stop adopting read results when another workspace takes over."""
         self.faces.cancel_pending_reads()
+        self.assembly.cancel_pending_reads()
+
+    def show_solution_notice(self, message):
+        """Keep the result of an adjustment change alongside the measured face."""
+        self.solution_notice.setText("SOLUTION CHANGED\n" + message if message else "")
+        self.solution_notice.setVisible(bool(message))
 
     def _open_scan(self, scan):
         self.window.guard(lambda: self._show_register_scan(scan), workspace="measure")
@@ -130,7 +142,8 @@ class MeasurePage(QWidget):
         if selection is not None:
             self.window.guard(lambda: self.edits.set_photo_use(selection[0].id, point, use), workspace="measure")
 
-    def _show_review_marks(self, residuals, source, selected_point):
+    def show_review_marks(self, residuals, source, selected_point):
+        """Display the selected source using the shared view and residual plot."""
         clouds, labels, photo_marks = [], [], []
         region = None
         if residuals is not None and source is not None and source.scan is not None:
@@ -204,7 +217,7 @@ class MeasurePage(QWidget):
         camera = viewport.camera_state()
         with viewport.rendering_held():
             self._show_scans(self.window.project_state.view)
-            self._show_review_marks(self.faces.map, *self.faces.review.highlighted())
+            self.show_review_marks(self.faces.map, *self.faces.review.highlighted())
             if camera is not None:
                 viewport.restore_camera(replace(camera, position=self._camera_position(camera.position, previous)))
 

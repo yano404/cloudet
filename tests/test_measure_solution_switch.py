@@ -1,0 +1,96 @@
+"""Use a different active adjustment and compare with the kept measurement."""
+
+import pytest
+
+from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
+from cloudet.measure.editable_recipe import available_geometry, recipe_from_result
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from cloudet.register.solution_store import rename_solution, use_in_measure
+from register_testbed import open_window
+from survey_testbed import opposing_scans_project
+
+
+pytestmark = pytest.mark.rendering
+
+
+@pytest.fixture
+def measured(tmp_path, qtbot):
+    opposing_scans_project(tmp_path)
+    use_in_measure(tmp_path, "s0001")
+    rename_solution(tmp_path, "s0001", "Reference")
+    rename_solution(tmp_path, "s0002", "Revised")
+    run_survey(tmp_path)
+    record = load_active_survey(tmp_path)
+    choices = {choice.identity: choice for choice in available_geometry(record, {})}
+    pairs = (OppositeFaces("x", choices["left"], choices["right"]), OppositeFaces("y", None, None),
+             OppositeFaces("z", None, None))
+    recipe = add_centre_sizes(recipe_from_result(record), "housing", "Housing", pairs)
+    save_survey_recipe(tmp_path, record, recipe)
+    saved = run_survey(tmp_path).saved
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        qtbot.waitUntil(lambda: window.measure_page.faces.record is not None)
+        yield window, tmp_path, saved
+
+
+def _select(window, qtbot, solution, identity):
+    window.set_workspace("register")
+    solutions = window.register_panes.solutions_tab
+    window.register_panes.tabs.setCurrentWidget(solutions.page)
+    solutions.radios[solution].click()
+    window.set_workspace("measure")
+    page = window.measure_page
+    qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == identity,
+                    timeout=15_000)
+
+
+def _width(record):
+    return record.body["assembly"]["measurements"][0]["value"]
+
+
+def test_switching_adjustments_remeasures_the_width(measured, qtbot):
+    window, root, _ = measured
+    before = _width(load_active_survey(root))
+
+    _select(window, qtbot, "s0002", "second")
+
+    assert _width(load_active_survey(root)) == pytest.approx(before + 1, abs=1e-5)
+
+
+def test_switching_keeps_the_previous_result(measured, qtbot):
+    window, _, saved = measured
+    original = saved.read_bytes()
+
+    _select(window, qtbot, "s0002", "second")
+
+    assert saved.read_bytes() == original
+
+
+def test_returning_to_the_same_adjustment_recovers_the_same_value(measured, qtbot):
+    window, root, _ = measured
+    original = _width(load_active_survey(root))
+    _select(window, qtbot, "s0002", "second")
+    _select(window, qtbot, "s0001", "first")
+
+    assert _width(load_active_survey(root)) == original
+
+
+def test_build_compares_with_the_kept_result(measured, qtbot):
+    window, _, _ = measured
+    _select(window, qtbot, "s0002", "second")
+    window.dockset.raise_("measure_build")
+    comparison = window.measure_page.assembly.build.comparison
+    qtbot.waitUntil(lambda: comparison.table.rowCount() > 1)
+
+    assert comparison.table.item(1, 3).text() == "+1000.0 µm"
+    assert "covariance" in comparison.notice.text()
+
+
+def test_switching_before_opening_measure_uses_the_new_adjustment(tmp_path, qtbot):
+    opposing_scans_project(tmp_path)
+    use_in_measure(tmp_path, "s0001")
+    with open_window(qtbot, tmp_path) as window:
+        _select(window, qtbot, "s0002", "second")
+
+        assert load_active_survey(tmp_path).solution.identity == "second"

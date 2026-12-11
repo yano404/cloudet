@@ -1,13 +1,14 @@
 """Small measured projects with known source rows."""
 
 import os
+from dataclasses import replace
 
 import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.block_cache import prepare_source_blocks
 from cloudet.data.formats import TRANSFORMS, store_payload
-from cloudet.data.objects import Face, Obj, Objects, Source, save_objects
+from cloudet.data.objects import Face, Obj, Objects, Source, load_objects, save_objects
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
@@ -56,18 +57,37 @@ def opposing_faces_project(root):
     save_objects(root, Objects(objects=[Obj("housing", "Housing", faces=faces)]))
 
 
-def fixed_adjustment(root, identity, *, name="", height=0.):
+def fixed_adjustment(root, identity, *, name="", height=0., translations=None):
     """Save a pose with a known translation and matching covariance identity."""
-    pose = np.eye(4)
-    pose[2, 3] = height
+    placements = {}
+    for scan, shift in (translations or {"scan": (0., 0., height)}).items():
+        pose = np.eye(4)
+        pose[:3, 3] = shift
+        placements[scan] = pose.tolist()
     registration = {"adjustment_id": identity, "reference": {"kind": "scan", "scan": "scan"},
-                    "transforms": {"scan": pose.tolist()}, "scans": {"scan": {"fixed": True}}, "converged": True}
+                    "transforms": placements, "scans": {scan: {"fixed": True} for scan in placements}, "converged": True}
     transforms = transforms_path(root, name)
     store_payload(transforms, TRANSFORMS, registration, root=root)
     np.savez(covariance_path(root, name), covariance=np.zeros((0, 0)), origin=np.zeros(3),
              scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int), adjustment_id=identity)
     if name:
         save_solution(root, record_solution(name, {}, adjustment_id=identity, transforms=transforms.name))
+
+
+def opposing_scans_project(root):
+    """Place opposite faces in separate scans with two different adjustments."""
+    opposing_faces_project(root)
+    objects = load_objects(root)
+    first, second = objects.face("left"), objects.face("right")
+    cloud = read_ply_xyz(root / "sample.ply")
+    first_source, second_source = first.sources[0], second.sources[0]
+    write_ply_xyz(root / "left.ply", cloud[first_source.region])
+    write_ply_xyz(root / "right.ply", cloud[second_source.region])
+    save_scans(root, ScanSet([Scan("scan", "left.ply", fixed=True), Scan("other", "right.ply", fixed=True)]))
+    second.sources = [replace(second_source, scan="other", region=np.arange(len(second_source.region)))]
+    save_objects(root, objects)
+    fixed_adjustment(root, "first", name="s0001", translations={"scan": (0, 0, 0), "other": (0, 0, 0)})
+    fixed_adjustment(root, "second", name="s0002", translations={"scan": (0, 0, 0), "other": (1, 0, 0)})
 
 
 def placed_scan_project(root):

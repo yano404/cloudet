@@ -3,9 +3,10 @@
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.measure.assembly_comparison import AssemblyComparisonPicker, AssemblyComparisonTable
 from cloudet.measure.ops import MEASURE_OPS, REDUCTION_OPS
 
 
@@ -86,6 +87,8 @@ class BuildPane(QWidget):
         self.heading = QLabel()
         self.heading.setWordWrap(True)
         layout.addWidget(self.heading)
+        self.history = AssemblyComparisonPicker()
+        layout.addWidget(self.history)
         actions = QHBoxLayout()
         self.construct = self._menu("Construct", REDUCTION_OPS, False)
         self.measure = self._menu("Measure", MEASURE_OPS, True)
@@ -104,7 +107,11 @@ class BuildPane(QWidget):
         actions.addStretch(1)
         layout.addLayout(actions)
         self.table = AssemblyTable()
-        layout.addWidget(self.table, 1)
+        self.comparison = AssemblyComparisonTable()
+        self.results = QStackedWidget()
+        self.results.addWidget(self.table)
+        self.results.addWidget(self.comparison)
+        layout.addWidget(self.results, 1)
         self.warning = QLabel()
         self.warning.setTextFormat(Qt.PlainText)
         self.warning.setWordWrap(True)
@@ -148,6 +155,10 @@ class BuildPane(QWidget):
         """Reflect the adopted coordinate display without triggering another operation."""
         with QSignalBlocker(self.axes):
             self.axes.setChecked(enabled)
+
+    def show_comparison(self, active):
+        """Show the chosen saved result alongside the active one."""
+        self.results.setCurrentWidget(self.comparison if active else self.table)
 
 
 class DimensionsPane(QWidget):

@@ -22,6 +22,8 @@ class ProjectView:
     scans: ScanSet = field(default_factory=ScanSet)
     registration: dict | None = None
     transforms: dict[str, np.ndarray] = field(default_factory=dict)
+    adjustment_id: str | None = None
+    previous_adjustment_id: str | None = None
     solution: str | None = None
     pending: tuple | None = None
     input_revision: int = 0

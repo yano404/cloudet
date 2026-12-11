@@ -6,11 +6,13 @@ from functools import partial
 from PySide6.QtWidgets import QDialog
 
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.measure.assembly_panes import BuildPane, DimensionsPane
 from cloudet.gui.measure.build_forms import DisplayFrameDialog, OperationDialog
 from cloudet.gui.measure.centre_size_dialog import CentreSizeDialog
 from cloudet.gui.measure.measure_export_dialog import MeasureExportDialog
 from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.measure.assembly_history import compare_assembly, saved_assemblies
 from cloudet.measure.centre_size_recipe import add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, bind_choice, recipe_from_result
 from cloudet.measure.measure_export import default_measure_export_name, export_choices, export_measure
@@ -29,6 +31,8 @@ class BuildOperations:
         self.record = None
         self.owner = None
         self.wants_display_axes = False
+        self.previous = None
+        self.current_name = ""
         self.build.operation.connect(lambda operation, measuring: self._guard(partial(self.operation, operation, measuring)))
         self.build.configure_frame.connect(lambda: self._guard(self.configure_frame))
         self.build.display_frame.connect(lambda enabled: self._guard(partial(self.toggle_axes, enabled)))
@@ -36,6 +40,17 @@ class BuildOperations:
         self.build.centre_and_size.connect(lambda: self._guard(self.centre_and_size))
         self.build.table.quantity_chosen.connect(self.page.show_construction)
         self.dimensions.export.clicked.connect(lambda: self._guard(self.export))
+        self.build.history.chosen.connect(self._choose_comparison)
+        queue = self.window.job_queue
+        project = self.window.project_state
+        self.history_reads = queue.latest(
+            JobPurpose.REQUEST, lambda request: lambda _cancelled: saved_assemblies(request.selection[0]),
+            self._history_done, current=project.accepts, report_as="Saved Measure results",
+        )
+        self.comparison_reads = queue.latest(
+            JobPurpose.REQUEST, lambda request: lambda _cancelled: compare_assembly(*request.selection),
+            self._comparison_done, current=project.accepts, report_as="Measure comparison",
+        )
 
     def _guard(self, function):
         self.window.guard(function, workspace="measure")
@@ -53,6 +68,54 @@ class BuildOperations:
         enabled = self.wants_display_axes and self.build.axes.isEnabled()
         self.build.display_axes_checked(enabled)
         self.page.show_display_axes(enabled)
+        self._read_history(record)
+
+    def cancel_pending_reads(self):
+        """Discard history requests on leaving the workspace."""
+        self.history_reads.cancel()
+        self.comparison_reads.cancel()
+
+    def prefer_previous(self, identity):
+        """Keep the previous measured adjustment selected after recalculating."""
+        self.previous = identity
+
+    def _read_history(self, record):
+        self.cancel_pending_reads()
+        if record is None or not record.is_current:
+            self.build.history.present((), None)
+            self.build.show_comparison(False)
+            return
+        project = self.window.project_state
+        self.history_reads.request(project.request("assembly history", (project.view.root, record.solution.identity)))
+
+    def _history_done(self, request, worker):
+        if worker.error is not None:
+            self.build.history.present((), None)
+            self.build.show_comparison(False)
+            self.window.status(f"Could not read earlier Measure results: {worker.error}", workspace="measure")
+            return
+        identity = request.selection[1]
+        options = worker.result
+        self.current_name = next((entry.label for entry in options if entry.identity == identity), identity)
+        previous = self.build.history.present(tuple(entry for entry in options if entry.identity != identity), self.previous)
+        self._choose_comparison(previous)
+
+    def _choose_comparison(self, previous):
+        self.comparison_reads.cancel()
+        self.build.show_comparison(previous is not None)
+        self.previous = None if previous is None else previous.identity
+        if previous is not None:
+            self.build.comparison.status(f"Reading the results of {previous.label} …")
+            project = self.window.project_state
+            self.comparison_reads.request(project.request(
+                "assembly comparison", (project.view.root, previous, self.record, self.current_name),
+            ))
+
+    def _comparison_done(self, _request, worker):
+        if worker.error is not None:
+            self.build.comparison.status(f"Could not compare these results: {worker.error}")
+        else:
+            self.build.comparison.present(worker.result)
 
     def toggle_axes(self, enabled):
         """Use the chosen frame for the 3D scene and its pointer without changing measurements."""

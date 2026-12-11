@@ -6,6 +6,8 @@ from pathlib import Path
 
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.formats import RECIPE, store_payload
+from cloudet.data.pose_files import active_adjustment_id
+from cloudet.data.registration_files import load_registration
 from cloudet.measure.geometry_records import load_recipe
 from cloudet.measure.measure_records import load_active_survey, save_measure_results
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
@@ -57,14 +59,18 @@ def run_survey(project, *, solution="", recipe_path=None, required_face=None) ->
     return SurveyRun(measured, comparisons, assembly, saved, reads)
 
 
-def refit_active_survey(project, *, stale_solution=None):
-    """Update the active survey, optionally only if a named adjustment has stale results."""
+def refit_active_survey(project, *, stale_solution=None, switched_to=None):
+    """Update the active survey for an explicit edit, stale inputs, or an adjustment switch."""
     with project_writer(project):
-        record = load_active_survey(project)
-        if stale_solution is not None:
-            if record is None or record.is_current or record.solution.identity != stale_solution:
+        recipe_path = None
+        if switched_to is not None:
+            if active_adjustment_id(project, load_registration(project)) != switched_to:
+                raise InvalidMeasurement("The active adjustment changed before Measure could start.")
+        else:
+            record = load_active_survey(project)
+            if stale_solution is not None and (record is None or record.is_current or record.solution.identity != stale_solution):
                 return record
-        recipe_path = _stored_recipe(project, record) if record is not None else None
+            recipe_path = _stored_recipe(project, record) if record is not None else None
         run_survey(project, recipe_path=recipe_path)
         return load_active_survey(project)
 

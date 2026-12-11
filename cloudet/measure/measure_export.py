@@ -6,6 +6,7 @@ import re
 import cloudet
 from cloudet.data.exports import write_export
 from cloudet.data.files import project_reader
+from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
 from cloudet.data.solutions import load_solutions
 from cloudet.measure.assembly_rows import assembly_rows
@@ -13,7 +14,6 @@ from cloudet.measure.frame import is_aligned_id
 from cloudet.measure.measure_records import load_active_survey, read_recorded_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.ops import RECIPE_OPERAND_KEYS
-from cloudet.measure.survey_solution import displayed_adjustment_id
 from cloudet.register.solution_store import solution_label, solution_names
 
 
@@ -26,7 +26,7 @@ def _solution(project, record):
     names = solution_names(project)
     solution = next((entry for entry in load_solutions(project) if entry.extra.get("adjustment_id") == identity), None)
     initial = load_registration(project)
-    active = displayed_adjustment_id(project, initial, None)
+    active = active_adjustment_id(project, initial)
     suffix = record.solution.suffix if identity != active else ""
     if suffix is None and solution is not None:
         suffix = solution.id

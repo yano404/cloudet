@@ -75,6 +75,11 @@ def _results_path(project, solution_id):
     return Path(project) / "objects" / "measure_results" / f"{solution_id}.json"
 
 
+def has_recorded_survey(project, solution_id):
+    """Check whether a solution already has a survey result."""
+    return _results_path(project, solution_id).is_file()
+
+
 def _as_covariances(parts):
     if parts is None:
         return None
@@ -212,10 +217,9 @@ def compare_measure_results(project, first, second):
     else:
         notes.append("laser only — for diagnosis. Absolute face positions are not compared.")
     left, right = before["assembly"], after["assembly"]
-    if left["recipe"] != right["recipe"]:
-        notes.append("The assembly recipes differ. Assembly measurements are not compared.")
-    elif not same_frame and any(step.get("through") is not None for step in left["recipe"].get("construct", ())):
-        notes.append("The recipe uses survey coordinates and the frames differ. Assembly measurements are not compared.")
+    reason = incompatible_assemblies(before, after)
+    if reason:
+        notes.append(reason)
     else:
         left_values, right_values = ({row["id"]: row for row in item["measurements"]} for item in (left, right))
         for key in sorted(left_values.keys() | right_values.keys()):
@@ -224,3 +228,13 @@ def compare_measure_results(project, first, second):
             delta = b["value"] - a["value"] if a and b and a["unit"] == b["unit"] else None
             differences.append((f"measurement {key}", delta, unit))
     return before["solution_id"], after["solution_id"], tuple(differences), tuple(notes)
+
+
+def incompatible_assemblies(before, after):
+    """Explain when two saved recipes do not define comparable quantities."""
+    first, second = (body["assembly"]["recipe"] for body in (before, after))
+    if first != second:
+        return "The assembly recipes differ. Assembly measurements are not compared."
+    if before["frame"] != after["frame"] and any(step.get("through") is not None for step in first.get("construct", ())):
+        return "The recipe uses survey coordinates and the frames differ. Assembly measurements are not compared."
+    return ""

@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
+from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
@@ -100,12 +101,20 @@ class ProjectFiles:
         """Publish the registration in use and any related project changes."""
         from cloudet.data.registration_files import load_registration
 
-        registration = self.read_for_view("transforms.json", lambda: load_registration(self.state.view.root))
+        view = self.state.view
+
+        def read_poses():
+            registration = load_registration(view.root)
+            return registration, active_adjustment_id(view.root, registration, values.get("scans", view.scans))
+
+        registration, identity = self.read_for_view("transforms.json", read_poses, default=(None, None))
         doc = registration or {}
         import numpy as np
 
         transforms = {scan: np.asarray(matrix, float) for scan, matrix in (doc.get("transforms") or {}).items()}
-        self.state.update(registration=registration, transforms=transforms, **values)
+        previous = view.adjustment_id if identity != view.adjustment_id else view.previous_adjustment_id
+        self.state.update(registration=registration, transforms=transforms, adjustment_id=identity,
+                          previous_adjustment_id=previous, **values)
 
     def shown_doc(self) -> tuple[dict | None, str]:
         """The solution the summary and the table show, and what to call it: an adjustment made here and not
