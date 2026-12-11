@@ -24,6 +24,30 @@ def test_rollback_restores_the_prior_records(tmp_path):
     assert (scans.read_bytes(), markers.exists()) == (b"prior scans", False)
 
 
+def test_cleanup_accepts_a_vanished_appledouble_file(tmp_path, monkeypatch):
+    import errno
+    import os
+
+    record = tmp_path / "scans.json"
+    record.write_bytes(b"before")
+    unlink = os.unlink
+
+    def sidecar_disappears(path, *args, **kwargs):
+        unlink(path, *args, **kwargs)
+        if Path(path).name == "._example":
+            raise FileNotFoundError(errno.ENOENT, "sidecar was removed with its file", path)
+
+    monkeypatch.setattr(os, "unlink", sidecar_disappears)
+    with project_update(tmp_path, (record,)):
+        journal = tmp_path / ".cloudet-update"
+        (journal / "example").write_bytes(b"")
+        (journal / "._example").write_bytes(b"")
+        write_atomic(record, lambda handle: handle.write(b"after"))
+
+    assert record.read_bytes() == b"after"
+    assert not list(tmp_path.glob(".cloudet-update*"))
+
+
 def stop_update(tmp_path):
     scans = tmp_path / "scans.json"
     scans.write_bytes(b"prior scans")
@@ -112,6 +136,7 @@ def test_export_cannot_write_into_another_open_project(tmp_path, capsys):
     assert "open for editing" in capsys.readouterr().err
 
 
+@pytest.mark.rendering
 @pytest.mark.rendering
 def test_read_only_window_reports_the_interrupted_update(qtbot, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication

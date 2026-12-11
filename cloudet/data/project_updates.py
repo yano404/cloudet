@@ -14,6 +14,7 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import (
     file_digest, project_writer, publish_generation, read_json, track_publications, write_atomic, write_json_atomic,
 )
+from cloudet.data.osfiles import is_os_junk
 
 _UPDATE_DIR = ".cloudet-update"
 _MANIFEST = "manifest.json"
@@ -37,9 +38,16 @@ def _copy_record(source: Path, target: Path) -> None:
 
 def _discard(record: Path) -> None:
     try:
-        shutil.rmtree(record)
+        shutil.rmtree(record, onerror=_discard_error)
     except OSError as error:
         warnings.warn(f"could not remove finished project update: {error}", stacklevel=2)
+
+
+def _discard_error(_operation, path, details):
+    error = details[1]
+    # exFAT removes an AppleDouble sidecar when its primary file is removed.
+    if not isinstance(error, FileNotFoundError) or not is_os_junk(path):
+        raise error
 
 
 class InterruptedProjectUpdate(CalculationRefused):
