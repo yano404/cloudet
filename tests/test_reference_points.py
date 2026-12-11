@@ -3,7 +3,6 @@ them. One set of cone data whichever way it is entered (the tab, or Mark's Enter
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -190,7 +189,6 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
     pts = {k: np.asarray(v, float) for k, v in pts.items()}
     objs = sample_objects(pts)
     objs.objects = objs.objects[:2]
-    view = SimpleNamespace(objects=objs, photo=pts, notes=[], mark_sources={})
     I = Similarity(np.eye(3), np.zeros(3))
     pairs = [MatchPair("ZBOXL11", "S1", tuple(pts["ZBOXL11"]), 0.3), MatchPair("ZBOXL12", "S2", tuple(pts["ZBOXL12"]), 1.6),
              MatchPair("ZBL1D11", "S3", tuple(pts["ZBL1D11"]), 0.5, excluded=True)]
@@ -198,7 +196,7 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
     obs = [Observation(sid, m, tuple(pts[p] + 0.1), kind="sticker", normal=(1.0, 0.0, 0.0), face_xyz=tuple(pts[p]),
                        offset_mm=0.1)
            for sid, m, p in (("scan_5", "S1", "ZBOXL11"), ("scan_6", "S1", "ZBOXL11"), ("scan_5", "S2", "ZBOXL12"))]
-    top, s = objects_tree(view, matches=matches, markers=MarkerSet(obs), transforms={"scan_5": np.eye(4), "scan_6": np.eye(4)})
+    top, s = objects_tree(objs, pts, matches=matches, markers=MarkerSet(obs), transforms={"scan_5": np.eye(4), "scan_6": np.eye(4)})
     assert [n.label for n in top] == ["Block", "Box"]
     box_face = top[1].children[0]
     labels = {c.label: c for c in box_face.children}

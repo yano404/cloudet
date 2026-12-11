@@ -240,11 +240,11 @@ def build_objects_parser() -> argparse.ArgumentParser:
 
 def run_objects(args) -> int:
     """Show objects, sources and the status of solution inputs."""
-    from cloudet.register.object_inputs_view import project_view
+    from cloudet.register.object_inputs_view import object_report_inputs
     from cloudet.measure.object_report import format_view
 
     try:
-        v = project_view(args.project, photo_csv=args.photogrammetry)
+        v = object_report_inputs(args.project, photo_csv=args.photogrammetry)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

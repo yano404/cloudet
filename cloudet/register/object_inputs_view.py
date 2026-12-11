@@ -18,7 +18,7 @@ from cloudet.data.reference_tables import import_table
 from cloudet.data.input_versions import INPUTS, input_versions
 from cloudet.data.solutions import check_solution, load_solutions
 
-__all__ = ["ProjectView", "project_inputs", "project_view", "register_groups"]
+__all__ = ["ObjectReportInputs", "object_report_inputs", "register_groups"]
 
 from cloudet.data.rules import RuleValues
 from cloudet.data.formats import TRANSFORMS, load_payload
@@ -26,7 +26,9 @@ _NOTE = re.compile(r"^(?P<group>.+)/cir(?P<k>\d+)$")
 
 
 @dataclass
-class ProjectView:
+class ObjectReportInputs:
+    """Data used to write an object report."""
+
     root: Path
     photo_source: str
     photo: dict  # name -> xyz (photogrammetry frame)
@@ -142,15 +144,15 @@ def photogrammetry_similarity(root: Path):
     return float(sim.get("scale", 1.0)) * np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float)
 
 
-def project_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> ProjectView:
-    """Read the persisted objects, points, and solutions used by both browsers."""
+def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> ObjectReportInputs:
+    """Read the persisted objects, points and solutions for the report."""
     from cloudet.data.markers import load_markers
     from cloudet.data.scans import load_scans
 
     root = Path(root)
     photo, photo_src = _photo(root, photo_csv)
     objs = load_objects(root)
-    v = ProjectView(root, photo_src, photo, objs if objs is not None else Objects(), objs is None)
+    v = ObjectReportInputs(root, photo_src, photo, objs if objs is not None else Objects(), objs is None)
     if photo_csv is not None:  # the table given against the project's own
         own, _ = _photo(root, None)
         common = sorted(set(own) & set(photo))
@@ -192,11 +194,11 @@ def project_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> 
     return v
 
 
-def project_view(root: str | Path, *, photo_csv: str | Path | None = None) -> ProjectView:
+def object_report_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> ObjectReportInputs:
     """Use the face memberships explicitly recorded in the objects."""
     from cloudet.data.settings import load_settings
 
-    view = project_inputs(root, photo_csv=photo_csv)
+    view = _read_object_report_inputs(root, photo_csv=photo_csv)
     view.problems = view.objects.problems()
     view.marks = mark_faces(view.root, values=load_settings(view.root).rules)
     view.assignment = assign_mark_faces(view.objects, view.marks)

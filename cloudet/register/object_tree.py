@@ -28,14 +28,14 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, load_markers, markers_path
 from cloudet.data.objects import Objects, load_objects, objects_path
 from cloudet.data.osfiles import list_dir
-from cloudet.data.photo_matches import MatchResult, load_matches, matches_path
+from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, matches_path
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path
 from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_transforms, transforms_path
 from cloudet.data.scans import load_scans, scans_path
 from cloudet.data.settings import load_settings
 from cloudet.register.assign import assign_mark_faces, mark_sources
-from cloudet.register.object_inputs_view import ProjectView, assigned_mark_faces
+from cloudet.register.object_inputs_view import assigned_mark_faces
 from cloudet.register.plane_levels import level_proposals
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
@@ -49,7 +49,7 @@ class Node:
     data: tuple | None = None  # ("object", id) | ("face", id) | ("photo", name, marker | None) | ("obs", scan, marker)
     children: list = field(default_factory=list)
     scan: str | None = None
-    proposal: dict | None = None  # a split proposed for this face (the new window words it its own way)
+    proposal: dict | None = None
 
 
 @dataclass
@@ -60,7 +60,6 @@ class TreeSummary:
     near_limit: int = 0
     excluded: int = 0
     proposed: int = 0
-    notes: list = field(default_factory=list)
 
     def text(self) -> str:
         return (f"Photogrammetry: {self.matched} of {self.points} points matched · {self.unmatched} without a "
@@ -68,7 +67,7 @@ class TreeSummary:
                 "proposed")
 
 
-def _nearest(view, matches, markers, transforms) -> dict:
+def _nearest(photo, matches, markers, transforms) -> dict:
     """Unmatched photogrammetry point -> (sticker, mm): the registration's stickers, the point moved by the
     matching's similarity. Empty without a registration or a matching."""
     from cloudet.register.photo_matching import llp_sticker_points
@@ -79,16 +78,15 @@ def _nearest(view, matches, markers, transforms) -> dict:
     if not llp:
         return {}
     names = sorted(llp)
-    A = np.array([llp[n] for n in names])
-    S = matches.similarity
-    out = {}
-    for n in matches.unmatched_photo:
-        if n in view.photo:
-            x = S.apply(np.asarray(view.photo[n], float)[None])[0]
-            d = np.linalg.norm(A - x, axis=1)
-            k = int(np.argmin(d))
-            out[n] = (names[k], float(d[k]))
-    return out
+    coordinates = np.array([llp[name] for name in names])
+    nearest = {}
+    for name in matches.unmatched_photo:
+        if name in photo:
+            placed = matches.similarity.apply(np.asarray(photo[name], float)[None])[0]
+            distances = np.linalg.norm(coordinates - placed, axis=1)
+            index = int(np.argmin(distances))
+            nearest[name] = (names[index], float(distances[index]))
+    return nearest
 
 
 def proposal_words(pr: dict) -> tuple[str, str]:
@@ -106,51 +104,63 @@ def proposal_words(pr: dict) -> tuple[str, str]:
     return text, tip
 
 
-def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unassigned_photo=False,
-                 near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM, inclusive_near=False, proposals=None,
-                 describe_proposal=proposal_words, decorate_face=None) -> tuple[list[Node], TreeSummary]:
-    """The tree's top nodes (the objects, then the unassigned faces) and the counts for the status line."""
-    used = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
-    excluded = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
-    seen: dict[str, list[str]] = {}
-    for o in markers.used() if markers is not None else ():
-        seen.setdefault(o.marker, []).append(o.scan)
-    nearest = _nearest(view, matches, markers, transforms)
-    proposed = proposals if proposals is not None else {
-        p["face"]: p for p in view.objects.proposals if p.get("status") == "proposed"
-    }
-    mark_by_face = {}
-    for fid, srcs in (view.mark_sources or {}).items():
-        mark_by_face[fid] = sorted({s.scan for s in srcs}, key=lambda x: (len(x), x))
-    s = TreeSummary(proposed=len(proposed), notes=list(view.notes))
+@dataclass(frozen=True)
+class _PhotoRows:
+    used: dict[str, MatchPair]
+    excluded: dict[str, MatchPair]
+    seen: dict[str, list[str]]
+    nearest: dict[str, tuple[str, float]]
+    near_mm: float
+    match_mm: float
+    summary: TreeSummary
 
-    def photo_node(name: str) -> Node:
-        s.points += 1
-        if name in used:
-            p = used[name]
-            s.matched += 1
-            scans = sorted(set(seen.get(p.marker, [])), key=lambda x: (len(x), x))
+    def node(self, name: str) -> Node:
+        self.summary.points += 1
+        if name in self.used:
+            p = self.used[name]
+            self.summary.matched += 1
+            scans = sorted(set(self.seen.get(p.marker, [])), key=lambda x: (len(x), x))
             d = p.distance_mm
-            near = d is not None and (d >= near_mm if inclusive_near else d > near_mm)
-            s.near_limit += near
+            near = d is not None and d > self.near_mm
+            self.summary.near_limit += near
             node = Node(f"{name} ↔ {p.marker}", ", ".join(scans) or "no scan", "near limit" if near else "",
                         f"matched to sticker {p.marker}" + (f", {d:.2f} mm apart" if d is not None else "")
-                        + (f" (near the {match_mm:g} mm limit)" if near else ""), ("photo", name, p.marker))
+                        + (f" (near the {self.match_mm:g} mm limit)" if near else ""), ("photo", name, p.marker))
             if near:
                 node.info = f"⚠ {d:.2f} mm · " + node.info
             node.children = [Node(scan, "observation (scan frame)", data=("obs", scan, p.marker), scan=scan)
                              for scan in scans]
             return node
-        if name in excluded:
-            s.excluded += 1
-            p = excluded[name]
+        if name in self.excluded:
+            self.summary.excluded += 1
+            p = self.excluded[name]
             return Node(f"{name} — excluded", f"sticker {p.marker}", "excluded",
                         f"the pair {name}–{p.marker} is excluded in photogrammetry_matches.json", ("photo", name, None))
-        s.unmatched += 1
-        hit = nearest.get(name)
+        self.summary.unmatched += 1
+        hit = self.nearest.get(name)
         info = f"nearest {hit[1]:.0f} mm ({hit[0]})" if hit else "nearest: — (no registration or matching)"
         return Node(f"{name} — no marked sticker", info, "no sticker",
                     "no marked sticker within the match limit in any scan; information only", ("photo", name, None))
+
+
+def objects_tree(objects, photos, *, assigned_sources=None, matches=None, markers=None, transforms=None,
+                 show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM,
+                 proposals=None) -> tuple[list[Node], TreeSummary]:
+    """Build the objects and photogrammetry rows from their current inputs."""
+    used = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
+    excluded = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
+    seen: dict[str, list[str]] = {}
+    for o in markers.used() if markers is not None else ():
+        seen.setdefault(o.marker, []).append(o.scan)
+    nearest = _nearest(photos, matches, markers, transforms)
+    proposed = proposals if proposals is not None else {
+        p["face"]: p for p in objects.proposals if p.get("status") == "proposed"
+    }
+    mark_by_face = {}
+    for fid, srcs in (assigned_sources or {}).items():
+        mark_by_face[fid] = sorted({s.scan for s in srcs}, key=lambda x: (len(x), x))
+    summary = TreeSummary(proposed=len(proposed))
+    photo_rows = _PhotoRows(used, excluded, seen, nearest, near_mm, match_mm, summary)
 
     def face_node(f) -> Node:
         n = Node(f.name, "", data=("face", f.id))
@@ -158,36 +168,34 @@ def objects_tree(view, *, matches=None, markers=None, transforms=None, show_unas
         n.info = ("Mark: " + ", ".join(scans)) if scans else ""
         if f.id in proposed:
             n.flag, n.proposal = "proposed", proposed[f.id]
-            text, n.tip = describe_proposal(proposed[f.id])
+            text, n.tip = proposal_words(proposed[f.id])
             n.info = (text + (" · " + n.info if n.info else ""))
         elif (f.made or {}).get("by") == "split":
             n.info = f"split of {f.made.get('of')}" + (" · " + n.info if n.info else "")
-        elif decorate_face is not None:
-            decorate_face(n, f)
-        n.children = [photo_node(nm) for nm in f.photo]
+        n.children = [photo_rows.node(nm) for nm in f.photo]
         if not f.photo:
             n.children = [Node("(no photogrammetry)", "", data=("face", f.id))]
         return n
 
     top = []
-    for o in view.objects.objects:
+    for o in objects.objects:
         node = Node(o.name, "", data=("object", o.id))
         node.children = [face_node(f) for f in o.faces]
         nph = sum(len(f.photo) for f in o.faces)
         nm = sum(1 for f in o.faces for nme in f.photo if nme in used)
         node.info = f"{nm} of {nph} matched"
         top.append(node)
-    if view.objects.unassigned:
-        un = Node("Unassigned", f"{len(view.objects.unassigned)} faces", data=("object", None))
-        un.children = [face_node(f) for f in view.objects.unassigned]
+    if objects.unassigned:
+        un = Node("Unassigned", f"{len(objects.unassigned)} faces", data=("object", None))
+        un.children = [face_node(f) for f in objects.unassigned]
         top.append(un)
     if show_unassigned_photo:
-        assigned = {name for _, face in view.objects.faces() for name in face.photo}
-        names = sorted(view.photo.keys() - assigned, key=lambda name: (len(name), name))
+        assigned = {name for _, face in objects.faces() for name in face.photo}
+        names = sorted(photos.keys() - assigned, key=lambda name: (len(name), name))
         if names:
             top.append(Node("Unassigned photogrammetry", f"{len(names)} points", data=("unassigned photo",),
-                            children=[photo_node(name) for name in names]))
-    return top, s
+                            children=[photo_rows.node(name) for name in names]))
+    return top, summary
 
 
 @dataclass(frozen=True)
@@ -265,9 +273,8 @@ def _read_objects_browser(root, objects, groups, versions):
     settings = load_settings(root)
     scans = load_scans(root) if groups else None
     coordinates = {} if photo is None else {point.name: np.asarray(point.xyz, float) for point in photo.points}
-    view = ProjectView(root, "registration/photogrammetry.json", coordinates, objects, False)
     marks = assigned_mark_faces(root, groups, scans, markers, matches, settings.rules)
-    view.mark_sources = mark_sources(objects, marks, assign_mark_faces(objects, marks))
+    assigned_sources = mark_sources(objects, marks, assign_mark_faces(objects, marks))
     try:
         transforms = load_transforms(root)
     except (OSError, ValueError, KeyError):
@@ -279,7 +286,8 @@ def _read_objects_browser(root, objects, groups, versions):
         references = None
         reference_error = f"Reference points cannot be read: {error}"
     proposals = level_proposals(objects, coordinates, settings.rules, name_rules=settings.name_rules)
-    tree, summary = objects_tree(view, matches=matches, markers=markers, transforms=transforms, show_unassigned_photo=True,
+    tree, summary = objects_tree(objects, coordinates, assigned_sources=assigned_sources, matches=matches,
+                                 markers=markers, transforms=transforms, show_unassigned_photo=True,
                                  near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
                                  proposals=proposals)
     return ObjectsBrowser(root, tree, summary, objects, photo, markers, matches, references,

@@ -319,7 +319,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
     window.register_panes.objects_tab.mark_faces()
     saved = load_objects(root) or Objects()
     assert assign_mark_faces(saved, marks).given == {marks[0].key: "Rail_bracket"}
-    view = object_inputs_view.project_view(root)
+    view = object_inputs_view.object_report_inputs(root)
     assert [source.mark_key for source in view.mark_sources["Rail_bracket"]] == [marks[0].key]
 
     def clear(dlg):
