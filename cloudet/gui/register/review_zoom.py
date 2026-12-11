@@ -28,6 +28,12 @@ class ReviewZoom:
         self._zoom_camera_set = False
         self._zoom_refit = False
 
+    def close(self):
+        """Release the canvas after removing it from scene updates."""
+        plotter, self.zoom = self.zoom, None
+        if plotter is not None:
+            plotter.close()
+
     def reset_camera(self):
         """Reset the camera for a newly selected face."""
         self._zoom_camera_set = False

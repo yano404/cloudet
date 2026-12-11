@@ -72,7 +72,9 @@ class ProjectWindows:
 
     def choose(self, *, create):
         """Choose and validate a project folder before replacing the window."""
-        self.current.actions.run(lambda: self._choose(create))
+        current = self.current
+        if not getattr(current, "closed", False):
+            current.actions.run(lambda: self._choose(create))
 
     def _choose(self, create):
         chosen = self.choose_directory("New Project" if create else "Open Project")

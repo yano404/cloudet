@@ -200,6 +200,69 @@ def test_the_successor_keeps_the_active_register_layout(windows, tmp_path, monke
     assert successor.dockWidgetArea(successor.dockset.docks["browser"]) == Qt.RightDockWidgetArea
 
 
+@pytest.mark.parametrize(("workspace", "pane"), [
+    ("register", "review"), ("register", "compare"), ("mark", "mark_face"),
+    ("measure", "measure_review"),
+])
+def test_reopens_a_pane_after_switching_projects(windows, tmp_path, monkeypatch, qtbot, workspace, pane):
+    first = tmp_path / "first"
+    target = tmp_path / "target"
+    save_scans(first, ScanSet())
+    save_scans(target, ScanSet())
+    windows.start(first)
+    old_canvas = windows.current.register_panes.face_review.review.zoom
+
+    choose(windows, target, monkeypatch, "Open Project…")
+
+    successor = windows.current
+    successor.set_workspace(workspace)
+    successor.dockset.raise_(pane)
+    dock = successor.dockset.docks[pane]
+    assert dock.close()
+    successor.menu_actions[pane].trigger()
+    qtbot.waitUntil(dock.isVisible)
+    canvas = successor.register_panes.face_review.review.zoom
+    assert canvas is not None and canvas is not old_canvas
+
+
+def test_closing_the_canvas_blocks_reentrant_commands(windows, tmp_path, monkeypatch):
+    save_scans(tmp_path, ScanSet())
+    windows.start(tmp_path)
+    previous = windows.current
+    canvas = previous.view3d.plotter
+    close = canvas.close
+    entered = []
+
+    def close_during_command():
+        previous.guard(lambda: entered.append(True))
+        close()
+
+    monkeypatch.setattr(canvas, "close", close_during_command)
+    previous.close()
+
+    assert not entered
+
+
+def test_old_canvases_stop_drawing_before_release(windows, tmp_path, monkeypatch):
+    save_scans(tmp_path, ScanSet())
+    windows.start(tmp_path)
+    previous = windows.current
+    previous.dockset.raise_("review")
+    review = previous.register_panes.face_review.review.zoom
+    main = previous.view3d.plotter
+    close = review.close
+    active = []
+
+    def check_release():
+        active.extend(canvas.isVisible() or not canvas.suppress_rendering for canvas in (main, review))
+        close()
+
+    monkeypatch.setattr(review, "close", check_release)
+    previous.close()
+
+    assert active == [False, False]
+
+
 def test_switching_waits_for_the_old_project_worker(windows, tmp_path, monkeypatch, qtbot):
     first = tmp_path / "first"
     target = tmp_path / "target"

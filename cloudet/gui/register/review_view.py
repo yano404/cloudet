@@ -94,8 +94,7 @@ class ReviewView:
 
     def close(self):
         """Release the local 3D canvas if it was created."""
-        if self.zoom is not None:
-            self.zoom.close()
+        self.zoom_view.close()
 
     def dismiss_settings(self, *_):
         """Close the settings popups when the dock moves."""

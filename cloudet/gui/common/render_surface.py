@@ -22,18 +22,59 @@ def cocoa_offscreen_window_type():
 
 
 def create_render_view(parent, **options):
-    """Create the VTK widget without a native Qt surface on offscreen platforms."""
+    """Create a canvas whose drawing stops before its VTK surface is released."""
     from pyvistaqt import QtInteractor
 
+    class RenderView(QtInteractor):
+        def __init__(self, *args, **kwargs):
+            self._closing_canvas = False
+            self._visibility = None
+            super().__init__(*args, **kwargs)
+            self._visibility = _RenderVisibility(self)
+
+        def render(self):
+            # Qt delivers to the canvas thread without PyVistaQt's extra Darwin emitter thread.
+            if not self._closing_canvas:
+                self.render_signal.emit()
+
+        def paintEvent(self, event):  # noqa: N802 (Qt)
+            if not self._closing_canvas:
+                super().paintEvent(event)
+
+        def resizeEvent(self, event):  # noqa: N802 (Qt)
+            if not self._closing_canvas:
+                super().resizeEvent(event)
+
+        def close(self):
+            if self._closing_canvas:
+                return
+            self._closing_canvas = True
+            if self._visibility is not None:
+                self._visibility.stop()
+                self.setUpdatesEnabled(False)
+                self.render_signal.disconnect()
+            super().close()
+
+        def Finalize(self):  # noqa: N802 (VTK)
+            # QVTK's close event may arrive after BasePlotter has finalized the same window.
+            if not self._closing_canvas:
+                self.close()
+
     if QGuiApplication.platformName() not in ("offscreen", "minimal"):
-        return QtInteractor(parent, **options)
+        return RenderView(parent, **options)
+
+    return _create_offscreen_view(RenderView, parent, **options)
+
+
+def _create_offscreen_view(view_type, parent, **options):
+    """Build the offscreen canvas without asking Qt to create native ancestors."""
 
     from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
     cocoa_window_type = cocoa_offscreen_window_type()
     render_window_type = cocoa_window_type or vtkRenderWindow
 
-    class OffscreenView(QtInteractor):
+    class OffscreenView(view_type):
         def setAttribute(self, attribute, on=True):  # noqa: N802 (Qt)
             if attribute != Qt.WA_PaintOnScreen:
                 super().setAttribute(attribute, on)
@@ -72,6 +113,10 @@ class _RenderVisibility(QObject):
         self._set_visible(plotter.isVisible())
         plotter.installEventFilter(self)
 
+    def stop(self):
+        self.plotter.removeEventFilter(self)
+        self._set_visible(False)
+
     def _set_visible(self, visible: bool) -> None:
         if self.auto_update:
             if visible:
@@ -96,7 +141,6 @@ def mount_render_view(parent, layout, configure, *, name, **options):
     plotter = None
     try:
         plotter = create_render_view(parent, **options)
-        _RenderVisibility(plotter)
         layout.addWidget(plotter, 1)
         plotter.set_background("white")
         configure(plotter)

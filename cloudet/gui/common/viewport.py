@@ -218,6 +218,12 @@ class View3D(QWidget):
         elif self.plotter is not None:
             self.plotter.render()
 
+    def close_canvas(self):
+        """Release the canvas after removing it from presentation commands."""
+        plotter, self.plotter = self.plotter, None
+        if plotter is not None:
+            plotter.close()
+
     @contextmanager
     def rendering_held(self):
         """Present the completed edit in one render."""

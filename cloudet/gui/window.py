@@ -323,6 +323,8 @@ class NewWindow(QMainWindow):
 
     def guard(self, fn, *, workspace=None, completing=False) -> bool:
         """Run a user command through the window's shared error reporter."""
+        if self.closed:
+            return False
         entry = self._workspace_entries.get(workspace)
         status = partial(self.status, workspace=workspace) if entry is not None else None
         scope = entry.command_scope if entry is not None else nullcontext
@@ -390,18 +392,18 @@ class NewWindow(QMainWindow):
         """Stop all workers, close the views, and release the open project."""
         if self.closed:
             return
+        self.closed = True
         if keep_layout:
             self.dock_layout.save()
-        self.name_rules.close()
-        self.closed = True
         self.keys.select(None)
+        self.dockset.close_floating()
+        self.hide()
+        self.name_rules.close()
         if self.mark_page is not None:
             self.mark_page.finish_background()
         self.job_queue.close()
         self.register_panes.face_review.review.close()
-        if self.view3d.plotter is not None:
-            self.view3d.plotter.close()
-        self.dockset.close_floating()
+        self.view3d.close_canvas()
         self.files.presence.close()
 
 
