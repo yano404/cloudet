@@ -178,7 +178,8 @@ from cloudet.data.markers import save_markers  # noqa: E402
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.register.photo_matching import match_project  # noqa: E402
 from cloudet.data.registration_files import load_registration
-from cloudet.register.run import adjust_project, in_use, photogrammetry_reference_problem
+from cloudet.register.results import adjust_project
+from cloudet.register.adjustment_inputs import in_use, photogrammetry_reference_problem
 from cloudet.data.scans import save_scans  # noqa: E402
 from support import read_project_json
 
@@ -292,7 +293,7 @@ def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
     """Without variance components the exact check is the update formula Adjust saved; with them it
     re-estimates the factors without the observation. Saved with the adjustment's id: another
     adjustment does not read it."""
-    from cloudet.register.run import leave_one_out, load_leave_one_out
+    from cloudet.register.loo import leave_one_out, load_leave_one_out
 
     root = _project(tmp_path)
     adjust_project(root, HELD)
@@ -395,7 +396,7 @@ def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
     """Check adjusts the adjustment in use again: markers or matches changed since (a pair excluded,
     a marker moved) would judge other data under its id. Nothing is saved; Adjust again."""
     from cloudet.data.markers import load_markers
-    from cloudet.register.run import leave_one_out
+    from cloudet.register.loo import leave_one_out
 
     root = _project(tmp_path)
     adjust_project(root, HELD)
@@ -410,7 +411,7 @@ def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
 
 
 def test_the_check_saves_nothing_when_the_registration_changes_meanwhile(tmp_path):
-    from cloudet.register.run import leave_one_out
+    from cloudet.register.loo import leave_one_out
 
     root = _project(tmp_path)
     adjust_project(root, HELD)
@@ -463,7 +464,7 @@ def test_the_exact_check_with_variance_components_keeps_its_values(tmp_path):
     cones each weighed ≠ 1): the photogrammetry points, the stickers no other scan sees (predicted by
     their point, its weight scaled) and the cones. Pinned at the refactor of the observations
     (decisions D56): a weight scale left out or a point's covariance not turned changes them."""
-    from cloudet.register.run import leave_one_out
+    from cloudet.register.loo import leave_one_out
 
     root = _project(tmp_path)
     vc = replace(HELD, variance_components=True)
@@ -483,7 +484,7 @@ def test_the_exact_check_with_variance_components_keeps_its_values(tmp_path):
 def test_the_exact_check_turns_an_anisotropic_point_into_the_common_frame(tmp_path):
     """The same with each photogrammetry point's σ different along its axes (as the delivered CSV): its
     covariance must be turned into the common frame where it is compared (pinned, D56)."""
-    from cloudet.register.run import leave_one_out
+    from cloudet.register.loo import leave_one_out
 
     root = _project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
     vc = replace(HELD, variance_components=True)

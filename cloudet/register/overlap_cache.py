@@ -1,9 +1,7 @@
 """Which saved ICP edges and thinned clouds are still valid.
 
-Kept out of the computation (:mod:`cloudet.register.run`): ``run`` asks
-this module which pairs it may reuse, and :func:`edge_freshness` answers from
-the same rule whether ``compute_edges`` would compute anything, so the two
-cannot disagree (a cancelled run leaves pairs to compute: not fresh).
+Overlap computation and its freshness check use the same rule for reusing pairs.
+After a cancelled computation, the missing pairs still need to be computed.
 
 A scan's cloud is known by its content (:mod:`cloudet.data.cloud_identity`),
 its hash remembered in ``scans/<id>/cache``. Records written before
@@ -84,7 +82,7 @@ class EdgeFreshness:
 
 
 def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -> EdgeFreshness:
-    """Whether :func:`~cloudet.register.run.compute_edges` would compute anything, by its own rule
+    """Whether :func:`~cloudet.register.overlaps.compute_edges` would compute anything, by its own rule
     (:func:`reusable_edges`), without writing a cloud identity memo."""
     from cloudet.register.overlaps import edge_key, read_index
 

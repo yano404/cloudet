@@ -1,4 +1,4 @@
-"""Cli registration."""
+"""Command-line entry points for registration, overlap inspection and exclusions."""
 
 from __future__ import annotations
 
@@ -115,7 +115,7 @@ def run_check_overlap(args) -> int:
             for e in reg.get("edges") or []:
                 edge_info[(e["source"], e["target"])] = e
             if args.all_edges:
-                from cloudet.register.run import load_edges
+                from cloudet.register.overlaps import load_edges
                 from cloudet.data.scans import load_scans
 
                 edges = load_edges(root, load_scans(root))
@@ -146,42 +146,10 @@ def run_check_overlap(args) -> int:
 
 def run_register(args) -> int:
     project = Path(args.project_dir)
-    import numpy as np
-
     from cloudet.data.settings import load_settings
-    from cloudet.register.run import (
-        UndeterminedScans,
-        adjust_project,
-        compute_edges,
-        kinds_text,
-        observation_kinds,
-    )
-    from cloudet.data.registration_files import transforms_path
-
-    from dataclasses import replace
 
     if args.restore_previous:
-        from cloudet.register.run import restore_previous
-
-        others = [f for f, v in (("--force", args.force), ("--adjust-only", args.adjust_only), ("--report", args.report),
-                                 ("--leave-out-undetermined", args.leave_out_undetermined),
-                                 ("--reference", args.reference), ("--check", args.check),
-                                 ("--exclude-edge", args.exclude_edge),
-                                 ("--exclude-photogrammetry", args.exclude_photogrammetry is not None),
-                                 *((f"--no-{k}", getattr(args, f"no_{k}")) for k in ("cones", "stickers", "edges",
-                                                                                     "photogrammetry"))) if v]
-        if others:
-            print(f"error: --restore-previous computes nothing; it does not take {', '.join(others)}", file=sys.stderr)
-            return 1
-
-        try:
-            doc = restore_previous(project)
-        except (OSError, ValueError) as e:
-            print(f"error: {e}", file=sys.stderr)
-            return 1
-        print(f"restored the adjustment of {doc.get('created', '?')} "
-              f"({kinds_text(doc)}); the one replaced is kept as previous")
-        return 0
+        return _restore_registration(project, args)
     if args.exclude_edge and not (args.adjust_only or args.force):
         print("error: --exclude-edge is for an adjustment (with --adjust-only or --force); Check and --report "
               "follow the adjustment in use", file=sys.stderr)
@@ -194,6 +162,47 @@ def run_register(args) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     params = load_settings(project).registration
+    params = _register_settings(project, args, params)
+    if params is None:
+        return 1
+    if args.report and not (args.adjust_only or args.force):
+        _warn_stale_edges(project, params)
+        return _write_register_report(project, params, args.report, computed=False)
+    result = _adjust_for_register(project, args, params, exclude_edges)
+    if result is None:
+        return 1
+    return _show_registration(project, args, params, result)
+
+
+def _restore_registration(project, args):
+    from cloudet.register.adjustment_inputs import kinds_text
+    from cloudet.register.results import restore_previous
+
+    others = [f for f, v in (("--force", args.force), ("--adjust-only", args.adjust_only), ("--report", args.report),
+                             ("--leave-out-undetermined", args.leave_out_undetermined),
+                             ("--reference", args.reference), ("--check", args.check),
+                             ("--exclude-edge", args.exclude_edge),
+                             ("--exclude-photogrammetry", args.exclude_photogrammetry is not None),
+                             *((f"--no-{k}", getattr(args, f"no_{k}")) for k in ("cones", "stickers", "edges",
+                                                                                 "photogrammetry"))) if v]
+    if others:
+        print(f"error: --restore-previous computes nothing; it does not take {', '.join(others)}", file=sys.stderr)
+        return 1
+
+    try:
+        doc = restore_previous(project)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"restored the adjustment of {doc.get('created', '?')} "
+          f"({kinds_text(doc)}); the one replaced is kept as previous")
+    return 0
+
+
+def _register_settings(project, args, params):
+    """Apply command-line overrides without changing project settings."""
+    from dataclasses import replace
+
     overrides = {
         key: value
         for key, value in (
@@ -217,17 +226,23 @@ def run_register(args) -> int:
             overrides["unmapped_photogrammetry_groups"] = ()
         except (OSError, ValueError) as error:
             print(f"error: {error}", file=sys.stderr)
-            return 1
+            return None
     for key in ("sticker_sigma_normal_mm", "sticker_sigma_tangent_mm"):
         if key in overrides and not overrides[key] > 0:
             print(f"error: {key} must be positive", file=sys.stderr)
-            return 1
+            return None
     params = replace(params, **overrides)
     if not params.variance_components and {"hold_sticker_normal", "hold_sticker_tangent"} & overrides.keys():
         print("warning: variance components are off; holding the sticker noise changes nothing", file=sys.stderr)
-    if args.report and not (args.adjust_only or args.force):
-        _warn_stale_edges(project, params)
-        return _write_register_report(project, params, args.report, computed=False)
+    return params
+
+
+def _adjust_for_register(project, args, params, exclude_edges):
+    from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
+    from cloudet.register.adjustment_types import UndeterminedScans
+    from cloudet.register.overlaps import compute_edges
+    from cloudet.register.results import adjust_project
+
     try:
         if args.adjust_only:
             _warn_stale_edges(project, params)
@@ -245,14 +260,21 @@ def run_register(args) -> int:
                 print(f"error: with these kinds of observation ({kinds_text({'used_observations': observation_kinds(params)})}) "
                       f"the positions of {', '.join(e.scans)} are not determined; nothing was written. "
                       "--leave-out-undetermined adjusts without them.", file=sys.stderr)
-                return 1
+                return None
             print(f"leaving out {', '.join(e.scans)} (not determined by these kinds of observation)")
             res = adjust_project(project, params, exclude=e.scans, exclude_edges=exclude_edges)
     except (OSError, ValueError, ImportError) as e:
         print(f"error: {e}", file=sys.stderr)
-        return 1
+        return None
+    return res
+
+
+def _show_registration(project, args, params, res):
+    import numpy as np
+
+    from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
     from cloudet.data.registration_files import load_registration
-    from cloudet.register.run import reference_text
+    from cloudet.register.adjustment_inputs import reference_text
 
     print(f"  reference: {reference_text(params.reference)}")
     print(f"  observations: {kinds_text({'used_observations': observation_kinds(params)})}"
@@ -351,7 +373,7 @@ def run_edge_exclusions(args) -> int:
         parse_pair,
         remove_edge_exclusion,
     )
-    from cloudet.register.run import edge_exclusions_in_use
+    from cloudet.register.adjustment_inputs import edge_exclusions_in_use
     from cloudet.data.scans import load_scans
 
     try:
@@ -395,7 +417,7 @@ def _run_check(project: Path) -> int:
     from cloudet.data.settings import load_settings
     from cloudet.data.registration_files import load_registration
     from cloudet.data.checks import leave_one_out_path
-    from cloudet.register.run import leave_one_out
+    from cloudet.register.loo import leave_one_out
     from cloudet.register.tables import with_exact
 
     try:

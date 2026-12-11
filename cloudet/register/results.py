@@ -41,8 +41,6 @@ __all__ = [
     "previous_dir",
     "pending_previous",
     "recover_previous",
-    "has_previous",
-    "load_previous",
     "restore_previous",
     "registration_doc",
     "save_registration",
@@ -395,21 +393,6 @@ def _undo(root: Path) -> None:
         recover_previous(root)
     except Exception:  # noqa: BLE001 - the first error is the one raised
         pass
-
-
-def has_previous(root: str | Path) -> bool:
-    return (previous_dir(root) / "transforms.json").is_file()
-
-
-def load_previous(root: str | Path) -> dict | None:
-    """The previous adjustment's ``transforms.json`` document, or ``None`` when there is none.
-    Raises ValueError when it is there but damaged (its files do not match its record)."""
-    d = previous_dir(root)
-    if not (d / "transforms.json").is_file():
-        return None
-    if _verified(d) is None:
-        raise ValueError("the previous adjustment is damaged (its files do not match their record)")
-    return load_payload(d / "transforms.json", TRANSFORMS)
 
 
 def restore_previous(root: str | Path) -> dict:

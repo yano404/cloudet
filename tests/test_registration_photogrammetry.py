@@ -538,7 +538,7 @@ from cloudet.data.settings import RegistrationParams  # noqa: E402
 from cloudet.data.markers import save_markers  # noqa: E402
 from cloudet.register.photo_matching import match_project  # noqa: E402
 from cloudet.data.registration_files import load_registration# noqa: E402
-from cloudet.register.run import adjust_project# noqa: E402
+from cloudet.register.results import adjust_project
 from cloudet.data.scans import save_scans  # noqa: E402
 from support import read_project_json
 

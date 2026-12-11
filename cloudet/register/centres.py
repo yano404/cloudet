@@ -69,7 +69,8 @@ def _cones_edges(root: Path, params, markers):
     accepted edges only."""
     from cloudet.register.adjust import adjust
     from cloudet.data.markers import MarkerSet
-    from cloudet.register.run import accepted_edges, exclusions_for, held_classes, load_edges
+    from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, held_classes
+    from cloudet.register.overlaps import load_edges
     from cloudet.data.scans import load_scans
 
     scans = load_scans(root)

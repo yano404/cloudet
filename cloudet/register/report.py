@@ -97,7 +97,8 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     from cloudet.register.adjust import adjust
     from cloudet.data.markers import MarkerSet, load_markers
     from cloudet.data.registration_files import load_registration
-    from cloudet.register.run import accepted_edges, exclusions_for, held_classes, load_edges, with_sticker_sigmas
+    from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, held_classes, with_sticker_sigmas
+    from cloudet.register.overlaps import load_edges
     from cloudet.data.scans import ScanSet, load_scans
     from cloudet.core.se3 import apply
 

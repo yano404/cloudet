@@ -55,7 +55,7 @@ class ViewSettings:
 
 @dataclass(frozen=True)
 class RegistrationParams:
-    """Settings of :mod:`cloudet.register.run` (mm).
+    """Settings for overlap computation and joint adjustment (mm).
 
     ICP edges (cached; changing these recomputes them): ``voxel_mm`` thinning
     of each scan, ``overlap_mm`` ICP correspondence radius (also the overlap

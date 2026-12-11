@@ -15,7 +15,7 @@ from cloudet.register.fitted_face_inputs import load_face_planes
 from cloudet.register.saved_plane_review import evaluate_faces
 from cloudet.data.layout import scan_dir
 from cloudet.register.photo_matching import match_project
-from cloudet.register.run import adjust_project
+from cloudet.register.results import adjust_project
 
 import test_registration_photogrammetry as tp
 
@@ -276,10 +276,9 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     without the a–b edge (with it, surface error is too small)."""
     import cloudet.register.surface_error as faces_mod
     import cloudet.register.adjustment_inputs as inputs_mod
-    import cloudet.register.run as run_mod
     from cloudet.register.surface_error import estimate_delta
     from cloudet.register.icp import IcpResult
-    from cloudet.register.run import EdgeRecord
+    from cloudet.register.overlaps import EdgeRecord, EdgeSet
     from cloudet.data.registration_files import load_transforms
     from cloudet.core.se3 import make_transform, so3_exp
 
@@ -301,7 +300,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     H = np.diag([1e12, 1e12, 1e12, 1e4, 1e4, 1e4])
     res = IcpResult(Tab, H, (0.0, 0.0, 0.0), 10 ** 5, 10 ** 5, 10 ** 5, 0.01, 0.01, 1.0, n_blocks=100,
                     shape_information=np.eye(6))
-    edges = run_mod.EdgeSet({("a", "b"): EdgeRecord("a", "b", "ok", 10 ** 5, result=res)})
+    edges = EdgeSet({("a", "b"): EdgeRecord("a", "b", "ok", 10 ** 5, result=res)})
     monkeypatch.setattr(inputs_mod, "load_edges", lambda root, scans=None, **settings: edges)
     adjust_project(root, params)
 
@@ -339,7 +338,6 @@ def test_the_photogrammetry_share_comes_from_the_covariance_saved_with_the_adjus
     import importlib
 
     import cloudet.register.adjustment_inputs as inputs_mod
-    import cloudet.register.run as run_mod
 
     root = _project(tmp_path, photo=True)
     adjust_mod = importlib.import_module("cloudet.register.adjust")
