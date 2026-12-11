@@ -175,7 +175,7 @@ class Inputs:
         then written as that command writes it: the same registration/photogrammetry.json."""
         self.win.files.require_editable()
         from cloudet.data.photo_edits import file_digest, read_points_text
-        from cloudet.data.photogrammetry import describe_photogrammetry
+        from cloudet.data.photo_tables import describe_photogrammetry
         from cloudet.data.files import capture_reads, project_writer, read_bytes
         from cloudet.data.records import record_inputs
         from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry

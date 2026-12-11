@@ -12,16 +12,8 @@ from cloudet.data.files import file_digest as digest_file
 from cloudet.data.files import project_writer
 from cloudet.data.objects import now
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
-from cloudet.data.photogrammetry import (
-    PhotoPoint,
-    PhotoSet,
-    parse_photogrammetry_text,
-    photogrammetry_path,
-    photo_point_from_cells,
-    photo_use,
-    photogrammetry_warnings,
-    save_photogrammetry,
-)
+from cloudet.data.photo_tables import parse_photogrammetry_text, photo_point_from_cells, photo_use, photogrammetry_warnings
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_rows", "check_rows", "file_digest",
            "load_point_edits", "point_rows", "read_points_text", "save_point_table"]

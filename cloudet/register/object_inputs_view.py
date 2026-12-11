@@ -48,7 +48,8 @@ class ProjectView:
 
 
 def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
-    from cloudet.data.photogrammetry import load_photogrammetry, read_photogrammetry_csv
+    from cloudet.data.photo_tables import read_photogrammetry_csv
+    from cloudet.data.photogrammetry import load_photogrammetry
 
     if csv is not None:
         return {p.name: np.asarray(p.xyz, float) for p in read_photogrammetry_csv(csv)}, str(csv)

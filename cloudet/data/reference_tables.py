@@ -79,28 +79,10 @@ def check_reference_rows(rows, *, per_scan, scans=(), known_ids=None, source="",
         except ValueError:
             checks.append(RowCheck(i, "error", f"{name}: a coordinate is not a number"))
             continue
-        cov = None
         try:
-            if default_sigma_mm is not None and "/" in cells["sigma"]:  # per axis, as the table writes one ("a / b / c")
-                parts = [t.strip() for t in cells["sigma"].split("/")]
-                if len(parts) != 3:
-                    raise ValueError(cells["sigma"])
-                sig = [finite_number(t) for t in parts]
-            elif cells["sigma"]:
-                sig = [finite_number(cells["sigma"])] * 3
-            elif any(cells[k] for k in ("sx", "sy", "sz")):
-                if not all(cells[k] for k in ("sx", "sy", "sz")):
-                    checks.append(RowCheck(i, "error", f"{name}: σ given for some axes only"))
-                    continue
-                sig = [finite_number(cells[k]) for k in ("sx", "sy", "sz")]
-            else:
-                sig = None
-            if sig is not None:
-                if min(sig) < 0:
-                    raise ValueError("negative")
-                cov = np.diag(np.square(sig))
-        except ValueError:
-            checks.append(RowCheck(i, "error", f"{name}: σ is not a number of 0 or more"))
+            cov = _cell_covariance(cells, allow_slash=default_sigma_mm is not None)
+        except ValueError as error:
+            checks.append(RowCheck(i, "error", f"{name}: {error}"))
             continue
         scan = cells["scan"] if per_scan else None
         if per_scan and default_sigma_mm is not None and cov is not None and len(set(np.diag(cov))) > 1:
@@ -146,6 +128,30 @@ def check_reference_rows(rows, *, per_scan, scans=(), known_ids=None, source="",
         else:
             p.world = World(xyz, cov, "none")
     return refs, checks
+
+
+def _cell_covariance(cells, *, allow_slash):
+    sigma = cells["sigma"]
+    axes = [cells[key] for key in ("sx", "sy", "sz")]
+    if allow_slash and "/" in sigma:
+        parts = [part.strip() for part in sigma.split("/")]
+    elif sigma:
+        parts = [sigma] * 3
+    elif any(axes):
+        if not all(axes):
+            raise ValueError("σ given for some axes only")
+        parts = axes
+    else:
+        return None
+    try:
+        if len(parts) != 3:
+            raise ValueError("expected three axes")
+        values = [finite_number(part) for part in parts]
+        if min(values) < 0:
+            raise ValueError("negative")
+    except ValueError:
+        raise ValueError("σ is not a number of 0 or more") from None
+    return np.diag(np.square(values))
 
 
 def _marker_storage_error(kind, sigma):
