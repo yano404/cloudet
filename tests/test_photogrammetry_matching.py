@@ -208,6 +208,17 @@ def test_matching_the_same_values_keeps_an_older_solution_current(old_correspond
     assert not check_solution(root, solution)[0]
 
 
+def test_an_older_solution_accepts_the_same_pairs_expressed_in_another_matching_frame(old_correspondences):
+    root, _ = old_correspondences
+    solution = record_solution("original", input_versions(root))
+    matched = load_matches(root)
+    moved_frame = replace(matched.similarity, translation=matched.similarity.translation + (0, 0, 1000))
+
+    save_matches(root, replace(matched, similarity=moved_frame))
+
+    assert not check_solution(root, solution)[0]
+
+
 def test_changing_a_pair_marks_the_older_solution_outdated(old_correspondences):
     root, _ = old_correspondences
     solution = record_solution("original", input_versions(root))

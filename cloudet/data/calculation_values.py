@@ -42,10 +42,15 @@ def _photo(document):
     }
 
 
-def _matches(document, *, measurement):
+def matching_pair_values(document, *, measurement=False):
+    """The correspondences and original point coordinates used as observations."""
     fields = ("photo", "marker") if measurement else ("photo", "marker", "photo_xyz")
-    pairs = sorted((row for row in document.get("pairs", ()) if not row.get("excluded")), key=lambda row: row["photo"])
-    values = {"pairs": [_fields(row, fields) for row in pairs]}
+    pairs = (row for row in document.get("pairs", ()) if not row.get("excluded"))
+    return [_fields(row, fields) for row in sorted(pairs, key=lambda row: row["photo"])]
+
+
+def _matches(document, *, measurement):
+    values = {"pairs": matching_pair_values(document, measurement=measurement)}
     if not measurement:
         values["similarity"] = document["similarity"]
     return values

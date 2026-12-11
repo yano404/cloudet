@@ -10,9 +10,9 @@ from os.path import abspath
 from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version
+from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, matching_pair_values
 from cloudet.data.files import content_digest, json_bytes, read_bytes
-from cloudet.data.formats import MATCHES, OBJECTS
+from cloudet.data.formats import MATCHES, OBJECTS, load_payload
 from cloudet.data.osfiles import glob_files
 from cloudet.data.records import legacy_backup_path, previous_record_path, record_inputs
 
@@ -124,22 +124,34 @@ def _is_observation(relative: str) -> bool:
 
 
 
-def _same_saved_input(root, relative, data, expected, backups, *, measurement=False):
+def _saved_input_with_digest(backups, expected):
     for path in backups:
         try:
             previous = read_bytes(path)
         except FileNotFoundError:
             continue
         if content_digest(previous) == expected:
-            return (calculation_input_version(root, relative, data, measurement=measurement)
-                    == calculation_input_version(root, relative, previous, measurement=measurement))
-    return False
+            return previous
+    return None
+
+
+def _same_saved_input(root, relative, data, expected, backups, *, measurement=False):
+    previous = _saved_input_with_digest(backups, expected)
+    return previous is not None and (calculation_input_version(root, relative, data, measurement=measurement)
+                                     == calculation_input_version(root, relative, previous, measurement=measurement))
 
 
 def _matches_legacy_version(root, relative, data, expected):
     path = Path(root) / relative
     backups = (legacy_backup_path(path, version) for version in MATCHES.legacy)
-    return _same_saved_input(root, relative, data, expected, backups)
+    previous = _saved_input_with_digest(backups, expected)
+    if previous is None:
+        return False
+    # A rematch expresses its starting similarity in the frame currently in use.
+    # The legacy matched measurements are identified by their point and sticker pairs.
+    current_pairs = matching_pair_values(load_payload(path, MATCHES, contents=data))
+    previous_pairs = matching_pair_values(load_payload(path, MATCHES, contents=previous))
+    return current_pairs == previous_pairs
 
 
 def _observation_digest(root, relative: str, data: bytes | None, expected=None) -> str | None:
