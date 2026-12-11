@@ -214,7 +214,7 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, phot
     assert review.k == review.k_combo.currentData()
     review.zoom_settings.click()
     assert not review.zoom_settings.popup.isVisible()
-    assert not photo_window.register_panes.review_dock.close()
+    assert photo_window.register_panes.review_dock.close()
 
 
 @pytest.mark.rendering

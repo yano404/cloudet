@@ -55,7 +55,7 @@ class RegisterPanes:
         ds.add("observations", "Observations", self.table.widget)
         # The old window keeps this VTK dock open. Closing it in the new window
         # has crashed on macOS, so keep the same restriction here.
-        self.review_dock = ds.add("review", "Review", self.face_review, scroll=False, closable=False)
+        self.review_dock = ds.add("review", "Review", self.face_review, scroll=False)
         self.face_review.attach_dock(self.review_dock)
         ds.add("precheck", "Pre-check", self.precheck_view)
         ds.add("compare", "Compare", self.compare_view)

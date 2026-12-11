@@ -17,13 +17,6 @@ def layout_settings() -> QSettings:
     return QSettings(ORG, APP)
 
 
-class _PersistentDock(QDockWidget):
-    """Keep a dock with a native view alive even if its floating window receives Close."""
-
-    def closeEvent(self, event):  # noqa: N802 (Qt)
-        event.ignore()
-
-
 class _DockTabHelp(QObject):
     def __init__(self, owner):
         super().__init__(owner.win)
@@ -66,10 +59,10 @@ class DockSet:
             win.setCorner(corner, area)
 
     def add(self, name: str, title: str, widget: QWidget, *, scroll: bool = True,
-            workspace: str = "register", closable: bool = True) -> QDockWidget:
+            workspace: str = "register") -> QDockWidget:
         """A dock ``name`` titled ``title`` holding ``widget`` — in a scroll area (``scroll``): a pane never
         widens or heightens the window beyond 1240×700, it scrolls."""
-        d = (QDockWidget if closable else _PersistentDock)(title, self.win)
+        d = QDockWidget(title, self.win)
         if scroll:
             from PySide6.QtWidgets import QFrame, QScrollArea
 
@@ -82,16 +75,15 @@ class DockSet:
         else:
             d.setWidget(widget)
         self.contents[name] = widget
-        self.attach(name, d, workspace=workspace, closable=closable)
+        self.attach(name, d, workspace=workspace)
         return d
 
-    def attach(self, name, dock, *, workspace, required=False, closable=True):
+    def attach(self, name, dock, *, workspace, required=False):
         """Put a workspace's pane under the project window's dock management."""
         dock.setObjectName(f"n2_dock_{name}")
-        features = QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
-        if closable:
-            features |= QDockWidget.DockWidgetClosable
-        dock.setFeatures(features)
+        dock.setFeatures(
+            QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable
+        )
         dock.setAllowedAreas(Qt.AllDockWidgetAreas)
         self.contents.setdefault(name, dock.widget())
         self.workspace_of[name] = workspace

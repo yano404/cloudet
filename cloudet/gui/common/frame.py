@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QDockWidget, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolBar, QWidget,
+    QButtonGroup, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolBar, QWidget,
 )
 
 WORKSPACES = ("mark", "register", "measure")
@@ -87,30 +87,10 @@ class ViewMenu:
 
     def add_dock(self, name, title):
         """Expose a newly added pane through the sole View menu."""
-        dock = self.docks.docks[name]
-        if dock.features() & QDockWidget.DockWidgetClosable:
-            action = dock.toggleViewAction()
-            action.setText(title)
-        else:
-            action = self._raise_action(name, title, dock)
+        action = self.docks.docks[name].toggleViewAction()
+        action.setText(title)
         self.menu.insertAction(self.separator, action)
         self.actions[name] = action
-
-    def _raise_action(self, name, title, dock):
-        action = QAction(title, self.menu)
-        action.setCheckable(True)
-
-        def follow_visibility(*_):
-            action.setChecked(not dock.isHidden())
-
-        def bring_forward():
-            self.docks.raise_(name)
-            follow_visibility()
-
-        dock.visibilityChanged.connect(follow_visibility)
-        action.triggered.connect(bring_forward)
-        follow_visibility()
-        return action
 
     def select(self, workspace):
         """Offer only panes that belong to the active workspace."""

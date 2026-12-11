@@ -509,15 +509,15 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot,
     assert set(ds.docks) == {"browser", "observations", "review", "precheck", "compare", "registration"}
     for name, d in ds.docks.items():
         assert d.windowTitle()
-        assert bool(d.features() & QDockWidget.DockWidgetClosable) == (name != "review")
+        assert d.features() & QDockWidget.DockWidgetClosable
         assert d.features() & QDockWidget.DockWidgetFloatable
     assert "QMainWindow::separator { width: 7px" in w.styleSheet() and "separator:hover" in w.styleSheet()
     acts = {a.text(): a for a in w.view_menu.actions()}
     assert {"Review", "Pre-check", "Compare", "Observations", "Registration", "Reset layout"} <= set(acts)
+    ds.raise_("review")
+    assert ds.docks["review"].close()
+    assert not acts["Review"].isChecked()
     acts["Review"].trigger()
-    qtbot.waitUntil(lambda: ds.docks["review"].isVisibleTo(w))
-    assert not ds.docks["review"].close()
-    acts["Review"].trigger()  # this action always brings Review forward
     qtbot.waitUntil(lambda: ds.docks["review"].isVisibleTo(w))
     assert ds.docks["review"].isVisibleTo(w)
     ds.docks["compare"].close()

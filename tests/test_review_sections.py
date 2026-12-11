@@ -261,3 +261,74 @@ def test_closing_during_block_preparation_skips_the_point_file_read(overlap_wind
         assert reads == []
     finally:
         release.set()
+
+
+def test_closing_review_suspends_its_canvas(displayed_review, qtbot):
+    panes = displayed_review.register_panes
+    dock = panes.review_dock
+    zoom = panes.face_review.review.zoom
+
+    assert dock.close()
+    qtbot.waitUntil(lambda: not zoom.isVisible())
+
+    assert zoom.suppress_rendering
+    assert not displayed_review.menu_actions["review"].isChecked()
+
+
+def test_view_reopens_the_same_review_canvas(displayed_review, qtbot):
+    panes = displayed_review.register_panes
+    zoom = panes.face_review.review.zoom
+    assert panes.review_dock.close()
+
+    displayed_review.menu_actions["review"].trigger()
+    qtbot.waitUntil(zoom.isVisible)
+
+    assert panes.face_review.review.zoom is zoom
+    assert displayed_review.menu_actions["review"].isChecked()
+
+
+def test_another_overlap_keeps_review_closed(overlap_root, qtbot):
+    from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+    from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
+    from cloudet.data.settings import load_settings
+    from cloudet.register.overlaps import compute_edges
+    from cloudet.register.results import adjust_project
+    from register_testbed import open_window
+
+    scans = load_scans(overlap_root)
+    third_position = DevicePosition("third", "Third")
+    write_ply_xyz(overlap_root / "c.ply", read_ply_xyz(overlap_root / "a.ply") + [-0.35, 0.12, 0.19])
+    save_scans(overlap_root, ScanSet([*scans, Scan("c", "c.ply", position_id=third_position.id)],
+                                    (*scans.positions, third_position)))
+    settings = load_settings(overlap_root)
+    compute_edges(overlap_root, settings.registration)
+    adjust_project(overlap_root, settings.registration)
+
+    with open_window(qtbot, overlap_root) as window:
+        _open_review_face(window, qtbot)
+        assert window.register_panes.review_dock.close()
+        positions = window.register_panes.scans_tab
+        positions.select_overlap(("a", "c"))
+        qtbot.waitUntil(lambda: not window.job_queue.active)
+
+        chosen = positions.look_result
+        assert {chosen.source, chosen.target} == {"a", "c"}
+        assert window.register_panes.review_dock.isHidden()
+
+
+def test_window_close_releases_the_hidden_review_canvas(displayed_review, qtbot):
+    from vtkmodules.vtkCommonCore import vtkCommand
+
+    window = displayed_review
+    panes = window.register_panes
+    zoom = panes.face_review.review.zoom
+    assert panes.review_dock.close()
+    frames = []
+    zoom.ren_win.AddObserver(vtkCommand.EndEvent, lambda *_: frames.append(True))
+    zoom.render()
+
+    assert window.close()
+    qtbot.waitUntil(lambda: not window.isVisible())
+
+    assert zoom.render_window is None
+    assert not frames

@@ -357,9 +357,8 @@ def test_view_checks_follow_dock_actions_during_work(qtbot, register, workspace)
             action = register.menu_actions[name]
             action.trigger()
             assert_dock_checks(register)
-            if name != "review":
-                action.trigger()
-                assert_dock_checks(register)
+            action.trigger()
+            assert_dock_checks(register)
         assert sequence.busy
     finally:
         completion.set_result(None)
