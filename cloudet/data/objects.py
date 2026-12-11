@@ -47,6 +47,15 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _object_name(value):
+    name = str(value).strip()
+    if not name:
+        raise ValueError("An object needs a name.")
+    if name.casefold() == "unassigned":
+        raise ValueError("Unassigned is reserved for faces without an object.")
+    return name
+
+
 def objects_path(root: str | Path) -> Path:
     return Path(root) / "objects" / "objects.json"
 
@@ -221,9 +230,7 @@ class Objects:
 
     def rename_object(self, oid: str, name: str, *, at: str | None = None) -> None:
         o = self.object(oid)
-        name = str(name).strip()
-        if not name:
-            raise ValueError("an object needs a name")
+        name = _object_name(name)
         self._edit("rename object", oid, o.name, name, at)
         o.name = name
 
@@ -251,11 +258,14 @@ class Objects:
             self._edit("assume face error", face_id, face.assumed_error_mm, sigma_mm, at)
             face.assumed_error_mm = sigma_mm
 
-    def add_object(self, name: str, *, oid: str | None = None, at: str | None = None) -> Obj:
+    def add_object(self, name: str, *, oid: str | None = None, at: str | None = None,
+                   symbol: str | None = None) -> Obj:
+        """Create an object with a name distinct from the unassigned group."""
+        name = _object_name(name)
         oid = str(oid or name).strip()
         if not oid or any(_key(o.id) == _key(oid) for o in self.objects):
             raise ValueError(f"an object {oid!r} exists (ids are compared ignoring case)")
-        o = Obj(oid, str(name))
+        o = Obj(oid, name, symbol)
         self.objects.append(o)
         self._edit("add object", oid, None, name, at)
         return o

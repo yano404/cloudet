@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.objects import Face, Obj, Objects, Source, load_objects, now, save_objects
+from cloudet.data.objects import Face, Objects, Source, load_objects, now, save_objects
 
 
 def apply_marker_rows(root, rows, *, at=None):
@@ -33,8 +33,7 @@ def apply_marker_rows(root, rows, *, at=None):
                 while oid.casefold() in used_ids:
                     oid = f"{target.symbol}_{index}"
                     index += 1
-                obj = Obj(oid, target.object_name, target.symbol)
-                objects.objects.append(obj)
+                obj = objects.add_object(target.object_name, oid=oid, symbol=target.symbol, at=at)
                 by_object[obj.name] = obj
                 used_ids.add(oid.casefold())
             face = by_face.get((obj.id, target.face_name))

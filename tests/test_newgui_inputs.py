@@ -367,3 +367,28 @@ def test_register_settings_save_the_selected_object_id(window, monkeypatch):
     settings.apply_btn.click()
 
     assert load_settings(project).registration.photogrammetry_exclude == ("fixture",)
+
+
+@pytest.mark.rendering
+def test_new_object_cannot_use_the_unassigned_name(window, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox
+
+    from cloudet.data.objects import objects_path
+
+    pane = window.register_panes.objects_tab
+    window.raise_errors = False
+
+    def answer(dialog):
+        assert isinstance(dialog, QInputDialog)
+        dialog.setTextValue("Unassigned")
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window, "run_dialog", answer)
+    button = next(pane.action_bar.itemAt(i).widget() for i in range(pane.action_bar.count())
+                  if pane.action_bar.itemAt(i).widget().text() == "New object…")
+    button.click()
+
+    warning, = window.findChildren(QMessageBox)
+    assert "Unassigned is reserved" in warning.text()
+    warning.close()
+    assert not objects_path(window.project_state.view.root).is_file()

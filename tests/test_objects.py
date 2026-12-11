@@ -405,3 +405,13 @@ def test_face_names_are_scoped_and_collisions_leave_the_project_intact(tmp_path)
     assert saved.owner(other.id).id == "BL1"
     saved.object("BL1").faces.append(Face("duplicate", "D"))
     assert any("Block One" in issue and "two faces named 'D'" in issue for issue in saved.problems())
+
+
+def test_renaming_an_object_cannot_use_the_unassigned_name():
+    from cloudet.data.objects import Objects
+
+    objects = Objects()
+    original = objects.add_object("Holder")
+    with pytest.raises(ValueError, match="Unassigned is reserved"):
+        objects.rename_object(original.id, " unassigned ")
+    assert original.name == "Holder"
