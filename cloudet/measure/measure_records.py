@@ -6,7 +6,7 @@ import re
 
 import numpy as np
 
-from cloudet.data.files import capture_reads, project_reader
+from cloudet.data.files import capture_reads, project_reader, track_publications
 from cloudet.data.records import read_record, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_block_fit import MIN_NORMAL_PROJECTION
@@ -67,8 +67,8 @@ def save_measure_results(project, measured, comparisons, assembly, reads: Survey
     }
     path = _results_path(project, measured.solution.identity)
     validate_survey_record(body, measured.solution.identity)
-    reads.require_current()
-    return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.provenance())
+    with track_publications(lambda _staged, _destination: reads.require_current()):
+        return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.provenance())
 
 
 def select_recorded_solution(project, selection):

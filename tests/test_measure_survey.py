@@ -16,6 +16,7 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_block_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure import survey_workflow
+from cloudet.measure import survey_reads
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.measure_records import read_measure_result, select_recorded_solution
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -203,7 +204,8 @@ def test_an_external_recipe_change_refuses_publication(tmp_path, monkeypatch):
         run_survey(project, recipe_path=recipe)
 
 
-def test_retargeted_recipe_link_refuses_publication(tmp_path, monkeypatch):
+@pytest.fixture
+def linked_recipe(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     _picked_project(project)
@@ -213,15 +215,42 @@ def test_retargeted_recipe_link_refuses_publication(tmp_path, monkeypatch):
     replacement.write_text(json.dumps({"faces": {"renamed": {"face_id": "front"}}}))
     selected = tmp_path / "selected.json"
     selected.symlink_to(original)
+
+    def retarget():
+        selected.unlink()
+        selected.symlink_to(replacement)
+
+    return project, selected, retarget
+
+
+def test_retargeted_recipe_link_refuses_publication(linked_recipe, monkeypatch):
+    project, selected, retarget = linked_recipe
     build = survey_workflow.build_survey
 
     def retarget_recipe(*args):
         assembly = build(*args)
-        selected.unlink()
-        selected.symlink_to(replacement)
+        retarget()
         return assembly
 
     monkeypatch.setattr(survey_workflow, "build_survey", retarget_recipe)
     with pytest.raises(InvalidMeasurement, match="selected.json changed its target"):
         run_survey(project, recipe_path=selected)
     assert not list((project / "objects" / "measure_results").glob("*.json"))
+
+
+def test_retargeting_during_verification_preserves_the_saved_result(linked_recipe, monkeypatch):
+    project, selected, retarget = linked_recipe
+    saved = run_survey(project, recipe_path=selected).saved
+    previous = saved.read_bytes()
+    digest = survey_reads.file_digest_if_readable
+    original = selected.resolve()
+
+    def digest_after_retargeting(path):
+        if path == original:
+            retarget()
+        return digest(path)
+
+    monkeypatch.setattr(survey_reads, "file_digest_if_readable", digest_after_retargeting)
+    with pytest.raises(InvalidMeasurement, match="selected.json changed its target"):
+        run_survey(project, recipe_path=selected)
+    assert saved.read_bytes() == previous

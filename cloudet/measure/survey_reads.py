@@ -52,8 +52,6 @@ class SurveyReadSet:
 
     def require_current(self):
         """Refuse publication if a file used by this measurement no longer matches."""
-        if self.recipe is not None:
-            self.recipe.require_current()
         for path, contents in self.records.items():
             if contents is None:
                 unchanged = not path.exists()
@@ -61,3 +59,5 @@ class SurveyReadSet:
                 unchanged = file_digest_if_readable(path) == content_digest(contents)
             if not unchanged:
                 raise InvalidMeasurement(f"{path.name} changed during Measure; its result was not saved")
+        if self.recipe is not None:
+            self.recipe.require_current()

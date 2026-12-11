@@ -100,8 +100,15 @@ def read_json(path: str | Path, *, encoding: str = "utf-8-sig") -> Any:
 
 @contextmanager
 def track_publications(before_replace: Callable[[Path, Path], None]):
-    """Record the intended bytes before an atomic replacement is made."""
-    token = _before_publish.set(before_replace)
+    """Call each publication hook before replacing the destination."""
+    parent = _before_publish.get()
+
+    def notify(source, target):
+        if parent is not None:
+            parent(source, target)
+        before_replace(source, target)
+
+    token = _before_publish.set(notify)
     try:
         yield
     finally:
