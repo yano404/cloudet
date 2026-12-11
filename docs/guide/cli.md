@@ -1,273 +1,101 @@
-# CLI Reference
+# CLI reference
 
-Exported JSON has a `cloudet.export.*` format, a version, units, a creation time and inputs, with the previous payload under `body`.
+Run `cloudet COMMAND --help` for options. The examples assume a project folder named `project`.
 
-## Commands
-
-### Launch GUI
+## Open the application
 
 ```bash
-cloudet [project_dir] --cloud /path/to/scan.ply
+cloudet
+cloudet project
+cloudet project --cloud clouds/scan_1.ply
 ```
 
-| Argument | Description |
-|----------|-------------|
-| `project_dir` | Optional project directory (default: current directory) |
-| `--cloud PATH` | Path to PLY point cloud file |
+Without arguments, Cloudet opens the project chooser. Giving a folder opens that project, creating it if missing. `--cloud FILE` adds or opens that PLY as a scan. `--pcd` is an alias.
 
-### Register the scans of a multi-scan project
+## Prepare point clouds
 
 ```bash
-cloudet register <project_dir> [--force] [--adjust-only]
+cloudet convert scan_1.txt scan_2.txt -o clouds/
+cloudet cache project --scan scan_1
 ```
 
-Runs ICP between every overlapping pair of enabled scans, then the joint
-adjustment with the markers in `registration/markers.json`. ICP results are
-cached in `registration/edges/` and reused while the clouds and the ICP
-settings are unchanged; the thinned clouds are cached in `scans/<id>/cache/`.
-Writes `registration/transforms.json` (per-scan 4×4 transforms, edges used,
-residuals, per-scan uncertainty) and `registration/covariance.npz`. A sticker's
-residual is also split along its normal and in its face (`residual_normal_mm`,
-`residual_tangent_mm`, with the σ it was weighted with); `normalized` is the
-residual over those σ. An adjustment kept for comparison sits next to it as
-`transforms_<name>.json` / `covariance_<name>.npz`
-(`run.save_registration(root, result, name=...)`); only `transforms.json`
-places the scans.
+`convert` streams text rows of x, y and z into double-precision PLY files. It detects comma, tab, semicolon and whitespace separators; use `--delimiter` to specify one. With one input, `-o` can name a PLY file. Existing PLYs are skipped unless you use `--force`.
 
-Settings come from `registration` in `settings.json` (defaults below). The
-first five change the ICP result; the rest only the adjustment.
+`cache` prepares display points and pick indexes. Repeat `--scan` to choose multiple scans, or omit it for every scan. Use `--force` to rebuild existing caches.
 
-| Key | Default | Meaning |
-|-----|---------|---------|
-| `voxel_mm` | 2.0 | Thinning of each scan before ICP |
-| `overlap_mm` | 3.0 | ICP correspondence radius (also the overlap test) |
-| `min_overlap_points` | 3000 | Pairs with fewer overlapping points are not tried |
-| `block_mm` | 100 | Block size of the correlated-residual edge information |
-| `max_iterations` | 60 | ICP iterations |
-| `icp_shared_sigma_mm` | 0.05 | Error shared by a whole overlap (0 = none) |
-| `min_blocks`, `min_inliers` | 10, 3000 | Edges with fewer are not used |
-| `variance_components` | true | Re-weight markers / edges by variance component estimation |
-| `sticker_sigma_normal_mm`, `sticker_sigma_tangent_mm` | 0.10, 0.21 | A-priori sticker noise along the face normal and in the face (the one source of it; `markers.json` does not keep it for stickers); VCE starts from them |
-| `hold_sticker_normal`, `hold_sticker_tangent` | false, false | VCE leaves that part of the sticker noise as given (both: also stickers without a normal). An older `hold_sticker_sigma` is read as both |
-| `use_photogrammetry` | true | Adjust with the matched photogrammetry points (`registration/photogrammetry.json` + `photogrammetry_matches.json`) |
-| `photogrammetry_sigma_mm` | 0.2 | Photogrammetry noise per coordinate for points without a sigma of their own |
-| `photogrammetry_fixed_scale` | false | Hold the photogrammetry scale at 1 (otherwise estimated) |
-| `hold_photogrammetry` | false | VCE leaves the photogrammetry noise as given |
-| `photogrammetry_match_mm` | 2.0 | Matching: a point and a sticker farther apart are not paired |
-| `photogrammetry_units` | mm | Units of an imported CSV's coordinates (mm, cm, m, um, in) |
-
-| Argument | Description |
-|----------|-------------|
-| `project_dir` | Multi-scan project directory (`scans.json`) |
-| `--force` | Recompute every ICP edge |
-| `--adjust-only` | Adjust with the cached edges only |
-| `--report FILE` | Write a report of the saved registration to `FILE` (text, every list in full) and `FILE` with `.json`: circles not exported (why, how far a rim fit moved, whether fitting by hand fixes it), variance factors and sticker σ, scan pose 1σ, edges' χ²/dof, residuals of stickers seen by 2+ scans, leave one sticker out, sticker-only pair poses against cones + edges. Alone it computes nothing: it says so (and the date of the saved `transforms.json`) and warns when the saved ICP edges no longer match the clouds or the ICP settings, with the command that computes them again; with `--adjust-only` / `--force`, after the run (`--adjust-only` warns about stale edges too) |
-| `--[no-]hold-sticker-normal`, `--[no-]hold-sticker-tangent` | Hold (or estimate) that part of the sticker noise for this run |
-| `--sticker-sigma-normal MM`, `--sticker-sigma-tangent MM` | A-priori sticker noise for this run |
-| `--exclude-edge SCAN-SCAN` | Leave this ICP overlap out of this run only (repeatable; with `--adjust-only` or `--force`). The overlaps recorded as left out are left out anyway |
-
-The sticker options override `settings.json` for one run only; the values used
-are recorded under `params` in `transforms.json`.
-
-### Overlaps left out by a decision
+## Register
 
 ```bash
-cloudet edge-exclusions <project_dir> list
-cloudet edge-exclusions <project_dir> add scan_13-scan_12 --reason "flat targets only: no surface fixes the pose" [--date 2026-11-28]
-cloudet edge-exclusions <project_dir> remove scan_13-scan_12
+cloudet register project
+cloudet register project --adjust-only
+cloudet register project --report registration-report.txt
 ```
 
-An overlap ICP computed well can still be one the adjustment should not use.
-The decision is kept in `registration/excluded_edges.json` with its reason
-(required) and date. Adjust, Check and `cloudet register` leave those pairs
-out (the edge's note says `excluded <date>: <reason>`); the ICP cache
-`registration/edges/` is not touched, so computing the ICP again keeps them
-out. Changes apply at the next Adjust. Each adjustment saves the pairs it left
-out (recorded and `--exclude-edge` ones) as `excluded_edges` in
-`transforms.json`, and Check re-adjusts with those. `list` also says when the
-adjustment in use still uses a recorded pair, or left out one not recorded.
-Every re-adjustment of the project (Check, the report's leave-one-out, the
-faces' re-adjustments, `photogrammetry compare-centres`) takes the pairs the
-adjustment in use left out (the record when there is none yet). A pair taken
-back (*Use again*, `remove`) is kept under `removed` with the day; keys added
-by hand to the file are kept. `add` warns when no ICP edge of the pair is
-computed. In the GUI: Registration dock › ICP edges, *Leave out…* (asks why)
-and *Use again*; a pair left out reads `excluded` in Used, with the reason in
-Note; `*` marks a pair the adjustment in use used, or left out, otherwise than
-the next Adjust will (Note says how; press Adjust).
+The first command computes eligible overlaps by ICP, reusing results where possible, then adjusts the network. The second skips ICP and requires up-to-date overlaps when ICP is enabled. Use `--force` to recompute them. The report command reads a saved adjustment, writes text and a companion JSON, and can compute diagnostic comparisons without replacing the adjustment. The project stores the current poses and covariance in `registration/transforms.json` and `registration/covariance.npz`.
+
+| Option | Effect |
+|---|---|
+| `--reference SCAN` or `--reference photogrammetry` | Set the reference frame for this run |
+| `--no-cones`, `--no-stickers`, `--no-edges`, `--no-photogrammetry` | Leave out the corresponding observation kind |
+| `--exclude-photogrammetry OBJECTS` | Leave out points assigned to a comma-separated list of object names |
+| `--exclude-edge SCAN-SCAN` | Leave out an overlap in this run; repeat for more pairs |
+| `--leave-out-undetermined` | Adjust only the parts with determined poses |
+| `--sticker-sigma-normal MM`, `--sticker-sigma-tangent MM` | Override starting sticker noise |
+| `--hold-sticker-normal`, `--hold-sticker-tangent` | Keep that noise fixed; the corresponding `--no-hold-…` flags let it be estimated |
+| `--check` | Run leave-one-out checks against the saved adjustment and its inputs |
+| `--restore-previous` | Swap the current adjustment and the one before the last Adjust |
+
+Use the [registration guide](registration.md) to prepare observations. When the project is open in the GUI, close it before running a CLI command that writes project records.
+
+### Leave out an overlap
+
+```bash
+cloudet edge-exclusions project list
+cloudet edge-exclusions project add scan_1-scan_2 --reason "Only one shared plane"
+cloudet edge-exclusions project remove scan_1-scan_2
+```
+
+The reason and date are stored with the decision. The decision applies to subsequent adjustments and leaves the computed overlap available for inspection. A saved adjustment retains the set of overlaps it used.
 
 ### Photogrammetry
 
 ```bash
-cloudet photogrammetry <project_dir> import points.csv [--units m]
-cloudet photogrammetry <project_dir> match [--pair S012=P7 S040=P19 S101=P3]
-cloudet photogrammetry <project_dir> compare-centres [--json FILE]
+cloudet photogrammetry project import points.csv --units mm
+cloudet photogrammetry project match
 ```
 
-`import` reads a CSV / TSV (`name, x, y, z`, optionally `sigma_mm` or
-`sx, sy, sz`, `use`, `note`; coordinates in `--units`, default the setting
-`photogrammetry_units`) into `registration/photogrammetry.json`. `match`
-pairs the points with the stickers of the last registration (Adjust first)
-from their layout alone, or from 3 or more pairs given by hand, and writes
-`registration/photogrammetry_matches.json`; it prints the pairs' RMS and
-maximum, the scale and the warnings. `cloudet register` then adjusts with
-the matched points (see [Registration → Photogrammetry](registration.md#photogrammetry)).
+Import reads named coordinates and optional uncertainties. Run an initial adjustment before matching. Use `match --pair S001=P1 S002=P2 S003=P3` with at least three suitable, non-collinear pairs to start from known correspondences. `compare-centres` requires matched sticker observations with both rim and detection estimates. It compares them against the matched points and accepts `--json FILE`.
 
-`compare-centres` (read only) compares each matched sticker's two centres,
-the rim fit's (`xyz`) and Detect's independent one (`xyz_detect`), with the
-photogrammetry points: RMS along the normal and in the face, per scan (a
-rigid fit to each scan's stickers, each point left out of its own fit with
-4+) and in the common frame of a cones + edges registration (adjusted there
-without stickers or photogrammetry, so it favours neither centre), with each
-scan's mean residual against its pose 1σ. `--json` writes every residual
-(see [Registration → Which centre](registration.md#which-centre-photogrammetry-decides)).
-
-### Evaluate pairs of faces
+## Measure
 
 ```bash
-cloudet evaluate-faces <project_dir> [--limit-um 100] [--json faces.json]
+cloudet objects project
+cloudet measure faces project
+cloudet measure compare project --face f0001
+cloudet measure build project --recipe recipe.json
+cloudet measure diff project s0001 s0002
+cloudet measure export project dimensions.json
 ```
 
-For every pair of saved Mark planes, this reports the signed distance of a point of
-face A to face B along B's normal and its 1σ from the saved registration,
-evaluated at A's centre and four corners (the largest is reported). The 1σ
-is split into the **scan connection** (the pose covariance with its cross
-blocks; zero for two faces of one scan), the **plane fit** (per face
-`long_sigma_mm`², a surface error that does not shrink with the number of
-points, plus σ_point²/N) and, when the registration uses photogrammetry,
-the **photogrammetry**'s share (what a perfect photogrammetry would remove
-from the scan connection). The worst pairs are printed with the term that
-dominates; `--json` writes every face and pair. Read only.
+| Command | Prerequisite and result |
+|---|---|
+| `objects` | Lists the project's objects, faces and assigned sources |
+| `measure faces` | Fits the assigned sources in the selected solution and reports plane uncertainty |
+| `measure compare` | Compares source fits within each face; use `--face` to report just one |
+| `measure build` | Fits faces, evaluates the saved or supplied recipe and records the constructed geometry and quantities |
+| `measure diff` | Reads recorded results for both saved solutions and compares common quantities |
+| `measure export` | Writes previously built quantities; repeat `--item ID` to select specific rows |
 
-```bash
-cloudet evaluate-faces <project_dir> --estimate-delta [--max-angle-deg 1] [--max-gap-mm 2] [--grid 3] [--json delta.json]
-```
+For `faces`, `compare`, `build` and `export`, omit `--solution` to use the current adjustment, or supply the ID or name of a saved solution. After input changes, rebuild before exporting.
 
-`--estimate-delta` measures the surface error from the faces instead of
-taking `long_sigma_mm`:
+## Inspect saved registration and files
 
-* **faces seen by 2+ scans**: two faces of different scans are the same face
-  when their normals are within `--max-angle-deg`, they are within
-  `--max-gap-mm` along the normal and each one's centre lies in the other's
-  extent. A pair's gap g has E[g²] = v0 + (1 + cos²)·σ_surface², v0 the pose and
-  point-noise variance; σ_surface² is the weighted moment estimate of what is left,
-  with its 1σ (optimistic: pairs sharing a scan share its pose error). The
-  faces where two scans overlap are what their ICP edge aligned, so g and v0
-  come from the adjustment redone without the edge between the pair's two
-  scans (a pair whose scans that leaves unlinked is left out, said). When v0
-  is much larger than surface error, surface error is poorly determined there and the output says
-  so. Normals have either sign: keep `--max-gap-mm` below the thickness of a
-  plate seen from both sides.
-* **faces seen by one scan**: the face cut into `--grid` × `--grid` regions
-  of its extent; each region's mean offset from the face's own fitted plane
-  along the normal. Their scatter (K − 3 degrees of freedom) less the point
-  noise σ²/N of each region is σ_surface² at the region scale, pooled over the faces;
-  every face's regions are also pooled as a cross-check of the first way.
-  A face whose inlier indices are missing is not used here (its group's
-  points could hold other faces).
+| Command | Purpose |
+|---|---|
+| `check-overlap` | Compare registered clouds in local blocks. Choose `--pair A B` or `--all-edges`, and give an output directory with `--out`. |
+| `face-gap` | Evaluate a local surface gap at a registered pick. Supply `--scan`, `--at`, `--view-dir`, `--scans` and `--out` for a plot and data. |
+| `evaluate-faces` | Report the relative uncertainty of saved Mark planes using the adjustment. Use `--json FILE` to save the full report. |
+| `migrate` | Inspect and explicitly upgrade supported older records. Start with `cloudet migrate project --dry-run`. |
+| `version` | Print the installed version. |
 
-Read only; set `long_sigma_mm` from it when it is well determined.
-
-### Measure a survey
-
-```bash
-cloudet measure faces <project> [--solution ID]
-cloudet measure compare <project> [--solution ID] [--face FACE_ID]
-cloudet measure build <project> [--solution ID] [--recipe recipe.json]
-cloudet measure diff <project> FIRST_SOLUTION SECOND_SOLUTION
-cloudet measure export <project> dimensions.json [--solution ID] [--item QUANTITY_ID]
-```
-
-Faces and constructions are based on saved object face IDs. See the
-[Measure guide](measure.md) for recipes, recorded results and export.
-
-### Migrate on-disk JSON
-
-```bash
-cloudet migrate <project_dir> [--recipe FILE] [--geometry FILE] [--dry-run]
-```
-
-Rewrites legacy schema keys to the current form:
-
-- group `fit.planes[]`: `abcd` → `normal` + `d`
-- recipe construct/measures: v1 operand keys → v2 (`plane`, `plane_a`, …)
-- geometry entity records: `abcd` / provenance `of` → `normal`/`d` / `parents`
-
-Always scans `<project>/groups/group_*.json`. Without `--recipe` / `--geometry`,
-also migrates `geometry_recipe.json` / `recipe.json` / `geometry.json` under the
-project when present. A multi-scan project (`scans.json`) also migrates every
-scan folder (`scans/<id>/`, `measure/<id>/`) and a `registration/markers.json`
-of version 1 or 2 (its stickers have no silver-dot point: they are kept as not
-used until the next sticker export; reading such a file says to migrate it).
-`--dry-run` lists files that would change without writing.
-
-| Argument | Description |
-|----------|-------------|
-| `project_dir` | Project directory |
-| `--recipe PATH` | Optional recipe JSON path |
-| `--geometry PATH` | Optional geometry.json path |
-| `--dry-run` | Report only |
-
-### Convert text point clouds to PLY
-
-```bash
-cloudet convert <input> [<input> ...] [-o OUT] [--delimiter D] [--chunk-rows N] [--force]
-```
-
-Converts text point clouds (`x,y,z` per line, e.g. scanner text exports) to
-double-precision `binary_little_endian` PLY — the same layout as Open3D-written
-files, so coordinates are preserved exactly (float32 would only resolve ~0.1 mm
-at ~2 m from the origin). Input is streamed in chunks, so file size is not
-limited by memory. Output is written to `<name>.ply.part` and renamed on
-success; an interrupted run never leaves a file that looks valid. The tool also
-checks free disk space first (double-precision PLY is 24 bytes per point).
-
-Blank lines and `#` comments are skipped, CRLF/LF both work, and columns beyond
-the first three are ignored. Non-numeric or non-finite coordinates are an error.
-Existing outputs are skipped unless `--force` is given; a failure on one file
-does not stop the others (exit status 1 if any failed).
-
-| Argument | Description |
-|----------|-------------|
-| `INPUT` | One or more text point cloud files |
-| `-o PATH` | Output `.ply` file (single input) or output directory (created if missing). Default: next to each input, with a `.ply` suffix |
-| `--delimiter` | `auto` (default; sniffed from the first data line), `comma`, `semicolon`, `tab`, `space` |
-| `--chunk-rows N` | Rows parsed per chunk (default 4000000) |
-| `--force` | Overwrite existing outputs |
-
-```bash
-cloudet convert scan_1.txt scan_2.txt -o ply/
-```
-
-### Prepare scan caches
-
-```bash
-cloudet cache <project> [--scan ID ...] [--force]
-```
-
-Writes the display points and the pick index of every enabled scan of a
-multi-scan project into `scans/<id>/cache/`, where the app looks for them.
-The first switch to a scan then only loads them instead of decimating the
-cloud and building the index (seconds per scan for tens of millions of
-points). Caches that are up to date (same PLY path, size, modification time,
-point count and display / pick settings) are kept unless `--force`; changing
-`view.display_*` or `detection.local_radius_mm` in `settings.json` needs a
-new run.
-
-```bash
-cloudet cache ~/survey/project            # all scans
-cloudet cache ~/survey/project --scan scan_3
-```
-
-### Version
-
-```bash
-cloudet version
-```
-
-## Environment variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `CLOUDET_COMPUTE_BACKEND` | `auto` | Force compute backend: `auto`, `numpy`, or `cupy` |
-| `CLOUDET_VTK_LOG` | `<project>/vtk.log` | VTK log path; set to `0` to use PyVista default |
+JSON exports have a `cloudet.export.*` format, version, units, creation time and inputs. The result is under `body`.

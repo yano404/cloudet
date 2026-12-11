@@ -4,27 +4,10 @@
   <img src="assets/cloudet-wordmark.svg" alt="cloudet" width="360">
 </p>
 
-Tool for measuring positions and relative geometry from 3D point clouds.
+Cloudet measures the positions and relative geometry of surfaces in 3D point clouds. A project may contain one scan or several. The measurement brings their surfaces and any photogrammetry points into one coordinate frame.
 
-## Features
+1. **Mark** fits planes and measures stickers in individual scans.
+2. **Register** finds a shared pose for the scans of each device position and lets you review how well positions connect.
+3. **Measure** combines the sources assigned to each object face, builds geometry and reports dimensions with uncertainty.
 
-- **Click-to-fit extraction** — planes and planar circles from UV selection
-- **Constructive geometry reduction** — declarative recipe turns fitted faces into axes, intersection points, and offsets (sample recipes: `examples/recipes/` in the repo)
-- **Aligned coordinate frame** — virtual origin, axes, and coordinate planes derived from the rigid frame
-- **GPU acceleration** — optional CuPy backend for large point clouds
-- **CLI and GUI** — Qt-based interactive workflow or headless batch processing
-
-## Quick start
-
-```bash
-pip install -e ".[dev]"
-
-# Launch the GUI
-cloudet /path/to/project
-
-# Batch reduction
-cloudet measure build ~/surveys/proj1 --recipe recipe.json
-```
-
-See [Getting Started](getting-started.md) for installation and
-[Running the full test suite](getting-started.md#running-the-full-test-suite) for testing.
+Start with [installation and project creation](getting-started.md), then follow the [GUI workflow](guide/gui.md). For scripts, see the [CLI reference](guide/cli.md). The [Measure guide](guide/measure.md) explains results, recipes and export.

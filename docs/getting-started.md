@@ -1,30 +1,38 @@
 # Getting Started
 
-## Requirements
+## Install
 
-- Python ≥ 3.10
-- NumPy ≥ 1.24
-- PySide6 ≥ 6.5 (for the GUI)
-
-## Installation
+Use Python 3.10 or later. From the checkout, install Cloudet with the tools needed for overlap computation and plots.
 
 ```bash
-# Full app with Qt UI
-pip install -e ".[dev]"
-
-# Optional: Open3D display decimation and RANSAC backend
-pip install -e ".[dev,open3d]"
-
-# Optional: CuPy GPU acceleration (NVIDIA + CUDA 12.x)
-pip install -e ".[dev,gpu]"
+python -m pip install -e '.[open3d]' scipy matplotlib
+cloudet version
 ```
 
-## Verify installation
+The application installs Qt and its 3D viewer. Open3D supplies ICP for **Compute overlaps**. SciPy is used by fitting and registration, and Matplotlib is used for the CLI's Review plots. For development, also install the `dev` extra. For building this guide, install the `docs` extra.
+
+## Create a project
+
+Run `cloudet` and choose **New Project**. Select an empty folder to store the project records. In **Mark**, open **Add scans** in the **Browser** and select PLY files or a folder of PLY files. Review the scan IDs before accepting. Cloudet stores references to the clouds, so keep them available when you move the project.
+
+You can also open a named project or add a scan at launch.
 
 ```bash
-cloudet version                   # print version
-cloudet /path/to/project   # launch the GUI
+cloudet project
+cloudet project --cloud clouds/scan_1.ply
 ```
+
+**Project › Open Project…** opens a project you created earlier. For file locations, fitting and the next steps, see the [GUI workflow](guide/gui.md).
+
+## GPU setup (optional)
+
+The 3D viewer uses VTK/OpenGL. On a computer with an NVIDIA GPU and CUDA 12.x, the `gpu` extra adds CuPy for some fitting, residual maps and display downsampling.
+
+```bash
+python -m pip install -e '.[open3d,gpu]' scipy matplotlib
+```
+
+Choose a compute backend in Mark's **Settings**. `auto` uses the CPU when GPU computation is unavailable. To force NumPy, set `CLOUDET_COMPUTE_BACKEND=numpy` before starting Cloudet.
 
 ## Running the full test suite
 
@@ -49,39 +57,4 @@ suite on macOS and Windows. Mark tests that open a native 3D window with
 `pytest.mark.rendering`. These tests run in one process with no xdist worker.
 Run benchmarks separately from the suite.
 
-A script that builds the window (a screenshot, a benchmark) runs the same way:
-`QT_QPA_PLATFORM=offscreen python script.py`; grab the window with `win.grab()` and each VTK view with
-`view.screenshot(...)` (at the widget's size times `devicePixelRatioF()`; let Qt process its events
-after a render first — pyvistaqt renders late — or the image comes out blank).
-
-Which screenshots where:
-
-- **Offscreen** (any time, nothing on the screen): what is shown — numbers, judgements, the 3D views —
-  and before/after comparisons of a change (both taken offscreen).
-- **A real window** (`QT_QPA_PLATFORM=cocoa`): how the screen is laid out on a Mac — whether columns fit
-  at 1240×700, whether a row of controls wraps. Qt's offscreen platform draws widgets with its own style
-  and fonts at 1×, so sizes and layout differ from macOS. Take these once, at the end of a change to the
-  layout, and tell the person working on the Mac first: the window is shown while it runs.
-
-Offscreen never hands VTK a native window, so three paths run only in a real window: VTK drawing into
-Qt's widget (its window id), ⤢ (Review's zoomed view swapped with the main view: the VTK widgets change
-parents, and their native windows may be made again) and drawing at a Retina screen's 2× pixels. When a
-change touches the VTK views (`mount_render_view`, `set_swapped`, resizing), check those in the same real-window
-session: both views draw, ⤢ there and back, the window resized.
-
-## GPU setup (optional)
-
-3D rendering already uses the GPU via VTK/OpenGL.
-Optional **CuPy** accelerates fitting, residual u–v maps, and display voxel downsampling.
-
-```bash
-pip install -e ".[dev,gpu]"
-pip install "cupy-cuda12x[ctk]"  # if GPU probe fails (missing CUDA headers on WSL)
-python -c "import cupy as cp; print(cp.cuda.runtime.getDeviceProperties(0)['name'])"
-```
-
-In Settings → **Compute backend**: `auto` (CuPy when available), `numpy`, or `cupy`.
-
-CuPy is not required — Mac and CPU-only machines use NumPy.
-Clouds under ~50k points stay on CPU even in `auto` mode.
-Set `CLOUDET_COMPUTE_BACKEND=numpy` to force CPU.
+Use this mode for test screenshots. The operating system's fonts, styles and native renderer can differ in a real window.

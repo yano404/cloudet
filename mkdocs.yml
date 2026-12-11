@@ -66,32 +66,32 @@ nav:
       - CLI Reference: guide/cli.md
   - Developer Guide: dev/architecture.md
   - API Reference:
-      - registration: api/registration.md
-      - core:
+      - Core:
           - Overview: api/core.md
-          - plane: api/core-plane.md
-          - plyio: api/core-plyio.md
-          - convert: api/core-convert.md
-          - neighbors: api/core-neighbors.md
-          - array_backend: api/core-array-backend.md
-      - fit:
-          - Overview: api/fit.md
-          - picking: api/fit-picking.md
-          - mainplane: api/fit-mainplane.md
-          - multiplane: api/fit-multiplane.md
-          - pipeline: api/fit-pipeline.md
-      - measure:
-          - Overview: api/reduction.md
-          - ops: api/reduction-ops.md
-          - geometry: api/reduction-geometry.md
-          - frame: api/reduction-frame.md
-      - project:
-          - Overview: api/project.md
-          - Project records: api/project-store.md
-          - schema: api/project-schema.md
-          - groups: api/project-groups.md
-          - spatial_cache: api/project-spatial-cache.md
-          - settings_apply: api/project-settings-apply.md
+          - Planes: api/core-plane.md
+          - PLY I/O: api/core-plyio.md
+          - Spatial queries: api/core-neighbors.md
+          - Array backend: api/core-array-backend.md
+          - Picking: api/core-picking.md
+          - Dominant plane: api/core-mainplane.md
+          - Multiple planes: api/core-multiplane.md
+          - Residual maps: api/core-residual-maps.md
+      - Data:
+          - Overview: api/data.md
+          - Records: api/data-records.md
+          - Schema: api/data-schema.md
+          - Groups: api/data-groups.md
+          - Cloud conversion: api/data-conversion.md
+          - Spatial cache: api/data-spatial-cache.md
+      - Mark:
+          - Overview: api/mark.md
+          - Apply settings: api/mark-settings-apply.md
+      - Register: api/register.md
+      - Measure:
+          - Overview: api/measure.md
+          - Operations: api/measure-ops.md
+          - Geometry: api/measure-geometry.md
+          - Frames: api/measure-frame.md
 
 markdown_extensions:
   - admonition

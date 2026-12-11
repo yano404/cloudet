@@ -1,40 +1,32 @@
 # Measure
 
-Choose the solution to use in Register and assign scan or photogrammetry sources
-to object faces. Measure fits the sources in the solution's frame. The source
-comparison shows their differences and uncertainty. A face with no usable
-sources cannot be used to construct geometry.
+Measure uses the solution selected in **Register › Solutions**. A face can combine scan and photogrammetry sources. Its fitted geometry, uncertainty and source comparisons are tied to the solution used.
 
-In Measure, use **Build** to construct planes, lines, points and a display
-frame. Use **Dimensions** to compute distances and angles, and **Export…** to
-write the selected quantities. Results are kept by solution. After changing
-the active solution, Measure fits the same inputs again. Use the saved results
-to compare quantities between solutions.
+## Inspect and add a source
 
-## Command line
+- In **Objects**, select a face to see its sources and fitted results. **Review** compares source position and tilt, with the uncertainty from fitting, registration and photogrammetry where available. It reports when there is insufficient information for a comparison.
+- Use **Assume an error…** if you want to include an additional surface error. In **Review**, **Exclude from face** omits a photogrammetry source from that face's fit while keeping the decision visible.
+- To add a Pick, choose a face under **goes to** in **NEXT PICK**, then point at the region in 3D and press **P**. Cloudet saves a Pick when it finds a destination and new points. With **automatic**, check the destination in the status line and **Objects** after the Pick. Use **New face** to create a destination, or **Mark faces…** to assign a plane already fitted in Mark.
+
+## Construct, measure and export
+
+1. In **Build**, use **Measure faces** to fit the assigned faces. A face without usable sources cannot supply geometry.
+2. Use **Construct** for derived planes, lines or points. **Centre and size…** sets up a construction from paired faces. **Display frame…** and **Use display axes** control how geometry is viewed. Survey coordinates are preserved in the data.
+3. Use **Measure** in **Build** for distances and angles. **Dimensions** lists the measured values and standard uncertainties. Use **Export…**, select the rows to include, and choose a JSON destination.
+4. To compare two adjustments, select each saved solution for Measure and record its results. The same face assignments and recipe can be evaluated with each solution. Compare recorded results for matching quantities.
+
+## Recipes and CLI
+
+A recipe binds aliases to object face IDs. Construction and measurement steps use those aliases and names of earlier results. Offsets in mm follow the plane normal. Rotations in degrees follow the right-hand rule about the specified line. Distances are unsigned. A line parallel to a plane has an angle of 0° with the plane.
+
+An optional frame can use an axis line and an origin point. The source checkout has recipes under `examples/recipes/`; adapt the IDs to the faces in your project.
 
 ```bash
 cloudet measure faces project
 cloudet measure compare project --face f0001
 cloudet measure build project --recipe recipe.json
-cloudet measure diff project first-solution second-solution
+cloudet measure diff project s0001 s0002
 cloudet measure export project dimensions.json
 ```
 
-Use `--solution` with `faces`, `compare`, `build` or `export` to select a saved
-adjustment. `faces`, `compare` and `build` record their results under
-`objects/measure_results/`. The export uses `cloudet.export.measure` and includes
-the solution, frame, selected geometry and measurement values with 1σ.
-
-## Recipes
-
-Bind aliases to object face IDs, then refer to the aliases in constructs and
-measurements. The [examples](../../examples/recipes/README.md) show an intersection
-and a distance. Offsets in mm follow the plane normal. Rotations in degrees
-follow the right-hand rule around the specified line. Distances are unsigned.
-A line parallel to a plane has an angle of 0° with that plane.
-
-The optional `frame` identifies an `axis` line and an `origin` point. The frame
-can supply aligned axes and planes to construction and measurement steps.
-Survey coordinates are preserved. The display frame can also specify a
-`yaw_line` or `yaw_plane` and `yaw_to` (`x`, `-x`, `y` or `-y`).
+Use `--solution` with `faces`, `compare`, `build` or `export` to select a saved adjustment. `build` uses the project's recipe when `--recipe` is omitted. The commands record results by solution under `objects/measure_results/`. `export` writes a `cloudet.export.measure` record with solution, frame and selected values with their available uncertainty. Use `--item ID` for each quantity to include. See the [CLI reference](cli.md#measure) for the prerequisites of each command.

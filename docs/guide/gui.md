@@ -1,237 +1,48 @@
-# GUI Workflow
+# GUI workflow
 
-## Launching
+## Open a project and add scans
 
-```bash
-cloudet ~/surveys/proj1                          # new or existing project
-cloudet ~/surveys/proj1 --cloud /path/to/scan.ply  # open (or add) this scan
-```
+Run `cloudet`, then choose **New Project** or **Open Project**. You can change projects from the **Project** menu. A project can hold one scan or many.
 
-A new (empty) project folder is a multi-scan project; add the point clouds
-with **PROJECT → Add scans** (see [Multi-scan projects](#multi-scan-projects)).
+1. In **Mark**, choose **Add scans** in the **Browser**. Select **PLY files…** or **All PLY files in a folder…**.
+2. Review the scan IDs and confirm. The first scan is fixed by default. Cloudet references the PLY files where they are, so keep those files accessible.
+3. Double-click a scan in the **Browser** to open it. If its cloud is unavailable, saved groups can still be listed. Picking requires the cloud.
 
-## Project layout
+Use **Project › Import single-scan project into a scan…** to bring saved groups from an earlier single-scan project into a scan of an existing project. The destination scan must refer to the same cloud and have no groups.
 
-```text
-<project>/
-  manifest.json
-  settings.json
-  groups/
-    group_000.json                # the group; names its files below
-    group_000_s3.ply              # points (s3: the generation, new on each save)
-    group_000_s3_indices.npy      # indices into the source cloud
-    group_000_s3_p0_indices.npy   # inliers used to fit p0 (optional)
-    group_000_s3_cir0_indices.npy # circle inliers (optional)
-    ...
-  vtk.log          # VTK warnings (when using the GUI)
-```
+## Mark surfaces and stickers
 
-Saving writes only the groups that changed, each under a new generation;
-`group_000.json` is switched to the new files last, so a save that stops (an
-error, a crash, a disk pulled out) leaves every group as it was or as saved,
-never mixed. What a stopped save leaves behind is cleared by the next save of
-that scan. Projects written before generations (`group_000.ply`,
-`group_000_indices.npy`) are read as they are; a group gets the new names when
-it is next saved.
+1. Point at a surface in the 3D view and press **P** to pick a connected region. Use **Fit** if it was not fitted automatically.
+2. Inspect the signed residual map and histogram in **Face**. To refine a fit, select a region of the map and use **Fit plane in region**. The original plane is kept.
+3. For a sticker, use **Fit marker** and click near its centre in the map, or use **Detect on face** to search the fitted surface. **Measure marker points** in **Markers** measures the dot positions used in the export. Check the warnings before exporting.
+4. Use **Save All** to write edited groups. **Export markers…** writes sticker observations for registration. If saving or exporting fails, read the status and retry before using the results in Register.
 
-## Keyboard shortcuts
+**Fit** also responds to **F**. Use **M** to toggle appending to the current group, **V** to show only the active group, and **Ctrl+S** to save. The **Browser** controls which scans are shown. Picking in Mark acts on the open scan.
 
-| Key | Action |
-|-----|--------|
-| `P` | Pick (start region extraction) |
-| `>` / `<` | Overlap only: farther / nearer |
-| `M` | Append toggle |
-| `F` | Fit active group |
-| `V` | Show only active group |
-| `Ctrl+S` | Save groups |
-| `Ctrl+1`…`3` | Workspace Mark / Register / Measure |
-| `Cmd/Ctrl+drag` | Rectangle selection |
+## Register scans and assign sources
 
-## Workflow
+1. In **Positions**, group scans taken at the same device position. Select **All positions** to inspect the project in 3D. Use **Compute overlaps** if ICP is part of the adjustment.
+2. Use **Observations** to import cones and photogrammetry. For matching photogrammetry to stickers, start with an adjustment using the observations already linked, then use **Objects › Match to stickers**.
+3. Run **Pre-check**, then **Adjust**. Inspect the network fit and observations that disagree. To inspect a local surface gap, select an overlap in **Positions**, then choose one of its surfaces for **Review**.
+4. Use **Save solution…** to keep a result. In **Solutions**, choose the solution Measure will use. Select two solutions to enable **Compare the two**.
+5. In **Objects**, create or choose the object and its face. Use **Mark faces…** to assign a saved plane and **Move to face…** to assign selected photogrammetry points. **Name rules…** can fill otherwise unassigned entries.
 
-1. Open or create the project folder under **PROJECT** (**Browse…**)
-2. **Add scans**, then open a scan in the **PROJECT** scan list (double-click)
-3. **Pick** faces on the 3D view — each click seeds a connected planar region
-4. **Fit** to compute the plane equation
-5. Inspect the residual u–v map and histogram in the **Face** dock
-6. **Save** groups to the project folder
-7. Assign sources in **Register**, then open **Measure** to derive dimensions.
+See [Registration inputs](registration.md) for observation files and the reference frame.
 
-## Workspaces
+## Measure and export
 
-| Workspace | Task |
-|-----------|------|
-| Mark | Pick and fit scan features |
-| Register | Align scans and assign sources to object faces |
-| Measure | Fit object faces, review sources, construct geometry and measure dimensions |
+1. Open **Measure** and choose a face in **Objects**. Inspect its fitted values and sources. Use **Review** to compare the sources and investigate disagreement.
+2. Add another scan region with **P** if needed. Set **goes to** in **NEXT PICK** to choose where the Pick is saved. See the [Measure guide](measure.md) for automatic routing and source exclusions.
+3. From **Build**, use **Measure faces**, **Construct**, or **Measure** as needed. Read the values and uncertainty in **Dimensions** and use **Export…** to write the quantities you select.
 
-## Multi-scan projects
+## Project files
 
-Every project is a multi-scan project, also with a single scan. A folder
-opens as one when it contains `scans.json` (see [Registration inputs](registration.md))
-or is new (no `manifest.json` or saved groups):
+| Location | Contents |
+|---|---|
+| `scans.json` | Source cloud references, scan IDs and device positions |
+| `settings.json` | Settings for this project |
+| `scans/<id>/` | Saved Mark groups and scan caches |
+| `registration/` | Observations and matching, overlap results in `edges/`, current transforms and covariance |
+| `objects/` | Object and face assignments, saved solutions, Measure recipe and results |
 
-```text
-<project>/
-  scans.json                 the scans and their point clouds
-  registration/markers.json  marker observations (stickers are exported here)
-  registration/edges/, transforms.json, covariance.npz   from `cloudet register`
-  settings.json              settings shared by all scans
-  scans/<scan_id>/           Mark / Register groups (manifest.json, groups/, cache/)
-  objects/measure_results/  Results by solution
-```
-
-- **PROJECT → Add scans** (also in the **Project** menu) adds PLY files, or
-  all PLY files of a folder. The clouds are referenced where they are
-  (`scans.json` holds paths relative to the project folder), not copied.
-  Ids come from the file names (`…_scan_12.ply` → `scan_12`) and can be
-  edited in the dialog; the first scan of a project is the fixed one. When
-  no scan is open, the first added scan is opened.
-- Opening a multi-scan project opens the fixed scan: its groups and its
-  point cloud (the scan shown as open in the Browser is). If its cloud is not
-  found (a disk not mounted) or cannot be read, only its groups are opened and
-  the status line says why; **Open** loads the cloud later. Markers of every
-  scan appear in the Markers dock. Double-click a scan in the Browser (or
-  **Open** in the legacy list) to open another scan with its point cloud.
-  There is no Load All: groups are restored whenever a project or scan is opened.
-- The legacy **PROJECT** scan list (Groups dock) still lists scans; the open
-  scan is bold. Switching keeps the unsaved groups of every scan, including the
-  selected group / face / circle and hidden groups.
-  **Save All** writes every dirty scan in the data phase, reading the clouds of
-  closed scans as needed; closing or changing workspace asks if any are still
-  dirty. The first visit
-  of a scan that loads the PLY builds its display / pick caches; later visits
-  reuse them. `cloudet cache <project>` builds them for every scan ahead of
-  time (see the CLI guide), so even the first switch only loads them. The pick
-  index and the coloured points of large groups are prepared in the
-  background: the scan can be viewed and used while they finish (a pick waits
-  for the index if it is not ready yet).
-- Check a scan in the list to show its cloud with the open scan (view only;
-  picking stays on the open scan). In Mark/Register, **markers are always drawn**
-  for the open scan and for checked scans: sticker rings from groups, and cone
-  centres from `registration/markers.json`. **Names** toggles the labels. A
-  scan's display points come from its own display cache (`scans/<id>/cache/`);
-  the first time a scan is shown without having been opened, its cloud is read
-  once and decimated.
-- The **SOURCE** card is hidden: the cloud comes from `scans.json`, and the
-  open scan's file and point counts are shown under the project name.
-- **Project → Import single-scan project into a scan…** copies an older
-  single-scan project (groups, manifest, cache) into `scans/<scan_id>/`. The
-  project must have been made on the same cloud (same point count) and the
-  scan must not have groups yet.
-- Above the **Markers** table a line gives the counts (circles, exported stickers, cones, …, warnings); **Warnings (n)…** shows the export's warnings in full (each row's *Status* has its own).
-- The **Markers** dock lists every marker in one table (to look at; values
-  are not edited there), with its class (*Class* shows one class or all):
-  the marker circles of all scans (Fit marker, Detect; other circles are not
-  markers) as stickers (from the saved group files; the open scan from
-  memory: name, marker point (empty when it could not be measured; *Status*
-  says why), silver-dot height and point count,
-  print height, centre σ, warnings, the sticker name it would be exported
-  as), and the other observations of `markers.json` (cones, …: scan, name,
-  position, use, note; the sticker columns stay empty). *Scans* is the
-  number of scans whose used observations have that name. With a saved
-  adjustment, its residuals are shown: for stickers along the face normal
-  and in the face, for every marker the 3-D one (the residual of an
-  isotropic class such as cones). Double-click a sticker to open its scan
-  with the circle selected, another marker to open **Enter markers…** at
-  its row. **Export markers…** writes the circular features
-  of diameter Φ (without warnings unless *include warned*) as class `sticker`
-  observations with the given σ, together with the hand-entered markers
-  (cones, …) as the table has them, after a short confirmation (counts; the
-  warnings that change the export, e.g. same name used twice in a scan, same
-  name more than 3 mm apart, circles not exported). Stickers of every scan
-  are replaced; the previous file is kept as `markers.json.bak`. A sticker observation set not used in `markers.json`
-  (`"use": false`, why in its note) stays not used while its circle gives the
-  same point; once the circle is measured again or removed, that is dropped
-  and said. Automatic names (S001, …) are per scan and are matched
-  across scans by position (3 mm); names you type are matched by name.
-  The name a sticker got in `markers.json` stays with it from one export to
-  the next (a circle at the same point of the same scan, within 3 mm, keeps
-  it), and a name once written is not given to another sticker, because
-  photogrammetry pairs refer to it.
-  The position is the top of the sticker's silver dot, as photogrammetry
-  measures it: the local face around the sticker plus the dot's height (see
-  [Registration → Where a sticker is](registration.md#where-a-sticker-is-version-3)).
-  Rim fits and Detect measure it when they store a circle; **Measure marker
-  points** measures it for every sticker of the open scan (circles made
-  before it have none and are not exported; save the scan to keep it).
-- **Enter markers…** (Markers dock) edits the observations measured outside
-  the point clouds, e.g. contact-probe cones: one row per scan and marker
-  (use, scan, marker, x, y, z in **that scan's point cloud frame**; optional
-  σ, class, note). *Use* is a check box; the scan is picked from the
-  project's scans (a new row takes the scan of the row above) and the class
-  from the classes in use (`cone` by default; a new one can be typed); a
-  pasted scan the project does not have shows in red. Type rows, paste rows copied from a spreadsheet (Paste or
-  Cmd/Ctrl+V), or read a CSV / TSV file. OK checks the rows (unknown scan,
-  a scan observing one marker twice, class `sticker`: refused; scans that
-  disagree on a marker by more than 1 mm: asked) and puts them in the
-  Markers table (and the 3D view); **Export markers…** writes them to
-  `markers.json` with the stickers. Until then they are "not exported yet"
-  (said above the table): Adjust does not use them, and closing the project
-  asks to export or discard them.
-- The **Registration** dock (tab next to Markers) registers the scans, as
-  `cloudet register` does (settings and files: see
-  [CLI → register](cli.md#register-the-scans-of-a-multi-scan-project)).
-  **Compute edges** runs ICP between every overlapping pair in the
-  background (minutes; **Cancel** keeps the finished pairs; unchanged pairs
-  are reused). **Adjust** solves the scan poses from `markers.json` and the
-  used edges. Settings marked `*` change the ICP edges; the others (surface error,
-  acceptance, variance components, sticker σn / σt, *Hold sticker σn / σt*) only the adjustment, and
-  the edge table's *Used* column follows them immediately. Settings are saved
-  to `settings.json` when either runs. The scan table shows the last
-  adjustment: links from the fixed scan, displacement, and 1σ of translation
-  and rotation at the scan's center. Sticker σn / σt are the a-priori sticker
-  noise along the face normal and in the face, from which variance components
-  start; hold a part while few stickers are seen by several scans.
-- **PHOTOGRAMMETRY** (Registration dock) brings photogrammetry of the
-  stickers into the adjustment. **Import CSV…** reads the points (name, x,
-  y, z, optionally sigma_mm or sx, sy, sz, use, note; coordinates in *CSV
-  units*) into `registration/photogrammetry.json`. Its frame and names have
-  nothing in common with the scans', so **Match** finds which point is which
-  sticker from the layout alone, in the last adjustment's frame (Adjust
-  first): triangles of near points with matching side ratios, the
-  similarity that brings most points within *Match within* (RANSAC), then
-  one-to-one pairs. **Match from pairs…** starts from 3 or more pairs typed
-  by hand. The summary gives the pairs' RMS and maximum, the points and
-  stickers left unmatched, pairs near the limit and a second overlay nearly
-  as good (a symmetric layout). The table lists the pairs (double-click:
-  exclude / use again; saved in `registration/photogrammetry_matches.json`;
-  pairs given by hand are fixed: kept through every matching). Import
-  clears no matches, but pairs whose point changed stop Adjust until you
-  Match again. **Adjust**
-  then uses them (*Use photogrammetry*), with the similarity of the
-  photogrammetry frame unknown (*Hold photo scale* holds its scale at 1)
-  and the photogrammetry as a variance class of its own (*Photo σ*, *Hold
-  photo σ*); the table shows each point's residual along the sticker's
-  normal and in its face.
-- **Registered** (scan list) draws the checked scans where the last
-  registration puts them relative to the open scan; off, as exported.
-
-A folder of the older single-scan layout (`manifest.json` or saved groups,
-no `scans.json`) is not read: the window says so, and its `groups/` stay where
-they are. **Add scans** there asks first (it makes the folder a multi-scan
-project); `--cloud` does not add a scan to it. To keep its groups, make a
-multi-scan project and use **Project → Import single-scan project into a scan…**.
-
-## Measure
-
-Choose the alignment in Register, then fit and inspect object faces in Measure.
-Use **Build** to construct geometry and **Dimensions** to read values and export.
-See the [Measure guide](measure.md) for recipes and source comparisons.
-
-## Residual QC
-
-After Fit, the right dock shows:
-
-- **u–v residual map** (pyqtgraph) with signed residuals in µm
-- **Histogram** of signed residuals
-
-Use `Cmd/Ctrl+drag` for rectangle selection to refit a subset.
-Refit adds extra planes (p1, p2, …) on the same group.
-
-## VTK logging
-
-VTK errors go to `<project_dir>/vtk.log` instead of the terminal.
-
-- `CLOUDET_VTK_LOG=0` restores PyVista's default
-- Any other value is used as the log path
+Group records name their point files. Copy an entire project with its referenced clouds when moving work to another machine. Keep the clouds available at their recorded paths or preserve their relative layout. **Project** and workspace commands operate on the current project; check its name before saving.

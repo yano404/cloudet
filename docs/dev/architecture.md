@@ -1,83 +1,38 @@
-# Developer guide: how the code is put together
+# Architecture
 
-For changing or extending cloudet. The rules below are checked by tests where a test is named; the rest
-are conventions the code follows.
+Cloudet separates point and pose calculations, persistent project data, the three workspaces, and their presentation. A calculation can be called by the CLI or tested without a window.
 
-## Layers
-
-| Package | Holds | Depends on |
-|---|---|---|
-| `cloudet.core` | geometry, point-cloud primitives, picking, fitting and uncertainty | NumPy (optional GPU backend) |
-| `cloudet.data` | project layout, file I/O, records, settings and caches | core |
-| `cloudet.mark` | group editing, sticker and plane extraction, sticker export | core, data |
-| `cloudet.register` | overlap computation, observation matching, adjustments, checks and solutions | core, data, mark |
-| `cloudet.measure` | measured faces, recipes and their evaluation per scan and across scans | core, data, mark, register |
-| `cloudet.gui` | the Qt window | the calculation and data packages |
-| `cloudet.cli` | the command line | the calculation and data packages, plus the window from the command that opens it |
-
-The calculation and data packages do not import Qt. A computation the GUI shows has a CLI or library
-entry point and is tested without Qt. `tests/test_layers.py` checks the dependency direction, including lazy imports.
-
-Every public function and class is used by cloudet itself (`tests/test_layers.py`). A helper only the
-tests need (a fixture writer, a short reader, a test double, a reference implementation the code is
-checked against) lives in `tests/support.py`; a feature nothing uses any more is deleted with its tests.
-
-## Projects
-
-Every project is a multi-scan project (a project of one scan too). `scans.json` lists the scans;
-`scans/<scan>/` holds Mark's groups (the Register phase), `measure/<scan>/` the Measure phase,
-`registration/` the markers, edges and adjustments, `reduction/` the recipes and results. Folder names come
-from `cloudet.data.layout`; do not build them by hand. A folder of the older single-scan layout is not
-read.
-
-## The window
-
-The CLI opens the project window in `cloudet.gui.window`. The Mark and Register packages use
-the shared frame, background jobs and 3D components in `cloudet.gui.common`. The project model
-owns the editing state, and both workspaces follow its notifications. The
-calculation and persistence modules below the UI can be used from the CLI.
-
-- **VTK views** are made with `cloudet.gui.common.render_surface.mount_render_view` (never `QtInteractor`
-  directly): it draws off screen under Qt's offscreen platform.
-
-## Adding an observation kind to the adjustment
-
-The solver (`registration.adjust.adjust`) knows no kind: each kind is a class in
-`registration/observations.py` that answers the solver's questions.
-
-| Method | Answers |
+| Package | Role |
 |---|---|
-| `linearize(sol)` → `Linear(r, cols, J, weights, units)` | residuals, Jacobian columns, weight by variance class, the rows tested together |
-| `classes()` | its variance classes: `(class, count, dof)` |
-| `parents()` | a sub-class's class (variance held together) |
-| `sightings()`, `ties(by_marker)`, `datum_scans(by_marker)` | which scans it links (connectivity, the datum) |
-| `extra_width()`, `extra_names()`, `start(o, column)`, `update(delta)` | unknowns of its own (e.g. the photogrammetry's similarity) |
-| `datum_motion(o)` | the frame it holds, if any |
-| `report(sol, tests, Rg, ctx)` | its result (a dataclass with `to_doc()`) |
-| `prediction_test(...)` | the exact leave-one-out test (left out, adjusted again) |
+| `cloudet.core` | Point-cloud I/O, spatial queries, geometry, fitting and coordinate transforms |
+| `cloudet.data` | Project state, typed records, validated reads, transactions, file layout and caches |
+| `cloudet.mark` | Picking and fitting scan features, group edits and sticker export |
+| `cloudet.register` | Observations, overlaps, adjustment and diagnostic comparisons, and assignment of Mark planes or photo points |
+| `cloudet.measure` | Face fitting and source comparison, geometry construction, uncertainty propagation and quantity export |
+| `cloudet.gui` | Windows, workspaces, shared views and dispatch of user operations |
+| `cloudet.cli` | Argument parsing and dispatch to application or project operations |
 
-Places to touch:
+## Dependencies
 
-1. `observations.py`: the class and its builder; add it to `build(...)`.
-2. `adjust.adjust()`: one keyword argument for its inputs, passed to `build`.
-3. `adjust.py`: its result dataclass with `to_doc()` (or reuse one).
-4. `inputs.py`: read it from the project into `AdjustmentInputs`, and its "Use" switch
-   (`OBSERVATION_KINDS`, `RegistrationParams.use_*`).
-5. `loo.py`: how to leave one out of the inputs (the test itself is the kind's `prediction_test`).
-6. `results.save_registration`: its list in `transforms.json`.
-7. `tables.py` and the Registration dock: its tab or rows.
-8. `tests/test_observation_frames.py`: add the kind to `_kinds()`: the answers must not depend on the
-   fixed scan, the origin or the scans' own frames.
+Read the dependency direction from left to right as “provides services to”:
 
-Frames: `registration/se3.py` has the conversions (`pose_in_shifted_frames`, `adjoint_of`,
-`relative_pose_residual`, `shift_information`, …). Write residuals that do not depend on the frame and let
-the frame test prove it.
+```text
+core → data → mark → register → measure → gui
+```
 
-## Tests
+Each package can use packages to its left. Calculation and data modules do not import GUI widgets. The CLI calls the operations directly; it imports GUI code when launching a window. `tests/test_layers.py` checks these boundaries.
 
-- `pytest` runs the suite offscreen, including the smoke test in `tests/test_newgui_touch.py`.
-  Drive the window through its controls and check the model and files affected by the action.
-- Test behaviour, not layout: no pixel or widget-geometry assertions (fonts and styles differ between
-  offscreen and a Mac).
-- Computations get unit tests without Qt; a frame or a weight that could be taken in the wrong frame gets
-  a test that changes the frame.
+## State and records
+
+The project state owns the current input view. Persistent formats and record versions are defined in `data.formats` and `data.records`. Multi-file edits use data-layer project writers so a partial publication can be recovered. File locations are defined by the data layer. Project caches may be regenerated; source point clouds and manual decisions are inputs.
+
+An adjustment records the inputs and exclusions that produced it, including the device positions. Transforms and covariance are read as a matched pair. Measure records the solution and inputs used by each fit or construction. Consumers use the data layer to load or validate these records.
+
+## Computation and views
+
+- Mark identifies features in exported scan coordinates and records their support points and fitted parameters.
+- Register calculates poses, pose uncertainty and observation residuals, and expresses them in a chosen reference frame. Its Review operations compare surfaces in the common frame.
+- Measure uses the active or explicitly selected solution to fit object faces from their sources. A recipe constructs geometry and quantities with propagated uncertainty. A display frame can be changed independently of the saved survey frame.
+- `gui.common` provides shared presentation and interaction. `gui.mark`, `gui.register` and `gui.measure` own their workspace-specific views and actions.
+
+For API entry points, start with [Core](../api/core.md), [Data](../api/data.md), [Mark](../api/mark.md), [Register](../api/register.md) or [Measure](../api/measure.md). See [Getting Started](../getting-started.md#running-the-full-test-suite) for offscreen tests.
