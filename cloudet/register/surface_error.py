@@ -1,4 +1,4 @@
-"""Surface error."""
+"""Estimate surface error from overlapping faces and from single-scan regions."""
 
 from __future__ import annotations
 
@@ -96,13 +96,24 @@ def estimate_delta(
     faces = face_planes(root)
     pose = load_pose_covariance(root)
     notes: list[str] = []
-    reg = {}
-    for k, (p, _pts, _known) in enumerate(faces):
-        if p.scan not in pose.transforms:
-            notes.append(f"{p.label}: its scan has no registration (not compared, not counted as seen by one scan)")
+    placed, found = _surface_pairs(faces, pose, max_angle_deg, max_gap_mm, notes)
+    pairs, matched = _pair_measurements(root, params, faces, found, pose, notes)
+    multi, sigma = _pooled_pair_error(pairs, notes)
+    regions = _region_measurements(faces, placed, matched, grid, min_points, notes)
+    return DeltaEstimate(pairs, regions, multi, sigma, _pooled_regions([r for r in regions if r.single_scan]),
+                         _pooled_regions(regions), notes)
+
+
+def _surface_pairs(faces, pose, max_angle_deg, max_gap_mm, notes):
+    """Find placed faces from different scans that cover the same area."""
+    placed = {}
+    for index, (plane, _points, _known) in enumerate(faces):
+        if plane.scan not in pose.transforms:
+            notes.append(f"{plane.label}: its scan has no registration (not compared, not counted as seen by one scan)")
             continue
-        T = pose.transforms[p.scan]
-        reg[k] = (rotate_vector(T, p.normal), transform_point(T, p.center), transform_rows(T, p.corners))
+        transform = pose.transforms[plane.scan]
+        placed[index] = (rotate_vector(transform, plane.normal), transform_point(transform, plane.center),
+                         transform_rows(transform, plane.corners))
 
     def inside(c, corners):
         e1, e2 = corners[1] - corners[0], corners[3] - corners[0]
@@ -112,12 +123,16 @@ def estimate_delta(
 
     cos_min = float(np.cos(np.radians(max_angle_deg)))
     found: list[tuple[int, int, float]] = []
-    for (ia, (na, ca, ka)), (ib, (nb, cb, kb)) in combinations(reg.items(), 2):
+    for (ia, (na, ca, ka)), (ib, (nb, cb, kb)) in combinations(placed.items(), 2):
         pa, pb = faces[ia][0], faces[ib][0]
         if pa.scan == pb.scan or abs(float(na @ nb)) < cos_min or abs(float(nb @ (ca - cb))) > max_gap_mm:
             continue
         if inside(ca, kb) and inside(cb, ka):
             found.append((ia, ib, float(na @ nb) ** 2))
+    return placed, found
+
+
+def _pair_measurements(root, params, faces, found, pose, notes):
     with_edge = accepted_overlap_pairs(root, params) if found else set()
     poses: dict[frozenset, PoseCovariance | None] = {}
     pairs, matched = [], set()
@@ -141,6 +156,10 @@ def estimate_delta(
                               sigma_point_mm=pb.sigma_point_mm)
         g = plane_pair_gap(oa, ob, pk)
         pairs.append(DeltaPair(pa.label, pb.label, g.gap_mm * 1e3, float(np.sqrt(g.var_mm2)) * 1e3, cos2))
+    return pairs, matched
+
+
+def _pooled_pair_error(pairs, notes):
     multi = sigma = None
     if pairs:
         d2, se = delta_from_gaps([p.gap_um / 1e3 for p in pairs], [(p.v0_um / 1e3) ** 2 for p in pairs],
@@ -151,28 +170,32 @@ def estimate_delta(
         if np.median([p.v0_um for p in pairs]) > 2.0 * max(multi, 1e-9):
             notes.append("faces in 2+ scans: the pose and noise terms are more than twice the surface error; "
                          "surface error is poorly determined there (see its 1σ)")
+    return multi, sigma
+
+
+def _region_measurements(faces, placed, matched, grid, min_points, notes):
     regions = []
-    for k, (p, pts, known) in enumerate(faces):
+    for index, (plane, points, known) in enumerate(faces):
         if not known:
-            notes.append(f"{p.label}: its inlier indices are missing (the group's points would mix other "
+            notes.append(f"{plane.label}: its inlier indices are missing (the group's points would mix other "
                          "faces into the regions): not used for the regions")
             continue
-        off, cnt = region_offsets(pts, p, grid=grid, min_points=min_points)
-        if len(off) < 4:
-            notes.append(f"{p.label}: {len(off)} regions with {min_points}+ points; 4 are needed")
+        offsets, counts = region_offsets(points, plane, grid=grid, min_points=min_points)
+        if len(offsets) < 4:
+            notes.append(f"{plane.label}: {len(offsets)} regions with {min_points}+ points; 4 are needed")
             continue
-        scatter2 = float(np.sum(off ** 2) / (len(off) - 3))
-        noise2 = float(np.mean(p.sigma_point_mm ** 2 / cnt))
-        regions.append(DeltaRegions(p.label, len(off), float(np.sqrt(scatter2)) * 1e3, float(np.sqrt(noise2)) * 1e3,
+        scatter2 = float(np.sum(offsets ** 2) / (len(offsets) - 3))
+        noise2 = float(np.mean(plane.sigma_point_mm ** 2 / counts))
+        regions.append(DeltaRegions(plane.label, len(offsets), float(np.sqrt(scatter2)) * 1e3, float(np.sqrt(noise2)) * 1e3,
                                     float(np.sqrt(max(scatter2 - noise2, 0.0))) * 1e3,
-                                    k in reg and k not in matched))
+                                    index in placed and index not in matched))
 
-    def pooled(rr):
-        dof = np.array([r.n_regions - 3 for r in rr], dtype=np.float64)
-        if not len(rr) or dof.sum() <= 0:
-            return None
-        v = np.array([(r.scatter_um ** 2 - r.noise_um ** 2) for r in rr])
-        return float(np.sqrt(max(float(np.sum(dof * v) / dof.sum()), 0.0)))
+    return regions
 
-    return DeltaEstimate(pairs, regions, multi, sigma, pooled([r for r in regions if r.single_scan]),
-                         pooled(regions), notes)
+
+def _pooled_regions(regions):
+    dof = np.array([region.n_regions - 3 for region in regions], dtype=np.float64)
+    if not len(regions) or dof.sum() <= 0:
+        return None
+    variances = np.array([(region.scatter_um ** 2 - region.noise_um ** 2) for region in regions])
+    return float(np.sqrt(max(float(np.sum(dof * variances) / dof.sum()), 0.0)))

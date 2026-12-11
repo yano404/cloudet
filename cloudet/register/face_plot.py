@@ -42,7 +42,7 @@ class LegendEntry:
 
 
 def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
-    """The legend (v2.6, every scan alike): one row per scan that shares bins with another scan: the
+    """The legend for the displayed scans: one row per scan that shares bins with another scan: the
     median of d_s (its height minus the median of the other scans' in each bin), its bins, the predicted
     1σ and how many of it; the detail: what the points are, its pick, and its one-to-one gaps to each
     other scan. Returns (rows, the scans that do not see the face or share no bin)."""
@@ -121,7 +121,6 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
     out.mkdir(parents=True, exist_ok=True)
     stem = stem or f"face_{face.scan}"
     gaps = list(gaps)
-    order = [g.scan for g in gaps]
     if at_mm is None:
         r = face.seed - face.origin
         at_mm = float(r @ (face.v if along == "u" else face.u))
@@ -134,13 +133,38 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
                            "not see this face", False))
     gaps = seeing + [g for g in gaps if g not in seeing and len(g.uvh)]
     order = [g.scan for g in gaps]
-    files = []
-    b = face.bin_mm
-    lo_u, hi_u = face.bins_i.min() * b, (face.bins_i.max() + 1) * b
-    lo_v, hi_v = face.bins_j.min() * b, (face.bins_j.max() + 1) * b
-    e0, e1 = sec.extent
-    line_u, line_v = ((e0, e1), (at_mm, at_mm)) if along == "u" else ((at_mm, at_mm), (e0, e1))
-    # 1. the zoomed points
+    zoom_path = out / f"{stem}_zoom.png"
+    projection_path = out / f"{stem}_projection.png"
+    record_path = out / f"{stem}.json"
+    limits = _face_limits(face)
+    _save_zoom(plt, zoom_path, gaps, order, sec.extent, along, at_mm, limits, colours, k, shown_points, legend)
+    _save_projection(plt, projection_path, face, gaps, order, sec, along, at_mm, limits, colours,
+                     band_mm, smooth_mm, legend)
+    write_export(record_path, "face_gap", {
+        "scan": face.scan, "seed": face.seed.tolist(), "origin": face.origin.tolist(), "n": face.n.tolist(),
+        "u": face.u.tolist(), "v": face.v.tolist(), "bin_mm": face.bin_mm, "n_points": face.n_points, "mad_um": face.mad_um,
+        "beyond_the_range_read": face.beyond, "n_range_bins": int(len(face.bins_i)),
+        "scans": {g.scan: g.summary for g in gaps},
+        "section": {"along": along, "at_mm": at_mm, "band_mm": band_mm, "smooth_mm": smooth_mm,
+                    "n_points": {s: int(len(v[0])) for s, v in sec.points.items()},
+                    "moving_median_um": {s: {"s_mm": v[0].tolist(), "h_um": [None if not np.isfinite(x) else float(x)
+                                                                             for x in v[1]]}
+                                         for s, v in sec.smooth.items()}},
+    }, inputs=inputs)
+    return [zoom_path, projection_path, record_path]
+
+
+def _face_limits(face):
+    """Physical bounds of the face grid in its own axes."""
+    size = face.bin_mm
+    return (face.bins_i.min() * size, (face.bins_i.max() + 1) * size,
+            face.bins_j.min() * size, (face.bins_j.max() + 1) * size)
+
+
+def _save_zoom(plt, destination, gaps, order, line_extent, along, at_mm, limits, colours, k, shown_points, legend):
+    """Draw the displayed points with exaggerated height."""
+    lo_u, hi_u, lo_v, hi_v = limits
+    line_u, line_v = (line_extent, (at_mm, at_mm)) if along == "u" else ((at_mm, at_mm), line_extent)
     fig = plt.figure(figsize=(9, 7))
     ax = fig.add_subplot(projection="3d")
     for g in sorted(gaps, key=lambda g: order.index(g.scan)):
@@ -162,10 +186,15 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
     ax.view_init(elev=10, azim=-80)  # low: the layers lie one above another on the picture
     ax.legend(fontsize=7, loc="upper left", markerscale=10)
     fig.tight_layout()
-    files.append(out / f"{stem}_zoom.png")
-    fig.savefig(files[-1], dpi=110)
+    fig.savefig(destination, dpi=110)
     plt.close(fig)
-    # 2. the projection with the band, and the section's points along it (sharing the axis)
+
+
+def _save_projection(plt, destination, face, gaps, order, sec, along, at_mm, limits, colours, band_mm,
+                     smooth_mm, legend):
+    """Draw the face and the position and data of its section."""
+    lo_u, hi_u, lo_v, hi_v = limits
+    b = face.bin_mm
     if along == "u":
         fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(10, 9), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
     else:
@@ -204,19 +233,5 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
     where = (f"line v = {at_mm:.1f} mm" if along == "u" else f"line u = {at_mm:.1f} mm") + f" (±{band_mm:g} mm)"
     ax1.set_title(f"every scan's points near the {where}\n" + "\n".join(t for _s, t, _w in legend), fontsize=7)
     fig.tight_layout()
-    files.append(out / f"{stem}_projection.png")
-    fig.savefig(files[-1], dpi=110)
+    fig.savefig(destination, dpi=110)
     plt.close(fig)
-    files.append(out / f"{stem}.json")
-    write_export(files[-1], "face_gap", {
-        "scan": face.scan, "seed": face.seed.tolist(), "origin": face.origin.tolist(), "n": face.n.tolist(),
-        "u": face.u.tolist(), "v": face.v.tolist(), "bin_mm": b, "n_points": face.n_points, "mad_um": face.mad_um,
-        "beyond_the_range_read": face.beyond, "n_range_bins": int(len(face.bins_i)),
-        "scans": {g.scan: g.summary for g in gaps},
-        "section": {"along": along, "at_mm": at_mm, "band_mm": band_mm, "smooth_mm": smooth_mm,
-                    "n_points": {s: int(len(v[0])) for s, v in sec.points.items()},
-                    "moving_median_um": {s: {"s_mm": v[0].tolist(), "h_um": [None if not np.isfinite(x) else float(x)
-                                                                             for x in v[1]]}
-                                         for s, v in sec.smooth.items()}},
-    }, inputs=inputs)
-    return files
