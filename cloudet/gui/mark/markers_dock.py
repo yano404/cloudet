@@ -36,7 +36,7 @@ class MarkersDock(QDockWidget):
         self.setStyleSheet(UI_STYLE)
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(0, 8, 0, 8)
         layout.setSpacing(8)
         layout.addLayout(self._summary(commands))
         layout.addLayout(self._filters(commands))
@@ -44,13 +44,17 @@ class MarkersDock(QDockWidget):
                                         tooltip="Double-click a sticker to open its scan and circle.")
         self.table.model().layoutChanged.connect(commands.scan_filter_changed)
         layout.addWidget(self.table, stretch=1)
-        layout.addLayout(self._buttons(commands))
-        # Keep all controls reachable when both side panes narrow the table.
+        # Scroll the table and filters independently of the always available actions.
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(page)
-        self.setWidget(scroll)
+        host = QWidget(self)
+        sections = QVBoxLayout(host)
+        sections.setContentsMargins(10, 0, 10, 8)
+        sections.addWidget(scroll, 1)
+        sections.addLayout(self._buttons(commands))
+        self.setWidget(host)
         self.setMinimumWidth(340)
 
     def _summary(self, commands):

@@ -328,3 +328,15 @@ def test_browser_shows_a_dot_beside_each_scan(mark_window):
     assert tree.topLevelItemCount() == 2
 
     assert all(not tree.topLevelItem(index).icon(0).isNull() for index in range(tree.topLevelItemCount()))
+
+
+def test_marker_actions_stay_outside_the_scrolling_table(mark_window):
+    from PySide6.QtWidgets import QPushButton, QScrollArea
+
+    dock = mark_window.mark_page.stickers.dock
+    table_area = dock.findChild(QScrollArea)
+    names = {"Refresh", "Measure marker points", "Export markers…"}
+    actions = [button for button in dock.findChildren(QPushButton) if button.text() in names]
+
+    assert {button.text() for button in actions} == names
+    assert all(not table_area.isAncestorOf(button) for button in actions)
