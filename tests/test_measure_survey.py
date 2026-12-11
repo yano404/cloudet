@@ -59,6 +59,27 @@ def test_shared_pose_error_does_not_average_away():
     np.testing.assert_allclose(fitted.covariance["combined"], 1.5 * np.eye(3), atol=1e-12)
 
 
+@pytest.fixture
+def unequal_observations():
+    """Fit two plane offsets of variances 4 and 9, with covariance 1."""
+    chart = FaceChart.at(np.zeros(3), np.array([0., 0., 1.]))
+    sources = [
+        FaceSourceEstimate(scan, scan, np.array([offset, 0., 0.]), derivative=np.eye(3), fit=variance * np.eye(3),
+                           photo_noise=np.zeros((3, 3)))
+        for scan, offset, variance in (("first", 3., 3.), ("second", 14., 8.))
+    ]
+    shared = SharedFaceErrors(np.eye(3), np.zeros((3, 3)), {}, {})
+    return combine_face(Face("plane", "Plane"), chart, sources, [], shared)
+
+
+def test_correlated_offsets_use_their_covariance_weights(unequal_observations):
+    assert unequal_observations.value[0] == pytest.approx((8 * 3 + 3 * 14) / 11)
+
+
+def test_combined_variance_includes_the_shared_error(unequal_observations):
+    np.testing.assert_allclose(unequal_observations.covariance["combined"], (35 / 11) * np.eye(3), atol=1e-12)
+
+
 def test_measure_options_round_trip(tmp_path):
     face = Face("front", "Front", photo=("p", "q"), assumed_error_mm=0.04, excluded_photo=("q",))
     save_objects(tmp_path, Objects(unassigned=[face]))

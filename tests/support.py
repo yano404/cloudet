@@ -1,5 +1,5 @@
-"""Helpers the tests share and cloudet does not use: a group writer for fixtures, short readers, an
-in-memory repository, and the GLS merge of planes the reduction is checked against.
+"""Helpers the tests share and cloudet does not use: a group writer for fixtures, short readers and an
+in-memory repository.
 
 ``tests/`` is on the path: ``from support import save_group``.
 """
@@ -21,14 +21,6 @@ from cloudet.register.adjust import Adjustment, PairEdge
 from cloudet.data.layout import scan_dir
 from cloudet.register.adjustment_observations import EdgeObservation
 from cloudet.mark.stickers import StickerCircle, circles_from_docs
-from cloudet.core.pose_uncertainty import (
-    PlaneObservation,
-    PoseCovariance,
-    RegisteredPlane,
-    register_plane,
-    scan_block,
-    twist_jacobian_point,
-)
 
 
 def load_group_doc(project_dir: Path, group_id: int) -> dict | None:
@@ -139,121 +131,6 @@ class InMemoryRepository:
         gone = {int(i) for i in delete} | {g.id for g in groups}
         kept = [g for g in self.data.get(sid, ()) if g.id not in gone]
         self.data[sid] = tuple(sorted([*kept, *groups], key=lambda g: g.id))
-
-
-# --------------------------------------------------------------------------- the GLS merge of one plane
-
-
-def _offset_pose_jacobian(center_world, normal, origin) -> np.ndarray:
-    """1×6 Jacobian of ``n · c_w`` w.r.t. the scan twist (``n`` held fixed)."""
-    G = twist_jacobian_point(center_world, origin)
-    return (np.asarray(normal, dtype=np.float64).reshape(3) @ G).reshape(1, 6)
-
-
-def observation_offset_covariance(
-    registered: list[RegisteredPlane],
-    pose: PoseCovariance,
-    normal: np.ndarray,
-    *,
-    include_cross: bool = True,
-    include_fit: bool = True,
-    include_pose: bool = True,
-) -> np.ndarray:
-    """Full covariance of the per-observation offsets ``o_i = n · c_i``."""
-    m = len(registered)
-    C = np.zeros((m, m))
-    Js = [
-        _offset_pose_jacobian(r.center, normal, pose.origin) if include_pose else np.zeros((1, 6))
-        for r in registered
-    ]
-    for i, ri in enumerate(registered):
-        if include_fit:
-            C[i, i] += float(ri.fit_var_mm2)
-        for j, rj in enumerate(registered):
-            if not include_pose:
-                continue
-            Q = scan_block(pose, ri.scan, rj.scan, include_cross=include_cross)
-            C[i, j] += float((Js[i] @ Q @ Js[j].T).item())
-    # Numerical symmetry.
-    return 0.5 * (C + C.T)
-
-
-@dataclass(frozen=True)
-class MergedPlane:
-    """GLS-merged plane in the registered frame (offset along a common normal)."""
-
-    normal: np.ndarray
-    center: np.ndarray
-    d: float
-    offset: float
-    offset_var_mm2: float
-    offset_var_pose_mm2: float
-    offset_var_fit_mm2: float
-    observations: tuple[RegisteredPlane, ...]
-
-    @property
-    def offset_sigma_mm(self) -> float:
-        return float(np.sqrt(max(self.offset_var_mm2, 0.0)))
-
-
-def merge_planes(
-    observations: list[PlaneObservation],
-    pose: PoseCovariance,
-    *,
-    include_cross: bool = True,
-    normal: np.ndarray | None = None,
-) -> MergedPlane:
-    """Merge several observations of the same physical plane (GLS), written apart from the reduction
-    so the reduction's 1σ can be checked against it.
-
-    Normals are mapped to the registered frame, sign-aligned, and averaged (or replaced by
-    ``normal``). Offsets ``o_i = n · c_i`` are combined with the full covariance ``J C Jᵀ`` (pose
-    cross-blocks included unless ``include_cross=False``) plus independent fit variances.
-    """
-    if not observations:
-        raise ValueError("need at least one plane observation")
-    registered = [register_plane(o, pose) for o in observations]
-    if normal is None:
-        ref = registered[0].normal
-        acc = np.zeros(3)
-        for r in registered:
-            acc += r.normal if float(r.normal @ ref) >= 0.0 else -r.normal
-        n = acc / np.linalg.norm(acc)
-    else:
-        n = np.asarray(normal, dtype=np.float64).reshape(3)
-        n = n / np.linalg.norm(n)
-
-    offsets = np.array([float(n @ r.center) for r in registered], dtype=np.float64)
-    C = observation_offset_covariance(registered, pose, n, include_cross=include_cross)
-    C_pose = observation_offset_covariance(registered, pose, n, include_cross=include_cross, include_fit=False)
-    C_fit = observation_offset_covariance(registered, pose, n, include_cross=include_cross, include_pose=False)
-
-    # GLS: minimise (o - o*1)ᵀ W (o - o*1).
-    try:
-        W = np.linalg.inv(C)
-    except np.linalg.LinAlgError:
-        W = np.linalg.pinv(C)
-    ones = np.ones(len(offsets))
-    denom = float(ones @ W @ ones)
-    if abs(denom) < 1e-30:
-        raise ValueError("singular offset covariance in merge_planes")
-    o_hat = float((ones @ W @ offsets) / denom)
-    # The merged variance split into pose / fit parts with the same GLS weights.
-    var_pose = float(ones @ W @ C_pose @ W @ ones) / (denom * denom)
-    var_fit = float(ones @ W @ C_fit @ W @ ones) / (denom * denom)
-
-    center = np.mean([r.center for r in registered], axis=0)
-    center = center + (o_hat - float(n @ center)) * n  # on the merged plane
-    return MergedPlane(
-        normal=n,
-        center=center,
-        d=float(-o_hat),
-        offset=o_hat,
-        offset_var_mm2=float(1.0 / denom),
-        offset_var_pose_mm2=float(max(var_pose, 0.0)),
-        offset_var_fit_mm2=float(max(var_fit, 0.0)),
-        observations=tuple(registered),
-    )
 
 
 def sample_name_rules():

@@ -14,7 +14,6 @@ from cloudet.core.pose_uncertainty import (
     scan_block,
 )
 from cloudet.core.plane_uncertainty import plane_fit_variance
-from support import merge_planes
 from cloudet.core.se3 import apply, make_transform, so3_exp, twist_retract
 
 
@@ -108,10 +107,6 @@ def test_dropping_cross_terms_changes_uncertainty():
     # High positive translation correlation along n reduces relative pose variance.
     assert with_cross.var_pose_mm2 < no_cross.var_pose_mm2
 
-    merged_x = merge_planes([a, b], pose, include_cross=True)
-    merged_0 = merge_planes([a, b], pose, include_cross=False)
-    assert merged_x.offset_var_mm2 != pytest.approx(merged_0.offset_var_mm2, rel=1e-6, abs=1e-12)
-
 
 def test_gap_pose_variance_matches_monte_carlo():
     pose = _two_scan_pose(corr=0.6, sigma_t=0.12, seed=1)
@@ -187,24 +182,6 @@ def test_plane_pair_gap_monte_carlo_with_fit():
     assert pred.sigma_mm == pytest.approx(sigma_mc, rel=0.08)
 
 
-def test_merge_planes_gls_uses_cross_terms():
-    pose = _two_scan_pose(corr=0.95, sigma_t=0.1)
-    n = np.array([0.0, 0.0, 1.0])
-    # Identical fit variance. Positive pose correlation means the two absolute
-    # offsets share common mode: treating them as independent (no cross) under-
-    # estimates the merged absolute uncertainty.
-    obs = [
-        PlaneObservation("scan_1", n, [0.0, 0.0, 0.0], fit_var_mm2=0.05**2),
-        PlaneObservation("scan_2", n, [0.0, 0.0, 0.0], fit_var_mm2=0.05**2),
-    ]
-    m_x = merge_planes(obs, pose, include_cross=True)
-    m_0 = merge_planes(obs, pose, include_cross=False)
-    assert m_x.offset_var_mm2 != pytest.approx(m_0.offset_var_mm2, rel=1e-6, abs=1e-12)
-    assert m_x.offset_var_mm2 > m_0.offset_var_mm2
-    # Fit-only floor still present.
-    assert m_x.offset_var_fit_mm2 > 0.0
-
-
 def test_scan_block_respects_include_cross():
     pose = _two_scan_pose(corr=0.7)
     Q = scan_block(pose, "scan_1", "scan_2", include_cross=True)
@@ -215,51 +192,3 @@ def test_scan_block_respects_include_cross():
         pose.covariance[0:6, 0:6],
     )
     assert np.allclose(scan_block(pose, "scan_0", "scan_1"), 0)
-
-
-def test_merge_monte_carlo_offset():
-    """Merged offset 1σ matches Monte Carlo (pose twists + fit errors)."""
-    pose = _two_scan_pose(corr=0.5, sigma_t=0.1, seed=5)
-    n = np.array([0.0, 0.0, 1.0])
-    fit = 0.04**2
-    obs = [
-        PlaneObservation("scan_1", n, [5.0, 0.0, 0.0], fit_var_mm2=fit),
-        PlaneObservation("scan_2", n, [-5.0, 0.0, 0.0], fit_var_mm2=fit),
-    ]
-    merged = merge_planes(obs, pose, include_cross=True)
-
-    rng = np.random.default_rng(6)
-    C = 0.5 * (pose.covariance + pose.covariance.T)
-    w, V = np.linalg.eigh(C)
-    L = V @ np.diag(np.sqrt(np.clip(w, 1e-18, None)))
-    n_mc = 4000
-    offsets = np.empty(n_mc)
-    T1_0, T2_0 = pose.transforms["scan_1"], pose.transforms["scan_2"]
-    o = pose.origin
-    # Use the same merged normal as the analytic path.
-    n_ref = merged.normal
-    for i in range(n_mc):
-        xi = L @ rng.normal(size=12)
-        e1, e2 = rng.normal(scale=np.sqrt(fit), size=2)
-        T1 = twist_retract(xi[:6], origin=o) @ T1_0
-        T2 = twist_retract(xi[6:], origin=o) @ T2_0
-        c1 = apply(T1, np.array([5.0, 0.0, 0.0]) + e1 * n)
-        c2 = apply(T2, np.array([-5.0, 0.0, 0.0]) + e2 * n)
-        # GLS with the analytic weight matrix would be ideal; for a check,
-        # equal-weight mean of offsets is close when fit vars match and pose
-        # vars are similar. Use the same W as merge_planes via a redraw of C_obs.
-        o1, o2 = float(n_ref @ c1), float(n_ref @ c2)
-        # Reconstruct observation cov at the nominal (linear) level once.
-        offsets[i] = 0.5 * (o1 + o2)
-    # Analytic merge is GLS not necessarily 0.5*(o1+o2) when pose vars differ.
-    # Compare sigma of equal-weight mean against a equal-weight prediction.
-    from cloudet.core.pose_uncertainty import register_plane as _rp
-    from support import observation_offset_covariance
-
-    reg = [_rp(o, pose) for o in obs]
-    Cobs = observation_offset_covariance(reg, pose, n_ref, include_cross=True)
-    # Equal-weight variance: 0.25 * 1^T C 1
-    var_eq = 0.25 * float(np.ones(2) @ Cobs @ np.ones(2))
-    assert float(np.sqrt(var_eq)) == pytest.approx(float(np.std(offsets, ddof=1)), rel=0.1)
-    # And GLS sigma should be <= equal-weight sigma.
-    assert merged.offset_sigma_mm <= float(np.sqrt(var_eq)) + 1e-12
