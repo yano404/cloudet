@@ -3,9 +3,11 @@
 from zlib import crc32
 
 
-# Stable display colours in scan-catalog order.
-SCAN_PALETTE = ("#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf", "#8c564b", "#e377c2",
-                "#bcbd22", "#393b79", "#637939", "#843c39", "#7b4173", "#3182bd", "#e6550d", "#31a354")
+# Alternate contrasting hues and lightness in catalogue order.
+SCAN_PALETTE = (
+    "#bcbd22", "#3182bd", "#d62728", "#1f77b4", "#ff7f0e", "#393b79", "#31a354", "#843c39",
+    "#17becf", "#e377c2", "#637939", "#9467bd", "#e6550d", "#7b4173", "#2ca02c", "#8c564b",
+)
 
 
 def scan_colour(scan: str, scan_ids) -> str:
