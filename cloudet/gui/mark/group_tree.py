@@ -157,7 +157,7 @@ class GroupTree(QObject):
     def _scan_summary(self, scan_id):
         """Summarise the stickers and cones associated with one scan."""
         count = self.win.scan_markers.count(scan_id)
-        dirty = self.win.state.open_scan == scan_id and self.win.scans_panel.has_dirty_groups()
+        dirty = self.win.outer.project_state.mark.is_dirty(scan_id)
         return f"{count} markers" + (" · dirty" if dirty else "")
 
     def _add_scan_items(self):

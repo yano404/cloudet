@@ -143,7 +143,8 @@ class Browser:
         self.fit_all_btn.setEnabled(bool(group_count) and has_cloud)
         self.merge_btn.setEnabled(selected >= 2 and has_cloud)
         self.delete_btn.setEnabled(active)
-        self.save_all_btn.setEnabled((bool(group_count) and has_cloud) or self.win.stickers.export_pending)
+        can_save = self.win.scans_panel.has_dirty_groups() or self.win.stickers.export_pending
+        self.save_all_btn.setEnabled(can_save and not self.win.outer.files.read_only)
 
     def _build_groups_tab(self) -> QWidget:
         """The Groups tab: PICK and DEPTH cards, the group tree and its buttons."""

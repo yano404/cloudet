@@ -328,13 +328,12 @@ class PlaneActions:
     def save_all_groups(self):
         """Write every scan with unsaved groups (multi-scan: all scans of the phase).
 
-        Groups of the open scan that have no fit yet are fitted first. Measure: the faces picked and not
-        saved yet first (D83).
+        Fit groups in the open scan before saving if their points are available.
         """
         if self.save_pending_export is not None and self.save_pending_export():
             return
-        if self.win.outer.project_state.mark is None or self.win.outer.project_state.mark.open_sid is None:
-            raise UserError("open a scan first")
+        if self.win.outer.project_state.mark is None:
+            raise UserError("open a project first")
         self.win.run_mark_operation(self._save_steps())
 
     def _save_steps(self):
