@@ -42,7 +42,7 @@ class Scene:
     def draw(self, data, overlay):
         """Replace the scene and fit its camera as requested."""
         self.draw_overlay(())
-        if data.content.fit is not CameraFit.KEEP:
+        if data.content.fit is not CameraFit.KEEP and not data.content.retain_scans:
             for key in tuple(self._names):
                 self._remove(key)
         self._draw(data)
@@ -74,7 +74,10 @@ class Scene:
         self._draw_strokes("tip", content.tips, expected)
         self._draw_strokes("line", content.lines, expected)
         for key in self._names.keys() - expected:
-            self._remove(key)
+            if key[0] == "scan" and key[1] in content.retain_scans:
+                self._actor(self._names[key][0]).VisibilityOff()
+            else:
+                self._remove(key)
 
     def _remove(self, key):
         for name in self._names.pop(key, ()):
@@ -130,6 +133,9 @@ class Scene:
             prior = self._items.get(key)
             if (prior is not None and prior[0] is points and prior[1] == content.scan_stride
                     and np.array_equal(prior[2], transform)):
+                actor = self._actor(name)
+                if not actor.GetVisibility():
+                    actor.VisibilityOn()
                 if prior[3:] != (colour, size, content.scan_opacity):
                     self._point_style(name, colour, size, content.scan_opacity)
             else:

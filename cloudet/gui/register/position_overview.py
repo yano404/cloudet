@@ -61,4 +61,5 @@ class PositionOverview:
         show_position_scene(self.window, SceneContent(
             scans=tuple(colours), points=tuple(points), scan_colours=colours, fit=fit,
             label="All positions · cones × · stickers ● paired, ○ unpaired",
+            retain_scans=frozenset(scan.id for scan in scans if scan.id in matrices),
         ), omitted, preserve_scene=fit is CameraFit.KEEP)

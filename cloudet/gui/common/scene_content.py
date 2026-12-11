@@ -142,3 +142,4 @@ class SceneContent:
     focus_point: Point | None = None
     caption_prefix: str = "registered · "
     display_result: str | None = None
+    retain_scans: frozenset[str] = frozenset()

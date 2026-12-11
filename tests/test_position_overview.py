@@ -115,6 +115,28 @@ def test_unchecking_removes_the_position_geometry(overview, qtbot):
     assert all(mark.key[1] != "side" for mark in overview.placed_view.content.points)
 
 
+def test_reshowing_a_position_reuses_its_scan_actor(overview, qtbot):
+    positions = overview.register_panes.scans_tab
+    scene = overview.view3d.scene
+    actor, = scene.actors_for("scan", "a")
+
+    click_visibility(qtbot, positions, "datum")
+    assert not actor.GetVisibility()
+    click_visibility(qtbot, positions, "datum")
+    current, = scene.actors_for("scan", "a")
+
+    assert current is actor
+    assert current.GetVisibility()
+
+
+def test_leaving_all_positions_releases_hidden_scan_actors(overview, qtbot):
+    positions = overview.register_panes.scans_tab
+    click_visibility(qtbot, positions, "datum")
+    positions.tree.setCurrentItem(positions.nodes["position", "side"])
+
+    assert not overview.view3d.scene.actors_for("scan", "a")
+
+
 def test_visibility_keeps_the_camera_position(overview):
     view = overview.view3d
     view.plotter.camera_position = [(315., 210., 160.), (55., 40., 70.), (0., 0., 1.)]
