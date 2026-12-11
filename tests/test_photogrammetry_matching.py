@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import numpy as np
 import pytest
+from cloudet.data.files import content_digest
+from cloudet.data.input_versions import input_versions
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
-from cloudet.data.photo_matches import load_matches, save_matches
+from cloudet.data.photo_matches import load_matches, matches_path, save_matches
+from cloudet.data.solutions import check_solution, record_solution
 from cloudet.register.photo_matching import llp_sticker_points, match_auto, match_from_pairs
 from cloudet.core.se3 import so3_exp
 from cloudet.data.markers import MarkerSet
@@ -180,6 +183,40 @@ def test_three_pairs_by_hand_in_a_project(tmp_path):
     hand = [(m, p) for p, m in list(truth.items())[:3]]
     res = match_project(root, PHOTO_SETTINGS, pairs=hand)
     assert {p.photo: p.marker for p in res.pairs} == truth
+
+
+@pytest.fixture
+def old_correspondences(tmp_path):
+    root, _ = write_photo_network(tmp_path)
+    adjust_project(root, PHOTO_SETTINGS)
+    match_project(root, PHOTO_SETTINGS)
+    path = matches_path(root)
+    legacy = json.loads(path.read_bytes())["body"]
+    path.write_text(json.dumps({**legacy, "version": 1, "units": "mm"}, indent=1))
+    return root, path
+
+
+@pytest.mark.parametrize("has_observation_versions", [False, True])
+def test_matching_the_same_values_keeps_an_older_solution_current(old_correspondences, has_observation_versions):
+    root, path = old_correspondences
+    extra = {"observation_versions": {str(path.relative_to(root)): content_digest(path.read_bytes())}} if (
+        has_observation_versions) else {}
+    solution = record_solution("original", input_versions(root), **extra)
+
+    match_project(root, PHOTO_SETTINGS)
+
+    assert not check_solution(root, solution)[0]
+
+
+def test_changing_a_pair_marks_the_older_solution_outdated(old_correspondences):
+    root, _ = old_correspondences
+    solution = record_solution("original", input_versions(root))
+    result = load_matches(root)
+    result.pairs.pop()
+
+    save_matches(root, result)
+
+    assert check_solution(root, solution)[0]
 
 
 def test_matches_that_no_longer_fit_the_points_stop_the_adjustment(tmp_path):

@@ -12,8 +12,9 @@ from pathlib import Path
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version
 from cloudet.data.files import content_digest, json_bytes, read_bytes
+from cloudet.data.formats import MATCHES
 from cloudet.data.osfiles import glob_files
-from cloudet.data.records import record_inputs
+from cloudet.data.records import legacy_backup_path, record_inputs
 
 
 # input -> the file (or folder) it is read from
@@ -122,11 +123,30 @@ def _is_observation(relative: str) -> bool:
     return relative in _OBSERVATION_PATHS or relative.startswith(INPUTS["overlaps"] + "/")
 
 
+
+def _matches_legacy_version(root, relative, data, expected):
+    path = Path(root) / relative
+    for version in MATCHES.legacy:
+        try:
+            previous = read_bytes(legacy_backup_path(path, version))
+        except FileNotFoundError:
+            continue
+        if content_digest(previous) == expected:
+            return calculation_input_version(root, relative, data) == calculation_input_version(root, relative, previous)
+    return False
+
+
 def _observation_digest(root, relative: str, data: bytes | None, expected=None) -> str | None:
     if expected is None or (isinstance(expected, str) and expected.startswith(VALUE_VERSION)):
         return calculation_input_version(root, relative, data)
     kind = next((name for name in ("scans", "photo_objects") if INPUTS[name] == relative), "")
-    return None if data is None else _input_digest(data, kind)
+    if data is None:
+        return None
+    digest = _input_digest(data, kind)
+    if (digest != expected and relative == INPUTS["photogrammetry_matches"]
+            and _matches_legacy_version(root, relative, data, expected)):
+        return expected
+    return digest
 
 
 def _version_changes(root, versions, digest):

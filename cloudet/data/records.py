@@ -140,9 +140,20 @@ def write_record(path: str | Path, kind: RecordFormat, body: dict, *, root: str 
     with project_writer(root if root is not None else path.parent):
         preserve_legacy_record(path, kind, attachments=attachments)
         if backup_previous and path.is_file():
-            backup = path.with_name(path.name + ".bak")
+            backup = previous_record_path(path)
             copy_atomic(path, backup)
         return write_json_atomic(path, doc, sync=True)
+
+
+
+def previous_record_path(path: Path) -> Path:
+    """Locate a backup of the previous record contents."""
+    return path.with_name(path.name + ".bak")
+
+
+def legacy_backup_path(path: Path, version: int) -> Path:
+    """Locate the original record kept during a format change."""
+    return path.with_suffix(f".v{version}.bak.json")
 
 
 def preserve_legacy_record(path: Path, kind: RecordFormat, *, attachments=None) -> None:
@@ -154,7 +165,7 @@ def preserve_legacy_record(path: Path, kind: RecordFormat, *, attachments=None) 
     _, version = _decode(kind, old, path)
     if version is None:
         return
-    backup = path.with_suffix(f".v{version}.bak.json")
+    backup = legacy_backup_path(path, version)
     if backup.exists() and backup.read_bytes() != old:
         raise ValueError(f"{path.name}: migration backup already holds different data")
     if attachments is not None:

@@ -122,9 +122,18 @@ def check_solution(root: str | Path, run: Solution) -> tuple[bool, list[InputChe
         elif b.get("path") is None:
             st = "gone"
         else:
-            st = "same" if a.get("sha256") == b.get("sha256") else "changed"
+            st = "same" if _same_input(root, kind, a, b) else "changed"
         out.append(InputCheck(kind, st, a, b))
     return any(c.status != "same" for c in out), out
+
+
+
+def _same_input(root, kind, before, after):
+    expected = before.get("sha256")
+    if expected == after.get("sha256"):
+        return True
+    return (kind == "photogrammetry_matches" and expected is not None
+            and not observation_version_changes(root, {INPUTS[kind]: expected}))
 
 
 def _check_calculation_inputs(root, run, observations):
