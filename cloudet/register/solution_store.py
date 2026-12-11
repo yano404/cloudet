@@ -269,7 +269,7 @@ def uses_text(doc: dict) -> str:
 
 def left_out_text(doc: dict, sol: Solution | None = None) -> str:
     """What a solution leaves out, short: overlaps left out by a decision, cones and stickers unticked (from its
-    record), photogrammetry detectors, scans."""
+    record), photogrammetry groups, scans."""
     p = doc.get("params") or {}
     parts = [f"overlap {'–'.join(s.replace('scan_', '') for s in e['scans'])}" for e in doc.get("excluded_edges") or []]
     marks = (sol.extra.get("left_out_markers") or []) if sol is not None else []

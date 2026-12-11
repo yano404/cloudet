@@ -1,6 +1,6 @@
 """Pairs of fitted faces across scans: the 1σ of their relative position along the normal.
 
-For the detector faces (marker-handoff §6e): every plane of the Measure groups
+For measured faces, every plane of the Measure groups
 (``measure/<scan>/groups/``, read only) is a face; for each pair (A, B) the
 signed distance of a point of A to plane B along ``n_B`` and its posterior
 1σ (:func:`cloudet.core.pose_uncertainty.plane_pair_gap`), evaluated at A's

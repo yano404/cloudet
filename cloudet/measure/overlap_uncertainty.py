@@ -36,7 +36,7 @@ def _fresh_thinned_cloud(root: Path, scan: str, voxel_mm: float) -> np.ndarray |
 
 def _icp_overlap_warnings(root: Path, params, resolved: dict, pose: PoseCovariance) -> list[str]:
     """Faces whose surface error is also in an accepted ICP edge (the model counts it twice, so their
-    1σ may be optimistic; how to treat it is decided once detector faces are measured): a face merged
+    1σ may be optimistic; how to treat it is decided once the faces are measured): a face merged
     over two scans with an accepted edge, or a face where the other scan's thinned cloud of an
     accepted edge lies (from its cache, when there is one: a fifth of the face's points within the
     edges' overlap radius)."""

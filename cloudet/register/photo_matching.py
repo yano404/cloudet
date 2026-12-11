@@ -441,8 +441,10 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
 
 
 def photo_group(name: str) -> str:
-    """A photogrammetry point's detector: its name's head less the trailing number and the face letter
-    (ZBOXU11 → ZBOX, ZBL1D21 → ZBL1); a name of another form is its own group."""
+    """Group a photogrammetry point by the name before the face letter and marker number.
+
+    A point whose name has a different form belongs to its own group.
+    """
     import re
 
     m = re.match(r"^([A-Za-z]+\d*[A-Za-z]+?)\d+$", str(name))
@@ -450,7 +452,7 @@ def photo_group(name: str) -> str:
 
 
 def excluded_groups(params) -> set[str]:
-    """The detectors left out (``params.photogrammetry_exclude``, or that text itself)."""
+    """Read the comma-separated photogrammetry groups left out of Adjust."""
     text = params if isinstance(params, str) else str(params.photogrammetry_exclude or "")
     return {g.strip() for g in text.split(",") if g.strip()}
 
@@ -472,7 +474,7 @@ def photogrammetry_observations(root: str | Path, params, markers):
         return None
     rows = checked_pairs(points, matches, markers)
     left_out = excluded_groups(params)
-    if left_out:  # a detector's points left out of this adjustment
+    if left_out:
         rows = [r for r in rows if photo_group(r[2]) not in left_out]
     if not rows:
         return None

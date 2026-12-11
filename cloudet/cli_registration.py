@@ -46,8 +46,9 @@ def build_register_parser() -> argparse.ArgumentParser:
                        ("edges", "the ICP edges"), ("photogrammetry", "the photogrammetry points")):
         k.add_argument(f"--no-{kind}", action="store_true", help=f"adjust without {what}")
     k.add_argument("--exclude-photogrammetry", metavar="GROUPS", default=None,
-                   help="leave these detectors' photogrammetry points out of this run, comma-separated (e.g. ZBOX,ZFR: "
-                        "the names' heads less the face letter); '' uses them all. Recorded in transforms.json")
+                   help="leave out photogrammetry point groups, comma-separated (e.g. ZBOX,ZFR). "
+                        "A group's name omits the trailing marker number and face letter. "
+                        "An empty list uses all groups. Recorded in transforms.json")
     k.add_argument("--exclude-edge", metavar="SCAN-SCAN", action="append", default=[],
                    help="leave this ICP overlap out of this run only (e.g. scan_13-scan_12; repeat for more). The "
                         "overlaps recorded as left out (cloudet edge-exclusions) are left out anyway. Recorded in "

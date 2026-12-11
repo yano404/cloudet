@@ -21,7 +21,7 @@ def build_app_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cloudet",
         description=(
-            "Detector survey tool: open a project and extract planar faces "
+            "Survey tool: open a project and extract planar faces "
             "from a point cloud (pick, fit, residual QC, save)."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,

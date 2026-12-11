@@ -1,4 +1,4 @@
-"""Faces from the photogrammetry's stickers (Measure stage 2, §1).
+"""Extract faces using photogrammetry stickers as seeds.
 
 The stickers of one face share a name's head and its face letter (ZBOXU11, ZBOXU12, … → group ``ZBOXU``,
 face ``BOX_U``). A group's points (moved into the registered frame by the registration's similarity) give
@@ -6,7 +6,7 @@ the face's plane; each scan is read in a slab about it and picked from seeds on 
 (12–40 mm from its centre: off the sticker and its black rim), so a face cut in two by a blind spot
 is one face when its stickers are on both parts. A group whose stickers lie on parallel
 planes at different heights (a stepped face) is not merged: its parts are separate faces, each with its own
-stickers (:func:`cloudet.register.plane_levels.split_by_height`). Each scan's pick becomes, as Measure's P does, the source-cloud vertex
+stickers (:func:`cloudet.register.plane_levels.split_by_height`). Each scan's pick stores the source-cloud vertex
 numbers and a plane fitted in the scan's own frame (:class:`~cloudet.measure.pick.PickMember`).
 GUI-independent.
 """
@@ -105,22 +105,24 @@ def sticker_outward(names, transforms, matches, markers) -> np.ndarray | None:
 
 
 def shape_outward(names, points: dict) -> np.ndarray | None:
-    """The side the stickers ``names`` stand out to, from the detector's shape: away from the centroid of all
-    the photogrammetry points of the same detector (the name's head less its face letter: ZBOXU11 → ZBOX),
-    along the stickers' plane normal. ``points``: name → xyz (one frame). None when the detector has no other
-    face's stickers, or its centroid lies (within 5 mm) on the stickers' plane."""
-    def detector(n):
-        m = STICKER_RE.match(str(n))
-        return None if m is None else m.group("head")[:-1]
+    """Orient the sticker plane away from the centroid of the object's photogrammetry points.
+
+    Infer the object group from each point name. A plane with no points from other
+    faces, or a centroid within 5 mm of the plane, has no inferred outward side.
+    """
+    def object_group(point_name):
+        match = STICKER_RE.match(str(point_name))
+        return None if match is None else match.group("head")[:-1]
 
     names = [n for n in names if n in points]
     if len(names) < 3:
         return None
-    dets = {detector(n) for n in names}
-    if len(dets) != 1 or None in dets:
+    groups = {object_group(name) for name in names}
+    if len(groups) != 1 or None in groups:
         return None
-    d = dets.pop()
-    others = [np.asarray(points[n], dtype=np.float64) for n in points if detector(n) == d and n not in set(names)]
+    group = groups.pop()
+    others = [np.asarray(points[name], dtype=np.float64)
+              for name in points if object_group(name) == group and name not in set(names)]
     if not others:
         return None
     P = np.array([np.asarray(points[n], dtype=np.float64) for n in names])

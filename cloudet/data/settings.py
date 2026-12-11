@@ -104,8 +104,7 @@ class RegistrationParams:
     photogrammetry_sigma_mm: float = 0.2  # per coordinate, for points without a sigma of their own
     photogrammetry_fixed_scale: bool = False  # hold its scale at 1 (same units as the scans)
     hold_photogrammetry: bool = False  # variance components leave its noise as given
-    # Photogrammetry point groups left out of Adjust, by detector (the name's head less its face letter:
-    # "ZBOX,ZFR"); empty: every point used.
+    # Comma-separated photogrammetry groups left out of Adjust. Empty means every group is used.
     photogrammetry_exclude: str = ""
     photogrammetry_match_mm: float = PHOTO_MATCH_MM  # a point and a sticker farther apart are not paired
     photogrammetry_units: str = "mm"  # of the coordinates in an imported CSV

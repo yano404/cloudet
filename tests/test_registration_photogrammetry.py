@@ -728,9 +728,8 @@ def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivit
             np.testing.assert_allclose(dp, predicted, atol=2e-4 + 2e-3 * np.abs(predicted).max())
 
 
-def test_a_detectors_photogrammetry_points_can_be_left_out_of_adjust(tmp_path):
-    """D88: photogrammetry_exclude ("ZBOX,ZFR") leaves those detectors' points out of the adjustment's
-    observations; empty: all used. The group of a point is its name's head less its face letter."""
+def test_point_groups_are_named_by_their_prefix(tmp_path):
+    """The group excludes the face letter and marker number from a point name."""
     from cloudet.data.store import RegistrationParams
     from cloudet.register.photo_matching import excluded_groups, photo_group
 
@@ -740,7 +739,7 @@ def test_a_detectors_photogrammetry_points_can_be_left_out_of_adjust(tmp_path):
     assert excluded_groups(RegistrationParams(photogrammetry_exclude=" ZBOX, ZFR ")) == {"ZBOX", "ZFR"}
 
 
-def test_photogrammetry_observations_leave_out_the_excluded_detectors(tmp_path):
+def test_observations_omit_excluded_point_groups(tmp_path):
     from cloudet.data.store import RegistrationParams
     from cloudet.data.markers import MarkerSet, Observation
     from cloudet.data.photogrammetry import (

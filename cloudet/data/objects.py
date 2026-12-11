@@ -1,6 +1,6 @@
 """Objects, their faces and each face's sources (``objects/objects.json``).
 
-An object has no kind: it is the faces seen of one thing (a detector, the chamber, the floor, a rail). A face
+An object groups the faces of one item, such as a fixture, floor, or rail. A face
 has the photogrammetry points on it (names) and, per scan, where its LLP points come from:
 
 - a **Mark face** — an explicitly assigned Register plane, identified by scan, group ID and plane index.

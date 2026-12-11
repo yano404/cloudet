@@ -199,7 +199,7 @@ def _photo_faces(root: Path, fspecs: dict, faces: dict, reg: dict, pose: PoseCov
         from cloudet.measure.sticker_faces import outward_normal
 
         outward, source = outward_normal(root, names, pose.transforms), "stickers"
-        if outward is None:  # not from the observations: from the detector's shape
+        if outward is None:  # Infer the outward side from the photogrammetry points.
             from cloudet.measure.sticker_faces import shape_outward
 
             outward, source = shape_outward(names, adjusted.coordinates()), "shape"

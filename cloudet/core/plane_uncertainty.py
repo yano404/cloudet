@@ -99,7 +99,7 @@ def face_tilt_covariance(points: np.ndarray, plane: _FaceGeometry, *, region_mm:
     v is the regions' measured scatter about the face's own plane (K − 3 degrees of freedom, less
     the point noise; clipped at 0) when there are at least MIN_REGIONS_MEASURED regions, else σ_surface².
     At most ``max_regions`` regions count as independent: with K above it the covariance is scaled
-    by K / max_regions (as many regions' worth; None: no cap). Until detector faces show how their
+    by K / max_regions (as many regions' worth; None: no cap). Until measured faces show how their
     errors correlate, this keeps large faces from a tilt error that shrinks with their size."""
     pts = np.asarray(points, dtype=np.float64)
     n, c = plane.normal, plane.center

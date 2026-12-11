@@ -190,7 +190,7 @@ def _photo_rows(root, params, doc, seen, position_ids):
         excl = excl_pairs.get(pt.name)
         target = f"{pt.name} · xyz" + (f" ↔ {marker or (excl.marker if excl else '')}" if (marker or excl) else "")
         # switched here: its pair with a sticker (used / excluded); a point without a pair, set use: false in the
-        # file or of a detector left out in the settings cannot be (status says why)
+        # file or from a group left out in the settings cannot be (status says why)
         switchable = pt.use and (pair is not None or excl is not None) and photo_group(pt.name) not in left_groups
         use_now = status == "use" or (status == "not used (setting)")
         note = (excl.note if excl is not None else pair.note if pair is not None else "") or ""
