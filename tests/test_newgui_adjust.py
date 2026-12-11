@@ -142,6 +142,21 @@ def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(qtbot
 
 
 @pytest.mark.rendering
+def test_unsaved_adjust_identifies_its_previous_use_settings(qtbot, window):
+    panel = window.register_panes.summary
+    panel.buttons["Adjust"].click()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    assert "Settings changed" not in panel.solution.text()
+
+    panel.boxes["use_edges"].click()
+    assert "Settings changed since this Adjust" in panel.solution.text()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+    panel.boxes["use_edges"].click()
+    assert "Settings changed" not in panel.solution.text()
+
+
+@pytest.mark.rendering
 def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
     w = window
     w.register_panes.summary.buttons["Pre-check"].click()

@@ -250,7 +250,10 @@ class SummaryPanel:
         doc, label = win.files.shown_doc()
         sol_lines, w = summary_lines(doc)
         name = label.removeprefix("solution ") if doc else "—"
-        self.solution.setText(f"Solution shown: <b>{escape(name)}</b>")
+        pending = win.project_state.view.pending
+        settings_changed = pending is not None and pending[0].params != win.project_state.view.settings.registration
+        notice = ' · <span style="color:#b45309">Settings changed since this Adjust</span>' if settings_changed else ""
+        self.solution.setText(f"Solution shown: <b>{escape(name)}</b>{notice}")
         self.solution.setToolTip("<br>".join(map(escape, sol_lines)))
         self.convergence.setVisible(bool(doc and doc.get("converged") is False))
         test, errors = _overall_fit(doc, scans=win.project_state.view.scans)
