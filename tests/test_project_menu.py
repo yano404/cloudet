@@ -263,6 +263,25 @@ def test_old_canvases_stop_drawing_before_release(windows, tmp_path, monkeypatch
     assert active == [False, False]
 
 
+def test_progress_follows_a_job_across_workspace_changes(windows, tmp_path, qtbot):
+    save_scans(tmp_path, ScanSet())
+    windows.start(tmp_path)
+    window = windows.current
+    queue = window.job_queue
+    release = Event()
+
+    def calculate(_cancelled):
+        assert release.wait(10)
+
+    queue.submit("compare", calculate, lambda _: None)
+    try:
+        window.set_workspace("mark")
+        assert "Compare" in window.work_indicator.toolTip()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: "Compare done" in window.work_indicator.toolTip())
+
+
 def test_switching_waits_for_the_old_project_worker(windows, tmp_path, monkeypatch, qtbot):
     first = tmp_path / "first"
     target = tmp_path / "target"

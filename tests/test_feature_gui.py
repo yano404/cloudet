@@ -4,7 +4,7 @@ from threading import Event
 
 import numpy as np
 import pytest
-from pyqtgraph import TextItem
+from pyqtgraph import PlotCurveItem, TextItem
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QMessageBox
 
@@ -75,6 +75,29 @@ def test_new_detection_keeps_its_review_open(make_face):
     previous, _ = trial.detect()
     current, table = trial.detect()
     assert current is not previous and table.rowCount() == 2
+
+
+@pytest.mark.rendering
+def test_selected_warning_has_a_contrasting_rim(make_face, monkeypatch):
+    from cloudet.gui.mark import marker_tools
+
+    detect = marker_tools.detect_markers
+
+    def warn(*args, **kwargs):
+        results, side = detect(*args, **kwargs)
+        for fit in results:
+            fit.warnings.append("Check this candidate")
+        return results, side
+
+    monkeypatch.setattr(marker_tools, "detect_markers", warn)
+    trial = make_face(sticker_face())
+    _, table = trial.detect()
+    assert table.item(0, 0).checkState() == Qt.Unchecked
+    table.selectRow(0)
+
+    selected, = [item for item in trial.view.map_plot.items
+                 if isinstance(item, PlotCurveItem) and item.opts.get("shadowPen") is not None]
+    assert selected.isVisible() and selected.opts["pen"].color().name() == "#c0187a"
 
 
 @pytest.mark.parametrize("setting", ["diameter", "height"])
@@ -311,6 +334,7 @@ def test_accept_leaves_a_candidate_that_wanders_during_refit_unstored(make_face,
     circle, = trial.circles
     assert circle["center"][0] < 0.
     assert any("not stored, fit it by hand" in message for message in trial.messages)
+    assert trial.mark.outer.job_queue.activity.result.failure == "Detect: 1 not stored"
 
 
 @pytest.mark.rendering

@@ -21,12 +21,16 @@ class WorkSequence(QObject):
     finished = Signal()
     _future_ready = Signal(object)
 
-    def __init__(self, parent, project, input_gate, launch, accepts):
+    def __init__(self, parent, project, input_gate, launch, accepts, activity, status):
         super().__init__(parent)
         self._project = project
         self._gate = input_gate
         self._launch = launch
         self._accepts = accepts
+        self._activity = activity
+        self._status = status
+        self._work = None
+        self._failure = None
         self._sequence = None
         self._future = None
         self._request = None
@@ -47,8 +51,15 @@ class WorkSequence(QObject):
 
     def _resume(self, result=None, error=None):
         sequence = self._sequence
+        previous_status = self._status()
         try:
+            if error is not None:
+                self.report_failure("", str(error))
             computation = sequence.steps.send(result) if error is None else sequence.steps.throw(error)
+            if self._work is None:
+                current_status = self._status()
+                title = current_status[1] if current_status != previous_status else sequence.name
+                self._work = self._activity.begin(title.rstrip(" .…") or sequence.name)
             self._request = self._project.request(sequence.name, versions=(sequence.snapshot(),))
             if isinstance(computation, Future):
                 self._future = computation
@@ -57,9 +68,15 @@ class WorkSequence(QObject):
                 self._launch(lambda _cancelled: computation(), self._computed)
         except StopIteration:
             self._release()
-        except BaseException:
+        except BaseException as caught:
+            self.report_failure("", str(caught))
             self._release()
             raise
+
+    def report_failure(self, caption, reason):
+        """Keep an application's explanation of a failed part of this operation."""
+        if self.busy:
+            self._failure = caption, reason
 
     def _computed(self, worker):
         self._apply(worker.result, worker.error)
@@ -84,24 +101,27 @@ class WorkSequence(QObject):
         try:
             current = self._accepts(request, lambda: (sequence.snapshot(),))
         except BaseException:
-            self._release()
+            self._release(cancelled=True)
             raise
         if not current:
-            self._release()
+            self._release(cancelled=True)
             return
         sequence.apply(lambda: self._resume(result, error))
 
-    def _release(self):
+    def _release(self, *, cancelled=False):
         sequence, self._sequence = self._sequence, None
         self._request = None
         self._future = None
+        token, self._work = self._work, None
+        (failure, reason), self._failure = self._failure or (None, ""), None
         self._gate.release()
         try:
             sequence.steps.close()
         finally:
+            self._activity.finish(token, cancelled=cancelled, failure=failure, detail=reason)
             self.finished.emit()
 
     def close(self):
         """Cancel delivery and release ownership before the window closes."""
         if self.busy:
-            self._release()
+            self._release(cancelled=True)

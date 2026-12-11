@@ -23,6 +23,7 @@ from cloudet.gui.common.messages import WindowActions, WindowStatus
 from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessions
+from cloudet.gui.common.work_indicator import WorkIndicator
 from cloudet.gui.common.workspace_layout import WorkspaceLayout
 from cloudet.gui.mark.scene import MarkScene
 from cloudet.gui.common.job_queue import JobQueue
@@ -62,8 +63,9 @@ class NewWindow(QMainWindow):
         self.job_queue = JobQueue(
             self, self.project_state, deliver=partial(self.guard, completing=True),
             closed=lambda: self.closed, changed=lambda: self.register_panes.summary.sync_buttons(),
-            on_input_blocked=self._show_busy,
+            on_input_blocked=self._show_busy, status=self.status_line.snapshot,
         )
+        self.work_indicator = WorkIndicator(self.statusBar(), self.job_queue.activity)
         self.setWindowTitle("cloudet (new window)")
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE + DOCK_SEPARATOR_STYLE)

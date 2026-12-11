@@ -42,6 +42,8 @@ from cloudet.gui.mark.entity_labels import circle_label, plane_label
 __all__ = ["MarkerTools", "feature_quality_text", "sigma_text"]
 
 _FEATURE_NAME = re.compile(r"^S(\d+)$")
+_CANDIDATE_CIRCLE_COLOUR = "#c0187a"
+_CANDIDATE_WARNING_COLOUR = "#7a7a7a"
 
 
 @dataclass(frozen=True, eq=False)
@@ -260,7 +262,9 @@ class MarkerTools:
         msg = f"{group['name']}: stored {len(stored)} circle(s)" + (
             f": {', '.join(circle_label(c) for c in stored)}" if stored else "")
         if missed:
-            msg += f"; {len(missed)} not stored, fit it by hand with Fit marker ({'; '.join(missed)})"
+            reasons = "; ".join(missed)
+            msg += f"; {len(missed)} not stored, fit it by hand with Fit marker ({reasons})"
+            self.win.outer.job_queue.sequence.report_failure(f"Detect: {len(missed)} not stored", reasons)
         self.win.outer.status(msg, workspace="mark")
 
     def reset_cloud_candidates(self):
@@ -387,8 +391,10 @@ class MarkerTools:
         bv = np.asarray(basis["v"], dtype=np.float64)
         t = np.linspace(0.0, 2 * np.pi, 73)
 
-        def ring(cu, cv, r, pen, label=None, color="#1f7a1f"):
-            curve = pg.PlotCurveItem(cu + r * np.cos(t), cv + r * np.sin(t), pen=pen)
+        def ring(cu, cv, r, pen, label=None, color="#1f7a1f", *, selected=False):
+            # A contrasting underlay keeps the selected rim readable over the residual colours.
+            outline = pg.mkPen("white", width=5) if selected else None
+            curve = pg.PlotCurveItem(cu + r * np.cos(t), cv + r * np.sin(t), pen=pen, shadowPen=outline)
             self.face.map_plot.addItem(curve)
             self._feat_overlay_items.append(curve)
             if label:
@@ -415,6 +421,7 @@ class MarkerTools:
             return
         for i, f in enumerate(self._feat_candidates):
             hi = i == self._feat_highlight
-            color = "#c0187a" if f.ok else "#7a7a7a"
+            color = _CANDIDATE_CIRCLE_COLOUR if hi or f.ok else _CANDIDATE_WARNING_COLOUR
             pen = pg.mkPen(color, width=3.0 if hi else 1.5, style=Qt.SolidLine if hi else Qt.DashLine)
-            ring(float(f.center_uv[0]), float(f.center_uv[1]), 0.5 * f.circle.diameter_mm, pen, f"#{i + 1}", color)
+            ring(float(f.center_uv[0]), float(f.center_uv[1]), 0.5 * f.circle.diameter_mm,
+                 pen, f"#{i + 1}", color, selected=hi)

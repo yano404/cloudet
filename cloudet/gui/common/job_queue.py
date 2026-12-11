@@ -12,6 +12,7 @@ from .errors import UserError, report_exception
 from .input_gate import InputGate
 from .jobs import Job, JobPurpose
 from .one_at_a_time import OneAtATime
+from .work_activity import WorkActivity, computing_title
 from .work_sequence import WorkSequence
 from .workers import Worker
 
@@ -22,6 +23,16 @@ _DELIVER_DURING_EDIT = frozenset({
     JobPurpose.OPERATION_STEP, JobPurpose.PICK_INDEX, JobPurpose.DISPLAY_POINTS, JobPurpose.MARKER_VIEWS,
 })
 _RETAINED_RESULTS_PER_COMMAND = 3  # Revisit a few selections without retaining all their point arrays.
+
+_COMMAND_TITLES = {
+    "adjust": "Adjust", "precheck": "Pre-check", "check": "Check", "compare": "Compare",
+    "overlaps": "Compute overlaps", "review": "Review", "look": "Find overlap faces", "faced": "Compare overlap faces",
+}
+_BACKGROUND_TITLES = {
+    JobPurpose.REQUEST: "Read project data", JobPurpose.PICK_INDEX: "Build the pick index",
+    JobPurpose.DISPLAY_POINTS: "Read display points", JobPurpose.MARKER_VIEWS: "Load marker views",
+    JobPurpose.FACE_MAP: "Read the residual map", JobPurpose.FACE_REGION: "Count points in the region",
+}
 
 
 @dataclass(frozen=True, eq=False)
@@ -35,6 +46,7 @@ class _Request:
     versions: Callable | None
     current: Callable | None
     on_outdated: Callable | None
+    label: str
 
 
 @dataclass(frozen=True)
@@ -112,7 +124,7 @@ class JobRequests:
         if self._began is not None:
             self._began(inputs)
         calculate = self._calculate(inputs)
-        self.worker = self._start_worker(calculate, lambda worker: self._complete(ticket, worker))
+        self.worker = self._start_worker(inputs, calculate, lambda worker: self._complete(ticket, worker))
 
     def _complete(self, ticket, worker):
         self.worker = None
@@ -121,10 +133,12 @@ class JobRequests:
             if self._remember is not None and ticket.generation == self._generation() and worker.error is None:
                 self._remember(inputs, worker.result)
             latest = self._order.done(ticket)
-            if latest and self._is_current(ticket):
+            current = latest and self._is_current(ticket)
+            if current:
                 self._adopt(inputs, worker)
             else:
                 self._discard(inputs)
+            return current
         finally:
             if self._finished is not None:
                 self._finished(inputs)
@@ -133,19 +147,23 @@ class JobRequests:
 class JobQueue:
     """Own active jobs, replacement requests and deferred UI deliveries."""
 
-    def __init__(self, parent, project, *, deliver, closed, changed, on_input_blocked=None):
+    def __init__(self, parent, project, *, deliver, closed, changed, on_input_blocked=None,
+                 status=lambda: (0, "")):
         self._parent = parent
         self._project = project
         self._deliver = deliver
         self._closed = closed
         self._changed = changed
+        self._status = status
         self._named = {}
         self._saved = {}
         self._requests = []
         self._completed = []
         self._edit_depth = 0
+        self.activity = WorkActivity(parent)
         self.sequence = WorkSequence(parent, project, InputGate(parent, on_input_blocked),
-                                     partial(self.launch, JobPurpose.OPERATION_STEP), self.accepts)
+                                     partial(self.launch, JobPurpose.OPERATION_STEP), self.accepts,
+                                     self.activity, status)
         self.sequence.finished.connect(self.flush)
 
     @property
@@ -158,10 +176,14 @@ class JobQueue:
         return self._project.accepts(inputs) and (versions is None or inputs.versions == versions())
 
     def latest(self, purpose, calculate, adopt, *, current=None, began=None, discarded=None,
-               remember=None, finished=None, report_as=None):
+               remember=None, finished=None, report_as=None, label=None):
         """Create a request lane with shared replacement, validation and delivery rules."""
+        def start(inputs, compute, done):
+            title = label(inputs) if label is not None else report_as
+            return self.launch(purpose, compute, done, report_as=report_as, label=title)
+
         lane = JobRequests(
-            partial(self.launch, purpose, report_as=report_as), lambda: self._project.project_generation,
+            start, lambda: self._project.project_generation,
             calculate, adopt, current=current, began=began, discarded=discarded,
             remember=remember, finished=finished,
         )
@@ -176,7 +198,7 @@ class JobQueue:
             lane = self.latest(
                 JobPurpose.REQUEST, lambda request: request.calculate, self._publish,
                 current=self._named_current, discarded=self._named_discarded,
-                finished=self._named_finished, report_as=name,
+                finished=self._named_finished, report_as=name, label=lambda request: request.label,
             )
             self._named[name] = lane
         if lane.worker is not None and not queue:
@@ -199,8 +221,9 @@ class JobQueue:
                 return
             done = partial(self._save_result, results, inputs, done)
         idle = lane.worker is None
+        label = computing_title(_COMMAND_TITLES.get(name, name), self._status()[1])
         lane.request(_Request(calculate, done, inputs, on_finished, on_error, error_label or name,
-                              versions, current, on_outdated))
+                              versions, current, on_outdated, label))
         if idle:
             self._changed()
 
@@ -231,21 +254,27 @@ class JobQueue:
             request.on_error(job.error)
         raise UserError(f"{request.error_label}: {job.error}") from job.error
 
-    def launch(self, purpose: JobPurpose, calculate, done, *, report_as=None):
+    def launch(self, purpose: JobPurpose, calculate, done, *, report_as=None, label=None):
         """Start a task and deliver its completion on the window's thread."""
         worker = Job(calculate, self._parent)
+        token = None if purpose is JobPurpose.OPERATION_STEP else self.activity.begin(label or _BACKGROUND_TITLES[purpose])
         worker.finished.connect(
-            lambda: self._finish(worker, partial(self._deliver_result, worker, done, report_as), purpose),
+            lambda: self._finish(worker, partial(self._deliver_result, worker, done, report_as, token), purpose),
             Qt.QueuedConnection,
         )
         worker.start()
         return worker
 
-    @staticmethod
-    def _deliver_result(worker, done, report_as):
-        if report_as is not None and worker.error is not None:
-            report_exception(worker.error, report_as)
-        done(worker)
+    def _deliver_result(self, worker, done, report_as, token):
+        try:
+            if report_as is not None and worker.error is not None:
+                report_exception(worker.error, report_as)
+            adopted = done(worker)
+        except BaseException:
+            self.activity.finish(token, failure="")
+            raise
+        self.activity.finish(token, cancelled=worker.cancel or adopted is False,
+                             failure="" if worker.error is not None else None)
 
     @contextmanager
     def editing(self):
@@ -286,6 +315,7 @@ class JobQueue:
         for worker in workers:
             worker.stop()
         self.sequence.close()
+        self.activity.clear()
         for worker in workers:
             worker.wait()
         self.flush()

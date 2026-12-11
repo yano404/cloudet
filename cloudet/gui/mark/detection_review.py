@@ -12,8 +12,9 @@ class MarkerReview(QDialog):
     """Review the candidates and explain when their detection inputs have changed."""
 
     INSTRUCTIONS = (
-        "Checked rows are stored as circles (S001, …). Candidates without "
-        "warnings are pre-checked. Select a row to highlight it on the map."
+        "Checked candidates are fitted again before saving. If a fit fails, its circle is not saved; "
+        "the status line gives the reason. Candidates without warnings are pre-checked. "
+        "Select a row to highlight it on the map."
     )
 
     def __init__(self, parent, candidates, highlight, accept):

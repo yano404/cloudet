@@ -24,6 +24,11 @@ class WindowStatus:
         self.bar = bar
         self.owner = None
         self._read_warning = None
+        self._publication = 0
+
+    def snapshot(self):
+        """Identify the current status even when two operations publish the same text."""
+        return self._publication, self.bar.currentMessage()
 
     def show_read_problems(self, problems) -> None:
         """Keep file read problems visible while operation messages come and go."""
@@ -42,12 +47,14 @@ class WindowStatus:
         if after is not None and self.owner is not after:
             return False
         self.owner = owner
+        self._publication += 1
         show_status(self.bar, message, timeout)
         return True
 
     def clear(self):
         """Clear the previous workspace's message and its owner."""
         self.owner = None
+        self._publication += 1
         self.bar.clearMessage()
 
 
