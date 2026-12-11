@@ -62,15 +62,12 @@ def run_survey(project, *, solution="", recipe_path=None, required_face=None) ->
 def refit_active_survey(project, *, stale_solution=None, switched_to=None):
     """Update the active survey for an explicit edit, stale inputs, or an adjustment switch."""
     with project_writer(project):
-        recipe_path = None
-        if switched_to is not None:
-            if active_adjustment_id(project, load_registration(project)) != switched_to:
-                raise InvalidMeasurement("The active adjustment changed before Measure could start.")
-        else:
-            record = load_active_survey(project)
-            if stale_solution is not None and (record is None or record.is_current or record.solution.identity != stale_solution):
-                return record
-            recipe_path = _stored_recipe(project, record) if record is not None else None
+        if switched_to is not None and active_adjustment_id(project, load_registration(project)) != switched_to:
+            raise InvalidMeasurement("The active adjustment changed before Measure could start.")
+        record = load_active_survey(project)
+        if stale_solution is not None and (record is None or record.is_current or record.solution.identity != stale_solution):
+            return record
+        recipe_path = _stored_recipe(project, record) if record is not None else None
         run_survey(project, recipe_path=recipe_path)
         return load_active_survey(project)
 

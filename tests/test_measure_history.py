@@ -1,0 +1,80 @@
+"""Keep a measured recipe and compare geometry only in verified coordinate frames."""
+
+import json
+
+import numpy as np
+import pytest
+
+from cloudet.data.files import read_bytes
+from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.input_versions import InputSnapshot
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
+from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.measure.measure_records import compare_measure_results
+from cloudet.measure.survey_workflow import refit_active_survey, run_survey
+from cloudet.register.solution_store import use_in_measure
+from survey_testbed import fixed_adjustment, opposing_scans_project, picked_project
+
+
+def test_switching_back_reuses_the_explicit_recipe(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    opposing_scans_project(project)
+    use_in_measure(project, "s0001")
+    recipe = tmp_path / "inspection.json"
+    recipe.write_text(json.dumps({
+        "faces": {"left": {"face_id": "left"}, "right": {"face_id": "right"}},
+        "construct": [{"op": "intersect_normal_plane", "id": "limit",
+                       "source_plane": "left", "destination_plane": "right"}],
+        "measures": [{"op": "distance_point_plane", "id": "clearance", "point": "limit", "plane": "left"}],
+    }))
+    original = run_survey(project, recipe_path=recipe).assembly.measurements
+
+    use_in_measure(project, "s0002")
+    refit_active_survey(project, switched_to="second")
+    use_in_measure(project, "s0001")
+    restored = refit_active_survey(project, switched_to="first")
+
+    assert restored.body["assembly"]["measurements"] == list(original)
+    assert next(entry["recipe_selection"] for entry in restored.inputs if "recipe_selection" in entry) == "../inspection.json"
+
+
+def _measure_in_photo_frame(root, suffix, name, height, point_height, *, versioned=True):
+    photo_path = photogrammetry_path(root)
+    save_photogrammetry(root, PhotoSet([PhotoPoint("datum", (0., 0., point_height))]))
+    fixed_adjustment(root, name, name=suffix, height=height)
+    registration = load_registration(root, suffix)
+    registration["reference"] = {"kind": "photogrammetry"}
+    registration["photogrammetry"] = {
+        "similarity": {"rotation": np.eye(3).tolist(), "translation": [0., 0., 0.], "scale": 1.},
+    }
+    if versioned:
+        snapshot = InputSnapshot(root, {photo_path: read_bytes(photo_path)})
+        registration["observation_versions"] = snapshot.observation_versions()
+    store_payload(transforms_path(root, suffix), TRANSFORMS, registration, root=root)
+    run_survey(root, solution=suffix)
+
+
+@pytest.mark.parametrize("second_height", [0.0, 100.0])
+def test_absolute_change_requires_matching_photogrammetry_coordinates(tmp_path, second_height):
+    picked_project(tmp_path)
+    _measure_in_photo_frame(tmp_path, "s0001", "first", 0.0, 0.0)
+    _measure_in_photo_frame(tmp_path, "s0002", "second", 100.0, second_height)
+
+    _, _, changes, _ = compare_measure_results(tmp_path, "s0001", "s0002")
+
+    if second_height:
+        assert not changes
+    else:
+        assert dict((name, delta) for name, delta, _ in changes)["face front"] == pytest.approx(100.0, abs=.01)
+
+
+def test_an_unrecorded_datum_does_not_prove_a_shared_frame(tmp_path):
+    picked_project(tmp_path)
+    _measure_in_photo_frame(tmp_path, "s0001", "first", 0.0, 0.0, versioned=False)
+    _measure_in_photo_frame(tmp_path, "s0002", "second", 100.0, 0.0, versioned=False)
+
+    _, _, changes, notes = compare_measure_results(tmp_path, "s0001", "s0002")
+
+    assert not changes
+    assert any("shared photogrammetry frame could not be verified" in note for note in notes)

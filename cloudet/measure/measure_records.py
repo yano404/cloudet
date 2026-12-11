@@ -120,6 +120,8 @@ def save_measure_results(project, measured, comparisons, assembly, reads: Survey
         "comparisons": {face.face_id: [asdict(source) for source in sources] for face, sources in comparisons},
         "assembly": asdict(assembly),
     }
+    if measured.photo_frame_version is not None:
+        body["photo_frame_version"] = measured.photo_frame_version
     path = _results_path(project, measured.solution.identity)
     validate_survey_record(body, measured.solution.identity)
     with track_publications(lambda _staged, _destination: reads.require_current()):
@@ -208,12 +210,13 @@ def compare_measure_results(project, first, second):
         before = read_measure_result(project, select_recorded_solution(project, first))
         after = read_measure_result(project, select_recorded_solution(project, second))
     notes = ["Δ 1σ unavailable: the two solutions' covariance with each other is not saved."]
-    same_frame = before["frame"] == after["frame"]
     differences = []
-    if same_frame and before["frame"] == "photogrammetry":
+    if same_photogrammetry_frame(before, after):
         for key in sorted(before["faces"].keys() | after["faces"].keys()):
             delta = _face_delta(before["faces"].get(key, {}), after["faces"].get(key, {}))
             differences.append((f"face {key}", delta, "mm"))
+    elif before["frame"] == after["frame"] == "photogrammetry":
+        notes.append("A shared photogrammetry frame could not be verified. Absolute face positions are not compared.")
     else:
         notes.append("laser only — for diagnosis. Absolute face positions are not compared.")
     left, right = before["assembly"], after["assembly"]
@@ -230,11 +233,21 @@ def compare_measure_results(project, first, second):
     return before["solution_id"], after["solution_id"], tuple(differences), tuple(notes)
 
 
+def same_photogrammetry_frame(before, after):
+    """Whether both adjustments can be traced to the same photogrammetry datum."""
+    version = before.get("photo_frame_version")
+    return (before["frame"] == after["frame"] == "photogrammetry"
+            and version is not None and version == after.get("photo_frame_version"))
+
+
 def incompatible_assemblies(before, after):
     """Explain when two saved recipes do not define comparable quantities."""
     first, second = (body["assembly"]["recipe"] for body in (before, after))
     if first != second:
         return "The assembly recipes differ. Assembly measurements are not compared."
-    if before["frame"] != after["frame"] and any(step.get("through") is not None for step in first.get("construct", ())):
+    frames_differ = before["frame"] != after["frame"]
+    if before["frame"] == after["frame"] == "photogrammetry":
+        frames_differ = not same_photogrammetry_frame(before, after)
+    if frames_differ and any(step.get("through") is not None for step in first.get("construct", ())):
         return "The recipe uses survey coordinates and the frames differ. Assembly measurements are not compared."
     return ""

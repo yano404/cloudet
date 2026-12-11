@@ -8,7 +8,9 @@ from cloudet.data.osfiles import glob_files
 from cloudet.data.solutions import load_solutions
 from cloudet.measure.assembly_rows import MICRORADIANS_PER_DEGREE, assembly_rows
 from cloudet.measure.face_covariance import MICRO_UNITS_PER_MILLI_UNIT
-from cloudet.measure.measure_records import RESULT_ID, incompatible_assemblies, read_recorded_survey
+from cloudet.measure.measure_records import (
+    RESULT_ID, incompatible_assemblies, read_recorded_survey, same_photogrammetry_frame,
+)
 from cloudet.register.solution_store import solution_label, solution_names
 
 
@@ -71,7 +73,7 @@ def _row_delta(left, right, reason, *, shared_frame):
         if not old or not new or len(old) != len(new) or left.kind != right.kind:
             reason = "This quantity was not computed in both solutions."
         elif not row.measurement and not shared_frame:
-            reason = "Absolute positions need both results in the photogrammetry frame."
+            reason = "Absolute positions need a verified shared photogrammetry frame."
     difference = () if reason else tuple((after - before) * scale for before, after in zip(old, new))
     return AssemblyDelta(row.name, old, new, row.unit, difference, "µm" if length else "µrad", reason)
 
@@ -83,7 +85,7 @@ def compare_assembly(project, previous, current, current_name):
     left = {row.identity: row for row in assembly_rows(earlier)}
     right = {row.identity: row for row in assembly_rows(current)}
     reason = incompatible_assemblies(earlier.body, current.body)
-    same_photo_frame = earlier.body["frame"] == current.body["frame"] == "photogrammetry"
+    same_photo_frame = same_photogrammetry_frame(earlier.body, current.body)
     rows = tuple(_row_delta(left.get(key), right.get(key), reason, shared_frame=same_photo_frame)
                  for key in dict.fromkeys((*right, *left)))
     current_result = SavedAssembly(current.solution.identity, current_name)

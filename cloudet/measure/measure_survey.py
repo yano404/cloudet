@@ -21,7 +21,9 @@ from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors
 from cloudet.measure.face_source_points import points_digest, read_source_points
 from cloudet.measure.measure_photo import fit_photo_plane, photo_source, survey_photo_inputs
 from cloudet.measure.survey_reads import SurveyReadSet
-from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
+from cloudet.measure.survey_solution import (
+    SurveySolution, adjustment_suffix, identify_adjustment, photogrammetry_frame_version,
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class SurveyMeasurement:
     reads: SurveyReadSet
     point_samples: tuple
     warnings: tuple[str, ...]
+    photo_frame_version: str | None = None
 
     @property
     def solution_id(self) -> str:
@@ -149,4 +152,5 @@ def measure_survey(project, *, solution=""):
     frame = (snapshot.registration.get("reference") or {}).get("kind", "unknown")
     warnings = () if frame == "photogrammetry" else ("laser only — for diagnosis",)
     return SurveyMeasurement(reference, frame, estimate, owners, shared, SurveyReadSet(root, records),
-                             tuple(samples), warnings)
+                             tuple(samples), warnings,
+                             photogrammetry_frame_version(root, suffix, snapshot.registration, records))

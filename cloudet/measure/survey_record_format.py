@@ -156,6 +156,8 @@ def validate_survey_record(body, identity):
     if body["solution_id"] != identity:
         raise ValueError(f"solution_id: expected {identity!r}")
     _text(body.get("frame"), "frame")
+    if "photo_frame_version" in body:
+        _text(body["photo_frame_version"], "photo_frame_version")
     _sequence(body.get("warnings"), "warnings")
     for index, sample in enumerate(_sequence(body.get("point_samples"), "point_samples")):
         location = f"point_samples[{index}]"
