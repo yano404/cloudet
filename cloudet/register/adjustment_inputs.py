@@ -129,6 +129,7 @@ def reference_text(doc_or_reference) -> str:
 
 def photogrammetry_reference_problem(root: str | Path, params: RegistrationParams) -> str:
     """Why the photogrammetry frame cannot be the reference with these settings ("" when it can)."""
+    from cloudet.data.photo_exclusions import excluded_photo_points
     from cloudet.data.photogrammetry import load_matches, load_photogrammetry
 
     if not params.use_photogrammetry:
@@ -137,12 +138,15 @@ def photogrammetry_reference_problem(root: str | Path, params: RegistrationParam
         return "the stickers are not used (Use): the photogrammetry is tied to the scans through them"
     try:
         points, matches = load_photogrammetry(root), load_matches(root)
+        excluded = excluded_photo_points(root, params.photogrammetry_exclude)
     except (OSError, ValueError) as e:
         return f"the photogrammetry cannot be read ({e})"
     if points is None:
         return "no photogrammetry points (Import CSV…)"
     if matches is None or len(matches.used_pairs()) < 3:
         return "fewer than 3 photogrammetry points matched to stickers (Match)"
+    if excluded and sum(pair.photo not in excluded for pair in matches.used_pairs()) < 3:
+        return "fewer than 3 matched photogrammetry points after excluding objects"
     if not params.photogrammetry_fixed_scale:
         return "its scale is not held (Hold scale): a frame needs the scans' scale"
     return ""
@@ -280,10 +284,10 @@ def in_use(root: str | Path, params: RegistrationParams, name: str = "") -> tupl
         doc = None
     if not doc:
         return params, ()
-    from cloudet.data.store import registration_fields
+    from cloudet.data.settings import resolved_registration_fields
 
     names = {f.name for f in fields(PositionRegistrationParams)}
-    saved = {k: v for k, v in registration_fields(doc.get("params") or {}).items() if k in names}
+    saved = {k: v for k, v in resolved_registration_fields(root, doc.get("params") or {}).items() if k in names}
     if params.cone_position_shifts:
         saved.setdefault("cone_position_shifts", False)
     for _key, name, _label in OBSERVATION_KINDS[:3]:  # adjusted before the kinds were a choice: all used

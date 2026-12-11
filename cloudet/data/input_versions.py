@@ -21,6 +21,7 @@ INPUTS = {
     "photogrammetry_matches": "registration/photogrammetry_matches.json",
     "settings": "settings.json",
     "references": "objects/references.json",
+    "photo_objects": "objects/objects.json",
     "edge_exclusions": "registration/excluded_edges.json",
 }
 SETTINGS_LEFT_OUT = ("view", "name_rules", "rules")
@@ -57,6 +58,12 @@ def _input_digest(data: bytes, kind: str) -> str:
             doc["positions"] = sorted(p["id"] for p in doc["positions"]
                                       if any(s.get("position_id") == p["id"] for s in doc["scans"]))
             data = json_bytes(doc, separators=(",", ":"), ensure_ascii=False)
+    if kind == "photo_objects":
+        from cloudet.data.photo_exclusions import photo_objects_from_document
+
+        objects = photo_objects_from_document(_semantic_payload(json.loads(data)))
+        data = json_bytes(sorted((obj.id, sorted(obj.points)) for obj in objects), separators=(",", ":"),
+                          ensure_ascii=False)
     if kind == "settings":
         doc = _semantic_payload(json.loads(data.decode("utf-8")))
         doc = {k: v for k, v in doc.items() if k not in SETTINGS_LEFT_OUT}
@@ -64,7 +71,7 @@ def _input_digest(data: bytes, kind: str) -> str:
     return content_digest(data)
 
 
-def input_versions(root: str | Path, *, recorded=None, index_only: bool = False) -> dict:
+def input_versions(root: str | Path, *, recorded=None, index_only: bool = False, photo_objects: bool = False) -> dict:
     """Each input's version now: {"path", "sha256"}; {"path": None} when it is not there; {"path", "error"} when
     it cannot be read (said, not taken as any version)."""
     root = Path(root)
@@ -73,6 +80,8 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False)
     for kind, name in INPUTS.items():
         f = root / name
         key = f.resolve()
+        if kind == "photo_objects" and not (photo_objects or key in recorded):
+            continue
         if (key in recorded and recorded[key] is None) or (key not in recorded and not f.exists()):
             out[kind] = {"path": None}
             continue
@@ -110,7 +119,8 @@ def _is_observation(relative: str) -> bool:
 
 
 def _observation_digest(relative: str, data: bytes | None) -> str | None:
-    return None if data is None else _input_digest(data, "scans" if relative == INPUTS["scans"] else "")
+    kind = next((name for name in ("scans", "photo_objects") if INPUTS[name] == relative), "")
+    return None if data is None else _input_digest(data, kind)
 
 
 def observation_version_changes(root: str | Path, versions: dict[str, str | None]) -> dict[str, str]:

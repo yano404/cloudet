@@ -14,7 +14,7 @@ from cloudet.data.observation_ownership import ObservationExclusion, observation
 from cloudet.data.scans import load_scans
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.adjustment_inputs import edge_acceptance
-from cloudet.register.photo_matching import excluded_groups, photo_group
+from cloudet.data.photo_exclusions import excluded_photo_points
 
 __all__ = ["ObsRow", "observation_rows", "pair_text", "short_scan", "TEST_NOTE"]
 
@@ -168,7 +168,7 @@ def _photo_rows(root, params, doc, seen, position_ids):
     used_pairs = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
     excl_pairs = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
     fitted_photo = {p["name"]: p for p in (doc.get("photogrammetry") or {}).get("points", [])}
-    left_groups = excluded_groups(params)
+    left_out = excluded_photo_points(root, params.photogrammetry_exclude)
     for pt in points.points if points is not None else ():
         pair = used_pairs.get(pt.name)
         marker = pair.marker if pair is not None else None
@@ -179,8 +179,8 @@ def _photo_rows(root, params, doc, seen, position_ids):
             status = "left out (match excluded)"
         elif pair is None:
             status = "no sticker"
-        elif photo_group(pt.name) in left_groups:
-            status = f"left out ({photo_group(pt.name)} group)"
+        elif pt.name in left_out:
+            status = f"left out ({left_out[pt.name]})"
         elif not params.use_photogrammetry:
             status = "not used (setting)"
         else:
@@ -191,7 +191,7 @@ def _photo_rows(root, params, doc, seen, position_ids):
         target = f"{pt.name} · xyz" + (f" ↔ {marker or (excl.marker if excl else '')}" if (marker or excl) else "")
         # switched here: its pair with a sticker (used / excluded); a point without a pair, set use: false in the
         # file or from a group left out in the settings cannot be (status says why)
-        switchable = pt.use and (pair is not None or excl is not None) and photo_group(pt.name) not in left_groups
+        switchable = pt.use and (pair is not None or excl is not None) and pt.name not in left_out
         use_now = status == "use" or (status == "not used (setting)")
         note = (excl.note if excl is not None else pair.note if pair is not None else "") or ""
         rows.append(ObsRow("photogrammetry", ", ".join(short_scan(s) for s in scans_of) or "—", target,

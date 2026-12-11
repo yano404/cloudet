@@ -1,0 +1,89 @@
+"""Resolve photogrammetry exclusions against the project's object assignments."""
+
+from dataclasses import dataclass
+import re
+
+from cloudet.data.formats import OBJECTS, load_payload
+from cloudet.data.objects import objects_path
+from cloudet.data.photogrammetry import load_photogrammetry
+
+
+@dataclass(frozen=True)
+class PhotoObject:
+    """The identity, label and photogrammetry membership of one object."""
+
+    id: str
+    name: str
+    points: frozenset[str]
+
+
+def photo_objects_from_document(document):
+    """Read the assignments without loading a face's saved point-cloud indices."""
+    return tuple(
+        PhotoObject(obj["id"], obj["name"], frozenset(point for face in (obj.get("faces") or ())
+                                                     for point in (face.get("photo") or ())))
+        for obj in (document.get("objects") or ())
+    )
+
+
+def read_photo_objects(root):
+    """Read object labels and photogrammetry membership from the project."""
+    try:
+        document = load_payload(objects_path(root), OBJECTS)
+    except FileNotFoundError:
+        return ()
+    return photo_objects_from_document(document)
+
+
+def excluded_photo_points(root, object_ids):
+    """Map excluded point names to the objects that exclude them."""
+    if not object_ids:
+        return {}
+    selected = set(object_ids)
+    return {name: obj.name for obj in read_photo_objects(root) if obj.id in selected for name in obj.points}
+
+
+def photo_object_ids(root, names):
+    """Resolve CLI names to unique object IDs."""
+    labels = {}
+    for obj in read_photo_objects(root):
+        labels.setdefault(obj.name.casefold(), []).append(obj.id)
+    selected = []
+    for name in names:
+        matching = labels.get(name.casefold(), ())
+        if len(matching) != 1:
+            issue = "No object named" if not matching else "More than one object named"
+            raise ValueError(f"{issue} {name!r}. Choose a name from the project's Objects.")
+        selected.append(matching[0])
+    return tuple(dict.fromkeys(selected))
+
+
+# Only former exclusion settings used this spelling to infer ownership.
+_OLD_POINT_NAME = re.compile(r"^([A-Za-z]+\d*[A-Za-z]+?)\d+$")
+
+
+def migrate_photo_groups(root, groups):
+    """Match each former group to exactly one object with the same recorded points."""
+    if not groups or root is None:
+        return (), groups
+    try:
+        photos = load_photogrammetry(root)
+        objects = read_photo_objects(root)
+    except (OSError, ValueError, KeyError, TypeError):
+        return (), groups
+    names = {point.name for point in photos.points} if photos is not None else set()
+    former = {}
+    for name in names:
+        match = _OLD_POINT_NAME.match(name)
+        group = match.group(1)[:-1] if match is not None else name
+        former.setdefault(group, set()).add(name)
+    kept = []
+    unmapped = []
+    for group in groups:
+        points = former.get(group)
+        matches = [obj.id for obj in objects if points and obj.points & names == points]
+        if len(matches) == 1:
+            kept.append(matches[0])
+        else:
+            unmapped.append(group)
+    return tuple(dict.fromkeys(kept)), tuple(unmapped)

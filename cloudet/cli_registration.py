@@ -45,10 +45,9 @@ def build_register_parser() -> argparse.ArgumentParser:
     for kind, what in (("cones", "the cones (and other non-sticker markers)"), ("stickers", "the stickers"),
                        ("edges", "the ICP edges"), ("photogrammetry", "the photogrammetry points")):
         k.add_argument(f"--no-{kind}", action="store_true", help=f"adjust without {what}")
-    k.add_argument("--exclude-photogrammetry", metavar="GROUPS", default=None,
-                   help="leave out photogrammetry point groups, comma-separated (e.g. ZBOX,ZFR). "
-                        "A group's name omits the trailing marker number and face letter. "
-                        "An empty list uses all groups. Recorded in transforms.json")
+    k.add_argument("--exclude-photogrammetry", metavar="OBJECTS", default=None,
+                   help="leave out the photogrammetry points assigned to these objects, by name, comma-separated. "
+                        "An empty list uses all objects. Recorded in transforms.json")
     k.add_argument("--exclude-edge", metavar="SCAN-SCAN", action="append", default=[],
                    help="leave this ICP overlap out of this run only (e.g. scan_13-scan_12; repeat for more). The "
                         "overlaps recorded as left out (cloudet edge-exclusions) are left out anyway. Recorded in "
@@ -168,6 +167,7 @@ def run_register(args) -> int:
                                  ("--leave-out-undetermined", args.leave_out_undetermined),
                                  ("--reference", args.reference), ("--check", args.check),
                                  ("--exclude-edge", args.exclude_edge),
+                                 ("--exclude-photogrammetry", args.exclude_photogrammetry is not None),
                                  *((f"--no-{k}", getattr(args, f"no_{k}")) for k in ("cones", "stickers", "edges",
                                                                                      "photogrammetry"))) if v]
         if others:
@@ -209,7 +209,15 @@ def run_register(args) -> int:
     if args.reference is not None:
         overrides["reference"] = "" if args.reference in ("", "scans.json") else args.reference
     if args.exclude_photogrammetry is not None:
-        overrides["photogrammetry_exclude"] = ",".join(g.strip() for g in args.exclude_photogrammetry.split(",") if g.strip())
+        from cloudet.data.photo_exclusions import photo_object_ids
+
+        names = [name.strip() for name in args.exclude_photogrammetry.split(",") if name.strip()]
+        try:
+            overrides["photogrammetry_exclude"] = photo_object_ids(project, names) if names else ()
+            overrides["unmapped_photogrammetry_groups"] = ()
+        except (OSError, ValueError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
     for key in ("sticker_sigma_normal_mm", "sticker_sigma_tangent_mm"):
         if key in overrides and not overrides[key] > 0:
             print(f"error: {key} must be positive", file=sys.stderr)

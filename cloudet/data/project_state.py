@@ -97,7 +97,8 @@ class ProjectState:
 
     def registration_versions(self) -> tuple:
         """Identify current registration inputs without loading pair payloads."""
-        versions = input_versions(self.view.root, index_only=True)
+        versions = input_versions(self.view.root, index_only=True,
+                                  photo_objects=bool(self.view.settings.registration.photogrammetry_exclude))
         return tuple(sorted((name, revision.get("sha256"), revision.get("error"))
                             for name, revision in versions.items() if name != "settings"))
 

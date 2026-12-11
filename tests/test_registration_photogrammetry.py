@@ -728,18 +728,7 @@ def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivit
             np.testing.assert_allclose(dp, predicted, atol=2e-4 + 2e-3 * np.abs(predicted).max())
 
 
-def test_point_groups_are_named_by_their_prefix(tmp_path):
-    """The group excludes the face letter and marker number from a point name."""
-    from cloudet.data.store import RegistrationParams
-    from cloudet.register.photo_matching import excluded_groups, photo_group
-
-    assert photo_group("ZBOXU11") == "ZBOX" and photo_group("ZBL1D21") == "ZBL1" and photo_group("ZFRD18") == "ZFR"
-    assert photo_group("odd") == "odd"
-    assert excluded_groups(RegistrationParams()) == set()
-    assert excluded_groups(RegistrationParams(photogrammetry_exclude=" ZBOX, ZFR ")) == {"ZBOX", "ZFR"}
-
-
-def test_observations_omit_excluded_point_groups(tmp_path):
+def test_observations_omit_only_points_assigned_to_the_excluded_objects(tmp_path):
     from cloudet.data.store import RegistrationParams
     from cloudet.data.markers import MarkerSet, Observation
     from cloudet.data.photogrammetry import (
@@ -753,7 +742,10 @@ def test_observations_omit_excluded_point_groups(tmp_path):
     )
     from cloudet.register.photo_matching import photogrammetry_observations
 
-    names = ["ZAAL11", "ZAAL12", "ZBBU11", "ZBBU12"]
+    from cloudet.data.objects import Face, Obj, Objects, save_objects
+
+    names = ["P1", "P2", "P3", "P4"]
+    save_objects(tmp_path, Objects([Obj("rack", "Rack", faces=[Face("top", "Top", photo=("P1", "P3"))])]))
     pts = [PhotoPoint(n, (float(i), 0.0, 0.0), sigma_mm=0.1) for i, n in enumerate(names)]
     save_photogrammetry(tmp_path, PhotoSet(pts))
     save_matches(tmp_path, MatchResult(Similarity(np.eye(3), np.zeros(3)),
@@ -762,6 +754,5 @@ def test_observations_omit_excluded_point_groups(tmp_path):
     markers = MarkerSet([Observation("a", f"S{i}", (float(i), 0.0, 0.0), kind="sticker") for i in range(4)])
     every = photogrammetry_observations(tmp_path, RegistrationParams(), markers)
     assert list(every.names) == names
-    some = photogrammetry_observations(tmp_path, RegistrationParams(photogrammetry_exclude="ZAA"), markers)
-    assert list(some.names) == ["ZBBU11", "ZBBU12"] and some.covariance.shape == (6, 6)
-    assert photogrammetry_observations(tmp_path, RegistrationParams(photogrammetry_exclude="ZAA,ZBB"), markers) is None
+    some = photogrammetry_observations(tmp_path, RegistrationParams(photogrammetry_exclude=("rack",)), markers)
+    assert list(some.names) == ["P2", "P4"] and some.covariance.shape == (6, 6)

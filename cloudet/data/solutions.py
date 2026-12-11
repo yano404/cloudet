@@ -94,7 +94,7 @@ def check_solution(root: str | Path, run: Solution) -> tuple[bool, list[InputChe
     """Whether a solution is stale (any input not the same as it used, or not readable now), and each input's
     check."""
     observations = run.extra.get("observation_versions")
-    cur = input_versions(root, index_only=observations is not None)
+    cur = input_versions(root, index_only=observations is not None, photo_objects="photo_objects" in run.inputs)
     if observations is not None:
         changes = observation_version_changes(root, observations)
         for kind, path in INPUTS.items():

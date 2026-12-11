@@ -279,7 +279,9 @@ def left_out_text(doc: dict, sol: Solution | None = None) -> str:
             parts.append(f"{len(mine)} {word}{'s' if len(mine) > 1 else ''}" if len(mine) > 3 else
                          ", ".join(f"{m[1]}@{m[0].replace('scan_', '')}" for m in mine))
     if p.get("photogrammetry_exclude"):
-        parts.append(f"photo {p['photogrammetry_exclude']}")
+        objects = p["photogrammetry_exclude"]
+        labels = objects if isinstance(objects, str) else ", ".join(objects)
+        parts.append(f"photo excluded: {labels}")
     parts += [f"scan {s}" for s in doc.get("excluded_scans") or []]
     return " · ".join(parts) or "—"
 

@@ -54,8 +54,6 @@ from cloudet.data.records import record_inputs
 
 __all__ = [
     "checked_pairs",
-    "excluded_groups",
-    "photo_group",
     "LLP_POINT_SIGMA_MM",
     "MatchPair",
     "MatchResult",
@@ -440,23 +438,6 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
     return res
 
 
-def photo_group(name: str) -> str:
-    """Group a photogrammetry point by the name before the face letter and marker number.
-
-    A point whose name has a different form belongs to its own group.
-    """
-    import re
-
-    m = re.match(r"^([A-Za-z]+\d*[A-Za-z]+?)\d+$", str(name))
-    return str(name) if m is None else m.group(1)[:-1]
-
-
-def excluded_groups(params) -> set[str]:
-    """Read the comma-separated photogrammetry groups left out of Adjust."""
-    text = params if isinstance(params, str) else str(params.photogrammetry_exclude or "")
-    return {g.strip() for g in text.split(",") if g.strip()}
-
-
 def photogrammetry_observations(root: str | Path, params, markers):
     """The adjustment's photogrammetry observations
     (:class:`cloudet.register.adjust.PhotoObservations`) from the
@@ -465,6 +446,7 @@ def photogrammetry_observations(root: str | Path, params, markers):
     matched (re-imported, renumbered), or whose sticker is no longer a used
     sticker, is not silently dropped: ValueError, Match again. Points
     without a sigma get the file's, else ``params.photogrammetry_sigma_mm``."""
+    from cloudet.data.photo_exclusions import excluded_photo_points
     from cloudet.register.adjust import PhotoObservations
 
     if not params.use_photogrammetry:
@@ -473,9 +455,8 @@ def photogrammetry_observations(root: str | Path, params, markers):
     if points is None or matches is None:
         return None
     rows = checked_pairs(points, matches, markers)
-    left_out = excluded_groups(params)
-    if left_out:
-        rows = [r for r in rows if photo_group(r[2]) not in left_out]
+    left_out = excluded_photo_points(root, params.photogrammetry_exclude)
+    rows = [row for row in rows if row[2] not in left_out]
     if not rows:
         return None
     C = np.zeros((3 * len(rows), 3 * len(rows)))

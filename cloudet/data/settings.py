@@ -104,8 +104,10 @@ class RegistrationParams:
     photogrammetry_sigma_mm: float = 0.2  # per coordinate, for points without a sigma of their own
     photogrammetry_fixed_scale: bool = False  # hold its scale at 1 (same units as the scans)
     hold_photogrammetry: bool = False  # variance components leave its noise as given
-    # Comma-separated photogrammetry groups left out of Adjust. Empty means every group is used.
-    photogrammetry_exclude: str = ""
+    # IDs of objects whose photogrammetry points are left out of Adjust.
+    photogrammetry_exclude: tuple[str, ...] = ()
+    # Former group names that could not be mapped to one object.
+    unmapped_photogrammetry_groups: tuple[str, ...] = ()
     photogrammetry_match_mm: float = PHOTO_MATCH_MM  # a point and a sticker farther apart are not paired
     photogrammetry_units: str = "mm"  # of the coordinates in an imported CSV
     # The reference frame: "" the scan scans.json marks fixed, a scan id (that scan fixed), or
@@ -135,6 +137,27 @@ def registration_fields(values):
             value = data.pop(old)
             for name in names:
                 data.setdefault(name, value)
+    return data
+
+
+def resolved_registration_fields(root, values, *, warn=print):
+    """Read object IDs, or migrate former photogrammetry groups once at the settings boundary."""
+    data = registration_fields(values)
+    key = "photogrammetry_exclude"
+    warning_key = "unmapped_photogrammetry_groups"
+    raw = data.get(key, ())
+    unresolved = data.get(warning_key, ())
+    if isinstance(raw, str):
+        from cloudet.data.photo_exclusions import migrate_photo_groups
+
+        groups = tuple(dict.fromkeys(item.strip() for item in raw.split(",") if item.strip()))
+        raw, unresolved = migrate_photo_groups(root, groups)
+    for name, items in ((key, raw), (warning_key, unresolved)):
+        if not isinstance(items, (list, tuple)) or any(not isinstance(item, str) or not item for item in items):
+            raise ValueError(f"settings.registration.{name}: expected a list of non-empty names")
+        data[name] = tuple(dict.fromkeys(items))
+    if data[warning_key]:
+        warn("Photogrammetry exclusion could not be mapped to an object: " + ", ".join(data[warning_key]))
     return data
 
 
@@ -194,7 +217,7 @@ def _write_settings_document(path, doc):
     kind = SETTINGS
     if "registration" in doc:
         doc["registration"] = registration_fields(doc["registration"])
-    settings_from_document(doc, warn=lambda _message: None)
+    settings_from_document(doc, root=path.parent, warn=lambda _message: None)
     return store_payload(path, kind, doc)
 
 
@@ -267,10 +290,10 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     path = Path(project_dir) / "settings.json"
     if not path.exists():
         return CloudetSettings()
-    return settings_from_document(load_payload(path, SETTINGS), warn=warn)
+    return settings_from_document(load_payload(path, SETTINGS), root=path.parent, warn=warn)
 
 
-def settings_from_document(doc: dict, *, warn=print) -> CloudetSettings:
+def settings_from_document(doc: dict, *, root=None, warn=print) -> CloudetSettings:
     """Validate settings against the same domain on read and before a save."""
     if doc.get("version", 1) != 1:
         warn(f"settings version {doc.get('version')} is newer than supported (1)")
@@ -300,7 +323,7 @@ def settings_from_document(doc: dict, *, warn=print) -> CloudetSettings:
     if detection.ransac_backend == "numpy":
         detection = replace(detection, ransac_backend="seeded")
 
-    reg_raw = registration_fields(doc.get("registration", {}))
+    reg_raw = resolved_registration_fields(root, doc.get("registration", {}), warn=warn)
     # Legacy: one switch held both parts of the sticker noise (ignored once
     # either new key is there: a file written since has both).
     old_hold = reg_raw.pop("hold_sticker_sigma", None)
