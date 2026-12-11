@@ -28,7 +28,7 @@ from cloudet.data.files import (
     project_writer,
     read_bytes,
     write_atomic,
-    write_json_atomic,
+    write_npy_atomic,
 )
 from cloudet.register.icp import IcpResult, pair_icp
 from cloudet.register.overlap_cache import reusable_edges, same_cloud, scan_cloud_identity
@@ -36,7 +36,7 @@ from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path
 
 from cloudet.data.registration_files import edges_dir
 from cloudet.data.formats import EDGES, load_payload, store_payload
-from cloudet.data.formats import cache_document, load_cache
+from cloudet.data.formats import load_cache, store_cache
 
 __all__ = [
     "EDGE_KEYS",
@@ -157,8 +157,8 @@ def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndar
             pass
     xyz = voxel_downsample(read_ply_xyz(resolve_cloud_path(root, scan)), voxel_mm)
     npy.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(npy, lambda handle: np.save(handle, xyz))
-    write_json_atomic(meta, cache_document("register_points", 1, fp))
+    write_npy_atomic(npy, xyz)
+    store_cache(meta, "register_points", 1, fp)
     return xyz
 
 

@@ -184,6 +184,14 @@ def cache_document(name: str, version: int, data: dict) -> dict:
     return {"format": f"cloudet.cache.{name}", "version": version, "source": source, "conditions": conditions}
 
 
+def store_cache(path: Path, name: str, version: int, data: dict, *, indent=2, sort_keys=False, newline=True) -> Path:
+    """Replace one cache header using the requested JSON layout."""
+    from cloudet.data.files import write_json_atomic
+
+    return write_json_atomic(path, cache_document(name, version, data),
+                             indent=indent, sort_keys=sort_keys, newline=newline)
+
+
 def load_cache(path: Path, name: str, version: int) -> dict:
     from cloudet.data.files import read_json
 

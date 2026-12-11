@@ -171,6 +171,14 @@ def write_atomic(path: str | Path, write, *, sync: bool = False, mkdir: bool = T
     return path
 
 
+def write_npy_atomic(path: str | Path, array) -> Path:
+    """Publish a complete NumPy array using the same replacement as other records."""
+    # Filesystem-only callers do not need to load NumPy.
+    import numpy as np
+
+    return write_atomic(path, lambda handle: np.save(handle, array))
+
+
 def copy_atomic(source: Path, target: Path, *, preserve_metadata: bool = False) -> Path:
     """Publish a durable copy, optionally keeping its source's file metadata."""
     def copy(output):

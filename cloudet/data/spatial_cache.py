@@ -17,8 +17,8 @@ import numpy as np
 from cloudet.data.cache_paths import cache_dir
 from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
-from cloudet.data.files import write_atomic, write_json_atomic
-from cloudet.data.formats import cache_document, load_cache
+from cloudet.data.files import write_npy_atomic
+from cloudet.data.formats import load_cache, store_cache
 
 __all__ = [
     "CACHE_VERSION",
@@ -71,15 +71,7 @@ def source_fingerprint(
     }
     if cell_size is not None:
         out["cell_size"] = float(cell_size)
-    for key, value in extras.items():
-        if isinstance(value, (bool, np.bool_)):
-            out[key] = bool(value)
-        elif isinstance(value, (int, np.integer)):
-            out[key] = int(value)
-        elif isinstance(value, (float, np.floating)):
-            out[key] = float(value)
-        else:
-            out[key] = str(value)
+    out.update(_canonical_fingerprint(extras))
     return out
 
 
@@ -88,7 +80,7 @@ def _memo_dir(project_dir: str | Path) -> Path:
     return cache_dir(project_dir)
 
 
-def _canon_fp(doc: dict) -> dict:
+def _canonical_fingerprint(doc: dict) -> dict:
     out = {}
     for key, value in doc.items():
         if isinstance(value, (bool, np.bool_)):
@@ -103,7 +95,7 @@ def _canon_fp(doc: dict) -> dict:
 
 
 def _fingerprint_equal(a: dict, b: dict) -> bool:
-    return _canon_fp(a) == _canon_fp(b)
+    return _canonical_fingerprint(a) == _canonical_fingerprint(b)
 
 
 def _fingerprint_matches(got: dict, want: dict, source_path) -> bool:
@@ -117,7 +109,7 @@ def _fingerprint_matches(got: dict, want: dict, source_path) -> bool:
 
 
 def _atomic_write_json(path: Path, doc: dict) -> None:
-    write_json_atomic(path, cache_document(_kind(path.parent), CACHE_VERSION, doc), indent=None, sort_keys=True)
+    store_cache(path, _kind(path.parent), CACHE_VERSION, doc, indent=None, sort_keys=True)
 
 
 def _kind(directory: Path) -> str:
@@ -212,7 +204,7 @@ def save_voxel_grid(
         directory.mkdir(parents=True, exist_ok=True)
         arrays = grid.index_arrays()
         for field in ("origin", "dims", "cell_keys", "cell_starts", "order"):
-            write_atomic(directory / f"{field}.npy", lambda handle: np.save(handle, arrays[field]))
+            write_npy_atomic(directory / f"{field}.npy", arrays[field])
         _atomic_write_json(directory / "meta.json", fp)
         return directory
     except (OSError, ValueError, TypeError, KeyError):
@@ -293,7 +285,7 @@ def save_display_xyz(
             seed=seed,
         )
         directory.mkdir(parents=True, exist_ok=True)
-        write_atomic(directory / "xyz.npy", lambda handle: np.save(handle, xyz))
+        write_npy_atomic(directory / "xyz.npy", xyz)
         _atomic_write_json(directory / "meta.json", fp)
         return directory
     except (OSError, ValueError, TypeError, KeyError):

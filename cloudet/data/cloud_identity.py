@@ -26,8 +26,8 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from cloudet.data.files import FileVersion, file_digest, write_json_atomic
-from cloudet.data.formats import cache_document, load_cache
+from cloudet.data.files import FileVersion, file_digest
+from cloudet.data.formats import load_cache, store_cache
 
 __all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches", "memoized_cloud_identity", "prepare_cloud_identity"]
 
@@ -82,7 +82,7 @@ class _PreparedCloudIdentity:
         try:
             doc = _read_memo(memo)
             doc[self.entry["path"]] = self.entry
-            write_json_atomic(memo, cache_document("cloud_identity", 1, doc), indent=None, sort_keys=True, newline=False)
+            store_cache(memo, "cloud_identity", 1, doc, indent=None, sort_keys=True, newline=False)
         except OSError:
             pass
 
