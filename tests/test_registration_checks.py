@@ -7,7 +7,7 @@ import pytest
 
 from cloudet.data.markers import MarkerSet, Observation
 from cloudet.data.scans import Scan, ScanSet
-from cloudet.data.marker_checks import check_markers, marker_links
+from cloudet.data.marker_checks import check_markers, marker_links, marker_positions
 
 
 def codes(issues):
@@ -42,7 +42,7 @@ def chain_markers():
 # --- marker_links ----------------------------------------------------------------
 
 def test_marker_links_chain():
-    links = marker_links(chain_markers())
+    links = marker_links(marker_positions(chain_markers().used()))
     assert [(l.a, l.b, l.n_shared) for l in links] == [
         ("scan_1", "scan_2", 3), ("scan_2", "scan_3", 3)
     ]
@@ -53,11 +53,11 @@ def test_marker_links_chain():
 def test_marker_links_ignore_unused_and_disabled_scans():
     ms = chain_markers()
     ms.observations[0] = Observation("scan_1", "A", TRI["A"], use=False)
-    (link,) = [l for l in marker_links(ms) if (l.a, l.b) == ("scan_1", "scan_2")]
+    (link,) = [l for l in marker_links(marker_positions(ms.used())) if (l.a, l.b) == ("scan_1", "scan_2")]
     assert link.n_shared == 2 and not link.is_rigid()
     ss = ScanSet([Scan("scan_1", "1.ply", fixed=True), Scan("scan_2", "2.ply"),
                   Scan("scan_3", "3.ply", enabled=False)])
-    assert [(l.a, l.b) for l in marker_links(chain_markers(), ss)] == [("scan_1", "scan_2")]
+    assert [(l.a, l.b) for l in marker_links(marker_positions(chain_markers().used(), {scan.id for scan in ss.enabled()}))] == [("scan_1", "scan_2")]
 
 
 # --- check_markers -----------------------------------------------------------------

@@ -25,6 +25,7 @@ __all__ = [
     "MarkerLink",
     "check_markers",
     "marker_links",
+    "marker_positions",
 ]
 
 # A rigid transform needs three non-collinear points; below this transverse
@@ -77,27 +78,26 @@ def _transverse_spread(points: np.ndarray) -> float:
     return float(np.sqrt((s[1] ** 2 + (s[2] ** 2 if len(s) > 2 else 0.0)) / len(points)))
 
 
-def marker_links(
-    markers: MarkerSet,
-    scans: ScanSet | None = None,
-) -> list[MarkerLink]:
-    """Scan pairs sharing used markers (only enabled scans when ``scans`` is given)."""
-    allowed = None if scans is None else {s.id for s in scans.enabled()}
-    seen: dict[str, dict[str, tuple[float, float, float]]] = defaultdict(dict)
-    for o in markers.used():
-        if allowed is not None and o.scan not in allowed:
-            continue
-        seen[o.marker].setdefault(o.scan, o.xyz)  # first row wins; duplicates are reported elsewhere
+def marker_positions(observations, enabled_scans=None):
+    """Group used coordinates by marker and scan, keeping the first observed position."""
+    by_marker: dict[str, dict[str, tuple[float, float, float]]] = defaultdict(dict)
+    for observation in observations:
+        if enabled_scans is None or observation.scan in enabled_scans:
+            by_marker[observation.marker].setdefault(observation.scan, observation.xyz)
+    return by_marker
 
+
+def marker_links(positions) -> list[MarkerLink]:
+    """Return scan pairs that share marker coordinates from the grouped observations."""
     shared: dict[tuple[str, str], list[str]] = defaultdict(list)
-    for marker, per_scan in seen.items():
-        for a, b in itertools.combinations(sorted(per_scan), 2):
-            shared[(a, b)].append(marker)
+    for marker, per_scan in positions.items():
+        for pair in itertools.combinations(sorted(per_scan), 2):
+            shared[pair].append(marker)
 
     links = []
-    for (a, b), names in sorted(shared.items()):
-        pts = np.array([seen[m][a] for m in names], dtype=float)
-        links.append(MarkerLink(a, b, tuple(names), _transverse_spread(pts)))
+    for (first, second), names in sorted(shared.items()):
+        points = np.array([positions[marker][first] for marker in names], dtype=float)
+        links.append(MarkerLink(first, second, tuple(names), _transverse_spread(points)))
     return links
 
 
@@ -148,8 +148,9 @@ def check_markers(
                     )
                 )
 
+    used = markers.used()
     counts: dict[tuple[str, str], int] = defaultdict(int)
-    for o in markers.used():
+    for o in used:
         counts[(o.scan, o.marker)] += 1
     for (sid, name), n in counts.items():
         if n > 1:
@@ -163,46 +164,45 @@ def check_markers(
                 )
             )
 
-    enabled_ids = (
-        None if scans is None else {s.id for s in scans.enabled()}
-    )
-    used = [
-        o
-        for o in markers.used()
-        if enabled_ids is None or o.scan in enabled_ids
-    ]
+    enabled = None if scans is None else [scan.id for scan in scans.enabled()]
+    positions = marker_positions(used, None if enabled is None else set(enabled))
+    per_scan = defaultdict(set)
+    for marker, observations in positions.items():
+        for scan in observations:
+            per_scan[scan].add(marker)
 
-    per_scan: dict[str, set[str]] = defaultdict(set)
-    per_marker: dict[str, dict[str, tuple[float, float, float]]] = defaultdict(dict)
-    for o in used:
-        per_scan[o.scan].add(o.marker)
-        per_marker[o.marker].setdefault(o.scan, o.xyz)
-
-    if scans is not None:
-        for s in scans.enabled():
-            n = len(per_scan.get(s.id, ()))
-            if n == 0:
+    if enabled is not None:
+        for scan in enabled:
+            count = len(per_scan.get(scan, ()))
+            if count == 0:
                 out.append(
                     Issue(
                         "warning",
                         "scan_without_markers",
-                        f"scan {s.id!r} has no marker observations; it can only be "
+                        f"scan {scan!r} has no marker observations; it can only be "
                         "tied to the others through point-cloud overlap",
-                        scan=s.id,
+                        scan=scan,
                     )
                 )
-            elif n < min_shared:
+            elif count < min_shared:
                 out.append(
                     Issue(
                         "warning",
                         "few_markers",
-                        f"scan {s.id!r} has {n} marker(s); {min_shared} are needed "
+                        f"scan {scan!r} has {count} marker(s); {min_shared} are needed "
                         "to fix a rigid transform",
-                        scan=s.id,
+                        scan=scan,
                     )
                 )
 
-    single = sorted(m for m, ps in per_marker.items() if len(ps) == 1)
+    out.extend(_position_checks(positions, max_disagreement_mm))
+    out.extend(_link_checks(positions, enabled, min_shared))
+    return out
+
+
+def _position_checks(positions, max_disagreement_mm):
+    out = []
+    single = sorted(m for m, ps in positions.items() if len(ps) == 1)
     if single:
         shown = ", ".join(single[:10]) + (" ..." if len(single) > 10 else "")
         out.append(
@@ -214,7 +214,7 @@ def check_markers(
             )
         )
 
-    for name, ps in per_marker.items():
+    for name, ps in positions.items():
         if len(ps) < 2:
             continue
         pts = np.array(list(ps.values()), dtype=float)
@@ -230,8 +230,12 @@ def check_markers(
                     marker=name,
                 )
             )
+    return out
 
-    links = marker_links(markers, scans)
+
+def _link_checks(positions, enabled, min_shared):
+    out = []
+    links = marker_links(positions)
     for link in links:
         if link.n_shared < min_shared:
             out.append(
@@ -254,10 +258,9 @@ def check_markers(
                 )
             )
 
-    if scans is not None:
-        nodes = [s.id for s in scans.enabled()]
+    if enabled is not None:
         edges = [(l.a, l.b) for l in links if l.is_rigid(min_shared)]
-        comps = _components(nodes, edges)
+        comps = _components(enabled, edges)
         if len(comps) > 1:
             parts = "; ".join("{" + ", ".join(sorted(c)) + "}" for c in comps)
             out.append(
