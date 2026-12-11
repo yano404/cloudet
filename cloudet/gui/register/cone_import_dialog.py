@@ -4,9 +4,10 @@ from dataclasses import replace
 from uuid import uuid4
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHeaderView, QLabel, QListWidget,
-                               QListWidgetItem, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHeaderView, QLabel,
+                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
+from cloudet.gui.common.checked_choices import CheckedChoices
 from cloudet.register.polyworks_cones import apply_mappings, read_polyworks_cones
 
 
@@ -75,21 +76,10 @@ class PolyWorksDialog(QDialog):
             self.set_members(row, tuple(s.id for s in self.scans.members(pid)))
 
     def choose_scans(self, row):
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Scans for this position")
-        layout = QVBoxLayout(dlg)
-        items = QListWidget()
-        for scan in self.scans:
-            item = QListWidgetItem(scan.id, items)
-            item.setCheckState(Qt.Checked if scan.id in self.members[row] else Qt.Unchecked)
-        layout.addWidget(items)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dlg.accept)
-        buttons.rejected.connect(dlg.reject)
-        layout.addWidget(buttons)
+        choices = [(scan.id, scan.id) for scan in self.scans]
+        dlg = CheckedChoices(self, "Scans for this position", choices, self.members[row])
         if self.parentWidget().run_dialog(dlg) == QDialog.Accepted:
-            self.set_members(row, tuple(items.item(i).text() for i in range(items.count())
-                                        if items.item(i).checkState() == Qt.Checked))
+            self.set_members(row, dlg.selected_keys())
 
     def set_members(self, row, members):
         self.members[row] = members

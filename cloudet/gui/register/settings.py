@@ -12,6 +12,8 @@ from cloudet.data.store import RegistrationParams, load_settings
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsDraft, SettingsRefresh
 
+from .photo_exclusions import PhotoExclusions
+
 
 GROUPS = (
     ("PHOTOGRAMMETRY POINTS AND STICKERS", (
@@ -75,6 +77,9 @@ class RegisterSettings:
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget()
         content = QVBoxLayout(body)
+        self.photo_exclusions = PhotoExclusions(win)
+        self.photo_exclusions.changed.connect(self.changed)
+        content.addWidget(self.photo_exclusions)
         for title, lines in GROUPS:
             card = QWidget()
             card.setObjectName("registerSettingsCard")
@@ -147,6 +152,8 @@ class RegisterSettings:
             self.load(self.win.project_state.view.settings)
 
     def load(self, settings):
+        self.photo_exclusions.set_values(settings.registration.photogrammetry_exclude,
+                                         settings.registration.unmapped_photogrammetry_groups)
         for (section, key), editor in self.editors.items():
             editor.blockSignals(True)
             editor.setValue(getattr(getattr(settings, _SECTIONS[section]), key))
@@ -158,6 +165,7 @@ class RegisterSettings:
         result = {name: {} for name in _SECTIONS.values()}
         for (section, key), editor in self.editors.items():
             result[_SECTIONS[section]][key] = int(editor.value()) if editor.decimals() == 0 else editor.value()
+        result["registration"].update(self.photo_exclusions.values())
         return result
 
     def changed(self):
@@ -171,6 +179,7 @@ class RegisterSettings:
             self.effect.clear()
 
     def restore(self):
+        self.photo_exclusions.reset()
         for (section, key), editor in self.editors.items():
             editor.setValue(getattr(self.defaults[section], key))
 
@@ -266,6 +275,9 @@ def settings_effects(root, scans, doc, before, after):
                         strong_p=descriptions["suspect_p"], same_plane_deg=descriptions["same_plane_mm"])
 
     messages = []
+    if before.registration.photogrammetry_exclude != after.registration.photogrammetry_exclude:
+        count_selected = len(after.registration.photogrammetry_exclude)
+        messages.append(f"Applied · photogrammetry points from {count_selected} objects left out of the next Adjust")
     old_reg, old_rules = before.registration, before.rules
     for _, lines in GROUPS:
         for _, token, _ in lines:

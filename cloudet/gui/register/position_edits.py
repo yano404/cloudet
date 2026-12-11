@@ -1,8 +1,9 @@
 """Apply explicit changes to device names and membership."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog, QListWidget, QListWidgetItem, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QInputDialog
 
+from cloudet.gui.common.checked_choices import CheckedChoices
 from cloudet.gui.common.errors import UserError
 from cloudet.register.position_edits import edit_position, move_cone_file, move_scans
 
@@ -68,21 +69,12 @@ class PositionEdits:
     def change_scans(self, pid):
         """Choose the complete set of scans belonging to this position."""
         self.win.files.require_editable()
-        dlg = QDialog(self.win)
-        dlg.setWindowTitle("Scans measured at this position")
-        layout = QVBoxLayout(dlg)
-        choices = QListWidget()
-        layout.addWidget(choices)
-        for scan in self.win.project_state.view.scans:
-            item = QListWidgetItem(scan.id, choices)
-            item.setCheckState(Qt.Checked if scan.position_key == pid else Qt.Unchecked)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dlg.accept)
-        buttons.rejected.connect(dlg.reject)
-        layout.addWidget(buttons)
+        scans = self.win.project_state.view.scans
+        choices = [(scan.id, scan.id) for scan in scans]
+        selected = [scan.id for scan in scans if scan.position_key == pid]
+        dlg = CheckedChoices(self.win, "Scans measured at this position", choices, selected)
         if self.win.run_dialog(dlg) == QDialog.Accepted:
-            ids = [choices.item(i).text() for i in range(choices.count()) if choices.item(i).checkState() == Qt.Checked]
-            move_scans(self.win.project_state.view.root, pid, ids, replace_members=True)
+            move_scans(self.win.project_state.view.root, pid, dlg.selected_keys(), replace_members=True)
             self.win.files.inputs_changed()
 
     def change_cones(self, pid):

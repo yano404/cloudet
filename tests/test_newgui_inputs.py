@@ -302,3 +302,29 @@ def test_use_is_a_check_box_on_the_left_and_pasting_rows_without_a_header_reads_
     t.item(n0, 0).setCheckState(Qt.Checked)  # ticked by hand: the row reads use true, marked typed
     r = dlg.cones.rows()[n0]
     assert r["use"] == "true" and r["source"].startswith("typed")
+
+
+@pytest.mark.rendering
+def test_register_settings_save_the_selected_object_id(window, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog, QListWidget
+
+    from cloudet.data.objects import Face, Obj, Objects, save_objects
+    from cloudet.data.settings import load_settings
+
+    project = window.project_state.view.root
+    save_objects(project, Objects([Obj("fixture", "Fixture", faces=[Face("side", "Side", photo=("P1",))])]))
+    settings = window.register_panes.register_settings
+    settings.load(load_settings(project))
+
+    def choose(dialog):
+        row = dialog.findChild(QListWidget).item(0)
+        assert row.text() == "Fixture"
+        row.setCheckState(Qt.Checked)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window, "run_dialog", choose)
+    settings.photo_exclusions.choose.click()
+    settings.apply_btn.click()
+
+    assert load_settings(project).registration.photogrammetry_exclude == ("fixture",)
