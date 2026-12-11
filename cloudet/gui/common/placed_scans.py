@@ -1,6 +1,7 @@
 """Prepare and display scans with an optional placement for each cloud."""
 
 from dataclasses import dataclass, replace
+from html import escape
 from pathlib import Path
 
 import numpy as np
@@ -144,7 +145,14 @@ class PlacedScans:
         content = self.content
         label = content.label if content is not None else ", ".join(self.scans_shown) or "select a row to see it here"
         prefix = "registered · " if content is None else content.caption_prefix
-        self.viewport.caption.setText(prefix + label)
+        caption = prefix + label
+        if content is not None and content.show_scan_legend and content.scan_colours:
+            swatches = "　".join(
+                f'<span style="color:{escape(colour)}">●</span>&nbsp;{escape(scan)}'
+                for scan, colour in content.scan_colours.items()
+            )
+            caption = f"<div>{escape(caption)}<br>{swatches}</div>"
+        self.viewport.caption.setText(caption)
 
     def _scene_data(self):
         content = self.content or SceneContent(fit=CameraFit.KEEP)

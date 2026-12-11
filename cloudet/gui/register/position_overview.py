@@ -55,11 +55,11 @@ class PositionOverview:
             omitted.update(missing)
             if representative is None:
                 continue
-            colour = view.colour(representative)
-            colours.update({scan.id: colour for scan in members if scan.id in matrices})
+            colours.update({scan.id: view.colour(scan.id) for scan in members if scan.id in matrices})
             points.extend(marks)
         show_position_scene(self.window, SceneContent(
             scans=tuple(colours), points=tuple(points), scan_colours=colours, fit=fit,
             label="All positions · cones × · stickers ● paired, ○ unpaired",
             retain_scans=frozenset(scan.id for scan in scans if scan.id in matrices),
+            show_scan_legend=True,
         ), omitted, preserve_scene=fit is CameraFit.KEEP)

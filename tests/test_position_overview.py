@@ -69,11 +69,30 @@ def test_shows_the_registered_scans_with_their_markers(overview):
 
 
 def test_uses_the_position_colour_for_each_member(overview):
-    overview_colours = overview.placed_view.content.scan_colours
     positions = overview.register_panes.scans_tab
     positions.tree.setCurrentItem(positions.nodes["position", "datum"])
-    assert overview_colours["a"] == overview_colours["a_second"] == overview.placed_view.content.uniform_scan_colour
-    assert overview_colours["b"] != overview_colours["a"]
+
+    content = overview.placed_view.content
+    assert set(content.scans) == {"a", "a_second"}
+    assert content.uniform_scan_colour == overview.placed_view.colour("a")
+
+
+def test_the_overview_colours_each_scan_separately(overview):
+    colours = overview.placed_view.content.scan_colours
+
+    assert len(set(colours.values())) == len(overview.placed_view.scans_shown)
+
+
+def test_the_legend_tracks_the_scans_on_display(overview, qtbot):
+    positions = overview.register_panes.scans_tab
+    caption = overview.view3d.caption
+    assert f'color:{overview.placed_view.colour("a_second")}' in caption.text()
+    assert "a_second" in caption.text()
+
+    click_visibility(qtbot, positions, "datum")
+
+    assert "a_second" not in caption.text()
+    assert overview.placed_view.colour("a_second") not in caption.text()
 
 
 def in_camera(view, point):

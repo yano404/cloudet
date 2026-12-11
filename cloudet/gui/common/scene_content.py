@@ -143,3 +143,4 @@ class SceneContent:
     caption_prefix: str = "registered · "
     display_result: str | None = None
     retain_scans: frozenset[str] = frozenset()
+    show_scan_legend: bool = False
