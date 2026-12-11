@@ -69,6 +69,12 @@ def test_shows_the_registered_scans_with_their_markers(overview):
     assert overview.register_panes.table.position_filter is None
 
 
+def test_overview_clouds_are_opaque(overview):
+    for scan in overview.placed_view.scans_shown:
+        actor, = overview.view3d.scene.actors_for("scan", scan)
+        assert actor.GetProperty().GetOpacity() == 1.0
+
+
 def test_uses_the_position_colour_for_each_member(overview):
     positions = overview.register_panes.scans_tab
     positions.tree.setCurrentItem(positions.nodes["position", "datum"])
