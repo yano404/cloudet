@@ -19,6 +19,8 @@ class ProjectFiles:
         self.window = window
         self.state = window.project_state
         self.presence = ProjectPresence()
+        self._display_records = {}
+        self._read_problems = {}
 
     def open_project(self, project_dir) -> bool:
         """Read or recover the project before publishing the open document."""
@@ -29,13 +31,36 @@ class ProjectFiles:
         self.presence.open(root, self._warn_project_open)
         try:
             recover_registration_on_open(root, editable=not self.read_only)
-        except InterruptedProjectUpdate as error:
+        except (InterruptedProjectUpdate, OSError, ValueError, KeyError, TypeError) as error:
             self.presence.read_only = True
             self.state.open(None)
-            self.window.status(str(error))
+            self.window.status(f"Could not recover the project records: {error}")
             return False
         self.state.open(root)
         return True
+
+    def read_for_view(self, record, load, *, default=None):
+        """Show the last readable value and retain the reason for a failed read."""
+        try:
+            value = load()
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.note_read_problem(record, error)
+            return self._display_records.get(record, default)
+        self._display_records[record] = value
+        self.note_read_problem(record, None)
+        return value
+
+    def note_read_problem(self, record, error) -> None:
+        """Keep a named read error until that record can be read again."""
+        if error is None:
+            self._read_problems.pop(record, None)
+        else:
+            self._read_problems[record] = str(error)
+        self.window.status_line.show_read_problems(self._read_problems)
+
+    def read_problem(self) -> str:
+        """Summarize unreadable project records for operations that rely on them."""
+        return "; ".join(f"{name}: {reason}" for name, reason in self._read_problems.items())
 
     @property
     def read_only(self) -> bool:
@@ -52,16 +77,21 @@ class ProjectFiles:
 
     def refresh_from_disk(self, *, precheck: bool = True, saved_settings=None, **changes) -> None:
         """Refresh the shared scan catalog, settings and registration from the project."""
-        from cloudet.data.store import load_settings
-        from cloudet.data.scans import ScanSet
-
         from cloudet.data.position_migration import load_position_catalog
+        from cloudet.data.references import load_references
+        from cloudet.data.scans import ScanSet
+        from cloudet.data.store import load_settings
+        from cloudet.register.overlaps import read_index
 
-        scans = load_position_catalog(self.state.view.root)
+        root = self.state.view.root
+        scans = self.read_for_view("scans.json", lambda: load_position_catalog(root))
         current = scans if scans is not None else ScanSet()
-        settings = saved_settings
-        if settings is None:
-            settings = load_settings(self.state.view.root, warn=self.window.status)
+        settings = self.read_for_view(
+            "settings.json", lambda: saved_settings or load_settings(root, warn=self.window.status),
+            default=self.state.view.settings,
+        )
+        self.read_for_view("references.json", lambda: load_references(root))
+        self.read_for_view("Overlaps index", lambda: read_index(Path(root), strict=True))
         self.reload_registration(scans=current, settings=settings, **changes)
         if precheck and self.window.registration.precheck_stale():
             self.window.registration.precheck_after_reload()
@@ -70,11 +100,7 @@ class ProjectFiles:
         """Publish the registration in use and any related project changes."""
         from cloudet.data.registration_files import load_registration
 
-        try:
-            registration = load_registration(self.state.view.root)
-        except (OSError, ValueError) as e:
-            registration = None
-            self.window.status(f"the registration cannot be read: {e}")
+        registration = self.read_for_view("transforms.json", lambda: load_registration(self.state.view.root))
         doc = registration or {}
         import numpy as np
 

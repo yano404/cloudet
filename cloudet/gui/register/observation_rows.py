@@ -76,16 +76,12 @@ def photo_sigma(p, file_sigma, params) -> str:
     return f"{params.photogrammetry_sigma_mm:g} (setting)"
 
 
-def sticker_pairs(root):
-    """Read active photogrammetry pairs indexed by sticker."""
-    try:
-        matches = load_matches(root)
-    except (OSError, ValueError):
-        matches = None
+def sticker_pairs(matches):
+    """Index the active photogrammetry pairs by sticker."""
     return {pair.marker: pair for pair in matches.used_pairs()} if matches is not None else {}
 
 
-def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) -> list[ObsRow]:
+def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None, read=None) -> list[ObsRow]:
     """Every observation of the project's inputs as a row; ``doc``: the adjustment whose residuals and tests are
     shown (None: before adjusting, those columns empty)."""
     root = Path(root)
@@ -96,19 +92,31 @@ def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None) 
     def position_ids(*scan_ids):
         return tuple(dict.fromkeys(scans.get(scan).position_key for scan in scan_ids if scans is not None and scan in scans))
 
-    rows, seen = _marker_rows(root, params, doc, scans, positions, position_ids)
-    rows.extend(_photo_rows(root, params, doc, seen, position_ids))
-    rows.extend(_overlap_rows(root, params, doc, scans, positions, position_ids))
+    def read_input(record, load, default=None):
+        if read is not None:
+            return read(record, lambda: load(root), default=default)
+        return load(root)
+
+    markers = read_input("markers.json", load_markers)
+    matches = read_input("photogrammetry_matches.json", load_matches)
+    points = read_input("photogrammetry.json", load_photogrammetry)
+    excluded = read_input("excluded_edges.json", load_edge_exclusions, [])
+    photo_exclusions = {}
+    if params.photogrammetry_exclude:
+        photo_exclusions = read_input(
+            "Photogrammetry exclusions", lambda folder: excluded_photo_points(folder, params.photogrammetry_exclude), {}
+        )
+    rows, seen = _marker_rows(params, doc, scans, positions, position_ids, markers, sticker_pairs(matches))
+    rows.extend(_photo_rows(params, doc, seen, position_ids, points, matches, photo_exclusions))
+    rows.extend(_overlap_rows(root, params, doc, scans, positions, position_ids, excluded))
     return rows
 
 
-def _marker_rows(root, params, doc, scans, positions, position_ids):
+def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_marker):
     rows = []
     fitted = {(obs["scan"], obs["marker"]): obs for obs in doc.get("observations", [])}
-    ms = load_markers(root)
-    pairs_by_marker = sticker_pairs(root)
     seen: dict[str, list[str]] = {}
-    for o in ms.observations if ms is not None else ():
+    for o in markers if markers is not None else ():
         owner = observation_owner(scans, o, representatives=positions)
         if o.use:
             seen.setdefault(o.marker, []).append(o.scan)
@@ -122,7 +130,7 @@ def _marker_rows(root, params, doc, scans, positions, position_ids):
         else:
             kind, used = "cone", params.use_cones
             sigma = (f"{o.sigma_mm:g} (file)" if o.sigma_mm is not None else
-                     f"{ms.sigma_mm:g} (file default)" if ms.sigma_mm is not None else "— (none)")
+                     f"{markers.sigma_mm:g} (file default)" if markers.sigma_mm is not None else "— (none)")
         status = "use" if o.use and used else "not used (setting)" if o.use else "left out"
         switchable, note_editable = True, True
         if kind == "sticker":
@@ -158,20 +166,11 @@ def _marker_rows(root, params, doc, scans, positions, position_ids):
     return rows, seen
 
 
-def _photo_rows(root, params, doc, seen, position_ids):
+def _photo_rows(params, doc, seen, position_ids, points, matches, photo_exclusions):
     rows = []
-    try:
-        points = load_photogrammetry(root)
-    except (OSError, ValueError):
-        points = None
-    try:
-        matches = load_matches(root)
-    except (OSError, ValueError):
-        matches = None
     used_pairs = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
     excl_pairs = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
     fitted_photo = {p["name"]: p for p in (doc.get("photogrammetry") or {}).get("points", [])}
-    left_out = excluded_photo_points(root, params.photogrammetry_exclude)
     for pt in points.points if points is not None else ():
         pair = used_pairs.get(pt.name)
         marker = pair.marker if pair is not None else None
@@ -182,8 +181,8 @@ def _photo_rows(root, params, doc, seen, position_ids):
             status = "left out (match excluded)"
         elif pair is None:
             status = "no sticker"
-        elif pt.name in left_out:
-            status = f"left out ({left_out[pt.name]})"
+        elif pt.name in photo_exclusions:
+            status = f"left out ({photo_exclusions[pt.name]})"
         elif not params.use_photogrammetry:
             status = "not used (setting)"
         else:
@@ -194,7 +193,7 @@ def _photo_rows(root, params, doc, seen, position_ids):
         target = f"{pt.name} · xyz" + (f" ↔ {marker or (excl.marker if excl else '')}" if (marker or excl) else "")
         # switched here: its pair with a sticker (used / excluded); a point without a pair, set use: false in the
         # file or from a group left out in the settings cannot be (status says why)
-        switchable = pt.use and (pair is not None or excl is not None) and pt.name not in left_out
+        switchable = pt.use and (pair is not None or excl is not None) and pt.name not in photo_exclusions
         use_now = status == "use" or (status == "not used (setting)")
         note = (excl.note if excl is not None else pair.note if pair is not None else "") or ""
         rows.append(ObsRow("photogrammetry", ", ".join(short_scan(s) for s in scans_of) or "—", target,
@@ -208,13 +207,9 @@ def _photo_rows(root, params, doc, seen, position_ids):
     return rows
 
 
-def _overlap_rows(root, params, doc, scans, positions, position_ids):
+def _overlap_rows(root, params, doc, scans, positions, position_ids, exclusions):
     rows = []
     in_doc = {(e["source"], e["target"]): e for e in doc.get("edges", [])}
-    try:
-        exclusions = load_edge_exclusions(root)
-    except (OSError, ValueError):
-        exclusions = []
     left = {e.pair: e for e in exclusions}
     edges = edges_mod.load_edges(root, scans)
     for (a, b), rec in (edges.records.items() if edges is not None else ()):

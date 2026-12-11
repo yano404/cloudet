@@ -6,7 +6,7 @@ from contextlib import nullcontext
 import traceback
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QLabel, QMessageBox
 
 from .errors import UserError, report_exception
 
@@ -23,6 +23,19 @@ class WindowStatus:
     def __init__(self, bar):
         self.bar = bar
         self.owner = None
+        self._read_warning = None
+
+    def show_read_problems(self, problems) -> None:
+        """Keep file read problems visible while operation messages come and go."""
+        if self._read_warning is None:
+            if not problems:
+                return
+            self._read_warning = QLabel()
+            self._read_warning.setTextFormat(Qt.PlainText)
+            self.bar.addPermanentWidget(self._read_warning)
+        self._read_warning.setText("Could not read: " + ", ".join(problems) if problems else "")
+        self._read_warning.setToolTip("\n".join(f"{name}: {reason}" for name, reason in problems.items()))
+        self._read_warning.setVisible(bool(problems))
 
     def show(self, message, timeout=0, *, owner=None, after=None) -> bool:
         """Publish a message, optionally replacing only the indicated job's message."""

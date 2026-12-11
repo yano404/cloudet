@@ -212,11 +212,16 @@ def edge_key(params: RegistrationParams) -> dict:
     return {k: getattr(params, "icp_block_mm" if k == "block_mm" else k) for k in EDGE_KEYS}
 
 
-def read_index(root: Path) -> dict | None:
+def read_index(root: Path, *, strict: bool = False) -> dict | None:
+    """Read the overlap index, optionally reporting damage to a caller that displays it."""
     path = edges_dir(root) / "index.json"
     try:
         doc = load_payload(path, EDGES)
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError):
+        if strict:
+            raise
         return None
     return doc if isinstance(doc, dict) and doc.get("version") == EDGES_VERSION else None
 

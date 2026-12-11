@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMainWindow, QPushButton
 from cloudet.data.project_state import ProjectState
 from cloudet.data.scan_projects import create_empty_project, project_folder
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.messages import WindowActions
+from cloudet.gui.common.messages import WindowActions, show_status
 
 # Leave room around the project controls at first launch.
 _WELCOME_SIZE = (640, 400)
@@ -58,7 +58,11 @@ class ProjectWindows:
         else:
             root = Path(folder).expanduser()
             root.mkdir(parents=True, exist_ok=True)
-            self.current = self._window_type(root, projects=self)
+            try:
+                self.current = self._prepare(root, None, None)
+            except UserError as error:
+                self.current = _WelcomeWindow(self.choose)
+                show_status(self.current.statusBar(), str(error))
             self._open_startup_cloud()
         self.current.show()
 
@@ -105,7 +109,7 @@ class ProjectWindows:
             reason = successor.statusBar().currentMessage()
             self._dispose_prepared(successor)
             raise UserError(reason or "The project could not be opened.")
-        if current.project_state.view.root is not None:
+        if current is not None and current.project_state.view.root is not None:
             successor.setGeometry(current.geometry())
             if current.isMaximized():
                 successor.setWindowState(successor.windowState() | Qt.WindowMaximized)

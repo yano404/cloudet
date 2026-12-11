@@ -43,10 +43,10 @@ class RegistrationCommands:
         root = self.window.project_state.view.root
         if root is None:
             return
-        if message := pending_export_message(root):
+        if message := self.window.files.read_problem() or pending_export_message(root):
             self.precheck_key = None
             self._precheck_submitted = None
-            self.window.project_state.request("precheck", versions=("pending sticker export",))
+            self.window.project_state.request("precheck", versions=(message,))
             self.window.register_panes.summary.set_blocker(message)
             self.window.status(message)
             return

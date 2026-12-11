@@ -135,12 +135,14 @@ class ObjectsTab(ObjectActions):
 
     def _apply_objects(self, request, worker):
         if worker.error is not None:
-            self.objs = self.refs = self._loaded = None
-            clear_tree(self.tree)
-            self.items.clear()
+            self.win.files.note_read_problem("Objects", worker.error)
+            if self._loaded is None:
+                clear_tree(self.tree)
+                self.items.clear()
             self.summary.setText(f"the objects cannot be read: {worker.error}")
             self.win.status(f"Objects not read: {worker.error}", after=request)
             return
+        self.win.files.note_read_problem("Objects", None)
         self._display(worker.result)
         if self._is_active():
             self.win.status("Objects ready", after=request)

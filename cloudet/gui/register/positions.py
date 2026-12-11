@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QAbstractItemView, QGridLayout, QLabel, QPushButto
 from cloudet.gui.register.observation_rows import sticker_pairs
 from cloudet.gui.register.overlap_rows import overlap_rows
 from cloudet.data.markers import load_markers
+from cloudet.data.photogrammetry import load_matches
 from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
@@ -34,15 +35,14 @@ class PositionMembership:
     stickers: dict
 
     @classmethod
-    def read(cls, root, scans):
-        """Read the project observations and their photogrammetry pairs."""
-        markers = load_markers(root)
+    def from_observations(cls, scans, markers, matches):
+        """Group the displayed observations and photogrammetry pairs by position."""
         stickers = {}
         for observation in markers or ():
             if observation.kind == "sticker" and observation.scan in scans:
                 position = scans.get(observation.scan).position_key
                 stickers.setdefault(position, {}).setdefault(observation.marker, []).append(observation)
-        return cls(cone_files(markers, scans), sticker_pairs(root), stickers)
+        return cls(cone_files(markers, scans), sticker_pairs(matches), stickers)
 
 class Positions:
     """Coordinate the Positions page and dispatch selection to its cards."""
@@ -112,22 +112,22 @@ class Positions:
             button.setEnabled(not self.win.files.read_only)
 
         root = self.win.project_state.view.root
-        self.edges = load_edges_for_browser(root, self.win.project_state.view.scans)
-        try:
-            self.exclusions = load_edge_exclusions(root)
-            bad = ""
-        except (OSError, ValueError) as e:
-            self.exclusions, bad = [], f" The overlaps left out cannot be read ({e}): Adjust will refuse."
-        self.rows = overlap_rows(self.edges, self.win.project_state.view.settings.registration, self.exclusions, self.win.project_state.view.registration,
-                                 positions=self.win.project_state.view.scans.position_representatives())
-        self.membership = PositionMembership.read(root, self.win.project_state.view.scans)
+        files = self.win.files
+        scans = self.win.project_state.view.scans
+        self.edges = files.read_for_view("Overlaps", lambda: load_edges_for_browser(root, scans))
+        self.exclusions = files.read_for_view("excluded_edges.json", lambda: load_edge_exclusions(root), default=[])
+        self.rows = overlap_rows(self.edges, self.win.project_state.view.settings.registration, self.exclusions,
+                                 self.win.project_state.view.registration, positions=scans.position_representatives())
+        markers = files.read_for_view("markers.json", lambda: load_markers(root))
+        matches = files.read_for_view("photogrammetry_matches.json", lambda: load_matches(root))
+        self.membership = PositionMembership.from_observations(scans, markers, matches)
         self.win.position_visibility.load(root)
-        self._describe(bad)
+        self._describe()
         if not self.index.fill(self.win.project_state.view.scans, self.membership, self.rows, self.win.files.read_only,
                                self.win.position_visibility.includes):
             self.selected(None)
 
-    def _describe(self, bad):
+    def _describe(self):
         scans = self.win.project_state.view.scans
         n_used = sum(r.used_next for r in self.rows)
         n_ex = sum(r.excluded for r in self.rows)
@@ -143,7 +143,7 @@ class Positions:
                    if self.win.project_state.view.settings.registration.use_edges
                    and overlap_settings_changed(self.win.project_state.view.root, self.win.project_state.view.settings.registration) else "",
                    "Overlap use is off in the settings." if not self.win.project_state.view.settings.registration.use_edges else "",
-                   f"{n_diff} treated otherwise by the solution shown" if n_diff else "", bad.strip()]
+                   f"{n_diff} treated otherwise by the solution shown" if n_diff else ""]
         self.summary.setText("\n".join(filter(None, notices)))
 
     def _edit_position(self, item, col):

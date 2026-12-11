@@ -133,10 +133,13 @@ class ObservationsTable:
             return
         doc, label = win.files.shown_doc()
         try:
-            rows = observation_rows(win.project_state.view.root, win.project_state.view.settings.registration, doc, scans=win.project_state.view.scans)
+            rows = observation_rows(win.project_state.view.root, win.project_state.view.settings.registration, doc,
+                                    scans=win.project_state.view.scans, read=win.files.read_for_view)
         except (OSError, ValueError) as e:
             rows = []
-            win.status(f"the observations cannot be read: {e}")
+            win.files.note_read_problem("Observations", e)
+        else:
+            win.files.note_read_problem("Observations", None)
         pid = self.position_filter
         label_text = (win.project_state.view.scans.position_name(pid) or "Not in a position") if pid is not None else ""
         self.position_caption.setText(f"filtered: {label_text}" if label_text else "")

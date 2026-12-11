@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.common.tree_updates import (
-    clear_tree, current_tree_key, rebuild_tree, restore_selected_rows, select_tree_key,
+    current_tree_key, rebuild_tree, restore_selected_rows, select_tree_key,
 )
 from cloudet.gui.common.errors import UserError
 
@@ -135,10 +135,11 @@ class SolutionsTab:
             self.sols = load_solutions(root)
             self.names = solution_names(root)
         except (OSError, ValueError, KeyError) as e:
-            clear_tree(self.tree)
+            self.win.files.note_read_problem("Solutions", e)
             self.note.setText(f"the solutions cannot be read: {e}")
             self.note.show()
             return
+        self.win.files.note_read_problem("Solutions", None)
         self.note.hide()
         used = measure_solution(root, self.sols)
         t = self.tree

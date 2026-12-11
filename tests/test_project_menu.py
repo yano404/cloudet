@@ -5,7 +5,7 @@ from threading import Event
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLineEdit, QMenuBar, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QWidget
 
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
@@ -77,6 +77,41 @@ def test_opens_a_saved_project(windows, tmp_path, monkeypatch):
     assert windows.current.project_state.view.root == folder.resolve()
 
 
+@pytest.mark.parametrize("record", [
+    "scans.json", "settings.json", "registration/markers.json", "objects/references.json",
+    "registration/photogrammetry.json", "registration/photogrammetry_matches.json",
+    "registration/transforms.json", "registration/edges/index.json", "objects/objects.json",
+])
+def test_launch_displays_an_unreadable_record(windows, tmp_path, qtbot, record):
+    save_scans(tmp_path, ScanSet())
+    path = tmp_path / record
+    path.parent.mkdir(parents=True, exist_ok=True)
+    damaged = b'{"incomplete":'
+    path.write_bytes(damaged)
+    windows.start(tmp_path)
+    window = windows.current
+
+    def has_notice():
+        return any(label.isVisible() and label.text().startswith("Could not read:") and path.name in label.toolTip()
+                   for label in window.statusBar().findChildren(QLabel))
+
+    assert window.isVisible() and window.project_state.view.root == tmp_path.resolve()
+    qtbot.waitUntil(has_notice)
+    window.status("Operation finished")
+    assert has_notice()
+    assert path.read_bytes() == damaged
+
+
+def test_open_project_accepts_a_damaged_scan_catalog(windows, tmp_path, monkeypatch):
+    windows.start(None)
+    (tmp_path / "scans.json").write_text("{")
+
+    choose(windows, tmp_path, monkeypatch, "Open Project…")
+
+    assert windows.current.project_state.view.root == tmp_path.resolve()
+    assert any("scans.json" in label.text() for label in windows.current.statusBar().findChildren(QLabel))
+
+
 def test_refuses_a_directory_without_a_scan_catalog(windows, tmp_path, monkeypatch):
     windows.start(None)
     welcome = windows.current
@@ -130,7 +165,9 @@ def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edite
     window, group = edited_mark
     target = tmp_path / "target"
     save_scans(target, ScanSet())
-    (target / "scans.json").write_text("{")
+    pending = target / ".cloudet-update"
+    pending.mkdir()
+    (pending / "manifest.json").write_text("{")
     decisions = []
 
     def discard(dialog):
