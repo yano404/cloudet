@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
-from test_objects import _sample_objects
+from object_samples import sample_objects
 from cloudet.register.reference_points import (
     apply_rows,
     check_rows,
@@ -187,7 +187,7 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
            "ZBL1D11": (200, -50, 1000), "ZBL1D12": (400, -50, 1000), "ZBL1D13": (400, 50, 1000),
            "ZBL1D14": (200, 50, 1000), "ZBL1D21": (260, 0, 1024), "ZBL1D22": (340, 0, 1024)}
     pts = {k: np.asarray(v, float) for k, v in pts.items()}
-    objs = _sample_objects(pts)
+    objs = sample_objects(pts)
     objs.objects = objs.objects[:2]
     view = SimpleNamespace(objects=objs, photo=pts, notes=[], mark_sources={})
     I = Similarity(np.eye(3), np.zeros(3))
