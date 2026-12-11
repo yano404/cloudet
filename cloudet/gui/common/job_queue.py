@@ -1,5 +1,7 @@
 """Run requests off thread and deliver current results outside an edit."""
 
+from __future__ import annotations
+
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -47,6 +49,7 @@ class _Request:
     current: Callable | None
     on_outdated: Callable | None
     label: str
+    saved: _SavedResult | None
 
 
 @dataclass(frozen=True)
@@ -58,7 +61,8 @@ class _Ticket:
 @dataclass(frozen=True, eq=False)
 class _SavedResult:
     inputs: object
-    value: object
+    result: object
+    error = None
 
 
 class JobRequests:
@@ -124,7 +128,9 @@ class JobRequests:
         if self._began is not None:
             self._began(inputs)
         calculate = self._calculate(inputs)
-        self.worker = self._start_worker(inputs, calculate, lambda worker: self._complete(ticket, worker))
+        worker = self._start_worker(inputs, calculate, lambda worker: self._complete(ticket, worker))
+        if self._order.running is ticket:
+            self.worker = worker
 
     def _complete(self, ticket, worker):
         self.worker = None
@@ -176,9 +182,12 @@ class JobQueue:
         return self._project.accepts(inputs) and (versions is None or inputs.versions == versions())
 
     def latest(self, purpose, calculate, adopt, *, current=None, began=None, discarded=None,
-               remember=None, finished=None, report_as=None, label=None):
+               remember=None, finished=None, report_as=None, label=None, retained=None):
         """Create a request lane with shared replacement, validation and delivery rules."""
         def start(inputs, compute, done):
+            if retained is not None and (saved := retained(inputs)) is not None:
+                self._deliver_when_ready(partial(done, saved), purpose)
+                return None
             title = label(inputs) if label is not None else report_as
             return self.launch(purpose, compute, done, report_as=report_as, label=title)
 
@@ -199,31 +208,22 @@ class JobQueue:
                 JobPurpose.REQUEST, lambda request: request.calculate, self._publish,
                 current=self._named_current, discarded=self._named_discarded,
                 finished=self._named_finished, report_as=name, label=lambda request: request.label,
+                retained=lambda request: request.saved,
             )
             self._named[name] = lane
         if lane.worker is not None and not queue:
             raise UserError(f"{name} is running already")
         if inputs is None:
             inputs = self._project.request(name)
+        saved = None
         if reuse:
             results = self._saved.setdefault(name, deque(maxlen=_RETAINED_RESULTS_PER_COMMAND))
             saved = next((result for result in reversed(results) if result.inputs == inputs), None)
-            if saved is not None and self.accepts(inputs, versions) and (
-                    current is None or current()):
-                lane.cancel()
-                results.remove(saved)
-                results.append(saved)
-                try:
-                    done(saved.value)
-                finally:
-                    if on_finished is not None:
-                        on_finished()
-                return
             done = partial(self._save_result, results, inputs, done)
         idle = lane.worker is None
         label = computing_title(_COMMAND_TITLES.get(name, name), self._status()[1])
         lane.request(_Request(calculate, done, inputs, on_finished, on_error, error_label or name,
-                              versions, current, on_outdated, label))
+                              versions, current, on_outdated, label, saved))
         if idle:
             self._changed()
 
@@ -231,6 +231,9 @@ class JobQueue:
     def _save_result(results, inputs, done, value):
         done(value)
         if value is not None:
+            previous = next((result for result in results if result.inputs == inputs), None)
+            if previous is not None:
+                results.remove(previous)
             results.append(_SavedResult(inputs, value))
 
     def _named_current(self, request):
@@ -291,20 +294,22 @@ class JobQueue:
         if self.sequence.busy or self._edit_depth:
             return
         completed, self._completed = self._completed, []
-        for worker, done in completed:
-            self._finish(worker, done, JobPurpose.REQUEST)
+        for done, purpose, cleanup in completed:
+            self._deliver_when_ready(done, purpose, cleanup)
 
     def _finish(self, worker, done, purpose):
-        if not self._closed():
-            if (self.sequence.busy or self._edit_depth) and purpose not in _DELIVER_DURING_EDIT:
-                self._completed.append((worker, done))
-                return
-            try:
+        self._deliver_when_ready(done, purpose, worker.deleteLater)
+
+    def _deliver_when_ready(self, done, purpose, cleanup=None):
+        if not self._closed() and (self.sequence.busy or self._edit_depth) and purpose not in _DELIVER_DURING_EDIT:
+            self._completed.append((done, purpose, cleanup))
+            return
+        try:
+            if not self._closed():
                 self._deliver(done)
-            finally:
-                worker.deleteLater()
-        else:
-            worker.deleteLater()
+        finally:
+            if cleanup is not None:
+                cleanup()
 
     def close(self):
         """Stop the project's work and wait for it before releasing the window."""

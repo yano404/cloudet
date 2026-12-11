@@ -169,3 +169,48 @@ def test_equal_inputs_keep_the_identity_of_the_running_request(work, qtbot):
         assert lane.request(second_inputs) is first_inputs
 
     qtbot.waitUntil(lambda: lane.worker is None)
+
+
+def test_reused_result_waits_until_editing_ends(work, qtbot):
+    queue, state, _ = work
+    inputs = state.request("look", versions=("original",))
+    applied = []
+    queue.submit("look", lambda _: 1, applied.append, inputs=inputs, reuse=True)
+    qtbot.waitUntil(lambda: not queue.active)
+
+    with queue.editing():
+        queue.submit("look", lambda _: 2, applied.append, inputs=inputs, reuse=True)
+        assert applied == [1]
+
+    assert applied == [1, 1]
+
+
+def test_reused_result_checks_version_after_editing_ends(work, qtbot):
+    queue, state, _ = work
+    versions = ["original"]
+    inputs = state.request("look", versions=tuple(versions))
+    applied = []
+    queue.submit("look", lambda _: 1, applied.append, inputs=inputs, reuse=True)
+    qtbot.waitUntil(lambda: not queue.active)
+
+    with queue.editing():
+        queue.submit("look", lambda _: 2, applied.append, inputs=inputs, reuse=True,
+                     versions=lambda: tuple(versions))
+        versions[0] = "changed"
+
+    assert applied == [1]
+
+
+def test_reused_result_is_not_delivered_after_close(work, qtbot):
+    queue, state, closed = work
+    inputs = state.request("look")
+    applied = []
+    queue.submit("look", lambda _: 1, applied.append, inputs=inputs, reuse=True)
+    qtbot.waitUntil(lambda: not queue.active)
+
+    with queue.editing():
+        queue.submit("look", lambda _: 2, applied.append, inputs=inputs, reuse=True)
+        closed.set()
+        queue.close()
+
+    assert applied == [1]
