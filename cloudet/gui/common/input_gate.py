@@ -60,6 +60,9 @@ class InputGate(QObject):
 
     def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
         if event.type() in _USER_INPUT and self._owns(obj):
+            if event.type() == QEvent.Close:
+                # Qt hides the window if the consumed close event is still accepted.
+                event.ignore()
             if self.on_drop is not None:
                 self.on_drop()
             return True

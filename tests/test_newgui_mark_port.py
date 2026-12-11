@@ -23,6 +23,34 @@ def test_a_late_mark_display_result_cannot_draw_after_close(mark_window, monkeyp
     host.publish_view()
 
 
+def test_close_during_scan_load_leaves_the_window_open(mark_window, qtbot, monkeypatch):
+    from threading import Event
+
+    from cloudet.gui.mark import scans
+
+    read_cloud = scans.read_cloud_for_browser
+    started, release = Event(), Event()
+
+    def held_read(*args, **kwargs):
+        started.set()
+        assert release.wait(timeout=10)
+        return read_cloud(*args, **kwargs)
+
+    monkeypatch.setattr(scans, "read_cloud_for_browser", held_read)
+    tree = mark_window.mark_page.groups_panel.tree
+    second = tree.topLevelItem(1)
+    try:
+        tree.itemDoubleClicked.emit(second, 0)
+        qtbot.waitUntil(started.is_set)
+
+        assert not mark_window.close()
+        assert mark_window.isVisible()
+        assert not mark_window.closed
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: not mark_window.job_queue.sequence.busy)
+
+
 def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QPushButton
