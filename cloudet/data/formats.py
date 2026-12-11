@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from uuid import NAMESPACE_URL, uuid5
 
 from cloudet.data.record_validation import validate_record_payload
 from cloudet.data.records import RecordFormat, read_record, write_record
@@ -70,22 +69,6 @@ _AXES = {
 
 def _coordinates(doc, name, *, reverse=False):
     result = dict(doc)
-    if name == "cloudet.named_faces":
-        rows = result.get("faces")
-        if reverse and isinstance(rows, list):
-            result["faces"] = {row["label"]: row["members"] for row in rows}
-            settings = {row["label"]: row["settings"] for row in rows if row.get("settings")}
-            if settings:
-                result["settings"] = settings
-            result["face_ids"] = {row["label"]: row["id"] for row in rows}
-        if not reverse and isinstance(rows, dict):
-            ids = result.pop("face_ids", {})
-            settings = result.pop("settings", {})
-            result["faces"] = [
-                {"id": ids.get(label) or uuid5(NAMESPACE_URL, f"cloudet:named-face:{label}").hex,
-                 "label": label, "members": members, "settings": settings.get(label, {})}
-                for label, members in rows.items()
-            ]
     if name == "cloudet.mark_group":
         result = _group_geometry(result, reverse)
     elif name == "cloudet.geometry":
