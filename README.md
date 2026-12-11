@@ -37,6 +37,9 @@ cloudet ~/surveys/proj1 --cloud /path/to/scan.ply
 # Constructive geometry reduction (saved fits + recipe → analysis parameters)
 cloudet reduce ~/surveys/proj1 --recipe recipe.json -o geometry.json
 
+# Export the active measured dimensions as JSON
+cloudet measure export ~/surveys/proj1 dimensions.json
+
 # Convert text point clouds (x,y,z per line) to double-precision PLY
 cloudet convert scan_1.txt scan_2.txt -o ply/
 ```

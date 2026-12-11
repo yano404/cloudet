@@ -361,6 +361,13 @@ class NewWindow(QMainWindow):
         paths, _ = QFileDialog.getOpenFileNames(self, title, str(self.project_state.view.root or ""), filters)
         return paths
 
+    def ask_save_file(self, title: str, destination, filters: str) -> str:
+        """Ask where to write an export (empty when the user cancels)."""
+        from PySide6.QtWidgets import QFileDialog
+
+        path, _ = QFileDialog.getSaveFileName(self, title, str(destination), filters)
+        return path
+
     def run_dialog(self, dlg) -> int:
         """Every dialog of the new window goes through here (tests answer it)."""
         return dlg.exec()

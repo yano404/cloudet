@@ -6,6 +6,7 @@ import sys
 import numpy as np
 
 from cloudet.measure.face_covariance import FACE_COMPONENTS, covariance_parts_of_source, face_standard_errors
+from cloudet.measure.measure_export import export_measure
 from cloudet.measure.measure_records import compare_measure_results
 from cloudet.measure.source_comparison import SIGNIFICANCE
 from cloudet.measure.survey_workflow import run_survey
@@ -126,6 +127,7 @@ def build_measure_parser() -> argparse.ArgumentParser:
     compare = commands.add_parser("compare", help="check the agreement of face sources")
     build = commands.add_parser("build", help="construct and measure geometry from faces")
     diff = commands.add_parser("diff", help="compare recorded results from two solutions")
+    export = commands.add_parser("export", help="write the recorded dimensions and selected constructions as JSON")
     for command in (faces, compare, build):
         command.add_argument("project")
         command.add_argument("--solution", default="", help="read this saved adjustment instead of the current one")
@@ -134,6 +136,10 @@ def build_measure_parser() -> argparse.ArgumentParser:
     diff.add_argument("project")
     diff.add_argument("first")
     diff.add_argument("second")
+    export.add_argument("project")
+    export.add_argument("output", help="destination JSON file")
+    export.add_argument("--solution", default="", help="export this saved adjustment instead of the current one")
+    export.add_argument("--item", action="append", help="include this quantity ID; may be repeated")
     return parser
 
 
@@ -142,6 +148,10 @@ def run_measure(args) -> int:
     try:
         if args.command == "diff":
             _print_differences(args.project, args.first, args.second)
+            return 0
+        if args.command == "export":
+            output = export_measure(args.project, args.output, solution=args.solution, chosen=args.item)
+            print(f"Exported: {output}")
             return 0
         run = run_survey(args.project, solution=args.solution, recipe_path=getattr(args, "recipe", None),
                          required_face=getattr(args, "face", None))

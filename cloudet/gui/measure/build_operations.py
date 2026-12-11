@@ -9,9 +9,11 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.measure.assembly_panes import BuildPane, DimensionsPane
 from cloudet.gui.measure.build_forms import DisplayFrameDialog, OperationDialog
 from cloudet.gui.measure.centre_size_dialog import CentreSizeDialog
+from cloudet.gui.measure.measure_export_dialog import MeasureExportDialog
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.centre_size_recipe import add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, bind_choice, recipe_from_result
+from cloudet.measure.measure_export import default_measure_export_name, export_choices, export_measure
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import refit_active_survey, run_survey, save_survey_recipe
 
@@ -33,6 +35,7 @@ class BuildOperations:
         self.build.measure_faces.connect(lambda: self._guard(self.measure_faces))
         self.build.centre_and_size.connect(lambda: self._guard(self.centre_and_size))
         self.build.table.quantity_chosen.connect(self.page.show_construction)
+        self.dimensions.export.clicked.connect(lambda: self._guard(self.export))
 
     def _guard(self, function):
         self.window.guard(function, workspace="measure")
@@ -137,6 +140,31 @@ class BuildOperations:
         dialog = CentreSizeDialog(self.window, owner, choices, previous)
         if self.window.run_dialog(dialog) == QDialog.Accepted:
             self._save(add_centre_sizes(recipe, owner.id, owner.name, dialog.pairs()))
+
+    def export(self):
+        """Choose the user's JSON and let the CLI's exporter write it."""
+        record = self.record
+        if record is None or not record.is_current:
+            raise UserError("Measure the current faces before exporting.")
+        root = self.window.project_state.view.root
+        previous = record.body["assembly"]["recipe"].get("export") or ()
+        dialog = MeasureExportDialog(self.window, export_choices(record), previous)
+        if self.window.run_dialog(dialog) != QDialog.Accepted:
+            return
+        name = default_measure_export_name(root, record)
+        path = self.window.ask_save_file("Export Measure results", root / name, "JSON files (*.json)")
+        if path:
+            self.window.status_now("Exporting Measure results …", workspace="measure")
+            self.window.run_steps("Export Measure results", self._export_steps(root, path, record, dialog.marked()),
+                                  workspace="measure")
+
+    def _export_steps(self, root, path, record, chosen):
+        try:
+            output = yield partial(export_measure, root, path, expected=record, chosen=chosen)
+        except (OSError, ValueError) as error:
+            self.window.status(f"Export could not finish: {error}", workspace="measure")
+            return
+        self.window.status(f"Measure results exported to {output.name}.", workspace="measure")
 
     def _save(self, recipe, *, show_frame=None):
         root = self.window.project_state.view.root

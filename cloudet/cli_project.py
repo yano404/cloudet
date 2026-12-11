@@ -15,7 +15,7 @@ def _changes_project(command, args) -> bool:
     if command == "register":
         return not args.report or args.adjust_only or args.force or args.check or args.restore_previous
     if command == "measure":
-        return args.command != "diff"
+        return args.command not in ("diff", "export")
     if command == "edge-exclusions":
         return args.action != "list"
     if command == "photogrammetry":
@@ -47,6 +47,8 @@ def _outputs(command, args) -> tuple[Path, ...]:
         redirected = tuple(child for child in list_dir(directory) if child.is_symlink()) if directory.is_dir() else ()
         return directory, *redirected
     if command == "faces" and args.cmd == "recipe":
+        return (Path(args.output),)
+    if command == "measure" and args.command == "export":
         return (Path(args.output),)
     if command in ("evaluate-faces", "photogrammetry") and getattr(args, "json", None):
         return (Path(args.json),)

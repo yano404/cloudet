@@ -158,7 +158,12 @@ class DimensionsPane(QWidget):
         layout = QVBoxLayout(self)
         self.heading = QLabel()
         self.heading.setWordWrap(True)
-        layout.addWidget(self.heading)
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(self.heading, 1)
+        self.export = QPushButton("Export…")
+        self.export.setEnabled(False)
+        toolbar.addWidget(self.export)
+        layout.addLayout(toolbar)
         self.table = AssemblyTable()
         layout.addWidget(self.table, 1)
 
@@ -167,3 +172,4 @@ class DimensionsPane(QWidget):
         dimensions = [row for row in rows if row.measurement]
         self.table.fill(dimensions, any("assumed_error" in row.uncertainty for row in dimensions))
         self.heading.setText("Measured distances and angles" if dimensions else "Choose a measurement in Build.")
+        self.export.setEnabled(any(row.measurement or row.geometry is not None for row in rows))

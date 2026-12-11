@@ -138,6 +138,11 @@ def read_measure_result(project, solution: SurveySolution):
     return _read_measure_record(project, solution).body
 
 
+def read_recorded_survey(project, selection) -> RecordedSurvey:
+    """Load a selected saved result as it was recorded for that adjustment."""
+    return _read_measure_record(project, select_recorded_solution(project, selection))
+
+
 def load_active_survey(project) -> RecordedSurvey | None:
     """Look up the active result and check the versions it was calculated from."""
     with project_reader(project), capture_reads() as reads:

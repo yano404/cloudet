@@ -1,6 +1,6 @@
 """Read the values, units and uncertainty components of a recorded assembly."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import radians
 
 import numpy as np
@@ -124,16 +124,19 @@ def assembly_rows(record, *, include_helpers=False):
     estimates = {row["id"]: row for row in assembly["measurements"]}
     rows = []
     hidden = set()
+    names = {}
     for shortcut in recipe.get("centre_sizes", {}).values():
         centres, used = _centre_rows(shortcut, assembly["points"], estimates, frame)
         rows.extend(centres)
         hidden.update(used)
+        names.update((row.identity, row.name) for row in centres if row.kind == "centre" and row.values)
     if include_helpers:
-        hidden = set()
-        rows = [row for row in rows if not row.measurement]
+        rows = [row for row in rows if row.measurement]
+        hidden = {row.identity for row in rows}
     for kind in ("plane", "line", "point"):
         for identity, value in assembly[kind + "s"].items():
             if identity not in hidden and identity not in recipe.get("faces", {}):
-                rows.append(_geometry_row(identity, value, kind, frame))
+                row = _geometry_row(identity, value, kind, frame)
+                rows.append(replace(row, name=names[identity]) if identity in names else row)
     rows.extend(_measurement_row(value) for name, value in estimates.items() if name not in hidden)
     return tuple(rows)

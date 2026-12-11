@@ -1,9 +1,12 @@
 """Exercise the Build controls through the shared survey entry point."""
 
+import json
+
 import pytest
 import numpy as np
 from PySide6.QtWidgets import QDialog
 
+from cloudet.cli import main
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
@@ -95,3 +98,25 @@ def test_picking_in_display_axes_uses_the_survey_ray(assembly, qtbot, monkeypatc
     ray = page.survey_ray()
 
     np.testing.assert_allclose(np.stack((ray.origin, ray.direction, ray.up)), np.stack((origin, direction, up)), atol=1e-12)
+
+
+def test_dimensions_exports_the_same_results_as_the_cli(assembly, qtbot, monkeypatch):
+    window, root = assembly
+    _build(window, qtbot, monkeypatch)
+    window.dockset.raise_("measure_dimensions")
+    from_window, from_cli = root / "measure-window.json", root / "measure-cli.json"
+
+    def choose_file(_title, default, _filters):
+        assert default.name == f"{root.name}_scan-scan_measure.json"
+        return str(from_window)
+
+    monkeypatch.setattr(window, "ask_save_file", choose_file)
+    window.measure_page.assembly.dimensions.export.click()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+    window.close()
+    assert main(["measure", "export", str(root), str(from_cli)]) == 0
+    gui, cli = (json.loads(path.read_text()) for path in (from_window, from_cli))
+    for document in (gui, cli):
+        document.pop("created")
+
+    assert gui == cli
