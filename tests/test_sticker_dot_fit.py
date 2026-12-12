@@ -95,15 +95,28 @@ def test_marker_dot_measures_the_silver_dot_on_the_local_face():
     assert flipped["height_mm"] == pytest.approx(-d["height_mm"])
 
 
-def test_marker_dot_ring_and_dot_radius_are_settings():
+@pytest.fixture
+def small_dot_scene():
+    points, _, _ = _dot_cloud(np.random.default_rng(0), dot_r=1.5)
+    circle = Circle(np.array([5.0, -3.0, 0.0]), np.array([0.0, 0.0, 1.0]), 2 * STICKER_RADIUS_MM, True)
+    return points, circle
+
+
+def test_narrow_dot_settings_exclude_printed_ring(small_dot_scene):
     from cloudet.core.circle import marker_dot
 
-    pts, _, _ = _dot_cloud(np.random.default_rng(0), dot_r=1.5)
-    c = Circle(np.array([5.0, -3.0, 0.0]), np.array([0.0, 0.0, 1.0]), 2 * STICKER_RADIUS_MM, True)
-    small = marker_dot(pts, c, up=c.normal, dot_radius_mm=1.4, ring=(1.4, 2.4))
-    assert small["height_mm"] == pytest.approx(0.2, abs=0.003)
-    assert small["params"]["ring"] == [1.4, 2.4] and small["params"]["dot_radius_mm"] == 1.4
-    assert marker_dot(pts, c, up=c.normal)["height_mm"] > 0.21  # 3 mm takes black print in
+    points, circle = small_dot_scene
+    result = marker_dot(points, circle, up=circle.normal, dot_radius_mm=1.4, ring=(1.4, 2.4))
+    assert result["height_mm"] == pytest.approx(0.2, abs=0.003)
+    assert result["params"]["ring"] == [1.4, 2.4]
+    assert result["params"]["dot_radius_mm"] == 1.4
+
+
+def test_default_dot_radius_includes_printed_ring(small_dot_scene):
+    from cloudet.core.circle import marker_dot
+
+    points, circle = small_dot_scene
+    assert marker_dot(points, circle, up=circle.normal)["height_mm"] > 0.21
 
 
 def test_marker_dot_says_what_it_could_not_measure():

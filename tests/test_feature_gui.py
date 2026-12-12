@@ -233,7 +233,7 @@ def test_rim_fit_measures_the_dot_above_its_local_face(make_face):
 
 @pytest.mark.parametrize("missing", ["face", "dot"])
 @pytest.mark.rendering
-def test_rim_fit_requires_face_and_dot_to_give_a_marker_point(make_face, missing):
+def test_rim_fit_cannot_place_a_marker_without_its_support(make_face, missing):
     trial = make_face(rim_face(missing=missing))
     trial.fit_clicked_marker((1., 0., 0.))
     circle, = trial.circles

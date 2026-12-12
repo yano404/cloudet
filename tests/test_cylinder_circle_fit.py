@@ -79,24 +79,25 @@ def test_refine_recovers_center_on_short_arc():
     assert err_geo < 5.0
 
 
-def test_robust_fit_circle_free_and_fixed():
-    true_d = 50.0
-    pts = _circle_cloud(diameter_mm=true_d, seed=11)
-    free = robust_fit_circle(pts, threshold=0.5, seed=0, ransac_iterations=300)
-    assert abs(free.circle.diameter_mm - true_d) < 1.5
-    assert abs(abs(free.circle.normal[2]) - 1.0) < 0.1
+@pytest.fixture(scope="module")
+def fifty_mm_circle():
+    return 50.0, _circle_cloud(diameter_mm=50.0, seed=11)
 
-    fixed = robust_fit_circle(
-        pts,
-        threshold=0.5,
-        seed=0,
-        diameter_mm=true_d,
-        diameter_fixed=True,
-        ransac_iterations=300,
-    )
-    assert fixed.circle.diameter_fixed
-    assert fixed.circle.diameter_mm == pytest.approx(true_d)
-    assert np.linalg.norm(fixed.circle.center[:2]) < 1.0
+
+def test_free_circle_fit_estimates_the_diameter(fifty_mm_circle):
+    diameter, points = fifty_mm_circle
+    fit = robust_fit_circle(points, threshold=0.5, seed=0, ransac_iterations=300)
+    assert abs(fit.circle.diameter_mm - diameter) < 1.5
+    assert abs(abs(fit.circle.normal[2]) - 1.0) < 0.1
+
+
+def test_fixed_circle_fit_respects_the_diameter(fifty_mm_circle):
+    diameter, points = fifty_mm_circle
+    fit = robust_fit_circle(points, threshold=0.5, seed=0, diameter_mm=diameter,
+                            diameter_fixed=True, ransac_iterations=300)
+    assert fit.circle.diameter_fixed
+    assert fit.circle.diameter_mm == pytest.approx(diameter)
+    assert np.linalg.norm(fit.circle.center[:2]) < 1.0
 
 
 def test_robust_fit_circle_locks_provided_plane():

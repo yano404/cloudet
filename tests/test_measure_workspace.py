@@ -101,7 +101,7 @@ def test_move_uses_the_selected_face_id(qtbot, colliding_face_names, monkeypatch
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
 
 
-def test_sources_keep_catalogue_order_after_moving_away_and_back(project, qtbot):
+def test_sources_keep_catalogue_order_after_a_round_trip(project, qtbot):
     from cloudet.register.object_source_edits import move_scan_sources
 
     move_scan_sources(project, "top", "side", source_index=0)

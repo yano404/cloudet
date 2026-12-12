@@ -53,9 +53,8 @@ def test_compare_still_predicts_after_the_next_adjusts_settings_changed(qtbot, a
     assert res["left_out"] and res["left_out"][0]["rows"][0][1] is not None, res["left_out"]
 
 
-@pytest.mark.rendering
-def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(qtbot, adjusted, qapp):
-    from cloudet.register.solution_comparison import compare_solutions
+@pytest.fixture
+def comparison_variants(qtbot, adjusted, qapp):
     from cloudet.register.use_switch import set_use
     from cloudet.data.markers import MarkerSet, Observation, save_markers
 
@@ -77,12 +76,26 @@ def test_compare_shows_a_cone_left_out_and_tests_what_each_leaves_out_both_ways(
     w.files.refresh_from_disk()
     wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
     s3 = adjust_and_save(w, qtbot, "no a–c")
-    res = compare_solutions(w.project_state.view.root, w.project_state.view.settings.registration, s1, s2)
-    assert any(d[0] == "cones used" and "T1@c" in d[1] for d in res["differs"])  # the cone unticked
-    rows = [r[0] for b in res["left_out"] for r in b["rows"]]
+    return w.project_state.view.root, w.project_state.view.settings.registration, s1, s2, s3
+
+@pytest.mark.rendering
+def test_comparison_lists_cone_excluded_from_one_solution(comparison_variants):
+    from cloudet.register.solution_comparison import compare_solutions
+
+    root, config, full, without_cone, _ = comparison_variants
+    comparison = compare_solutions(root, config, full, without_cone)
+    assert any(kind == "cones used" and "T1@c" in details for kind, details, _ in comparison["differs"])
+    rows = [row[0] for group in comparison["left_out"] for row in group["rows"]]
     assert "cone T1 in c" in rows and "overlap a ↔ b" in rows
-    both = compare_solutions(w.project_state.view.root, w.project_state.view.settings.registration, s2, s3)
-    assert {b["leaver"] for b in both["left_out"]} == {s2, s3}  # each leaves out what the other uses
+
+
+@pytest.mark.rendering
+def test_comparison_tests_exclusions_in_both_directions(comparison_variants):
+    from cloudet.register.solution_comparison import compare_solutions
+
+    root, config, _, first, second = comparison_variants
+    comparison = compare_solutions(root, config, first, second)
+    assert {group["leaver"] for group in comparison["left_out"]} == {first, second}
 
 
 @pytest.mark.rendering
@@ -150,49 +163,71 @@ def test_compare_aligns_the_two_solutions_so_a_common_motion_is_no_difference():
     assert all(np.linalg.norm(d) < 1e-6 for s, d, _r in one.moves if s != "s3")
 
 
+@pytest.fixture
+def compare_after_leaving_register(qtbot, adjusted, qapp):
+    window = adjusted
+    base = adjust_and_save(window, qtbot, "base")
+    other = adjust_and_save(window, qtbot, "other")
+    solutions = window.register_panes.solutions_tab
+    window.register_panes.tabs.setCurrentWidget(solutions.page)
+    solutions.tree.clearSelection()
+    solutions.items[base].setSelected(True)
+    solutions.items[other].setSelected(True)
+    window.registration.compare()
+    solutions.tree.clearSelection()
+    solutions.items[base].setSelected(True)
+    window.set_workspace("mark")
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    yield window
+    window.set_workspace("register")
+
+
 @pytest.mark.rendering
-def test_a_dock_is_never_brought_forward_outside_register_and_compare_judges_its_pair(qtbot, adjusted, qapp):
-    w = adjusted
-    base = adjust_and_save(w, qtbot, "base")
-    other = adjust_and_save(w, qtbot, "other")
-    w.register_panes.tabs.setCurrentWidget(w.register_panes.solutions_tab.page)
-    st = w.register_panes.solutions_tab
-    st.tree.clearSelection()
-    st.items[base].setSelected(True)
-    st.items[other].setSelected(True)
-    w.registration.compare()
-    st.tree.clearSelection()
-    st.items[base].setSelected(True)  # another pair (base against the one in use) chosen meanwhile
-    w.set_workspace("mark")
-    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert not w.register_panes.compare_dock.isVisibleTo(w)  # Register's dock: not shown in Mark
-    assert "From the previous selection." in w.register_panes.compare_dock.toolTip()
-    w.set_workspace("register")
+def test_comparison_dock_stays_hidden_outside_register(compare_after_leaving_register):
+    window = compare_after_leaving_register
+    assert not window.register_panes.compare_dock.isVisibleTo(window)
 
 
-def test_the_common_shift_is_the_same_whichever_way_the_same_motion_is_found_and_never_a_mirror():
+@pytest.mark.rendering
+def test_comparison_for_previous_pair_is_marked_stale(compare_after_leaving_register):
+    assert "From the previous selection." in compare_after_leaving_register.register_panes.compare_dock.toolTip()
+
+
+@pytest.fixture(scope="module")
+def alignment_scene():
     from scipy.spatial.transform import Rotation
 
-    from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves, kabsch
-
     rng = np.random.default_rng(4)
-    Ta, pts, centres = {}, {}, {}
-    for s in ("s1", "s2", "s3"):
-        T = np.eye(4)
-        T[:3, 3] = rng.normal(scale=1000, size=3)
-        Ta[s] = T
-        pts[s] = rng.normal(scale=300, size=(9, 3))
-        centres[s] = pts[s][-1]
-    M = np.eye(4)
-    M[:3, :3] = Rotation.from_euler("z", 5, degrees=True).as_matrix()
-    M[:3, 3] = [100.0, 0.0, 0.0]
-    Tb = {s: M @ T for s, T in Ta.items()}
-    a = aligned_moves(Ta, Tb, pts, centres, mode=ALIGN_ALL)
-    f = aligned_moves(Ta, Tb, pts, centres, mode=ALIGN_FIXED, fixed="s1")
-    assert np.allclose(a.G, f.G) and a.shift_um == pytest.approx(f.shift_um, rel=1e-9)
-    P = rng.normal(size=(20, 3))
-    G = kabsch(P, P * np.array([1.0, 1.0, -1.0]))  # a mirror image: the best rotation, never a reflection
-    assert np.linalg.det(G[:3, :3]) == pytest.approx(1.0)
+    first, points, centres = {}, {}, {}
+    for scan in ("s1", "s2", "s3"):
+        transform = np.eye(4)
+        transform[:3, 3] = rng.normal(scale=1000, size=3)
+        first[scan] = transform
+        points[scan] = rng.normal(scale=300, size=(9, 3))
+        centres[scan] = points[scan][-1]
+    motion = np.eye(4)
+    motion[:3, :3] = Rotation.from_euler("z", 5, degrees=True).as_matrix()
+    motion[:3, 3] = [100.0, 0.0, 0.0]
+    second = {scan: motion @ transform for scan, transform in first.items()}
+    return first, second, points, centres, rng.normal(size=(20, 3))
+
+
+def test_common_motion_is_independent_of_alignment_method(alignment_scene):
+    from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
+
+    first, second, points, centres, _ = alignment_scene
+    all_scans = aligned_moves(first, second, points, centres, mode=ALIGN_ALL)
+    fixed_scan = aligned_moves(first, second, points, centres, mode=ALIGN_FIXED, fixed="s1")
+    assert np.allclose(all_scans.G, fixed_scan.G)
+    assert all_scans.shift_um == pytest.approx(fixed_scan.shift_um, rel=1e-9)
+
+
+def test_alignment_of_mirrored_points_uses_proper_rotation(alignment_scene):
+    from cloudet.register.solution_align import kabsch
+
+    *_, points = alignment_scene
+    alignment = kabsch(points, points * np.array([1.0, 1.0, -1.0]))
+    assert np.linalg.det(alignment[:3, :3]) == pytest.approx(1.0)
 
 
 @pytest.mark.rendering

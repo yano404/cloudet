@@ -16,7 +16,8 @@ from window_actions import tab
 pytestmark = pytest.mark.rendering
 
 
-def test_moving_a_section_keeps_the_map_and_cloud(overlap_window, qtbot):
+@pytest.fixture
+def moved_review_section(overlap_window, qtbot):
     window = overlap_window
     tab(window.register_panes.tabs, "Positions")
     window.register_panes.scans_tab.select_overlap(("a", "b"))
@@ -25,19 +26,35 @@ def test_moving_a_section_keeps_the_map_and_cloud(overlap_window, qtbot):
     qtbot.waitUntil(lambda: window.register_panes.face_review.current and not window.job_queue.active, timeout=120_000)
     review = window.register_panes.face_review.review
     legend = review.plots.legend_list.item(0)
-    map_items = [item for item in review.plots.proj_plot.items() if isinstance(item, ImageItem)]
-    cloud_names = [name for name in review.zoom.actors if name.startswith("p_")]
-    clouds = {name: review.zoom.actors[name].GetAddressAsString("") for name in cloud_names}
-    prior = review.zoom.actors["line_v"].GetMapper().GetInput().points.copy()
+    maps = [item for item in review.plots.proj_plot.items() if isinstance(item, ImageItem)]
+    clouds = review_cloud_addresses(review)
+    previous = review.zoom.actors["line_v"].GetMapper().GetInput().points.copy()
     coordinate = review.data.cross_u + 2 * review.face.bin_mm
 
     review.select_at(coordinate, review.data.cross_v)
 
+    return review, legend, maps, clouds, previous, coordinate
+
+
+def review_cloud_addresses(review):
+    return {name: actor.GetAddressAsString("") for name, actor in review.zoom.actors.items() if name.startswith("p_")}
+
+
+def test_moving_section_keeps_map_items(moved_review_section):
+    review, legend, maps, _, _, _ = moved_review_section
     assert review.plots.legend_list.item(0) is legend
-    assert map_items and all(item in review.plots.proj_plot.items() for item in map_items)
-    assert clouds and clouds == {name: review.zoom.actors[name].GetAddressAsString("") for name in cloud_names}
+    assert maps and all(item in review.plots.proj_plot.items() for item in maps)
+
+
+def test_moving_section_keeps_cloud_actors(moved_review_section):
+    review, _, _, clouds, _, _ = moved_review_section
+    assert clouds and clouds == review_cloud_addresses(review)
+
+
+def test_moving_section_updates_cross_line(moved_review_section):
+    review, _, _, _, previous, coordinate = moved_review_section
     updated = review.zoom.actors["line_v"].GetMapper().GetInput().points
-    assert not np.array_equal(updated, prior)
+    assert not np.array_equal(updated, previous)
     np.testing.assert_allclose(updated[:, 0], coordinate)
 
 

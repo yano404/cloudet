@@ -109,51 +109,90 @@ def test_a_workspace_s_layout_is_kept_for_the_next_window(qtbot, window, qapp, t
     w2.close()
 
 
+@pytest.fixture
+def floating_compare(qtbot, visible_register):
+    window = visible_register
+    dock = window.dockset.docks["compare"]
+    dock.setFloating(True)
+    dock.move(300, 200)
+    qtbot.waitUntil(dock.isFloating)
+    return window, dock
+
+
 @pytest.mark.rendering
-def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_screen(qtbot, window, qapp, tmp_path):
+def test_floating_compare_can_show_a_previous_selection(floating_compare):
+    window, dock = floating_compare
+    window.dockset.mark("compare", "base and other", current=False)
+    assert dock.windowTitle() == "Compare"
+    assert "From the previous selection." in dock.toolTip()
+    assert not window.dockset.contents["compare"].isEnabled()
+
+
+def _reset_compare(qtbot, window, dock):
+    window.view_controls.reset_action.trigger()
+    qtbot.waitUntil(lambda: not dock.isFloating())
+
+
+@pytest.mark.rendering
+def test_reset_layout_docks_a_floating_compare(qtbot, floating_compare):
     from PySide6.QtCore import Qt
 
+    window, dock = floating_compare
+    _reset_compare(qtbot, window, dock)
+    assert not dock.isFloating() and window.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
+
+
+@pytest.fixture
+def project_with_saved_floating_compare(qtbot, floating_compare):
+    window, dock = floating_compare
+    _reset_compare(qtbot, window, dock)
+    dock.setFloating(True)
+    dock.move(100, 100)
+    qtbot.waitUntil(dock.isFloating)
+    window.close()
+    assert not dock.isVisible()
+    return window.project_state.view.root
+
+
+@pytest.fixture
+def reopened_floating_compare(qtbot, monkeypatch, project_with_saved_floating_compare):
+    from cloudet.gui.common.docks import DockSet
     from cloudet.gui.window import ProjectWindow
 
-    w = window
-    w.show()
-    qtbot.waitUntil(lambda: w.windowHandle().isExposed())
-    ds = w.dockset
-    d = ds.docks["compare"]
-    d.setFloating(True)
-    d.move(300, 200)
-    qtbot.waitUntil(d.isFloating)
-    ds.mark("compare", "base and other", current=False)  # what it shows follows the selection, floating or not
-    assert d.windowTitle() == "Compare" and "From the previous selection." in d.toolTip() and not ds.contents["compare"].isEnabled()
-    w.view_controls.reset_action.trigger()  # Reset layout: back in the window
-    qtbot.waitUntil(lambda: not d.isFloating())
-    assert not d.isFloating() and w.dockWidgetArea(d) == Qt.BottomDockWidgetArea
-    # a floating dock's place is kept for the next window
-    d.setFloating(True)
-    d.move(100, 100)
-    qtbot.waitUntil(d.isFloating)
-    w.close()
-    assert not d.isVisible()  # floating docks close with the window
-    from cloudet.gui.common.docks import DockSet
-
     calls = []
-    real = DockSet.bring_back_lost
-    DockSet.bring_back_lost = lambda self, workspace=None: (calls.append(1), real(self, workspace))[1]
-    try:
-        w2 = ProjectWindow(w.project_state.view.root)
+    bring_back = DockSet.bring_back_lost
+
+    def count(docks, workspace=None):
+        calls.append(workspace)
+        return bring_back(docks, workspace)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DockSet, "bring_back_lost", count)
+        window = ProjectWindow(project_with_saved_floating_compare)
         restored = len(calls)
-        w2.show()
-        qtbot.waitUntil(lambda: w2.windowHandle().isExposed())
+        window.show()
+        qtbot.waitUntil(lambda: window.windowHandle().isExposed())
+    try:
+        yield window, calls, restored
     finally:
-        DockSet.bring_back_lost = real
-    assert restored >= 1 and len(calls) > restored  # on restoring the layout, and once the window is shown
-    d2 = w2.dockset.docks["compare"]
-    assert d2.isFloating()
-    # its place on no screen now (a display taken away): docked into the window again
-    d2.setGeometry(-20000, -20000, 300, 200)
-    w2.dockset.bring_back_lost()
-    assert not d2.isFloating()
-    w2.close()
+        window.close()
+
+
+@pytest.mark.rendering
+def test_restoring_a_layout_checks_for_missing_screens(reopened_floating_compare):
+    window, calls, restored = reopened_floating_compare
+    assert restored >= 1 and len(calls) > restored
+    assert window.dockset.docks["compare"].isFloating()
+
+
+@pytest.mark.rendering
+def test_compare_docks_again_when_its_screen_is_missing(reopened_floating_compare):
+    window, _, _ = reopened_floating_compare
+    dock = window.dockset.docks["compare"]
+    assert dock.isFloating()
+    dock.setGeometry(-20000, -20000, 300, 200)
+    window.dockset.bring_back_lost()
+    assert not dock.isFloating()
 
 
 @pytest.mark.rendering
@@ -184,13 +223,11 @@ def test_the_review_s_figures_fit_the_review_dock_without_scrolling(qtbot, windo
     assert split.orientation() == Qt.Horizontal
 
 
-@pytest.mark.rendering
-def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(qtbot, window, qapp, monkeypatch):
+@pytest.fixture
+def compare_tab_help(qtbot, monkeypatch):
     from PySide6.QtCore import QEvent
     from PySide6.QtGui import QHelpEvent
     from PySide6.QtWidgets import QApplication, QTabBar, QToolTip
-
-    from cloudet.gui.window import ProjectWindow
 
     seen = []
     monkeypatch.setattr(QToolTip, "showText", lambda _pos, text, *_: seen.append(text))
@@ -206,30 +243,49 @@ def test_dock_help_resolves_the_hovered_tab_after_restore_and_reorder(qtbot, win
 
     def hover(window, move=False):
         qtbot.waitUntil(lambda: tab_for(window) is not None)
-        bar, i = tab_for(window)
-        if move and i:
+        bar, index = tab_for(window)
+        if move and index:
             with qtbot.waitSignal(bar.tabMoved):
-                bar.moveTab(i, 0)
+                bar.moveTab(index, 0)
             qtbot.waitUntil(lambda: tab_for(window) is not None)
-            bar, i = tab_for(window)
-        point = bar.tabRect(i).center()
-        assert bar.tabAt(point) == i
+            bar, index = tab_for(window)
+        point = bar.tabRect(index).center()
+        assert bar.tabAt(point) == index
         seen.clear()
         QApplication.sendEvent(bar, QHelpEvent(QEvent.ToolTip, point, bar.mapToGlobal(point)))
         assert seen and "Choose two solutions" in seen[-1]
+        return seen[-1]
 
-    window.show()
-    hover(window, move=True)
-    window.reset_layout()
-    hover(window)
-    root = window.project_state.view.root
-    window.close()
-    again = ProjectWindow(root)
+    return hover
+
+
+@pytest.mark.rendering
+def test_compare_tab_help_follows_the_reordered_tab(visible_register, compare_tab_help):
+    compare_tab_help(visible_register, move=True)
+
+
+@pytest.mark.rendering
+def test_restoring_the_layout_keeps_compare_tab_help(visible_register, compare_tab_help):
+    compare_tab_help(visible_register, move=True)
+    visible_register.reset_layout()
+    compare_tab_help(visible_register)
+
+
+@pytest.mark.rendering
+def test_the_reopened_compare_tab_explains_a_previous_selection(visible_register, compare_tab_help):
+    from cloudet.gui.window import ProjectWindow
+
+    compare_tab_help(visible_register, move=True)
+    visible_register.reset_layout()
+    root = visible_register.project_state.view.root
+    visible_register.close()
+    window = ProjectWindow(root)
     try:
-        again.show()
-        hover(again)
-        again.dockset.mark("compare", "first and second", current=False)
-        hover(again)
-        assert seen[-1] == "first and second\nFrom the previous selection. Choose two solutions to update it."
+        window.show()
+        compare_tab_help(window)
+        window.dockset.mark("compare", "first and second", current=False)
+        assert compare_tab_help(window) == (
+            "first and second\nFrom the previous selection. Choose two solutions to update it."
+        )
     finally:
-        again.close()
+        window.close()

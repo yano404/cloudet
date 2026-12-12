@@ -93,7 +93,7 @@ def test_completing_a_compare_enables_registration_buttons(qtbot, window, qapp):
     assert window.register_panes.summary.buttons["Adjust"].isEnabled()
 
 
-def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeypatch):
+def test_concurrent_marker_edits_do_not_overwrite_each_other(project, tmp_path, monkeypatch):
     from cloudet.register import reference_points
     from cloudet.register.use_switch import _set_sticker
     from cloudet.data.markers import load_markers
@@ -103,12 +103,12 @@ def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeyp
     state = reference_points.load_reference_points(root)
     state.references.set_observation("NEW", "a", (10., 20., 30.))
     entered, resume, sticker_done = Event(), Event(), Event()
-    original = reference_points.save_references
+    save = reference_points.save_references
 
     def paused(*args, **kwargs):
         entered.set()
         assert resume.wait(10)
-        return original(*args, **kwargs)
+        return save(*args, **kwargs)
 
     def use_sticker():
         _set_sticker(root, sticker.scan, sticker.marker, use=False, note=None)
@@ -125,31 +125,42 @@ def test_cone_save_and_sticker_change_keep_both_edits(project, tmp_path, monkeyp
             resume.set()
         cones.result(timeout=10)
         stickers.result(timeout=10)
-    rows = {o.marker: o for o in load_markers(root).observations}
+    rows = {row.marker: row for row in load_markers(root).observations}
     assert "NEW" in rows
     assert rows[sticker.marker].use is False
 
 
-@pytest.mark.rendering
-def test_read_only_window_disables_adjust_and_leaves_settings_unchanged(window, monkeypatch):
+@pytest.fixture
+def read_only_registration(window, monkeypatch):
     from cloudet.gui.window import ProjectWindow
-    from cloudet.gui.common.errors import UserError
-
     from cloudet.gui.project_files import ProjectFiles
 
     monkeypatch.setattr(ProjectFiles, "_warn_project_open", lambda *_: None)
-    root = window.project_state.view.root
-    settings = (root / "settings.json").read_bytes()
-    other = ProjectWindow(root)
+    other = ProjectWindow(window.project_state.view.root)
     try:
         assert other.files.read_only
-        assert not other.register_panes.summary.buttons["Adjust"].isEnabled()
-        assert not other.register_panes.summary.boxes["use_edges"].isEnabled()
-        with pytest.raises(UserError, match="read-only"):
-            other.files.set_registration_settings({"use_edges": False})
-        assert (root / "settings.json").read_bytes() == settings
+        yield other
     finally:
         other.close()
+
+
+@pytest.mark.rendering
+def test_read_only_window_disables_adjustment_controls(read_only_registration):
+    summary = read_only_registration.register_panes.summary
+    assert not summary.buttons["Adjust"].isEnabled()
+    assert not summary.boxes["use_edges"].isEnabled()
+
+
+@pytest.mark.rendering
+def test_read_only_window_refuses_to_write_settings(read_only_registration):
+    from cloudet.gui.common.errors import UserError
+
+    window = read_only_registration
+    settings_file = window.project_state.view.root / "settings.json"
+    before = settings_file.read_bytes()
+    with pytest.raises(UserError, match="read-only"):
+        window.files.set_registration_settings({"use_edges": False})
+    assert settings_file.read_bytes() == before
 
 
 @pytest.mark.rendering

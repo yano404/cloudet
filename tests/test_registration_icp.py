@@ -73,13 +73,26 @@ def test_robust_kernel_removes_corner_bias():
     assert _max_error(robust.transform, source) < 0.2 * _max_error(plain.transform, source)
 
 
-def test_noise_sets_sigma_and_thinning_reduces_count():
+@pytest.fixture
+def noisy_pair_fit():
     source, target = _pair(noise=0.03, seed=1)
-    res = pair_icp(source, target)
-    assert 0.03 < res.rmse_mm < 0.06
-    assert res.sigma_mm == pytest.approx(res.rmse_mm)
-    assert res.n_information < res.n_inliers
-    assert _max_error(res.transform, source) < 0.01
+    return source, pair_icp(source, target)
+
+
+def test_noise_sets_sigma_from_rmse(noisy_pair_fit):
+    _, result = noisy_pair_fit
+    assert 0.03 < result.rmse_mm < 0.06
+    assert result.sigma_mm == pytest.approx(result.rmse_mm)
+
+
+def test_thinning_reduces_information_count(noisy_pair_fit):
+    _, result = noisy_pair_fit
+    assert result.n_information < result.n_inliers
+
+
+def test_noisy_pair_recovers_transform(noisy_pair_fit):
+    source, result = noisy_pair_fit
+    assert _max_error(result.transform, source) < 0.01
 
 
 def test_information_rank_follows_geometry():

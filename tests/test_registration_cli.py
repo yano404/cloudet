@@ -32,41 +32,79 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
     assert "positions of b, c are not determined; nothing was written" in err and "--leave-out-undetermined" in err
 
 
-def test_cli_leaves_kinds_and_undetermined_scans_out_and_restores_the_previous(project, tmp_path, capsys):
+@pytest.fixture
+def cli_adjusted_project(project, tmp_path, capsys):
     from cloudet.cli import main
     from cloudet.data.settings import CloudetSettings
 
     root = project_with_stickers(project, tmp_path)
-    keep_stickers(root, lambda o: o.scan != "c")
+    keep_stickers(root, lambda observation: observation.scan != "c")
     save_settings(root, CloudetSettings(registration=OVERLAP_SETTINGS))
     assert main(["register", str(root), "--adjust-only"]) == 0
-    first, before = saved_adjustment_ids(root)
     capsys.readouterr()
+    return root
+
+
+def test_undetermined_run_keeps_saved_adjustment(cli_adjusted_project, capsys):
+    from cloudet.cli import main
+
+    root = cli_adjusted_project
+    before = saved_adjustment_ids(root)
     assert main(["register", str(root), "--adjust-only", "--no-edges"]) == 1
     assert "positions of c are not determined" in capsys.readouterr().err
-    assert saved_adjustment_ids(root) == (first, before)  # nothing moved
+    assert saved_adjustment_ids(root) == before
+
+
+@pytest.fixture
+def cli_adjusted_without_edges(cli_adjusted_project, capsys):
+    from cloudet.cli import main
+
+    root = cli_adjusted_project
+    first, _ = saved_adjustment_ids(root)
     assert main(["register", str(root), "--adjust-only", "--no-edges", "--leave-out-undetermined"]) == 0
-    out = capsys.readouterr().out
-    assert "leaving out c" in out and "observations: cones, stickers, photogrammetry; left out (no transform): c" in out
-    assert "edge a -> b: not used (edges not used)" in out
-    second, prev = saved_adjustment_ids(root)
-    assert prev == first and load_registration(root)["excluded_scans"] == ["c"]
-    assert load_settings(root).registration == OVERLAP_SETTINGS  # the run's choice is not saved
+    return root, first, capsys.readouterr().out
+
+
+def test_run_with_disabled_edges_records_undetermined_scan(cli_adjusted_without_edges):
+    root, first, output = cli_adjusted_without_edges
+    assert "leaving out c" in output
+    assert "observations: cones, stickers, photogrammetry; left out (no transform): c" in output
+    assert "edge a -> b: not used (edges not used)" in output
+    _, previous = saved_adjustment_ids(root)
+    assert previous == first
+    assert load_registration(root)["excluded_scans"] == ["c"]
+
+
+def test_run_override_leaves_settings_unchanged(cli_adjusted_without_edges):
+    root, _, _ = cli_adjusted_without_edges
+    assert load_settings(root).registration == OVERLAP_SETTINGS
+
+
+def test_restore_rejects_observation_overrides(cli_adjusted_without_edges, capsys):
+    from cloudet.cli import main
+
+    root, first, _ = cli_adjusted_without_edges
+    second, _ = saved_adjustment_ids(root)
     assert main(["register", str(root), "--restore-previous", "--no-edges"]) == 1
-    assert "does not take --no-edges" in capsys.readouterr().err and saved_adjustment_ids(root) == (second, first)
+    assert "does not take --no-edges" in capsys.readouterr().err
+    assert saved_adjustment_ids(root) == (second, first)
+
+
+def test_restore_swaps_saved_adjustments(cli_adjusted_without_edges, capsys):
+    from cloudet.cli import main
+
+    root, first, _ = cli_adjusted_without_edges
+    second, _ = saved_adjustment_ids(root)
     assert main(["register", str(root), "--restore-previous"]) == 0
     assert "(cones, stickers, ICP edges, photogrammetry)" in capsys.readouterr().out
     assert saved_adjustment_ids(root) == (first, second)
 
 
-def test_cli_report_alone_says_nothing_was_computed_and_which_edges_are_stale(project, tmp_path, capsys):
-    """register --report FILE alone writes the report of what is saved; it says so, and says when
-    the saved ICP edges do not match the clouds or the ICP settings any more (and how to fix it)."""
+@pytest.fixture
+def cli_report_project(project, tmp_path, capsys):
     import shutil
-    from dataclasses import replace
 
     from cloudet.cli import main
-    from cloudet.core.plyio import read_ply_xyz
     from cloudet.data.settings import CloudetSettings
 
     root = tmp_path / "copy"
@@ -74,28 +112,65 @@ def test_cli_report_alone_says_nothing_was_computed_and_which_edges_are_stale(pr
     save_settings(root, CloudetSettings(registration=OVERLAP_SETTINGS))
     assert main(["register", str(root), "--adjust-only"]) == 0
     capsys.readouterr()
-    assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
-    out = capsys.readouterr()
-    assert "nothing was computed" in out.out and "transforms.json" in out.out
-    exported = json.loads((tmp_path / "r.json").read_bytes())
+    return root, tmp_path / "r.txt"
+
+
+def test_report_exports_saved_adjustment_without_computing(cli_report_project, capsys):
+    from cloudet.cli import main
+
+    root, report = cli_report_project
+    assert main(["register", str(root), "--report", str(report)]) == 0
+    output = capsys.readouterr()
+    assert "nothing was computed" in output.out
+    assert "transforms.json" in output.out
+    exported = json.loads(report.with_suffix(".json").read_bytes())
     assert exported["format"] == "cloudet.export.registration_report"
     assert "transforms_created" in exported["body"]
-    assert "stale" not in out.err
-    write_ply_xyz(root / "ply" / "b.ply", read_ply_xyz(root / "ply" / "b.ply") + 1e-9)  # a cloud changed
-    assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
-    err = capsys.readouterr().err
-    assert "ICP edges are stale" in err and "b" in err and f"cloudet register {root}" in err
-    assert main(["register", str(root), "--adjust-only"]) == 0  # adjusting with them: said too
-    assert "ICP edges are stale" in capsys.readouterr().err
+    assert "stale" not in output.err
+
+
+@pytest.mark.parametrize("report_only", [True, False], ids=["report", "adjust"])
+def test_changed_cloud_produces_stale_overlap_warning(cli_report_project, capsys, report_only):
+    from cloudet.cli import main
+    from cloudet.core.plyio import read_ply_xyz
+
+    root, report = cli_report_project
+    cloud = root / "ply" / "b.ply"
+    write_ply_xyz(cloud, read_ply_xyz(cloud) + 1e-9)
+    arguments = ["--report", str(report)] if report_only else ["--adjust-only"]
+    assert main(["register", str(root), *arguments]) == 0
+    error = capsys.readouterr().err
+    assert "ICP edges are stale" in error
+    if report_only:
+        assert "b" in error
+        assert f"cloudet register {root}" in error
+
+
+def test_report_warns_when_icp_settings_changed(cli_report_project, capsys):
+    from dataclasses import replace
+
+    from cloudet.cli import main
+    from cloudet.data.settings import CloudetSettings
+
+    root, report = cli_report_project
     save_settings(root, CloudetSettings(registration=replace(OVERLAP_SETTINGS, icp_block_mm=61.0)))
-    assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
+    assert main(["register", str(root), "--report", str(report)]) == 0
     assert "ICP settings changed" in capsys.readouterr().err
-    save_settings(root, CloudetSettings(registration=OVERLAP_SETTINGS))
-    compute_edges(root, OVERLAP_SETTINGS, cancelled=lambda: True)  # b's pairs left to compute
-    assert main(["register", str(root), "--report", str(tmp_path / "r.txt")]) == 0
-    err = capsys.readouterr().err
-    assert "ICP edges are stale" in err and "changed since" not in err
-    assert "2 pair(s) were never computed" in err
+
+
+def test_report_warns_when_overlap_computation_was_cancelled(cli_report_project, capsys):
+    from cloudet.cli import main
+    from cloudet.core.plyio import read_ply_xyz
+
+    root, report = cli_report_project
+    cloud = root / "ply" / "b.ply"
+    write_ply_xyz(cloud, read_ply_xyz(cloud) + 1e-9)
+    compute_edges(root, OVERLAP_SETTINGS, cancelled=lambda: True)
+    assert main(["register", str(root), "--report", str(report)]) == 0
+    error = capsys.readouterr().err
+    assert "ICP edges are stale" in error
+    assert "changed since" not in error
+    assert "2 pair(s) were never computed" in error
 
 
 def test_cli_holds_a_part_of_the_sticker_noise_for_one_run(project, tmp_path, capsys):

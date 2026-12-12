@@ -7,9 +7,8 @@ from support import read_project_json
 from photo_network_testbed import write_photo_network
 
 
-def test_cli_imports_matches_and_adjusts_with_photogrammetry(tmp_path, capsys):
-    """cloudet photogrammetry <project> import <csv> [--units] / match [--pair STICKER=POINT …],
-    then cloudet register --adjust-only uses it."""
+@pytest.fixture
+def photo_import(tmp_path, capsys):
     from cloudet.cli import main
 
     root, truth = write_photo_network(tmp_path / "p")
@@ -17,22 +16,71 @@ def test_cli_imports_matches_and_adjusts_with_photogrammetry(tmp_path, capsys):
     photogrammetry_path(root).unlink()
     csv = tmp_path / "photo.csv"
     csv.write_text("name,x,y,z,sigma_mm\n" + "".join(
-        f"{q.name},{q.xyz[0] / 1000},{q.xyz[1] / 1000},{q.xyz[2] / 1000},0.1\n" for q in points))
+        f"{point.name},{point.xyz[0] / 1000},{point.xyz[1] / 1000},{point.xyz[2] / 1000},0.1\n"
+        for point in points
+    ))
     assert main(["register", str(root), "--adjust-only", "--no-edges"]) == 0
     capsys.readouterr()
     assert main(["photogrammetry", str(root), "import", str(csv), "--units", "m"]) == 0
-    assert "30 points (m), all with their own sigma" in capsys.readouterr().out
+    return root, truth, points, capsys.readouterr().out
+
+
+def test_cli_import_converts_metres(photo_import):
+    root, _, points, message = photo_import
+    assert "30 points (m), all with their own sigma" in message
     assert load_photogrammetry(root).points[0].xyz[0] == pytest.approx(points[0].xyz[0])
+
+
+@pytest.fixture
+def photo_match(photo_import, capsys):
+    from cloudet.cli import main
+
+    root, truth, _, _ = photo_import
     assert main(["photogrammetry", str(root), "match"]) == 0
-    out = capsys.readouterr().out
-    assert "30 matched" in out
-    assert {p.photo: p.marker for p in load_matches(root).pairs} == truth
+    return root, truth, capsys.readouterr().out
+
+
+def test_cli_matches_the_imported_points(photo_match):
+    root, truth, message = photo_match
+    assert "30 matched" in message
+    assert {pair.photo: pair.marker for pair in load_matches(root).pairs} == truth
+
+
+@pytest.fixture
+def photo_adjustment(photo_match, capsys):
+    from cloudet.cli import main
+
+    root, truth, _ = photo_match
     assert main(["register", str(root), "--adjust-only", "--no-edges"]) == 0
-    out = capsys.readouterr().out
-    assert "photogrammetry" in out and "scale" in out
-    hand = [f"{m}={p}" for p, m in list(truth.items())[:3]]
+    return root, truth, capsys.readouterr().out
+
+
+def test_cli_adjust_uses_the_matched_photogrammetry(photo_adjustment):
+    _, _, message = photo_adjustment
+    assert "photogrammetry" in message and "scale" in message
+
+
+@pytest.fixture
+def fixed_photo_match(photo_adjustment):
+    from cloudet.cli import main
+
+    root, truth, _ = photo_adjustment
+    hand = [f"{marker}={photo}" for photo, marker in list(truth.items())[:3]]
     assert main(["photogrammetry", str(root), "match", "--pair", *hand]) == 0
-    assert {(p.marker, p.photo) for p in load_matches(root).pairs if p.fixed} == {tuple(h.split("=")) for h in hand}
+    return root, hand
+
+
+def test_cli_matches_manually_named_pairs_as_fixed(fixed_photo_match):
+    root, hand = fixed_photo_match
+    assert {(pair.marker, pair.photo) for pair in load_matches(root).pairs if pair.fixed} == {
+        tuple(pair.split("=")) for pair in hand
+    }
+
+
+def test_cli_refuses_a_pair_with_an_unknown_sticker(fixed_photo_match, capsys):
+    from cloudet.cli import main
+
+    root, _ = fixed_photo_match
     assert main(["photogrammetry", str(root), "match", "--pair", "nope=P00", "a=b", "c=d"]) == 1
     assert "nope" in capsys.readouterr().err
 

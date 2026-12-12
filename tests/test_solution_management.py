@@ -10,29 +10,53 @@ from window_actions import wait_for_result
 from adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
 
 
+@pytest.fixture
+def editable_solution_list(qtbot, adjusted, qapp):
+    window = adjusted
+    adjust_and_save(window, qtbot, "base")
+    other = adjust_and_save(window, qtbot, "other")
+    solutions = window.register_panes.solutions_tab
+    window.register_panes.tabs.setCurrentWidget(solutions.page)
+    return window, solutions, other
+
+
 @pytest.mark.rendering
-def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(qtbot, adjusted, qapp):
+def test_editing_solution_cell_saves_name(editable_solution_list):
+    from cloudet.register.solution_store import solution_names
+
+    window, solutions, other = editable_solution_list
+    solutions.items[other].setText(1, "second")
+    assert solution_names(window.project_state.view.root)[other] == "second"
+
+
+@pytest.mark.rendering
+def test_editing_to_taken_name_restores_cell(editable_solution_list):
+    from cloudet.register.solution_store import solution_names
+
+    window, solutions, other = editable_solution_list
+    solutions.items[other].setText(1, "second")
+    window.actions.raise_errors = False
+    try:
+        solutions.items[other].setText(1, "base")
+    finally:
+        window.actions.raise_errors = True
+    assert any("another solution is called 'base'" in error for error in window.actions.errors)
+    assert solution_names(window.project_state.view.root)[other] == "second"
+    assert solutions.items[other].text(1) == "second"
+
+
+@pytest.mark.rendering
+def test_naming_current_solution_keeps_it_in_use(editable_solution_list):
     from cloudet.data.registration_files import ACTIVE_SOLUTION
     from cloudet.register.solution_store import measure_solution, solution_names
 
-    w = adjusted
-    base = adjust_and_save(w, qtbot, "base")
-    other = adjust_and_save(w, qtbot, "other")
-    w.register_panes.tabs.setCurrentWidget(w.register_panes.solutions_tab.page)
-    st = w.register_panes.solutions_tab
-    st.items[other].setText(1, "second")  # as an edit in the cell commits it
-    assert solution_names(w.project_state.view.root)[other] == "second"
-    w.actions.raise_errors = False  # the edit's refusal is said (as the window says it), not raised
-    st.items[other].setText(1, "base")  # a name taken: refused, the cell back
-    w.actions.raise_errors = True
-    assert any("another solution is called 'base'" in e for e in w.actions.errors)
-    assert solution_names(w.project_state.view.root)[other] == "second" and st.items[other].text(1) == "second"
-    # the one in use without a record, named: kept as a solution with that name; Measure still uses it
-    assert ACTIVE_SOLUTION in st.items
-    st.items[ACTIVE_SOLUTION].setText(1, "first")
-    names = solution_names(w.project_state.view.root)
-    sid = next(k for k, v in names.items() if v == "first")
-    assert measure_solution(w.project_state.view.root) == sid and ACTIVE_SOLUTION not in st.items and st.radios[sid].isChecked()
+    window, solutions, _ = editable_solution_list
+    assert ACTIVE_SOLUTION in solutions.items
+    solutions.items[ACTIVE_SOLUTION].setText(1, "first")
+    root = window.project_state.view.root
+    name = next(key for key, value in solution_names(root).items() if value == "first")
+    assert measure_solution(root) == name
+    assert ACTIVE_SOLUTION not in solutions.items and solutions.radios[name].isChecked()
 
 
 def accepted_dialog_result():

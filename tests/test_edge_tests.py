@@ -32,22 +32,36 @@ def test_without_variance_components_the_exact_test_is_the_quick_one():
         assert t.dof == 6 and t.chi2 == pytest.approx(e.test.chi2, rel=2e-3, abs=1e-3), (e.source, e.target)
 
 
-def test_an_edge_off_by_a_millimetre_is_strongly_suspect_and_the_reference_changes_nothing():
+@pytest.fixture
+def observations_with_a_shifted_edge():
     scans, markers, names, xyz, edges = observation_case()
     photo = photo_observations(names, xyz, fixed_scale=True)
     bad = list(edges)
-    bad[1] = PairEdge(bad[1].source, bad[1].target, translate([0.0, 1.0, 0.0]) @ bad[1].transform,
-                      bad[1].information, information_origin=bad[1].information_origin)
-    by_scan = adjust(scans, markers, bad, photogrammetry=photo)
-    assert by_scan.edges[1].test.level == "strong" and by_scan.edges[0].test.level != "strong"
-    exact = [_exact(scans, markers, bad, k, photogrammetry=photo) for k in range(2)]
+    edge = bad[1]
+    bad[1] = PairEdge(edge.source, edge.target, translate([0.0, 1.0, 0.0]) @ edge.transform,
+                      edge.information, information_origin=edge.information_origin)
+    return scans, markers, bad, photo
+
+
+def test_the_shifted_edge_is_strongly_suspect(observations_with_a_shifted_edge):
+    scans, markers, edges, photo = observations_with_a_shifted_edge
+    fit = adjust(scans, markers, edges, photogrammetry=photo)
+    assert fit.edges[1].test.level == "strong" and fit.edges[0].test.level != "strong"
+    exact = [_exact(scans, markers, edges, index, photogrammetry=photo) for index in range(2)]
     assert exact[1].level == "strong" and exact[0].level != "strong"
-    by_photo = adjust(scans, markers, bad, photogrammetry=photo, options=AdjustOptions(photogrammetry_datum=True))
-    for e1, e2 in zip(by_scan.edges, by_photo.edges):
-        assert e2.test.chi2 == pytest.approx(e1.test.chi2, rel=1e-3)
-    for k in range(2):
-        t = _exact(scans, markers, bad, k, photogrammetry=photo, options=AdjustOptions(photogrammetry_datum=True))
-        assert t.chi2 == pytest.approx(exact[k].chi2, rel=1e-3)
+
+
+def test_edge_test_statistics_are_independent_of_the_datum(observations_with_a_shifted_edge):
+    scans, markers, edges, photo = observations_with_a_shifted_edge
+    options = AdjustOptions(photogrammetry_datum=True)
+    by_scan = adjust(scans, markers, edges, photogrammetry=photo)
+    by_photo = adjust(scans, markers, edges, photogrammetry=photo, options=options)
+    for before, after in zip(by_scan.edges, by_photo.edges):
+        assert after.test.chi2 == pytest.approx(before.test.chi2, rel=1e-3)
+    for index in range(2):
+        before = _exact(scans, markers, edges, index, photogrammetry=photo)
+        after = _exact(scans, markers, edges, index, photogrammetry=photo, options=options)
+        assert after.chi2 == pytest.approx(before.chi2, rel=1e-3)
 
 
 def test_a_direction_the_edge_does_not_observe_is_not_tested():

@@ -34,16 +34,19 @@ def test_x():
     res.stdout.fnmatch_lines(["*caught an exception*action: ZeroDivisionError*"])
 
 
-def test_a_refusal_and_a_disk_error_are_not_reported(pytester, ui_errors):
-    res = _run(pytester, ui_errors, """
+@pytest.mark.parametrize("expression", [
+    'UserError("select a group first")',
+    'OSError("disk full")',
+    'MemoryError()',
+], ids=["refusal", "disk-error", "memory-error"])
+def test_expected_error_is_not_reported(pytester, ui_errors, expression):
+    result = _run(pytester, ui_errors, f"""
 from cloudet.gui.common.errors import UserError, report_exception
 
 def test_x():
-    report_exception(UserError("select a group first"), "action")
-    report_exception(OSError("disk full"), "action")
-    report_exception(MemoryError(), "action")
+    report_exception({expression}, "action")
 """)
-    res.assert_outcomes(passed=1)
+    result.assert_outcomes(passed=1)
 
 
 def test_an_expected_error_is_consumed(pytester, ui_errors):

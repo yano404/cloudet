@@ -9,18 +9,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLineEdit
 
+from mark_face_testbed import fitted_face
 from photo_testbed import make_photo_window, mark_window, photo_window, qapp  # noqa: F401 - fixtures
 from window_actions import wait_for_result
-
-
-def fitted_face(qtbot, host, circles=()):
-    plane = {"plane_index": 0, "normal": [1., 0., 0.], "d": -1000., "mad_sigma_mm": 0.01,
-             "threshold_mm": 0.5, "status": "ok", "n_points": 1600}
-    gid = host.window().project_state.mark.add_group(np.arange(1600), fit={"planes": [plane], "circles": list(circles)})
-    host.window().project_state.mark.select(gid, "plane", 0)
-    host.face.run_pending_uv()
-    wait_for_result(qtbot, lambda: host.face.has_current_map, timeout=30_000)
-    return gid
 
 
 @pytest.mark.rendering
@@ -207,41 +198,82 @@ def test_removing_a_circle_updates_the_face_table(face_with_named_markers):
     assert {table.item(row, 1).text() for row in range(table.rowCount())} == {"High", "Missing"}
 
 
-@pytest.mark.rendering
-def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp, qtbot):
-    host = mark_window.mark_page
-    # A perfectly flat lattice collapses the legacy fitter's adaptive threshold.
-    points = host.state.full_points.copy()
+@pytest.fixture
+def face_with_refittable_region(mark_window, qapp, qtbot):
+    page = mark_window.mark_page
+    # A perfectly flat lattice collapses the fitter's adaptive threshold.
+    points = page.state.full_points.copy()
     points[:1600, 0] += np.random.default_rng(0).normal(0, 0.02, 1600)
-    host.browser.cloud.cancel_grid_build()
-    host.state.replace_cloud(points, path=host.state.cloud_path)
-    face = host.face
-    circles = [{"circle_index": i, "name": f"S{i}", "center": [1000, 40 + i * 15, 60],
+    page.browser.cloud.cancel_grid_build()
+    page.state.replace_cloud(points, path=page.state.cloud_path)
+    circles = [{"circle_index": index, "name": f"S{index}", "center": [1000, 40 + index * 15, 60],
                 "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
-                "support_plane_index": 0, "reasons": ["circular_feature"]} for i in range(4)]
-    fitted_face(qtbot, host, circles)
-    table = face.face_markers
-    qtbot.waitUntil(lambda: table.rowCount() == 4)
-    assert table.rowCount() == 4
-    region_buttons = (face.fit_region_btn, face.uv_refit_btn, face.uv_clear_rect_btn)
-    undo = face.uv_clear_refit_btn
-    assert all(button.isVisible() and not button.isEnabled() for button in (*region_buttons, undo))
+                "support_plane_index": 0, "reasons": ["circular_feature"]} for index in range(4)]
+    fitted_face(qtbot, page, circles)
+    qtbot.waitUntil(lambda: page.face.face_markers.rowCount() == 4)
+    return page.face
+
+
+def _region_buttons(face):
+    return face.fit_region_btn, face.uv_refit_btn, face.uv_clear_rect_btn
+
+
+@pytest.mark.rendering
+def test_region_tools_are_visible_before_a_region_is_selected(face_with_refittable_region):
+    face = face_with_refittable_region
+    buttons = (*_region_buttons(face), face.uv_clear_refit_btn)
+    assert all(button.isVisible() and not button.isEnabled() for button in buttons)
     assert face.controls.region_hint.text() == "region: none · Cmd/Ctrl+drag on the map"
+
+
+@pytest.fixture
+def face_with_selected_region(qtbot, face_with_refittable_region):
+    face = face_with_refittable_region
     drag_region(face, (-40, -40), (40, 40))
-    assert all(button.isVisible() and button.isEnabled() for button in region_buttons)
     qtbot.waitUntil(lambda: face.region_indices() is not None)
-    assert not undo.isEnabled() and face.controls.region_hint.text().endswith(" points")
+    return face
+
+
+@pytest.mark.rendering
+def test_selecting_a_region_enables_its_tools(face_with_selected_region):
+    face = face_with_selected_region
+    assert all(button.isVisible() and button.isEnabled() for button in _region_buttons(face))
+    assert not face.uv_clear_refit_btn.isEnabled()
+    assert face.controls.region_hint.text().endswith(" points")
+
+
+@pytest.fixture
+def face_after_region_refit(qtbot, mark_window, face_with_selected_region):
+    face = face_with_selected_region
     face.uv_refit_btn.click()
-    qtbot.waitUntil(lambda: not host.window().job_queue.sequence.busy)
+    qtbot.waitUntil(lambda: not mark_window.job_queue.sequence.busy)
+    return face
+
+
+@pytest.mark.rendering
+def test_refitting_a_region_selects_the_added_plane(face_after_region_refit):
+    face = face_after_region_refit
     assert host_plane_indices(face) == [0, 1]
-    assert table.rowCount() == 0
+    assert face.face_markers.rowCount() == 0
+
+
+@pytest.mark.rendering
+def test_clearing_the_region_keeps_undo_available(face_after_region_refit):
+    face = face_after_region_refit
     face.uv_clear_rect_btn.click()
-    assert all(button.isVisible() and not button.isEnabled() for button in region_buttons)
-    assert undo.isVisible() and undo.isEnabled()
+    assert all(button.isVisible() and not button.isEnabled() for button in _region_buttons(face))
+    assert face.uv_clear_refit_btn.isVisible() and face.uv_clear_refit_btn.isEnabled()
+
+
+@pytest.mark.rendering
+def test_undo_restores_the_original_face(qtbot, face_after_region_refit):
+    face = face_after_region_refit
+    face.uv_clear_rect_btn.click()
+    undo = face.uv_clear_refit_btn
     undo.click()
     assert host_plane_indices(face) == [0]
     qtbot.waitUntil(lambda: face.has_current_map)
-    assert table.rowCount() == 4
+    assert face.face_markers.rowCount() == 4
     assert face.region_bounds is None and undo.isVisible() and not undo.isEnabled()
 
 
@@ -327,127 +359,3 @@ def test_mark_3d_gear_applies_only_point_sizes(qtbot, mark_window, qapp):
     assert host.state.view_settings.base_point_size == old_size + .5
     mark_window.set_workspace("register")
     assert not host.plot_settings.popup.isVisible()
-
-
-def test_view_sectors_keep_the_map_directions():
-    from cloudet.mark.marker_views import direction_counts
-
-    distance, angle = np.meshgrid([0.65, 0.75, 0.85, 0.95], np.deg2rad(np.arange(-172.5, 180, 15)))
-    # A gap toward negative u is missing on the left of both the map and the drawing.
-    keep = np.cos(angle) > 0
-    counts = direction_counts(distance[keep], angle[keep], 0.6, 1.0)
-    assert counts == (0,) * 6 + (4,) * 12 + (0,) * 6
-
-
-@pytest.mark.rendering
-def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_window, qapp, qtbot, monkeypatch):
-    from threading import Event
-
-    from PySide6.QtCore import Qt
-
-    from cloudet.gui.mark import face_markers
-
-    host = mark_window.mark_page
-    table = host.face.face_markers
-    first, second = fitted_face(qtbot, host), fitted_face(qtbot, host)
-    messages = []
-    host.window().statusBar().messageChanged.connect(messages.append)
-    started = [Event(), Event()]
-    release = [Event(), Event()]
-    calls = []
-
-    def compute(request, cancelled):
-        call = len(calls)
-        calls.append(request.markers[0].name)
-        started[call].set()
-        assert release[call].wait(5)
-        return {0: ((call + 1,) * 24, (0,) * 24)}
-
-    def put_marker(gid, name):
-        circle = {"circle_index": 0, "name": name, "center": [1000, 40, 60], "normal": [1, 0, 0],
-                  "diameter_mm": 20.32, "reasons": ["circular_feature"], "support_plane_index": 0}
-        fit = dict(host.window().project_state.mark.group(gid).fit)
-        fit["circles"] = [circle]
-        host.window().project_state.mark.update_group(gid, fit=fit)
-
-    monkeypatch.setattr(face_markers, "_compute_views", compute)
-    try:
-        host.window().project_state.mark.select(first, "plane", 0)
-        put_marker(first, "FIRST")
-        wait_for_result(qtbot, started[0].is_set, timeout=30_000)
-        assert "Calculating marker views …" in messages
-        host.window().project_state.mark.select(second, "plane", 0)
-        put_marker(second, "SECOND")
-        qtbot.waitUntil(lambda: host.face.has_current_map and table.rowCount() == 1)
-        assert table.item(0, 1).text() == "SECOND"
-        assert table.item(0, 0).data(Qt.UserRole) is None
-        release[0].set()
-        wait_for_result(qtbot, started[1].is_set, timeout=30_000)
-        assert table.item(0, 0).data(Qt.UserRole) is None
-        release[1].set()
-        wait_for_result(qtbot, lambda: table.item(0, 0) is not None and table.item(0, 0).data(Qt.UserRole) is not None, timeout=30_000)
-        assert "Marker views ready" in messages
-        assert table.item(0, 0).data(Qt.UserRole)[0] == (2,) * 24
-        # A new basis dictionary with equal contents and a new name reuse the same calculation.
-        slot = host.edits.aux(host.face.active_plane_entry())
-        slot["uv_basis"] = dict(slot["uv_basis"])
-        put_marker(second, "RENAMED")
-        assert table.item(0, 0).data(Qt.UserRole)[0] == (2,) * 24
-        assert table.item(0, 1).text() == "RENAMED" and calls == ["FIRST", "SECOND"]
-    finally:
-        for done in release:
-            done.set()
-
-
-@pytest.mark.rendering
-def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(qtbot, mark_window, qapp, monkeypatch):
-    from PySide6.QtCore import QItemSelectionModel, Qt
-    from PySide6.QtGui import QContextMenuEvent
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QMessageBox, QMenu
-
-    host = mark_window.mark_page
-    face = host.face
-    circles = [{"circle_index": i, "name": f"S{i}", "center": [1000, 40 + 15 * i, 60],
-                "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
-                "support_plane_index": 0, "reasons": ["circular_feature"]} for i in range(4)]
-    gid = fitted_face(qtbot, host, circles)
-    host.window().project_state.mark.save_all()
-    table = face.face_markers
-    qtbot.waitUntil(lambda: table.rowCount() == len(circles))
-
-    prompts = []
-
-    def answer(box):
-        prompts.append(box.text())
-        return QMessageBox.Cancel if len(prompts) == 1 else QMessageBox.Yes
-
-    monkeypatch.setattr(mark_window.dialogs, "run", answer)
-    table.setFocus()
-    table.selectRow(0)
-    QTest.keyClick(table, Qt.Key_Backspace)
-    assert prompts == ["Delete S0?"] and table.rowCount() == 4
-    QTest.keyClick(table, Qt.Key_Delete)
-    assert prompts == ["Delete S0?", "Delete S0?"] and table.rowCount() == 3
-
-    table.selectRow(0)
-    table.selectionModel().select(table.model().index(1, 1), QItemSelectionModel.Select | QItemSelectionModel.Rows)
-    assert len(table.selectionModel().selectedRows(1)) == 2
-
-    pos = table.visualItemRect(table.item(1, 1)).center()
-    context = QContextMenuEvent(QContextMenuEvent.Mouse, pos, table.viewport().mapToGlobal(pos))
-    qapp.sendEvent(table.viewport(), context)
-    menu = qapp.activePopupWidget()
-    assert isinstance(menu, QMenu)
-    assert [action.text() for action in menu.actions()] == ["Delete marker"]
-    QTest.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(menu.actions()[0]).center())
-    qtbot.waitUntil(lambda: len(prompts) == 3)
-    assert len(prompts) == 3 and prompts[-1].startswith("Delete 2 markers?")
-    assert [c["name"] for c in host.edits.get_group(gid)["fit"]["circles"]] == ["S3"]
-    scan_rows = host.stickers.marker_rows
-    assert {row.name for row in scan_rows if row.scan == "scan_1" and row.group_id == gid} == {"S3"}
-    assert host.scans.has_dirty_groups()
-    host.scans.open_cloud_now("scan_2")
-    host.scans.open_cloud_now("scan_1")
-    assert [c["name"] for c in host.edits.get_group(gid)["fit"]["circles"]] == ["S3"]
-    assert host.scans.has_dirty_groups()

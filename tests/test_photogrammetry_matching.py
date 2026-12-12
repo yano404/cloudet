@@ -147,7 +147,7 @@ def rematched_points(tmp_path):
     return first.photo, second.photo, wrong, edited, again
 
 
-def test_exclusion_survives_save_and_reload(rematched_points):
+def test_reloaded_pairs_keep_the_manual_exclusion(rematched_points):
     excluded, _, _, edited, _ = rematched_points
     assert next(pair for pair in edited.pairs if pair.photo == excluded).excluded
 
@@ -287,18 +287,27 @@ def test_matches_that_no_longer_fit_the_points_stop_the_adjustment(tmp_path):
     adjust_project(root, PHOTO_SETTINGS)
 
 
-def test_a_fixed_pair_whose_sticker_is_gone_is_kept_and_stops_the_adjustment(tmp_path):
+@pytest.fixture
+def match_with_a_missing_fixed_sticker(tmp_path):
     root, truth = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
     photo, marker = next(iter(truth.items()))
-    match_project(root, PHOTO_SETTINGS, pairs=[(m, p) for p, m in list(truth.items())[:3]])
-    ms = saved_photo_markers(root)
-    save_markers(root, MarkerSet([replace(o, marker="RENAMED") if o.marker == marker else o
-                                  for o in ms.observations], sigma_mm=ms.sigma_mm))
-    res = match_project(root, PHOTO_SETTINGS)
-    kept = next(p for p in res.pairs if p.photo == photo)
-    assert (kept.marker, kept.fixed) == (marker, True)       # not dropped
-    assert any(photo in w and "not found" in w for w in res.warnings)
+    match_project(root, PHOTO_SETTINGS, pairs=[(name, point) for point, name in list(truth.items())[:3]])
+    saved = saved_photo_markers(root)
+    save_markers(root, MarkerSet([replace(row, marker="RENAMED") if row.marker == marker else row
+                                  for row in saved.observations], sigma_mm=saved.sigma_mm))
+    return root, photo, marker, match_project(root, PHOTO_SETTINGS)
+
+
+def test_rematching_keeps_the_missing_fixed_pair(match_with_a_missing_fixed_sticker):
+    _, photo, marker, result = match_with_a_missing_fixed_sticker
+    kept = next(pair for pair in result.pairs if pair.photo == photo)
+    assert (kept.marker, kept.fixed) == (marker, True)
+    assert any(photo in warning and "not found" in warning for warning in result.warnings)
+
+
+def test_adjustment_refuses_a_missing_fixed_pair(match_with_a_missing_fixed_sticker):
+    root, photo, _, _ = match_with_a_missing_fixed_sticker
     with pytest.raises(ValueError, match=photo):
         adjust_project(root, PHOTO_SETTINGS)
 

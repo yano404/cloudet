@@ -39,13 +39,21 @@ def test_cloudet_names_are_not_junk(name):
     assert not is_os_junk(name)
 
 
-def test_list_dir_and_glob_skip_junk(tmp_path):
+@pytest.fixture
+def files_with_os_junk(tmp_path):
     (tmp_path / "a.ply").write_bytes(b"x")
     (tmp_path / "sub").mkdir()
     _junk(tmp_path, "a.ply", "sub")
-    assert [p.name for p in list_dir(tmp_path)] == ["a.ply", "sub"]
-    assert [p.name for p in glob_files(tmp_path, "*.ply")] == ["a.ply"]
-    assert sorted(p.name for p in glob_files(tmp_path, "*")) == ["a.ply", "sub"]
+    return tmp_path
+
+
+def test_directory_listing_skips_os_junk(files_with_os_junk):
+    assert [path.name for path in list_dir(files_with_os_junk)] == ["a.ply", "sub"]
+
+
+def test_globbing_skips_os_junk(files_with_os_junk):
+    assert [path.name for path in glob_files(files_with_os_junk, "*.ply")] == ["a.ply"]
+    assert sorted(path.name for path in glob_files(files_with_os_junk, "*")) == ["a.ply", "sub"]
 
 
 # --- every place that lists a folder --------------------------------------------------------------
@@ -77,22 +85,35 @@ def test_group_readers_ignore_junk(tmp_path):
     assert [d["group_id"] for d in docs] == [1] and bad == {}
 
 
-def test_saving_groups_takes_junk_for_no_group_file_and_leaves_it(tmp_path):
+@pytest.fixture
+def group_files_with_junk(tmp_path):
+    from support import save_group
+
+    points = np.zeros((4, 3))
+    save_group(tmp_path, 1, "G1", points=points, indices=np.arange(4), coarse_plane=None, clicked=None)
+    group_dir = tmp_path / "groups"
+    names = [path.name for path in group_dir.iterdir()]
+    _junk(group_dir, *names)
+    return group_dir, names, points
+
+
+def test_group_names_reject_appledouble_entries(group_files_with_junk):
     from cloudet.data.group.files import parse_name
+
+    _, names, _ = group_files_with_junk
+    assert all(parse_name(f"._{name}") is None for name in names)
+
+
+def test_saving_a_group_ignores_os_junk(tmp_path, group_files_with_junk):
     from cloudet.data.group.storage import load_group_indices
     from support import save_group
 
-    pts = np.zeros((4, 3))
-    save_group(tmp_path, 1, "G1", points=pts, indices=np.arange(4), coarse_plane=None, clicked=None)
-    g = tmp_path / "groups"
-    names = [p.name for p in g.iterdir()]
-    _junk(g, *names)
-    assert all(parse_name(f"._{n}") is None for n in names)
-    junk = {p.name: p.read_bytes() for p in g.iterdir() if is_os_junk(p)}
-    save_group(tmp_path, 1, "G1", points=pts[:2], indices=np.arange(2), coarse_plane=None, clicked=None)
+    group_dir, _, points = group_files_with_junk
+    junk = {path.name: path.read_bytes() for path in group_dir.iterdir() if is_os_junk(path)}
+    save_group(tmp_path, 1, "G1", points=points[:2], indices=np.arange(2), coarse_plane=None, clicked=None)
     np.testing.assert_array_equal(load_group_indices(tmp_path, 1), np.arange(2))
-    for name, data in junk.items():  # neither read nor removed: they are the operating system's
-        assert (g / name).read_bytes() == data, name
+    for name, data in junk.items():
+        assert (group_dir / name).read_bytes() == data, name
 
 
 def test_store_listings_ignore_junk(tmp_path):

@@ -137,23 +137,32 @@ def test_robust_fit_adaptive_threshold():
     assert fit.threshold == pytest.approx(3 * SIGMA, rel=0.25)
 
 
-def test_ransac_selector_and_reproducibility():
+@pytest.fixture(scope="module")
+def cloud_with_a_dominant_plane():
     rng = np.random.default_rng(7)
-    pts, true_plane = make_plane_points(rng, n=50_000)
+    points, true_plane = make_plane_points(rng, n=50_000)
     ghost, _ = make_plane_points(rng, n=30_000, offset=250.0 + 5.0)
-    all_pts = np.vstack([pts, ghost])
+    cloud = np.vstack([points, ghost])
+    plane, mask = ransac_plane(cloud, threshold=0.1, n_iterations=500, seed=42)
+    return cloud, true_plane, plane, mask
 
-    plane1, mask1 = ransac_plane(all_pts, threshold=0.1, n_iterations=500, seed=42)
-    plane2, mask2 = ransac_plane(all_pts, threshold=0.1, n_iterations=500, seed=42)
-    assert np.array_equal(mask1, mask2)  # reproducible
-    assert plane1.angle_to(plane2) == 0.0
 
-    # RANSAC must select the dominant plane, not the ghost
-    assert np.count_nonzero(mask1[:50_000]) > 45_000
-    assert np.count_nonzero(mask1[50_000:]) < 1_000
+def test_seeded_ransac_is_reproducible(cloud_with_a_dominant_plane):
+    cloud, _, plane, mask = cloud_with_a_dominant_plane
+    next_plane, next_mask = ransac_plane(cloud, threshold=0.1, n_iterations=500, seed=42)
+    assert np.array_equal(mask, next_mask)
+    assert plane.angle_to(next_plane) == 0.0
 
-    # full pipeline: RANSAC init + robust refit
-    fit = robust_fit_plane(all_pts, threshold=0.1, init=plane1)
+
+def test_ransac_finds_the_dominant_plane(cloud_with_a_dominant_plane):
+    _, _, _, mask = cloud_with_a_dominant_plane
+    assert np.count_nonzero(mask[:50_000]) > 45_000
+    assert np.count_nonzero(mask[50_000:]) < 1_000
+
+
+def test_refit_recovers_the_dominant_plane_offset(cloud_with_a_dominant_plane):
+    cloud, true_plane, plane, _ = cloud_with_a_dominant_plane
+    fit = robust_fit_plane(cloud, threshold=0.1, init=plane)
     assert abs(fit.plane.d - true_plane.d) < 3e-3
 
 

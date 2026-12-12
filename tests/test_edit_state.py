@@ -73,19 +73,28 @@ def _fit():
     }
 
 
-def test_views_are_frozen_and_follow_the_model():
-    w, changes = _edits([Group(id=0, name="G0", indices=np.arange(4), fit=_fit())])
-    (g,) = w.groups
-    assert g["visible"] and len(g["color"]) == 3
+@pytest.fixture
+def group_view():
+    return _edits([Group(id=0, name="G0", indices=np.arange(4), fit=_fit())])
+
+
+def test_group_properties_are_read_only(group_view):
+    view, _ = group_view
+    (group,) = view.groups
+    assert group["visible"] and len(group["color"]) == 3
     with pytest.raises(TypeError):
-        g["name"] = "x"
+        group["name"] = "x"
     with pytest.raises(TypeError):
-        g["fit"]["planes"].append({})
+        group["fit"]["planes"].append({})
     with pytest.raises(AttributeError):
-        w.active_group_id = 1
-    assert w.groups is w.groups  # cached per model state
-    w.project.mark.set_hidden([0])
-    assert not w.groups[0]["visible"] and len(changes) == 1
+        view.active_group_id = 1
+
+
+def test_group_view_reflects_changes_to_the_model(group_view):
+    view, changes = group_view
+    assert view.groups is view.groups
+    view.project.mark.set_hidden([0])
+    assert not view.groups[0]["visible"] and len(changes) == 1
 
 
 def test_entity_helpers_are_single_commands():

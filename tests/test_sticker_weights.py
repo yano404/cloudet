@@ -60,16 +60,26 @@ def test_each_part_of_the_sticker_noise_is_held_or_estimated(project, tmp_path, 
         assert 0.3 < 0.21 / np.sqrt(cls["markers:sticker:tangent"].weight_scale) < 0.55
 
 
-def test_transforms_json_has_the_normal_and_tangent_residuals(project, tmp_path):
+@pytest.fixture
+def saved_sticker_residuals(project, tmp_path):
     root = project_with_stickers(project, tmp_path)
-    res = adjust_project(root, OVERLAP_SETTINGS)
-    doc = read_project_json(transforms_path(root))
-    o = next(o for o in res.adjustment.observations if (o.scan, o.marker) == ("b", "S003"))
-    d = next(d for d in doc["observations"] if (d["scan"], d["marker"]) == ("b", "S003"))
-    assert d["residual_normal_mm"] == pytest.approx(o.residual_normal_mm, abs=1e-5)
-    assert d["residual_tangent_mm"] == pytest.approx(o.residual_tangent_mm, abs=1e-5)
-    assert (d["sigma_normal_mm"], d["sigma_tangent_mm"]) == (0.10, 0.21)
-    assert d["normalized"] == pytest.approx(o.normalized, abs=1e-3)
+    result = adjust_project(root, OVERLAP_SETTINGS)
+    document = read_project_json(transforms_path(root))
+    observation = next(row for row in result.adjustment.observations if (row.scan, row.marker) == ("b", "S003"))
+    record = next(row for row in document["observations"] if (row["scan"], row["marker"]) == ("b", "S003"))
+    return observation, record
+
+
+def test_transforms_record_sticker_residual_components(saved_sticker_residuals):
+    observation, record = saved_sticker_residuals
+    assert record["residual_normal_mm"] == pytest.approx(observation.residual_normal_mm, abs=1e-5)
+    assert record["residual_tangent_mm"] == pytest.approx(observation.residual_tangent_mm, abs=1e-5)
+
+
+def test_transforms_record_sticker_residual_uncertainties(saved_sticker_residuals):
+    observation, record = saved_sticker_residuals
+    assert (record["sigma_normal_mm"], record["sigma_tangent_mm"]) == (0.10, 0.21)
+    assert record["normalized"] == pytest.approx(observation.normalized, abs=1e-3)
 
 
 def test_a_comparison_adjustment_is_saved_under_its_own_name(project, tmp_path):
@@ -103,25 +113,44 @@ def test_kinds_of_observation_left_out_are_not_used_nor_reported(project, tmp_pa
     assert doc["excluded_scans"] == []
 
 
-def test_scans_the_kinds_used_leave_undetermined_are_named_and_can_be_left_out(project, tmp_path):
+@pytest.fixture
+def project_with_scan_connected_only_by_edges(project, tmp_path):
+    root = unadjusted_copy(project_with_stickers(project, tmp_path))
+    keep_stickers(root, lambda observation: observation.scan != "c")
+    return root
+
+
+def test_adjustment_names_undetermined_scan_without_writing(project_with_scan_connected_only_by_edges):
     from dataclasses import replace
 
     from cloudet.register.adjustment_types import UndeterminedScans
 
-    root = unadjusted_copy(project_with_stickers(project, tmp_path))
-    keep_stickers(root, lambda o: o.scan != "c")  # c is linked by its edges only
-    p = replace(OVERLAP_SETTINGS, use_edges=False)
-    with pytest.raises(UndeterminedScans) as e:
-        adjust_project(root, p)
-    assert e.value.scans == ("c",)
-    assert not transforms_path(root).exists()  # nothing written
-    res = adjust_project(root, p, exclude=["c"])
-    assert res.excluded == ("c",) and set(res.adjustment.transforms) == {"a", "b"}
-    doc = load_registration(root)
-    assert doc["excluded_scans"] == ["c"] and set(doc["transforms"]) == {"a", "b"}
-    assert doc["used_observations"]["edges"] is False
-    with_edges = adjust_project(root, OVERLAP_SETTINGS, exclude=["c"], save=False)
-    assert {p: why for p, (ok, why) in with_edges.edge_status.items() if "c" in p} == {
-        ("a", "c"): "scan left out", ("b", "c"): "scan left out"}
+    root = project_with_scan_connected_only_by_edges
+    with pytest.raises(UndeterminedScans) as error:
+        adjust_project(root, replace(OVERLAP_SETTINGS, use_edges=False))
+    assert error.value.scans == ("c",)
+    assert not transforms_path(root).exists()
+
+
+def test_saved_adjustment_omits_excluded_scan(project_with_scan_connected_only_by_edges):
+    from dataclasses import replace
+
+    root = project_with_scan_connected_only_by_edges
+    result = adjust_project(root, replace(OVERLAP_SETTINGS, use_edges=False), exclude=["c"])
+    assert result.excluded == ("c",) and set(result.adjustment.transforms) == {"a", "b"}
+    document = load_registration(root)
+    assert document["excluded_scans"] == ["c"] and set(document["transforms"]) == {"a", "b"}
+    assert document["used_observations"]["edges"] is False
+
+
+def test_overlaps_of_excluded_scan_are_explained(project_with_scan_connected_only_by_edges):
+    root = project_with_scan_connected_only_by_edges
+    result = adjust_project(root, OVERLAP_SETTINGS, exclude=["c"], save=False)
+    assert {pair: reason for pair, (_, reason) in result.edge_status.items() if "c" in pair} == {
+        ("a", "c"): "scan left out", ("b", "c"): "scan left out",
+    }
+
+
+def test_fixed_scan_cannot_be_excluded(project_with_scan_connected_only_by_edges):
     with pytest.raises(ValueError, match="fixed"):
-        adjust_project(root, OVERLAP_SETTINGS, exclude=["a"], save=False)
+        adjust_project(project_with_scan_connected_only_by_edges, OVERLAP_SETTINGS, exclude=["a"], save=False)

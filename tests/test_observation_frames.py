@@ -119,32 +119,63 @@ def _exact(case, full, **kw):
 TOL = dict(rotation=1e-7, translation_mm=5e-4, cov=1e-2, chi2=2e-2)
 
 
-@pytest.mark.parametrize("kind", ["cones", "stickers", "edges", "photogrammetry"])
-def test_the_frame_and_the_origin_change_nothing(kind):
-    case = _kinds()[kind]
-    results = [(label, _adjust(case, **dict(kw)), kw) for label, kw in _frames(case)]
-    ref_label, ref, ref_kw = results[0]
-    ref_quick = _quick(ref)
-    ref_exact = _exact(case, ref, **dict(ref_kw))
-    assert any(t is not None for t in ref_quick.values()) and all(t is not None for t in ref_exact.values())
-    for label, a, kw in results[1:]:
-        tol = TOL
-        for s1, s2 in (("a", "b"), ("b", "c"), ("a", "c")):
-            R, R0 = _relative(a, s1, s2), _relative(ref, s1, s2)
-            np.testing.assert_allclose(R[:3, :3], R0[:3, :3], atol=tol["rotation"], err_msg=label)
-            np.testing.assert_allclose(R[:3, 3], R0[:3, 3], atol=tol["translation_mm"], err_msg=label)
-            C, C0 = _relative_covariance(a, s1, s2), _relative_covariance(ref, s1, s2)
-            np.testing.assert_allclose(C, C0, rtol=tol["cov"], atol=tol["cov"] * np.abs(C0).max(), err_msg=label)
-        quick = _quick(a)
-        assert quick.keys() == ref_quick.keys()
-        for key, t0 in ref_quick.items():
-            t = quick[key]
-            assert (t is None) == (t0 is None), (label, key)
-            if t0 is not None:
-                assert t.chi2 == pytest.approx(t0.chi2, rel=tol["chi2"], abs=tol["chi2"]) and t.dof == t0.dof, (label, key)
-        for key, t0 in _exact(case, a, **dict(kw)).items():
-            r0 = ref_exact[key]
-            assert t0.chi2 == pytest.approx(r0.chi2, rel=tol["chi2"], abs=tol["chi2"]) and t0.dof == r0.dof, (label, key)
+@pytest.fixture(scope="module", params=["cones", "stickers", "edges", "photogrammetry"])
+def adjustments_in_different_frames(request):
+    case = _kinds()[request.param]
+    return case, [(label, _adjust(case, **dict(options)), options) for label, options in _frames(case)]
+
+
+def test_relative_poses_are_invariant_to_the_frame(adjustments_in_different_frames):
+    _, results = adjustments_in_different_frames
+    _, reference, _ = results[0]
+    for label, adjustment, _ in results[1:]:
+        for first, second in (("a", "b"), ("b", "c"), ("a", "c")):
+            pose = _relative(adjustment, first, second)
+            previous = _relative(reference, first, second)
+            np.testing.assert_allclose(pose[:3, :3], previous[:3, :3], atol=TOL["rotation"], err_msg=label)
+            np.testing.assert_allclose(pose[:3, 3], previous[:3, 3], atol=TOL["translation_mm"], err_msg=label)
+
+
+def test_relative_covariances_are_invariant_to_the_frame(adjustments_in_different_frames):
+    _, results = adjustments_in_different_frames
+    _, reference, _ = results[0]
+    for label, adjustment, _ in results[1:]:
+        for first, second in (("a", "b"), ("b", "c"), ("a", "c")):
+            covariance = _relative_covariance(adjustment, first, second)
+            previous = _relative_covariance(reference, first, second)
+            tolerance = TOL["cov"]
+            np.testing.assert_allclose(covariance, previous, rtol=tolerance,
+                                       atol=tolerance * np.abs(previous).max(), err_msg=label)
+
+
+def test_quick_diagnostics_are_invariant_to_the_frame(adjustments_in_different_frames):
+    _, results = adjustments_in_different_frames
+    _, reference, _ = results[0]
+    original = _quick(reference)
+    assert any(test is not None for test in original.values())
+    for label, adjustment, _ in results[1:]:
+        quick = _quick(adjustment)
+        assert quick.keys() == original.keys()
+        for key, previous in original.items():
+            test = quick[key]
+            assert (test is None) == (previous is None), (label, key)
+            if previous is not None:
+                tolerance = TOL["chi2"]
+                assert test.chi2 == pytest.approx(previous.chi2, rel=tolerance, abs=tolerance), (label, key)
+                assert test.dof == previous.dof, (label, key)
+
+
+def test_exact_diagnostics_are_invariant_to_the_frame(adjustments_in_different_frames):
+    case, results = adjustments_in_different_frames
+    _, reference, settings = results[0]
+    original = _exact(case, reference, **dict(settings))
+    assert all(test is not None for test in original.values())
+    for label, adjustment, settings in results[1:]:
+        for key, test in _exact(case, adjustment, **dict(settings)).items():
+            previous = original[key]
+            tolerance = TOL["chi2"]
+            assert test.chi2 == pytest.approx(previous.chi2, rel=tolerance, abs=tolerance), (label, key)
+            assert test.dof == previous.dof, (label, key)
 
 
 # --------------------------------------------------------------------------- each scan's own frame moved

@@ -50,15 +50,24 @@ def test_json_lost_in_the_middle_of_replacing_reads_the_complete_tmp(tmp_path):
     np.testing.assert_array_equal(load_group_regions(tmp_path)[1], np.arange(50, 70))
 
 
-def test_an_incomplete_tmp_without_json_is_no_group_and_is_cleared(tmp_path):
-    gdir = write_group_records(tmp_path, n_groups=1)
-    (gdir / "group_004_s1_indices.npy").write_bytes(b"\x93NUMPY")
-    (gdir / "group_004_s1.json.tmp").write_text('{"group_id": 4, "files": 2, "ply_fi', encoding="utf-8")
-    m = open_saved_scan(tmp_path)
-    assert m.doc().ids == (0,) and not m.doc().unreadable
-    m.update_group(0, name="x")
-    m.save()
-    assert not list(gdir.glob("group_004*"))
+@pytest.fixture
+def incomplete_generation(tmp_path):
+    groups = write_group_records(tmp_path, n_groups=1)
+    (groups / "group_004_s1_indices.npy").write_bytes(b"\x93NUMPY")
+    (groups / "group_004_s1.json.tmp").write_text('{"group_id": 4, "files": 2, "ply_fi', encoding="utf-8")
+    return groups, open_saved_scan(tmp_path)
+
+
+def test_an_incomplete_temporary_record_is_not_a_group(incomplete_generation):
+    _, model = incomplete_generation
+    assert model.doc().ids == (0,) and not model.doc().unreadable
+
+
+def test_saving_clears_an_incomplete_temporary_record(incomplete_generation):
+    groups, model = incomplete_generation
+    model.update_group(0, name="x")
+    model.save()
+    assert not list(groups.glob("group_004*"))
 
 
 def test_deleting_an_older_group_stopped_before_its_files_are_removed(tmp_path, monkeypatch):
@@ -164,20 +173,29 @@ def test_an_odd_tmp_hides_no_other_group(tmp_path):
     assert group_record(gdir, 0)["name"] == "x"
 
 
-def test_a_whole_tmp_whose_replaced_files_are_gone_is_kept_and_reported(tmp_path):
-    gdir = write_group_records(tmp_path)
-    m = open_saved_scan(tmp_path)
-    m.update_group(1, indices=np.arange(50, 70))
-    m.save()
-    d = group_record(gdir, 1) | {"replaces": 5}  # names s2 files that exist; s5 files do not
-    (gdir / "group_001.json").unlink()
-    (gdir / "group_001_s2.json.tmp").write_text(json.dumps(d), encoding="utf-8")
-    files = {p.name: p.read_bytes() for p in gdir.glob("group_001*")}
-    m2 = open_saved_scan(tmp_path)
-    assert set(m2.doc().unreadable) == {1}
-    m2.update_group(0, name="x")
-    m2.save()
-    assert {p.name: p.read_bytes() for p in gdir.glob("group_001*")} == files
+@pytest.fixture
+def generation_missing_its_predecessor(tmp_path):
+    groups = write_group_records(tmp_path)
+    model = open_saved_scan(tmp_path)
+    model.update_group(1, indices=np.arange(50, 70))
+    model.save()
+    record = group_record(groups, 1) | {"replaces": 5}
+    (groups / "group_001.json").unlink()
+    (groups / "group_001_s2.json.tmp").write_text(json.dumps(record), encoding="utf-8")
+    files = {path.name: path.read_bytes() for path in groups.glob("group_001*")}
+    return groups, files, open_saved_scan(tmp_path)
+
+
+def test_the_missing_predecessor_makes_the_group_unreadable(generation_missing_its_predecessor):
+    _, _, model = generation_missing_its_predecessor
+    assert set(model.doc().unreadable) == {1}
+
+
+def test_saving_another_group_keeps_the_unreadable_generation(generation_missing_its_predecessor):
+    groups, files, model = generation_missing_its_predecessor
+    model.update_group(0, name="x")
+    model.save()
+    assert {path.name: path.read_bytes() for path in groups.glob("group_001*")} == files
 
 
 def test_a_tmp_without_the_files_marker_is_no_save_of_this_kind(tmp_path):

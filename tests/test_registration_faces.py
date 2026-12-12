@@ -242,19 +242,32 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
     return root
 
 
-def test_delta_is_measured_from_faces_in_several_scans_and_from_regions(tmp_path):
+@pytest.fixture
+def surface_error_estimate(tmp_path):
     from cloudet.register.surface_error import estimate_delta
 
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.08)
-    est = estimate_delta(root, max_gap_mm=3.0)
-    assert len(est.pairs) == 3 * 40                              # a-b, a-c, b-c of each face, nothing else
-    assert all(p.a.split("/")[1] == p.b.split("/")[1] for p in est.pairs)
-    assert est.multi_delta_um == pytest.approx(300.0, rel=0.3) and est.multi_sigma_um > 0
-    single = [r for r in est.regions if r.single_scan]
-    assert len(single) == 20 and all(r.face.split("/")[1].startswith("G") for r in single)
-    assert est.single_delta_um == pytest.approx(80.0, rel=0.12)       # K − 3 dof (K would give 0.82×)
-    doc = est.to_json()
-    assert {"multi_delta_um", "single_delta_um", "pairs", "regions"} <= set(doc)
+    return estimate_delta(root, max_gap_mm=3.0)
+
+
+def test_delta_from_matching_faces_across_scans(surface_error_estimate):
+    estimate = surface_error_estimate
+    assert len(estimate.pairs) == 3 * 40
+    assert all(pair.a.split("/")[1] == pair.b.split("/")[1] for pair in estimate.pairs)
+    assert estimate.multi_delta_um == pytest.approx(300.0, rel=0.3)
+    assert estimate.multi_sigma_um > 0
+
+
+def test_delta_from_regions_in_one_scan(surface_error_estimate):
+    estimate = surface_error_estimate
+    single = [region for region in estimate.regions if region.single_scan]
+    assert len(single) == 20
+    assert all(region.face.split("/")[1].startswith("G") for region in single)
+    assert estimate.single_delta_um == pytest.approx(80.0, rel=0.12)  # K − 3 dof
+
+
+def test_delta_export_contains_estimates_with_sources(surface_error_estimate):
+    assert {"multi_delta_um", "single_delta_um", "pairs", "regions"} <= set(surface_error_estimate.to_json())
 
 
 def test_cli_estimates_delta(tmp_path, capsys):
@@ -317,19 +330,28 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     assert kept.multi_delta_um < est.multi_delta_um
 
 
-def test_regions_need_the_faces_own_inliers_and_the_delta_sigma_is_continuous(tmp_path):
+@pytest.fixture
+def estimate_missing_face_inliers(tmp_path):
     from cloudet.register.surface_error import estimate_delta
 
     root = _delta_project(tmp_path, delta_faces=0.0, delta_regions=0.05, n_faces=2)
-    f = next((scan_dir(root, "a") / "groups").glob("group_*.json"))
-    doc = read_project_json(f)
-    for pl in doc["fit"]["planes"]:
-        pl.pop("inlier_indices_file", None)
-    f.write_text(json.dumps(doc))
-    est = estimate_delta(root, max_gap_mm=3.0)
-    assert any("inlier indices are missing" in n for n in est.notes)
-    assert len(est.regions) == 3 * 2 + 20 - 1
-    assert est.multi_sigma_um is not None and est.multi_sigma_um > 0
+    face_file = next((scan_dir(root, "a") / "groups").glob("group_*.json"))
+    document = read_project_json(face_file)
+    for plane in document["fit"]["planes"]:
+        plane.pop("inlier_indices_file", None)
+    face_file.write_text(json.dumps(document))
+    return estimate_delta(root, max_gap_mm=3.0)
+
+
+def test_region_requires_its_face_inliers(estimate_missing_face_inliers):
+    estimate = estimate_missing_face_inliers
+    assert any("inlier indices are missing" in note for note in estimate.notes)
+    assert len(estimate.regions) == 3 * 2 + 20 - 1
+
+
+def test_equal_faces_have_nonzero_delta_uncertainty(estimate_missing_face_inliers):
+    sigma = estimate_missing_face_inliers.multi_sigma_um
+    assert sigma is not None and sigma > 0
 
 
 def test_the_photogrammetry_share_comes_from_the_covariance_saved_with_the_adjustment(tmp_path, monkeypatch):

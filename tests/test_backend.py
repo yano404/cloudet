@@ -45,24 +45,17 @@ def test_unknown_backend_raises():
         run_ransac(np.zeros((10, 3)), 0.1, backend="pcl")
 
 
-def test_seeded_cpu_and_legacy_numpy_run():
-    rng = np.random.default_rng(0)
-    pts = scene(rng, n_plane=5_000, n_out=500)
-    p_cpu, m_cpu = run_ransac(
-        pts, threshold=0.1, n_iterations=200, seed=0, backend="seeded_cpu"
+@pytest.mark.parametrize(("backend", "options"), [
+    ("seeded_cpu", {}),
+    ("numpy", {"compute_backend": "numpy"}),
+])
+def test_seeded_ransac_finds_plane_on_cpu(backend, options):
+    points = scene(np.random.default_rng(0), n_plane=5_000, n_out=500)
+    plane, inliers = run_ransac(
+        points, threshold=0.1, n_iterations=200, seed=0, backend=backend, **options,
     )
-    p_legacy, m_legacy = run_ransac(
-        pts,
-        threshold=0.1,
-        n_iterations=200,
-        seed=0,
-        backend="numpy",
-        compute_backend="numpy",
-    )
-    assert np.count_nonzero(m_cpu[:5_000]) > 4_000
-    assert np.isfinite(p_cpu.d)
-    assert np.count_nonzero(m_legacy[:5_000]) > 4_000
-    assert np.isfinite(p_legacy.d)
+    assert np.count_nonzero(inliers[:5_000]) > 4_000
+    assert np.isfinite(plane.d)
 
 
 def test_open3d_backend_missing_message():

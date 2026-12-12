@@ -191,21 +191,46 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
     assert_sticker_removed(window)
 
 
-def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch):
+@pytest.fixture
+def closing_with_a_deleted_sticker(mark_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
-    from support import load_group_doc
-    from cloudet.data.markers import load_markers
-
     window = mark_window
-    host = window.mark_page
-    gid = save_sticker(window)
-    host.browser.groups.delete_circles([(gid, 0)])
+    page = window.mark_page
+    group_id = save_sticker(window)
+    page.browser.groups.delete_circles([(group_id, 0)])
     decisions = iter((QMessageBox.Cancel, QMessageBox.Save))
     monkeypatch.setattr(window.dialogs, "run", lambda box: next(decisions))
+    return window, group_id
+
+
+def test_cancel_keeps_the_window_open(closing_with_a_deleted_sticker):
+    window, _ = closing_with_a_deleted_sticker
     assert not window.close()
     assert not window.closed
+
+
+@pytest.fixture
+def closed_after_saving(closing_with_a_deleted_sticker):
+    window, group_id = closing_with_a_deleted_sticker
+    window.close()
     assert window.close()
-    assert window.closed and not host.scans.has_dirty_groups()
-    assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
-    assert not any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
+    assert window.closed
+    return window, group_id
+
+
+def test_save_on_close_records_the_group_edit(closed_after_saving):
+    from support import load_group_doc
+
+    window, group_id = closed_after_saving
+    page = window.mark_page
+    assert not page.scans.has_dirty_groups()
+    assert not load_group_doc(page.state.project_dir, group_id)["fit"].get("circles")
+
+
+def test_save_on_close_exports_the_updated_observations(closed_after_saving):
+    from cloudet.data.markers import load_markers
+
+    window, _ = closed_after_saving
+    markers = load_markers(window.project_state.view.root)
+    assert not any(observation.marker == "SAVED_MARK" for observation in markers.observations)

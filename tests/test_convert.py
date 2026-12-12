@@ -53,7 +53,7 @@ def test_delimiters(tmp_path, delim, name):
     assert np.array_equal(read_ply_xyz(res.dst), np.loadtxt(src, delimiter=None if delim == " " else delim))
 
 
-def test_crlf_blank_lines_comments_and_extra_columns(tmp_path):
+def test_coordinate_import_ignores_non_coordinate_text(tmp_path):
     pts = _points(40)
     src = tmp_path / "b.txt"
     _write_text(src, pts, eol="\r\n", trailing_blank=3, extra_cols=2)
@@ -157,20 +157,40 @@ def test_cli_default_output_next_to_input(tmp_path, capsys):
     assert "converted" in capsys.readouterr().out
 
 
-def test_cli_output_dir_and_skip_then_force(tmp_path, capsys):
-    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
-    _write_text(a, _points(5, 1))
-    _write_text(b, _points(6, 2))
-    out = tmp_path / "ply"
-    assert main(["convert", str(a), str(b), "-o", str(out)]) == 0
-    assert read_ply_xyz(out / "a.ply").shape == (5, 3)
-    assert read_ply_xyz(out / "b.ply").shape == (6, 3)
+@pytest.fixture
+def converted_pair(tmp_path, capsys):
+    first, second = tmp_path / "a.txt", tmp_path / "b.txt"
+    _write_text(first, _points(5, 1))
+    _write_text(second, _points(6, 2))
+    output = tmp_path / "ply"
+    assert main(["convert", str(first), str(second), "-o", str(output)]) == 0
     capsys.readouterr()
-    assert main(["convert", str(a), "-o", str(out)]) == 0  # skipped
-    assert "skip" in capsys.readouterr().out
-    _write_text(a, _points(9, 3))
-    assert main(["convert", str(a), "-o", str(out), "--force"]) == 0
-    assert read_ply_xyz(out / "a.ply").shape == (9, 3)
+    return first, output
+
+
+def test_cli_writes_both_files_to_the_requested_directory(converted_pair):
+    _, output = converted_pair
+    assert read_ply_xyz(output / "a.ply").shape == (5, 3)
+    assert read_ply_xyz(output / "b.ply").shape == (6, 3)
+
+
+@pytest.fixture
+def skipped_conversion(converted_pair, capsys):
+    first, output = converted_pair
+    assert main(["convert", str(first), "-o", str(output)]) == 0
+    return first, output, capsys.readouterr().out
+
+
+def test_cli_skips_an_existing_export(skipped_conversion):
+    _, _, message = skipped_conversion
+    assert "skip" in message
+
+
+def test_cli_force_replaces_the_skipped_export(skipped_conversion):
+    first, output, _ = skipped_conversion
+    _write_text(first, _points(9, 3))
+    assert main(["convert", str(first), "-o", str(output), "--force"]) == 0
+    assert read_ply_xyz(output / "a.ply").shape == (9, 3)
 
 
 def test_cli_single_input_explicit_file(tmp_path):

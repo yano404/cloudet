@@ -23,15 +23,21 @@ def sticker_cloud(rng, center=(5.0, -3.0, 0.0), height=0.3, noise=0.01):
     return pts + rng.normal(scale=noise, size=pts.shape)
 
 
-def test_marker_circle_stats_center_scatter_and_height():
-    rng = np.random.default_rng(0)
-    pts = sticker_cloud(rng)
-    c = Circle(center=np.array([5.0, -3.0, 0.0]), normal=np.array([0, 0, 1.0]),
-               diameter_mm=2 * STICKER_RADIUS_MM, diameter_fixed=True)
-    rim = np.abs(np.linalg.norm(pts[:, :2] - [5.0, -3.0], axis=1) - STICKER_RADIUS_MM) < 0.05
-    st = marker_circle_stats(pts, c, rim)
-    assert 0 < st["center_sigma_mm"] < 0.005
-    assert st["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
+@pytest.fixture
+def fitted_sticker_statistics():
+    points = sticker_cloud(np.random.default_rng(0))
+    circle = Circle(center=np.array([5.0, -3.0, 0.0]), normal=np.array([0, 0, 1.0]),
+                    diameter_mm=2 * STICKER_RADIUS_MM, diameter_fixed=True)
+    rim = np.abs(np.linalg.norm(points[:, :2] - [5.0, -3.0], axis=1) - STICKER_RADIUS_MM) < 0.05
+    return marker_circle_stats(points, circle, rim)
+
+
+def test_sticker_center_scatter_is_small(fitted_sticker_statistics):
+    assert 0 < fitted_sticker_statistics["center_sigma_mm"] < 0.005
+
+
+def test_sticker_height_is_measured_from_plane(fitted_sticker_statistics):
+    assert fitted_sticker_statistics["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
 
 
 def test_rim_band_selection_takes_height_from_the_group():
@@ -204,20 +210,28 @@ def test_the_rim_fit_finish_converges_to_one_centre_from_any_nearby_start():
         rim_fit_finish(pts, plane, 2 * STICKER_RADIUS_MM, np.array([0.0, -0.9, 0.0]), threshold=0.5, max_rounds=1)
 
 
-def test_a_rim_fit_from_detect_starts_narrow_and_does_not_slide_to_another_edge():
-    """Started with the click bands (6 → 3 → 1.5 mm) the fit can slide onto a
-    denser edge 5 mm away; from Detect's centre (within ~0.3 mm) it starts
-    with the narrow band and stays on the sticker."""
-    from cloudet.core.circle import rim_fit_from_seed
+@pytest.fixture
+def rim_with_nearby_decoy():
     from cloudet.core.plane import Plane
+
+    points = _rim_scene(np.random.default_rng(5), decoy=(5.0, 0.0))
+    plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
+    return points, plane, np.array([0.2, -0.1, 0.0])
+
+
+def test_wide_band_can_fit_denser_nearby_edge(rim_with_nearby_decoy):
+    from cloudet.core.circle import rim_fit_from_seed
+
+    points, plane, seed = rim_with_nearby_decoy
+    wide, _ = rim_fit_from_seed(points, plane, 2 * STICKER_RADIUS_MM, seed, threshold=0.5)
+    assert np.linalg.norm(np.asarray(wide.circle.center)[:2] - [5.0, 0.0]) < 0.5
+
+
+def test_detect_refit_stays_on_sticker(rim_with_nearby_decoy):
     from cloudet.mark.stickers import rim_fit_from_detect
 
-    rng = np.random.default_rng(5)
-    pts = _rim_scene(rng, decoy=(5.0, 0.0))
-    plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
-    start = np.array([0.2, -0.1, 0.0])
-    wide, _sel = rim_fit_from_seed(pts, plane, 2 * STICKER_RADIUS_MM, start, threshold=0.5)
-    assert np.linalg.norm(np.asarray(wide.circle.center)[:2] - [5.0, 0.0]) < 0.5   # the decoy wins wide
-    refit = rim_fit_from_detect(pts, plane, start, 2 * STICKER_RADIUS_MM, plane_index=0, group_indices=np.arange(len(pts)))
+    points, plane, seed = rim_with_nearby_decoy
+    refit = rim_fit_from_detect(points, plane, seed, 2 * STICKER_RADIUS_MM, plane_index=0,
+                                group_indices=np.arange(len(points)))
     assert refit.entry is not None and refit.moved_mm < 0.5
     assert np.linalg.norm(np.asarray(refit.entry["center"])[:2]) < 0.1

@@ -10,42 +10,90 @@ from cloudet.register.plane_levels import propose_levels
 from object_samples import named_photo_points, sample_objects
 
 
-def test_a_level_along_a_line_gets_no_angle_and_the_split_is_still_proposed():
-    names = [f"ZRAILL1{k}" for k in range(1, 7)] + [f"ZRAILL2{k}" for k in range(1, 6)]
-    P = [(0.0, y, z) for y, z in ((0, 0), (100, 0), (200, 0), (0, 100), (100, 100), (200, 100))]
-    P += [(25.0, 50.0 * k, 50.0) for k in range(5)]  # one line, 25 mm off the plane x = 0
-    pr = propose_levels("RAIL_L", names, np.array(P))
-    line = next(lv for lv in pr["levels"] if lv["n"] == 5)
+@pytest.fixture
+def proposal_with_a_linear_level():
+    names = [f"ZRAILL1{index}" for index in range(1, 7)] + [f"ZRAILL2{index}" for index in range(1, 6)]
+    points = [(0.0, y, z) for y, z in ((0, 0), (100, 0), (200, 0), (0, 100), (100, 100), (200, 100))]
+    points += [(25.0, 50.0 * index, 50.0) for index in range(5)]
+    return propose_levels("RAIL_L", names, np.array(points))
+
+
+def test_linear_level_has_no_plane_statistics(proposal_with_a_linear_level):
+    proposal = proposal_with_a_linear_level
+    line = next(level for level in proposal["levels"] if level["n"] == 5)
     assert line["line"] and line["angle_deg"] is None and line["flatness_mm"] is None
-    assert [f"ZRAILL2{k}" for k in range(1, 6)] in pr["levels_without_plane"]
-    assert pr["parallel"]  # the line's level does not count against it (no angle of its own)
+    assert [f"ZRAILL2{index}" for index in range(1, 6)] in proposal["levels_without_plane"]
 
 
-def test_moving_a_sticker_confirming_turning_down_and_undoing_a_split_keep_every_change(tmp_path):
-    objs = sample_objects(named_photo_points())
-    save_objects(tmp_path, objs)
+def test_linear_level_does_not_count_against_parallelism(proposal_with_a_linear_level):
+    assert proposal_with_a_linear_level["parallel"]
+
+
+@pytest.fixture
+def levels_with_a_moved_photo_point(tmp_path):
     from cloudet.register.object_edits import edit_objects
 
-    o = edit_objects(tmp_path, "move photo", "ZBOXL11", "BOX_U", at="t1")
-    assert "ZBOXL11" in o.face("BOX_U").photo and "ZBOXL11" not in o.face("BOX_L").photo
-    assert o.edits[-1] == {"at": "t1", "op": "move photogrammetry point", "target": "ZBOXL11", "before": "BOX_L",
-                           "after": "BOX_U"}
-    o = edit_objects(tmp_path, "apply split", "BL1_D", at="t2")
-    parts = [f.id for f in o.object("BL1").faces if f.made.get("of") == "BL1_D"]
-    assert len(parts) == 2 and o.proposals[0]["status"] == "applied"
-    o = edit_objects(tmp_path, "undo split", "BL1_D", at="t3")
-    assert [f.id for f in o.object("BL1").faces] == ["BL1_D"] and len(o.face("BL1_D").photo) == 9
-    assert o.proposals[0]["status"] == "proposed" and o.edits[-1]["op"] == "undo split"
-    o = edit_objects(tmp_path, "reject split", "BL1_D", at="t4")
-    assert o.proposals[0]["status"] == "rejected" and o.proposal("BL1_D") is None
+    save_objects(tmp_path, sample_objects(named_photo_points()))
+    return edit_objects(tmp_path, "move photo", "ZBOXL11", "BOX_U", at="t1")
+
+
+def test_moving_a_photo_point_records_the_change(levels_with_a_moved_photo_point):
+    objects = levels_with_a_moved_photo_point
+    assert "ZBOXL11" in objects.face("BOX_U").photo and "ZBOXL11" not in objects.face("BOX_L").photo
+    assert objects.edits[-1] == {"at": "t1", "op": "move photogrammetry point", "target": "ZBOXL11",
+                                 "before": "BOX_L", "after": "BOX_U"}
+
+
+@pytest.fixture
+def applied_split(tmp_path, levels_with_a_moved_photo_point):
+    from cloudet.register.object_edits import edit_objects
+
+    return edit_objects(tmp_path, "apply split", "BL1_D", at="t2")
+
+
+def test_applying_a_split_records_its_two_parts(applied_split):
+    parts = [face.id for face in applied_split.object("BL1").faces if face.made.get("of") == "BL1_D"]
+    assert len(parts) == 2 and applied_split.proposals[0]["status"] == "applied"
+
+
+@pytest.fixture
+def undone_split(tmp_path, applied_split):
+    from cloudet.register.object_edits import edit_objects
+
+    return edit_objects(tmp_path, "undo split", "BL1_D", at="t3")
+
+
+def test_undo_restores_the_unsplit_face(undone_split):
+    assert [face.id for face in undone_split.object("BL1").faces] == ["BL1_D"]
+    assert len(undone_split.face("BL1_D").photo) == 9
+    assert undone_split.proposals[0]["status"] == "proposed" and undone_split.edits[-1]["op"] == "undo split"
+
+
+@pytest.fixture
+def rejected_split(tmp_path, undone_split):
+    from cloudet.register.object_edits import edit_objects
+
+    return edit_objects(tmp_path, "reject split", "BL1_D", at="t4")
+
+
+def test_a_rejected_split_cannot_be_applied(tmp_path, rejected_split):
+    from cloudet.register.object_edits import edit_objects
+
+    assert rejected_split.proposals[0]["status"] == "rejected" and rejected_split.proposal("BL1_D") is None
     with pytest.raises(ValueError, match="no split is proposed"):
         edit_objects(tmp_path, "apply split", "BL1_D")
-    o = edit_objects(tmp_path, "new object", "chamber", "Chamber", at="t5")
-    o = edit_objects(tmp_path, "rename face", "BOX_U", "BOX upstream", at="t6")
-    again = load_objects(tmp_path)  # every change written and kept
-    assert [e["op"] for e in again.edits] == ["move photogrammetry point", "split face", "undo split", "reject split",
-                                              "add object", "rename face"]
-    assert again.face("BOX_U").name == "BOX upstream" and again.object("chamber").name == "Chamber"
+
+
+def test_reloading_keeps_the_history_of_level_edits(tmp_path, rejected_split):
+    from cloudet.register.object_edits import edit_objects
+
+    edit_objects(tmp_path, "new object", "chamber", "Chamber", at="t5")
+    edit_objects(tmp_path, "rename face", "BOX_U", "BOX upstream", at="t6")
+    loaded = load_objects(tmp_path)
+    assert [edit["op"] for edit in loaded.edits] == [
+        "move photogrammetry point", "split face", "undo split", "reject split", "add object", "rename face",
+    ]
+    assert loaded.face("BOX_U").name == "BOX upstream" and loaded.object("chamber").name == "Chamber"
 
 
 def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
@@ -56,21 +104,24 @@ def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
         objs.undo_split("BL1_D")
 
 
-def test_moving_a_sticker_makes_a_split_proposed_stale_and_undo_keeps_the_parts_as_they_were(tmp_path):
-    objs = sample_objects(named_photo_points())
-    objs.move_photo("ZBL1D11", "BOX_U")
-    assert objs.proposals[0]["status"].startswith("stale") and objs.proposal("BL1_D") is None
-    objs2 = sample_objects(named_photo_points())
-    new = objs2.apply_proposal("BL1_D", names=["lower", "upper"])
-    objs2.add_object("other")
-    objs2.move_face(new[1].id, "other")
+def test_moving_a_photo_point_invalidates_the_proposed_split():
+    objects = sample_objects(named_photo_points())
+    objects.move_photo("ZBL1D11", "BOX_U")
+    assert objects.proposals[0]["status"].startswith("stale") and objects.proposal("BL1_D") is None
+
+
+def test_undo_records_the_current_state_of_the_split_parts():
+    objects = sample_objects(named_photo_points())
+    parts = objects.apply_proposal("BL1_D", names=["lower", "upper"])
+    objects.add_object("other")
+    objects.move_face(parts[1].id, "other")
     with pytest.raises(ValueError, match="different objects"):
-        objs2.undo_split("BL1_D")
-    objs2.move_face(new[1].id, "BL1")
-    objs2.rename_face(new[0].id, "lower plate")
-    objs2.undo_split("BL1_D")
-    before = objs2.edits[-1]["before"]["faces"]
-    assert [f["name"] for f in before] == ["lower plate", "upper"] and all(f["photo"] for f in before)
+        objects.undo_split("BL1_D")
+    objects.move_face(parts[1].id, "BL1")
+    objects.rename_face(parts[0].id, "lower plate")
+    objects.undo_split("BL1_D")
+    before = objects.edits[-1]["before"]["faces"]
+    assert [face["name"] for face in before] == ["lower plate", "upper"] and all(face["photo"] for face in before)
 
 
 def test_default_level_spacing_preserves_the_existing_split():

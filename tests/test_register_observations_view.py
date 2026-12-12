@@ -9,26 +9,41 @@ from photo_testbed import make_photo_window
 from register_view_testbed import window
 
 
-def test_overlap_rows_say_what_the_next_adjust_does_and_where_the_adjustment_in_use_differs():
+@pytest.fixture
+def overlap_row_examples():
     from cloudet.gui.register.overlap_rows import overlap_rows
     from cloudet.data.settings import RegistrationParams
     from cloudet.data.overlap_exclusions import EdgeExclusion
 
-    edges = sample_edges({("scan_8", "scan_11"): (40, 9000), ("scan_13", "scan_12"): (30, 8000),
-                         ("scan_5", "scan_13"): (2, 1300)})
-    doc = {"edges": [{"source": "scan_8", "target": "scan_11", "used": True, "chi2": 23.0, "dof": 6,
-                      "test": {"chi2": 25.3, "dof": 6, "p": 3e-4}},
-                     {"source": "scan_13", "target": "scan_12", "used": True, "chi2": 6.0, "dof": 6}]}
-    ex = [EdgeExclusion(("scan_12", "scan_13"), "target cell", "2026-11-28")]
-    rows = {r.pair: r for r in overlap_rows(edges, RegistrationParams(), ex, doc)}
-    assert ("scan_1", "scan_9") not in rows  # no overlap: not a row
-    r = rows[("scan_8", "scan_11")]
-    assert r.used_next and r.flag() == "✓ · 0.0003" and r.chi2_dof == pytest.approx(23 / 6) and r.blocks == 40
-    r = rows[("scan_13", "scan_12")]
-    assert r.excluded and not r.used_next and r.differs and r.flag() == "✗ left out"
-    assert r.why == "excluded 2026-11-28: target cell"
-    r = rows[("scan_5", "scan_13")]
-    assert not r.used_next and not r.excluded and r.flag() == "rule: " + r.why and "blocks" in r.why
+    overlaps = sample_edges({("scan_8", "scan_11"): (40, 9000), ("scan_13", "scan_12"): (30, 8000),
+                             ("scan_5", "scan_13"): (2, 1300)})
+    document = {"edges": [{"source": "scan_8", "target": "scan_11", "used": True, "chi2": 23.0, "dof": 6,
+                           "test": {"chi2": 25.3, "dof": 6, "p": 3e-4}},
+                          {"source": "scan_13", "target": "scan_12", "used": True, "chi2": 6.0, "dof": 6}]}
+    exclusions = [EdgeExclusion(("scan_12", "scan_13"), "target cell", "2026-11-28")]
+    return {row.pair: row for row in overlap_rows(overlaps, RegistrationParams(), exclusions, document)}
+
+
+def test_no_row_is_shown_for_scans_without_overlap(overlap_row_examples):
+    assert ("scan_1", "scan_9") not in overlap_row_examples
+
+
+def test_used_overlap_shows_the_saved_fit(overlap_row_examples):
+    row = overlap_row_examples["scan_8", "scan_11"]
+    assert row.used_next and row.flag() == "✓ · 0.0003"
+    assert row.chi2_dof == pytest.approx(23 / 6) and row.blocks == 40
+
+
+def test_excluded_overlap_distinguishes_the_next_adjustment(overlap_row_examples):
+    row = overlap_row_examples["scan_13", "scan_12"]
+    assert row.excluded and not row.used_next and row.differs and row.flag() == "✗ left out"
+    assert row.why == "excluded 2026-11-28: target cell"
+
+
+def test_overlap_below_the_acceptance_threshold_explains_the_rule(overlap_row_examples):
+    row = overlap_row_examples["scan_5", "scan_13"]
+    assert not row.used_next and not row.excluded and row.flag() == "rule: " + row.why
+    assert "blocks" in row.why
 
 
 @pytest.mark.rendering

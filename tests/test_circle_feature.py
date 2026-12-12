@@ -37,15 +37,33 @@ def _face(features, *, size=120.0, density=20.0, noise=0.015, seed=1):
     return fr.origin + uv[:, :1] * fr.u + uv[:, 1:] * fr.v + h[:, None] * fr.normal
 
 
-def test_click_fit_recovers_centre_and_height():
+@pytest.fixture(scope="module")
+def clicked_feature():
     truth = (12.345, -7.89)
-    pts = _face([(*truth, 0.31)])
-    fit = fit_circle_feature(pts, _frame(), (truth[0] + 4.0, truth[1] - 3.0), 2 * R)
+    points = _face([(*truth, 0.31)])
+    fit = fit_circle_feature(points, _frame(), (truth[0] + 4.0, truth[1] - 3.0), 2 * R)
     assert fit is not None
+    return truth, fit
+
+
+def test_click_fit_recovers_the_centre(clicked_feature):
+    truth, fit = clicked_feature
     assert np.hypot(*(fit.center_uv - truth)) < 0.02
+
+
+def test_click_fit_recovers_the_height(clicked_feature):
+    _, fit = clicked_feature
     assert fit.feature_height_mm == pytest.approx(0.31, abs=0.02)
+
+
+def test_click_fit_reports_a_finite_centre_uncertainty(clicked_feature):
+    _, fit = clicked_feature
     assert fit.ok, fit.warnings
-    assert 0.0 < fit.center_sigma_mm < 0.03  # split halves never collapse to exactly 0
+    assert 0.0 < fit.center_sigma_mm < 0.03
+
+
+def test_click_fit_keeps_the_requested_diameter(clicked_feature):
+    _, fit = clicked_feature
     assert fit.circle.diameter_fixed
     assert fit.circle.diameter_mm == pytest.approx(2 * R)
 
@@ -83,19 +101,30 @@ def test_near_edge_is_warned():
     assert any("datum ring" in w for w in fit.warnings)
 
 
-def test_detect_finds_protrusions_only_and_skips_existing():
-    feats = [(-30.0, -25.0, 0.31), (25.0, 20.0, 0.3), (25.0, -25.0, -0.4)]
-    pts = _face(feats, seed=11)
-    frame = _frame()
-    found = detect_circle_features(pts, frame, 2 * R)
-    got = sorted((round(f.center_uv[0]), round(f.center_uv[1])) for f in found)
-    assert got == [(-30, -25), (25, 20)]
-    for f in found:
-        truth = next(np.array(t[:2]) for t in feats if np.hypot(*(np.array(t[:2]) - f.center_uv)) < 1)
-        assert np.hypot(*(f.center_uv - truth)) < 0.03
-    again = detect_circle_features(
-        pts, frame, 2 * R, exclude_uv=np.array([[-30.0, -25.0]])
-    )
-    assert len(again) == 1
-    rec = detect_circle_features(pts, frame, 2 * R, CircleFeatureParams(height_mm=-0.15))
-    assert [(round(f.center_uv[0]), round(f.center_uv[1])) for f in rec] == [(25, -25)]
+@pytest.fixture(scope="module")
+def face_with_bumps():
+    features = [(-30.0, -25.0, 0.31), (25.0, 20.0, 0.3), (25.0, -25.0, -0.4)]
+    return _face(features, seed=11), _frame(), features
+
+
+def test_detect_finds_the_two_protrusions(face_with_bumps):
+    points, frame, features = face_with_bumps
+    found = detect_circle_features(points, frame, 2 * R)
+    centres = sorted((round(fit.center_uv[0]), round(fit.center_uv[1])) for fit in found)
+    assert centres == [(-30, -25), (25, 20)]
+    for fit in found:
+        truth = next(np.array(known[:2]) for known in features
+                     if np.hypot(*(np.array(known[:2]) - fit.center_uv)) < 1)
+        assert np.hypot(*(fit.center_uv - truth)) < 0.03
+
+
+def test_detect_skips_the_previously_measured_centre(face_with_bumps):
+    points, frame, _ = face_with_bumps
+    found = detect_circle_features(points, frame, 2 * R, exclude_uv=np.array([[-30.0, -25.0]]))
+    assert len(found) == 1
+
+
+def test_detect_looks_for_recesses_when_the_height_is_negative(face_with_bumps):
+    points, frame, _ = face_with_bumps
+    found = detect_circle_features(points, frame, 2 * R, CircleFeatureParams(height_mm=-0.15))
+    assert [(round(fit.center_uv[0]), round(fit.center_uv[1])) for fit in found] == [(25, -25)]

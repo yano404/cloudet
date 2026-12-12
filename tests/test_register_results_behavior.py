@@ -153,18 +153,22 @@ def test_saving_an_adjustment_leaves_the_measure_solution_in_use(qtbot, register
     assert measure_solution(window.project_state.view.root) == used
 
 
-def test_saved_fit_shows_global_test_and_largest_error(overlap_window):
-    """RG-050: Overall fit reports the saved solution's network test and error."""
+def test_saved_fit_shows_the_global_statistical_test(overlap_window):
+    """RG-050"""
     summary = overlap_window.register_panes.summary
     assert "Solution shown:" in summary.solution.text()
     overall = summary.cards["overall_fit"].text()
     assert "OVERALL FIT" in overall
     assert "χ²/dof" in overall and "p " in overall
+
+
+def test_saved_fit_identifies_the_largest_error(overlap_window):
+    overall = overlap_window.register_panes.summary.cards["overall_fit"].text()
     assert "largest error (1σ)" in overall and "Side" in overall
 
 
-def test_cone_shift_table_shows_signed_components_and_sorts_by_p(qtbot, root):
-    """RG-052: Opening a solution's cone shifts reveals sortable numerical values."""
+@pytest.fixture
+def cone_shift_table(qtbot, root):
     document = load_registration(root)
     document["scans"] = {"a": {}, "b": {}}
     document["device_positions"] = {"a": "datum", "b": "side"}
@@ -181,10 +185,18 @@ def test_cone_shift_table_shows_signed_components_and_sorts_by_p(qtbot, root):
         assert card.details.isHidden()
         card.toggle.click()
         assert not card.details.isHidden()
-        assert headers(card.table) == ["position", "shift µm", "x", "y", "z", "±1σ µm", "p"]
-        card.table.sortItems(6, Qt.DescendingOrder)
-        assert table_rows(card.table) == [["Datum", "50", "−40", "+30", "+0", "21", "● 0.3"],
-                                         ["Side", "70", "+70", "+0", "+0", "11", "● 0.004"]]
+        yield card.table
+
+
+def test_cone_shift_details_label_the_signed_components(cone_shift_table):
+    """RG-052"""
+    assert headers(cone_shift_table) == ["position", "shift µm", "x", "y", "z", "±1σ µm", "p"]
+
+
+def test_cone_shift_rows_sort_by_numeric_probability(cone_shift_table):
+    cone_shift_table.sortItems(6, Qt.DescendingOrder)
+    assert table_rows(cone_shift_table) == [["Datum", "50", "−40", "+30", "+0", "21", "● 0.3"],
+                                            ["Side", "70", "+70", "+0", "+0", "11", "● 0.004"]]
 
 
 def test_restore_defaults_only_stages_setting_changes(register):
@@ -271,15 +283,25 @@ def start_comparison(saved_solutions):
     return window
 
 
-def test_comparing_two_solutions_reports_start_and_result(qtbot, saved_solutions):
-    """RG-059: Comparing the selected saved solutions starts a job and reports its completion."""
+@pytest.fixture
+def comparison_messages(qtbot, saved_solutions):
     window = saved_solutions[0]
     messages = []
     window.statusBar().messageChanged.connect(messages.append)
     start_comparison(saved_solutions)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.placed_view.reads.worker is None)
+    return window, messages
+
+
+def test_comparing_two_solutions_reports_the_work_in_progress(comparison_messages):
+    """RG-059"""
+    _, messages = comparison_messages
     assert any(message.startswith("Comparing") and "Cones alone" in message and "Combined" in message
                for message in messages)
-    wait_for_result(qtbot, lambda: not window.job_queue.active and window.placed_view.reads.worker is None)
+
+
+def test_comparing_two_solutions_reports_the_result(comparison_messages):
+    window, messages = comparison_messages
     assert window.register_panes.compare_view.res is not None
     assert any(message.startswith("Compared") for message in messages)
 

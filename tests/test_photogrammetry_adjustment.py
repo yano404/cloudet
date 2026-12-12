@@ -95,25 +95,55 @@ def test_photogrammetry_points_of_unknown_stickers_are_left_out():
     assert res.photogrammetry.unused == ["PX"] and len(res.photogrammetry.residuals) == len(names)
 
 
-def test_a_project_matches_its_photogrammetry_and_adjusts_with_it(tmp_path):
-    root, truth = write_photo_network(tmp_path)
+@pytest.fixture
+def photo_network_before_adjustment(tmp_path):
+    return write_photo_network(tmp_path)
+
+
+def test_matching_needs_registered_stickers(photo_network_before_adjustment):
+    root, _ = photo_network_before_adjustment
     with pytest.raises(ValueError, match="Adjust"):
-        match_project(root, PHOTO_SETTINGS)  # the stickers need a registration first
+        match_project(root, PHOTO_SETTINGS)
+
+
+@pytest.fixture
+def matched_photo_network(photo_network_before_adjustment):
+    root, truth = photo_network_before_adjustment
     first = adjust_project(root, PHOTO_SETTINGS)
     assert first.adjustment.photogrammetry is None
-    res = match_project(root, PHOTO_SETTINGS)
-    assert {p.photo: p.marker for p in res.pairs} == truth
-    assert load_matches(root).pairs == res.pairs
-    second = adjust_project(root, PHOTO_SETTINGS)
-    assert second.adjustment.photogrammetry is not None
-    for s in ("b", "c"):
-        assert second.adjustment.scans[s].translation_std_max_mm < first.adjustment.scans[s].translation_std_max_mm
-    doc = load_registration(root)
-    ph = doc["photogrammetry"]
-    assert len(ph["points"]) == 30 and {"residual_normal_mm", "residual_tangent_mm", "normalized"} <= set(ph["points"][0])
-    assert ph["similarity"]["scale"] == pytest.approx(TRUE_PHOTO.scale, abs=3e-4)
-    assert {"rotation_urad", "translation_mm", "scale_ppm"} <= set(ph["std"])
-    assert "photogrammetry" in doc["classes"]
+    matched = match_project(root, PHOTO_SETTINGS)
+    return root, truth, first, matched
+
+
+def test_matching_records_the_pairs_in_the_project(matched_photo_network):
+    root, truth, _, matched = matched_photo_network
+    assert {pair.photo: pair.marker for pair in matched.pairs} == truth
+    assert load_matches(root).pairs == matched.pairs
+
+
+@pytest.fixture
+def fitted_photo_network(matched_photo_network):
+    root, _, prior, _ = matched_photo_network
+    fitted = adjust_project(root, PHOTO_SETTINGS)
+    assert fitted.adjustment.photogrammetry is not None
+    return root, prior.adjustment, fitted.adjustment
+
+
+def test_matching_photogrammetry_reduces_the_translation_uncertainty(fitted_photo_network):
+    _, prior, fitted = fitted_photo_network
+    for scan in ("b", "c"):
+        assert fitted.scans[scan].translation_std_max_mm < prior.scans[scan].translation_std_max_mm
+
+
+def test_saved_adjustment_contains_its_photogrammetry_diagnostics(fitted_photo_network):
+    root, _, _ = fitted_photo_network
+    document = load_registration(root)
+    photo = document["photogrammetry"]
+    assert len(photo["points"]) == 30
+    assert {"residual_normal_mm", "residual_tangent_mm", "normalized"} <= set(photo["points"][0])
+    assert photo["similarity"]["scale"] == pytest.approx(TRUE_PHOTO.scale, abs=3e-4)
+    assert {"rotation_urad", "translation_mm", "scale_ppm"} <= set(photo["std"])
+    assert "photogrammetry" in document["classes"]
 
 
 def test_photogrammetry_settings_reach_the_adjustment(tmp_path):

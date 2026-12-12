@@ -49,33 +49,50 @@ def test_the_window_saves_reference_points_only_over_what_it_read(window):
     assert "T2" in {o.marker for o in load_markers(w.project_state.view.root).observations}  # the other window's cone kept
 
 
-@pytest.mark.rendering
-def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_action(qtbot, window, qapp, monkeypatch):
-    from cloudet.data.settings import load_settings, save_settings
-    from cloudet.register import overlaps as edges_mod
+@pytest.fixture
+def positions_with_an_external_adjustment(window):
+    panes = window.register_panes
+    panes.tabs.setCurrentWidget(panes.scans_tab.page)
+    assert panes.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1).startswith("✓")
+    record = window.project_state.view.root / "registration" / "transforms.json"
+    document = read_project_json(record)
+    document["edges"][0].update(used=False, reason="excluded: by the other window")
+    document["created"] = "2026-12-02T09:00:00+00:00"
+    record.write_text(json.dumps(document))
+    panes.tabs.setCurrentWidget(panes.objects_tab.page)
+    panes.tabs.setCurrentWidget(panes.scans_tab.page)
+    return panes.scans_tab
 
-    w = window
-    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
-    assert w.register_panes.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1).startswith("✓")
-    p = w.project_state.view.root / "registration" / "transforms.json"
-    doc = read_project_json(p)  # another window adjusts without the overlap
-    doc["edges"][0].update(used=False, reason="excluded: by the other window")
-    doc["created"] = "2026-12-02T09:00:00+00:00"
-    p.write_text(json.dumps(doc))
-    w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
-    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
-    assert w.register_panes.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"  # use and p only
-    assert "1 treated otherwise by the solution shown" in w.register_panes.scans_tab.summary.text()  # read again: said in words
-    assert "2026-12-02" in w.solution_label.text()
+
+@pytest.mark.rendering
+def test_showing_positions_reads_the_updated_saved_solution(window, positions_with_an_external_adjustment):
+    positions = positions_with_an_external_adjustment
+    assert positions.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"
+    assert "1 treated otherwise by the solution shown" in positions.summary.text()
+    assert "2026-12-02" in window.solution_label.text()
+
+
+@pytest.mark.rendering
+def test_computing_overlaps_reads_current_project_settings(qtbot, window, monkeypatch,
+                                                      positions_with_an_external_adjustment):
     from dataclasses import replace
 
-    s = load_settings(w.project_state.view.root)  # another window changes the setting
-    save_settings(w.project_state.view.root, replace(s, registration=replace(s.registration, voxel_mm=4.0)))
+    from cloudet.data.settings import load_settings, save_settings
+    from cloudet.register import overlaps
+
+    root = window.project_state.view.root
+    settings = load_settings(root)
+    save_settings(root, replace(settings, registration=replace(settings.registration, voxel_mm=4.0)))
     seen = []
-    monkeypatch.setattr(edges_mod, "compute_edges", lambda root, params, **kw: seen.append(params.voxel_mm) or
-                        sample_edges({("scan_1", "scan_2"): (20, 9000)}))
-    w.register_panes.scans_tab.compute()
-    wait_for_result(qtbot, lambda: w.register_panes.scans_tab.worker is None, timeout=30_000)
+
+    def compute(_root, parameters, **options):
+        seen.append(parameters.voxel_mm)
+        return sample_edges({("scan_1", "scan_2"): (20, 9000)})
+
+    monkeypatch.setattr(overlaps, "compute_edges", compute)
+    positions = positions_with_an_external_adjustment
+    positions.compute()
+    wait_for_result(qtbot, lambda: positions.worker is None, timeout=30_000)
     assert seen == [4.0]
 
 
@@ -108,7 +125,7 @@ def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
 
 
 @pytest.mark.rendering
-def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
+def test_opening_a_legacy_project_leaves_its_records_unchanged(qapp, tmp_path):
     from cloudet.gui.window import ProjectWindow
     from cloudet.core.plyio import write_ply_xyz
 
@@ -121,16 +138,17 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
     (project / "settings.json").write_text('{"version": 1, "rules": {}}')
 
     def snapshot():
-        return {p.relative_to(project): (p.stat().st_mtime_ns, p.read_bytes())
-                for p in project.rglob("*") if p.is_file()}
+        return {path.relative_to(project): (path.stat().st_mtime_ns, path.read_bytes())
+                for path in project.rglob("*") if path.is_file()}
 
     before = snapshot()
-    w = ProjectWindow(project)
+    window = ProjectWindow(project)
     try:
-        assert not w.files.read_only
-        by_id = w.project_state.view.scans.get("a").position_id
-        assert by_id and w.project_state.view.scans.position_name(by_id) == "Base"
-        assert not w.actions.errors
+        assert not window.files.read_only
+        scans = window.project_state.view.scans
+        position = scans.get("a").position_id
+        assert position and scans.position_name(position) == "Base"
+        assert not window.actions.errors
     finally:
-        w.close()
+        window.close()
     assert snapshot() == before

@@ -13,11 +13,21 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
 
 from test_mark_behavior import tree_row
-from window_actions import button
+from window_actions import button, wait_for_result
 
 
 RADIUS_MM = 10.16
 STICKERS = ((-25., -20., 0.31), (25., 18., 0.30))
+
+
+def fitted_face(qtbot, host, circles=()):
+    plane = {"plane_index": 0, "normal": [1., 0., 0.], "d": -1000., "mad_sigma_mm": 0.01,
+             "threshold_mm": 0.5, "status": "ok", "n_points": 1600}
+    gid = host.window().project_state.mark.add_group(np.arange(1600), fit={"planes": [plane], "circles": list(circles)})
+    host.window().project_state.mark.select(gid, "plane", 0)
+    host.face.run_pending_uv()
+    wait_for_result(qtbot, lambda: host.face.has_current_map, timeout=30_000)
+    return gid
 
 
 def sticker_face(features=STICKERS):

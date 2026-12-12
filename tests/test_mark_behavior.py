@@ -246,8 +246,8 @@ def test_export_cancel_preserves_the_saved_marker_record(duplicate_stickers, pro
     assert path.read_bytes() == before
 
 
-def test_export_options_control_warned_circles_and_observation_sigma(mark, project, monkeypatch):
-    """MK-041"""
+@pytest.fixture
+def exported_warned_sticker(mark, project, monkeypatch):
     root, cloud = project
     put_sticker(mark, cloud, status="warn")
     mark.browser.save_all_btn.click()
@@ -256,9 +256,16 @@ def test_export_options_control_warned_circles_and_observation_sigma(mark, proje
     stickers.sigma.setValue(0.23)
     monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.Accepted)
     stickers.export_button.click()
-    markers = load_markers(root)
-    assert [observation.marker for observation in markers.observations] == ["TEST_STICKER"]
-    assert markers.observations[0].sigma_mm == pytest.approx(0.23)
+    return load_markers(root)
+
+
+def test_export_includes_warned_circles_on_request(exported_warned_sticker):
+    """MK-041"""
+    assert [observation.marker for observation in exported_warned_sticker.observations] == ["TEST_STICKER"]
+
+
+def test_export_stores_the_requested_observation_sigma(exported_warned_sticker):
+    assert exported_warned_sticker.observations[0].sigma_mm == pytest.approx(0.23)
 
 
 def test_warning_dialog_names_the_overlapping_circles(duplicate_stickers, monkeypatch):

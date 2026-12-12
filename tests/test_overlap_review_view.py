@@ -137,8 +137,8 @@ def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(qtbot, 
     assert w.register_panes.face_review.look is None or not w.register_panes.face_review.current  # not shown as the current one
 
 
-@pytest.mark.rendering
-def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(adjusted, qapp, tmp_path):
+@pytest.fixture(scope="module")
+def cylinder_review_result(tmp_path_factory):
     from cloudet.register.cylinder_surface import cylinder_review
     from cloudet.register.overlap_review import OverlapLook
     from cloudet.core.plyio import write_ply_xyz
@@ -146,39 +146,57 @@ def test_a_cylinder_is_reviewed_unrolled_and_shown_by_the_old_window_s_display(a
     from cloudet.register.overlap_faces import overlap_faces
 
     rng = np.random.default_rng(5)
-    t = rng.uniform(0, np.pi, 60000)
-    y = rng.uniform(0, 300, 60000)
+    angles = rng.uniform(0, np.pi, 60_000)
+    axis_points = rng.uniform(0, 300, 60_000)
 
-    def cyl(r):
-        return np.c_[150 * 0 + r * np.cos(t), y, r * np.sin(t)] + np.array([1000.0, 0.0, 0.0])
+    def cylinder(radius):
+        return np.c_[radius * np.cos(angles), axis_points, radius * np.sin(angles)] + [1000.0, 0.0, 0.0]
 
-    root = tmp_path / "cyl"
-    (root / "ply").mkdir(parents=True)
-    write_ply_xyz(root / "ply" / "t.ply", cyl(120.0))
-    write_ply_xyz(root / "ply" / "s.ply", cyl(120.2))  # the source's surface 0.2 mm outside
+    root = tmp_path_factory.mktemp("cylinder")
+    (root / "ply").mkdir()
+    target, source = cylinder(120.0), cylinder(120.2)
+    write_ply_xyz(root / "ply" / "t.ply", target)
+    write_ply_xyz(root / "ply" / "s.ply", source)
     save_scans(root, ScanSet([Scan("t", "ply/t.ply", fixed=True), Scan("s", "ply/s.ply")]))
-    found = overlap_faces(cyl(120.2), cyl(120.0), np.eye(4), overlap_mm=3.0)
-    f = found.faces[0]
-    assert f.kind == "cylinder" and f.radius_mm == pytest.approx(120.1, abs=0.2)
+    found = overlap_faces(source, target, np.eye(4), overlap_mm=3.0)
+    surface = found.faces[0]
+    assert surface.kind == "cylinder" and surface.radius_mm == pytest.approx(120.1, abs=0.2)
     look = OverlapLook("s", "t", np.eye(4), found)
-    face, gaps, to_world = cylinder_review(root, look, f, {"s": np.eye(4), "t": np.eye(4)})
-    assert gaps["s"].summary["median_um"] == pytest.approx(200, abs=20)  # its radial difference
+    poses = {"s": np.eye(4), "t": np.eye(4)}
+    return surface, *cylinder_review(root, look, surface, poses)
+
+
+def test_cylinder_review_reports_radial_differences(cylinder_review_result):
+    _, _, gaps, _ = cylinder_review_result
+    assert gaps["s"].summary["median_um"] == pytest.approx(200, abs=20)
     assert gaps["t"].summary["median_um"] == pytest.approx(-200, abs=20)
-    assert np.ptp(face.uvh[:, 0]) > 300  # u: along the circumference (unrolled), not a plane's
-    p = to_world(0.0, 0.0)
-    assert abs(np.hypot(p[0] - 1000.0, p[2]) - f.radius_mm) < 0.5  # (u, v) put back on the cylinder
+    assert not any(key.startswith("tilt_") for gap in gaps.values() for key in gap.summary)
+
+
+def test_cylinder_map_unrolls_the_circumference(cylinder_review_result):
+    surface, face, _, to_world = cylinder_review_result
+    assert np.ptp(face.uvh[:, 0]) > 300
+    point = to_world(0.0, 0.0)
+    assert abs(np.hypot(point[0] - 1000.0, point[2]) - surface.radius_mm) < 0.5
+
+
+def test_cylinder_legend_describes_radial_directions(cylinder_review_result):
     from cloudet.register.face_plot import legend_entries
     from cloudet.register.face_sampling import datum_words
 
+    _, face, gaps, _ = cylinder_review_result
     assert face.surface == "cylinder" and "the cylinder" in datum_words(face, short=True)
-    rows, _u = legend_entries(face, list(gaps.values()))
-    assert all("outside" in r.short or "inside" in r.short for r in rows)  # radial words, not "in front"
-    assert not any(k.startswith("tilt_") for g in gaps.values() for k in g.summary)  # no plane's tilt
-    w = adjusted
-    w.register_panes.face_review.review.show(face, gaps, scans=["t", "s"], transforms={"s": np.eye(4), "t": np.eye(4)},
-                              to_world=to_world)
-    assert "cylinder" in w.register_panes.face_review.review.legend_list.item(0).text()
-    assert w.register_panes.face_review.review.current_section("u") is not None and len(w.register_panes.face_review.review.section_lines()) == 2
+    rows, _ = legend_entries(face, list(gaps.values()))
+    assert all("outside" in row.short or "inside" in row.short for row in rows)
+
+
+@pytest.mark.rendering
+def test_review_displays_cylinder_sections(adjusted, qapp, cylinder_review_result):
+    _, face, gaps, to_world = cylinder_review_result
+    review = adjusted.register_panes.face_review.review
+    review.show(face, gaps, scans=["t", "s"], transforms={"s": np.eye(4), "t": np.eye(4)}, to_world=to_world)
+    assert "cylinder" in review.legend_list.item(0).text()
+    assert review.current_section("u") is not None and len(review.section_lines()) == 2
 
 
 @pytest.mark.rendering
@@ -221,29 +239,55 @@ def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjus
     assert completed == [(True, 0, "alone", "cylinder", "numpy")]
 
 
-@pytest.mark.rendering
-def test_a_review_left_by_another_overlap_goes_and_draws_nothing_on_its_view(qtbot, adjusted, qapp):
-    w = adjusted
-    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
-    st = w.register_panes.scans_tab
+@pytest.fixture
+def reviewed_overlap(qtbot, adjusted, qapp):
     from PySide6.QtCore import Qt
 
-    keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
-    st.tree.setCurrentItem(st.items[keys[0]])
-    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    w.register_panes.card_table.selectRow(0)
-    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    fr = w.register_panes.face_review
-    assert fr.current and len(w.placed_view.overlay_lines) == 2
-    w.placed_view.redraw()  # a redraw keeps the lines drawn
-    if w.view3d.plotter is not None:
-        assert len(w.view3d.scene.section_actors) == 2
-    st.tree.setCurrentItem(st.items[keys[1]])
-    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert w.placed_view.overlay_lines == [] and not fr.isEnabled()  # greyed, its dock says what it shows
-    assert "From the previous selection." in w.register_panes.review_dock.toolTip() and "face A of" in w.register_panes.review_dock.toolTip()
-    fr.review.step("v", 1)  # a step on the Review left behind: nothing drawn on the other overlap's view
-    assert w.placed_view.overlay_lines == []
+    window = adjusted
+    panes = window.register_panes
+    scans = panes.scans_tab
+    panes.tabs.setCurrentWidget(scans.page)
+    items = [item for item in scans.items.values()
+             if (data := item.data(0, Qt.UserRole)) and data[0] == "overlap"]
+    scans.tree.setCurrentItem(items[0])
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    panes.card_table.selectRow(0)
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    assert panes.face_review.current and len(window.placed_view.overlay_lines) == 2
+    return window, items[1]
+
+
+@pytest.mark.rendering
+def test_redrawing_the_current_overlap_keeps_its_section_lines(reviewed_overlap):
+    window, _ = reviewed_overlap
+    window.placed_view.redraw()
+    if window.view3d.plotter is not None:
+        assert len(window.view3d.scene.section_actors) == 2
+
+
+@pytest.fixture
+def window_with_previous_review(qtbot, reviewed_overlap):
+    window, other = reviewed_overlap
+    window.placed_view.redraw()
+    window.register_panes.scans_tab.tree.setCurrentItem(other)
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    return window
+
+
+@pytest.mark.rendering
+def test_switching_overlaps_marks_the_review_as_previous(window_with_previous_review):
+    window = window_with_previous_review
+    panes = window.register_panes
+    assert window.placed_view.overlay_lines == [] and not panes.face_review.isEnabled()
+    assert "From the previous selection." in panes.review_dock.toolTip()
+    assert "face A of" in panes.review_dock.toolTip()
+
+
+@pytest.mark.rendering
+def test_previous_review_cannot_draw_on_another_overlap(window_with_previous_review):
+    window = window_with_previous_review
+    window.register_panes.face_review.review.step("v", 1)
+    assert window.placed_view.overlay_lines == []
 
 
 @pytest.mark.rendering

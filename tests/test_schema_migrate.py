@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import numpy as np
+import pytest
 
 from cloudet.cli import main
 from cloudet.cli_storage import build_migrate_parser
@@ -35,68 +36,67 @@ def test_plane_from_legacy_abcd():
     np.testing.assert_allclose(plane.as_array(), [0.0, 1.0, 0.0, -3.0])
 
 
-def test_migrate_recipe_renames_construct_and_measures():
-    doc = {
+@pytest.fixture
+def migrated_recipe():
+    return migrate_recipe({
         "version": 1,
         "units": "mm",
         "faces": {"wall": {"from": "group", "name": "G0"}},
         "construct": [
             {"id": "in", "op": "offset", "of": "wall", "distance_mm": 1.0},
             {"id": "axis", "op": "intersect_planes", "a": "in", "b": "wall"},
-            {
-                "id": "hit",
-                "op": "intersect_normal_plane",
-                "src": "wall",
-                "dst": "in",
-            },
+            {"id": "hit", "op": "intersect_normal_plane", "src": "wall", "dst": "in"},
         ],
         "measures": [
             {"id": "d", "op": "distance_points", "a": "p0", "b": "p1"},
             {"id": "ap", "op": "angle_planes", "a": "wall", "b": "in"},
         ],
-    }
-    out = migrate_recipe(doc)
-    assert out["version"] == RECIPE_VERSION
-    assert out["construct"][0]["plane"] == "wall"
-    assert "of" not in out["construct"][0]
-    assert out["construct"][1]["plane_a"] == "in"
-    assert out["construct"][1]["plane_b"] == "wall"
-    assert "a" not in out["construct"][1]
-    assert out["construct"][2]["source_plane"] == "wall"
-    assert out["construct"][2]["destination_plane"] == "in"
-    assert out["measures"][0]["point_a"] == "p0"
-    assert out["measures"][1]["plane_a"] == "wall"
+    })
 
 
-def test_migrate_plane_record_and_geometry():
-    geo = {
+def test_recipe_migration_renames_construction_operands(migrated_recipe):
+    offset, intersection, normal = migrated_recipe["construct"]
+    assert migrated_recipe["version"] == RECIPE_VERSION
+    assert offset["plane"] == "wall"
+    assert "of" not in offset
+    assert intersection["plane_a"] == "in"
+    assert intersection["plane_b"] == "wall"
+    assert "a" not in intersection
+    assert normal["source_plane"] == "wall"
+    assert normal["destination_plane"] == "in"
+
+
+def test_recipe_migration_renames_measurement_operands(migrated_recipe):
+    distance, angle = migrated_recipe["measures"]
+    assert distance["point_a"] == "p0"
+    assert angle["plane_a"] == "wall"
+
+
+@pytest.fixture
+def migrated_geometry():
+    return migrate_geometry({
         "planes": {
-            "wall": {
-                "kind": "plane",
-                "abcd": [0.0, 0.0, 1.0, 0.0],
-                "of": ["src"],
-                "provenance": "offset",
-            }
+            "wall": {"kind": "plane", "abcd": [0.0, 0.0, 1.0, 0.0], "of": ["src"], "provenance": "offset"}
         },
         "lines": {},
         "points": {},
-        "recipe": {
-            "echo": {
-                "version": 1,
-                "construct": [
-                    {"id": "in", "op": "offset", "of": "wall", "distance_mm": 1.0}
-                ],
-            }
-        },
-    }
-    out = migrate_geometry(geo)
-    wall = out["planes"]["wall"]
+        "recipe": {"echo": {
+            "version": 1, "construct": [{"id": "in", "op": "offset", "of": "wall", "distance_mm": 1.0}]
+        }},
+    })
+
+
+def test_geometry_migration_updates_plane_record(migrated_geometry):
+    wall = migrated_geometry["planes"]["wall"]
     assert wall["normal"] == [0.0, 0.0, 1.0]
     assert wall["d"] == 0.0
     assert "abcd" not in wall
     assert wall["parents"] == ["src"]
     assert "of" not in wall
-    assert out["recipe"]["echo"]["construct"][0]["plane"] == "wall"
+
+
+def test_geometry_migration_updates_recipe_echo(migrated_geometry):
+    assert migrated_geometry["recipe"]["echo"]["construct"][0]["plane"] == "wall"
 
 
 def test_migrate_group_doc():
@@ -118,59 +118,60 @@ def test_migrate_group_doc():
     assert "abcd" not in p
 
 
-def test_migrate_project_and_cli(tmp_path):
+@pytest.fixture
+def older_project(tmp_path):
     groups = tmp_path / "groups"
     groups.mkdir()
-    group_doc = {
-        "fit": {
-            "planes": [
-                {"plane_index": 0, "abcd": [0.0, 0.0, 1.0, -1.0], "status": "ok"}
-            ]
-        }
-    }
-    group_path = groups / "group_000.json"
-    group_path.write_text(json.dumps(group_doc))
+    group = groups / "group_000.json"
+    group.write_text(json.dumps({
+        "fit": {"planes": [{"plane_index": 0, "abcd": [0.0, 0.0, 1.0, -1.0], "status": "ok"}]}
+    }))
+    (tmp_path / "recipe.json").write_text(json.dumps({
+        "version": 1, "faces": {},
+        "construct": [{"id": "in", "op": "offset", "of": "wall", "distance_mm": 1.0}],
+    }))
+    (tmp_path / "geometry.json").write_text(json.dumps({
+        "planes": {"wall": {"abcd": [1.0, 0.0, 0.0, 0.0], "of": ["x"]}},
+        "lines": {}, "points": {},
+    }))
+    return tmp_path, group
 
-    recipe = {
-        "version": 1,
-        "faces": {},
-        "construct": [
-            {"id": "in", "op": "offset", "of": "wall", "distance_mm": 1.0}
-        ],
-    }
-    recipe_path = tmp_path / "recipe.json"
-    recipe_path.write_text(json.dumps(recipe))
 
-    geometry = {
-        "planes": {
-            "wall": {"kind": "plane", "abcd": [1.0, 0.0, 0.0, 0.0], "of": ["x"]}
-        },
-        "lines": {},
-        "points": {},
-    }
-    geometry_path = tmp_path / "geometry.json"
-    geometry_path.write_text(json.dumps(geometry))
+def test_project_dry_run_lists_changes_without_writing(older_project):
+    root, group = older_project
+    assert len(migrate_project(root, dry_run=True)) == 3
+    assert read_project_json(group)["fit"]["planes"][0]["abcd"]
 
-    dry = migrate_project(tmp_path, dry_run=True)
-    assert len(dry) == 3
-    assert read_project_json(group_path)["fit"]["planes"][0]["abcd"]
 
-    assert main(["migrate", str(tmp_path), "--dry-run"]) == 0
-    assert "abcd" in read_project_json(group_path)["fit"]["planes"][0]
+def test_cli_dry_run_leaves_project_unchanged(older_project):
+    root, group = older_project
+    assert main(["migrate", str(root), "--dry-run"]) == 0
+    assert "abcd" in read_project_json(group)["fit"]["planes"][0]
 
-    assert main(["migrate", str(tmp_path)]) == 0
-    g = read_project_json(group_path)
-    assert g["fit"]["planes"][0]["normal"] == [0.0, 0.0, 1.0]
-    assert "abcd" not in g["fit"]["planes"][0]
-    r = read_project_json(recipe_path)
-    assert r["version"] == RECIPE_VERSION
-    assert r["construct"][0]["plane"] == "wall"
-    geo = read_project_json(geometry_path)
-    assert geo["planes"]["wall"]["parents"] == ["x"]
-    assert "abcd" not in geo["planes"]["wall"]
 
-    # Second pass is a no-op.
-    assert migrate_project(tmp_path) == []
+@pytest.fixture
+def cli_migrated_project(older_project):
+    root, _ = older_project
+    assert main(["migrate", str(root)]) == 0
+    return older_project
+
+
+def test_cli_migrates_project_records(cli_migrated_project):
+    root, group = cli_migrated_project
+    plane = read_project_json(group)["fit"]["planes"][0]
+    assert plane["normal"] == [0.0, 0.0, 1.0]
+    assert "abcd" not in plane
+    recipe = read_project_json(root / "recipe.json")
+    assert recipe["version"] == RECIPE_VERSION
+    assert recipe["construct"][0]["plane"] == "wall"
+    wall = read_project_json(root / "geometry.json")["planes"]["wall"]
+    assert wall["parents"] == ["x"]
+    assert "abcd" not in wall
+
+
+def test_migrated_project_needs_no_changes(cli_migrated_project):
+    root, _ = cli_migrated_project
+    assert migrate_project(root) == []
 
 
 def test_migrate_parser():

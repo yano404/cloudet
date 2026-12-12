@@ -62,16 +62,16 @@ def test_plane_fit_variance_delta_does_not_shrink():
     )
 
 
-def test_register_plane_maps_normal_and_center():
+def test_registered_plane_maps_its_geometry():
     pose = _two_scan_pose()
-    n = np.array([0.0, 0.0, 1.0])
-    c = np.array([1.0, 2.0, 3.0])
-    obs = PlaneObservation("scan_1", n, c, n_points=100)
-    r = register_plane(obs, pose)
-    T = pose.transforms["scan_1"]
-    assert np.allclose(r.normal, T[:3, :3] @ n)
-    assert np.allclose(r.center, apply(T, c))
-    assert r.d == pytest.approx(-float(r.normal @ r.center))
+    normal = np.array([0.0, 0.0, 1.0])
+    center = np.array([1.0, 2.0, 3.0])
+    observation = PlaneObservation("scan_1", normal, center, n_points=100)
+    registered = register_plane(observation, pose)
+    transform = pose.transforms["scan_1"]
+    assert np.allclose(registered.normal, transform[:3, :3] @ normal)
+    assert np.allclose(registered.center, apply(transform, center))
+    assert registered.d == pytest.approx(-float(registered.normal @ registered.center))
 
 
 def test_same_scan_pose_contribution_cancels():

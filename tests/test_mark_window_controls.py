@@ -259,56 +259,97 @@ def test_opening_a_scan_restores_the_closed_tools(mark_window, qtbot):
     assert host.face.dock.isVisible() and host.stickers.dock.isVisible()
 
 
-def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_window, monkeypatch):
-    import json
+def test_leaving_a_clean_mark_does_not_prompt(mark_window, monkeypatch):
+    def unexpected(dialog):
+        pytest.fail(dialog.text())
 
+    monkeypatch.setattr(mark_window.dialogs, "run", unexpected)
+    mark_window.set_workspace("register")
+    mark_window.set_workspace("mark")
+
+
+@pytest.fixture
+def cancelled_mark_exit(mark_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
-    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-
     window = mark_window
-    host = window.mark_page
     answers = iter((QMessageBox.Cancel, QMessageBox.Discard, QMessageBox.Save))
     prompts = []
 
-    def reply(dlg):
-        prompts.append(dlg.text())
+    def reply(dialog):
+        prompts.append(dialog.text())
         return next(answers)
 
     monkeypatch.setattr(window.dialogs, "run", reply)
     window.set_workspace("register")
     window.set_workspace("mark")
-    assert not prompts
-    host.window().project_state.mark.add_group([0, 1, 2], name="to discard")
+    window.project_state.mark.add_group([0, 1, 2], name="to discard")
     window.ws_buttons["register"].click()
-    assert window.workspace == "mark" and window.ws_buttons["mark"].isChecked()
-    assert host.scans.has_dirty_groups()
-    window.set_workspace("register")
-    assert window.workspace == "register" and not host.scans.has_dirty_groups()
-    assert not host.edits.groups
+    return window, prompts
 
+
+def test_cancelling_the_prompt_leaves_mark_active(cancelled_mark_exit):
+    window, prompts = cancelled_mark_exit
+    assert prompts == ["Save Mark changes before leaving?"]
+    assert window.workspace == "mark" and window.ws_buttons["mark"].isChecked()
+    assert window.mark_page.scans.has_dirty_groups()
+
+
+@pytest.fixture
+def discarded_mark_exit(cancelled_mark_exit):
+    window, prompts = cancelled_mark_exit
+    window.set_workspace("register")
+    return window, prompts
+
+
+def test_discarding_the_mark_edits_allows_register(discarded_mark_exit):
+    window, _ = discarded_mark_exit
+    assert window.workspace == "register" and not window.mark_page.scans.has_dirty_groups()
+    assert not window.mark_page.edits.groups
+
+
+@pytest.fixture
+def sticker_saved_on_leaving_mark(discarded_mark_exit):
+    window, prompts = discarded_mark_exit
     window.set_workspace("mark")
     circle = {"circle_index": 0, "name": "SAVED_MARK", "center": [20, 20, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "status": "ok", "reasons": ["circular_feature"],
               "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
-    host.window().project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
+    window.project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
     window.set_workspace("register")
     assert prompts == ["Save Mark changes before leaving?"] * 3
-    assert not host.scans.has_dirty_groups()
-    markers = load_markers(window.project_state.view.root)
-    assert any(o.marker == "SAVED_MARK" and o.kind == "sticker" for o in markers.observations)
-    window.register_panes.table.set_kind("sticker")
-    assert any("SAVED_MARK" in window.register_panes.table.table.item(row, 3).text() for row in range(window.register_panes.table.table.rowCount()))
+    return window
 
-    save_markers(window.project_state.view.root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
-    transform_file = window.project_state.view.root / "registration" / "transforms.json"
+
+def test_register_reads_the_sticker_saved_on_exit(sticker_saved_on_leaving_mark):
+    from cloudet.data.markers import load_markers
+
+    window = sticker_saved_on_leaving_mark
+    assert not window.mark_page.scans.has_dirty_groups()
+    markers = load_markers(window.project_state.view.root)
+    assert any(row.marker == "SAVED_MARK" and row.kind == "sticker" for row in markers.observations)
+    observations = window.register_panes.table
+    observations.set_kind("sticker")
+    assert any("SAVED_MARK" in observations.table.item(row, 3).text() for row in range(observations.table.rowCount()))
+
+
+def test_returning_to_mark_reads_the_latest_registration(sticker_saved_on_leaving_mark):
+    import json
+
+    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+
+    window = sticker_saved_on_leaving_mark
+    root = window.project_state.view.root
+    markers = load_markers(root)
+    save_markers(root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
+    transform_file = root / "registration" / "transforms.json"
     solution = read_project_json(transform_file)
     solution["created"] = "2026-12-03T03:00:00+00:00"
     transform_file.write_text(json.dumps(solution))
     window.set_workspace("mark")
-    table = host.stickers.table
+    table = window.mark_page.stickers.table
     assert any(table.item(row, 2).text() == "FROM_REGISTER" for row in range(table.rowCount()))
-    assert host.window().project_state.view.registration["created"] == solution["created"]
+    assert window.project_state.view.registration["created"] == solution["created"]
 
 
 def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):

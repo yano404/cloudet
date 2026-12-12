@@ -380,22 +380,29 @@ def test_plane_name_roundtrip(tmp_path):
     assert doc["fit"]["planes"][0]["plane_index"] == 1
 
 
-def test_settings_roundtrip_and_unknown_keys(tmp_path):
-    s = CloudetSettings()
-    s.detection = PickParams(local_radius_mm=15.0)
-    save_settings(tmp_path, s)
+@pytest.fixture
+def saved_detection_settings(tmp_path):
+    settings = CloudetSettings()
+    settings.detection = PickParams(local_radius_mm=15.0)
+    save_settings(tmp_path, settings)
+    return tmp_path
 
-    loaded = load_settings(tmp_path, warn=lambda *_: None)
+
+def test_loading_settings_reads_the_saved_radius(saved_detection_settings):
+    loaded = load_settings(saved_detection_settings, warn=lambda *_: None)
     assert loaded.detection.local_radius_mm == 15.0
 
-    # unknown key -> warned, not crashed; typo does not silently apply
-    doc = read_project_json(tmp_path / "settings.json")
-    doc["detection"]["local_raduis_mm"] = 99.0  # typo
-    (tmp_path / "settings.json").write_text(json.dumps(doc))
+
+def test_loading_settings_warns_about_a_typo(saved_detection_settings):
+    project = saved_detection_settings
+    settings_file = project / "settings.json"
+    document = read_project_json(settings_file)
+    document["detection"]["local_raduis_mm"] = 99.0
+    settings_file.write_text(json.dumps(document))
     warnings = []
-    loaded = load_settings(tmp_path, warn=warnings.append)
+    loaded = load_settings(project, warn=warnings.append)
     assert loaded.detection.local_radius_mm == 15.0
-    assert any("local_raduis_mm" in w for w in warnings)
+    assert any("local_raduis_mm" in warning for warning in warnings)
 
 
 def test_settings_missing_file_defaults(tmp_path):

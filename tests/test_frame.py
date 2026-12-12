@@ -36,18 +36,31 @@ def test_rotation_antiparallel_z():
     assert np.linalg.det(r) == pytest.approx(1.0)
 
 
-def test_align_z_moves_origin_and_axis():
+@pytest.fixture
+def frame_aligned_to_y():
     origin = np.array([10.0, 20.0, 30.0])
     direction = np.array([0.0, 1.0, 0.0])
-    frame = RigidFrame.align_z(direction, origin, axis_id="ax", origin_id="o")
+    return origin, direction, RigidFrame.align_z(direction, origin, axis_id="ax", origin_id="o")
+
+
+def test_alignment_maps_the_chosen_origin_to_zero(frame_aligned_to_y):
+    origin, _, frame = frame_aligned_to_y
     assert np.allclose(frame.apply_points(origin), [0.0, 0.0, 0.0])
+
+
+def test_alignment_maps_the_chosen_axis_to_z(frame_aligned_to_y):
+    origin, direction, frame = frame_aligned_to_y
     along = origin + 5.0 * direction / np.linalg.norm(direction)
-    p = frame.apply_points(along)
-    assert abs(p[0]) < 1e-12
-    assert abs(p[1]) < 1e-12
-    assert p[2] == pytest.approx(5.0)
-    back = frame.inverse_points(p)
-    assert np.allclose(back, along)
+    point = frame.apply_points(along)
+    assert abs(point[0]) < 1e-12
+    assert abs(point[1]) < 1e-12
+    assert point[2] == pytest.approx(5.0)
+
+
+def test_inverse_alignment_restores_the_point_on_the_axis(frame_aligned_to_y):
+    origin, direction, frame = frame_aligned_to_y
+    along = origin + 5.0 * direction / np.linalg.norm(direction)
+    assert np.allclose(frame.inverse_points(frame.apply_points(along)), along)
 
 
 def test_flip_z_reverses_axis():
@@ -175,23 +188,28 @@ def test_aligned_axis_lines_keep_view_positive_after_rotation():
     assert np.allclose(frame.apply_direction(z.direction), [0.0, 0.0, 1.0], atol=1e-12)
 
 
-def test_aligned_origin_and_planes_match_view_triad():
+@pytest.fixture
+def translated_frame():
     origin = np.array([10.0, 20.0, 30.0])
-    frame = RigidFrame.align_z([0.0, 0.0, 1.0], origin)
+    return origin, RigidFrame.align_z([0.0, 0.0, 1.0], origin)
+
+
+def test_aligned_origin_is_the_view_triads_origin(translated_frame):
+    origin, frame = translated_frame
     assert np.allclose(aligned_origin_point(frame), origin)
-    xy = aligned_plane(frame, "aligned.xy")
-    yz = aligned_plane(frame, "aligned.yz")
-    zx = aligned_plane(frame, "aligned.zx")
-    assert np.allclose(xy.normal, [0.0, 0.0, 1.0])
-    assert np.allclose(yz.normal, [1.0, 0.0, 0.0])
-    assert np.allclose(zx.normal, [0.0, 1.0, 0.0])
-    pt = origin.reshape(1, 3)
-    assert abs(xy.signed_distances(pt)[0]) < 1e-12
-    assert abs(yz.signed_distances(pt)[0]) < 1e-12
-    assert abs(zx.signed_distances(pt)[0]) < 1e-12
-    assert np.allclose(frame.apply_direction(xy.normal), [0.0, 0.0, 1.0])
-    assert np.allclose(frame.apply_direction(yz.normal), [1.0, 0.0, 0.0])
-    assert np.allclose(frame.apply_direction(zx.normal), [0.0, 1.0, 0.0])
+
+
+@pytest.mark.parametrize(("face", "normal"), [
+    ("aligned.xy", [0.0, 0.0, 1.0]),
+    ("aligned.yz", [1.0, 0.0, 0.0]),
+    ("aligned.zx", [0.0, 1.0, 0.0]),
+])
+def test_aligned_plane_passes_through_the_triad(translated_frame, face, normal):
+    origin, frame = translated_frame
+    plane = aligned_plane(frame, face)
+    assert np.allclose(plane.normal, normal)
+    assert abs(plane.signed_distances(origin.reshape(1, 3))[0]) < 1e-12
+    assert np.allclose(frame.apply_direction(plane.normal), normal)
 
 
 def test_transform_record_rewrites_segment_ends():

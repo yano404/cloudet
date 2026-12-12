@@ -184,10 +184,19 @@ def test_dot_with_few_points_remains_usable_with_a_warning(stickers_with_dot_mea
     assert marker.used and any("points on the silver dot" in warning for warning in marker.warnings)
 
 
-def test_exported_silver_dot_retains_its_coordinates_and_measurement(stickers_with_dot_measurements):
+@pytest.fixture
+def exported_silver_dot(stickers_with_dot_measurements):
     _, merged = stickers_with_dot_measurements
-    point = next(row for row in merged.markers.observations if row.note == "G0/cir0")
-    assert point.xyz == pytest.approx((100.0, 0.0, 0.45)) and point.face_xyz == (100.0, 0.0, 0.25)
+    return next(row for row in merged.markers.observations if row.note == "G0/cir0")
+
+
+def test_silver_dot_exports_marker_space_coordinates(exported_silver_dot):
+    assert exported_silver_dot.xyz == pytest.approx((100.0, 0.0, 0.45))
+    assert exported_silver_dot.face_xyz == (100.0, 0.0, 0.25)
+
+
+def test_silver_dot_exports_offset_measurement(exported_silver_dot):
+    point = exported_silver_dot
     assert (point.offset_mm, point.offset_n, point.offset_sigma_mm) == (0.2, 640, 0.002)
 
 

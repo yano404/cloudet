@@ -10,26 +10,42 @@ from window_actions import wait_for_result
 from adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
 
 
-@pytest.mark.rendering
-def test_check_of_a_run_is_saved_with_it_and_changes_no_solution(qtbot, adjusted, qapp):
+@pytest.fixture
+def checked_saved_run(qtbot, adjusted, qapp):
     from cloudet.data.registration_files import transforms_path
+
+    window = adjusted
+    root = window.project_state.view.root
+    original = transforms_path(root).read_bytes()
+    run = adjust_and_save(window, qtbot, "base")
+    kept = transforms_path(root, run).read_bytes()
+    assert window.registration.check_target() == run
+    assert window.register_panes.summary.buttons["Check"].isEnabled()
+    window.registration.check()
+    assert window.statusBar().currentMessage() == "Checking the solution …"
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=120_000)
+    return root, run, original, kept
+
+
+@pytest.mark.rendering
+def test_check_is_saved_for_selected_run(checked_saved_run):
     from cloudet.data.checks import leave_one_out_path
 
-    w = adjusted
-    before = transforms_path(w.project_state.view.root).read_bytes()
-    rid = adjust_and_save(w, qtbot, "base")
-    kept = transforms_path(w.project_state.view.root, rid).read_bytes()
-    assert w.registration.check_target() == rid and w.register_panes.summary.buttons["Check"].isEnabled()
-    w.registration.check()
-    assert w.statusBar().currentMessage() == "Checking the solution …"
-    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=120_000)
+    root, _, original, kept = checked_saved_run
     identity = json.loads(kept)["body"]["adjustment_id"]
-    doc = read_project_json(leave_one_out_path(w.project_state.view.root, identity))
-    assert doc["adjustment_id"] == identity and doc["edges"]
-    assert transforms_path(w.project_state.view.root).read_bytes() == before
-    assert transforms_path(w.project_state.view.root, rid).read_bytes() == kept
-    active_identity = json.loads(before)["body"]["adjustment_id"]
-    assert not leave_one_out_path(w.project_state.view.root, active_identity).exists()
+    document = read_project_json(leave_one_out_path(root, identity))
+    assert document["adjustment_id"] == identity and document["edges"]
+    active_identity = json.loads(original)["body"]["adjustment_id"]
+    assert not leave_one_out_path(root, active_identity).exists()
+
+
+@pytest.mark.rendering
+def test_check_keeps_saved_transforms(checked_saved_run):
+    from cloudet.data.registration_files import transforms_path
+
+    root, run, original, kept = checked_saved_run
+    assert transforms_path(root).read_bytes() == original
+    assert transforms_path(root, run).read_bytes() == kept
 
 
 @pytest.mark.rendering

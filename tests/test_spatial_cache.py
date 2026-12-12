@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.spatial_cache import (
@@ -77,29 +78,37 @@ def test_a_cloud_rewritten_with_the_same_size_makes_the_cache_stale(tmp_path):
     assert load_voxel_grid(project, pts, ply, 8.0) is None
 
 
-def test_caches_stay_fresh_when_the_project_and_its_clouds_move(tmp_path):
-    """Another folder, another disk or machine: the copied cloud (new path, new mtime) is the same cloud."""
+@pytest.fixture
+def relocated_cloud(tmp_path):
     import shutil
 
+    points = np.random.default_rng(7).uniform(-10, 10, size=(2_000, 3))
+    original = tmp_path / "a"
+    original.mkdir()
+    cloud = _write_cloud(original, points)
+    save_voxel_grid(original / "proj", VoxelHashGrid(points, cell_size=8.0), cloud)
+    display = display_xyz(points, 1.0, 500, backend="numpy")
+    save_display_xyz(original / "proj", display, cloud, len(points), voxel_size=1.0, max_points=500, backend="numpy")
+    relocated = tmp_path / "b"
+    shutil.copytree(original, relocated)
+    stat = (relocated / "cloud.ply").stat()
+    os.utime(relocated / "cloud.ply", ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    shutil.rmtree(original)
+    return relocated / "proj", relocated / "cloud.ply", points, display
+
+
+def test_relocated_cloud_keeps_grid_cache(relocated_cloud):
     from cloudet.data.spatial_cache import voxel_grid_cache_fresh
 
-    rng = np.random.default_rng(7)
-    pts = rng.uniform(-10, 10, size=(2_000, 3))
-    a = tmp_path / "a"
-    a.mkdir()
-    ply = _write_cloud(a, pts)
-    save_voxel_grid(a / "proj", VoxelHashGrid(pts, cell_size=8.0), ply)
-    xyz = display_xyz(pts, 1.0, 500, backend="numpy")
-    save_display_xyz(a / "proj", xyz, ply, len(pts), voxel_size=1.0, max_points=500, backend="numpy")
-    b = tmp_path / "b"
-    shutil.copytree(a, b)  # copytree keeps mtimes: change them as a plain copy would
-    st = (b / "cloud.ply").stat()
-    os.utime(b / "cloud.ply", ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
-    shutil.rmtree(a)
-    assert voxel_grid_cache_fresh(b / "proj", b / "cloud.ply", len(pts), 8.0)
-    assert load_voxel_grid(b / "proj", pts, b / "cloud.ply", 8.0) is not None
-    got = load_display_xyz(b / "proj", len(pts), b / "cloud.ply", voxel_size=1.0, max_points=500, backend="numpy")
-    assert got is not None and np.array_equal(got, xyz)
+    project, cloud, points, _ = relocated_cloud
+    assert voxel_grid_cache_fresh(project, cloud, len(points), 8.0)
+    assert load_voxel_grid(project, points, cloud, 8.0) is not None
+
+
+def test_relocated_cloud_keeps_display_cache(relocated_cloud):
+    project, cloud, points, expected = relocated_cloud
+    actual = load_display_xyz(project, len(points), cloud, voxel_size=1.0, max_points=500, backend="numpy")
+    assert actual is not None and np.array_equal(actual, expected)
 
 
 def test_a_cache_recorded_with_the_absolute_path_still_matches_the_cloud_in_place(tmp_path):
@@ -224,26 +233,42 @@ def test_a_change_anywhere_in_a_large_cloud_changes_its_identity(tmp_path):
     assert cloud_identity(ply) != before
 
 
-def test_the_identity_is_read_once_per_file_state_and_memo(tmp_path, monkeypatch):
-    """The content hash is remembered beside the caches with the file's path, size and mtime: read
-    again only when one of them changes (a move: once)."""
-    import shutil
+@pytest.fixture
+def cloud_identity_reads(tmp_path, monkeypatch):
+    from cloudet.data import cloud_identity
 
-    import cloudet.data.cloud_identity as ci
-
-    pts = np.random.default_rng(10).uniform(-10, 10, size=(5_000, 3))
-    ply = _write_cloud(tmp_path, pts)
-    past = ply.stat().st_mtime_ns - 10 * 10**9
-    os.utime(ply, ns=(past, past))  # written well before it is hashed: its record can be trusted
+    points = np.random.default_rng(10).uniform(-10, 10, size=(5_000, 3))
+    cloud = _write_cloud(tmp_path, points)
+    past = cloud.stat().st_mtime_ns - 10 * 10**9
+    os.utime(cloud, ns=(past, past))
     memo = tmp_path / "proj" / "cache"
     reads = []
-    real = ci.file_digest
-    monkeypatch.setattr(ci, "file_digest", lambda p, **kwargs: (reads.append(p), real(p, **kwargs))[1])
-    first = ci.cloud_identity(ply, memo_dir=memo)
-    assert ci.cloud_identity(ply, memo_dir=memo) == first and len(reads) == 1
-    moved = tmp_path / "moved.ply"
-    shutil.copy(ply, moved)  # another path, another mtime: hashed again, the same identity
-    assert ci.cloud_identity(moved, memo_dir=memo) == first and len(reads) == 2
+    digest = cloud_identity.file_digest
+
+    def count_reads(path, **kwargs):
+        reads.append(path)
+        return digest(path, **kwargs)
+
+    monkeypatch.setattr(cloud_identity, "file_digest", count_reads)
+    return cloud, memo, reads, cloud_identity.cloud_identity
+
+
+def test_unchanged_file_reuses_cached_identity(cloud_identity_reads):
+    cloud, memo, reads, identity = cloud_identity_reads
+    first = identity(cloud, memo_dir=memo)
+    assert identity(cloud, memo_dir=memo) == first
+    assert len(reads) == 1
+
+
+def test_moved_file_is_hashed_again_for_same_identity(cloud_identity_reads):
+    import shutil
+
+    cloud, memo, reads, identity = cloud_identity_reads
+    first = identity(cloud, memo_dir=memo)
+    moved = cloud.with_name("moved.ply")
+    shutil.copy(cloud, moved)
+    assert identity(moved, memo_dir=memo) == first
+    assert len(reads) == 2
 
 
 

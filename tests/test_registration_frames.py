@@ -26,44 +26,79 @@ def relative_pose_covariance(a, s1, s2, x):
     return J @ a.covariance @ J.T
 
 
-def test_the_photogrammetry_frame_keeps_the_scans_relative_positions_and_their_errors():
+@pytest.fixture(scope="module")
+def adjustments_in_each_frame():
     scans, markers, names, xyz, edges = observation_case()
-    photo = photo_observations(names, xyz, fixed_scale=True)
-    by_scan = adjust(scans, markers, edges, photogrammetry=photo)
-    by_photo = adjust(scans, markers, edges, photogrammetry=photo, options=AdjustOptions(photogrammetry_datum=True))
-    S = by_scan.photogrammetry.similarity  # photogrammetry → scan a's frame
-    G = np.eye(4)
-    G[:3, :3], G[:3, 3] = S.rotation, S.translation
-    # the photogrammetry frame: the similarity is the identity, every scan carried by S⁻¹
+    photos = photo_observations(names, xyz, fixed_scale=True)
+    by_scan = adjust(scans, markers, edges, photogrammetry=photos)
+    by_photo = adjust(scans, markers, edges, photogrammetry=photos, options=AdjustOptions(photogrammetry_datum=True))
+    return by_scan, by_photo
+
+
+def test_photogrammetry_datum_maps_scan_poses_to_photo_axes(adjustments_in_each_frame):
+    by_scan, by_photo = adjustments_in_each_frame
+    similarity = by_scan.photogrammetry.similarity
+    to_scan = np.eye(4)
+    to_scan[:3, :3], to_scan[:3, 3] = similarity.rotation, similarity.translation
     assert by_photo.photogrammetry.similarity.scale == 1.0
     np.testing.assert_array_equal(by_photo.photogrammetry.similarity.rotation, np.eye(3))
-    for s in TRUE_POSES:  # within 0.1 µm (the edges' linearisation differs a little between the two)
-        np.testing.assert_allclose(G @ by_photo.transforms[s], by_scan.transforms[s], atol=1e-4)
-    # relative positions and their covariance unchanged (turned by S's rotation)
+    for scan in TRUE_POSES:
+        np.testing.assert_allclose(to_scan @ by_photo.transforms[scan], by_scan.transforms[scan], atol=1e-4)
+
+
+def test_relative_poses_are_independent_of_datum(adjustments_in_each_frame):
+    by_scan, by_photo = adjustments_in_each_frame
+    for first, second in (("a", "b"), ("b", "c"), ("a", "c")):
+        relative_scan = np.linalg.inv(by_scan.transforms[first]) @ by_scan.transforms[second]
+        relative_photo = np.linalg.inv(by_photo.transforms[first]) @ by_photo.transforms[second]
+        np.testing.assert_allclose(relative_photo, relative_scan, atol=1e-4)
+
+
+def test_relative_pose_covariance_rotates_with_datum(adjustments_in_each_frame):
+    by_scan, by_photo = adjustments_in_each_frame
+    rotation = by_scan.photogrammetry.similarity.rotation
     probe = np.array([900.0, 1000.0, 700.0])
-    for s1, s2 in (("a", "b"), ("b", "c"), ("a", "c")):
-        rel_s = np.linalg.inv(by_scan.transforms[s1]) @ by_scan.transforms[s2]
-        rel_p = np.linalg.inv(by_photo.transforms[s1]) @ by_photo.transforms[s2]
-        np.testing.assert_allclose(rel_p, rel_s, atol=1e-4)
-        x_s = by_scan.transforms[s1][:3, :3] @ probe + by_scan.transforms[s1][:3, 3]
-        x_p = by_photo.transforms[s1][:3, :3] @ probe + by_photo.transforms[s1][:3, 3]
-        C_s = relative_pose_covariance(by_scan, s1, s2, x_s)
-        C_p = S.rotation @ relative_pose_covariance(by_photo, s1, s2, x_p) @ S.rotation.T
-        np.testing.assert_allclose(C_p, C_s, rtol=1e-4, atol=1e-5 * np.trace(C_s))
-    # the fit is the same; each scan's own position 1σ is not (scan a is no longer exact)
-    for k, c in by_scan.classes.items():
-        assert by_photo.classes[k].chi2 == pytest.approx(c.chi2, rel=1e-4)
+    for first, second in (("a", "b"), ("b", "c"), ("a", "c")):
+        scan_pose, photo_pose = by_scan.transforms[first], by_photo.transforms[first]
+        in_scan = scan_pose[:3, :3] @ probe + scan_pose[:3, 3]
+        in_photo = photo_pose[:3, :3] @ probe + photo_pose[:3, 3]
+        scan_covariance = relative_pose_covariance(by_scan, first, second, in_scan)
+        photo_covariance = rotation @ relative_pose_covariance(by_photo, first, second, in_photo) @ rotation.T
+        np.testing.assert_allclose(photo_covariance, scan_covariance, rtol=1e-4, atol=1e-5 * np.trace(scan_covariance))
+
+
+def test_fit_by_observation_class_is_independent_of_datum(adjustments_in_each_frame):
+    by_scan, by_photo = adjustments_in_each_frame
+    for kind, result in by_scan.classes.items():
+        assert by_photo.classes[kind].chi2 == pytest.approx(result.chi2, rel=1e-4)
+
+
+def test_photogrammetry_datum_leaves_reference_scan_uncertain(adjustments_in_each_frame):
+    by_scan, by_photo = adjustments_in_each_frame
     assert by_scan.scans["a"].fixed and by_scan.scans["a"].translation_std_max_mm == 0.0
     assert not by_photo.scans["a"].fixed and by_photo.scans["a"].translation_std_max_mm > 0.0
-    assert all(d.hops == 1 for d in by_photo.scans.values())  # every scan sees a photogrammetry sticker
-    # the tests do not depend on the reference
-    for o1, o2 in zip(by_scan.observations, by_photo.observations):
-        assert (o1.test is None) == (o2.test is None)
-        if o1.test is not None:
-            assert o2.test.chi2 == pytest.approx(o1.test.chi2, rel=1e-4, abs=1e-6)
-    for r1, r2 in zip(by_scan.photogrammetry.residuals, by_photo.photogrammetry.residuals):
-        assert r2.test.chi2 == pytest.approx(r1.test.chi2, rel=1e-4, abs=1e-6)
-        np.testing.assert_allclose(S.rotation @ r2.residual_mm, r1.residual_mm, atol=1e-5)
+
+
+def test_photo_stickers_connect_each_scan_directly_to_datum(adjustments_in_each_frame):
+    _, by_photo = adjustments_in_each_frame
+    assert all(scan.hops == 1 for scan in by_photo.scans.values())
+
+
+def test_observation_tests_are_independent_of_datum(adjustments_in_each_frame):
+    by_scan, by_photo = adjustments_in_each_frame
+    for scan_observation, photo_observation in zip(by_scan.observations, by_photo.observations):
+        assert (scan_observation.test is None) == (photo_observation.test is None)
+        if scan_observation.test is not None:
+            assert photo_observation.test.chi2 == pytest.approx(scan_observation.test.chi2, rel=1e-4, abs=1e-6)
+    for scan_residual, photo_residual in zip(by_scan.photogrammetry.residuals, by_photo.photogrammetry.residuals):
+        assert photo_residual.test.chi2 == pytest.approx(scan_residual.test.chi2, rel=1e-4, abs=1e-6)
+
+
+def test_photo_residuals_rotate_with_datum(adjustments_in_each_frame):
+    by_scan, by_photo = adjustments_in_each_frame
+    rotation = by_scan.photogrammetry.similarity.rotation
+    for scan_residual, photo_residual in zip(by_scan.photogrammetry.residuals, by_photo.photogrammetry.residuals):
+        np.testing.assert_allclose(rotation @ photo_residual.residual_mm, scan_residual.residual_mm, atol=1e-5)
 
 
 def test_the_photogrammetry_frame_needs_the_photogrammetry_with_its_scale_held():

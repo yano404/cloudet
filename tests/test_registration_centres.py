@@ -76,14 +76,25 @@ def test_a_shift_common_to_a_scan_shows_only_in_the_common_frame(tmp_path):
     assert "Per scan" in text and "Common frame" in text and "pose 1σ" in text
 
 
-def test_observations_without_detects_centre_are_left_out_and_said(tmp_path):
+@pytest.fixture
+def compared_marker_centres(tmp_path):
     root = _matched(tmp_path)
-    _with_detect(root, lambda o, rng: np.zeros(3))
-    ms = load_markers(root)
-    save_markers(root, MarkerSet([replace(o, xyz_detect=None) if o.scan == "c" else o for o in ms.observations]))
-    c = compare_centres(root, PARAMS)
-    assert "c" not in c.per_scan and sum("no Detect centre" in w for w in c.left_out) == 10
-    save_markers(root, MarkerSet([replace(o, xyz_detect=None) for o in ms.observations]))
+    _with_detect(root, lambda observation, rng: np.zeros(3))
+    return root, load_markers(root)
+
+
+def test_a_scan_without_detect_centres_is_reported_as_left_out(compared_marker_centres):
+    root, markers = compared_marker_centres
+    save_markers(root, MarkerSet([replace(row, xyz_detect=None) if row.scan == "c" else row
+                                  for row in markers.observations]))
+    comparison = compare_centres(root, PARAMS)
+    assert "c" not in comparison.per_scan
+    assert sum("no Detect centre" in notice for notice in comparison.left_out) == 10
+
+
+def test_comparison_needs_observations_with_both_centres(compared_marker_centres):
+    root, markers = compared_marker_centres
+    save_markers(root, MarkerSet([replace(row, xyz_detect=None) for row in markers.observations]))
     with pytest.raises(ValueError, match="both centres"):
         compare_centres(root, PARAMS)
 
@@ -130,15 +141,14 @@ def test_matches_that_no_longer_fit_the_points_stop_the_comparison(tmp_path):
         compare_centres(root, PARAMS)
 
 
-def test_without_a_cones_and_edges_registration_the_per_scan_part_stays(tmp_path):
-    root = _matched(tmp_path)
-    _with_detect(root, lambda o, rng: np.zeros(3))
-    ms = load_markers(root)
-    save_markers(root, MarkerSet([o for o in ms.observations if o.kind == "sticker"], sigma_mm=ms.sigma_mm))
-    c = compare_centres(root, PARAMS)
-    assert set(c.per_scan) == {"a", "b", "c"} and not c.common
-    assert any(w.startswith("common frame:") for w in c.left_out)
-    assert all(r["way"] == "per scan" for r in c.rows)
+def test_marker_centre_comparison_keeps_per_scan_results_without_a_common_frame(compared_marker_centres):
+    root, markers = compared_marker_centres
+    save_markers(root, MarkerSet([row for row in markers.observations if row.kind == "sticker"],
+                                 sigma_mm=markers.sigma_mm))
+    result = compare_centres(root, PARAMS)
+    assert set(result.per_scan) == {"a", "b", "c"} and not result.common
+    assert any(warning.startswith("common frame:") for warning in result.left_out)
+    assert all(row["way"] == "per scan" for row in result.rows)
 
 
 def test_the_per_scan_fit_uses_the_photogrammetry_scale(tmp_path):

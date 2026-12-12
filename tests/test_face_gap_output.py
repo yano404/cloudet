@@ -51,29 +51,40 @@ def test_face_gap_picture_data_uses_the_export_header(scene, tmp_path):
     assert exported["body"]["scans"]["step"]["median_um"] == step.summary["median_um"]
 
 
-def test_the_planes_spacing_is_round_and_readable():
+def test_contour_spacing_uses_the_readable_steps():
     from cloudet.register.constants import PLANE_STEPS_UM
     from cloudet.register.face_sections import plane_step_um
 
-    assert plane_step_um(-600, 200, 100, 600) == 100.0  # 8 intervals over the heights
-    assert plane_step_um(-600, 200, 30, 600) == 200.0  # 100 µm × 30 = 3 mm: too close on a 600 mm face
+    assert plane_step_um(-600, 200, 100, 600) == 100.0
+    assert plane_step_um(-600, 200, 30, 600) == 200.0
     assert plane_step_um(-40, 30, 1000, 300) == 10.0
     assert plane_step_um(-1e6, 0, 100, 600) == PLANE_STEPS_UM[-1]
-    for lo, hi, k in ((-600, 200, 100), (-50, 400, 1000), (-3000, 10, 10)):
-        st = plane_step_um(lo, hi, k, 500)
-        assert st in PLANE_STEPS_UM and (max(hi, 0) - min(lo, 0)) / st <= 8 or st == PLANE_STEPS_UM[-1]
+    for low, high, scale in ((-600, 200, 100), (-50, 400, 1000), (-3000, 10, 10)):
+        step = plane_step_um(low, high, scale, 500)
+        assert step == PLANE_STEPS_UM[-1] or (
+            step in PLANE_STEPS_UM and (max(high, 0) - min(low, 0)) / step <= 8
+        )
 
 
-def test_moving_median_and_thinning():
-    s = np.arange(0.0, 100.0, 0.1)
-    h = np.where(s < 50, 0.0, 400.0)
-    gs, gm = moving_median(s, h, 5.0)
-    assert np.all(gm[gs < 47] == 0.0) and np.all(gm[gs > 53] == 400.0)
-    gs, gm = moving_median(np.array([0.0, 1.0, 50.0]), np.zeros(3), 5.0, min_points=2)
-    assert np.isfinite(gm[gs == 0.0]).all() and np.isnan(gm[gs == 50.0]).all()
-    a = thin(1_000_000, 300_000, "scan_8")
-    assert len(a) == 300_000 and np.all(np.diff(a) > 0)
-    np.testing.assert_array_equal(a, thin(1_000_000, 300_000, "scan_8"))
+def test_moving_median_tracks_a_step():
+    distance = np.arange(0.0, 100.0, 0.1)
+    height = np.where(distance < 50, 0.0, 400.0)
+    grid, median = moving_median(distance, height, 5.0)
+    assert np.all(median[grid < 47] == 0.0) and np.all(median[grid > 53] == 400.0)
+
+
+def test_moving_median_leaves_bins_below_the_point_minimum_empty():
+    grid, median = moving_median(np.array([0.0, 1.0, 50.0]), np.zeros(3), 5.0, min_points=2)
+    assert np.isfinite(median[grid == 0.0]).all() and np.isnan(median[grid == 50.0]).all()
+
+
+def test_thinning_selects_a_repeatable_ordered_subset():
+    indices = thin(1_000_000, 300_000, "scan_8")
+    assert len(indices) == 300_000 and np.all(np.diff(indices) > 0)
+    np.testing.assert_array_equal(indices, thin(1_000_000, 300_000, "scan_8"))
+
+
+def test_thinning_keeps_every_point_below_the_limit():
     np.testing.assert_array_equal(thin(10, 300_000, "x"), np.arange(10))
 
 

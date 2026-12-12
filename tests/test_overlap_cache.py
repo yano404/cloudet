@@ -26,29 +26,52 @@ def test_computing_overlaps_prepares_review_points(project):
     assert all(has_source_blocks(root, scan) for scan in participating)
 
 
-def test_edges_and_adjustment_recover_the_poses(project):
-    root, edges = project
-    assert sorted(edges.records) == [("a", "b"), ("a", "c"), ("b", "c")]
-    assert all(r.status == "ok" for r in edges.records.values())
-    assert set(edges.centers) == {"a", "b", "c"}
+def test_overlap_catalogue_records_each_pair(project):
+    _, overlaps = project
+    assert sorted(overlaps.records) == [("a", "b"), ("a", "c"), ("b", "c")]
+    assert all(record.status == "ok" for record in overlaps.records.values())
+    assert set(overlaps.centers) == {"a", "b", "c"}
 
-    res = adjust_project(root, OVERLAP_SETTINGS)
-    assert all(ok for ok, _ in res.edge_status.values())
+
+@pytest.fixture(scope="module")
+def adjusted_overlaps(project, tmp_path_factory):
+    import shutil
+
+    source, overlaps = project
+    root = tmp_path_factory.mktemp("adjusted_overlaps") / "project"
+    shutil.copytree(source, root)
+    return root, overlaps, adjust_project(root, OVERLAP_SETTINGS)
+
+
+def test_adjustment_recovers_the_scan_poses(adjusted_overlaps):
+    _, _, result = adjusted_overlaps
+    assert all(ok for ok, _ in result.edge_status.values())
     probe = np.array([[2100.0, -400.0, 1100.0], [2450.0, -50.0, 1300.0]])
-    for sid, T in res.adjustment.transforms.items():
-        err = np.linalg.norm(apply(T, probe) - apply(TRUE_POSES[sid], probe), axis=1)
-        assert err.max() < 0.02, sid
+    for scan, transform in result.adjustment.transforms.items():
+        errors = np.linalg.norm(apply(transform, probe) - apply(TRUE_POSES[scan], probe), axis=1)
+        assert errors.max() < 0.02, scan
 
+
+def test_saved_transforms_match_the_adjustment(adjusted_overlaps):
+    root, _, result = adjusted_overlaps
     saved = load_transforms(root)
-    for sid in TRUE_POSES:
-        np.testing.assert_allclose(saved[sid], res.adjustment.transforms[sid], atol=1e-8)
-    doc = read_project_json(transforms_path(root))
-    assert doc["params"]["icp_block_mm"] == 50.0
-    assert {(e["source"], e["target"]) for e in doc["edges"] if e["used"]} == set(edges.records)
-    assert doc["scans"]["a"]["fixed"] is True
-    with np.load(root / "registration" / "covariance.npz") as z:
-        assert set(z["scan_ids"]) == {"b", "c"}
-        assert z["covariance"].shape[0] >= 12
+    for scan in TRUE_POSES:
+        np.testing.assert_allclose(saved[scan], result.adjustment.transforms[scan], atol=1e-8)
+
+
+def test_saved_adjustment_records_its_overlap_inputs(adjusted_overlaps):
+    root, overlaps, _ = adjusted_overlaps
+    document = read_project_json(transforms_path(root))
+    assert document["params"]["icp_block_mm"] == 50.0
+    assert {(edge["source"], edge["target"]) for edge in document["edges"] if edge["used"]} == set(overlaps.records)
+    assert document["scans"]["a"]["fixed"] is True
+
+
+def test_saved_covariance_covers_free_scans(adjusted_overlaps):
+    root, _, _ = adjusted_overlaps
+    with np.load(root / "registration" / "covariance.npz") as covariance:
+        assert set(covariance["scan_ids"]) == {"b", "c"}
+        assert covariance["covariance"].shape[0] >= 12
 
 
 def test_cached_edges_are_reused_until_a_cloud_or_icp_setting_changes(project, monkeypatch):
@@ -109,23 +132,28 @@ def test_os_files_in_the_registration_folders_change_nothing(project, tmp_path):
     assert all(ok for ok, _ in res.edge_status.values())
 
 
-def test_edges_are_not_computed_again_when_the_project_and_its_clouds_move(project, tmp_path, monkeypatch):
-    """A moved or copied project (new paths, new mtimes) keeps its ICP edges and thinned clouds."""
+def test_moving_a_project_preserves_its_overlaps(project, tmp_path, monkeypatch):
+    """A relocated project keeps its overlaps even when cloud mtimes change."""
     import os
     import shutil
 
-    root, edges = project
-    copy = tmp_path / "moved"
-    shutil.copytree(root, copy)
-    for ply in (copy / "ply").glob("*.ply"):
-        st = ply.stat()
-        os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns + 7_000_000_000))
+    root, overlaps = project
+    copied = tmp_path / "moved"
+    shutil.copytree(root, copied)
+    for ply in (copied / "ply").glob("*.ply"):
+        stamp = ply.stat()
+        os.utime(ply, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 7_000_000_000))
     calls = []
-    real = edges_mod.pair_icp
-    monkeypatch.setattr(edges_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
-    moved = compute_edges(copy, OVERLAP_SETTINGS)
+    calculate = edges_mod.pair_icp
+
+    def count_calls(*args, **kwargs):
+        calls.append(1)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(edges_mod, "pair_icp", count_calls)
+    moved = compute_edges(copied, OVERLAP_SETTINGS)
     assert calls == []
-    assert sorted(moved.records) == sorted(edges.records)
+    assert sorted(moved.records) == sorted(overlaps.records)
 
 
 def test_edges_recorded_with_absolute_paths_still_match_clouds_in_place(project, tmp_path, monkeypatch):
@@ -162,15 +190,26 @@ def test_edges_recorded_with_absolute_paths_still_match_clouds_in_place(project,
     assert calls  # its edges are computed again
 
 
-def test_gates_and_delta_apply_without_icp(project):
+def test_overlap_acceptance_rejects_too_few_inliers(project):
     from dataclasses import replace
 
-    root, edges = project
-    ok, why = edges.records[("a", "b")].acceptance(replace(OVERLAP_SETTINGS, min_inliers=10**9))
-    assert not ok and "inliers" in why
+    _, overlaps = project
+    accepted, reason = overlaps.records[("a", "b")].acceptance(replace(OVERLAP_SETTINGS, min_inliers=10**9))
+    assert not accepted and "inliers" in reason
+
+
+def test_adjustment_refuses_scans_unlinked_by_the_block_threshold(project):
+    from dataclasses import replace
+
+    root, _ = project
     with pytest.raises(ValueError, match="not linked"):
         adjust_project(root, replace(OVERLAP_SETTINGS, min_blocks=10**6), save=False)
 
+
+def test_shared_overlap_noise_increases_the_rotation_uncertainty(project):
+    from dataclasses import replace
+
+    root, _ = project
     no_delta = adjust_project(root, replace(OVERLAP_SETTINGS, icp_shared_sigma_mm=0.0, variance_components=False), save=False)
     with_delta = adjust_project(root, replace(OVERLAP_SETTINGS, icp_shared_sigma_mm=0.2, variance_components=False), save=False)
     assert with_delta.adjustment.scans["b"].rotation_std_max_rad > no_delta.adjustment.scans["b"].rotation_std_max_rad

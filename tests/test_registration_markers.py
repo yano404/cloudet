@@ -38,11 +38,13 @@ def test_markers_are_written_in_the_registration_directory(tmp_path, saved_marke
     assert path == markers_path(tmp_path) == tmp_path / "registration" / "markers.json"
 
 
-def test_marker_record_declares_its_schema_and_units(saved_markers):
+def test_marker_record_has_versioned_millimetre_observations(saved_markers):
     path, _ = saved_markers
-    doc = read_project_json(path)
-    assert doc["version"] == MARKERS_VERSION == 3 and doc["units"] == "mm" and doc["sigma_mm"] == 0.03
-    assert doc["observations"][0] == {
+    document = read_project_json(path)
+    assert document["version"] == MARKERS_VERSION == 3
+    assert document["units"] == "mm"
+    assert document["sigma_mm"] == 0.03
+    assert document["observations"][0] == {
         "scan": "scan_1", "marker": "T4", "xyz": [-1107.102, 102.288, 76.871]
     }
 

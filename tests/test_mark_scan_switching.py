@@ -28,10 +28,15 @@ def project_with_saved_sticker(open_mark, tmp_path):
 
 
 @pytest.mark.rendering
-def test_scan_starts_with_its_points_and_saved_groups(project_with_saved_sticker):
-    window, root = project_with_saved_sticker
+def test_opening_a_project_loads_the_first_cloud(project_with_saved_sticker):
+    window, _ = project_with_saved_sticker
     assert list(scan_rows(window)) == ["scan_5", "scan_6"]
     assert window.state.open_scan == "scan_5" and len(window.state.full_points) == 100
+
+
+@pytest.mark.rendering
+def test_reopening_the_first_scan_has_no_unsaved_edits(project_with_saved_sticker):
+    window, root = project_with_saved_sticker
     open_scan(window, "scan_5")
     assert window.state.project_dir == scan_dir(root, "scan_5") and len(window.state.full_points) == 100
     assert window.edits.groups == () and not window.scans.has_dirty_groups()
@@ -49,7 +54,7 @@ def project_with_a_live_sticker(project_with_saved_sticker):
 
 
 @pytest.mark.rendering
-def test_marker_table_includes_live_and_saved_stickers(project_with_a_live_sticker):
+def test_marker_table_includes_an_unsaved_sticker(project_with_a_live_sticker):
     window, _ = project_with_a_live_sticker
     assert window.stickers.table.rowCount() == 2
     assert window.scans.has_dirty_groups()

@@ -94,41 +94,64 @@ def test_an_observation_nothing_else_checks_is_not_tested():
     assert all(r.test is not None and r.test.dof == 3 for r in cones)
 
 
-def test_the_saved_tests_and_the_cli_list_the_suspect_points(tmp_path, capsys):
+@pytest.fixture
+def adjusted_with_a_moved_photo_point(tmp_path, capsys):
     from cloudet.cli import main
     from cloudet.data.settings import load_settings, save_settings
     from cloudet.data.photogrammetry import load_photogrammetry
 
     root = saved_reference_project(tmp_path)
-    pts = load_photogrammetry(root)
-    bad = pts.points[3]
-    pts = replace(pts, points=[replace(p, xyz=tuple(np.asarray(p.xyz) + [1.5, 0, -1.0])) if p is bad else p
-                               for p in pts.points])
-    save_photogrammetry(root, pts)
-    s = load_settings(root)
-    s.registration = HELD
-    save_settings(root, s)
-    # the pair now points at a moved point: matched again (it stays paired, 1.8 mm off)
+    points = load_photogrammetry(root)
+    bad = points.points[3]
+    points = replace(points, points=[replace(point, xyz=tuple(np.asarray(point.xyz) + [1.5, 0, -1.0]))
+                                     if point is bad else point for point in points.points])
+    save_photogrammetry(root, points)
+    settings = load_settings(root)
+    settings.registration = HELD
+    save_settings(root, settings)
     match_project(root, replace(HELD, photogrammetry_match_mm=5.0))
     capsys.readouterr()
     assert main(["register", str(root), "--adjust-only", "--no-edges", "--reference", "photogrammetry"]) == 0
-    out = capsys.readouterr().out
-    assert "reference: the photogrammetry frame" in out
-    assert "leave-one-out, photogrammetry: 1 suspect (1 strongly) of 30 tested (quick" in out
-    assert f"strongly suspect  {bad.name} (sticker" in out
-    doc = load_registration(root)
-    t = next(p["test"] for p in doc["photogrammetry"]["points"] if p["name"] == bad.name)
-    assert t["level"] == "strong" and t["dof"] == 3 and t["p"] < 1e-3
-    before = path_mtime = (root / "registration" / "transforms.json").stat().st_mtime_ns
-    assert main(["register", str(root), "--check"]) == 0
-    out = capsys.readouterr().out
-    assert "exact check" in out and "leave-one-out, photogrammetry: 1 suspect (1 strongly) of 30 tested\n" in out
-    assert "leave-one-out, cones" in out and f"strongly suspect  {bad.name} (sticker" in out
+    return root, bad.name, capsys.readouterr().out
+
+
+def test_adjust_command_reports_the_suspect_photo_point(adjusted_with_a_moved_photo_point):
+    _, name, message = adjusted_with_a_moved_photo_point
+    assert "reference: the photogrammetry frame" in message
+    assert "leave-one-out, photogrammetry: 1 suspect (1 strongly) of 30 tested (quick" in message
+    assert f"strongly suspect  {name} (sticker" in message
+
+
+def test_adjustment_records_the_suspect_photo_point(adjusted_with_a_moved_photo_point):
+    root, name, _ = adjusted_with_a_moved_photo_point
+    document = load_registration(root)
+    result = next(point["test"] for point in document["photogrammetry"]["points"] if point["name"] == name)
+    assert result["level"] == "strong" and result["dof"] == 3 and result["p"] < 1e-3
+
+
+def test_exact_check_reports_the_suspect_photo_point(capsys, adjusted_with_a_moved_photo_point):
+    from cloudet.cli import main
     from cloudet.data.checks import leave_one_out_path
 
-    path = leave_one_out_path(root, doc["adjustment_id"])
-    assert path.name in out and path.is_file()
-    assert (root / "registration" / "transforms.json").stat().st_mtime_ns == before == path_mtime  # not adjusted
+    root, name, _ = adjusted_with_a_moved_photo_point
+    document = load_registration(root)
+    assert main(["register", str(root), "--check"]) == 0
+    message = capsys.readouterr().out
+    assert "exact check" in message
+    assert "leave-one-out, photogrammetry: 1 suspect (1 strongly) of 30 tested\n" in message
+    assert "leave-one-out, cones" in message and f"strongly suspect  {name} (sticker" in message
+    path = leave_one_out_path(root, document["adjustment_id"])
+    assert path.name in message and path.is_file()
+
+
+def test_exact_check_preserves_the_adjustment(adjusted_with_a_moved_photo_point):
+    from cloudet.cli import main
+
+    root, _, _ = adjusted_with_a_moved_photo_point
+    transforms = root / "registration" / "transforms.json"
+    before = transforms.stat().st_mtime_ns
+    assert main(["register", str(root), "--check"]) == 0
+    assert transforms.stat().st_mtime_ns == before
 
 
 def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):

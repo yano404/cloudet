@@ -306,19 +306,30 @@ def replace_fit_record(gdir, gid, fit):
     p.write_text(json.dumps(doc), encoding="utf-8")
 
 
-def test_older_flat_fit_is_not_editable_and_survives_saving(tmp_path):
+@pytest.fixture
+def project_with_a_flat_fit(tmp_path):
+    points, groups = write_saved_groups(tmp_path, n_groups=2)
+    replace_fit_record(groups, 0, {"normal": [0, 0, 1], "d": 0.5, "status": "ok"})
+    record = groups / "group_000.json"
+    before = record.read_bytes()
+    model = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda scan: points))
+    model.open_scan("s1")
+    return model, record, before
+
+
+def test_a_flat_fit_cannot_be_edited(project_with_a_flat_fit):
+    model, _, _ = project_with_a_flat_fit
+    assert model.doc().ids == (1,) and "not editable" in model.doc().unreadable[0]
+
+
+def test_saving_another_group_preserves_the_flat_fit(tmp_path, project_with_a_flat_fit):
     from support import load_scan_docs
 
-    points, gdir = write_saved_groups(tmp_path, n_groups=2)
-    replace_fit_record(gdir, 0, {"normal": [0, 0, 1], "d": 0.5, "status": "ok"})  # what registration still reads
-    before = (gdir / "group_000.json").read_bytes()
-    m = ProjectModel(DiskGroupRepository(tmp_path, points_for=lambda sid: points))
-    m.open_scan("s1")
-    assert m.doc().ids == (1,) and "not editable" in m.doc().unreadable[0]
-    m.update_group(1, name="renamed")
-    m.save()
-    assert (gdir / "group_000.json").read_bytes() == before
-    assert 0 in [d["group_id"] for d in load_scan_docs(tmp_path, "s1")]
+    model, record, before = project_with_a_flat_fit
+    model.update_group(1, name="renamed")
+    model.save()
+    assert record.read_bytes() == before
+    assert 0 in [doc["group_id"] for doc in load_scan_docs(tmp_path, "s1")]
 
 
 def test_unchanged_groups_keep_their_files(tmp_path):

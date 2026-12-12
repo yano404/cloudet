@@ -7,31 +7,41 @@ pytest.importorskip("open3d")
 
 
 
-def test_a_cylinder_grows_as_one_face_and_is_told_from_a_plane():
-    from cloudet.register.overlap_faces import directions, overlap_faces
-    from cloudet.register.precheck import OverlapHold
+@pytest.fixture(scope="module")
+def mixed_surfaces():
+    from cloudet.register.overlap_faces import overlap_faces
 
     rng = np.random.default_rng(3)
-    t = rng.uniform(0, np.pi, 40000)
-    y = rng.uniform(0, 400, 40000)
-    cyl = np.c_[1000 + 150 * np.cos(t), y, 150 * np.sin(t)]  # a half cylinder, axis +y, r 150 mm
-    g = rng.uniform(0, 400, (30000, 2))
-    wall = np.c_[np.full(30000, 1300.0), g[:, 0], g[:, 1] - 200]  # a plane x = 1300
-    A = np.vstack([cyl, wall])
-    B = A + rng.normal(scale=0.01, size=A.shape)
-    found = overlap_faces(B, A, np.eye(4), overlap_mm=3.0)
-    kinds = {f.kind: f for f in found.faces[:2]}
+    angle = rng.uniform(0, np.pi, 40_000)
+    height = rng.uniform(0, 400, 40_000)
+    cylinder = np.c_[1000 + 150 * np.cos(angle), height, 150 * np.sin(angle)]
+    lateral = rng.uniform(0, 400, (30_000, 2))
+    wall = np.c_[np.full(30_000, 1300.0), lateral[:, 0], lateral[:, 1] - 200]
+    target = np.vstack([cylinder, wall])
+    source = target + rng.normal(scale=0.01, size=target.shape)
+    return overlap_faces(source, target, np.eye(4), overlap_mm=3.0)
+
+
+def test_a_cylinder_grows_as_one_face(mixed_surfaces):
+    kinds = {face.kind: face for face in mixed_surfaces.faces[:2]}
     assert set(kinds) == {"cylinder", "plane"}
-    c = kinds["cylinder"]
-    assert c.radius_mm == pytest.approx(150, abs=1) and abs(c.normal[1]) > 0.999  # its axis +y, its radius
-    assert c.n_points > 0.9 * sum(f.n_points for f in found.faces if f.kind != "plane")  # one face, not bands
-    H = np.zeros((6, 6))
-    H[:3, :3] = np.eye(3) * 1e6
-    H[3:, 3:] = np.diag([1e4, 1e2, 1e4])  # y (along the axis) weakest
-    d = directions(H, 1.0, [kinds["cylinder"]])
-    assert d["holds"][0][2] == "cylinder" and d["weakest"][0] == "along the axis of face A"
-    h = OverlapHold("a", "b", d["sigmas_um"], d["faces"], d["holds"], d["weakest"])
-    assert h.text().startswith("1 cylinder (axis ≈ +y, r 150 mm, 100% of the ICP's points): holds across it")
+    cylinder = kinds["cylinder"]
+    assert cylinder.radius_mm == pytest.approx(150, abs=1) and abs(cylinder.normal[1]) > 0.999
+    assert cylinder.n_points > 0.9 * sum(face.n_points for face in mixed_surfaces.faces if face.kind != "plane")
+
+
+def test_cylinder_support_identifies_the_weak_axis(mixed_surfaces):
+    from cloudet.register.overlap_faces import directions
+    from cloudet.register.precheck import OverlapHold
+
+    information = np.zeros((6, 6))
+    information[:3, :3] = np.eye(3) * 1e6
+    information[3:, 3:] = np.diag([1e4, 1e2, 1e4])
+    cylinder = next(face for face in mixed_surfaces.faces[:2] if face.kind == "cylinder")
+    support = directions(information, 1.0, [cylinder])
+    assert support["holds"][0][2] == "cylinder" and support["weakest"][0] == "along the axis of face A"
+    hold = OverlapHold("a", "b", support["sigmas_um"], support["faces"], support["holds"], support["weakest"])
+    assert hold.text().startswith("1 cylinder (axis ≈ +y, r 150 mm, 100% of the ICP's points): holds across it")
 
 
 def _noisy(A, seed=1):
@@ -91,8 +101,8 @@ def test_each_icp_point_s_label_is_its_own_face():
             assert np.abs((P - np.asarray(f.centroid)) @ np.asarray(f.normal)).max() < 3.0
 
 
-def test_a_cylinder_review_is_the_same_moved_and_turned(tmp_path):
-    """The cylinder's Review in the registered frame: the same d and (u, v) → points moved with the scans."""
+@pytest.fixture(scope="module")
+def relocated_cylinder_review(tmp_path_factory):
     from scipy.spatial.transform import Rotation
 
     from cloudet.register.cylinder_surface import cylinder_review
@@ -102,26 +112,34 @@ def test_a_cylinder_review_is_the_same_moved_and_turned(tmp_path):
     from cloudet.register.overlap_faces import overlap_faces
 
     rng = np.random.default_rng(5)
-    t = rng.uniform(0, np.pi, 60000)
-    y = rng.uniform(0, 300, 60000)
+    angle = rng.uniform(0, np.pi, 60_000)
+    height = rng.uniform(0, 300, 60_000)
 
-    def cyl(r):
-        return np.c_[1000.0 + r * np.cos(t), y, r * np.sin(t)]
+    def cylinder(radius):
+        return np.c_[1000.0 + radius * np.cos(angle), height, radius * np.sin(angle)]
 
-    root = tmp_path / "cyl"
-    (root / "ply").mkdir(parents=True)
-    write_ply_xyz(root / "ply" / "t.ply", cyl(120.0))
-    write_ply_xyz(root / "ply" / "s.ply", cyl(120.2))
+    root = tmp_path_factory.mktemp("placed-cylinder")
+    (root / "ply").mkdir()
+    write_ply_xyz(root / "ply" / "t.ply", cylinder(120.0))
+    write_ply_xyz(root / "ply" / "s.ply", cylinder(120.2))
     save_scans(root, ScanSet([Scan("t", "ply/t.ply", fixed=True), Scan("s", "ply/s.ply")]))
-    found = overlap_faces(cyl(120.2), cyl(120.0), np.eye(4), overlap_mm=3.0)
-    f = found.faces[0]
+    found = overlap_faces(cylinder(120.2), cylinder(120.0), np.eye(4), overlap_mm=3.0)
     look = OverlapLook("s", "t", np.eye(4), found)
-    M = np.eye(4)
-    M[:3, :3] = Rotation.from_euler("xyz", [20, -35, 50], degrees=True).as_matrix()
-    M[:3, 3] = [300.0, -120.0, 75.0]
-    face0, g0, w0 = cylinder_review(root, look, f, {"s": np.eye(4), "t": np.eye(4)})
-    face1, g1, w1 = cylinder_review(root, look, f, {"s": M, "t": M})
-    assert g1["s"].summary["median_um"] == pytest.approx(g0["s"].summary["median_um"], abs=5)
-    assert g1["s"].summary["median_um"] == pytest.approx(200, abs=20)
+    placement = np.eye(4)
+    placement[:3, :3] = Rotation.from_euler("xyz", [20, -35, 50], degrees=True).as_matrix()
+    placement[:3, 3] = [300.0, -120.0, 75.0]
+    before = cylinder_review(root, look, found.faces[0], {"s": np.eye(4), "t": np.eye(4)})
+    after = cylinder_review(root, look, found.faces[0], {"s": placement, "t": placement})
+    return before, after, placement
+
+
+def test_cylinder_radial_difference_is_invariant_to_placement(relocated_cylinder_review):
+    (_, original, _), (_, moved, _), _ = relocated_cylinder_review
+    assert moved["s"].summary["median_um"] == pytest.approx(original["s"].summary["median_um"], abs=5)
+    assert moved["s"].summary["median_um"] == pytest.approx(200, abs=20)
+
+
+def test_cylinder_map_points_follow_the_placement(relocated_cylinder_review):
+    (_, _, original), (_, _, moved), placement = relocated_cylinder_review
     for u, v in ((0.0, 0.0), (50.0, 30.0), (-80.0, 120.0)):
-        assert np.allclose(w1(u, v), M[:3, :3] @ w0(u, v) + M[:3, 3], atol=1e-6)
+        assert np.allclose(moved(u, v), placement[:3, :3] @ original(u, v) + placement[:3, 3], atol=1e-6)

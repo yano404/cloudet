@@ -117,10 +117,9 @@ def _names_used():
     return used
 
 
-def test_every_public_function_and_class_is_used_by_cloudet():
-    """A function only the tests call is not part of cloudet: delete it, or move it to tests/support.py
-    (a fixture writer, a reference implementation the code is checked against, a test double)."""
+def test_public_definitions_are_used_by_cloudet():
+    """Keep test-only definitions out of the application package."""
     used = _names_used()
-    unused = {(rel, name) for rel, name in _public_definitions() if name not in used}
+    unused = {(relative, name) for relative, name in _public_definitions() if name not in used}
     assert unused <= UNUSED_PUBLIC, sorted(unused - UNUSED_PUBLIC)
     assert UNUSED_PUBLIC <= unused, f"used now, remove from UNUSED_PUBLIC: {sorted(UNUSED_PUBLIC - unused)}"
