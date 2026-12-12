@@ -22,7 +22,7 @@ from group_storage_testbed import (
 )
 
 
-def test_saved_json_names_generation_files_and_readers_follow_them(tmp_path):
+def test_saved_json_names_the_generation_files(tmp_path):
     gdir = write_group_records(tmp_path)
     for gid in (0, 1, 2):
         d = group_record(gdir, gid)
@@ -30,6 +30,10 @@ def test_saved_json_names_generation_files_and_readers_follow_them(tmp_path):
         assert d["ply_file"] == f"group_{gid:03d}_s1.ply"
         assert d["indices_file"] == f"group_{gid:03d}_s1_indices.npy"
         assert_group_complete(gdir, gid)
+
+
+def test_loading_uses_the_latest_group_generation(tmp_path):
+    gdir = write_group_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_group(1, indices=np.arange(40, 55))
     m.save()
@@ -84,14 +88,23 @@ def test_saving_needs_neither_hard_links_nor_copies(tmp_path, monkeypatch):
     assert_group_complete(gdir, 0)
 
 
-def test_an_older_project_reads_and_only_changed_groups_get_new_names(tmp_path):
+@pytest.fixture
+def groups_without_generation_names(tmp_path):
     gdir = tmp_path / "scans" / "s1" / "groups"
     write_ungenerated_group(gdir, 0, np.arange(10), circle_inliers=np.arange(4))
     write_ungenerated_group(gdir, 1, np.arange(10, 20))
-    inodes = {p.name: p.stat().st_ino for p in gdir.iterdir() if p.name.startswith("group_001")}
-    m = open_saved_scan(tmp_path)
+    return gdir, open_saved_scan(tmp_path)
+
+
+def test_old_group_names_keep_the_inliers(groups_without_generation_names):
+    _, m = groups_without_generation_names
     assert m.doc().ids == (0, 1)
     np.testing.assert_array_equal(m.doc().group(0).fit["circles"][0]["inlier_source"], np.arange(4))
+
+
+def test_saving_upgrades_only_the_edited_group(groups_without_generation_names):
+    gdir, m = groups_without_generation_names
+    inodes = {p.name: p.stat().st_ino for p in gdir.iterdir() if p.name.startswith("group_001")}
     m.update_group(0, name="renamed")
     m.save()
     assert group_record(gdir, 0)["ply_file"] == "group_000_s1.ply"
@@ -136,8 +149,9 @@ def test_disk_file_names_do_not_enter_the_model(tmp_path):
     assert not m.is_dirty()
 
 
-@pytest.mark.parametrize("damage", ["missing", "empty", "short"])
-def test_a_json_naming_a_broken_file_is_unreadable_and_its_other_files_are_kept(tmp_path, damage):
+@pytest.fixture(params=["missing", "empty", "short"])
+def damaged_generation(tmp_path, request):
+    damage = request.param
     gdir = write_group_records(tmp_path)
     (gdir / "group_001_s0_indices.npy").write_bytes(b"older copy")  # not a cloudet name: s0
     m = open_saved_scan(tmp_path)
@@ -152,7 +166,16 @@ def test_a_json_naming_a_broken_file_is_unreadable_and_its_other_files_are_kept(
     else:
         np.save(target, np.arange(3))  # not num_points long
     files = file_snapshot(gdir)
-    m2 = open_saved_scan(tmp_path)
+    return gdir, open_saved_scan(tmp_path), files
+
+
+def test_a_broken_generation_marks_the_group_unreadable(damaged_generation):
+    _, m2, _ = damaged_generation
+    assert set(m2.doc().unreadable) == {1}
+
+
+def test_saving_another_group_keeps_the_unreadable_groups_files(damaged_generation):
+    gdir, m2, files = damaged_generation
     assert set(m2.doc().unreadable) == {1}
     m2.update_group(0, name="other")
     m2.save()
@@ -161,7 +184,8 @@ def test_a_json_naming_a_broken_file_is_unreadable_and_its_other_files_are_kept(
             assert (gdir / name).read_bytes() == files[name], name
 
 
-def test_cleanup_keeps_unreadable_groups_foreign_files_and_old_names_without_json(tmp_path):
+@pytest.fixture
+def completed_group_cleanup(tmp_path):
     gdir = write_group_records(tmp_path)
     (gdir / "group_001.json").write_text("{ not json", encoding="utf-8")
     keep = {
@@ -178,8 +202,17 @@ def test_cleanup_keeps_unreadable_groups_foreign_files_and_old_names_without_jso
     assert set(m.doc().unreadable) == {1}
     m.update_group(0, name="renamed")
     m.save()
+    return gdir, keep
+
+
+def test_cleanup_preserves_files_unrelated_to_completed_generations(completed_group_cleanup):
+    gdir, keep = completed_group_cleanup
     for name, data in keep.items():
         assert (gdir / name).read_bytes() == data, name
+
+
+def test_cleanup_removes_a_stopped_saves_orphan(completed_group_cleanup):
+    gdir, _ = completed_group_cleanup
     assert not (gdir / "group_009_s3_indices.npy").exists()
 
 
@@ -261,7 +294,8 @@ def test_cleanup_leaves_groups_the_editor_cannot_take(tmp_path):
     assert (gdir / "group_001_s7_indices.npy").read_bytes() == b"left"
 
 
-def test_a_taken_generation_fails_the_save_and_changes_nothing(tmp_path, monkeypatch):
+@pytest.fixture
+def occupied_generation(tmp_path, monkeypatch):
     gdir = write_group_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_group(1, indices=np.arange(50, 70))
@@ -277,7 +311,16 @@ def test_a_taken_generation_fails_the_save_and_changes_nothing(tmp_path, monkeyp
     with pytest.raises(RuntimeError, match="is taken"):
         m.save()
     monkeypatch.undo()
+    return gdir, before
+
+
+def test_occupied_generation_is_never_overwritten(occupied_generation):
+    gdir, _ = occupied_generation
     assert (gdir / "group_001_s2.ply").read_bytes() == b"somebody wrote it meanwhile"  # not overwritten
+
+
+def test_occupied_generation_keeps_earlier_records(occupied_generation):
+    gdir, before = occupied_generation
     assert {n: b for n, b in file_snapshot(gdir).items() if "_s2" not in n} == before
 
 

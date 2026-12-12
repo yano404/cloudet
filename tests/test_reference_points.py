@@ -49,17 +49,26 @@ CONES = (Observation("scan_5", "T1", (1.0, 2.0, 3.0)), Observation("scan_6", "T1
          Observation("scan_6", "T2", (5.0, 5.0, 5.0), note="probe"))
 
 
-def test_the_cones_are_markers_json_s_and_a_covariance_not_given_is_not_a_zero(tmp_path):
-    root = _project(tmp_path, CONES)
-    st = load_reference_points(root)
+@pytest.fixture
+def saved_cones(tmp_path):
+    return load_reference_points(_project(tmp_path, CONES))
+
+
+def test_cone_rows_keep_their_provenance(saved_cones):
+    st = saved_cones
     assert st.default_sigma_mm == 0.03 and st.sticker_names == {"S001"} and not st.notes
     rows = {(r["scan"], r["id"]): r for r in observation_rows(st.references)}
     assert sorted(rows) == [("scan_5", "T1"), ("scan_6", "T1"), ("scan_6", "T2")]
-    assert rows[("scan_5", "T1")]["sigma"] == "" and rows[("scan_6", "T1")]["sigma"] == "0.02"
     assert rows[("scan_6", "T2")]["note"] == "probe" and rows[("scan_6", "T2")]["source"] == "markers.json"
+    assert st.references.point("T1").world is None and world_rows(st.references) == []
+
+
+def test_cone_rows_distinguish_missing_sigma_from_a_value(saved_cones):
+    st = saved_cones
+    rows = {(r["scan"], r["id"]): r for r in observation_rows(st.references)}
+    assert rows[("scan_5", "T1")]["sigma"] == "" and rows[("scan_6", "T1")]["sigma"] == "0.02"
     t1 = st.references.point("T1")
     assert t1.observations[0].covariance is None and np.allclose(t1.observations[1].covariance, np.eye(3) * 4e-4)
-    assert t1.world is None and world_rows(st.references) == []
 
 
 def test_rows_edited_in_the_table_are_saved_to_both_files_with_their_provenance(tmp_path):
@@ -95,7 +104,8 @@ def test_rows_edited_in_the_table_are_saved_to_both_files_with_their_provenance(
     assert src == {("scan_5", "T1"): "typed", ("scan_6", "T1"): "markers.json", ("scan_5", "T3"): "typed"}
 
 
-def test_the_tab_and_enter_markers_give_the_same_markers_json(tmp_path):
+@pytest.fixture
+def reference_and_marker_exports(tmp_path):
     a = _project(tmp_path / "a")
     b = _project(tmp_path / "b")
     st = load_reference_points(a)
@@ -105,8 +115,16 @@ def test_the_tab_and_enter_markers_give_the_same_markers_json(tmp_path):
     parsed, _ = check_rows(rows, ["scan_5", "scan_6"])
     save_reference_points(a, apply_rows(st.references, rows, parsed))
     export_markers(b, sticker_table(b, [], manual=list(CONES))[1])  # Mark: Enter markers… then Export
-    assert load_markers(a).observations == load_markers(b).observations
-    # and Enter markers… after the tab: the tab reads markers.json's values, says the references.json's no longer fit
+    return a, b
+
+
+def test_mark_export_matches_the_reference_table_export(reference_and_marker_exports):
+    reference, marker = reference_and_marker_exports
+    assert load_markers(reference).observations == load_markers(marker).observations
+
+
+def test_later_export_overrides_the_reference_table_coordinates(reference_and_marker_exports):
+    a, _ = reference_and_marker_exports
     moved = [Observation("scan_5", "T1", (1.0, 2.0, 3.5))] + list(CONES[1:])
     export_markers(a, sticker_table(a, [], manual=moved)[1])
     st = load_reference_points(a)
@@ -157,21 +175,30 @@ def test_cones_import_csv_reads_as_it_is(tmp_path):
     assert parsed.point("T1").observations[0].note.startswith("scan_1 (PolyWorks")
 
 
-def test_world_positions_are_imported_as_none_and_a_bad_covariance_is_refused(tmp_path):
+@pytest.fixture
+def imported_world_points(tmp_path):
     root = _project(tmp_path, CONES)
     st = load_reference_points(root)
     w, checks = import_table("ID,X,Y,Z,sigma\nT1,10,20,30,0.2\nZBL1D11,1,2,3,\n")
     new = import_world(st.references, w, at="2026-12-01T10:00:00+00:00")
+    save_reference_points(root, new)
+    return root, new
+
+
+def test_imported_world_points_are_not_used_in_adjustment(imported_world_points):
+    root, new = imported_world_points
     rows = world_rows(new)
     assert [(r["id"], r["use"], r["sx"]) for r in rows] == [("T1", "none", "0.2"), ("ZBL1D11", "none", "")]
-    save_reference_points(root, new)
     again = load_reference_points(root)
     assert again.references.point("T1").world.use == "none"
     assert again.references.point("ZBL1D11").world.covariance is None  # not given (≠ 0)
     assert [e["op"] for e in again.references.edits] == ["set world", "set world"]
-    # a covariance markers.json cannot hold (different per axis) is refused, nothing written
+
+
+def test_saving_anisotropic_cone_covariance_preserves_the_records(imported_world_points):
+    root, _ = imported_world_points
     before = (root / "registration" / "markers.json").read_bytes()
-    bad = again.references
+    bad = load_reference_points(root).references
     bad.point("T2").observations[0] = RefObservation("scan_6", (5.0, 5.0, 5.0), np.diag([0.01, 0.02, 0.03]))
     with pytest.raises(ValueError, match="cannot be written to markers.json"):
         save_reference_points(root, bad)
@@ -182,7 +209,8 @@ def test_world_positions_are_imported_as_none_and_a_bad_covariance_is_refused(tm
 # ---------------------------------------------------------------------- the Objects tab
 
 
-def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_and_proposals():
+@pytest.fixture
+def listed_reference_matches():
     pts = {"ZBOXL11": (0, -100, 400), "ZBOXL12": (0, 100, 400), "ZBOXL13": (0, 100, 600), "ZBOXL14": (0, -100, 600),
            "ZBL1D11": (200, -50, 1000), "ZBL1D12": (400, -50, 1000), "ZBL1D13": (400, 50, 1000),
            "ZBL1D14": (200, 50, 1000), "ZBL1D21": (260, 0, 1024), "ZBL1D22": (340, 0, 1024)}
@@ -196,18 +224,46 @@ def test_the_objects_tree_shows_matches_near_the_limit_points_without_a_sticker_
     obs = [Observation(sid, m, tuple(pts[p] + 0.1), kind="sticker", normal=(1.0, 0.0, 0.0), face_xyz=tuple(pts[p]),
                        offset_mm=0.1)
            for sid, m, p in (("scan_5", "S1", "ZBOXL11"), ("scan_6", "S1", "ZBOXL11"), ("scan_5", "S2", "ZBOXL12"))]
-    top, s = objects_tree(objs, pts, matches=matches, markers=MarkerSet(obs), transforms={"scan_5": np.eye(4), "scan_6": np.eye(4)})
+    return objects_tree(objs, pts, matches=matches, markers=MarkerSet(obs),
+                        transforms={"scan_5": np.eye(4), "scan_6": np.eye(4)})
+
+
+def test_paired_stickers_list_the_scans_that_observe_them(listed_reference_matches):
+    top, _ = listed_reference_matches
     assert [n.label for n in top] == ["Block", "Box"]
     box_face = top[1].children[0]
     labels = {c.label: c for c in box_face.children}
     assert labels["ZBOXL11 ↔ S1"].info == "scan_5, scan_6" and [c.label for c in labels["ZBOXL11 ↔ S1"].children] == [
         "scan_5", "scan_6"]
+
+
+def test_points_near_the_match_limit_show_their_distance(listed_reference_matches):
+    top, _ = listed_reference_matches
+    labels = {child.label: child for child in top[1].children[0].children}
     assert labels["ZBOXL12 ↔ S2"].flag == "near limit" and labels["ZBOXL12 ↔ S2"].info.startswith("⚠ 1.60 mm")
+
+
+def test_unpaired_point_shows_the_nearest_sticker(listed_reference_matches):
+    top, _ = listed_reference_matches
+    labels = {child.label: child for child in top[1].children[0].children}
     assert labels["ZBOXL13 — no marked sticker"].info == "nearest 200 mm (S2)"  # the registration's sticker S2
+
+
+def test_object_tree_lists_the_proposed_levels(listed_reference_matches):
+    top, _ = listed_reference_matches
     block_face = top[0].children[0]
     assert block_face.flag == "proposed" and block_face.info.startswith("2 levels proposed (24.0 mm)")
-    assert "ZBL1D11 — excluded" in [c.label for c in block_face.children]
-    assert (s.points, s.matched, s.unmatched, s.near_limit, s.excluded, s.proposed) == (10, 2, 7, 1, 1, 1)
+
+
+def test_object_tree_marks_the_excluded_point(listed_reference_matches):
+    top, _ = listed_reference_matches
+    assert "ZBL1D11 — excluded" in [child.label for child in top[0].children[0].children]
+
+
+def test_reference_summary_counts_points_by_match_state(listed_reference_matches):
+    _, summary = listed_reference_matches
+    assert (summary.points, summary.matched, summary.unmatched, summary.near_limit, summary.excluded,
+            summary.proposed) == (10, 2, 7, 1, 1, 1)
 
 
 def test_an_import_never_removes_the_observations_of_a_scan_left_out_of_registration(tmp_path):
@@ -240,17 +296,25 @@ def test_an_import_never_removes_the_observations_of_a_scan_left_out_of_registra
         apply_rows(load_reference_points(root).references, bad, parsed)
 
 
-def test_reimporting_a_file_keeps_its_rows_source_and_a_sigma_changed_in_mark_is_taken(tmp_path):
-    """Review: a row is "typed" only when the table marks it so (not when a file of the same name is read
-    again); a σ changed in markers.json after (Mark) wins over references.json's older covariance."""
+@pytest.fixture
+def reimported_references(tmp_path):
     root = _project(tmp_path, CONES)
     for z in ("3.5", "3.6"):
         st = load_reference_points(root)
         rows, _ = parse_rows(f"scan,id,x,y,z,sigma\nscan_5,T1,1,2,{z},0.04\n", source="c.csv")
         parsed, _ = check_rows(rows, ["scan_5", "scan_6"])
         save_reference_points(root, apply_rows(st.references, rows, parsed, remove_missing=False))
+    return root
+
+
+def test_reimporting_keeps_the_row_source(reimported_references):
+    root = reimported_references
     src = {(r["scan"], r["id"]): r["source"] for r in observation_rows(load_reference_points(root).references)}
     assert src[("scan_5", "T1")] == "c.csv:2"
+
+
+def test_a_later_marker_sigma_overrides_the_reference_table(reimported_references):
+    root = reimported_references
     m = load_markers(root)  # Mark changes T1's σ only
     save_markers(root, MarkerSet([o if (o.scan, o.marker) != ("scan_5", "T1") else Observation(
         o.scan, o.marker, o.xyz, sigma_mm=0.07) for o in m.observations], sigma_mm=m.sigma_mm))
