@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import numpy as np
 from cloudet.register.constants import FEW_BINS
 from cloudet.core.plane_uncertainty import gap_fit_uncertainty
 from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
-from cloudet.register.face_descriptions import (words)
+from cloudet.register.face_descriptions import words
+from cloudet.register.gap_uncertainty import MedianGapSampler, median_reference_weights
 from cloudet.register.face_sampling import (Face, region_size, scan_heights)
 
 
@@ -99,9 +100,6 @@ def compare_scans(face: Face, seen: dict, *, pose=None, face_gap_surface_sigma_m
     covariance of s and the others as d_s combines them, including surface error; and |median| / that 1σ), and the
     one-to-one gaps to each other scan (``summary["pairs"]``: h_s − h_t in their common bins).
     Returns (the face with h the median of every scan's h per bin, {scan: Gap})."""
-    from dataclasses import replace as _replace
-    from cloudet.register.gap_uncertainty import MedianGapSampler, median_reference_weights
-
     H = {sid: scan_heights(face, uvh) for sid, (uvh, _idx, _k, _m) in seen.items()}
     order = list(H)
     M = np.vstack([H[s] for s in order]) if order else np.zeros((0, len(face.bins_i)))
@@ -112,50 +110,67 @@ def compare_scans(face: Face, seen: dict, *, pose=None, face_gap_surface_sigma_m
         consensus = np.nanmedian(np.where(valid, M, np.nan), axis=0) if len(order) else np.full(len(face.bins_i), np.nan)
     grid = GapGrid(face.bins_i, face.bins_j, face.bin_mm, face.origin, face.n, face.u, face.v)
     uncertainty = GapUncertainty(pose, face_gap_surface_sigma_mm, face_gap_block_mm)
-    out = {}
-    for k, s in enumerate(order):
-        others = [j for j in range(len(order)) if j != k]
-        d = np.full(len(face.bins_i), np.nan)
-        coeffs = {s: 1.0}
-        if others:
-            sub = np.where(valid[others], M[others], np.nan)
-            m_bin = valid[others].sum(axis=0)
-            with np.errstate(all="ignore"), warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)  # bins no scan (or no other scan) has a value: nan
-                med = np.nanmedian(sub, axis=0)
-            has = valid[k] & (m_bin > 0)
-            d[has] = H[s][has] - med[has]
-            if has.any():
-                shares = median_reference_weights(sub[:, has])
-                coeffs.update((order[j], -float(share)) for j, share in zip(others, shares))
-        uvh, idx, kind, mad = seen[s]
-        median_sigma_mm = sampler.sigma_mm(k, others) if sampler is not None and np.isfinite(d).any() else None
-        summ = gap_summary(d, grid, uncertainty, a=s, b=s, n_points_b=len(uvh),
-                           coeffs=coeffs, median_sigma_mm=median_sigma_mm)
-        if face.surface != "plane":  # a cylinder unrolled: no plane's tilt (its slopes are not a turn of a plane)
-            for k2 in [k2 for k2 in summ if k2.startswith("tilt_")]:
-                del summ[k2]
-        if "median_um" in summ:
-            summ["words"] = words(summ["median_um"], face.surface)
-            if summ.get("sigma_with_surface_um"):
-                summ["times_sigma"] = abs(summ["median_um"]) / summ["sigma_with_surface_um"]
-        summ["n_points"] = int(len(uvh))
-        summ["points"] = kind
-        if kind == "pick":
-            summ["region"] = region_size(face, s, len(uvh), mad)
-        pairs = {}
-        for j in others:
-            t = order[j]
-            dd = H[s] - H[t]
-            if np.isfinite(dd).any():
-                pair_sigma_mm = sampler.sigma_mm(k, [j]) if sampler is not None else None
-                ps = gap_summary(dd, grid, uncertainty, a=t, b=s,
-                                 n_points_b=len(uvh), median_sigma_mm=pair_sigma_mm)
-                pairs[t] = {k2: ps[k2] for k2 in ("median_um", "n_bins", "sigma_um", "sigma_with_surface_um", "few_bins")
-                            if k2 in ps}
-        summ["pairs"] = pairs
-        out[s] = Gap(s, H[s], d, uvh, idx, summ)
-    return _replace(face, h=consensus), out
+    gaps = {}
+    for index, scan in enumerate(order):
+        others = [other for other in range(len(order)) if other != index]
+        difference, weights = _difference_from_consensus(H[scan], scan, index, others, order, M, valid)
+        uvh, indices, kind, mad = seen[scan]
+        median_sigma = sampler.sigma_mm(index, others) if sampler is not None and np.isfinite(difference).any() else None
+        summary = gap_summary(difference, grid, uncertainty, a=scan, b=scan, n_points_b=len(uvh),
+                              coeffs=weights, median_sigma_mm=median_sigma)
+        _describe_gap(summary, face, scan, uvh, kind, mad)
+        summary["pairs"] = _pair_summaries(index, others, H, order, grid, uncertainty, len(uvh), sampler)
+        gaps[scan] = Gap(scan, H[scan], difference, uvh, indices, summary)
+    return replace(face, h=consensus), gaps
+
+
+def _difference_from_consensus(heights, scan, index, others, order, matrix, valid):
+    """Find how far the scan is from the other scans' median in each bin."""
+    difference = np.full(len(heights), np.nan)
+    weights = {scan: 1.0}
+    if others:
+        nearby = np.where(valid[others], matrix[others], np.nan)
+        supported = valid[others].sum(axis=0)
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            median = np.nanmedian(nearby, axis=0)
+        has = valid[index] & (supported > 0)
+        difference[has] = heights[has] - median[has]
+        if has.any():
+            shares = median_reference_weights(nearby[:, has])
+            weights.update((order[other], -float(share)) for other, share in zip(others, shares))
+    return difference, weights
+
+
+def _describe_gap(summary, face, scan, uvh, kind, mad):
+    """Add the interpretation of the offset and where the points came from."""
+    if face.surface != "plane":
+        for key in [key for key in summary if key.startswith("tilt_")]:
+            del summary[key]
+    if "median_um" in summary:
+        summary["words"] = words(summary["median_um"], face.surface)
+        if summary.get("sigma_with_surface_um"):
+            summary["times_sigma"] = abs(summary["median_um"]) / summary["sigma_with_surface_um"]
+    summary["n_points"] = int(len(uvh))
+    summary["points"] = kind
+    if kind == "pick":
+        summary["region"] = region_size(face, scan, len(uvh), mad)
+
+
+def _pair_summaries(index, others, heights, order, grid, uncertainty, n_points, sampler):
+    """Compare each pair over the bins both of its scans measured."""
+    pairs = {}
+    for other in others:
+        scan = order[other]
+        difference = heights[order[index]] - heights[scan]
+        if np.isfinite(difference).any():
+            sigma = sampler.sigma_mm(index, [other]) if sampler is not None else None
+            summary = gap_summary(difference, grid, uncertainty, a=scan, b=order[index],
+                                  n_points_b=n_points, median_sigma_mm=sigma)
+            pairs[scan] = {key: summary[key] for key in
+                           ("median_um", "n_bins", "sigma_um", "sigma_with_surface_um", "few_bins")
+                           if key in summary}
+    return pairs
 
 
 def spread_per_bin(gaps) -> np.ndarray:

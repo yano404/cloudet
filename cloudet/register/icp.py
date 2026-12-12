@@ -104,24 +104,15 @@ def pair_icp(
     icp_block_mm: float | None = None,
     icp_shared_sigma_mm: float | None = None,
 ) -> IcpResult:
-    """Point-to-plane ICP of ``source_xyz`` onto ``target_xyz``.
+    """Align a scan pair by point-to-plane ICP and estimate its information.
 
-    ``max_distance_mm`` is the correspondence (overlap) radius. Normals are
-    estimated on the target within ``normal_radius_mm``. ``robust_k_mm`` is
-    the Tukey kernel width: correspondences across edges and corners (the
-    neighbouring face within ``max_distance_mm``) otherwise bias the result.
-    ``None`` uses plain least squares. ``info_voxel_mm`` thins inliers before
-    counting them in the information matrix; ``sensor_sigma_mm`` is the lower
-    bound on the per-point noise.
-
-    Without the next two options the per-point errors are assumed independent,
-    which over-states the rotation accuracy on real scans (smooth surface
-    errors of tens of µm do not average out with the number of points).
-    ``icp_block_mm`` adds residuals correlated within ``icp_block_mm`` cubes,
-    estimated from the residuals themselves (``n_blocks`` reports how many
-    blocks). ``icp_shared_sigma_mm`` adds an error shared by the whole overlap, which
-    the residuals cannot show; it has to be calibrated (loops, markers).
+    Normals are estimated on the target. The distance limit selects
+    correspondences and the Tukey kernel reduces bias across edges. The
+    residual noise is bounded by the sensor sigma, with one point per
+    information voxel. The optional block and overlap widths model correlated
+    surface errors for the fit's information matrix.
     """
+    # Import Open3D only for callers that actually align point clouds.
     try:
         import open3d as o3d
     except ImportError as exc:  # pragma: no cover - depends on the environment
@@ -131,16 +122,8 @@ def pair_icp(
 
     src = np.asarray(source_xyz, dtype=np.float64).reshape(-1, 3)
     tgt = np.asarray(target_xyz, dtype=np.float64).reshape(-1, 3)
-    if len(src) < min_correspondences or len(tgt) < min_correspondences:
-        raise ValueError("too few points for ICP")
-    if not (sensor_sigma_mm > 0):
-        raise ValueError("sensor_sigma_mm must be positive")
-    if robust_k_mm is not None and not (robust_k_mm > 0):
-        raise ValueError("robust_k_mm must be positive (or None)")
-    if icp_block_mm is not None and not (icp_block_mm > 0):
-        raise ValueError("icp_block_mm must be positive (or None)")
-    if icp_shared_sigma_mm is not None and not (icp_shared_sigma_mm > 0):
-        raise ValueError("icp_shared_sigma_mm must be positive (or None)")
+    _validate_overlap(src, tgt, min_correspondences, sensor_sigma_mm, robust_k_mm,
+                      icp_block_mm, icp_shared_sigma_mm)
 
     c = 0.5 * (src.mean(axis=0) + tgt.mean(axis=0))
     T0 = np.eye(4) if init is None else np.asarray(init, dtype=np.float64)
@@ -159,14 +142,9 @@ def pair_icp(
         )
 
     p, n, r = _overlap_inliers(src, tgt, corr, Tc, c, target_cloud.normals, robust_k_mm, min_correspondences)
-    rmse = float(np.sqrt(np.mean(r**2)))
-    sigma = max(rmse, float(sensor_sigma_mm))
-
-    keep = _thin_indices(p, float(info_voxel_mm))
-    H = point_to_plane_information(p[keep], n[keep], sigma)
-    n_blocks = 0
-    if icp_block_mm is not None or icp_shared_sigma_mm is not None:
-        H, n_blocks = correlated_information(p, n, r, H, icp_block_mm, icp_shared_sigma_mm)
+    rmse, sigma, keep, H, n_blocks = _edge_information(
+        p, n, r, sensor_sigma_mm, info_voxel_mm, icp_block_mm, icp_shared_sigma_mm,
+    )
 
     return IcpResult(
         transform=pose_from_shifted_frames(Tc, c),
@@ -181,6 +159,35 @@ def pair_icp(
         n_blocks=n_blocks,
         shape_information=point_to_plane_information(p, n, 1.0) / len(p),
     )
+
+
+def _edge_information(p, n, r, sensor_sigma_mm, info_voxel_mm, icp_block_mm, icp_shared_sigma_mm):
+    """Estimate residual noise and weight the correspondences for the pose fit."""
+    rmse = float(np.sqrt(np.mean(r**2)))
+    sigma = max(rmse, float(sensor_sigma_mm))
+
+    keep = _thin_indices(p, float(info_voxel_mm))
+    H = point_to_plane_information(p[keep], n[keep], sigma)
+    n_blocks = 0
+    if icp_block_mm is not None or icp_shared_sigma_mm is not None:
+        H, n_blocks = correlated_information(p, n, r, H, icp_block_mm, icp_shared_sigma_mm)
+
+    return rmse, sigma, keep, H, n_blocks
+
+
+def _validate_overlap(src, tgt, min_correspondences, sensor_sigma_mm, robust_k_mm,
+                      icp_block_mm, icp_shared_sigma_mm):
+    """Refuse insufficient point sets and invalid settings before aligning."""
+    if len(src) < min_correspondences or len(tgt) < min_correspondences:
+        raise ValueError("too few points for ICP")
+    if not (sensor_sigma_mm > 0):
+        raise ValueError("sensor_sigma_mm must be positive")
+    if robust_k_mm is not None and not (robust_k_mm > 0):
+        raise ValueError("robust_k_mm must be positive (or None)")
+    if icp_block_mm is not None and not (icp_block_mm > 0):
+        raise ValueError("icp_block_mm must be positive (or None)")
+    if icp_shared_sigma_mm is not None and not (icp_shared_sigma_mm > 0):
+        raise ValueError("icp_shared_sigma_mm must be positive (or None)")
 
 
 def _search_overlap(o3d, source, target, initial, *, normal_radius_mm, max_distance_mm,

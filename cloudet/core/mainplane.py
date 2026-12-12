@@ -165,6 +165,33 @@ def _connectivity_main_mask(
     )
     cs = params.cell_size_mm
 
+    counts, center_np, iu_np, iv_np, umin, vmin = _inlier_grid(
+        points, inlier_mask, (u, v), cs, ctx, device_points, n_in,
+    )
+    occupied = counts >= params.min_points_per_cell
+    labels = label_components(occupied)
+    n_components = int(labels.max())
+    diag = {"n_components": n_components}
+
+    if n_components == 0:
+        main_mask = np.zeros(n, dtype=bool)
+        main_mask[inlier_mask] = True
+        return main_mask, diag, ["no_occupied_cells"]
+
+    main_label, reasons, main_fraction = _select_main_component(
+        iu_np, iv_np, counts, labels, clicked, center_np, u, v, cs, umin, vmin
+    )
+    diag["main_fraction_of_inliers"] = main_fraction
+    point_in_main = labels[iu_np, iv_np] == main_label
+    main_mask = np.zeros(n, dtype=bool)
+    main_mask[np.flatnonzero(inlier_mask)] = point_in_main
+    return main_mask, diag, reasons
+
+
+def _inlier_grid(points, inlier_mask, axes, cell_mm, ctx, device_points, n_in):
+    """Count projected inliers per grid cell and return their cell indices."""
+    u, v = axes
+    cs = cell_mm
     if ctx.name == "cupy" and n_in >= 1_000:
         xp = ctx.xp
         pts_g = device_points.pts if device_points is not None else ctx.to_device(points)
@@ -199,24 +226,7 @@ def _connectivity_main_mask(
         counts = np.zeros(grid_shape, dtype=np.int64)
         np.add.at(counts, (iu_np, iv_np), 1)
 
-    occupied = counts >= params.min_points_per_cell
-    labels = label_components(occupied)
-    n_components = int(labels.max())
-    diag = {"n_components": n_components}
-
-    if n_components == 0:
-        main_mask = np.zeros(n, dtype=bool)
-        main_mask[inlier_mask] = True
-        return main_mask, diag, ["no_occupied_cells"]
-
-    main_label, reasons, main_fraction = _select_main_component(
-        iu_np, iv_np, counts, labels, clicked, center_np, u, v, cs, umin, vmin
-    )
-    diag["main_fraction_of_inliers"] = main_fraction
-    point_in_main = labels[iu_np, iv_np] == main_label
-    main_mask = np.zeros(n, dtype=bool)
-    main_mask[np.flatnonzero(inlier_mask)] = point_in_main
-    return main_mask, diag, reasons
+    return counts, center_np, iu_np, iv_np, umin, vmin
 
 
 def _bounded_robust_fit(
@@ -263,14 +273,24 @@ def extract_main_plane(
     clicked: np.ndarray | None = None,
     coarse_plane: np.ndarray | None = None,
 ) -> MainPlaneResult:
+    """Fit the main connected plane and report the quality of that fit."""
     points = np.asarray(points, dtype=np.float64)
-    n = len(points)
-    reasons: list[str] = []
-    diag: dict = {}
+    diagnostics = {}
     device_points = DevicePoints.create(points, params.compute_backend)
+    seed = _seed_plane(points, params, coarse_plane, device_points, diagnostics)
+    fit = _bounded_robust_fit(points, params, init=seed, device_points=device_points)
+    diagnostics.update(stage2_threshold_mm=fit.threshold, stage2_n_inliers=fit.n_inliers)
+    if fit.n_inliers < max(3, params.min_points):
+        return MainPlaneResult(
+            plane=fit.plane, fit=fit, main_mask=fit.inlier_mask,
+            status="fail", reasons=["too_few_inliers_after_refit"], diagnostics=diagnostics,
+        )
+    return _fit_main_component(points, fit, clicked, params, device_points, diagnostics)
 
-    # --- 1. seed ---------------------------------------------------------
-    if coarse_plane is not None and n >= int(params.skip_ransac_min_points):
+
+def _seed_plane(points, params, coarse_plane, device_points, diag):
+    """Use the coarse plane when allowed or when the hypothesis search fails."""
+    if coarse_plane is not None and len(points) >= int(params.skip_ransac_min_points):
         seed_plane = Plane.from_array(coarse_plane)
         diag["ransac_skipped"] = True
     else:
@@ -292,21 +312,12 @@ def extract_main_plane(
             seed_plane = Plane.from_array(coarse_plane)
             diag["ransac_skipped"] = True
 
-    # --- 2. bounded robust refit (all points) ----------------------------
-    fit0 = _bounded_robust_fit(
-        points, params, init=seed_plane, device_points=device_points
-    )
+    return seed_plane
+
+
+def _fit_main_component(points, fit0, clicked, params, device_points, diag):
+    """Refit only the component connected to the pick."""
     inlier_mask = fit0.inlier_mask
-    diag["stage2_threshold_mm"] = fit0.threshold
-    diag["stage2_n_inliers"] = fit0.n_inliers
-
-    if fit0.n_inliers < max(3, params.min_points):
-        return MainPlaneResult(
-            plane=fit0.plane, fit=fit0, main_mask=inlier_mask,
-            status="fail", reasons=["too_few_inliers_after_refit"], diagnostics=diag,
-        )
-
-    # --- 3. in-plane connectivity ----------------------------------------
     main_mask, conn_diag, conn_reasons = _connectivity_main_mask(
         points,
         inlier_mask,
@@ -315,7 +326,7 @@ def extract_main_plane(
         params,
         device_points=device_points,
     )
-    reasons.extend(conn_reasons)
+    reasons = list(conn_reasons)
     diag.update(conn_diag)
     main_fraction = conn_diag.get("main_fraction_of_inliers", 1.0)
 
@@ -331,7 +342,6 @@ def extract_main_plane(
             status="fail", reasons=reasons + ["main_component_too_small"], diagnostics=diag,
         )
 
-    # --- 4. final refit on the main component (mask on device) -----------
     fit = _bounded_robust_fit(
         points,
         params,
@@ -350,7 +360,15 @@ def extract_main_plane(
         stats_all=fit.stats_all,
     )
 
-    # --- 5. quality gates -------------------------------------------------
+    status = _component_quality(fit, main_fraction, params, reasons)
+    return MainPlaneResult(
+        plane=fit.plane, fit=fit_full, main_mask=final_mask,
+        status=status, reasons=reasons, diagnostics=diag,
+    )
+
+
+def _component_quality(fit, main_fraction, params, reasons):
+    """Apply the quality limits to the final component."""
     mad = fit.stats_inliers["mad_sigma"]
     status = "ok"
     if not fit.converged:
@@ -366,7 +384,4 @@ def extract_main_plane(
         status = "fail"
         reasons.append("mad_sigma_above_fail")
 
-    return MainPlaneResult(
-        plane=fit.plane, fit=fit_full, main_mask=final_mask,
-        status=status, reasons=reasons, diagnostics=diag,
-    )
+    return status

@@ -233,58 +233,14 @@ def _accumulate_with_refit(
     timings: dict | None = None,
 ) -> tuple[np.ndarray, Plane]:
     """Accumulate on the full cloud, refitting until the region stabilises."""
-    cap = params.max_inplane_radius_mm
-    dist_s = lsq_s = connect_s = 0.0
-
-    t0 = time.perf_counter()
-    pool = None
-    if cap is None and get_context(compute_backend, n_points=len(points)).name != "cupy":
-        pool = _SlabPool(points, plane, params.accumulate_threshold_mm, _SLAB_POOL_MARGIN_MM)
-        idx = pool.first
-    else:
-        idx = _select_candidates(
-            points,
-            plane,
-            clicked,
-            params,
-            inplane_radius_mm=cap,
-            connect=False,
-            compute_backend=compute_backend,
-            device_points=device_points,
-        )
-    dist_s += time.perf_counter() - t0
+    start = time.perf_counter()
+    pool, idx, select = _accumulation_candidates(points, clicked, plane, params, compute_backend, device_points)
+    dist_s = time.perf_counter() - start
     if len(idx) == 0:
         raise ValueError("accumulation selected no points")
-
-    for _ in range(max(0, int(params.final_refit_rounds))):
-        if len(idx) < 3:
-            break
-        t1 = time.perf_counter()
-        new_plane = _fit_plane_on_indices(
-            points, idx, params, compute_backend=compute_backend
-        )
-        lsq_s += time.perf_counter() - t1
-        t2 = time.perf_counter()
-        if pool is not None:
-            new_idx = pool.select(new_plane)
-        else:
-            new_idx = _select_candidates(
-                points,
-                new_plane,
-                clicked,
-                params,
-                inplane_radius_mm=cap,
-                connect=False,
-                compute_backend=compute_backend,
-                device_points=device_points,
-            )
-        dist_s += time.perf_counter() - t2
-        if len(new_idx) < 3:
-            break
-        grew = abs(len(new_idx) - len(idx)) / max(len(idx), 1)
-        plane, idx = new_plane, new_idx
-        if grew < params.final_refit_tolerance:
-            break
+    idx, plane, extra_dist_s, lsq_s = _stabilize_candidates(points, idx, plane, params, compute_backend, select)
+    dist_s += extra_dist_s
+    connect_s = 0.0
 
     if params.connect and len(idx):
         t3 = time.perf_counter()
@@ -309,6 +265,46 @@ def _accumulate_with_refit(
         if pool is not None:
             timings["accumulate_full_scans"] = pool.n_full_scans
     return idx, plane
+
+
+def _accumulation_candidates(points, clicked, plane, params, compute_backend, device_points):
+    """Use a reusable slab or query the whole cloud around each fitted plane."""
+    cap = params.max_inplane_radius_mm
+    if cap is None and get_context(compute_backend, n_points=len(points)).name != "cupy":
+        pool = _SlabPool(points, plane, params.accumulate_threshold_mm, _SLAB_POOL_MARGIN_MM)
+        return pool, pool.first, pool.select
+
+    def select(candidate):
+        return _select_candidates(
+            points, candidate, clicked, params, inplane_radius_mm=cap, connect=False,
+            compute_backend=compute_backend, device_points=device_points,
+        )
+
+    return None, select(plane), select
+
+
+def _stabilize_candidates(points, idx, plane, params, compute_backend, select):
+    """Refit until another pass changes too few candidates."""
+    dist_s = lsq_s = 0.0
+    for _ in range(max(0, int(params.final_refit_rounds))):
+        if len(idx) < 3:
+            break
+        t1 = time.perf_counter()
+        new_plane = _fit_plane_on_indices(
+            points, idx, params, compute_backend=compute_backend
+        )
+        lsq_s += time.perf_counter() - t1
+        t2 = time.perf_counter()
+        new_idx = select(new_plane)
+        dist_s += time.perf_counter() - t2
+        if len(new_idx) < 3:
+            break
+        grew = abs(len(new_idx) - len(idx)) / max(len(idx), 1)
+        plane, idx = new_plane, new_idx
+        if grew < params.final_refit_tolerance:
+            break
+
+    return idx, plane, dist_s, lsq_s
 
 
 def pick_plane_region(

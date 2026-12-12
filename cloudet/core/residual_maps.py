@@ -234,84 +234,20 @@ def residual_uv_map(
     v_axis: np.ndarray | None = None,
     center: np.ndarray | None = None,
 ) -> dict:
-    """Bin signed residuals on an in-plane (u, v) grid.
+    """Bin signed residuals in a frame aligned to the patch's minimum-area rectangle.
 
-    The in-plane axes follow the face's minimum-area bounding rectangle so
-    a rectangular patch appears axis-aligned in the map (an arbitrary seed
-    basis otherwise leaves the face diagonally skewed; PCA alone can still
-    tilt when sampling density is uneven).
-
-    Pass ``u_axis`` / ``v_axis`` (and optionally ``center``) to lock the
-    frame to a previous fit instead of recomputing the min-rect. Used so a
-    selection refit keeps the same u–v orientation as the source plane.
-
-    Grid size: ``bin_size_mm`` (preferred) sets the target bin pitch in mm
-    along u and v (counts are clamped); or pass ``bins`` as an int / (nu, nv).
-
-    Returns arrays suitable for plotting: per-bin mean signed residual
-    and counts. Reveals spatial systematics (registration steps between
-    scan passes, surface waviness, residual tilt) that histograms hide.
-
-    Always includes ``r`` (signed residuals), ``u_axis`` / ``v_axis`` /
-    ``center``, and ``extents_uvn`` ``(lo, hi)`` in the (u, v, n) frame.
-    If ``return_points`` is True, also include per-point ``u`` and ``v``.
+    Supply both axes to preserve an earlier fit's orientation. Set the grid
+    by bin pitch in millimetres or by explicit counts. The result contains
+    means, counts, signed residuals and the frame and bounds in u, v, n.
+    Set ``return_points`` to include each point's in-plane coordinates.
     """
     pts = np.asarray(points if mask is None else points[mask], dtype=np.float64)
     ctx = get_context(compute_backend, n_points=len(pts))
-    if ctx.name == "cupy":
-        xp = ctx.xp
-        pts_dev = ctx.to_device(pts)
-        normal_dev = ctx.to_device(plane.normal)
-        r_g = pts_dev @ normal_dev + plane.d
-    else:
-        r_g = None
-        r = plane.signed_distances(pts)
-
-    if u_axis is not None and v_axis is not None:
-        u, v = _align_inplane_frame(u_axis, v_axis, plane.normal)
-        if center is None:
-            center = pts.mean(axis=0)
-        else:
-            center = np.asarray(center, dtype=np.float64)
-        uu = (pts - center) @ u
-        vv = (pts - center) @ v
-    else:
-        u, v, center, uu, vv = _aligned_inplane_basis(
-            pts, plane.normal, return_coords=True
-        )
-    n_ax = np.asarray(plane.normal, dtype=np.float64)
-    nn = (pts - center) @ n_ax
-
-    u_span = float(uu.max() - uu.min()) if len(uu) else 0.0
-    v_span = float(vv.max() - vv.min()) if len(vv) else 0.0
-    if bin_size_mm is not None:
-        nu = grid_bins_for_span(u_span, bin_size_mm)
-        nv = grid_bins_for_span(v_span, bin_size_mm)
-        grid = (nu, nv)
-    elif bins is None:
-        grid = 400
-        nu = nv = 400
-    elif isinstance(bins, tuple):
-        grid = (int(bins[0]), int(bins[1]))
-        nu, nv = grid
-    else:
-        grid = int(bins)
-        nu = nv = grid
-
-    if ctx.name == "cupy":
-        xp = ctx.xp
-        uu_g = xp.asarray(uu)
-        vv_g = xp.asarray(vv)
-        counts, ue, ve = xp.histogram2d(uu_g, vv_g, bins=grid)
-        sums, _, _ = xp.histogram2d(uu_g, vv_g, bins=[ue, ve], weights=r_g)
-        counts = ctx.asnumpy(counts)
-        ue = ctx.asnumpy(ue)
-        ve = ctx.asnumpy(ve)
-        sums = ctx.asnumpy(sums)
-        r = ctx.asnumpy(r_g)
-    else:
-        counts, ue, ve = np.histogram2d(uu, vv, bins=grid)
-        sums, _, _ = np.histogram2d(uu, vv, bins=[ue, ve], weights=r)
+    u, v, center, uu, vv = _map_coordinates(pts, plane, u_axis, v_axis, center)
+    normal = np.asarray(plane.normal, dtype=np.float64)
+    nn = (pts - center) @ normal
+    grid, nu, nv = _map_grid(uu, vv, bins, bin_size_mm)
+    counts, sums, ue, ve, r = _residual_histograms(ctx, pts, plane, uu, vv, grid)
     with np.errstate(invalid="ignore"):
         mean_map = np.where(counts > 0, sums / np.maximum(counts, 1), np.nan)
 
@@ -336,3 +272,70 @@ def residual_uv_map(
         out["u"] = uu
         out["v"] = vv
     return out
+
+
+def _map_coordinates(pts, plane, u_axis, v_axis, center):
+    """Reuse the requested frame or align a frame to the planar patch."""
+    if u_axis is not None and v_axis is not None:
+        u, v = _align_inplane_frame(u_axis, v_axis, plane.normal)
+        if center is None:
+            center = pts.mean(axis=0)
+        else:
+            center = np.asarray(center, dtype=np.float64)
+        uu = (pts - center) @ u
+        vv = (pts - center) @ v
+    else:
+        u, v, center, uu, vv = _aligned_inplane_basis(
+            pts, plane.normal, return_coords=True
+        )
+
+    return u, v, center, uu, vv
+
+
+def _map_grid(uu, vv, bins, bin_size_mm):
+    """Resolve explicit bin counts or calculate them from the requested pitch."""
+    u_span = float(uu.max() - uu.min()) if len(uu) else 0.0
+    v_span = float(vv.max() - vv.min()) if len(vv) else 0.0
+    if bin_size_mm is not None:
+        nu = grid_bins_for_span(u_span, bin_size_mm)
+        nv = grid_bins_for_span(v_span, bin_size_mm)
+        grid = (nu, nv)
+    elif bins is None:
+        grid = 400
+        nu = nv = 400
+    elif isinstance(bins, tuple):
+        grid = (int(bins[0]), int(bins[1]))
+        nu, nv = grid
+    else:
+        grid = int(bins)
+        nu = nv = grid
+
+    return grid, nu, nv
+
+
+def _residual_histograms(ctx, pts, plane, uu, vv, grid):
+    """Accumulate residuals in the same bins used to count the points."""
+    if ctx.name == "cupy":
+        xp = ctx.xp
+        pts_dev = ctx.to_device(pts)
+        normal_dev = ctx.to_device(plane.normal)
+        r_g = pts_dev @ normal_dev + plane.d
+    else:
+        r_g = None
+        r = plane.signed_distances(pts)
+
+    if ctx.name == "cupy":
+        xp = ctx.xp
+        uu_g = xp.asarray(uu)
+        vv_g = xp.asarray(vv)
+        counts, ue, ve = xp.histogram2d(uu_g, vv_g, bins=grid)
+        sums, _, _ = xp.histogram2d(uu_g, vv_g, bins=[ue, ve], weights=r_g)
+        counts = ctx.asnumpy(counts)
+        ue = ctx.asnumpy(ue)
+        ve = ctx.asnumpy(ve)
+        sums = ctx.asnumpy(sums)
+        r = ctx.asnumpy(r_g)
+    else:
+        counts, ue, ve = np.histogram2d(uu, vv, bins=grid)
+        sums, _, _ = np.histogram2d(uu, vv, bins=[ue, ve], weights=r)
+    return counts, sums, ue, ve, r

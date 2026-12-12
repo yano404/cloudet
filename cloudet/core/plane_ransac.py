@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import numpy as np
 from cloudet.core.array_backend import ArrayContext, DevicePoints, cupy_available, get_context
 from cloudet.core.plane_geometry import (Plane)
@@ -147,6 +149,7 @@ def ransac_plane_open3d(
     [`robust_fit_plane`][cloudet.core.plane.robust_fit_plane], so both backends feed
     the identical final estimator. Requires open3d to be installed.
     """
+    # Keep Open3D optional for either seeded sampler.
     try:
         import open3d as o3d
     except ImportError as e:
@@ -223,64 +226,23 @@ def run_ransac(
     """
     backend = normalize_ransac_backend(backend)
 
+    cpu = partial(ransac_plane, points, threshold, n_iterations, seed, n_hypo_points,
+                  return_inlier_mask=return_inlier_mask)
     if backend == "seeded_cpu":
-        return ransac_plane(
-            points,
-            threshold,
-            n_iterations,
-            seed,
-            n_hypo_points,
-            return_inlier_mask=return_inlier_mask,
-        )
-
+        return cpu()
     if backend == "open3d":
         return ransac_plane_open3d(points, threshold, n_iterations, seed)
 
-    # seeded: prefer GPU
+    gpu = partial(ransac_plane_cupy, points, threshold, n_iterations, seed, n_hypo_points,
+                  return_inlier_mask=return_inlier_mask)
     if device_points is not None and device_points.ctx.name == "cupy":
-        return ransac_plane_cupy(
-            points,
-            threshold,
-            n_iterations,
-            seed,
-            n_hypo_points,
-            device_points.ctx,
-            pts_dev=device_points.pts,
-            return_inlier_mask=return_inlier_mask,
-        )
+        return gpu(device_points.ctx, pts_dev=device_points.pts)
 
-    # Prefer cupy when available; fall back to caller compute / numpy.
     if cupy_available():
         try:
-            ctx = get_context("cupy", n_points=len(points))
-            return ransac_plane_cupy(
-                points,
-                threshold,
-                n_iterations,
-                seed,
-                n_hypo_points,
-                ctx,
-                return_inlier_mask=return_inlier_mask,
-            )
+            return gpu(get_context("cupy", n_points=len(points)))
         except Exception:
             pass
 
-    ctx = get_context(compute_backend, n_points=len(points))
-    if ctx.name == "cupy":
-        return ransac_plane_cupy(
-            points,
-            threshold,
-            n_iterations,
-            seed,
-            n_hypo_points,
-            ctx,
-            return_inlier_mask=return_inlier_mask,
-        )
-    return ransac_plane(
-        points,
-        threshold,
-        n_iterations,
-        seed,
-        n_hypo_points,
-        return_inlier_mask=return_inlier_mask,
-    )
+    context = get_context(compute_backend, n_points=len(points))
+    return gpu(context) if context.name == "cupy" else cpu()

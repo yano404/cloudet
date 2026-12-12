@@ -101,11 +101,7 @@ def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: 
     tried = {s: len(regions) for s in refused}  # how many picks the face had when the scan was last tried
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-
-        # The range grows with every scan taken: each round, every shown scan not yet in is screened
-        # against the union of the picks so far and picked from a seed on it (within 3 mm of the current P);
-        # P and the range are made again, until no scan joins. Whichever scan's point was pressed, a
-        # connected face ends with the same scans (each pick is the scan's whole connected face there).
+        # A scan may join in a later round once an intervening scan extends the region.
         cur = common_face(base, regions, refused, view_dir=view_dir, view_up=view_up) if regions else base
         slabs, todo, rounds = {}, [], 0
         for s in others:
@@ -131,16 +127,7 @@ def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: 
                     secs[f"read {s}"] = perf_counter() - t
                 picks[s] = pool.submit(time_call, secs, f"pick {s}", _pick_region, cur, slabs[s], T[s],
                                        x, det, s, options.same_face)
-            joined = []
-            for k, (s, fut) in enumerate(picks.items(), 1):
-                say(f"picking the face on the other scans (round {rounds}, {k}/{len(picks)}) ...")
-                try:
-                    regions[s] = region_in_face_frame(fut.result(), cur, base)
-                    refused.pop(s, None)
-                    joined.append(s)
-                except RegionRefused as e:
-                    refused[s] = str(e)
-            if not joined:
+            if not _adopt_regions(picks, cur, base, regions, refused, rounds, say):
                 break
             cur = common_face(base, regions, refused, view_dir=view_dir, view_up=view_up)
 
@@ -148,3 +135,17 @@ def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: 
     new = common_face(base, selected, refused, view_dir=view_dir, view_up=view_up)
     examined = tuple(name for name in others if name in todo or name in refused and name in T)
     return FaceCollection(new, examined, read, screen, secs, skipped, rounds)
+
+
+def _adopt_regions(picks, current, base, regions, refused, round_number, progress):
+    """Keep every accepted scan in the same basis for the next round."""
+    joined = False
+    for index, (scan, result) in enumerate(picks.items(), 1):
+        progress(f"picking the face on the other scans (round {round_number}, {index}/{len(picks)}) ...")
+        try:
+            regions[scan] = region_in_face_frame(result.result(), current, base)
+            refused.pop(scan, None)
+            joined = True
+        except RegionRefused as error:
+            refused[scan] = str(error)
+    return joined
