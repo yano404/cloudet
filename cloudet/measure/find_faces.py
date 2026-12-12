@@ -21,7 +21,6 @@ from cloudet.measure.photogrammetry_seed import MIN_ACQUIRED_POINTS, photogramme
 from cloudet.measure.pick_surface import collect_connected_surface, surface_crops
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_solution import identify_adjustment
-from cloudet.register.object_inputs_view import mark_planes, register_planes
 
 
 @dataclass(frozen=True)
@@ -32,7 +31,6 @@ class _Inputs:
     settings: object
     acquisition: AcquisitionInputs
     scans: tuple
-    marks: tuple
     mark_indices: dict
 
 
@@ -44,19 +42,15 @@ def _read_inputs(root, records):
     snapshot = read_project_pose_snapshot(root, scans=scans)
     solution = identify_adjustment(root, "", snapshot.registration, records).identity
     settings = load_settings(root)
-    acquisition = AcquisitionInputs.read(root, snapshot, objects, settings)
+    acquisition = AcquisitionInputs.read(root, snapshot, objects, settings, scans=scans)
     transforms = snapshot.pose.transforms
     placed = tuple(scan.id for scan in scans.enabled() if scan.id in transforms)
-    marks = tuple(mark for mark in mark_planes(root, values=settings.rules) if mark.scan in transforms)
-    records_by_scan = defaultdict(set)
-    for mark in marks:
-        records_by_scan[mark.scan].add(mark.plane_id)
     indices = {
-        (scan, record.plane_id): np.load(path, allow_pickle=False)
-        for scan, record in register_planes(root, plane_ids=records_by_scan, scans=scans)
-        if (path := record.inliers.get(("plane", None))) is not None
+        key: np.load(path, allow_pickle=False)
+        for key, surface in acquisition.surfaces.items()
+        if (path := surface.files.inliers.get(("plane", None))) is not None
     }
-    return _Inputs(objects, solution, transforms, settings, acquisition, placed, marks, indices)
+    return _Inputs(objects, solution, transforms, settings, acquisition, placed, indices)
 
 
 def mark_links(objects, marks):
@@ -162,7 +156,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
             if existing is not None and existing.faces.keys() == versions.keys() and not any(
                     face.stale for face in existing.faces.values()):
                 return existing
-    links, notices = mark_links(inputs.objects, inputs.marks)
+    links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
     claims = FacePointClaims()
     pairs = inputs.objects.faces()
     for _, face in pairs:

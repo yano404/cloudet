@@ -10,6 +10,7 @@ import numpy as np
 
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.files import capture_reads, content_digest
+from cloudet.data.mark_planes.reader import PlaneFiles
 from cloudet.register.assign import MarkPlane, assign_mark_planes, mark_sources
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects
@@ -80,27 +81,36 @@ def mark_planes(root: Path, *, values=None) -> list[MarkPlane]:
     from cloudet.data.markers import load_markers
     from cloudet.data.photo_matches import load_matches
 
-    return _planes_with_markers(register_planes(root), load_markers(root), load_matches(root),
-                                values or RuleValues())
+    return [surface.mark for surface in
+            read_mark_surfaces(root, load_markers(root), load_matches(root), values or RuleValues())]
 
 
 def assigned_mark_planes(root, planes_by_scan, scans, markers, matches, values):
     """Resolve only the marked planes referred to by saved object faces."""
     if not planes_by_scan:
         return []
-    planes = register_planes(root, plane_ids=planes_by_scan, scans=scans)
-    return _planes_with_markers(planes, markers, matches, values)
+    return [surface.mark for surface in
+            read_mark_surfaces(root, markers, matches, values, plane_ids=planes_by_scan, scans=scans)]
 
 
-def _planes_with_markers(planes, markers, matches, rules):
+@dataclass(frozen=True)
+class MarkSurface:
+    """A saved plane's attachments and its pairs, read at the same version."""
+
+    mark: MarkPlane
+    files: PlaneFiles
+
+
+def read_mark_surfaces(root, markers, matches, rules, *, plane_ids=None, scans=None):
+    """Read the fitted planes and resolve the pairs that sit on each surface."""
     marker_of = {(row.scan, row.plane_id, row.circle_index): row.marker
                  for row in (markers.observations if markers is not None else ())
                  if row.kind == "sticker" and row.plane_id is not None and row.circle_index is not None}
     photo_of = {} if matches is None else {pair.marker: pair.photo for pair in matches.used_pairs()}
     with capture_reads() as records:
-        saved = list(planes)
+        planes = list(register_planes(root, plane_ids=plane_ids, scans=scans))
     out = []
-    for scan, record in saved:
+    for scan, record in planes:
         fit = record.doc.get("fit") or {}
         geometry = fit.get("plane")
         if geometry is None:
@@ -112,7 +122,8 @@ def _planes_with_markers(planes, markers, matches, rules):
         photos = tuple(sorted({photo_of[name] for name in names if name in photo_of}))
         fingerprint = content_digest(records[record.source.resolve()])
         label = str(record.doc.get("name", f"p{record.plane_id}"))
-        out.append(MarkPlane(scan, record.plane_id, label, len(circle_ids), names, photos, circle_ids, fingerprint))
+        mark = MarkPlane(scan, record.plane_id, label, len(circle_ids), names, photos, circle_ids, fingerprint)
+        out.append(MarkSurface(mark, record))
     return out
 
 

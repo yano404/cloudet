@@ -141,6 +141,44 @@ def test_changing_a_search_rule_invalidates_the_cached_fit(tmp_path):
     assert load_active_survey(tmp_path).outdated_inputs == ("settings.json",)
 
 
+def test_refitting_a_paired_mark_plane_invalidates_only_its_face(tmp_path):
+    from cloudet.core.plyio import read_ply_xyz
+    from cloudet.data.layout import scan_dir
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+    from support import save_plane
+
+    photogrammetry_search_project(tmp_path)
+    objects = load_objects(tmp_path)
+    objects.add_face(Face("other", "Other"))
+    save_objects(tmp_path, objects)
+    centre = (-45., -45., 0.)
+    sticker = Observation("first", "S1", (-45., -45., .28), kind="sticker", face_xyz=centre,
+                          normal=(0., 0., 1.), offset_mm=.28, plane_id=7, circle_index=0)
+    save_markers(tmp_path, MarkerSet([sticker]))
+    save_matches(tmp_path, MatchResult(Similarity(np.eye(3), np.zeros(3)), [MatchPair("P1", "S1")], 2.))
+    points = read_ply_xyz(tmp_path / "first.ply")
+    indices = np.arange(len(points))
+
+    def store_fit(distance):
+        fit = {"normal": [0., 0., 1.], "d": distance, "n_points": len(points), "inlier_local": indices}
+        circle = {"circle_index": 0, "center": centre, "normal": [0., 0., 1.], "diameter_mm": 12.}
+        save_plane(scan_dir(tmp_path, "first"), 7, "Upper", points, indices, None, None,
+                   fit_summary={"plane": fit, "circles": [circle]})
+
+    store_fit(0.)
+    previous = find(tmp_path)
+    original = next(source for source in previous.faces["top"].sources if source.mark_key == ("first", 7))
+    store_fit(.2)
+
+    displayed = read_face_guides(tmp_path).acquired
+    assert displayed.faces["top"].stale
+    assert not displayed.faces["other"].stale
+    reacquired = find_faces(tmp_path, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
+    current = next(source for source in reacquired.faces["top"].sources if source.mark_key == ("first", 7))
+    assert current.fingerprint != original.fingerprint
+
+
 def test_preview_covers_acquired_points_outside_photo_extent(tmp_path):
     photogrammetry_search_project(tmp_path)
     outlines = {}
