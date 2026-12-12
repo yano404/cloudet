@@ -6,6 +6,7 @@ import ast
 import builtins
 import re
 from pathlib import Path
+from source_files import python_sources
 
 _STDLIB_MODULES = frozenset({"os", "sys", "time", "traceback", "re", "json", "copy"})
 _LOCAL_OK = frozenset(
@@ -122,7 +123,7 @@ def _missing_call_names(path: Path) -> list[str]:
 def test_ui_modules_import_all_symbols():
     ui_dir = Path(__file__).resolve().parents[1] / "cloudet" / "gui"
     problems: list[str] = []
-    for path in sorted(ui_dir.rglob("*.py")):
+    for path in python_sources(ui_dir):
         if path.name == "__init__.py":
             continue
         missing = _missing_qt_names(path)

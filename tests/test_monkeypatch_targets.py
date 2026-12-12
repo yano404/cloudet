@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import importlib
 from pathlib import Path
+from source_files import python_sources
 
 TESTS = Path(__file__).parent
 
@@ -51,7 +52,7 @@ def _reaches(module_name: str) -> set[str]:
 
 def test_every_patch_reaches_code_that_reads_the_name():
     missed = []
-    for f in sorted(TESTS.glob("*.py")):
+    for f in python_sources(TESTS, "*.py"):
         tree = ast.parse(f.read_text(encoding="utf-8"))
         alias = _module_aliases(tree)
         for node in ast.walk(tree):

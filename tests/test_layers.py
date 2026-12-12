@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 from importlib.util import resolve_name
 from pathlib import Path
+from source_files import python_sources
 
 ROOT = Path(__file__).resolve().parents[1] / "cloudet"
 
@@ -38,7 +39,7 @@ def _imports(path: Path):
 def test_each_layer_imports_only_the_layers_below():
     bad = []
     for layer, allowed in ALLOWED.items():
-        for path in sorted((ROOT / layer).rglob("*.py")):
+        for path in python_sources(ROOT / layer):
             rel = str(path.relative_to(ROOT))
             for mod in _imports(path):
                 parts = mod.split(".")
@@ -55,7 +56,7 @@ def test_workspaces_share_only_the_common_widgets():
     problems = []
     workspaces = {"mark", "register", "measure"}
     for source in sorted(workspaces | {"common"}):
-        for path in (ROOT / "gui" / source).rglob("*.py"):
+        for path in python_sources(ROOT / "gui" / source):
             for module in _imports(path):
                 parts = module.split(".")
                 if parts[:2] == ["cloudet", "gui"] and len(parts) > 2 and parts[2] in workspaces - {source}:
@@ -66,14 +67,14 @@ def test_workspaces_share_only_the_common_widgets():
 
 def test_calculation_modules_have_distinct_names():
     # Package-level entry points and constants have conventional names.
-    modules = [p.stem for layer in ALLOWED if layer != "gui" for p in (ROOT / layer).glob("*.py")
+    modules = [p.stem for layer in ALLOWED if layer != "gui" for p in python_sources(ROOT / layer, "*.py")
                if p.stem not in {"__init__", "constants"}]
     assert len(modules) == len(set(modules))
 
 
 def test_the_command_line_opens_the_window_only_when_asked():
     """Import Qt only for a command that opens the window."""
-    for path in sorted(ROOT.glob("cli*.py")):
+    for path in python_sources(ROOT, "cli*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         top = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
         names = [alias.name for node in top if isinstance(node, ast.Import) for alias in node.names]
@@ -95,7 +96,7 @@ UNUSED_PUBLIC = {
 
 
 def _public_definitions():
-    for path in sorted(ROOT.rglob("*.py")):
+    for path in python_sources(ROOT):
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
             if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and not node.name.startswith("_"):
                 yield str(path.relative_to(ROOT)), node.name
@@ -103,7 +104,7 @@ def _public_definitions():
 
 def _names_used():
     used = set()
-    for path in ROOT.rglob("*.py"):
+    for path in python_sources(ROOT):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Name):
                 used.add(node.id)

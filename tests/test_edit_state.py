@@ -14,6 +14,7 @@ from cloudet.gui.project_state import ProjectState
 from cloudet.mark.plane_model import PlaneRegion  # noqa: E402
 from support import InMemoryRepository  # noqa: E402
 from cloudet.gui.mark.edit_state import MarkEdits, EntityAux, entity_signature  # noqa: E402
+from source_files import python_sources
 
 # Attributes owned by ProjectModel; UI code reads them, never assigns them.
 MODEL_OWNED = {
@@ -30,7 +31,7 @@ MODEL_OWNED = {
 def test_ui_code_never_assigns_model_owned_state():
     ui = Path(__file__).resolve().parents[1] / "cloudet" / "ui"
     bad = []
-    for path in sorted(ui.glob("*.py")):
+    for path in python_sources(ui, "*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             targets = []
             if isinstance(node, ast.Assign):

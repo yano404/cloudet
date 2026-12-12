@@ -10,6 +10,7 @@ import pytest
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.osfiles import glob_files, is_os_junk, list_dir
+from source_files import python_sources
 
 APPLEDOUBLE = b"\x00\x05\x16\x07" + b"\x00" * 4092  # what macOS writes as ._<name> on exFAT
 
@@ -175,10 +176,21 @@ def test_no_unfiltered_folder_listing_in_cloudet():
     root = Path(__file__).resolve().parents[1] / "cloudet"
     raw = re.compile(r"\.(glob|rglob|iterdir)\(|os\.(listdir|scandir|walk)\(|glob\.glob\(|copytree\(")
     hits = []
-    for f in root.rglob("*.py"):
+    for f in python_sources(root):
         if f.name == "osfiles.py":
             continue
         for k, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
             if raw.search(line) and "os-junk-ok" not in line:
                 hits.append(f"{f.relative_to(root)}:{k}: {line.strip()}")
     assert hits == []
+
+
+def test_source_enumeration_ignores_appledouble_files(tmp_path):
+    package = tmp_path / "package"
+    package.mkdir()
+    source = package / "module.py"
+    source.write_text("pass")
+    (package / "._module.py").write_bytes(b"\x00\x05\x16\x07")
+
+    assert python_sources(tmp_path) == [source]
+    assert python_sources(package, "module*.py") == [source]
