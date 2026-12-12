@@ -10,6 +10,7 @@ from cloudet.data.formats import EXPORT_PENDING, load_payload, store_payload
 from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import STICKER_CLASS, manual_digest, markers_path
+from cloudet.data.photo_matches import matches_path
 from cloudet.mark.plane_model import ProjectModel
 from cloudet.mark.sticker_table import StickerRow, export_markers, sticker_table
 from cloudet.mark.stickers import StickerMerge
@@ -34,6 +35,7 @@ class ExportInputs:
 
     planes: dict[str, str]
     markers: bytes | None
+    pairs: bytes | None
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,7 @@ class StickerRecording:
             inputs = self._inputs()
             if inputs != preview.inputs:
                 raise ExportPreviewChanged(
-                    "Mark planes or markers changed while preparing the sticker export. Retry the export."
+                    "Mark planes, markers or photo pairs changed while preparing the sticker export. Retry the export."
                 )
             merged = preview.merged
             manual = [obs for obs in merged.markers.observations if obs.kind != STICKER_CLASS]
@@ -101,11 +103,15 @@ class StickerRecording:
         return path
 
     def _inputs(self) -> ExportInputs:
-        try:
-            markers = markers_path(self.root).read_bytes()
-        except FileNotFoundError:
-            markers = None
-        return ExportInputs(pending_scans(self.root), markers)
+        return ExportInputs(pending_scans(self.root), _bytes_or_none(markers_path(self.root)),
+                            _bytes_or_none(matches_path(self.root)))
+
+
+def _bytes_or_none(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
 
 
 def pending_path(root: str | Path) -> Path:

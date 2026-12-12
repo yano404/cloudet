@@ -239,3 +239,31 @@ def test_observations_omit_only_points_assigned_to_the_excluded_objects(tmp_path
     assert list(every.names) == names
     some = photogrammetry_observations(tmp_path, RegistrationParams(photogrammetry_exclude=("rack",)), markers)
     assert list(some.names) == ["P2", "P4"] and some.covariance.shape == (6, 6)
+
+
+
+def test_refitting_a_sticker_keeps_the_saved_photogrammetry_pair(matched_photo_network):
+    from cloudet.data.markers import load_markers, save_markers
+    from cloudet.mark.stickers import StickerCircle, merge_stickers
+
+    root, _, _, matches = matched_photo_network
+    before = adjust_project(root, PHOTO_SETTINGS, save=False).adjustment
+    markers = load_markers(root)
+    paired = matches.used_pairs()[0]
+    index, old = next((index, row) for index, row in enumerate(markers.observations)
+                      if row.marker == paired.marker and row.kind == "sticker")
+    old = replace(old, plane_id=1, circle_index=0)
+    shift = np.array([0.05, 0., 0.])
+    measurement = StickerCircle(old.scan, None, tuple(np.asarray(old.xyz) + shift), old.normal, old.offset_mm,
+                                old.fit_sigma_mm, "p1/cir0", face_xyz=tuple(np.asarray(old.face_xyz) + shift),
+                                plane_id=1, circle_index=0, diameter_mm=20.32)
+    result = merge_stickers([measurement], MarkerSet([old]), sigma_mm=old.sigma_mm or markers.sigma_mm)
+    markers.observations[index] = result.markers.observations[0]
+    save_markers(root, markers)
+
+    after = adjust_project(root, PHOTO_SETTINGS, save=False).adjustment
+
+    assert load_matches(root).pairs == matches.pairs
+    assert before.photogrammetry is not None and after.converged
+    assert after.classes["photogrammetry"].count == before.classes["photogrammetry"].count
+    assert result.markers.observations[0].marker == old.marker

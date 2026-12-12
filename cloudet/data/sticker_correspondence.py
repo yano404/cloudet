@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from math import dist
 
 
 # Stored dot coordinates may differ by rounding in the last decimal places.
@@ -15,6 +16,7 @@ class StickerPoint:
     scan: str
     xyz: tuple[float, float, float] | None
     circle_key: tuple[str, int, int] | None = None
+    radius_mm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,7 @@ class StickerCorrespondence:
 
     previous_by_current: dict[int, int]
     ambiguous_previous: frozenset[int]
+    names_by_current: dict[int, int]
 
 
 def correspond_stickers(previous, current):
@@ -48,7 +51,24 @@ def correspond_stickers(previous, current):
                  for index, candidates in same_point.items() if index not in pairs}
     pairs.update(_unique_pairs(remaining))
     ambiguous = {old for candidates in remaining.values() for old in candidates} - set(pairs.values())
-    return StickerCorrespondence(pairs, frozenset(ambiguous))
+    names = _physical_names(previous, current, pairs, ambiguous)
+    return StickerCorrespondence(pairs, frozenset(ambiguous), names)
+
+
+def _physical_names(previous, current, pairs, ambiguous):
+    """A small refit of a known circle can keep its name even if the value changed."""
+    occupied = set(pairs.values()) | ambiguous
+    remaining_by_id = defaultdict(list)
+    for index, point in enumerate(previous):
+        if index not in occupied and point.circle_key is not None and point.xyz is not None:
+            remaining_by_id[point.circle_key].append(index)
+    candidates = {}
+    for index, point in enumerate(current):
+        if index in pairs or point.circle_key is None or point.radius_mm is None or point.xyz is None:
+            continue
+        candidates[index] = [old for old in remaining_by_id[point.circle_key]
+                             if dist(previous[old].xyz, point.xyz) < point.radius_mm]
+    return pairs | _unique_pairs(candidates)
 
 
 def _coincident(first, second):

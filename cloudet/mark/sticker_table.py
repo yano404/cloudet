@@ -18,6 +18,7 @@ from cloudet.data.markers import (
     STICKER_CLASS, ChangedMeanwhile, MarkerSet, load_markers, manual_digest_now, save_markers,
 )
 from cloudet.data.settings import load_settings
+from cloudet.data.photo_matches import load_matches
 from cloudet.mark.stickers import (
     RIM_FINISH_FAILED_WARNING, StickerMerge, circles_from_docs, dot_warnings,
     is_marker_circle, merge_stickers, rim_check_warnings, select_features,
@@ -154,8 +155,37 @@ def sticker_table(
     if manual is not None:
         stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]
         merged.markers = MarkerSet(list(manual) + stickers, sigma_mm=merged.markers.sigma_mm)
+    merged.pair_changes = _changed_pair_notices(root, merged)
     _summarize_exports(rows, merged, held, skipped)
     return rows, merged
+
+
+def _changed_pair_notices(root, merged):
+    """List displaced sticker names and the saved matches that refer to them."""
+    changes = {(scan, old): new for scan, old, new in merged.changed_slots}
+    if not merged.displaced_names:
+        return ()
+    try:
+        matches = load_matches(root)
+    except (OSError, ValueError):
+        return ("Saved photogrammetry pairs could not be checked against the changed sticker names.",)
+    photos = {}
+    for pair in matches.pairs if matches is not None else ():
+        photos.setdefault(pair.marker, []).append(pair.photo)
+    used = {row.marker for row in merged.markers.used() if row.kind == STICKER_CLASS}
+    notices = []
+    for scan, old in merged.displaced_names:
+        name_change = changes.get((scan, old))
+        targets = photos.get(old)
+        if name_change is None and not targets:
+            continue
+        change = f"{scan}: {old} → {name_change}" if name_change is not None else f"{scan}: {old} loses its previous circle"
+        if targets:
+            points = ", ".join(sorted(set(targets)))
+            effect = "Check the saved pair" if old in used else "The saved pair loses its used sticker"
+            change += f" · {effect}: {points} ↔ {old}"
+        notices.append(change)
+    return tuple(notices)
 
 
 def _summarize_exports(rows, merged, held, skipped):

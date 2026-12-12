@@ -402,3 +402,55 @@ def test_the_report_says_which_circles_fitting_by_hand_can_fix(tmp_path):
     by = {x["circle"]: x for x in _not_exported(root, load_scans(root))}
     assert by["p0/cir0"]["fix"].startswith("fit it by hand") and by["p0/cir0"]["moved_mm"] == 1.04
     assert by["p0/cir2"]["fix"].startswith("fitting cannot")
+
+
+
+@pytest.fixture
+def project_with_a_saved_pair(tmp_path):
+    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+
+    root = write_scan_project(tmp_path)
+    write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (100., 0., 0.))])
+    export_markers(root, sticker_table(root, ("scan_5", "scan_6"))[1])
+    save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3)), [MatchPair("P1", "S001")], 2.))
+    return root
+
+
+def test_replacing_a_sticker_lists_its_affected_saved_pair(project_with_a_saved_pair):
+    root = project_with_a_saved_pair
+    write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (125., 0., 0.))])
+
+    _, draft = sticker_table(root, ("scan_5", "scan_6"))
+
+    notice, = draft.pair_changes
+    assert "S001 → S002" in notice
+    assert "saved pair loses its used sticker: P1 ↔ S001" in notice
+
+
+@pytest.mark.rendering
+def test_cancelling_changed_sticker_names_keeps_the_saved_measurement(open_mark, project_with_a_saved_pair, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QPlainTextEdit
+    from cloudet.data.photo_matches import load_matches
+    from cloudet.gui.common.errors import UserError
+
+    project = project_with_a_saved_pair
+    page = open_mark(project)
+    open_scan(page, "scan_5")
+    before = load_markers(project)
+    seen = []
+
+    def cancel(dialog):
+        assert dialog.windowTitle() == "Review sticker name changes"
+        seen.append(dialog.findChild(QPlainTextEdit).toPlainText())
+        return QDialog.Rejected
+
+    monkeypatch.setattr(page.window().dialogs, "run", cancel)
+    replace_groups(page, [{"id": 0, "name": "p0", "indices": np.arange(10),
+                           "fit": {"plane": plane_fit_record(), "circles": [sticker_feature(0, (125., 0., 0.))]}}])
+    with pytest.raises(UserError, match="cancelled"):
+        page.stickers.save_all_scans()
+
+    assert seen and "S001" in seen[0] and "P1" in seen[0]
+    assert load_markers(project) == before
+    assert load_matches(project).pairs[0].marker == "S001"
+    page.window().project_state.mark.discard_all()

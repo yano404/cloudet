@@ -132,6 +132,24 @@ def test_moved_dot_does_not_inherit_the_previous_exclusion(excluded_observation)
     assert "no longer set not used" in " ".join(result.warnings)
 
 
+def test_refitting_a_known_sticker_preserves_its_automatic_name(excluded_observation):
+    circle, previous = excluded_observation
+    moved = replace(circle, center=(0.05, 0., 0.3), face_xyz=(0.05, 0., 0.), diameter_mm=20.32)
+
+    result = merge_stickers([moved], previous)
+
+    assert result.by_circle[("a", 1, 0)].marker == "S001"
+
+
+def test_refitting_a_known_sticker_starts_a_new_use_decision(excluded_observation):
+    circle, previous = excluded_observation
+    moved = replace(circle, center=(0.05, 0., 0.3), face_xyz=(0.05, 0., 0.), diameter_mm=20.32)
+
+    result = merge_stickers([moved], previous)
+
+    assert result.by_circle[("a", 1, 0)].use
+
+
 def test_coincident_new_circles_report_an_ambiguous_exclusion(excluded_observation):
     circle, previous = excluded_observation
     left = replace(circle, plane_id=2, circle_index=4, source="p2/cir4")

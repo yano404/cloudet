@@ -26,12 +26,13 @@ class StickerPanel:
         self.table = None
         self.dock = self._build_dock()
 
-    def _write_markers(self) -> str:
-        """Gather every scan's saved stickers (with the hand-entered markers, as Export markers… does) and write
-        markers.json without asking; what is not written stays in the Markers table with why. Returns what it
-        says."""
+    def _write_markers(self, approved=()) -> str:
+        """Publish the saved sticker measurements after showing any changed pairs."""
         self.refresh_marker_rows(reload_disk=True)
         preview = self._export_preview()
+        changes = preview.merged.pair_changes
+        if changes != approved:
+            self._confirm_pair_changes(changes)
         self._publish_export(preview)
         rows, merged = preview.rows, preview.merged
         self.refresh_marker_rows(reload_disk=True)
@@ -134,11 +135,11 @@ class StickerPanel:
             f"{len(used)} exported as {len(merged.rows)} stickers ({multi} in 2+ scans)",
         ]
         parts += [f"{n} {kind}s" for kind, n in sorted(others.items())]
-        n_warn = len(merged.warnings) + len(merged.notes)
+        n_warn = len(merged.pair_changes) + len(merged.warnings) + len(merged.notes)
         if n_warn:
             parts.append(f"{n_warn} warning(s)")
         self.summary.setText("; ".join(parts) + ".")
-        self._warnings = list(merged.warnings) + list(merged.notes)
+        self._warnings = [*merged.pair_changes, *merged.warnings, *merged.notes]
         self.warnings_button.setText(f"Warnings ({n_warn})…" if n_warn else "Warnings…")
         self.warnings_button.setEnabled(bool(n_warn))
         self.overlays.observations_changed()
@@ -235,24 +236,38 @@ class StickerPanel:
         counted = [f"{n} with quality warnings" for n in (warned,) if n]
         if counted:
             summary += f" Exported: {', '.join(counted)} (Status in the table)."
-        if merged.warnings:
-            summary += f" {len(merged.warnings)} warning(s) below."
-        dlg = LongMessage(self.page, "Export stickers", summary + " Save?", "\n\n".join(merged.warnings), ok="Save")
+        warnings = [*merged.pair_changes, *merged.warnings]
+        if warnings:
+            summary += f" {len(warnings)} warning(s) below."
+        dlg = LongMessage(self.page, "Export stickers", summary + " Save?", "\n\n".join(warnings), ok="Save")
         return self._run_dialog(dlg) == QDialog.Accepted
 
     def measure_marker_points(self):
         """Measure the current scan's stickers without holding up the window."""
         self.page.run_mark_operation(measure_points(self.page, lambda: self.refresh_marker_rows()))
 
+    def _confirm_pair_changes(self, changes):
+        if not changes:
+            return
+        summary = "Some sticker names or their measurements will change. Check the affected pairs before saving."
+        dialog = LongMessage(self.page, "Review sticker name changes", summary, "\n\n".join(changes), ok="Save")
+        if self._run_dialog(dialog) != QDialog.Accepted:
+            raise UserError("Sticker export cancelled. Saved photo pairs were kept.")
+
     def save_all_scans(self):
         """Save the planes and publish any pending sticker observations."""
+        approved = self._rows[1].pair_changes if self._rows is not None else ()
+        if self.scans.has_dirty_planes():
+            self._confirm_pair_changes(approved)
+        else:
+            approved = ()
         saved = self._save_planes()
         recording = self.page.sticker_recording
         if not recording.export_pending:
             self._show_saved_planes(saved)
             return
         try:
-            note = self._write_markers()
+            note = self._write_markers(approved)
         except (OSError, ValueError) as error:
             raise UserError(f"Sticker export still pending (registration/markers.json): {error}") from error
         if message := pending_export_message(recording.root):
@@ -279,7 +294,7 @@ class StickerPanel:
 
     def _run_dialog(self, dlg) -> int:
         writes = ()
-        if dlg.windowTitle() == "Export stickers":
+        if dlg.windowTitle() in ("Export stickers", "Review sticker name changes"):
             writes = tuple(b for b in dlg.findChildren(QPushButton) if b.text() == "Save")
         follow_button_colours(dlg, writes=writes)
-        return dlg.exec()
+        return self.page.window().dialogs.run(dlg)

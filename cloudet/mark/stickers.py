@@ -132,6 +132,7 @@ class StickerCircle:
     center_detect: tuple[float, float, float] | None = None  # the marker point with Detect's centre
     plane_id: int | None = None
     circle_index: int | None = None
+    diameter_mm: float | None = None
 
 
 @dataclass
@@ -144,6 +145,9 @@ class StickerMerge:
     # what each row's Status says too (quality warnings): counted, not asked about
     notes: list[str] = field(default_factory=list)
     replaced_scans: frozenset[str] = frozenset()  # scans whose stickers this export replaces
+    displaced_names: tuple = ()  # (scan, prior name) without the same current sticker name
+    changed_slots: tuple = ()  # (scan, prior name, new name) of the same fit slot
+    pair_changes: tuple[str, ...] = ()
 
 
 def _kept_unused(o: Observation) -> bool:
@@ -199,6 +203,7 @@ def circles_from_docs(
                     center_detect=detect_marker_point(c),
                     plane_id=plane_id,
                     circle_index=ci,
+                    diameter_mm=_opt_float(c.get("diameter_mm")),
                 )
             )
     return out
@@ -289,12 +294,12 @@ def merge_stickers(
     names: list[str | None] = [c.name for c in circles]
     auto = [n is None for n in names]
     centers = np.array([c.center for c in circles], dtype=np.float64).reshape(-1, 3)
-    matches = correspond_stickers(
-        [StickerPoint(o.scan, o.xyz, o.circle_key) for o in previous],
-        [StickerPoint(c.scan, c.center, circle_key(c.scan, c.plane_id, c.circle_index)) for c in circles],
-    )
+    points = [_sticker_point(circle) for circle in circles]
+    matches = correspond_stickers([StickerPoint(o.scan, o.xyz, o.circle_key) for o in previous], points)
     inherited = {index: previous[old] for index, old in matches.previous_by_current.items()}
-    previous_names = [inherited[index].marker if index in inherited else None for index in range(len(circles))]
+    previous_names = [None] * len(circles)
+    for index, old in matches.names_by_current.items():
+        previous_names[index] = previous[old].marker
     names = _previous_names(circles, names, previous_names, centers, match_mm)
     _name_new_stickers(circles, names, auto, centers, used_names, warnings, match_mm=match_mm, warn_mm=warn_mm,
                        prefix=prefix)
@@ -315,7 +320,19 @@ def merge_stickers(
             warnings.append(f"{observation.scan} {observation.marker}: was not used ({observation.note}); no circle "
                             "gives the same point any more, so it is no longer set not used")
     by_circle = {o.circle_key: o for o in observations if o.circle_key is not None}
-    return StickerMerge(MarkerSet(kept + observations, sigma_mm=sigma_default), rows, warnings, by_circle)
+    names_kept = {old for new, old in matches.names_by_current.items() if names[new] == previous[old].marker}
+    displaced = tuple(sorted({(row.scan, row.marker) for index, row in enumerate(previous) if index not in names_kept}))
+    changed_slots = tuple(sorted({(old.scan, old.marker, by_circle[old.circle_key].marker)
+                                 for old in previous if old.circle_key in by_circle
+                                 and old.marker != by_circle[old.circle_key].marker
+                                 and (old.scan, old.marker) in displaced}))
+    return StickerMerge(MarkerSet(kept + observations, sigma_mm=sigma_default), rows, warnings, by_circle,
+                        displaced_names=displaced, changed_slots=changed_slots)
+
+
+def _sticker_point(circle):
+    radius = None if circle.diameter_mm is None else circle.diameter_mm / 2
+    return StickerPoint(circle.scan, circle.center, circle_key(circle.scan, circle.plane_id, circle.circle_index), radius)
 
 
 def _name_new_stickers(circles, names, auto, P, used_names, warnings, *, match_mm, warn_mm, prefix) -> None:
