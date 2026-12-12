@@ -1,7 +1,7 @@
 """Share the chosen overlap between the network, diagnostic rows and 3D."""
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtTest import QTest
 
 from register_testbed import adjusted_template, overlap_root, overlap_window
@@ -63,6 +63,33 @@ def test_the_observation_opens_the_same_overlap(qtbot, network):
 
     assert panes.scans_tab.current_pair() == pair
     assert "a ↔ b" in connection.note.text()
+
+
+@pytest.mark.parametrize("device", ["mouse", "keyboard"])
+def test_a_cone_selection_replaces_the_overlap(qtbot, network, device):
+    window, panes, connection, pair = network
+    choose_line(connection, pair)
+    wait_for_result(qtbot, lambda: panes.scans_tab.look_result is not None)
+    panes.table.set_kind("cone")
+    window.dockset.raise_("observations")
+    table = panes.table.table
+    item = table.item(0, 1)
+    table.scrollToItem(item)
+
+    if device == "mouse":
+        QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualItemRect(item).center())
+    else:
+        table.setFocus()
+        table.selectionModel().setCurrentIndex(table.model().index(0, 1), QItemSelectionModel.NoUpdate)
+        QTest.keyClick(table, Qt.Key_Down)
+
+    chosen = panes.table.selected_keys()
+    assert len(chosen) == 1 and chosen[0][0] == "cone"
+    assert window.project_state.selections["observations"] == tuple(chosen)
+    assert window.project_state.overlap is None
+    assert panes.scans_tab.tree.currentItem().text(0) == "All positions"
+    assert "a ↔ b" not in connection.note.text()
+    assert window.placed_view.content.label.startswith("All positions")
 
 
 def test_review_chooses_a_face_of_the_same_overlap(qtbot, network):

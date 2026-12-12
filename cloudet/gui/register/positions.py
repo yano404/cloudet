@@ -208,9 +208,13 @@ class Positions:
 
     def reflect_overlap(self, selection):
         """Reveal the shared overlap and apply any selected face to its marks."""
-        if selection is None:
-            return
         current = self.index.current_pair()
+        if selection is None:
+            if current is not None:
+                with QSignalBlocker(self.tree):
+                    item = self.index.select_overview()
+                self.selected(item)
+            return
         if current is None or not selection.matches(current):
             with QSignalBlocker(self.tree):
                 item = self.index.select_overlap(selection.pair)

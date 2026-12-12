@@ -270,6 +270,8 @@ class ObservationsTable:
     def _remember_selection(self) -> None:
         keys = tuple(key for key in self.selected_keys() if key[0] != "overlap")
         self.window.project_state.select("observations", keys or None)
+        if keys:
+            self.window.project_state.select_overlap(None)
 
     def _choose_overlap(self, item):
         key = item.data(Qt.UserRole + 1)

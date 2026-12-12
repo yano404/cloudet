@@ -59,6 +59,10 @@ class PositionTree:
         """Reveal and choose an overlap in the tree."""
         return self._select_visible(self.overlap_items.get(frozenset(pair)))
 
+    def select_overview(self):
+        """Choose the position overview after leaving an overlap."""
+        return self._select_visible(self.nodes.get(ALL_POSITIONS))
+
     def select_scan(self, scan_id):
         """Reveal and select a scan under its measuring position."""
         self._select_visible(self.nodes.get(("scan", scan_id)))
