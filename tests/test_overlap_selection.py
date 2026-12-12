@@ -77,3 +77,16 @@ def test_review_chooses_a_face_of_the_same_overlap(qtbot, network):
     assert selection.matches(pair) and selection.face == 0
     assert panes.card_table.currentRow() == 0 or panes.card_table.item(0, 0).isSelected()
     assert "face A chosen" in window.view3d.caption.text()
+
+
+
+def test_previous_connections_are_disabled_until_precheck_finishes(qtbot, network):
+    window, panes, connection, pair = network
+    panes.precheck.run()
+
+    assert not connection.diagram.isEnabled()
+    assert not panes.precheck_view.isEnabled()
+    assert "From the previous inputs" in connection.note.text()
+    choose_line(connection, pair)
+    assert window.project_state.overlap is None
+    wait_for_result(qtbot, connection.diagram.isEnabled)

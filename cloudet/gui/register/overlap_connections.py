@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
+from cloudet.gui.common.docks import PRECHECK_STALE
 from cloudet.gui.common.selection import CLICK_MOVEMENT_PIXELS
 from cloudet.gui.register.observation_rows import short_scan
 from cloudet.register.precheck import scan_order
@@ -16,6 +17,7 @@ GRAPH_MARGIN_PX = 23
 GRAPH_HEIGHT_PX = 125
 NODE_RADIUS_PX = 4
 LINK_PICK_RADIUS_PX = 8
+STALE_GRAPH_OPACITY = 0.45  # The graph still shows the previous check while it is disabled.
 WEAKEST_COLOUR = QColor("#ae2a21")
 SELECTED_COLOUR = QColor("#2162a3")
 LINK_COLOUR = QColor("#747474")
@@ -38,6 +40,7 @@ class OverlapConnections(QFrame):
         self.note.setWordWrap(True)
         self.note.setTextFormat(Qt.PlainText)
         layout.addWidget(self.note)
+        self.setProperty("stale", False)
         self.hide()
 
     def show_result(self, result):
@@ -45,9 +48,21 @@ class OverlapConnections(QFrame):
         self.diagram.set_edges(result.overlaps)
         self.setVisible(bool(result.overlaps))
 
+    def set_current(self, current):
+        """Use the same stale indication and input gating as the Pre-check table."""
+        self.setProperty("stale", not current)
+        self.setToolTip("" if current else PRECHECK_STALE)
+        self.diagram.setEnabled(current)
+        if not current:
+            self.note.setText(PRECHECK_STALE)
+            self.note.setToolTip("")
+        self.diagram.update()
+
     def choose(self, selection):
         """Describe and highlight the overlap selected anywhere in Register."""
         edge = self.diagram.choose(selection)
+        if self.property("stale"):
+            return
         if edge is None:
             self.note.setText("Click a connection to see the overlap.")
             self.note.setToolTip("")
@@ -108,6 +123,8 @@ class _ConnectionsDiagram(QWidget):
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.Antialiasing)
+            if not self.isEnabled():
+                painter.setOpacity(STALE_GRAPH_OPACITY)
             for identity, edge in sorted(self.edges.items(), key=lambda item: item[0] == self._selection):
                 picked, weak = identity == self._selection, identity == self._weakest
                 colour = WEAKEST_COLOUR if weak else SELECTED_COLOUR if picked else LINK_COLOUR
@@ -134,7 +151,7 @@ class _ConnectionsDiagram(QWidget):
     def mouseReleaseEvent(self, event):  # noqa: N802 (Qt)
         pressed, self._pressed = self._pressed, None
         position = event.position()
-        if (pressed is None or event.button() != Qt.LeftButton or not self.edges
+        if (not self.isEnabled() or pressed is None or event.button() != Qt.LeftButton or not self.edges
                 or (position - pressed).manhattanLength() > CLICK_MOVEMENT_PIXELS):
             return super().mouseReleaseEvent(event)
         points = self._points()

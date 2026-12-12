@@ -38,7 +38,7 @@ def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
                                               offset_mm=0.3, face_xyz=(2101.0, -399.0, 1100.0), offset_n=500,
                                               offset_sigma_mm=0.002)], sigma_mm=0.03))
     save_photogrammetry(root, PhotoSet([PhotoPoint("P1", (1.0, 2.0, 3.0)), PhotoPoint("P2", (5.0, 2.0, 3.0))]))
-    save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3), 1.0), [MatchPair("P1", "S1", (1.0, 2.0, 3.0), 0.1)],
+    save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3), 1.0), [MatchPair("P1", "S2", (1.0, 2.0, 3.0), 0.1)],
                                    2.0, unmatched_photo=["P2"]))
     w = ProjectWindow(root)
     w.actions.raise_errors = True

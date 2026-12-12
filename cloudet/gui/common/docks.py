@@ -8,6 +8,8 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QFrame, QMainWindow, QS
 
 __all__ = ["LAYOUT_VERSION", "DockSet", "layout_settings"]
 
+PRECHECK_STALE = "From the previous inputs. Run Pre-check to update it."
+
 LAYOUT_VERSION = 3  # raise when the docks change: a layout saved for other docks is not restored
 ORG, APP = "cloudet", "cloudet-new-window"
 
@@ -181,7 +183,7 @@ class DockSet:
         note = {
             "review": "From the previous selection. Choose a face to update it.",
             "compare": "From the previous selection. Choose two solutions to update it.",
-            "precheck": "From the previous inputs. Run Pre-check to update it.",
+            "precheck": PRECHECK_STALE,
         }.get(name, "From the previous selection.")
         dock.setToolTip("\n".join(text for text in (what, "" if current else note) if text))
         self.contents[name].setEnabled(current)

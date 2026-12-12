@@ -44,10 +44,10 @@ class PrecheckControl:
         self._submitted_versions = key
         if announce:
             self.window.status_now("Pre-check: running …", workspace="register")
+        if self.result is not None:
+            self._mark_result("of the settings or inputs before, computing again", current=False)
         if self.window.workspace == "register":
             self.window.register_panes.summary.set_blocker()
-            if self.result is not None:
-                self.window.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.window.register_panes.overlap_faces
         self.window.job_queue.submit(JobName.PRECHECK, lambda job: precheck(root, params, face_cache=cache, cancelled=job.cancelled),
                        lambda result: self._publish(result, key, announce=announce),
@@ -64,7 +64,7 @@ class PrecheckControl:
         def show(_foreground):
             self.window.register_panes.summary.set_blocker(message)
             if self.result is not None:
-                self.window.dockset.mark("precheck", "of the settings or inputs before: Pre-check stopped", current=False)
+                self._mark_result("of the settings or inputs before: Pre-check stopped", current=False)
 
         self.window.register_panes.present_result(JobName.PRECHECK, show, current=current)
 
@@ -85,9 +85,13 @@ class PrecheckControl:
         self.window.register_panes.objects_tab.show_precheck_feedback(result)
         self.window.register_panes.summary.set_blocker("" if result.ok else result.reason)
         self.window.register_panes.precheck_view.show_result(result, self.previous, self.window.project_state.view.settings.registration)
+        self._mark_result("before adjusting", current=True)
         self.window.register_panes.show_connections(result)
-        self.window.dockset.mark("precheck", "before adjusting")
         self.window.register_panes.summary.fill()
+
+    def _mark_result(self, note, *, current):
+        self.window.dockset.mark("precheck", note, current=current)
+        self.window.register_panes.summary.connections.set_current(current)
 
     def show(self) -> None:
         """Recalculate the network check and show its table."""
