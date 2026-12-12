@@ -112,6 +112,7 @@ def _restore_matches(before, after, photo, root):
 
 def rematch_project(root, params, *, near_mm=None):
     """Run automatic matching and keep the preceding matches for Undo."""
+    # Load the matcher or placed geometry only for the operation that uses it.
     from cloudet.register.photo_matching import match_project
 
     with project_writer(root):

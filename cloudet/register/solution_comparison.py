@@ -1,4 +1,7 @@
-"""Compare two stored adjustments and describe their observations and weights."""
+"""Compare two stored adjustments and describe their observations and weights.
+
+Load the input readers and statistical routines only for the comparison that uses them.
+"""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -6,6 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.files import capture_reads
+from cloudet.data.input_versions import InputSnapshot
+from cloudet.data.registration_files import registration_provenance
 from cloudet.data.solutions import SavedSolution, load_solutions
 from cloudet.register.observation_prediction import ObservationPrediction
 from cloudet.register.solution_align import aligned_moves
@@ -147,9 +153,6 @@ def _omitted_observations(dk, dl):
 def _prediction_inputs(root, params, name, document):
     """Reload the inputs that a compared adjustment actually used."""
     from cloudet.register.adjustment_inputs import inputs_in_use
-    from cloudet.data.files import capture_reads
-    from cloudet.data.input_versions import InputSnapshot
-    from cloudet.data.registration_files import registration_provenance
 
     with capture_reads(include_missing=True) as reads:
         used, inputs = inputs_in_use(root, params, name)

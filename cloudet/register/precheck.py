@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.files import content_digest
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjust import UndeterminedScans
 from cloudet.register.adjustment_inputs import adjustment_inputs
@@ -237,7 +238,7 @@ def _cones_of(inp) -> dict:
 def _faces_for(root, inp, params, face_cache, clouds, cancelled=None):
     """pair -> (FacesFound | None, why none) for each overlap used: its faces from the ICP's thinned clouds
     (cached ones only). An explanation only: nothing here stops the Pre-check (a failure is said)."""
-    from cloudet.data.files import content_digest
+    # Load fitted overlap geometry only when a Pre-check needs particular faces.
     from cloudet.register.overlap_faces import cached_thinned_cloud, overlap_faces
 
     by_id = {s.id: s for s in inp.scans.scans}

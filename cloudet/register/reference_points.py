@@ -316,7 +316,7 @@ def import_world(refs: References, parsed: References, *, at: str | None = None)
 
 def apply_polyworks_cones(base: References, imported, scans) -> References:
     """Update the reference table and its edit history from a position-based import."""
-    from cloudet.data.markers import Observation
+    # Load the PolyWorks reader and exporter only for an explicit cone import.
     from cloudet.register.polyworks_cones import merge_polyworks_cones
 
     existing = [Observation(o.scan, p.name, o.xyz, use=o.use, sigma_mm=_sigma_of(o.covariance),

@@ -25,6 +25,8 @@ The matches are checked against the points and stickers as Adjust checks
 them (:func:`cloudet.register.photo_matching.checked_pairs`).
 
 Read only; nothing is saved.
+
+Load the solver and matching routines only when comparing the two sticker centres.
 """
 
 from __future__ import annotations
@@ -33,6 +35,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from cloudet.data.markers import MarkerSet, load_markers
+from cloudet.data.photo_matches import checked_pairs, load_matches
+from cloudet.data.photogrammetry import load_photogrammetry
+from cloudet.data.scans import load_scans
+from cloudet.data.settings import load_settings
 from cloudet.core.se3 import rotate_vector, transform_point
 
 __all__ = ["METHODS", "CentreComparison", "compare_centres", "format_comparison"]
@@ -68,10 +75,8 @@ def _cones_edges(root: Path, params, markers):
     """Transforms and per-scan pose 1σ (µm) of the adjustment from cones and
     accepted edges only."""
     from cloudet.register.adjust import AdjustOptions, adjust
-    from cloudet.data.markers import MarkerSet
     from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, held_classes
     from cloudet.register.overlaps import load_edges
-    from cloudet.data.scans import load_scans
 
     scans = load_scans(root)
     edges = load_edges(root, scans)
@@ -85,10 +90,6 @@ def _cones_edges(root: Path, params, markers):
 def compare_centres(root: str | Path, params=None) -> CentreComparison:
     """See the module docstring. Needs ``photogrammetry.json`` and its
     matches, and markers.json written with Detect's centres."""
-    from cloudet.data.settings import load_settings
-    from cloudet.data.markers import load_markers
-    from cloudet.data.photo_matches import checked_pairs, load_matches
-    from cloudet.data.photogrammetry import load_photogrammetry
     from cloudet.register.photo_matching import fit_similarity
 
     root = Path(root)

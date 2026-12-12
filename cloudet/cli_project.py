@@ -1,4 +1,7 @@
-"""Resolve a command's project access before it runs."""
+"""Resolve a command's project access before it runs.
+
+Read scan-specific modules only when resolving a command that takes a scan.
+"""
 
 from __future__ import annotations
 

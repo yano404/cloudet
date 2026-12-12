@@ -84,6 +84,7 @@ class EdgeFreshness:
 def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -> EdgeFreshness:
     """Whether :func:`~cloudet.register.overlaps.compute_edges` would compute anything, by its own rule
     (:func:`reusable_edges`), without writing a cloud identity memo."""
+    # The overlap index uses this cache to locate its saved point files.
     from cloudet.register.overlaps import edge_key, read_index
 
     root = Path(root)

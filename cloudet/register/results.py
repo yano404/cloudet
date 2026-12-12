@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.project_updates import InterruptedProjectUpdate, recover_project_update, require_committed_update
 from cloudet.data.checks import CHECK_FILENAME, retain_check
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
@@ -96,6 +97,7 @@ def adjust_project(
             out.snapshot.require_current()
             if not out.adjustment.converged:
                 # Keep the result for diagnosis without replacing Measure's adjustment.
+                # Load recovery and saved solution operations on the paths that manage their records.
                 from cloudet.register.solution_store import keep_solution
 
                 solution, _ = keep_solution(root, out, out.snapshot.versions())
@@ -372,9 +374,6 @@ def recover_previous(root: str | Path) -> None:
 
 def recover_registration_on_open(root: str | Path, *, editable: bool) -> None:
     """Recover a stopped publication when the opener holds editing rights."""
-    from cloudet.data.project_updates import (
-        InterruptedProjectUpdate, recover_project_update, require_committed_update,
-    )
 
     if not editable:
         require_committed_update(root)

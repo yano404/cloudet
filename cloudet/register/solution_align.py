@@ -81,6 +81,7 @@ class Aligned:
 
 
 def _rotvec(R: np.ndarray) -> np.ndarray:
+    # Load the rotation conversion only when aligning the solutions.
     from scipy.spatial.transform import Rotation
 
     return Rotation.from_matrix(R).as_rotvec()

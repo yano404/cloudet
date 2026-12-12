@@ -110,6 +110,7 @@ def _observation_reports(observations, solution, covariance, rotation):
 def _cone_shift_statistics(sol, scans):
     if not sol.cone_shift_columns:
         return {}
+    # Load the statistical distribution only when testing the fitted cone shifts.
     from scipy.stats import chi2
 
     result = {}

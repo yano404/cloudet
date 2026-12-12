@@ -1,4 +1,7 @@
-"""Cli storage."""
+"""Cli storage.
+
+Load the point transformation, conversion or cache builder only for the specific command.
+"""
 
 from __future__ import annotations
 

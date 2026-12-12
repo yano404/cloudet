@@ -22,6 +22,8 @@ Files::
 
 ``units`` may be ``mm`` (written), ``cm``, ``m``, ``um`` or ``in``: coordinates
 are read in mm. Sigmas and covariances are always mm / mm².
+
+Load the spatial or adjustment routines only when using them to match points.
 """
 
 from __future__ import annotations
@@ -30,6 +32,9 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.markers import load_markers
+from cloudet.data.photo_exclusions import excluded_photo_points
+from cloudet.data.registration_files import load_transforms
 from cloudet.register.constants import (
     LLP_POINT_SIGMA_MM,
     SYMMETRY_SHARE,
@@ -410,8 +415,6 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
     excluded in the previous matches are kept. ``params``:
     :class:`cloudet.data.settings.RegistrationParams`.
     """
-    from cloudet.data.markers import load_markers
-    from cloudet.data.registration_files import load_transforms
 
     with capture_reads() as records:
         points = load_photogrammetry(root)
@@ -445,7 +448,6 @@ def photogrammetry_observations(root: str | Path, params, markers):
     matched (re-imported, renumbered), or whose sticker is no longer a used
     sticker, is not silently dropped: ValueError, Match again. Points
     without a sigma get the file's, else ``params.photogrammetry_sigma_mm``."""
-    from cloudet.data.photo_exclusions import excluded_photo_points
     from cloudet.register.adjust import PhotoObservations
 
     if not params.use_photogrammetry:

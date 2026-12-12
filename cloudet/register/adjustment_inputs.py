@@ -1,5 +1,8 @@
 """What an adjustment is computed from: the kinds of observation the settings use, the accepted
-edges, the reference, the scans left out (:class:`AdjustmentInputs`)."""
+edges, the reference, the scans left out (:class:`AdjustmentInputs`).
+
+Keep the extra matching and Mark export dependencies on the paths that read those inputs.
+"""
 
 from __future__ import annotations
 
@@ -8,10 +11,19 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.files import project_reader
+from cloudet.data.photo_exclusions import excluded_photo_points
+from cloudet.data.photo_matches import Similarity, load_matches, matches_path
+from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.data.calculation_values import registered_matching_frame
-from cloudet.data.settings import PositionRegistrationParams, RegistrationParams, with_registration_changes
+from cloudet.data.settings import (
+    PositionRegistrationParams,
+    RegistrationParams,
+    resolved_registration_fields,
+    with_registration_changes,
+)
 from cloudet.register.adjust import AdjustOptions, Adjustment, adjust
 from cloudet.data.markers import MarkerSet, load_markers
 from cloudet.data.observation_ownership import resolve_position_cones
@@ -143,9 +155,6 @@ def reference_text(doc_or_reference) -> str:
 
 def photogrammetry_reference_problem(root: str | Path, params: RegistrationParams) -> str:
     """Why the photogrammetry frame cannot be the reference with these settings ("" when it can)."""
-    from cloudet.data.photo_exclusions import excluded_photo_points
-    from cloudet.data.photo_matches import load_matches
-    from cloudet.data.photogrammetry import load_photogrammetry
 
     if not params.use_photogrammetry:
         return "the photogrammetry is not used (Use)"
@@ -183,7 +192,6 @@ def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
     """``photo`` starting (or, in the photogrammetry frame, held) at the similarity photogrammetry →
     the anchor scan's exported frame: the one the adjustment in use estimated, carried by the
     inverse of the anchor's transform (the matching's when that adjustment has none)."""
-    from cloudet.data.photo_matches import Similarity
 
     try:
         doc = load_registration(root)
@@ -191,7 +199,6 @@ def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
         doc = None
     S = photo.initial  # the matching's: photogrammetry → the frame of the adjustment it was matched in
     sim = ((doc or {}).get("photogrammetry") or {}).get("similarity")
-    from cloudet.data.photo_matches import matches_path
 
     try:  # matched since the adjustment in use (another CSV, other pairs): the matching's is the newer
         newer = matches_path(root).stat().st_mtime_ns > transforms_path(root).stat().st_mtime_ns
@@ -243,7 +250,6 @@ def adjustment_inputs(root: str | Path, params: RegistrationParams, *,
     accepted overlaps from the project, without the scans in ``exclude``
     and without the overlaps of ``exclude_edges`` (:class:`EdgeExclusion`; None: the project's record,
     ``registration/excluded_edges.json``)."""
-    from cloudet.data.files import project_reader
 
     with project_reader(root):
         return _read_adjustment_inputs(root, params, exclude, exclude_edges, require_overlaps)
@@ -306,7 +312,6 @@ def in_use(root: str | Path, params: RegistrationParams, name: str = ACTIVE_SOLU
         doc = None
     if not doc:
         return params, ()
-    from cloudet.data.settings import resolved_registration_fields
 
     names = {f.name for f in fields(PositionRegistrationParams)}
     saved = {k: v for k, v in resolved_registration_fields(root, doc.get("params") or {}).items() if k in names}

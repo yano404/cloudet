@@ -24,6 +24,10 @@ from __future__ import annotations
 
 import csv
 
+from cloudet.core.plyio import read_ply_xyz
+from cloudet.data.pose_files import load_pose_covariance
+from cloudet.data.scans import load_scans, resolve_cloud_path
+from cloudet.data.settings import load_settings
 from cloudet.data.exports import export_directory, identified_export, json_export, publish_exports
 from dataclasses import asdict, dataclass, field
 from functools import partial
@@ -32,7 +36,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.se3 import transform_rows
-from cloudet.core.pose_uncertainty import PoseCovariance, gap_pose_variance
+from cloudet.core.pose_uncertainty import PoseCovariance, gap_pose_variance, scan_block
 
 __all__ = ["OverlapCell", "OverlapResult", "check_overlap", "check_overlap_points", "local_planes",
            "voxel_key", "write_overlap"]
@@ -240,7 +244,6 @@ def _tilt(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, face_g
     # pose-induced differences of the cubes: j_k (ξ_B − ξ_A), j_k = [(c_k − o) × n0, n0]
     o = pose.origin
     J = np.array([np.r_[np.cross(c - o, n0), n0] for c in C])
-    from cloudet.core.pose_uncertainty import scan_block
 
     Q = scan_block(pose, a, a) + scan_block(pose, b, b) - scan_block(pose, a, b) - scan_block(pose, b, a)
     Cd = J @ Q @ J.T
@@ -254,8 +257,6 @@ def _tilt(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, face_g
 
 
 def _registered_cloud(root: Path, scan_id: str, pose: PoseCovariance) -> np.ndarray:
-    from cloudet.core.plyio import read_ply_xyz
-    from cloudet.data.scans import load_scans, resolve_cloud_path
 
     scan = next(s for s in load_scans(root).scans if s.id == scan_id)
     pts = read_ply_xyz(resolve_cloud_path(root, scan))
@@ -267,8 +268,6 @@ def check_overlap(root: str | Path, a: str, b: str, *, params=None, clouds: dict
     """The overlap check of scans ``a`` and ``b`` of a registered project (read only). ``params``:
     RegistrationParams (default: the project's; block_mm, overlap_mm); ``clouds``: registered-frame
     clouds already read, by scan id (filled with those read here)."""
-    from cloudet.data.settings import load_settings
-    from cloudet.data.pose_files import load_pose_covariance
 
     root = Path(root)
     params = params or load_settings(root).registration

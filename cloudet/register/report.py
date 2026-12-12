@@ -16,6 +16,8 @@ nothing is saved. Sections:
    Detect's independent one (``xyz_detect``), their in-face distance per
    scan (median, and the length of the mean vector: the part common to the
    scan) and every observation farther apart than 0.3 mm.
+
+Load the adjustment input and solver routines only for the diagnostics that use them.
 """
 
 from __future__ import annotations
@@ -26,8 +28,14 @@ from itertools import combinations
 from pathlib import Path
 
 import numpy as np
+from cloudet.data.layout import scan_dir
+from cloudet.data.mark_planes.files import scan_plane_docs
+from cloudet.data.markers import MarkerSet, load_markers
+from cloudet.data.registration_files import load_registration
+from cloudet.data.scans import ScanSet, load_scans
+from cloudet.data.settings import load_settings
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM
-from cloudet.core.se3 import rotate_vector
+from cloudet.core.se3 import apply, rotate_vector
 
 __all__ = ["centre_differences", "format_report", "registration_report"]
 
@@ -60,8 +68,6 @@ def centre_differences(markers) -> dict:
 
 
 def _not_exported(root: Path, scans) -> list[dict]:
-    from cloudet.data.mark_planes.files import scan_plane_docs
-    from cloudet.data.layout import scan_dir
     from cloudet.mark.sticker_table import sticker_table
 
     ids = [s.id for s in scans.enabled() if (scan_dir(root, s.id) / "planes").is_dir()]
@@ -93,12 +99,8 @@ def _not_exported(root: Path, scans) -> list[dict]:
 
 def registration_report(root: str | Path, params=None, *, previous: dict | None = None) -> dict:
     """The report (JSON-able) of the project's saved registration."""
-    from cloudet.data.settings import load_settings
-    from cloudet.data.markers import MarkerSet, load_markers
-    from cloudet.data.registration_files import load_registration
     from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, with_sticker_sigmas
     from cloudet.register.overlaps import load_edges
-    from cloudet.data.scans import load_scans
 
     root = Path(root)
     scans = load_scans(root)
@@ -167,8 +169,6 @@ def _sticker_residual_summary(observations, shared):
 
 def _leave_out_stickers(scans, markers, edges, centers, params, common):
     """Leave out each shared sticker and report its observations' residuals."""
-    from cloudet.core.se3 import apply
-    from cloudet.data.markers import MarkerSet
     from cloudet.register.adjust import AdjustOptions, adjust
     from cloudet.register.adjustment_inputs import held_classes
 
@@ -200,9 +200,6 @@ def _leave_out_stickers(scans, markers, edges, centers, params, common):
 
 def _sticker_only_pairs(reference, scans, markers, edges, common, seen):
     """Compare sticker-only adjustments of each pair with the saved reference."""
-    from cloudet.core.se3 import apply
-    from cloudet.data.markers import MarkerSet
-    from cloudet.data.scans import ScanSet
     from cloudet.register.adjust import adjust
 
     pp = []

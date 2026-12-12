@@ -49,6 +49,7 @@ def build_app_parser() -> argparse.ArgumentParser:
 
 
 def _run_app(args: argparse.Namespace) -> int:
+    # Import Qt only when launching the application window.
     try:
         from cloudet.gui.window import run
     except ImportError as e:

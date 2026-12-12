@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
+    # Load the record readers only when an object report is requested.
     from cloudet.register.object_inputs_view import ObjectReportInputs
 
 

@@ -1,4 +1,7 @@
-"""Observation linearization."""
+"""Observation linearization.
+
+Import the test distribution and solver helpers only for the observation test.
+"""
 
 from __future__ import annotations
 

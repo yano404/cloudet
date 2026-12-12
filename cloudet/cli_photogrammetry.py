@@ -1,4 +1,7 @@
-"""Cli photogrammetry."""
+"""Cli photogrammetry.
+
+Load matching, comparison and file readers only for their selected subcommand.
+"""
 
 from __future__ import annotations
 

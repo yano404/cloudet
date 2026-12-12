@@ -14,6 +14,9 @@ again (no new solve, nothing re-estimated). Read only: GUI-independent.
 from __future__ import annotations
 
 import numpy as np
+from cloudet.data.pose_files import pose_from_covariance_archive
+from cloudet.data.registration_files import perfect_photogrammetry_path
+from pathlib import Path
 
 __all__ = ["load_perfect_photogrammetry_pose", "perfect_photogrammetry_covariance"]
 
@@ -53,10 +56,7 @@ def perfect_photogrammetry_covariance(adjustment) -> np.ndarray | None:
 def load_perfect_photogrammetry_pose(root, reg: dict, pose):
     """The perfect-photogrammetry pose covariance saved with the registration ``reg`` (transforms.json's
     document; ``pose``: its PoseCovariance, for the transforms), or ``(None, why)``. Nothing is adjusted."""
-    from pathlib import Path
 
-    from cloudet.data.pose_files import pose_from_covariance_archive
-    from cloudet.data.registration_files import perfect_photogrammetry_path
 
     path = perfect_photogrammetry_path(Path(root))
     try:

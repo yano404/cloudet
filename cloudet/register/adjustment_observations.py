@@ -19,6 +19,8 @@ Frames: the adjustment solves about an origin ``o``, every frame shifted by −o
 the left in the shifted common frame; ``T`` (exported → common, shifted) and the markers ``X``
 (shifted) are the solution. A new kind (a plane seen by several scans: 3 numbers per scan, its offset
 along the normal and two tilts, with a surface error) is one more class here.
+
+The adjustment solver imports these observation types to construct its system.
 """
 
 from __future__ import annotations
@@ -29,15 +31,16 @@ import numpy as np
 
 from cloudet.data.markers import DEFAULT_CLASS
 from cloudet.core.se3 import (
-    rotate_scaled_covariance,
-    rotate_vector,
-    transform_point,
     adjoint_of,
     information_rank,
+    pose_from_shifted_frames,
     pose_in_shifted_frames,
     relative_pose_residual,
+    rotate_scaled_covariance,
+    rotate_vector,
     shift_information,
     skew,
+    transform_point,
     translate,
 )
 
@@ -255,7 +258,6 @@ class EdgeObservation(ObservationKind):
         target's exported frame about the edge's information origin p (there the information applies as
         given, and its rank is read reliably), only in the directions it observes; its covariance
         ``information⁻¹ / weight_scale``. None when a scan is not in ``b`` or the edge observes nothing."""
-        from cloudet.core.se3 import pose_from_shifted_frames
 
         if self.source not in b.T or self.target not in b.T:
             return None

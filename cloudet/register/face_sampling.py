@@ -1,4 +1,7 @@
-"""Identify the regions of a face visible in registered scans."""
+"""Identify the regions of a face visible in registered scans.
+
+Load the local geometry or fitting routine only when sampling the surface.
+"""
 
 from __future__ import annotations
 

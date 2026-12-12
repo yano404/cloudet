@@ -1,4 +1,7 @@
-"""Write plots for a face comparison."""
+"""Write plots for a face comparison.
+
+Load the plotting backend only when writing Review figures.
+"""
 
 from __future__ import annotations
 

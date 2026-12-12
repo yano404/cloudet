@@ -1,10 +1,14 @@
-"""Change an observation's use while preserving the other recorded inputs."""
+"""Change an observation's use while preserving the other recorded inputs.
+
+Load each input's write operation only when changing its use.
+"""
 
 from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
 
+from cloudet.data.markers import ChangedMeanwhile, MarkerSet, load_markers, markers_path, save_markers
 from cloudet.data.files import file_digest, project_writer
 
 __all__ = ["set_note", "set_use"]
@@ -75,8 +79,6 @@ def _set_cone(root, scan: str, name: str, *, use, note) -> str:
 
 def _set_sticker(root, scan: str, name: str, *, use, note, only_unused: bool = False) -> str:
     with project_writer(root):
-        from cloudet.data.markers import ChangedMeanwhile, MarkerSet, load_markers, markers_path
-        from cloudet.data.markers import save_markers
 
         path = markers_path(root)
         before = _file_digest(path)

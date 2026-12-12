@@ -1,9 +1,13 @@
-"""Overlap residuals."""
+"""Overlap residuals.
+
+Load the wider overlap analysis only when its points or face differences are requested.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import numpy as np
+from cloudet.data.scans import load_scans
 from cloudet.core.se3 import transform_rows
 from cloudet.register.constants import OVERLAP_CELL_MM as CELL_MM
 
@@ -93,7 +97,6 @@ def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict,
     """Every face shown's d with both placements ({named index: (d Solution, d ICP only)}), from the ICP's
     thinned clouds (read once into ``clouds``); ``cache`` keeps each (face, placement)'s d (:func:`face_d_key`)."""
     from cloudet.register.overlap_faces import cached_thinned_cloud, named_faces
-    from cloudet.data.scans import load_scans
 
     found = look.found
     shown = named_faces(found)

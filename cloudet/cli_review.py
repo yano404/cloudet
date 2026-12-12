@@ -1,4 +1,7 @@
-"""Command-line review of registered scans and saved Mark planes."""
+"""Command-line review of registered scans and saved Mark planes.
+
+Load the numerical comparison and plotting modules only for the selected review operation.
+"""
 
 from __future__ import annotations
 

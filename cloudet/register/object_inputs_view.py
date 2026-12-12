@@ -8,6 +8,15 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.layout import scan_dir
+from cloudet.data.mark_planes.files import scan_planes_folder
+from cloudet.data.mark_planes.paths import planes_dir
+from cloudet.data.markers import load_markers
+from cloudet.data.photo_matches import load_matches
+from cloudet.data.photo_tables import read_photogrammetry_csv
+from cloudet.data.photogrammetry import load_photogrammetry
+from cloudet.data.scans import load_scans
+from cloudet.data.settings import load_settings
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.files import capture_reads, content_digest
 from cloudet.data.mark_planes.reader import PlaneFiles
@@ -17,7 +26,7 @@ from cloudet.data.object_storage import load_objects
 from cloudet.data.references import load_references
 from cloudet.data.reference_tables import import_table
 from cloudet.data.input_versions import INPUTS, input_versions
-from cloudet.data.solutions import check_solution, load_solutions
+from cloudet.data.solutions import check_solution, load_solutions, runs_left_behind
 
 __all__ = ["ObjectReportInputs", "object_report_inputs", "register_planes"]
 
@@ -50,8 +59,6 @@ class ObjectReportInputs:
 
 
 def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
-    from cloudet.data.photo_tables import read_photogrammetry_csv
-    from cloudet.data.photogrammetry import load_photogrammetry
 
     if csv is not None:
         return {p.name: np.asarray(p.xyz, float) for p in read_photogrammetry_csv(csv)}, str(csv)
@@ -62,10 +69,6 @@ def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
 
 def register_planes(root: Path, *, plane_ids=None, scans=None):
     """Read the fitted planes of the enabled scans without recovering files."""
-    from cloudet.data.layout import scan_dir
-    from cloudet.data.mark_planes.files import scan_planes_folder
-    from cloudet.data.mark_planes.paths import planes_dir
-    from cloudet.data.scans import load_scans
 
     scans = load_scans(root) if scans is None else scans
     for scan in scans.enabled() if scans is not None else ():
@@ -78,8 +81,6 @@ def register_planes(root: Path, *, plane_ids=None, scans=None):
 
 def mark_planes(root: Path, *, values=None) -> list[MarkPlane]:
     """List the marked planes and their named markers and photogrammetry points."""
-    from cloudet.data.markers import load_markers
-    from cloudet.data.photo_matches import load_matches
 
     return [surface.mark for surface in
             read_mark_surfaces(root, load_markers(root), load_matches(root), values or RuleValues())]
@@ -144,8 +145,6 @@ def photogrammetry_similarity(root: Path):
 
 def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> ObjectReportInputs:
     """Read the persisted objects, points and solutions for the report."""
-    from cloudet.data.markers import load_markers
-    from cloudet.data.scans import load_scans
 
     root = Path(root)
     photo, photo_src = _photo(root, photo_csv)
@@ -178,7 +177,6 @@ def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None
         v.reference_notes.append(f"markers.json has {len(cones)} cone observations; {same} are the same as here "
                                  f"(1 µm), {len(cones) - same} not here or different")
     # solutions
-    from cloudet.data.solutions import runs_left_behind
 
     left = runs_left_behind(root) or (
         "Reading solutions from their original folder" if (Path(root) / "objects" / "runs").is_dir() else "")
@@ -194,7 +192,6 @@ def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None
 
 def object_report_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> ObjectReportInputs:
     """Use the face memberships explicitly recorded in the objects."""
-    from cloudet.data.settings import load_settings
 
     view = _read_object_report_inputs(root, photo_csv=photo_csv)
     view.problems = view.objects.problems()

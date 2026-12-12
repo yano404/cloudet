@@ -1,4 +1,7 @@
-"""Registration serialization."""
+"""Registration serialization.
+
+Load publication and photogrammetry diagnostics only for the solution record that uses them.
+"""
 
 from __future__ import annotations
 

@@ -1,12 +1,25 @@
-"""Name, keep and activate adjustment solutions and their input versions."""
+"""Name, keep and activate adjustment solutions and their input versions.
+
+Load the adjustment writer only when keeping or activating an existing adjustment.
+"""
 
 from __future__ import annotations
 
+import shutil
 import re
 from dataclasses import asdict
 from pathlib import Path
 
-from cloudet.data.registration_files import ACTIVE_SOLUTION
+from cloudet.data.overlap_exclusions import exclusions_doc
+from cloudet.data.registration_files import (
+    ACTIVE_SOLUTION,
+    covariance_path,
+    load_registration,
+    perfect_photogrammetry_path,
+    registration_dir,
+    require_converged_solution,
+    transforms_path,
+)
 from cloudet.data.files import project_writer, reserve_number
 from cloudet.data.records import edit_timestamp
 from cloudet.data.solutions import (
@@ -89,7 +102,6 @@ def solution_label(sid: str | None, names: dict) -> str:
 
 
 def next_solution_id(root: str | Path) -> str:
-    from cloudet.data.registration_files import registration_dir
 
     n = [int(m.group(1)) for r in load_solutions(root) if (m := _ID.match(r.id))]
     reg = registration_dir(root)
@@ -105,8 +117,6 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
     name. Returns (the solution, why the name was not given: "" when it was). ``versions``: the inputs' versions
     taken when the adjustment read them. The name is checked before anything is written."""
     with project_writer(root):
-        from cloudet.data.overlap_exclusions import exclusions_doc
-        from cloudet.data.registration_files import load_registration, transforms_path
         from cloudet.register.adjustment_inputs import observation_kinds
         from cloudet.register.results import save_registration
 
@@ -139,14 +149,7 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> SavedSolution | N
     its record marked as made before (its inputs' versions are not known). None when the one in use has a record
     or there is none."""
     with project_writer(root):
-        import shutil
 
-        from cloudet.data.registration_files import (
-            covariance_path,
-            load_registration,
-            perfect_photogrammetry_path,
-            transforms_path,
-        )
 
         doc = load_registration(root)
         if doc is None or measure_solution(root) != ACTIVE_SOLUTION:
@@ -173,7 +176,6 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> SavedSolution | N
 def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
     """A solution's adjustment (its kept transforms_<id>.json, checked to be the one its record names; ``ACTIVE_SOLUTION``:
     transforms.json)."""
-    from cloudet.data.registration_files import load_registration
 
     if sid == ACTIVE_SOLUTION:
         doc = load_registration(root)
@@ -195,7 +197,6 @@ def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
 def measure_solution(root: str | Path, sols=None) -> str | None:
     """The solution Measure uses: the one whose adjustment id transforms.json carries (``ACTIVE_SOLUTION``: there is one,
     without a record; None: there is none)."""
-    from cloudet.data.registration_files import load_registration
 
     try:
         doc = load_registration(root)
@@ -216,7 +217,6 @@ def use_in_measure(root: str | Path, sid: str) -> dict:
     """Make a solution the one Measure uses (transforms.json): the one before kept in previous/. Refused when its
     adjustment is not whole."""
     with project_writer(root):
-        from cloudet.data.registration_files import require_converged_solution
         from cloudet.register.results import use_kept
 
         if sid == ACTIVE_SOLUTION:

@@ -1,4 +1,7 @@
-"""Apply edits to objects from current project records."""
+"""Apply edits to objects from current project records.
+
+Load assignment and level-fitting logic only for edits involving that geometry.
+"""
 
 from pathlib import Path
 from dataclasses import replace

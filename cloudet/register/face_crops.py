@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 import numpy as np
+from cloudet.core.plyio import read_ply_xyz_in_box
 from cloudet.register.constants import (
     CROP_CHUNK_POINTS,
     GAP_CUBE_MM as CUBE_MM,
@@ -93,7 +94,6 @@ def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float
     """A scan's source points in the cube about ``centre`` (registered frame): from the scan's block
     cache (``blocks``: only the blocks meeting the cube) or through the whole file in chunks. Kept as
     float32 relative to the cube's centre in the cloud's frame (0.06 µm at 1 m)."""
-    from cloudet.core.plyio import read_ply_xyz_in_box
 
     path = Path(path)
     T = np.asarray(T, dtype=np.float64)
@@ -139,7 +139,6 @@ def read_slab(path: str | Path, scan: str, T: np.ndarray, origin, n, u, v, us, v
     """A scan's points within ±``band_mm`` of the plane (``origin``, normal ``n``) over u in ``us`` and v
     in ``vs`` (registered frame, mm): from its block cache, only the blocks the plane passes through;
     without one, through the whole file in chunks (only the slab's points are kept)."""
-    from cloudet.core.plyio import read_ply_xyz_in_box
 
     T = np.asarray(T, dtype=np.float64)
     R, t = T[:3, :3], T[:3, 3]

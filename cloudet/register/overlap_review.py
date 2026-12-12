@@ -1,4 +1,7 @@
-"""Find overlap surfaces and calculate Review in a specified placement."""
+"""Find overlap surfaces and calculate Review in a specified placement.
+
+Open the crop and surface readers only when an overlap or a face is requested for Review.
+"""
 
 from __future__ import annotations
 

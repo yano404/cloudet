@@ -1,4 +1,7 @@
-"""Command-line entry points for registration, overlap inspection and exclusions."""
+"""Command-line entry points for registration, overlap inspection and exclusions.
+
+Load adjustment, overlap and report implementations only for the requested operation.
+"""
 
 from __future__ import annotations
 

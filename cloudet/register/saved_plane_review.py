@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.settings import load_settings
 from cloudet.data.registration_files import transforms_path
 from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.core.pose_uncertainty import PlaneObservation, plane_pair_gap
@@ -95,7 +96,6 @@ def evaluate_faces(
     along the normal and its breakdown (see the module docstring), from the
     project's saved registration. ``params``: RegistrationParams (default:
     the project's settings); ``face_sigma_mm`` defaults to its ``face_sigma_mm``."""
-    from cloudet.data.settings import load_settings
 
     root = Path(root)
     params = params or load_settings(root).registration
@@ -106,6 +106,7 @@ def evaluate_faces(
     perfect = None
     reg = load_payload(transforms_path(root), TRANSFORMS)
     if params.use_photogrammetry and (reg.get("photogrammetry") or {}).get("points"):
+        # Load the saved pose uncertainty only when evaluating the planes with an adjustment.
         from cloudet.register.photo_share import load_perfect_photogrammetry_pose
 
         perfect, why = load_perfect_photogrammetry_pose(root, reg, pose)  # saved with the adjustment

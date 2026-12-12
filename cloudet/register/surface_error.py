@@ -1,4 +1,7 @@
-"""Estimate surface error from overlapping faces and from single-scan regions."""
+"""Estimate surface error from overlapping faces and from single-scan regions.
+
+Load the adjustment inputs only when estimating error from selected observations.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +9,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
 import numpy as np
+from cloudet.data.settings import load_settings
 from cloudet.core.plane_uncertainty import delta_from_gaps, region_offsets
 from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
 from cloudet.core.pose_uncertainty import PlaneObservation, PoseCovariance, plane_pair_gap
@@ -89,7 +93,6 @@ def estimate_delta(
     out, said). Normals are fitted with either sign, so a plate's two sides
     closer than ``max_gap_mm`` would pass as one face: keep it below the
     thickness of such plates."""
-    from cloudet.data.settings import load_settings
 
     root = Path(root)
     params = params or load_settings(root).registration

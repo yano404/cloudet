@@ -2,6 +2,8 @@
 
 Each scan is fitted independently in the shared grid. Smoothly connected cells form planes,
 cylinders or unclassified surfaces. The points and information are read from the cached overlap.
+
+Load the spatial or fitting backend only for the points and shapes this operation needs.
 """
 
 from __future__ import annotations
@@ -11,6 +13,9 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.cloud_identity import cloud_identity
+from cloudet.data.files import read_json
+from cloudet.data.scans import resolve_cloud_path
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.register.constants import (
     OVERLAP_CELL_MM as CELL_MM,
@@ -64,10 +69,7 @@ class FacesFound:
 def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=None):
     """(the ICP's thinned cloud of ``scan``, why not): the cloud only when its cache is there and is of the scan's
     cloud file now. Nothing is written (the cloud's identity is read without remembering it)."""
-    from cloudet.data.cloud_identity import cloud_identity
-    from cloudet.data.files import read_json
     from cloudet.register.overlap_cache import same_cloud
-    from cloudet.data.scans import resolve_cloud_path
 
     root = Path(root)
     npy, meta = registration_points_paths(root, scan.id, voxel_mm)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import numpy as np
+from cloudet.data.photo_matches import Similarity
 from cloudet.core.se3 import rotate_scaled_covariance, rotate_point_blocks, skew, so3_exp
 from cloudet.register.observation_linearization import (
     Linear,
@@ -139,8 +140,8 @@ class PhotogrammetryObservations(ObservationKind):
         return G
 
     def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
+        # The adjustment solver imports this observation model to construct its system.
         from cloudet.register.adjust import PhotoResidual, PhotoResult
-        from cloudet.data.photo_matches import Similarity
 
         if not self.k:
             ctx["photogrammetry"] = PhotoResult(self.initial, np.zeros((0, 0)), np.zeros(3), [], self.unused)

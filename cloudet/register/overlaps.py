@@ -403,8 +403,8 @@ def _compute_pair(source, target, source_points, target_points, params):
 
 
 def _prepare_review_blocks(root, scans, edges, progress, cancelled):
+    # Load the block-cache builder only when preparing point blocks for Review.
     from cloudet.data.block_cache import build_blocks, load_blocks
-    from cloudet.data.scans import resolve_cloud_path
 
     needed = {scan for pair, edge in edges.records.items() if edge.result is not None for scan in pair}
     for scan_id, scan in scans.items():
