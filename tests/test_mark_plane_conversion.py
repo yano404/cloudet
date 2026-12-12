@@ -15,10 +15,11 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.mark_plane_conversion import convert_mark_planes, unassigned_markers
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
-from cloudet.data.object_storage import objects_path
+from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.previous_mark_records import MARK_CONVERSION_INDEX, old_mark_work
 from cloudet.data.project_updates import recover_project_update
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.register.object_inputs_view import mark_planes
 from survey_testbed import fixed_adjustment, picked_project
 
 
@@ -85,6 +86,43 @@ def test_marker_links_follow_the_supporting_plane(previous_project):
     assert (marker["plane_id"], marker["circle_index"], marker["note"]) == (2, 4, "p2/cir4; kept")
 
 
+@pytest.fixture
+def named_groups(previous_project):
+    root, scan = previous_project
+    for number, name in ((2, "Survey fit D"), (4, "Panel edge")):
+        path = scan / "groups" / f"group_{number:03d}.json"
+        doc = json.loads(path.read_bytes())
+        path.write_text(json.dumps(dict(doc, name=name)))
+    return root, scan
+
+
+def test_report_lists_inherited_names(named_groups, capsys):
+    root, _ = named_groups
+    assert main(["convert-project", str(root)]) == 0
+    rows = [(entry["group"], entry["fit"], entry["plane"])
+            for entry in load_payload(root / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION)["converted"]]
+    assert rows == [
+        ("Survey fit D", 0, "Survey fit D"), ("Panel edge", 0, "Panel edge"),
+        ("Survey fit D", 1, "Survey fit D p1"),
+    ]
+    assert "a\tSurvey fit D\t1\tSurvey fit D p1" in capsys.readouterr().out
+
+
+def test_the_measure_source_label_inherits_the_group_name(named_groups):
+    root, _ = named_groups
+    convert_mark_planes(root)
+
+    source, = load_objects(root).face("face").sources
+    assert source.label() == "a: Mark plane Survey fit D p1"
+
+
+def test_the_register_plane_listing_inherits_group_names(named_groups):
+    root, _ = named_groups
+    convert_mark_planes(root)
+
+    assert [mark.plane for mark in mark_planes(root)] == ["Survey fit D", "Panel edge", "Survey fit D p1"]
+
+
 def test_object_link_fingerprint_follows_the_converted_record(previous_project):
     root, scan = previous_project
     convert_mark_planes(root)
@@ -114,6 +152,19 @@ def test_converted_project_is_left_alone(previous_project):
     assert convert_mark_planes(root) == ()
     assert not old_mark_work(root)
     assert all(entry.stat().st_mtime_ns == stamp for entry, stamp in records.items())
+
+
+def test_a_converted_plane_keeps_its_edited_name(named_groups):
+    from cloudet.data.formats import MARK_PLANE
+
+    root, scan = named_groups
+    convert_mark_planes(root)
+    plane = scan / "planes" / "plane_001.json"
+    edited = load_payload(plane, MARK_PLANE)
+    store_payload(plane, MARK_PLANE, dict(edited, name="Edited panel"), root=root)
+
+    assert convert_mark_planes(root) == ()
+    assert load_payload(plane, MARK_PLANE)["name"] == "Edited panel"
 
 
 def test_finishing_an_earlier_conversion_moves_only_the_old_folder(previous_project):

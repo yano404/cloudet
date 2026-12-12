@@ -48,8 +48,8 @@ class PlaneConversion:
 
     @property
     def name(self):
-        """Use the plane number as the initial visible name."""
-        return f"p{self.plane_id}"
+        """Return the name written to the new plane record."""
+        return self.data["name"]
 
 
 def partition_fitted_groups(groups):
@@ -59,8 +59,8 @@ def partition_fitted_groups(groups):
         fits, circles = _partition(group.doc.get("fit") or {})
         ordered = sorted(fits)
         first, *remaining = ordered
-        prepared.append((group, first, fits[first], circles[first], bool(remaining)))
-        additional.extend((group, index, fits[index], circles[index], True) for index in remaining)
+        prepared.append((group, first, fits[first], circles[first], bool(remaining), True))
+        additional.extend((group, index, fits[index], circles[index], True, False) for index in remaining)
     return tuple(_converted(number, *entry) for number, entry in enumerate((*prepared, *additional)))
 
 
@@ -88,17 +88,23 @@ def _partition(fit):
     return fits, circles
 
 
-def _converted(number, group, index, geometry, circles, split_points):
+def _converted(number, group, index, geometry, circles, split_points, first):
+    default_name = f"G{group.gid}"
+    old_name = str(group.doc.get("name", default_name))
+    if old_name == default_name:
+        name = f"p{number}"
+    else:
+        name = old_name if first else f"{old_name} p{index}"
     data = {key: value for key, value in group.doc.items()
             if key not in {"group_id", "name", "fit", "ply_file", "indices_file", "files", "version"}}
-    data.update(plane_id=number, name=f"p{number}", fit={"plane": geometry, "circles": circles})
+    data.update(plane_id=number, name=name, fit={"plane": geometry, "circles": circles})
     circle_inliers = {
         marker["circle_index"]: path
         for marker in circles
         if (path := group.inliers.get(("circles", marker["circle_index"]))) is not None
     }
     return PlaneConversion(
-        number, group.gid, index, str(group.doc.get("name", f"G{group.gid}")),
+        number, group.gid, index, old_name,
         data, group.source, group.ply, group.indices, group.inliers.get(("planes", index)), circle_inliers, split_points,
     )
 
@@ -164,7 +170,9 @@ def _has_reference_backup(root):
 def _previous_conversion_matches(scan, directory, rows, report):
     """Verify every old fit against both the report and its published plane."""
     recorded = [entry for entry in report.get("converted", ()) if entry["scan"] == scan]
-    return recorded == _scan_mapping(scan, rows) and all(_matching_plane(directory, row) for row in rows)
+    mapping = _scan_mapping(scan, rows)
+    numbered = [dict(entry, plane=f"p{row.plane_id}") for entry, row in zip(mapping, rows)]
+    return recorded in (mapping, numbered) and all(_matching_plane(directory, row) for row in rows)
 
 
 def _matching_plane(directory, row):
