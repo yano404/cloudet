@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 
 import numpy as np
 import pytest
 
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-from cloudet.mark.stickers import detect_marker_point, merge_stickers, rim_check, select_features
+from cloudet.mark.stickers import StickerCircle, detect_marker_point, merge_stickers, rim_check, select_features
 from support import sticker_observations
 from sticker_testbed import STICKER_RADIUS_MM, sticker_circle, dot_record, _lined_sticker
 
@@ -99,6 +100,57 @@ def test_a_sticker_set_not_used_stays_so_while_its_measurement_is_unchanged(tmp_
     o = next(o for o in third.markers if o.xyz == (0.0, 0.2, 0.3))
     assert o.use and o.note == "face/cir0"
     assert any("no longer" in w and first.marker in w for w in third.warnings)
+
+
+@pytest.fixture
+def excluded_observation():
+    circle = StickerCircle(
+        scan="a", name=None, center=(0., 0., 0.3), normal=(0., 0., 1.), offset_mm=0.3,
+        fit_sigma_mm=0.01, source="p1/cir0", face_xyz=(0., 0., 0.), plane_id=1, circle_index=0,
+    )
+    prior = merge_stickers([circle]).markers
+    return circle, MarkerSet([replace(prior.observations[0], use=False, note="Rejected by hand")])
+
+
+def test_exclusion_follows_the_same_dot_after_merge(excluded_observation):
+    circle, previous = excluded_observation
+    merged = replace(circle, plane_id=2, circle_index=3, source="p2/cir3")
+
+    result = merge_stickers([merged], previous)
+
+    observation = result.by_circle[("a", 2, 3)]
+    assert (observation.marker, observation.use, observation.note) == ("S001", False, "Rejected by hand")
+
+
+def test_moved_dot_does_not_inherit_the_previous_exclusion(excluded_observation):
+    circle, previous = excluded_observation
+    moved = replace(circle, center=(0., 0.2, 0.3), face_xyz=(0., 0.2, 0.))
+
+    result = merge_stickers([moved], previous)
+
+    assert result.by_circle[("a", 1, 0)].use
+    assert "no longer set not used" in " ".join(result.warnings)
+
+
+def test_coincident_new_circles_report_an_ambiguous_exclusion(excluded_observation):
+    circle, previous = excluded_observation
+    left = replace(circle, plane_id=2, circle_index=4, source="p2/cir4")
+    right = replace(circle, plane_id=3, circle_index=5, source="p3/cir5")
+
+    result = merge_stickers([left, right], previous)
+
+    assert all(row.use and row.marker != "S001" for row in result.markers)
+    assert "S001: several observations give the same point" in " ".join(result.warnings)
+
+
+def test_same_circle_has_priority_when_two_circles_share_a_dot(excluded_observation):
+    circle, previous = excluded_observation
+    second = replace(circle, plane_id=3, circle_index=4, source="p3/cir4")
+
+    result = merge_stickers([second, circle], previous)
+
+    assert not result.by_circle[("a", 1, 0)].use
+    assert result.by_circle[("a", 3, 4)].use
 
 
 def test_a_sticker_of_an_older_file_is_not_kept_unused_by_the_export(tmp_path):

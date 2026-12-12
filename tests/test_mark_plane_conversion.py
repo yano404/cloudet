@@ -38,7 +38,9 @@ def _old_group(scan, number, heights, *, marker=False, old_coefficients=False):
         coefficients = {"abcd": [0, 0, 1, -height]} if old_coefficients else {"normal": [0, 0, 1], "d": -height}
         fits.append({"plane_index": index, **coefficients, "inlier_indices_file": attachment})
     circles = ([{"circle_index": 4, "support_plane_index": 1, "center": [0, 0, heights[1]],
-                 "normal": [0, 0, 1], "diameter_mm": 20.32}] if marker else [])
+                 "normal": [0, 0, 1], "diameter_mm": 20.32,
+                 "dot": {"face_xyz": [0, 0, heights[1]], "height_mm": 0.15, "normal": [0, 0, 1]}}]
+               if marker else [])
     record.write_text(json.dumps({"version": 2, "group_id": number, "name": f"G{number}",
                                   "num_points": len(points), "fit": {"planes": fits, "circles": circles}}))
     return record
@@ -53,7 +55,7 @@ def previous_project(tmp_path):
     markers = markers_path(tmp_path)
     markers.parent.mkdir(exist_ok=True)
     markers.write_text(json.dumps({"version": 3, "observations": [
-        {"scan": "a", "marker": "S001", "xyz": [0, 0, 1.2], "class": "sticker", "note": "G2/cir4; kept"},
+        {"scan": "a", "marker": "S001", "xyz": [0, 0, 1.35], "class": "sticker", "note": "G2/cir4; kept"},
     ]}))
     objects = objects_path(tmp_path)
     objects.parent.mkdir(exist_ok=True)

@@ -353,18 +353,20 @@ def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_save
     write_saved_features(scan_dir(root, "scan_6"), [sticker_feature(0, (100.9, 0.2, 0.0))])
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (100.0, 0.0, 0.0))])
     export_markers(root, sticker_table(root, ["scan_5", "scan_6"])[1])
-    before = sorted((o.scan, o.marker) for o in load_markers(root).observations)
-    assert before == [("scan_5", "S001"), ("scan_6", "S001")]
+    before = {o.scan: o for o in load_markers(root).observations}
+    assert {scan: row.marker for scan, row in before.items()} == {"scan_5": "S001", "scan_6": "S001"}
     sorted((scan_dir(root, "scan_6") / "planes").glob("*.json"))[0].write_text("{ not json")
     rows, merged = sticker_table(root, ["scan_5", "scan_6"])
     assert any("scan_6: plane" in w and "kept as they are" in w for w in merged.warnings), merged.warnings
-    assert sorted((o.scan, o.marker) for o in merged.markers.observations) == before
+    assert {o.scan: o for o in merged.markers.observations} == before
     window = open_mark(root)
     open_scan(window, "scan_5")
     replace_groups(window, [{"id": 0, "name": "p0", "indices": np.arange(10),
                        "fit": {"plane": plane_fit_record(), "circles": [sticker_feature(0, (100.2, 0.0, 0.0))]}}])
     window.stickers.save_all_scans()
-    assert sorted((o.scan, o.marker) for o in load_markers(root).observations) == before
+    after = {o.scan: o for o in load_markers(root).observations}
+    assert after["scan_6"] == before["scan_6"]
+    assert after["scan_5"].marker == "S002"
     bak = markers_path(root).with_name("markers.json.bak")
     kept = bak.read_bytes()
     window.stickers.save_all_scans()  # nothing changed: neither markers.json nor its .bak is written

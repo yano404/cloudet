@@ -1,6 +1,5 @@
 """Partition the stored fits and marker attachments from older Mark records."""
 
-from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -15,7 +14,8 @@ from cloudet.data.formats import MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJ
 from cloudet.data.layout import SCANS_SUBDIR
 from cloudet.data.mark_planes.paths import file_name, plane_record_name, planes_dir
 from cloudet.data.mark_planes.reader import read_plane_record
-from cloudet.data.marker_types import marker_point
+from cloudet.data.marker_types import circle_key, marker_point
+from cloudet.data.sticker_correspondence import StickerPoint, correspond_stickers
 from cloudet.data.markers import markers_path
 from cloudet.data.object_face_records import stored_object_faces
 from cloudet.data.object_storage import objects_path
@@ -27,7 +27,6 @@ from cloudet.data.project_updates import project_update, recover_project_update
 
 
 _BACKUP = ".before-mark-plane-conversion"
-_MARKER_CENTRE_MATCH_MM = 0.001  # Only coincident centres disambiguate duplicate marker labels.
 _FIRST_GENERATION = 1  # First published set of attachments belonging to each plane.
 _GROUP_NUMBER = re.compile(r"G[0-9]+")
 
@@ -261,27 +260,31 @@ def _fitted_region(row, record):
     return points, fitted
 
 
+@dataclass(frozen=True)
+class _ConvertedCircle:
+    point: StickerPoint
+    plane_id: int
+    circle_index: int
+    old_label: str
+    new_label: str
+
+
 def _converted_references(root, sources):
-    names, ids, markers = {}, {}, defaultdict(list)
+    names, ids, circles = {}, {}, []
     for scan, (directory, rows) in sources.items():
         for row in rows:
             names[scan, row.old_name, row.old_fit_index] = row.name
             ids[scan, row.old_group_id, row.old_fit_index] = row, directory / plane_record_name(row.plane_id)
             for marker in row.data["fit"]["circles"]:
-                label = f"cir{marker['circle_index']}"
-                markers[scan, f"{row.old_name}/{label}"].append(
-                    (row.plane_id, marker["circle_index"], f"{row.name}/{label}", marker_point(marker)))
+                index = marker["circle_index"]
+                point = StickerPoint(scan, marker_point(marker), circle_key(scan, row.old_group_id, index))
+                circles.append(_ConvertedCircle(point, row.plane_id, index,
+                                                f"{row.old_name}/cir{index}", f"{row.name}/cir{index}"))
     paths, unresolved = {}, []
     path = markers_path(root)
     if path.is_file():
         document = load_payload(path, MARKERS)
-        for row in document.get("observations", ()):
-            unassigned = _move_marker_ref(row, markers)
-            if unassigned:
-                row.pop("plane_id", None)
-                row.pop("circle_index", None)
-                unresolved.append({"scan": row["scan"], "marker": row["marker"], "source": unassigned,
-                                   "reason": "could not assign the marker by its centre"})
+        unresolved = _move_marker_refs(document.get("observations", ()), sources, circles)
         paths[path] = MARKERS, document
     path = objects_path(root)
     if path.is_file():
@@ -293,39 +296,30 @@ def _converted_references(root, sources):
     return paths, unresolved
 
 
-def _move_marker_ref(row, markers):
-    if row.get("class") != "sticker":
-        return
-    matched = {}
-    for field in ("source", "note"):
-        value = row.get(field)
-        if not isinstance(value, str):
-            continue
-        label, separator, comment = value.partition(";")
-        candidates = markers.get((row.get("scan"), label), ())
-        if not candidates:
-            continue
-        possible = candidates if len(candidates) == 1 else [
-            candidate for candidate in candidates
-            if _same_marker_centre(row.get("xyz"), candidate[3])
-        ]
-        if len(possible) != 1:
-            return label
-        plane, circle, target, _centre = possible[0]
-        matched[field] = plane, circle, target + separator + comment
-    if len({entry[:2] for entry in matched.values()}) > 1:
-        return row.get("source") or row.get("note")
-    for field, (plane, circle, name) in matched.items():
-        row.update(plane_id=plane, circle_index=circle)
-        row[field] = name
-    return None
-
-
-def _same_marker_centre(observed, fitted):
-    if observed is None or fitted is None:
-        return False
-    observed, fitted = np.asarray(observed, dtype=float), np.asarray(fitted, dtype=float)
-    return observed.shape == fitted.shape == (3,) and np.linalg.norm(observed - fitted) <= _MARKER_CENTRE_MATCH_MM
+def _move_marker_refs(observations, sources, circles):
+    previous = [row for row in observations if row.get("class") == "sticker" and row.get("scan") in sources]
+    points = [StickerPoint(row["scan"], row.get("xyz"),
+                           circle_key(row["scan"], row.get("plane_id"), row.get("circle_index")))
+              for row in previous]
+    matches = correspond_stickers(points, [circle.point for circle in circles])
+    for current, old in matches.previous_by_current.items():
+        circle, row = circles[current], previous[old]
+        row.update(plane_id=circle.plane_id, circle_index=circle.circle_index)
+        for field in ("source", "note"):
+            label, separator, comment = str(row.get(field) or "").partition(";")
+            if label == circle.old_label:
+                row[field] = circle.new_label + separator + comment
+    matched = set(matches.previous_by_current.values())
+    unresolved = []
+    for index, row in enumerate(previous):
+        if index not in matched:
+            row.pop("plane_id", None)
+            row.pop("circle_index", None)
+            reason = ("several observations give the same point" if index in matches.ambiguous_previous
+                      else "could not assign the marker by its centre")
+            unresolved.append({"scan": row["scan"], "marker": row["marker"],
+                               "source": row.get("source") or row.get("note") or row["marker"], "reason": reason})
+    return unresolved
 
 
 def unassigned_markers(root):

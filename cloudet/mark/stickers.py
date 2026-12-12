@@ -26,12 +26,14 @@ different scans closer than ``match_mm`` are the same sticker.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Callable, Iterable
 
 import numpy as np
 
-from cloudet.data.marker_types import marker_point
-from cloudet.mark.constants import FEW_DOT_POINTS, MATCH_MM, RIM_MAX_MOVE_MM, SAME_POINT_MM
+from cloudet.data.marker_types import circle_key, marker_point
+from cloudet.data.sticker_correspondence import StickerPoint, correspond_stickers
+from cloudet.mark.constants import FEW_DOT_POINTS, MATCH_MM, RIM_MAX_MOVE_MM
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
 from cloudet.data.markers import STICKER_CLASS, MarkerSet, Observation
 
@@ -238,25 +240,12 @@ def _opt_float(v) -> float | None:
 def _previous_names(
     circles: list[StickerCircle],
     names: list[str | None],
-    previous: list[Observation],
+    was: list[str | None],
     P: np.ndarray,
     match_mm: float,
-) -> tuple[list[str | None], list[str | None]]:
-    """``(names, was)``: ``was`` is each circle's name in the previous export
-    (its scan's sticker at the same point, within ``match_mm``), and unnamed
-    circles keep it, so names stay stable from one export to the next. A
-    name given by hand that is a previous name means that sticker (names win
-    over positions): the previous owner keeps it too. Circles of different
-    scans at one point (within ``match_mm``) are one sticker: when they kept
-    different names, the one given by hand near them, else the smallest, is
-    used. Every change from ``was`` is warned by :func:`merge_stickers`."""
-    out, was = list(names), []
-    for i, c in enumerate(circles):
-        cand = [(float(np.linalg.norm(np.asarray(o.xyz) - P[i])), o.marker) for o in previous if o.scan == c.scan]
-        cand = [x for x in cand if x[0] <= match_mm]
-        was.append(min(cand)[1] if cand else None)
-        if out[i] is None:
-            out[i] = was[i]
+) -> list[str | None]:
+    """Keep confirmed names, sharing one name for a sticker seen in several scans."""
+    out = [name if name is not None else old for name, old in zip(names, was)]
     for i in [i for i in range(len(circles)) if names[i] is None and out[i] is not None]:
         near = [j for j in range(len(circles)) if circles[j].scan != circles[i].scan
                 and out[j] is not None and np.linalg.norm(P[j] - P[i]) <= match_mm]
@@ -264,7 +253,7 @@ def _previous_names(
         others = by_hand or sorted({out[j] for j in near} | {out[i]})
         if others and others[0] != out[i]:
             out[i] = others[0]
-    return out, was
+    return out
 
 
 def merge_stickers(
@@ -288,9 +277,6 @@ def merge_stickers(
     kept = [] if existing is None else [
         o for o in existing.observations if not (o.kind == STICKER_CLASS and o.scan in replaced)
     ]
-    unused = [] if existing is None else [
-        o for o in existing.observations if o.scan in replaced and _kept_unused(o)
-    ]
     explicit = {c.name for c in circles if c.name}
     previous = [] if existing is None else [
         o for o in existing.observations if o.kind == STICKER_CLASS and o.scan in replaced
@@ -303,7 +289,13 @@ def merge_stickers(
     names: list[str | None] = [c.name for c in circles]
     auto = [n is None for n in names]
     centers = np.array([c.center for c in circles], dtype=np.float64).reshape(-1, 3)
-    names, previous_names = _previous_names(circles, names, previous, centers, match_mm)
+    matches = correspond_stickers(
+        [StickerPoint(o.scan, o.xyz, o.circle_key) for o in previous],
+        [StickerPoint(c.scan, c.center, circle_key(c.scan, c.plane_id, c.circle_index)) for c in circles],
+    )
+    inherited = {index: previous[old] for index, old in matches.previous_by_current.items()}
+    previous_names = [inherited[index].marker if index in inherited else None for index in range(len(circles))]
+    names = _previous_names(circles, names, previous_names, centers, match_mm)
     _name_new_stickers(circles, names, auto, centers, used_names, warnings, match_mm=match_mm, warn_mm=warn_mm,
                        prefix=prefix)
     warnings += _fitted_twice(circles, centers, match_mm)
@@ -311,15 +303,17 @@ def merge_stickers(
         if old_name is not None and name != old_name:
             warnings.append(f"{circle.scan} {circle.source}: was {old_name}, now {name}")
 
-    observations, by_name, still_unused = _sticker_observation_list(circles, names, unused, sigma_mm, warnings)
+    observations, by_name = _sticker_observation_list(circles, names, inherited, sigma_mm, warnings)
     rows = _sticker_rows(circles, by_name, centers, auto, warnings, match_mm=match_mm)
     sigma_default = None if existing is None else existing.sigma_mm
-    for index, observation in enumerate(unused):
-        if index not in still_unused:
-            warnings.append(
-                f"{observation.scan} {observation.marker}: was not used ({observation.note}); no circle of this export gives the "
-                "same point any more (measured again or removed), so it is no longer set not used"
-            )
+    matched = set(matches.previous_by_current.values())
+    for index, observation in enumerate(previous):
+        if index in matches.ambiguous_previous:
+            warnings.append(f"{observation.scan} {observation.marker}: several observations give the same point; "
+                            "the previous name and use decision were not carried over")
+        elif index not in matched and _kept_unused(observation):
+            warnings.append(f"{observation.scan} {observation.marker}: was not used ({observation.note}); no circle "
+                            "gives the same point any more, so it is no longer set not used")
     by_circle = {o.circle_key: o for o in observations if o.circle_key is not None}
     return StickerMerge(MarkerSet(kept + observations, sigma_mm=sigma_default), rows, warnings, by_circle)
 
@@ -384,50 +378,44 @@ def _fitted_twice(circles, P, match_mm) -> list[str]:
     return warnings
 
 
-def _sticker_observation_list(circles, names, unused, sigma_mm, warnings):
-    """One observation per circle (kept not used when a not-used sticker of the earlier file gives
-    the same point); returns (observations, circle indices by name, the not-used kept)."""
-    new = []
-    by_name: dict[str, list[int]] = {}
-    still_unused: set[int] = set()
-    for i, c in enumerate(circles):
-        by_name.setdefault(names[i], []).append(i)
-        was = _previously_unused(c, unused, still_unused)
-        if was is not None:
-            still_unused.add(was)
-            warnings.append(f"{c.scan} {c.source} {names[i]}: kept not used ({unused[was].note})")
-        new.append(
-            Observation(
-                scan=c.scan,
-                marker=names[i],
-                xyz=c.center,
-                use=was is None,
-                sigma_mm=sigma_mm,
-                note=c.source if was is None else unused[was].note,
-                kind=STICKER_CLASS,
-                normal=c.normal,
-                offset_mm=c.offset_mm,
-                fit_sigma_mm=c.fit_sigma_mm,
-                face_xyz=c.face_xyz,
-                offset_n=c.offset_n,
-                offset_sigma_mm=c.offset_sigma_mm,
-                xyz_detect=c.center_detect,
-                plane_id=c.plane_id,
-                circle_index=c.circle_index,
-            )
-        )
-    return new, by_name, still_unused
+def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings):
+    """Write fresh fit values while keeping decisions about the same measurement."""
+    observations = []
+    by_name = {}
+    for index, (circle, name) in enumerate(zip(circles, names)):
+        by_name.setdefault(name, []).append(index)
+        old = inherited.get(index)
+        keep_excluded = old is not None and _kept_unused(old)
+        if keep_excluded:
+            warnings.append(f"{circle.scan} {circle.source} {name}: kept not used ({old.note})")
+        observations.append(Observation(
+            scan=circle.scan,
+            marker=name,
+            xyz=circle.center,
+            use=not keep_excluded,
+            sigma_mm=sigma_mm,
+            note=_observation_note(old, circle, keep_excluded),
+            source="" if old is None else old.source,
+            kind=STICKER_CLASS,
+            normal=circle.normal,
+            offset_mm=circle.offset_mm,
+            fit_sigma_mm=circle.fit_sigma_mm,
+            face_xyz=circle.face_xyz,
+            offset_n=circle.offset_n,
+            offset_sigma_mm=circle.offset_sigma_mm,
+            xyz_detect=circle.center_detect,
+            plane_id=circle.plane_id,
+            circle_index=circle.circle_index,
+        ))
+    return observations, by_name
 
 
-def _previously_unused(circle, unused, kept):
-    candidates = [(index, obs) for index, obs in enumerate(unused)
-                  if index not in kept and obs.scan == circle.scan
-                  and max(abs(a - b) for a, b in zip(obs.xyz, circle.center)) <= SAME_POINT_MM]
-    source = (circle.scan, circle.plane_id, circle.circle_index)
-    matching = [index for index, observation in candidates if observation.circle_key == source]
-    if not matching:
-        matching = [index for index, observation in candidates if observation.circle_key is None]
-    return matching[0] if len(matching) == 1 else None
+def _observation_note(old, circle, keep_excluded):
+    if old is None or not old.note or (not old.use and not keep_excluded):
+        return circle.source
+    if keep_excluded or not re.fullmatch(r".+/cir[0-9]+", old.note):
+        return old.note
+    return circle.source
 
 
 def _sticker_rows(circles, by_name, P, auto, warnings, *, match_mm) -> list[dict]:

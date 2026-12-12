@@ -9,9 +9,6 @@ RIM_MAX_MOVE_MM = 1.0
 # Scan-line spacing above which sticker evidence is sparse (mm).
 SPARSE_LINES_MM = 0.8
 
-# Distance for treating sticker detections as coincident (mm).
-SAME_POINT_MM = 1e-6
-
 # Minimum sticker dot points before reporting sparse evidence.
 FEW_DOT_POINTS = 30
 
