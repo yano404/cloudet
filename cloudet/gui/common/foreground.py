@@ -21,6 +21,7 @@ class Foreground:
     def put(self, name, actor):
         """Transfer an actor into the foreground layer."""
         if self.renderer is None:
+            # Load VTK only when drawing into a real scene.
             from vtkmodules.vtkRenderingCore import vtkRenderer
 
             self.renderer = vtkRenderer()
@@ -45,6 +46,7 @@ class Foreground:
 
     def labelled_mark(self, name, point, colour, label, symbol, radius):
         """Draw a fixed-size glyph with a label offset from its world position."""
+        # Geometry bindings are only needed once a view draws these marks.
         from pyvista import Color, PolyData, lines_from_points
 
         white = (1., 1., 1.)
@@ -66,6 +68,7 @@ class Foreground:
         self.label(f"{name}-label", point, label, (int(radius) + 3, int(radius) // 2))
 
     def _glyph(self, shape, point, name, colour, width):
+        # Keep the VTK actor dependency within the drawing path.
         from vtkmodules.vtkRenderingCore import vtkActor2D, vtkPolyDataMapper2D
 
         mapper = vtkPolyDataMapper2D()
@@ -82,6 +85,7 @@ class Foreground:
 
     def label(self, name, point, label, offset, colour=None):
         """Anchor a label in world coordinates with a screen-space offset."""
+        # Keep the VTK actor dependency within the drawing path.
         from vtkmodules.vtkRenderingCore import vtkBillboardTextActor3D
 
         text = vtkBillboardTextActor3D()

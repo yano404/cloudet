@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt
-from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QTabBar, QToolTip, QWidget
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QApplication, QDockWidget, QFrame, QMainWindow, QScrollArea, QTabBar, QToolTip, QWidget
 
 __all__ = ["LAYOUT_VERSION", "DockSet", "layout_settings"]
 
@@ -61,8 +62,6 @@ class DockSet:
         widens or heightens the window beyond 1240×700, it scrolls."""
         d = QDockWidget(title, self.window)
         if scroll:
-            from PySide6.QtWidgets import QFrame, QScrollArea
-
             area = QScrollArea()
             area.setWidget(widget)
             area.setWidgetResizable(True)
@@ -137,8 +136,6 @@ class DockSet:
 
     def bring_back_lost(self, workspace=None) -> None:
         """A floating dock whose place is on no screen now (a display taken away): docked into the window again."""
-        from PySide6.QtGui import QGuiApplication
-
         screens = [s.availableGeometry() for s in QGuiApplication.screens()]
         for name, d in self.docks.items():
             if (workspace is not None and self.workspace_of[name] != workspace) or not d.isFloating():

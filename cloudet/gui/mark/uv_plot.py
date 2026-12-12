@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import numpy as np
+from PySide6.QtCore import Qt
+import pyqtgraph as pg
 
 def rdbu_r_colormap():
     """Diverging blue–white–red map matching the former matplotlib RdBu_r."""
-    import pyqtgraph as pg
-
     pos = np.array([0.0, 0.25, 0.5, 0.75, 1.0], dtype=np.float64)
     colors = np.array(
         [
@@ -31,9 +31,6 @@ class UVSelectViewBox:
     @staticmethod
     def create(on_rect, on_click=None):
         """``on_click(u, v)`` returns True when it consumed a plain left click."""
-        import pyqtgraph as pg
-        from PySide6.QtCore import Qt
-
         class VB(pg.ViewBox):
             def __init__(self):
                 super().__init__(enableMenu=False)

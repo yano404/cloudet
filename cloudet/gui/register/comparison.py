@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from html import escape
 
 import numpy as np
@@ -229,7 +230,5 @@ class _SortItem(QTableWidgetItem):
 
 def _natural(sid: str) -> tuple:
     """A scan's name sorted by its number: scan_2 before scan_10, scan_1 before scan_1a."""
-    import re
-
     m = re.match(r"(?:scan_)?(\d+)(.*)", sid)
     return (int(m.group(1)), m.group(2)) if m else (10 ** 9, sid)

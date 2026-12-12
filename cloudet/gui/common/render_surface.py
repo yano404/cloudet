@@ -11,6 +11,7 @@ __all__ = ["cocoa_offscreen_window_type", "create_render_view", "mount_render_vi
 
 def cocoa_offscreen_window_type():
     """Return the Cocoa backend if it can omit the hidden NSView and NSWindow."""
+    # Load backend bindings only when an offscreen canvas is requested.
     from vtkmodules import vtkRenderingOpenGL2
     from vtkmodules.vtkCommonCore import vtkVersion
 
@@ -23,6 +24,7 @@ def cocoa_offscreen_window_type():
 
 def create_render_view(parent, **options):
     """Create a canvas whose drawing stops before its VTK surface is released."""
+    # Windows that never show a 3D view can start without VTK bindings.
     from pyvistaqt import QtInteractor
 
     class RenderView(QtInteractor):
@@ -89,7 +91,7 @@ def create_render_view(parent, **options):
 
 def _create_offscreen_view(view_type, parent, **options):
     """Build the offscreen canvas without asking Qt to create native ancestors."""
-
+    # Defer platform-specific VTK setup until the canvas is constructed.
     from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
     cocoa_window_type = cocoa_offscreen_window_type()

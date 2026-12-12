@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QMenu, QMessageBox, QSizePolicy,
     QStyledItemDelegate, QTableWidget, QTableWidgetItem,
 )
+import pyqtgraph as pg
 
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.button_colours import follow_button_colours
@@ -142,8 +143,6 @@ class FaceMarkers(QTableWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self._resize_to_rows()
-
-        import pyqtgraph as pg
 
         self.highlight = QGraphicsEllipseItem()
         self.highlight.setPen(pg.mkPen("#286dcc", width=3))

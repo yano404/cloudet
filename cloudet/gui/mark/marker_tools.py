@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
 )
+import pyqtgraph as pg
 
 from cloudet.core.circle_feature import (
     CircleFeatureFit,
@@ -369,8 +370,6 @@ class MarkerTools:
             self._feat_review.set_current(target is not None)
         if self.face.map_plot is None:
             return
-        import pyqtgraph as pg
-
         self.remove_feature_overlay()
         view = self.face.data
         if view is None or view.get("kind") != "plane":

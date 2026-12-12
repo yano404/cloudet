@@ -63,10 +63,11 @@ def single_tests(doc: dict) -> list[tuple[str, str, float, tuple]]:
 
 def _overall_fit(doc: dict | None, *, scans=None) -> tuple[str, list[tuple[str, float]]]:
     """Global test and the three largest centre uncertainties, grouped by position."""
-    from scipy.stats import chi2
-
     if not doc:
         return "", []
+    # A window without a solved adjustment does not need the statistics module.
+    from scipy.stats import chi2
+
     cls = doc.get("classes") or {}
     total = sum(float(c.get("chi2", 0.0)) for c in cls.values())
     red = sum(float(c.get("redundancy", 0.0)) for c in cls.values())

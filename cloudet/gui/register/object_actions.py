@@ -8,6 +8,7 @@ from cloudet.data.objects import Objects
 from cloudet.register import mark_assignments, matching, object_edits, photo_matching
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_destination, ask_mark_faces, ask_new_face, ask_text, object_options
+from cloudet.gui.register.point_assignment import MovePhotoDialog
 
 from .match_dialog import ChangeMatchDialog
 
@@ -54,9 +55,6 @@ class ObjectActions:
         self.ask_move_photo(names)
 
     def ask_move_photo(self, names) -> None:
-        # Load the assignment editor only for the action that displays it.
-        from cloudet.gui.register.point_assignment import MovePhotoDialog
-
         root = self.window.project_state.view.root
         photo = photogrammetry.load_photogrammetry(root)
         if not photo or not photo.points:

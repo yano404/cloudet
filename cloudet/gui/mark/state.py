@@ -10,8 +10,10 @@ from typing import Any
 
 import numpy as np
 
+from cloudet.data.manifest import load_manifest
 from cloudet.data.settings import ViewSettings
 from cloudet.data.spatial_cache import display_key
+from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.qt_helpers import route_vtk_messages_to_file
 
 def _no_points() -> np.ndarray:
@@ -130,8 +132,6 @@ class MarkState:
         groups = self.project.mark.groups()
         if not groups:
             return None
-        from cloudet.data.manifest import load_manifest
-
         src_n = ((load_manifest(self.project_dir) or {}).get("source") or {}).get("n_points") \
             if self.project_dir is not None else None
         if src_n is not None and int(src_n) != int(n_points):
@@ -150,8 +150,6 @@ class MarkState:
         else:
             misfit = self._cloud_misfit(len(points))
             if misfit is not None:
-                from cloudet.gui.common.errors import UserError
-
                 raise UserError(misfit)
             if display is not None and display_key is None:
                 raise ValueError("display points need the display settings they were made with")

@@ -8,7 +8,7 @@ import numpy as np
 import pyvista as pv
 
 from cloudet.core.neighbors import display_xyz
-from cloudet.data.schema import plane_from_json
+from cloudet.data.schema import circle_from_json, plane_from_json
 from cloudet.mark.constants import SYNC_GROUP_DISPLAY_POINTS
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.errors import report_exception
@@ -162,8 +162,6 @@ class RenderPanel:
 
     def _circle_outline(self, entry, *, active):
         """A circle as a ring: the active one a tube (VTK ignores line_width on polylines), others thin."""
-        from cloudet.data.schema import circle_from_json
-
         try:
             cir = circle_from_json(entry)
         except (KeyError, TypeError, ValueError):

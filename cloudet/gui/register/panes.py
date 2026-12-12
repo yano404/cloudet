@@ -1,8 +1,11 @@
 """Install and switch the Register workspace's panes."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QHBoxLayout, QPushButton, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
-
+from PySide6.QtGui import QBrush, QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QHBoxLayout, QLabel, QPushButton,
+    QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+)
 
 from cloudet.gui.register.comparison import CompareView
 from cloudet.gui.register.face_review import FaceReviewView
@@ -92,8 +95,6 @@ class RegisterPanes:
         cb = QVBoxLayout(self.card_box)
         cb.setContentsMargins(0, 0, 0, 0)
         cb.addWidget(self.card)
-        from PySide6.QtWidgets import QAbstractItemView, QTableWidget
-
         self.card_table = QTableWidget(0, 0)  # Show the faces of the selected overlap.
         self.card_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.card_table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -149,9 +150,6 @@ class RegisterPanes:
         """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)], for an
         observation its use check box ``check`` = (checked, fn(on)) — the same switch as the table's — and a table
         ``table`` = (headers, rows of texts, fn(row index) when a row is chosen, colours per row or None)."""
-        from PySide6.QtGui import QBrush, QColor
-        from PySide6.QtWidgets import QCheckBox, QTableWidgetItem
-
         self.card.setText(text)
         self.card.setToolTip(tip)  # settings and reasons: on hovering (the card says the conclusions)
         t = self.card_table
