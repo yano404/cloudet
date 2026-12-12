@@ -10,7 +10,7 @@ from cloudet.gui.common.scene_content import SceneContent
 from cloudet.gui.common.viewport_sessions import ViewPresentation
 from photo_testbed import make_photo_window, mark_window, qapp  # noqa: F401 - fixtures
 from register_testbed import register, root
-from window_actions import tab
+from window_actions import tab, visible_scans
 
 
 def test_mark_saves_when_3d_is_unavailable(qtbot, make_photo_window, monkeypatch):
@@ -141,8 +141,8 @@ def interrupted_measure_display(register, qtbot, monkeypatch):
         return read(root, scan, **options)
 
     # Register may still be filling the display cache shared with Measure.
+    qtbot.waitUntil(lambda: visible_scans(register, "a", "b"))
     tab(register.register_panes.tabs, "Settings")
-    qtbot.waitUntil(lambda: register.placed_view.reads.worker is None)
     register.placed_view.clear_project()
     monkeypatch.setattr(scan_projects, "scan_display_xyz", hold_first_scan)
     try:
@@ -152,7 +152,7 @@ def interrupted_measure_display(register, qtbot, monkeypatch):
     finally:
         release.set()
     placed = register.measure_page.placed
-    qtbot.waitUntil(lambda: placed.reads.worker is None)
+    qtbot.waitUntil(lambda: "a" in placed.points)
     return register, attempts
 
 
@@ -168,7 +168,7 @@ def test_returning_to_measure_reuses_the_scan_already_read(interrupted_measure_d
     scene = window.measure_page.placed
     first_scan = scene.points["a"]
     window.set_workspace("measure")
-    qtbot.waitUntil(lambda: scene.reads.wanted is None and scene.points.keys() >= {"a", "b"})
+    qtbot.waitUntil(lambda: visible_scans(window, "a", "b"))
 
     assert attempts == ["a", "b"]
     assert scene.points["a"] is first_scan

@@ -56,6 +56,13 @@ def screen_point(plotter, xyz):
     return QPoint(round(x * plotter.width() / width), round((1.0 - y / height) * plotter.height()))
 
 
+def visible_scans(window, *scans):
+    """Whether the named scan points are visible in the shared 3D view."""
+    scene = window.view3d.scene
+    return scene is not None and all(any(actor.GetVisibility() for actor in scene.actors_for("scan", scan))
+                                     for scan in scans)
+
+
 def wait_for_result(qtbot, ready, *, timeout=60_000):
     """Wait for an observable Qt result, accepting a truthy collection."""
     qtbot.waitUntil(lambda: bool(ready()), timeout=timeout)

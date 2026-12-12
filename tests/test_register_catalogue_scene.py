@@ -1,5 +1,7 @@
 """Choose object assignments by pointing at the registered geometry."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
@@ -116,7 +118,14 @@ def select_unassigned_points(qtbot, window):
     qtbot.waitUntil(lambda: "3 photogrammetry points selected" in window.statusBar().currentMessage())
 
 
-@pytest.mark.usefixtures("photo_destination")
+@pytest.fixture
+def photo_destination_including_a_point_left_out(photo_destination, objects_root):
+    photo = load_photogrammetry(objects_root)
+    photo.points = [replace(point, use=False) if point.name == "Q3" else point for point in photo.points]
+    save_photogrammetry(objects_root, photo)
+
+
+@pytest.mark.usefixtures("photo_destination_including_a_point_left_out")
 def test_rectangle_moves_points_to_indicated_face(qtbot, catalogue):
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
@@ -124,7 +133,9 @@ def test_rectangle_moves_points_to_indicated_face(qtbot, catalogue):
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
                 "Move 3 photogrammetry points here (Frame › Front)")
 
-    assert set(load_objects(window.project_state.view.root).face("front").photo) == {"P1", "Q1", "Q2", "Q3"}
+    root = window.project_state.view.root
+    assert set(load_objects(root).face("front").photo) == {"P1", "Q1", "Q2", "Q3"}
+    assert not load_photogrammetry(root).get("Q3").use
 
 
 @pytest.mark.usefixtures("photo_destination")

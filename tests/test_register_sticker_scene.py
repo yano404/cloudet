@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QMessageBox
 
@@ -17,7 +17,7 @@ from cloudet.gui.register.object_scene import ObjectTarget, ObjectTargetKind
 from cloudet.gui.register.sticker_pair_scene import LINK_COLOUR, LONG_LINK_COLOUR
 from cloudet.register.matching import change_project_match
 from register_testbed import objects_root, open_window, root
-from window_actions import screen_point, tab, wait_for_result
+from window_actions import button, drag, screen_point, tab, wait_for_result
 
 
 pytestmark = pytest.mark.rendering
@@ -174,17 +174,18 @@ def test_excluding_a_pair_asks_for_a_reason(face_view, monkeypatch):
 
 
 
-def test_a_photo_point_left_out_of_adjust_can_still_be_selected(face_view):
-    window, browser = face_view
-    key = ObjectTarget(ObjectTargetKind.PHOTO, "P2")
-    target = next(target for target in window.placed_view.content.targets if target.key == key)
-    assert target.region_selectable
+def test_a_photo_point_left_out_of_adjust_can_still_be_selected(qtbot, face_view):
+    window, _ = face_view
+    plotter = window.view3d.plotter
+    plotter.camera_position = [(200., 80., 90.), (200., 80., 30.), (0., 1., 0.)]
+    plotter.reset_camera_clipping_range()
+    at = screen_point(plotter, (200., 80., 30.))
 
-    browser.scene_actions.select_photos((key,))
+    corner = QPoint(12, 12)
+    drag(plotter, at - corner, at + corner, Qt.ControlModifier)
 
-    assert browser.scene_actions.photos == {"P2"}
-    assert browser.scene_actions.pair_photo is None
-    assert "1 photogrammetry point selected" in window.status_message(workspace="register")
+    wait_for_result(qtbot, lambda: "1 photogrammetry point selected" in window.status_message(workspace="register"))
+    assert "right-click a face" in window.status_message(workspace="register")
 
 
 def test_linking_a_point_left_out_explains_how_to_use_it_again(pairing_project):
@@ -216,16 +217,16 @@ def test_matching_runs_off_the_window_thread(qtbot, face_view, monkeypatch):
     began, release = Event(), Event()
     calls = []
 
-    def match(root):
+    def match(root, _registration, *, near_mm):
         calls.append(get_ident())
         began.set()
         assert release.wait(10)
         matches = load_matches(root)
         return StickerMatchEdit(matches, matches)
 
-    monkeypatch.setattr(object_actions, "_match_current_inputs", match)
+    monkeypatch.setattr(object_actions, "rematch_project", match)
     try:
-        browser.match()
+        button(browser.page, "Match to stickers").click()
         wait_for_result(qtbot, began.is_set)
         assert "Matching photogrammetry points to stickers" in window.statusBar().currentMessage()
         assert calls[0] != main_thread

@@ -11,7 +11,7 @@ from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from register_testbed import basic_project, open_window
-from window_actions import wait_for_result
+from window_actions import visible_scans, wait_for_result
 
 
 pytestmark = pytest.mark.rendering
@@ -122,11 +122,10 @@ def test_opening_measure_leaves_project_files_untouched(qtbot, project):
                 for entry in project.rglob("*") if entry.is_file()}
 
     with open_window(qtbot, project) as window:
-        wait_for_result(qtbot, lambda: window.placed_view.reads.wanted is None)
+        wait_for_result(qtbot, lambda: visible_scans(window, "a", "b"))
         before = versions()
         window.set_workspace("measure")
-        scene = window.measure_page.placed
-        wait_for_result(qtbot, lambda: scene.reads.wanted is None and scene.points.keys() >= {"a", "b"})
+        wait_for_result(qtbot, lambda: visible_scans(window, "a", "b"))
 
         assert versions() == before
 

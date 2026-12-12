@@ -1,11 +1,12 @@
 """Share the chosen overlap between the network, diagnostic rows and 3D."""
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtTest import QTest
 
 from register_testbed import adjusted_template, overlap_root, overlap_window
-from window_actions import tab, wait_for_result
+from window_actions import screen_point, tab, wait_for_result
 
 
 pytestmark = pytest.mark.rendering
@@ -114,12 +115,15 @@ def test_review_chooses_a_face_of_the_same_overlap(qtbot, network):
     window, panes, connection, pair = network
     choose_line(connection, pair)
     wait_for_result(qtbot, lambda: panes.card_table.rowCount() > 0)
+    target = next(mark for mark in window.placed_view.content.targets if mark.key == 0)
+    middle = target.points.mean(axis=0)
+    point = min(target.points, key=lambda xyz: np.linalg.norm(xyz - middle))
+    plotter = window.view3d.plotter
 
-    panes.scans_tab.picked_in_3d(0)
+    QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, point))
     wait_for_result(qtbot, lambda: panes.face_review.current)
 
-    selection = window.project_state.overlap
-    assert selection.matches(pair) and selection.face == 0
+    assert panes.face_review.what() == f"face A of {pair[0]}–{pair[1]}"
     assert panes.card_table.currentRow() == 0 or panes.card_table.item(0, 0).isSelected()
     assert "face A chosen" in window.view3d.caption.text()
 

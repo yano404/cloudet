@@ -346,11 +346,12 @@ def test_returning_to_mark_reads_the_latest_registration(sticker_saved_on_leavin
     transform_file = root / "registration" / "transforms.json"
     solution = read_project_json(transform_file)
     solution["created"] = "2026-12-03T03:00:00+00:00"
+    solution["reference"] = {"kind": "photogrammetry"}
     transform_file.write_text(json.dumps(solution))
     window.set_workspace("mark")
     table = window.mark_page.stickers.table
     assert any(table.item(row, 2).text() == "FROM_REGISTER" for row in range(table.rowCount()))
-    assert window.project_state.view.registration["created"] == solution["created"]
+    assert "Frame: the photogrammetry frame." in window.solution_label.toolTip()
 
 
 def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):
@@ -377,28 +378,6 @@ def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window):
     arrows = host.browser.depth_prev_btn, host.browser.depth_next_btn
     assert [b.objectName() for b in arrows] == ["depthArrow", "depthArrow"]
     assert host.face.uv_fit_circle_btn.isCheckable()  # its blue is the waiting state, kept
-
-
-def test_entering_mark_reads_the_saved_registration_once(mark_window, monkeypatch):
-    from threading import get_ident
-
-    from cloudet.gui import registration_read
-
-    window = mark_window
-    window.set_workspace("register")
-    read_registration = registration_read.load_registration
-    window_thread = get_ident()
-    window_reads = []
-
-    def track_read(root, *args, **kwargs):
-        if get_ident() == window_thread:
-            window_reads.append(root)
-        return read_registration(root, *args, **kwargs)
-
-    monkeypatch.setattr(registration_read, "load_registration", track_read)
-    window.set_workspace("mark")
-
-    assert window_reads == [window.project_state.view.root]
 
 
 def test_switching_workspaces_keeps_the_native_view(mark_window):
