@@ -34,7 +34,6 @@ class FaceDetails:
         self.review = FaceReview(window, lambda choice: self.page.inspection.source_actions(self.map_target, choice))
         self.record = None
         self.retained = None
-        self.selection = None
         self.map = self.map_target = None
         self._requested_adjustment = None
         self._switch_from = None
@@ -98,14 +97,15 @@ class FaceDetails:
         if self.page.stage is not MeasureStage.INSPECT:
             self.page.choose_stage(MeasureStage.INSPECT)
         self.window.dockset.raise_("measure_review")
-        if self.selection is not None and self.record is not None and self.record.is_current:
-            face = self.record.face(self.selection[0].id)
+        selected = self.page.selected_face
+        if selected is not None and self.record is not None and self.record.is_current:
+            face = self.record.face(selected)
             if face is not None and face.chart is not None:
                 self.page.focus(face.chart.origin)
 
-    def select(self, face, title=""):
+    def select(self, choice):
         """Show the selected face without fitting or editing project records."""
-        self.selection = (face, title) if face is not None else None
+        face = choice.face if choice is not None else None
         self.map_reads.cancel()
         self.map = self.map_target = None
         sources = () if face is None else tuple(sorted(
@@ -113,7 +113,7 @@ class FaceDetails:
             key=lambda source: self.page.source_order(source.scan, source.comparison.label),
         ))
         self.review.clear()
-        if self.selection is None:
+        if face is None:
             self.card.hide()
             self.residuals.clear()
             return
@@ -124,7 +124,7 @@ class FaceDetails:
         disagreement = tuple(dict.fromkeys(source.scan or "photogrammetry" for source in sources
                                            if source.comparison.disagrees))
         retained = self.retained.face(face.id) if self.retained is not None and saved is None else None
-        self.card.present(title, saved or retained, can_edit=not self.window.files.read_only and retained is None,
+        self.card.present(choice.face_title, saved or retained, can_edit=not self.window.files.read_only and retained is None,
                           disagreeing=disagreement, unavailable=note, retained=retained is not None)
         self.card.setVisible(self.page.stage is MeasureStage.INSPECT)
         if saved is None or saved.plane is None or self.page.stage is not MeasureStage.INSPECT:
@@ -132,7 +132,7 @@ class FaceDetails:
             return
         self.residuals.clear("Reading face residuals …")
         root = self.project.view.root
-        self.map_reads.request(self.project.request("measure residuals", (root, self.record, face.id)))
+        self.map_reads.request(self.project.request("measure residuals", (root, self.record, face.id), (choice.revision,)))
 
     def _record_done(self, request, worker):
         if worker.error is not None:
@@ -195,7 +195,7 @@ class FaceDetails:
     def _adopt_switch(self, record, previous, change, *, reused):
         self._switch_from = None
         self.retained = None
-        self.page.assembly.prefer_previous(previous)
+        self.page.assembly.history.prefer(previous)
         self.show_record(record)
         fitted = sum(face.get("plane") is not None for face in record.body["faces"].values())
         built = sum(bool(row.values) for row in assembly_rows(record))
@@ -223,12 +223,13 @@ class FaceDetails:
             self.retained = None
         self.page.show_fit_usage(record, retained=self.retained)
         self.page.inspection.refresh(record)
-        if self.selection is not None:
-            self.select(*self.selection)
+        if self.page.catalogue_selection is not None:
+            self.select(self.page.catalogue_selection)
 
     def _map_done(self, request, worker):
         _, record, identity = request.selection
-        if record != self.record or self.selection is None or identity != self.selection[0].id:
+        choice = self.page.catalogue_selection
+        if record != self.record or choice is None or identity != choice.face_id or request.versions != (choice.revision,):
             return
         if worker.error is not None:
             self.residuals.clear(str(worker.error))
@@ -237,21 +238,21 @@ class FaceDetails:
         else:
             self.map = worker.result.residuals
             self.map_target = InspectionTarget(identity, record)
-            face, title = self.selection
-            self.residuals.present(title, self.map, can_edit=not self.window.files.read_only,
-                                   undo_available=self.page.inspection.can_undo_region(face.id))
-            self.review.present(title, face.id, worker.result.review)
+            self.residuals.present(choice.face_title, self.map, can_edit=not self.window.files.read_only,
+                                   undo_available=self.page.inspection.can_undo_region(identity))
+            self.review.present(choice.face_title, identity, worker.result.review)
 
-    def _highlight_review(self, source, point):
-        self.page.show_review_marks(self.map, source, point)
+    def _highlight_review(self, *_):
+        self.page.refresh_review_marks()
 
     def assume_error(self):
         """Ask for the positional 1σ assumption and refit through the survey entry point."""
-        if self.selection is None:
+        choice = self.page.catalogue_selection
+        if choice is None or choice.face is None:
             return
         self.window.files.require_editable()
         version = self.page.require_object_listing()
-        face, title = self.selection
+        face, title = choice.face, choice.face_title
         dialog = QInputDialog(self.window)
         dialog.setWindowTitle("Assume an error")
         dialog.setLabelText(f"{title}\nPosition 1σ (0–{MAX_ASSUMED_FACE_ERROR_MM:g} mm). Empty or 0 removes the assumption.")

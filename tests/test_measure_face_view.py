@@ -9,6 +9,7 @@ from PySide6.QtCore import QPoint, Qt
 
 from cloudet.cli import main
 from cloudet.data.object_storage import load_objects
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import face_details
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
@@ -72,8 +73,8 @@ def test_short_click_on_a_measured_face_selects_its_row(fitted, qtbot):
     page.browser.tree.setCurrentItem(None)
     qtbot.waitUntil(lambda: page.inspection.ready and page.face_search.reads.worker is None
                     and page.placed.reads.worker is None and any(
-                        target.key == "front" for target in page.placed.content.targets))
-    target = next(target for target in page.placed.content.targets if target.key == "front")
+                        target.key == SceneItem(SceneItemKind.FACE, "front") for target in page.placed.content.targets))
+    target = next(target for target in page.placed.content.targets if target.key == SceneItem(SceneItemKind.FACE, "front"))
     canvas = window.view3d.plotter
     centre = np.asarray(target.points).mean(axis=0)
     canvas.camera_position = [tuple(centre + (0., 0., 400.)), tuple(centre), (0., 1., 0.)]

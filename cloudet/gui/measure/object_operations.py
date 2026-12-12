@@ -1,5 +1,6 @@
 """Edit the project faces and refresh their result through the common survey."""
 
+from dataclasses import dataclass
 from functools import partial
 
 from PySide6.QtCore import Qt
@@ -8,11 +9,18 @@ from PySide6.QtWidgets import QMenu, QMessageBox
 from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
+from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
 from cloudet.measure.face_guides import assign_mark_guide
 from cloudet.measure.inspection_edits import apply_inspection_edit, move_measured_face_points
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.object_edits import edit_objects
 from cloudet.register.object_source_edits import move_scan_sources
+
+
+@dataclass(frozen=True)
+class _Move:
+    origin: CatalogueSelection
+    version: object
 
 
 class ObjectOperations:
@@ -21,7 +29,6 @@ class ObjectOperations:
     def __init__(self, page):
         self.page = page
         self.window = page.window
-        self.selection = None
         self.pending = None
         self.only_face = None
         tree = page.browser.tree
@@ -37,13 +44,11 @@ class ObjectOperations:
 
     def select(self, selection):
         """Enable the actions that apply to the current saved selection."""
-        self.selection = selection
         editable = not self.window.files.read_only
         self.page.browser.new_object.setEnabled(editable)
         self.page.next_pick.new_face.setEnabled(editable)
         self.page.add_mark_plane.setEnabled(editable and self.page.mark_guide is not None)
-        self.page.browser.move.setEnabled(editable and bool(selection) and selection[0] in
-                                          ("face", "source", "photogrammetry"))
+        self.page.browser.move.setEnabled(editable and selection is not None and selection.face is not None)
 
     def new_object(self):
         """Ask for an object name and save the empty object."""
@@ -57,19 +62,13 @@ class ObjectOperations:
     def new_face(self):
         """Save an empty face and route the next Pick to it."""
         version = self.page.require_object_listing()
-        owner = None
-        if self.selection is not None:
-            kind, *key = self.selection
-            if kind == "object":
-                owner = key[0]
-            elif kind in ("face", "source", "photogrammetry"):
-                parent = self.page.objects.owner(key[0])
-                owner = None if parent is None else parent.id
-        title = "Unassigned" if owner is None else self.page.objects.object(owner).name
+        selection = self.page.catalogue_selection
+        owner = selection.owner if selection is not None else None
+        title = "Unassigned" if owner is None else owner.name
         name = ask_text(self.window, "New face", f"Face name in {title}:")
         if not name or not name.strip():
             return
-        choice = owner, name.strip()
+        choice = (owner.id if owner is not None else None), name.strip()
         root = self.window.project_state.view.root
         edit = partial(edit_objects, root, "new face", *choice, expected_version=version)
         self.page.run_edit("Saving the face …", self._edit_steps(root, edit, "Face saved.", route_to=choice))
@@ -79,13 +78,13 @@ class ObjectOperations:
 
     def move(self):
         """Ask the operator to indicate the destination face in the scene."""
-        if not self.selection or self.selection[0] in ("object", "unassigned"):
+        selection = self.page.catalogue_selection
+        if selection is None or selection.face is None:
             raise UserError("Select a face or one of its sources.")
         version = self.page.require_object_listing()
-        kind, origin, *picked = self.selection
-        if not any(face.id != origin for _, face in self.page.objects.faces()):
+        if not any(face.id != selection.face_id for _, face in self.page.objects.faces()):
             raise UserError("Make a destination face first.")
-        self.pending = (kind, origin, tuple(picked), version)
+        self.pending = _Move(selection, version)
         self.only_face = None
         self.page.assembly.cancel()
         self.window.status("Click another face in 3D to move the points. Esc cancels.", workspace="measure")
@@ -100,20 +99,23 @@ class ObjectOperations:
         """Save a move to the face deliberately indicated in the view."""
         if self.pending is None:
             return False
-        kind, origin, picked, version = self.pending
+        pending = self.pending
+        selection, version = pending.origin, pending.version
+        origin = selection.face_id
         if target == origin:
             return True
         self.pending = None
         root = self.window.project_state.view.root
         face = self.page.objects.face(origin)
-        if kind == "photogrammetry":
+        if selection.kind is CatalogueRow.PHOTOGRAMMETRY:
             edit = partial(edit_objects, root, "move photo", face.photo, target, from_face=origin,
                            expected_version=version)
-        elif kind == "face" and self.page.faces.record is not None and self.page.faces.record.is_current:
+        elif (selection.kind is CatalogueRow.FACE and self.page.faces.record is not None
+              and self.page.faces.record.is_current):
             edit = partial(move_measured_face_points, root, origin, target, self.page.faces.record, expected_version=version)
         else:
-            index = picked[0].index_in(face.sources) if kind == "source" else None
-            if kind == "source" and index is None:
+            index = selection.source.index_in(face.sources) if selection.source is not None else None
+            if selection.source is not None and index is None:
                 raise UserError("The source assignment changed. Select it again.")
             edit = partial(move_scan_sources, root, origin, target, source_index=index,
                            expected=tuple(map(source_to_record, face.sources)), expected_version=version)

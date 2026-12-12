@@ -11,6 +11,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.scene_content import PickTarget, Stroke
 from cloudet.gui.measure.inspection_panel import InspectionPanel, issue_detail
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.face_point_rows import rectangle_contains
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind, inspect_faces
@@ -197,8 +198,9 @@ class InspectionOperations:
         uv = np.array([lower, [upper[0], lower[1]], upper, [lower[0], upper[1]]])
         vertices = to_display(frame.to_world(uv))
         key = ("inspect part", issue.faces[0])
+        target = SceneItem(SceneItemKind.INSPECTION_PART, issue.faces[0])
         return ((Stroke(key, vertices, PART_COLOUR, PART_OUTLINE_WIDTH, front=True, closed=True, dashed=True),),
-                (PickTarget(key, vertices, connected=True, filled=True, priority=1, tooltip="Part to inspect"),))
+                (PickTarget(target, vertices, connected=True, filled=True, priority=1, tooltip="Part to inspect"),))
 
     def choose_part(self, face):
         """Enable the part action only after its surface was indicated in 3D."""

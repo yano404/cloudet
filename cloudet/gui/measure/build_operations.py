@@ -9,26 +9,23 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QDialog, QMenu, QMessageBox
 
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.object_dialogs import ask_text, face_options
 from cloudet.gui.measure.assembly_panes import BuildPane, DimensionsPane
 from cloudet.gui.measure.build_actions import BuildActions
 from cloudet.gui.measure.build_draft import BuildDraft
+from cloudet.gui.measure.build_files import BuildFiles
+from cloudet.gui.measure.build_history import BuildHistory
 from cloudet.gui.measure.build_scene import BuildScene
 from cloudet.gui.measure.centre_size_dialog import CentreSizeDialog
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_rows import assembly_rows
-from cloudet.measure.assembly_history import compare_assembly, saved_assemblies
 from cloudet.measure.build_geometry import built_shapes
 from cloudet.measure.centre_size_recipe import add_centre_sizes, opposite_face_pairs
 from cloudet.measure.editable_recipe import (
     available_geometry, bind_choice, change_operation, operation_dependents, recipe_from_result,
 )
 from cloudet.measure.recipe_checks import build_frame_spec
-from cloudet.measure.recipe_files import load_recipe, save_portable_recipe, scoped_face_recipe
-from cloudet.measure.measure_export import (
-    GEOMETRY_EXPORT_NAME, export_measure, geometry_summary_path, measure_requirements,
-)
+from cloudet.measure.measure_export import measure_requirements
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import refit_after_edit, run_survey, save_survey_recipe
 
@@ -42,12 +39,12 @@ class BuildOperations:
         self.build = BuildPane()
         self.actions = BuildActions()
         self.dimensions = DimensionsPane()
+        self.history = BuildHistory(self.window, self.build)
+        self.file_operations = BuildFiles(page, self._save)
         self.record = None
         self.retained = False
         self.owner = None
         self.wants_display_axes = False
-        self.previous = None
-        self.current_name = ""
         self.draft = None
         self.preview = None
         self.rows = ()
@@ -62,25 +59,14 @@ class BuildOperations:
         self.actions.survey.connect(lambda: self.toggle_axes(False))
         self.actions.changed.connect(self._preview)
         self.build.measure_faces.connect(lambda: self._guard(self.measure_faces))
-        self.build.load_recipe.clicked.connect(lambda: self._guard(self.open_recipe))
-        self.build.save_recipe.clicked.connect(lambda: self._guard(self.write_recipe))
+        self.build.load_recipe.clicked.connect(lambda: self._guard(self.file_operations.open_recipe))
+        self.build.save_recipe.clicked.connect(lambda: self._guard(partial(self.file_operations.write_recipe, self.record)))
         for table in (self.build.table, self.dimensions.table):
             table.quantity_chosen.connect(lambda row: self.choose_quantity(row.identity) if row else None)
             table.export_changed.connect(self.toggle_export)
         self.build.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.build.table.customContextMenuRequested.connect(self._quantity_menu)
-        self.dimensions.export.clicked.connect(lambda: self._guard(self.export))
-        self.build.history.chosen.connect(self._choose_comparison)
-        queue = self.window.job_queue
-        project = self.window.project_state
-        self.history_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _cancelled: saved_assemblies(request.selection[0]),
-            self._history_done, current=project.accepts, report_as="Saved Measure results",
-        )
-        self.comparison_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _cancelled: compare_assembly(*request.selection),
-            self._comparison_done, current=project.accepts, report_as="Measure comparison",
-        )
+        self.dimensions.export.clicked.connect(lambda: self._guard(self._export))
 
     def _guard(self, function):
         self.window.guard(function, workspace="measure")
@@ -107,54 +93,7 @@ class BuildOperations:
             self.hidden.intersection_update(identities)
         self._present()
         self.page.show_display_axes(self.wants_display_axes and bool(record and record.body["assembly"].get("frame")))
-        self._read_history(record)
-
-    def cancel_pending_reads(self):
-        """Discard history requests on leaving the workspace."""
-        self.history_reads.cancel()
-        self.comparison_reads.cancel()
-
-    def prefer_previous(self, identity):
-        """Keep the previous measured adjustment selected after recalculating."""
-        self.previous = identity
-
-    def _read_history(self, record):
-        self.cancel_pending_reads()
-        if record is None or not record.is_current:
-            self.build.history.present((), None)
-            self.build.show_comparison(False)
-            return
-        project = self.window.project_state
-        self.history_reads.request(project.request("assembly history", (project.view.root, record.solution.identity)))
-
-    def _history_done(self, request, worker):
-        if worker.error is not None:
-            self.build.history.present((), None)
-            self.build.show_comparison(False)
-            self.window.status(f"Could not read earlier Measure results: {worker.error}", workspace="measure")
-            return
-        identity = request.selection[1]
-        options = worker.result
-        self.current_name = next((entry.label for entry in options if entry.identity == identity), identity)
-        previous = self.build.history.present(tuple(entry for entry in options if entry.identity != identity), self.previous)
-        self._choose_comparison(previous)
-
-    def _choose_comparison(self, previous):
-        self.comparison_reads.cancel()
-        self.build.show_comparison(previous is not None)
-        self.previous = None if previous is None else previous.identity
-        if previous is not None:
-            self.build.comparison.status(f"Reading the results of {previous.label} …")
-            project = self.window.project_state
-            self.comparison_reads.request(project.request(
-                "assembly comparison", (project.view.root, previous, self.record, self.current_name),
-            ))
-
-    def _comparison_done(self, _request, worker):
-        if worker.error is not None:
-            self.build.comparison.status(f"Could not compare these results: {worker.error}")
-        else:
-            self.build.comparison.present(worker.result)
+        self.history.read(record)
 
     def toggle_axes(self, enabled):
         """Use the chosen frame for the 3D scene and its pointer without changing measurements."""
@@ -355,40 +294,8 @@ class BuildOperations:
         self._present()
         self.page.refresh_face_guides()
 
-    def export(self):
-        """Choose where the shared exporter writes the marked quantities."""
-        record = self.record
-        if record is None or not record.is_current or not self.marked:
-            raise UserError("Mark at least one measured quantity in the view.")
-        root = self.window.project_state.view.root
-        path = self.window.dialogs.save_file("Export geometry", root / GEOMETRY_EXPORT_NAME, "JSON files (*.json)")
-        if path:
-            self.window.run_steps("Export geometry", self._export_steps(root, path, record, tuple(sorted(self.marked))),
-                                  workspace="measure")
-
-    def _export_steps(self, root, path, record, chosen):
-        output = yield partial(export_measure, root, path, expected=record, chosen=chosen,
-                               aligned=self.dimensions.aligned.isChecked())
-        self.window.status(f"Wrote {output.name} and {geometry_summary_path(output).name}.", workspace="measure")
-
-    def write_recipe(self):
-        """Write the current recipe with object and face names for reuse."""
-        root = self.window.project_state.view.root
-        path = self.window.dialogs.save_file("Save recipe", root / "recipe.json", "JSON files (*.json)")
-        if path:
-            recipe = recipe_from_result(self.record)
-            self.window.run_steps("Save recipe", self._write_recipe_steps(root, path, recipe), workspace="measure")
-
-    def _write_recipe_steps(self, root, path, recipe):
-        target = yield partial(save_portable_recipe, root, path, recipe, self.page.objects)
-        self.window.status(f"Saved {target.name}.", workspace="measure")
-
-    def open_recipe(self):
-        """Resolve the chosen file's face names in this project's catalogue."""
-        source = self.window.dialogs.open_file("Load recipe", "JSON files (*.json)")
-        if source:
-            recipe = scoped_face_recipe(load_recipe(source), self.page.objects)
-            self._save(recipe)
+    def _export(self):
+        self.file_operations.export(self.record, self.marked, self.dimensions.aligned.isChecked())
 
     def _quantity_menu(self, point: QPoint):
         item = self.build.table.itemAt(point)

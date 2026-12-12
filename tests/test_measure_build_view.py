@@ -7,6 +7,7 @@ import numpy as np
 
 from cloudet.cli import main
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
@@ -35,7 +36,7 @@ def assembly(tmp_path, qtbot):
 def _build(window, qtbot):
     page = window.measure_page
     page.assembly.actions.commands["centre"].click()
-    page.choose_scene_item("left")
+    page.choose_scene_item(SceneItem(SceneItemKind.FACE, "left"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
 def test_the_shortcut_builds_the_axes_that_have_faces(assembly, qtbot):
@@ -86,8 +87,8 @@ def test_preview_is_visible_before_the_recipe_changes(assembly, qtbot):
 def _align(window, qtbot):
     page = window.measure_page
     page.assembly.actions.commands["align"].click()
-    page.choose_scene_item(("quantity", "centre:housing:x:axis"))
-    page.choose_scene_item(("quantity", "centre:housing:x:centre"))
+    page.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:axis"))
+    page.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:centre"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
 def test_the_display_frame_keeps_the_measured_distance(assembly, qtbot):
@@ -127,7 +128,7 @@ def test_dimensions_exports_the_same_results_as_the_cli(assembly, qtbot, monkeyp
         return str(from_window)
 
     monkeypatch.setattr(window.dialogs, "save_file", choose_file)
-    window.measure_page.choose_scene_item(("export", "centre:housing:x:size"))
+    window.measure_page.choose_scene_item(SceneItem(SceneItemKind.EXPORT_MARK, "centre:housing:x:size"))
     window.measure_page.assembly.dimensions.export.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.close()
@@ -149,7 +150,7 @@ def test_dimensions_cannot_replace_reference_points(assembly, qtbot, monkeypatch
     window.dockset.raise_("measure_dimensions")
     monkeypatch.setattr(window.dialogs, "save_file", lambda *_: str(target))
 
-    window.measure_page.choose_scene_item(("export", "centre:housing:x:size"))
+    window.measure_page.choose_scene_item(SceneItem(SceneItemKind.EXPORT_MARK, "centre:housing:x:size"))
     window.measure_page.assembly.dimensions.export.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 

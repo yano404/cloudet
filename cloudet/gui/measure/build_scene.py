@@ -5,6 +5,7 @@ from pyvista import PolyData
 
 from cloudet.core.plane_geometry import inplane_basis
 from cloudet.gui.common.scene_content import Arrow, LabelledPoint, MeshMark, PickTarget, Stroke
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.measure.geometry import line_segment_points, plane_patch_corners
 
 
@@ -76,14 +77,16 @@ class BuildScene:
             label = ""
         self.points.append(LabelledPoint(key, self.display(centre), colour, label, size=7, symbol="circle", front=True))
         if key is not None and selectable:
-            self.targets.append(PickTarget(key, target, connected=kind != "point", filled=kind == "plane",
+            selection = SceneItem(SceneItemKind.QUANTITY, identity)
+            self.targets.append(PickTarget(selection, target, connected=kind != "point", filled=kind == "plane",
                                            priority={"point": 0, "plane": 2}.get(kind, 1), tooltip=name))
         if key is not None and exportable:
             mark = self.display(centre + EXPORT_MARK_OFFSET)
             export_key = ("export", identity)
             self.points.append(LabelledPoint(export_key, mark, colour, "", size=5,
                                              symbol="checked_box" if marked else "box", front=True))
-            self.targets.append(PickTarget(export_key, mark[None], tooltip=f"Include {name} in the export"))
+            selection = SceneItem(SceneItemKind.EXPORT_MARK, identity)
+            self.targets.append(PickTarget(selection, mark[None], tooltip=f"Include {name} in the export"))
 
     def _dimension(self, key, shape, colour, width, width_axis):
         if shape.kind == "distance":

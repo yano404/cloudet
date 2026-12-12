@@ -12,25 +12,22 @@ from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.frame import PANE_TITLES
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
-from cloudet.gui.common.scene_content import (
-    CameraFit, CloudMark, LabelledPoint, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR, SceneContent,
-)
+from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
 from cloudet.gui.measure.build_operations import BuildOperations
+from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
 from cloudet.gui.measure.face_details import FaceDetails
-from cloudet.gui.measure.face_marks import SCAN_CONTEXT_COLOUR, face_marks
+from cloudet.gui.measure.face_marks import face_marks
 from cloudet.gui.measure.face_search import FaceSearch
 from cloudet.gui.measure.inspection_operations import InspectionOperations
 from cloudet.gui.measure.next_pick import NextPick
 from cloudet.gui.measure.object_operations import ObjectOperations
 from cloudet.gui.measure.pick_operations import PickOperations
 from cloudet.gui.measure.pick_settings import PickSettings
+from cloudet.gui.measure.scene import SceneItemKind, compose_scene, review_marks
 from cloudet.gui.measure.stages import MeasureStage, MeasureStages
 from cloudet.gui.measure.view_coordinates import ViewCoordinates
 
-
-REVIEW_POINT_SIZE = 4  # Show coverage without obscuring the surrounding scan.
-REVIEW_CONTEXT_COLOUR = "#dedfe4"  # Keep the unselected cloud as context for the measured region.
 
 class MeasurePage(QWidget):
     """Present the recorded faces and the scans that support them."""
@@ -42,7 +39,8 @@ class MeasurePage(QWidget):
         self.objects = Objects()
         self._object_listing = None
         self.coordinates = ViewCoordinates(window.view3d, self._redraw_coordinates)
-        self.selected_face = None
+        self.catalogue_selection = None
+        self.scan_scene = None
         self.previous_solution_name = None
         self.mark_guide = None
         self.stage = MeasureStage.FACES
@@ -197,7 +195,7 @@ class MeasurePage(QWidget):
         self.placed.pause_loading()
         self._cancel_object_reads()
         self.faces.cancel_pending_reads()
-        self.assembly.cancel_pending_reads()
+        self.assembly.history.cancel()
 
     def show_solution_notice(self, message):
         """Keep the result of an adjustment change alongside the measured face."""
@@ -216,36 +214,22 @@ class MeasurePage(QWidget):
         panes.tabs.setCurrentWidget(panes.scans_tab.page)
         panes.scans_tab.open_scan_review(scan)
 
-    def show_review_marks(self, residuals, source, selected_point):
-        """Display the selected source using the shared view and residual plot."""
-        clouds, labels, photo_marks = [], [], []
-        region = None
-        if residuals is not None and source is not None and source.scan is not None:
-            points = residuals.scan_points.get(source.index)
-            if points is not None:
-                colour = self.placed.colour(source.scan)
-                clouds.append(CloudMark(source.index, self.coordinates.points(points.xyz), colour, REVIEW_POINT_SIZE,
-                                        front=True))
-                region = points, colour
-        elif residuals is not None:
-            names = [point.name for point in source.comparison.points] if source is not None else []
-            if selected_point is not None and selected_point not in names:
-                names.append(selected_point)
-            for name in names:
-                points = residuals.photo_points.get(name)
-                if points is not None:
-                    selected = name == selected_point
-                    colour = SELECTED_PHOTO_MARK_COLOUR if selected else PHOTO_MARK_COLOUR
-                    labels.append(LabelledPoint(name, self.coordinates.points(points.xyz[0]), colour, name if selected else "",
-                                                size=7 if selected else 4, symbol="circle", front=True))
-                    photo_marks.append((points.uv[0], colour))
-        self.faces.residuals.highlight_points(region, photo_marks)
-        content = self.placed.content
-        if content is not None and (clouds or labels or content.clouds or content.points):
-            context = REVIEW_CONTEXT_COLOUR if clouds or labels else SCAN_CONTEXT_COLOUR
-            update = replace(content, clouds=tuple(clouds), points=tuple(labels), fit=CameraFit.KEEP,
-                             uniform_scan_colour=context)
-            self.placed.restyle(self._with_face_marks(update, self.faces.record))
+    def refresh_review_marks(self):
+        """Draw the support for the current Review selection in both views."""
+        review = self._review_marks()
+        self.faces.residuals.highlight_points(review.section, review.photo_marks)
+        self._restyle_scene(review)
+
+    def _review_marks(self):
+        source, point = self.faces.review.highlighted()
+        target = self.faces.map_target
+        current = target is not None and target.face == self.selected_face and target.record == self.faces.record
+        return review_marks(self.faces.map if current else None, source, point, self.coordinates.points, self.placed.colour)
+
+    def _restyle_scene(self, review):
+        if self.window.workspace == "measure" and self.scan_scene is not None:
+            base = replace(self.scan_scene, fit=CameraFit.KEEP)
+            self.placed.restyle(self._compose_scene(base, review))
 
     def _show_scans(self, view):
         poses = self.survey_poses()
@@ -259,45 +243,38 @@ class MeasurePage(QWidget):
         if self.coordinates.frame is not None:
             prefix = "display axes · "
             transforms = self.coordinates.frame.place_transforms(poses)
-        content = SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit,
-                               own_axes=fixed and transforms is None, transforms=transforms, caption_prefix=prefix,
-                               uniform_scan_colour=SCAN_CONTEXT_COLOUR)
-        self.placed.show_focus(self._with_face_marks(content, self.faces.record))
+        self.scan_scene = SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit,
+                                       own_axes=fixed and transforms is None, transforms=transforms, caption_prefix=prefix)
+        self.placed.show_focus(self._compose_scene(self.scan_scene, self._review_marks()))
 
-    def _with_face_marks(self, content, record):
-        marks = face_marks(self.objects, record, self.face_search, content.scans, self.selected_face,
-                           self.coordinates.points, only=self.edits.only_face)
-        mark_keys = {"face", "quantity", "export", "operand"}
-        rest = tuple(point for point in content.points if point.key is not None
-                     and (not isinstance(point.key, tuple) or point.key[0] not in mark_keys))
-        outlines, targets = self.inspection.patch_marks(self.coordinates.points)
-        built = self.assembly.scene(self.coordinates.points)
+    def _compose_scene(self, base, review):
+        catalogue = face_marks(self.objects, self.faces.record, self.face_search, base.scans, self.selected_face,
+                               self.coordinates.points, only=self.edits.only_face)
+        inspection = self.inspection.patch_marks(self.coordinates.points)
+        assembly = self.assembly.scene(self.coordinates.points)
         draft = self.assembly.draft
-        face_targets = marks.targets if draft is None or "plane" in draft.possible_kinds() else ()
-        targets = (*face_targets, *targets, *built.targets)
-        return replace(content, strokes=(*marks.strokes, *outlines, *built.strokes),
-                       points=(*rest, *marks.points, *built.points), meshes=(*marks.meshes, *built.meshes),
-                       arrows=tuple(built.arrows), targets=targets, on_pick=self.choose_scene_item if targets else None)
+        can_pick_faces = draft is None or "plane" in draft.possible_kinds()
+        return compose_scene(base, catalogue, review, inspection, assembly, can_pick_faces=can_pick_faces,
+                             on_pick=self.choose_scene_item)
 
-    def choose_scene_item(self, identity):
-        """Route a deliberate click to the stage's selected geometry."""
-        if not isinstance(identity, tuple):
+    def choose_scene_item(self, item):
+        """Dispatch a click to the action named by the clicked mark."""
+        identity = item.identity
+        if item.kind is SceneItemKind.FACE:
             if self.edits.finish_move(identity):
                 return
             current = self.selected_face
             self.browser.choose_face(identity)
             if current == identity:
                 self.assembly.choose_face(identity)
-            return
-        kind, *key = identity
-        if kind == "quantity":
-            self.assembly.choose_quantity(*key)
-        elif kind == "export":
-            self.assembly.toggle_export(*key)
-        elif kind == "inspect part":
-            self.inspection.choose_part(*key)
-        else:
-            self._choose_mark_guide(tuple(key))
+        elif item.kind is SceneItemKind.QUANTITY:
+            self.assembly.choose_quantity(identity)
+        elif item.kind is SceneItemKind.EXPORT_MARK:
+            self.assembly.toggle_export(identity)
+        elif item.kind is SceneItemKind.INSPECTION_PART:
+            self.inspection.choose_part(identity)
+        elif item.kind is SceneItemKind.MARK_PLANE:
+            self._choose_mark_guide((identity, item.plane_id))
 
     def _choose_mark_guide(self, key):
         if self.stage is not MeasureStage.FACES:
@@ -339,8 +316,8 @@ class MeasurePage(QWidget):
         if stage is MeasureStage.INSPECT:
             self.window.dock_layout.expand_visible_splits()
             self.inspection.enter()
-        if self.faces.selection is not None:
-            self.faces.select(*self.faces.selection)
+        if self.catalogue_selection is not None:
+            self.faces.select(self.catalogue_selection)
         self.faces.card.setVisible(stage is MeasureStage.INSPECT and self.selected_face is not None)
         self._update_nominal()
         self.refresh_face_guides()
@@ -381,9 +358,7 @@ class MeasurePage(QWidget):
         self.browser.show_acquisition(self.objects, self.face_search.result, bool(self.face_search.guides.photos),
                                       record, self.inspection.approved if self.inspection.ready else ())
         self.update_face_stage()
-        content = self.placed.content
-        if content is not None:
-            self.placed.restyle(self._with_face_marks(content, record))
+        self._restyle_scene(self._review_marks())
 
     def survey_poses(self):
         """Return placements used by measurement, including a lone unadjusted scan."""
@@ -405,7 +380,7 @@ class MeasurePage(QWidget):
 
     def _redraw_coordinates(self):
         self._show_scans(self.window.project_state.view)
-        self.show_review_marks(self.faces.map, *self.faces.review.highlighted())
+        self.refresh_review_marks()
 
     def survey_ray(self):
         """Return the shared pointer ray expressed in the saved survey frame."""
@@ -448,51 +423,52 @@ class MeasurePage(QWidget):
         rank = next((index for index, entry in enumerate(catalogue) if entry.id == scan), len(catalogue))
         return scan is None, rank, scan or "", label
 
-    def select(self, selection):
-        """Describe the object, face or source selected in the Browser."""
+    @property
+    def selected_face(self):
+        """The face selected for edits, Pick and the result panes."""
+        return self.catalogue_selection.face_id if self.catalogue_selection is not None else None
+
+    def select(self, key):
+        """Adopt one catalogue choice and present it to all Measure panes."""
+        previous = self.selected_face
+        version = self.window.project_state.view.input_revision
+        choice = CatalogueSelection.resolve(self.objects, key, version)
+        self.catalogue_selection = choice
         self.mark_guide = None
         self.add_mark_plane.hide()
-        self.edits.select(selection)
-        text = ""
-        face = None
-        owner_id = None
-        title = ""
-        if selection:
-            kind, *key = selection
-            if kind == "object":
-                owner = self.objects.object(key[0])
-                text = owner.name
-                owner_id = owner.id
-            elif kind == "unassigned":
-                text = "Unassigned"
-            else:
-                face = self.objects.face(key[0])
-                owner = self.objects.owner(face.id)
-                owner_id = owner.id if owner is not None else None
-                title = self.face_name(face.id)
-                text = f"{title}\n{face_sources_text(face)}"
-                if kind == "source":
-                    index = key[1].index_in(face.sources)
-                    if index is not None:
-                        text += "\n" + face.sources[index].label()
-        self.browser.show_card(text.partition("\n")[0])
-        self.selection.setText(text)
-        self.selection.setVisible(bool(text) and face is None)
-        self.assembly.select_object(owner_id)
-        self._update_nominal()
-        previous = self.selected_face
-        self.selected_face = face.id if face is not None else None
-        if self.selected_face is not None and self.selected_face != previous:
-            self.assembly.choose_face(self.selected_face)
-        acquisition = self.face_search.result(face.id) if face is not None else None
-        if self.selected_face != previous and acquisition is not None and acquisition.sticker_names:
-            names = ", ".join(acquisition.sticker_names)
-            self.window.status(f"{title}: Mark plane linked by paired stickers ({names}).", workspace="measure")
+        self.edits.select(choice)
+        self._show_catalogue_choice(choice)
+        face = choice.face if choice is not None else None
+        title = "" if choice is None else choice.face_title
+        if face is not None and face.id != previous:
+            self.assembly.choose_face(face.id)
+            acquisition = self.face_search.result(face.id)
+            if acquisition is not None and acquisition.sticker_names:
+                names = ", ".join(acquisition.sticker_names)
+                self.window.status(f"{title}: Mark plane linked by paired stickers ({names}).", workspace="measure")
         self.next_pick.show_destination(title)
         self.inspection.select_face(self.selected_face)
-        self.faces.select(face, title)
+        self.faces.select(choice)
         self.faces.card.setVisible(self.stage is MeasureStage.INSPECT and face is not None)
         self.refresh_face_guides()
+
+    def _show_catalogue_choice(self, choice):
+        text = ""
+        owner = choice.owner if choice is not None else None
+        if choice is not None:
+            if choice.kind is CatalogueRow.UNASSIGNED:
+                text = "Unassigned"
+            elif choice.kind is CatalogueRow.OBJECT:
+                text = owner.name
+            else:
+                text = f"{choice.face_title}\n{face_sources_text(choice.face)}"
+                if choice.source is not None and (index := choice.source.index_in(choice.face.sources)) is not None:
+                    text += "\n" + choice.face.sources[index].label()
+        self.browser.show_card(text.partition("\n")[0])
+        self.selection.setText(text)
+        self.selection.setVisible(bool(text) and self.selected_face is None)
+        self.assembly.select_object(owner.id if owner is not None else None)
+        self._update_nominal()
 
     def _update_nominal(self):
         self.nominal.setVisible(self.stage is MeasureStage.BUILD and self.assembly.owner is not None and not self.window.files.read_only)

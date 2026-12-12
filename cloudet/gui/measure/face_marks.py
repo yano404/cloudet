@@ -7,10 +7,10 @@ from pyvista import PolyData
 
 from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.scene_content import LabelledPoint, MeshMark, PickTarget, Stroke
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.measure.face_guides import outline
 
 
-SCAN_CONTEXT_COLOUR = "#d4d7db"  # Scans are context for the measured objects.
 UNASSIGNED_COLOUR = "#555c68"  # Unassigned faces do not have an object colour.
 MARK_GUIDE_COLOUR = "#535a65"  # A plane available for an explicit assignment.
 FACE_OUTLINE_WIDTH = 2  # Source extents in screen pixels.
@@ -40,7 +40,8 @@ def _add_face_region(identity, title, polygons, colour, selected, to_display, *,
         key = (identity, index)
         closed = len(vertices) > 2
         strokes.append(Stroke(key, vertices, colour, width, front=True, closed=closed, dashed=not fitted))
-        targets.append(PickTarget(identity, vertices, connected=True, filled=closed, priority=2, tooltip=title))
+        target = SceneItem(SceneItemKind.FACE, identity)
+        targets.append(PickTarget(target, vertices, connected=True, filled=closed, priority=2, tooltip=title))
         if closed and fitted:
             mesh = PolyData(vertices, faces=np.r_[len(vertices), np.arange(len(vertices))])
             meshes.append(MeshMark(key, mesh, colour, opacity=FACE_FILL_OPACITY, front=True))
@@ -78,7 +79,8 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
         targets.extend(clicks)
         points.extend(_face_points(face, owner, active, chart, value, polygons, photo, colour, to_display))
         if not polygons and chart is not None:
-            targets.append(PickTarget(identity, to_display(np.asarray(chart["origin_xyz_mm"]))[None], tooltip=title))
+            target = SceneItem(SceneItemKind.FACE, identity)
+            targets.append(PickTarget(target, to_display(np.asarray(chart["origin_xyz_mm"]))[None], tooltip=title))
     if selected is not None:
         for guide in search.guides.marks:
             if guide.scan not in shown:
@@ -88,7 +90,8 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
             outlines.append(Stroke(key, contour, MARK_GUIDE_COLOUR, FACE_OUTLINE_WIDTH, front=True,
                                    closed=len(contour) > 2, dashed=True))
             points_on_edge = np.vstack((contour, contour[0])) if len(contour) > 2 else contour
-            targets.append(PickTarget(key, points_on_edge, connected=True,
+            target = SceneItem(SceneItemKind.MARK_PLANE, guide.scan, guide.plane_id)
+            targets.append(PickTarget(target, points_on_edge, connected=True,
                                       tooltip=f"{guide.scan} › {guide.title} · Mark plane"))
     return FaceScene(tuple(outlines), tuple(points), tuple(meshes), tuple(targets))
 

@@ -5,6 +5,7 @@ import pytest
 from PySide6.QtCore import Qt
 
 from cloudet.data.object_storage import load_objects
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import inspection_operations
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.inspection import FacePatch, InspectionIssue, InspectionResult, IssueKind
@@ -42,7 +43,7 @@ def test_clicking_another_face_changes_the_exclusion_target(findings):
     operations.panel.issues.setCurrentRow(0)
     assert operations.panel.buttons["exclude"].isEnabled()
 
-    page.choose_scene_item("right")
+    page.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
     operations.panel.buttons["exclude"].click()
 
     assert operations.panel.issues.currentItem().data(Qt.UserRole).faces == ("right",)
@@ -53,10 +54,10 @@ def test_a_part_does_not_remain_selected_when_the_face_changes(findings):
     page, root = findings
     operations = page.inspection
     operations.panel.issues.setCurrentRow(1)
-    page.choose_scene_item(("inspect part", "left"))
+    page.choose_scene_item(SceneItem(SceneItemKind.INSPECTION_PART, "left"))
     assert operations.panel.buttons["split"].isEnabled()
 
-    page.choose_scene_item("right")
+    page.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
     operations.panel.buttons["split"].click()
 
     assert not operations.panel.buttons["split"].isEnabled()

@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from register_testbed import basic_project, open_window
 from window_actions import wait_for_result
 
@@ -83,7 +84,7 @@ def test_move_uses_the_selected_face_id(qtbot, colliding_face_names, monkeypatch
         measure.browser.tree.setCurrentItem(measure.browser.items["photogrammetry", "top"])
 
         measure.browser.move.click()
-        measure.choose_scene_item(face_id)
+        measure.choose_scene_item(SceneItem(SceneItemKind.FACE, face_id))
         wait_for_result(qtbot, lambda: load_objects(project).face(face_id).photo == ("P1", "P2", "P3"))
         assert load_objects(project).face(other_id).photo == ()
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
