@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.solutions import Solution, load_solutions
+from cloudet.data.solutions import SavedSolution, load_solutions
 from cloudet.register.observation_prediction import ObservationPrediction
 from cloudet.register.solution_align import aligned_moves
 from cloudet.register.solution_store import solution_doc
@@ -31,7 +31,7 @@ def uses_text(doc: dict) -> str:
     return observations
 
 
-def left_out_text(doc: dict, sol: Solution | None = None) -> str:
+def left_out_text(doc: dict, sol: SavedSolution | None = None) -> str:
     """What a solution leaves out, short: overlaps left out by a decision, cones and stickers unticked (from its
     record), photogrammetry groups, scans."""
     p = doc.get("params") or {}

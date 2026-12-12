@@ -12,7 +12,7 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.markers import STICKER_CLASS, manual_digest, markers_path
 from cloudet.data.photo_matches import matches_path
 from cloudet.mark.plane_model import ProjectModel
-from cloudet.mark.sticker_table import StickerRow, export_markers, sticker_table
+from cloudet.mark.sticker_table import StickerTableRow, export_markers, sticker_table
 from cloudet.mark.stickers import StickerMerge
 
 
@@ -42,7 +42,7 @@ class ExportInputs:
 class StickerExport:
     """Sticker rows, proposed observations and the input files they describe."""
 
-    rows: list[StickerRow]
+    rows: list[StickerTableRow]
     merged: StickerMerge
     inputs: ExportInputs
 

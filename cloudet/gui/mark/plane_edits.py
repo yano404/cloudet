@@ -25,7 +25,7 @@ class _Support:
     indices: np.ndarray
 
 
-class FaceEdits:
+class PlaneEdits:
     """Capture the face inputs, run the calculations, and enter the finished edit."""
 
     def __init__(self, face, page):

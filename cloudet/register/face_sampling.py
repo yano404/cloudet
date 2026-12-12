@@ -87,7 +87,7 @@ def _range_grid(face) -> tuple[np.ndarray, int, int]:
 
 
 @dataclass(frozen=True)
-class Face:
+class OverlapFaceSamples:
     """S's pick: F, P and the bins (registered frame)."""
 
     scan: str
@@ -116,7 +116,7 @@ class Face:
     refused: dict = field(default_factory=dict)  # {scan: why its pick was not taken as this face}
     # {scan: (its pick's plane against P: the turn about u, about v, in mrad)}; the weighted mean is 0
     plane_tilts: dict = field(default_factory=dict)
-    base: "Face | None" = None
+    base: "OverlapFaceSamples | None" = None
     cube_mm: float = 1500.0  # the cube the seed scan's pick was read in (a face reused is read in the same; review 5)
     # A cylinder is unrolled with u along its circumference, v along its axis, and h positive outward.
     surface: str = "plane"
@@ -165,7 +165,7 @@ def _axes(normal, seed, view_dir, view_up):
 
 def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, detection, *, scan: str,
               crop_centre=None, cube_mm: float = CUBE_MM, bin_mm: float = BIN_MM,
-              min_points: int = MIN_POINTS) -> Face:
+              min_points: int = MIN_POINTS) -> OverlapFaceSamples:
     """Mark's pick on S's points (registered frame; ``index``: their vertex numbers) at x, then the
     range and h_S (§3). Raises ValueError("could not extract a face") when the pick is too small."""
     from cloudet.core.picking import pick_plane_region
@@ -212,7 +212,7 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
     beyond = False
     if crop_centre is not None:
         beyond = bool(np.any(np.abs(F - np.asarray(crop_centre, dtype=np.float64)) >= cube_mm / 2.0 - EDGE_MM))
-    return Face(scan, seed, origin, n, u, v, float(bin_mm), int(len(F)), float(mad_sigma(uvh[:, 2])) * 1e3, beyond,
+    return OverlapFaceSamples(scan, seed, origin, n, u, v, float(bin_mm), int(len(F)), float(mad_sigma(uvh[:, 2])) * 1e3, beyond,
                 foot[:, 0], foot[:, 1], h, uvh, np.asarray(index)[idx], (np.asarray(view_dir, float), np.asarray(view_up, float)))
 
 
@@ -232,7 +232,7 @@ class RegionRefused(CalculationRefused):
     """Another scan's pick that is not taken as the face (the reason, for the legend and the status)."""
 
 
-def scan_region(face: Face, points_reg: np.ndarray, index: np.ndarray, x, detection, *, scan: str,
+def scan_region(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndarray, x, detection, *, scan: str,
                 same_mm: float = SAME_FACE_MM, same_deg: float = SAME_FACE_DEG) -> Region:
     """Mark's pick on another scan's points (registered) from a seed on the face as gathered so far
     (``face``: the seed scan's pick, or the common face of the picks taken so far): of its points in the
@@ -283,14 +283,14 @@ def scan_region(face: Face, points_reg: np.ndarray, index: np.ndarray, x, detect
     return Region(scan, uvh, np.asarray(index)[idx], mad, angle, seed_h)
 
 
-def _reframe(uvh: np.ndarray, src: Face, dst: Face) -> np.ndarray:
+def _reframe(uvh: np.ndarray, src: OverlapFaceSamples, dst: OverlapFaceSamples) -> np.ndarray:
     """Points given in ``src``'s u, v, h, in ``dst``'s."""
     uvh = np.asarray(uvh, dtype=np.float64)
     r = src.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2]) - dst.origin
     return np.c_[r @ dst.u, r @ dst.v, r @ dst.n]
 
 
-def region_in_face_frame(region: Region, src: Face, dst: Face) -> Region:
+def region_in_face_frame(region: Region, src: OverlapFaceSamples, dst: OverlapFaceSamples) -> Region:
     return Region(region.scan, _reframe(region.uvh, src, dst), region.index, region.mad_um, region.angle_deg,
                   region.seed_h_mm)
 
@@ -301,14 +301,14 @@ def _bin_keys(uvh: np.ndarray, bin_mm: float) -> np.ndarray:
     return (i + off) << 32 | (j + off)
 
 
-def region_size(face: Face, scan: str, n_points: int, mad_um: float) -> dict:
+def region_size(face: OverlapFaceSamples, scan: str, n_points: int, mad_um: float) -> dict:
     """A pick's size in the range (its bins, points) and its spread about its own plane."""
     m = face.owners.get(scan)
     return {"bins": int(np.count_nonzero(m)) if m is not None else int(len(face.bins_i)), "points": int(n_points),
             "mad_um": float(mad_um)}
 
 
-def _positions(face: Face, uvh: np.ndarray) -> np.ndarray:
+def _positions(face: OverlapFaceSamples, uvh: np.ndarray) -> np.ndarray:
     """Each point's bin (its position in face.bins), −1 outside the range."""
     grid, i0, j0 = _range_grid(face)
     i = np.floor(uvh[:, 0] / face.bin_mm).astype(np.int64) - i0
@@ -319,8 +319,8 @@ def _positions(face: Face, uvh: np.ndarray) -> np.ndarray:
     return pos
 
 
-def common_face(base: Face, regions: dict, refused: dict | None = None, *, view_dir=None, view_up=None,
-                min_points: int = MIN_POINTS) -> Face:
+def common_face(base: OverlapFaceSamples, regions: dict, refused: dict | None = None, *, view_dir=None, view_up=None,
+                min_points: int = MIN_POINTS) -> OverlapFaceSamples:
     """The face as every seeing scan alike sees it: the picks of all of them (``base``: the pick
     of the scan the pick landed on, only the seed; ``regions``: the others' picks, in base's u, v, h).
     P: the mean of the scans' own planes, each fitted to its pick (:func:`scan_plane`) and weighted by
@@ -374,21 +374,21 @@ def common_face(base: Face, regions: dict, refused: dict | None = None, *, view_
         owners[sid] = np.zeros(len(keys), dtype=bool)
         owners[sid][np.searchsorted(keys, k)] = True
     root = base.base if base.base is not None else base
-    return Face(root.scan, root.seed, origin, n, u, v, b, root.n_points, root.mad_um, root.beyond,
+    return OverlapFaceSamples(root.scan, root.seed, origin, n, u, v, b, root.n_points, root.mad_um, root.beyond,
                 (keys >> 32) - off, (keys & 0xFFFFFFFF) - off, np.full(len(keys), np.nan), picks[base.scan], root.index,
                 (np.asarray(vd, float), np.asarray(up, float)), tuple(planes), tuple(w[sid] for sid in planes),
                 regions=new_regions, owners=owners, refused=dict(refused or {}), base=root, plane_tilts=tilts,
                 cube_mm=root.cube_mm)
 
 
-def scan_heights(face: Face, uvh: np.ndarray, min_points: int = MIN_POINTS) -> np.ndarray:
+def scan_heights(face: OverlapFaceSamples, uvh: np.ndarray, min_points: int = MIN_POINTS) -> np.ndarray:
     """A scan's height per range bin: the median of its points' h (nan with fewer than ``min_points``)."""
     pos = _positions(face, uvh)
     keep = pos >= 0
     return bin_medians_dense(pos[keep], uvh[keep, 2], len(face.bins_i), min_points)
 
 
-def band_points(face: Face, points_reg: np.ndarray, index: np.ndarray, *, band_mm: float = BAND_MM,
+def band_points(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndarray, *, band_mm: float = BAND_MM,
                 max_angle_deg: float = MAX_ANGLE_DEG, with_bins: bool = False):
     """A scan's points on the face (§3): in the range's bins, within ±band of P, local surface within
     max_angle of n. Returns (u, v, h in mm; their vertex numbers) and, with ``with_bins``, each point's
@@ -434,7 +434,7 @@ def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:
     return nrm, -d / nrm[2]
 
 
-def datum_words(face: Face, short: bool = False) -> str:
+def datum_words(face: OverlapFaceSamples, short: bool = False) -> str:
     """Which plane P is, in words (``short``: without the scans and their weights); a cylinder's: the cylinder."""
     if face.surface == "cylinder":
         if short:
@@ -450,7 +450,7 @@ def datum_words(face: Face, short: bool = False) -> str:
     return f"P: the common plane of {len(face.datum)} scans' picks, weighted by area ({', '.join(parts)})"
 
 
-def seen_count(face: Face, points_reg: np.ndarray, *, band_mm: float = BAND_MM,
+def seen_count(face: OverlapFaceSamples, points_reg: np.ndarray, *, band_mm: float = BAND_MM,
                margin_mm: float = SCREEN_MARGIN_MM) -> int:
     """How many of the points (a scan's display points, registered) lie in the face's range box
     (widened by ``margin_mm``) within ±band of P: whether the scan sees the face, before reading it."""

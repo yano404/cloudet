@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.probability_marks import test_colour
-from cloudet.gui.register.observation_rows import TEST_NOTE, observation_rows
+from cloudet.gui.register.observation_rows import TEST_NOTE, load_observation_rows
 from cloudet.register.use_switch import set_note, set_use
 
 __all__ = ["CLASS_WORDS", "ObservationsTable", "summary_lines"]
@@ -140,7 +140,7 @@ class ObservationsTable:
             return
         doc, label = window.files.shown_doc()
         try:
-            rows = observation_rows(window.project_state.view.root, window.project_state.view.settings.registration, doc,
+            rows = load_observation_rows(window.project_state.view.root, window.project_state.view.settings.registration, doc,
                                     scans=window.project_state.view.scans, read=window.files.read_for_view)
         except (OSError, ValueError) as e:
             rows = []

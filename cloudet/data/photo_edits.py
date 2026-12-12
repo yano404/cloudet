@@ -15,7 +15,7 @@ from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photo_tables import parse_photogrammetry_text, photo_point_from_cells, photo_use, photogrammetry_warnings
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, save_photogrammetry
 
-__all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_rows", "check_rows", "file_digest",
+__all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_rows", "check_rows", "photogrammetry_digest",
            "load_point_edits", "point_rows", "read_points_text", "save_point_table", "set_point_use"]
 
 COLUMNS = ("name", "x", "y", "z", "sx", "sy", "sz", "use", "note")
@@ -32,7 +32,7 @@ class TableChangedMeanwhile(ValueError):
     """photogrammetry.json is not the file the table was read from."""
 
 
-def file_digest(root: str | Path) -> str:
+def photogrammetry_digest(root: str | Path) -> str:
     """The SHA-256 of photogrammetry.json as it is now ("" without one)."""
     p = photogrammetry_path(root)
     return digest_file(p) if p.is_file() else ""
@@ -167,10 +167,10 @@ def apply_rows(base: PhotoSet | None, rows: list[dict], points: list[PhotoPoint 
 
 def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, based_on: str) -> Path:
     """Write photogrammetry.json with the edits added to those it keeps, only over the file the table was read
-    from (``based_on``: :func:`file_digest` then): another writer's file is not overwritten
+    from (``based_on``: :func:`photogrammetry_digest` then): another writer's file is not overwritten
     (:class:`TableChangedMeanwhile`, nothing written)."""
     with project_writer(root):
-        if file_digest(root) != based_on:
+        if photogrammetry_digest(root) != based_on:
             raise TableChangedMeanwhile("registration/photogrammetry.json changed since the table was read (saved from "
                                         "another window or the CLI?): nothing was written; read it again")
         return save_photogrammetry(root, points, edits=load_point_edits(root) + list(edits))

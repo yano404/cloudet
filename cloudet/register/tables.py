@@ -10,21 +10,17 @@ as saved).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
 __all__ = [
     "LEVEL_WORDS",
-    "ObsRow",
-    "PhotoCell",
     "ScanRow",
-    "StickerRow",
     "judgement",
     "scan_rows",
     "test_counts",
     "with_exact",
-    "worst",
 ]
 
 STICKER = "sticker"
@@ -79,12 +75,6 @@ def with_exact(doc: dict | None, loo: dict | None) -> dict | None:
     out["edges"] = [{**e, "test": pick(exact.get(f"{e['source']}/{e['target']}"), e.get("test"))}
                     if e.get("used") else e for e in doc.get("edges", [])]
     return out
-
-
-def worst(tests) -> dict | None:
-    """The most suspect of some saved tests (None when none is tested)."""
-    tests = [t for t in tests if t]
-    return max(tests, key=lambda t: (_RANK.get(t.get("level"), 0), t["chi2"])) if tests else None
 
 
 def test_counts(doc: dict | None) -> dict:
@@ -152,48 +142,6 @@ def scan_rows(doc: dict | None, scan_ids) -> list[ScanRow]:
         r.edges = sum(1 for e in doc.get("edges", []) if e.get("used") and sid in (e["source"], e["target"]))
         rows.append(r)
     return rows
-
-
-# ----------------------------------------------------------------------------- markers
-
-
-@dataclass
-class ObsRow:
-    """One scan's observation of a marker (µm; normal / in-face parts for stickers)."""
-
-    scan: str
-    residual_um: float | None = None
-    normal_um: float | None = None
-    tangent_um: float | None = None
-    normalized: float | None = None
-    test: dict | None = None
-    used: bool = True  # in the adjustment in use
-
-
-@dataclass
-class PhotoCell:
-    """The photogrammetry point matched to a sticker."""
-
-    name: str
-    state: str  # auto, by hand, excluded
-    distance_um: float | None = None  # at the matching
-    normal_um: float | None = None  # after the adjustment
-    tangent_um: float | None = None
-    test: dict | None = None
-
-
-@dataclass
-class StickerRow:
-    name: str
-    obs: list[ObsRow] = field(default_factory=list)
-    photo: PhotoCell | None = None
-
-    @property
-    def obs_test(self) -> dict | None:
-        return worst(o.test for o in self.obs)
-
-
-STATE_WORDS = {"auto": "auto", "fixed": "by hand", "excluded": "excluded"}
 
 
 # ----------------------------------------------------------------------------- where things are

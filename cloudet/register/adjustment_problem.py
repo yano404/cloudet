@@ -10,14 +10,14 @@ from cloudet.data.markers import DEFAULT_CLASS, STICKER_CLASS
 from cloudet.data.scans import ScanSet
 from cloudet.register import adjustment_observations as obs_mod
 from cloudet.register.adjustment_types import UndeterminedScans
-from cloudet.register.observation_linearization import ObservationKind, Solution, class_order
+from cloudet.register.observation_linearization import ObservationKind, SolverState, class_order
 
 
 @dataclass
 class AdjustmentProblem:
     """Prepared observations, mutable unknowns and the names needed to report the fit."""
 
-    solution: Solution
+    solution: SolverState
     observations: list[ObservationKind]
     scans: list[str]
     fixed_poses: list[str]
@@ -65,7 +65,7 @@ def prepare_adjustment(scans, markers, edges, *, default_sigma_mm, centers, orig
         extra_names += [f"{p} cone shift {axis}" for p in shift_columns for axis in "xyz"]
 
     scales, held = _class_weights(class_keys, parents, fixed_variance, initial_weights, variance_components)
-    solution = Solution(origin, transforms, marker_points, scan_col, marker_col, scales,
+    solution = SolverState(origin, transforms, marker_points, scan_col, marker_col, scales,
                                 size + 3 * len(shift_columns), position_of=position_of,
                                 cone_shift_columns=shift_columns,
                                 cone_shifts={position: np.zeros(3) for position in shift_columns})

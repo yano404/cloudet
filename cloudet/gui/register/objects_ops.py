@@ -35,7 +35,7 @@ def proposal_text(pr: dict) -> str:
 
 
 @dataclass(frozen=True)
-class MarkerRow:
+class NameRuleRow:
     name: str
     target: str = ""
     number: int | None = None
@@ -66,13 +66,13 @@ def marker_rows(rules, names, objects):
             if suggestion and (suggestion.object_name, suggestion.face_name) != (object_name, label):
                 note = f"The rule reads {suggestion.object_name} › {suggestion.face_name}; kept as assigned."
             name_number = match.marker if match else None
-            rows.append(MarkerRow(name, f"{object_name} › {label}", name_number, source, note))
+            rows.append(NameRuleRow(name, f"{object_name} › {label}", name_number, source, note))
         elif suggestion:
-            rows.append(MarkerRow(name, f"{match.object_name} › {match.face_name}", match.marker,
+            rows.append(NameRuleRow(name, f"{match.object_name} › {match.face_name}", match.marker,
                                   "rule", match.note, suggestion))
         elif match:
-            rows.append(MarkerRow(name, match.object_name, match.marker, note="The pattern reads an object only."))
+            rows.append(NameRuleRow(name, match.object_name, match.marker, note="The pattern reads an object only."))
         else:
             status = "two faces" if " in two faces:" in issue else "not read"
-            rows.append(MarkerRow(name, note=issue, problem=status))
+            rows.append(NameRuleRow(name, note=issue, problem=status))
     return rows

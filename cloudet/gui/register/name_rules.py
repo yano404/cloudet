@@ -14,7 +14,7 @@ from cloudet.register.object_edits import apply_marker_rows
 from cloudet.register.object_undo import reversible_object_edit
 
 
-class NameRules:
+class NameRulesEditor:
     """Open the project rules editor and publish its changes."""
 
     def __init__(self, window):

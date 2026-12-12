@@ -28,7 +28,7 @@ RESIDUAL_COORDINATE_TOLERANCE_MM = 0.00002  # Stored estimates and residuals are
 
 
 @dataclass
-class StickerRow:
+class StickerTableRow:
     """One saved circle of one scan, as listed in the Markers panel."""
 
     scan: str
@@ -73,7 +73,7 @@ def _exported(c: dict, select) -> bool:
     return bool(select(c)) and finished and marker_point(c) is not None
 
 
-def _rows_of(scan: str, docs: list[dict], select, centre_warning_mm: float) -> list[StickerRow]:
+def _rows_of(scan: str, docs: list[dict], select, centre_warning_mm: float) -> list[StickerTableRow]:
     rows = []
     for plane_id, circle_index, source, c in _circles_of(docs):
         if not is_marker_circle(c):  # other circles of the scan are not markers
@@ -82,7 +82,7 @@ def _rows_of(scan: str, docs: list[dict], select, centre_warning_mm: float) -> l
         name = c.get("name")
         top = marker_point(c)
         finish_failed = (c.get("rim_finish") or {}).get("failed")
-        rows.append(StickerRow(
+        rows.append(StickerTableRow(
             scan=scan,
             source=source,
             name=name.strip() if isinstance(name, str) and name.strip() else None,
@@ -115,7 +115,7 @@ def sticker_table(
     sigma_mm: float = 0.1,
     manual: Sequence | None = None,
     unreadable: Mapping[str, Mapping] | None = None,
-) -> tuple[list[StickerRow], StickerMerge]:
+) -> tuple[list[StickerTableRow], StickerMerge]:
     """Circles of all scans, and the markers :func:`export_markers` would write.
 
     A scan with an unreadable plane keeps all its previously exported stickers.
@@ -124,7 +124,7 @@ def sticker_table(
     """
     select = select_features(diameter_mm, include_warned=include_warned)
     docs = dict(docs or {})
-    rows: list[StickerRow] = []
+    rows: list[StickerTableRow] = []
     circles = []
     skipped: list[str] = []
     held: list[str] = []  # scans with a plane that cannot be read: their stickers in markers.json kept as they are
@@ -213,7 +213,7 @@ def _summarize_exports(rows, merged, held, skipped):
 
 
 @dataclass
-class MarkerRow:
+class MarkerPanelRow:
     """One row of the Markers panel: a sticker circle of a scan, or an
     observation of another class (cones, …) from markers.json."""
 
@@ -224,13 +224,13 @@ class MarkerRow:
     use: bool  # stickers: exported and not set unused; others: markers.json "use"
     note: str
     n_scans: int  # scans whose used observations have this name
-    sticker: StickerRow | None = None  # the circle, for stickers
+    sticker: StickerTableRow | None = None  # the circle, for stickers
     residual_mm: float | None = None  # 3-D, from the last adjustment (transforms.json)
     residual_normal_mm: float | None = None  # stickers: along the face normal
     residual_tangent_mm: float | None = None  # stickers: in the face
 
 
-def marker_rows(rows: list[StickerRow], merged: StickerMerge, transforms: dict | None = None) -> list[MarkerRow]:
+def marker_rows(rows: list[StickerTableRow], merged: StickerMerge, transforms: dict | None = None) -> list[MarkerPanelRow]:
     """The Markers panel's rows: ``rows`` / ``merged`` of :func:`sticker_table`
     (stickers as they would be exported, the other classes as markers.json
     has them) with the residuals of the adjustment ``transforms`` (the
@@ -242,7 +242,7 @@ def marker_rows(rows: list[StickerRow], merged: StickerMerge, transforms: dict |
             scans_of.setdefault(o.marker, set()).add(o.scan)
     residual, by_circle = _observation_residuals(transforms or {}, merged)
 
-    def with_residual(row: MarkerRow, d) -> MarkerRow:
+    def with_residual(row: MarkerPanelRow, d) -> MarkerPanelRow:
         if d is not None:
             row.residual_mm = float(np.linalg.norm(d.get("residual_mm") or [0.0, 0.0, 0.0]))
             row.residual_normal_mm = d.get("residual_normal_mm")
@@ -252,14 +252,14 @@ def marker_rows(rows: list[StickerRow], merged: StickerMerge, transforms: dict |
     out = []
     for r in rows:
         o = merged.by_circle.get(r.circle_key) if r.used else None
-        out.append(with_residual(MarkerRow(
+        out.append(with_residual(MarkerPanelRow(
             kind=STICKER_CLASS, scan=r.scan, name=r.export_name or r.name or "", xyz=None if r.center is None else tuple(r.center),
             use=o is not None and o.use, note="" if o is None else o.note,
             n_scans=len(scans_of.get(r.export_name, ())) if r.used else 0, sticker=r,
         ), by_circle.get(r.circle_key) if o is not None else None))
     for o in obs:
         if o.kind != STICKER_CLASS:
-            out.append(with_residual(MarkerRow(
+            out.append(with_residual(MarkerPanelRow(
                 kind=o.kind, scan=o.scan, name=o.marker, xyz=tuple(o.xyz), use=o.use, note=o.note,
                 n_scans=len(scans_of.get(o.marker, ())),
             ), residual.get((o.scan, o.marker, o.kind))))

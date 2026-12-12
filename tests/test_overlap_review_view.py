@@ -207,7 +207,7 @@ def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjus
     from cloudet.register import overlap_review
     from cloudet.data.settings import load_settings
     from cloudet.register.overlap_faces import FacesFound, OverlapFace
-    from cloudet.register.face_sampling import Face
+    from cloudet.register.face_sampling import OverlapFaceSamples
 
     w = adjusted
     view = w.register_panes.face_review
@@ -219,7 +219,7 @@ def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjus
     origin = np.zeros(3)
     normal, along_arc, along_axis = np.eye(3)
     bins = np.array([0])
-    result = Face("b", origin, origin, normal, along_arc, along_axis, 5.0, 1, 0.0,
+    result = OverlapFaceSamples("b", origin, origin, normal, along_arc, along_axis, 5.0, 1, 0.0,
                   False, bins, bins, np.zeros(1), origin[None, :], bins,
                   surface="cylinder", radius_mm=120)
 

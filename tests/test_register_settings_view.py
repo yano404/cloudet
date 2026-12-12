@@ -98,7 +98,7 @@ def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
     import numpy as np
 
     from cloudet.data.settings import load_settings
-    from cloudet.register.face_sampling import Face
+    from cloudet.register.face_sampling import OverlapFaceSamples
     from cloudet.register.overlap_faces import FacesFound, OverlapFace
     from cloudet.register.overlap_review import OverlapLook
 
@@ -106,7 +106,7 @@ def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
     view = w.register_panes.face_review
     origin, cell = np.zeros(3), np.array([0])
     horizontal, vertical, normal = np.eye(3)
-    face = Face("a", origin, origin, normal, horizontal, vertical, 5., 1, 52., False,
+    face = OverlapFaceSamples("a", origin, origin, normal, horizontal, vertical, 5., 1, 52., False,
                 cell, cell, np.zeros(1), origin[None], cell)
     found = FacesFound([OverlapFace(tuple(normal), 1, tuple(origin))], 1)
     look = OverlapLook("b", "a", np.eye(4), found)

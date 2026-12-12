@@ -261,7 +261,7 @@ class FaceDetails:
         if choice is None or choice.face is None:
             return
         self.window.files.require_editable()
-        version = self.page.require_object_listing()
+        objects_version = self.page.require_object_listing()
         face, title = choice.face, choice.face_title
         dialog = QInputDialog(self.window)
         dialog.setWindowTitle("Assume an error")
@@ -283,12 +283,12 @@ class FaceDetails:
             return
         self.window.status_now(f"Measuring {title} with the new assumption …", workspace="measure")
         root = self.project.view.root
-        self.window.run_steps("Measure face assumption", self._assume_and_refit(root, face.id, sigma_mm, version),
+        self.window.run_steps("Measure face assumption", self._assume_and_refit(root, face.id, sigma_mm, objects_version),
                               workspace="measure")
 
-    def _assume_and_refit(self, root, face_id, sigma_mm, version):
+    def _assume_and_refit(self, root, face_id, sigma_mm, objects_version):
         try:
-            change = partial(edit_objects, root, "assume face error", face_id, sigma_mm, expected_version=version)
+            change = partial(edit_objects, root, "assume face error", face_id, sigma_mm, expected_version=objects_version)
             objects, undo = yield partial(reversible_object_edit, root, change)
         except (OSError, ValueError) as error:
             self.window.status(f"Could not save the assumption: {error}", workspace="measure")

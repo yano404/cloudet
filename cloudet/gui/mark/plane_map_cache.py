@@ -38,7 +38,7 @@ class _ArrayVersion:
 
 
 @dataclass(frozen=True)
-class FaceMapSettings:
+class PlaneMapSettings:
     """Sampling and display options of a residual map."""
 
     bin_mm: float = _DEFAULT_BIN_MM
@@ -46,14 +46,14 @@ class FaceMapSettings:
 
 
 @dataclass(frozen=True)
-class FaceMapRequest:
+class PlaneMapRequest:
     """Calculation that is valid for one fitted plane and these inputs."""
 
     key: tuple
     compute: Callable[[], dict] | None = field(compare=False, repr=False)
 
 
-class FaceMapCache:
+class PlaneMapCache:
     """Read and update the map and lazy samples in the model's entity cache."""
 
     def __init__(self, page, display):
@@ -87,7 +87,7 @@ class FaceMapCache:
         key = self.key(plane, entry)
         points, indices = self.page.state.full_points, plane["indices"]
         if not len(points) or not len(indices):
-            return FaceMapRequest(key, None)
+            return PlaneMapRequest(key, None)
         display, band, backend, *_ = key
         options = dict(entry)
         basis = self.page.edits.aux_peek(entry).get("uv_basis")
@@ -101,7 +101,7 @@ class FaceMapCache:
             return plane_uv_data(selected, options, mask, bin_mm=display.bin_mm, vlim_mm=display.range_mm,
                                  band_mm=band, basis=basis, compute_backend=backend)
 
-        return FaceMapRequest(key, calculate)
+        return PlaneMapRequest(key, calculate)
 
     def publish(self, entry, request, data=None, reason=""):
         """Replace derived values for this plane, retaining its chosen axes on failure."""

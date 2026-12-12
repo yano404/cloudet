@@ -330,9 +330,9 @@ def test_entered_probe_uses_its_saved_scan_pose_in_objects(moved_probe, qtbot):
 
 def test_observations_keep_the_moved_probe_edit_key(moved_probe):
     from cloudet.data.settings import RegistrationParams
-    from cloudet.gui.register.observation_rows import observation_rows
+    from cloudet.gui.register.observation_rows import load_observation_rows
 
-    rows = observation_rows(moved_probe, RegistrationParams(), None)
+    rows = load_observation_rows(moved_probe, RegistrationParams(), None)
     probe = next(row for row in rows if row.key == ("cone", "b", "Imported"))
     assert probe.status == "not in a position"
     assert probe.scans == "—"

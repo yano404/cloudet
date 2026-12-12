@@ -19,7 +19,7 @@ from cloudet.register.constants import (
     GAP_MIN_POINTS,
 )
 from cloudet.register.face_comparison import compare_scans
-from cloudet.register.face_sampling import Face
+from cloudet.register.face_sampling import OverlapFaceSamples
 from cloudet.register.overlap_analysis import voxel_key
 from cloudet.register.overlap_faces import cell_planes
 
@@ -89,7 +89,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
     bins = _cylinder_bins((sample[0] for sample in seen.values()), bin_mm)
     ut = seen[look.target][0]
     mad = float(1.4826 * np.median(np.abs(ut[:, 2] - np.median(ut[:, 2])))) * 1e3 if len(ut) else 0.0
-    face = Face(scan=look.target, seed=anchor, origin=anchor, n=e1, u=e2, v=a, bin_mm=bin_mm, n_points=len(ut),
+    face = OverlapFaceSamples(scan=look.target, seed=anchor, origin=anchor, n=e1, u=e2, v=a, bin_mm=bin_mm, n_points=len(ut),
                 mad_um=mad, beyond=False, bins_i=bins[:, 0], bins_j=bins[:, 1], h=np.full(len(bins), np.nan),
                 uvh=ut, index=np.arange(len(ut)), surface="cylinder", radius_mm=r)
     face, gaps = compare_scans(face, seen, pose=None)

@@ -227,7 +227,7 @@ class Adjustment:
     scan_columns: dict[str, int] = field(default_factory=dict)
     marker_columns: dict[str, int] = field(default_factory=dict)
     # the solution in the frames it was solved in and its observations (for the exact leave-one-out test)
-    solution: obs_mod.Solution | None = field(default=None, repr=False, compare=False)
+    solution: obs_mod.SolverState | None = field(default=None, repr=False, compare=False)
     kinds: list = field(default_factory=list, repr=False, compare=False)
     # Cov(unknowns, photogrammetry points as given): rows as ``covariance``, columns 3 per point of
     # ``photo_names`` (photogrammetry frame); ``photo_covariance``: those points' covariance as weighted

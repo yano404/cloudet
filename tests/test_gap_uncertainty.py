@@ -37,7 +37,7 @@ def test_reported_gap_sigma_follows_the_simulated_median(scales, correlation):
     from cloudet.core.pose_uncertainty import PoseCovariance
     from cloudet.register.constants import GAP_MIN_POINTS
     from cloudet.register.face_comparison import compare_scans
-    from cloudet.register.face_sampling import Face
+    from cloudet.register.face_sampling import OverlapFaceSamples
 
     positions = ["target", "a", "b", "c"]
     heights = np.array([[0, 100, 200], [0, 200, 100], [100, 0, 200], [200, 100, 0]]) * 0.01
@@ -46,7 +46,7 @@ def test_reported_gap_sigma_follows_the_simulated_median(scales, correlation):
     normal_columns = [5, 11, 17]
     pose_covariance[np.ix_(normal_columns, normal_columns)] = covariance
     pose = PoseCovariance(pose_covariance, np.zeros(3), {"a": 0, "b": 6, "c": 12})
-    face = Face(scan="target", seed=np.zeros(3), origin=np.zeros(3), n=np.array([0., 0., 1.]),
+    face = OverlapFaceSamples(scan="target", seed=np.zeros(3), origin=np.zeros(3), n=np.array([0., 0., 1.]),
                 u=np.array([1., 0., 0.]), v=np.array([0., 1., 0.]), bin_mm=5,
                 n_points=3, mad_um=0, beyond=False, bins_i=np.arange(3), bins_j=np.zeros(3, dtype=int),
                 h=np.zeros(3), uvh=np.empty((0, 3)), index=np.empty(0, dtype=int))

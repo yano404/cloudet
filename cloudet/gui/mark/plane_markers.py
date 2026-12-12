@@ -27,7 +27,7 @@ from cloudet.core.constants import ANNULUS_SECTORS
 from cloudet.mark.marker_views import MarkerLocation, measure_marker_views
 from cloudet.gui.mark.entity_labels import circle_label
 
-__all__ = ["FaceMarkers"]
+__all__ = ["PlaneMarkers"]
 
 _SIGMA_NOTE = ("Centre spread from point noise only. Values below 10 µm cannot be resolved. "
                "Excludes bias from uneven rim visibility (about 0.2 mm). An outlier indicator, not a weight.")
@@ -96,7 +96,7 @@ class _NameDelegate(QStyledItemDelegate):
         self.parent().rename(index.data(Qt.UserRole), editor.text())
 
 
-class FaceMarkers(QTableWidget):
+class PlaneMarkers(QTableWidget):
     """Show the markers of the active map and follow its selection."""
 
     _delete_requested = Signal(object)

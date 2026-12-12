@@ -17,7 +17,7 @@ from cloudet.measure.survey_solution import SurveySolution, identify_adjustment
 from cloudet.register.constants import GAP_CUBE_MM, GAP_MAX_CUBE_MM, GAP_SCREEN_MIN
 from cloudet.register.face_collection import FaceSeed, RegionOptions, collect_face_regions
 from cloudet.register.face_crops import CropCache
-from cloudet.register.face_sampling import Face, RegionRefused
+from cloudet.register.face_sampling import OverlapFaceSamples, RegionRefused
 
 
 @dataclass(frozen=True, eq=False)
@@ -32,7 +32,7 @@ class RaySurface:
 class PickedSurface:
     """The scans of a selected face and the adjustment that placed them."""
 
-    face: Face
+    face: OverlapFaceSamples
     solution: SurveySolution
     compute_backend: str | None = None
 

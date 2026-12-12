@@ -17,7 +17,7 @@ from cloudet.register import overlaps as edges_mod
 from cloudet.register.adjustment_inputs import edge_acceptance
 from cloudet.data.photo_exclusions import excluded_photo_points
 
-__all__ = ["ObsRow", "observation_rows", "pair_text", "short_scan", "TEST_NOTE"]
+__all__ = ["ObservationViewRow", "load_observation_rows", "pair_text", "short_scan", "TEST_NOTE"]
 
 TEST_NOTE = "σ obs = prior σ of the observation; the test uses σ obs / √(weight scale)"
 
@@ -32,7 +32,7 @@ def pair_text(a: str, b: str) -> str:
 
 
 @dataclass
-class ObsRow:
+class ObservationViewRow:
     kind: str  # cone | sticker | photogrammetry | ICP overlap
     scans: str
     target: str
@@ -89,7 +89,7 @@ def sticker_pairs(matches):
     return {pair.marker: pair for pair in matches.used_pairs()} if matches is not None else {}
 
 
-def observation_rows(root: str | Path, params, doc: dict | None, *, scans=None, read=None) -> list[ObsRow]:
+def load_observation_rows(root: str | Path, params, doc: dict | None, *, scans=None, read=None) -> list[ObservationViewRow]:
     """Every observation of the project's inputs as a row; ``doc``: the adjustment whose residuals and tests are
     shown (None: before adjusting, those columns empty)."""
     root = Path(root)
@@ -166,7 +166,7 @@ def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_
         if pair and pair.distance_mm is not None:
             photo += f" · {pair.distance_mm:.3g} mm"
         use = bool(o.use and not exclusion)
-        rows.append(ObsRow(kind, shown_scans, f"{o.marker} · xyz", sigma, status, owner.record_key,
+        rows.append(ObservationViewRow(kind, shown_scans, f"{o.marker} · xyz", sigma, status, owner.record_key,
                            _um(f.get("residual_mm")), test, p, use=use, switchable=switchable, note=o.note,
                            note_editable=note_editable, differs=bool(doc) and in_doc != bool(use and used), source=o.source,
                            position_ids=keys, photogrammetry=photo, approximate_check=approximate))
@@ -204,7 +204,7 @@ def _photo_rows(params, doc, seen, position_ids, points, matches, photo_exclusio
         switchable = pt.use and (pair is not None or excl is not None) and pt.name not in photo_exclusions
         use_now = status == "use" or (status == "not used (setting)")
         note = (excl.note if excl is not None else pair.note if pair is not None else "") or ""
-        rows.append(ObsRow("photogrammetry", ", ".join(short_scan(s) for s in scans_of) or "—", target,
+        rows.append(ObservationViewRow("photogrammetry", ", ".join(short_scan(s) for s in scans_of) or "—", target,
                            photo_sigma(pt, points.sigma_mm, params), status, ("photo", pt.name),
                            _um(f.get("residual_mm")), test, p, use=bool(use_now and pt.use and excl is None
                                                                        and pair is not None),
@@ -237,7 +237,7 @@ def _overlap_rows(root, params, doc, scans, positions, position_ids, exclusions)
                 status = "use" if params.use_edges else "not used (setting)"
         next_use = x is None and not by_rule and params.use_edges
         chi = f"χ²/dof {d['chi2'] / d['dof']:.2f}" if d.get("dof") else ""
-        rows.append(ObsRow("ICP overlap", pair_text(a, b), "6 dof (overlap)", "—", status, ("overlap", a, b),
+        rows.append(ObservationViewRow("ICP overlap", pair_text(a, b), "6 dof (overlap)", "—", status, ("overlap", a, b),
                            chi, test, p, use=x is None and not by_rule, switchable=not by_rule,
                            note=x.reason if x is not None else "", note_editable=x is not None,
                            differs=bool(doc) and bool(d.get("used")) != next_use, position_ids=position_ids(a, b),

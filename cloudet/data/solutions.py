@@ -12,7 +12,7 @@ from cloudet.data.records import edit_timestamp
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION, load_payload, store_payload
 
-__all__ = ["InputCheck", "NAMES_FILE", "Solution", "check_solution", "load_solutions",
+__all__ = ["InputCheck", "NAMES_FILE", "SavedSolution", "check_solution", "load_solutions",
            "record_solution", "runs_left_behind", "save_solution", "solutions_dir"]
 
 SOLUTION_VERSION = 1
@@ -35,7 +35,7 @@ def runs_left_behind(root: str | Path) -> str:
 
 
 @dataclass
-class Solution:
+class SavedSolution:
     id: str
     created: str
     inputs: dict
@@ -48,16 +48,16 @@ class Solution:
                 "inputs": self.inputs, **({"note": self.note} if self.note else {})}
 
 
-def record_solution(solution_id: str, inputs: dict, *, note: str = "", at: str | None = None, **extra) -> Solution:
+def record_solution(solution_id: str, inputs: dict, *, note: str = "", at: str | None = None, **extra) -> SavedSolution:
     """A solution's record (not written: :func:`save_solution`). ``inputs``: :func:`input_versions` taken when it
     read its inputs — not now, so that a file changed while it computed is seen as changed."""
     bad = [k for k, v in inputs.items() if "error" in v]
     if bad:
         raise ValueError(f"solution {solution_id}: inputs that could not be read: {', '.join(bad)}")
-    return Solution(str(solution_id), at or edit_timestamp(), dict(inputs), note, dict(extra))
+    return SavedSolution(str(solution_id), at or edit_timestamp(), dict(inputs), note, dict(extra))
 
 
-def save_solution(root: str | Path, sol: Solution, *, inputs=()) -> Path:
+def save_solution(root: str | Path, sol: SavedSolution, *, inputs=()) -> Path:
     with project_writer(root):
         path = solutions_dir(root) / f"{sol.id}.json"
         if path.exists() or (Path(root) / "objects" / "runs" / path.name).exists() or sol.id == Path(NAMES_FILE).stem:
@@ -65,7 +65,7 @@ def save_solution(root: str | Path, sol: Solution, *, inputs=()) -> Path:
         return store_payload(path, SOLUTION, sol.to_json(), root=root, inputs=inputs)
 
 
-def load_solutions(root: str | Path) -> list[Solution]:
+def load_solutions(root: str | Path) -> list[SavedSolution]:
     current = solutions_dir(root)
     legacy = Path(root) / "objects" / "runs"
     paths = {}
@@ -79,7 +79,7 @@ def load_solutions(root: str | Path) -> list[Solution]:
         if int(doc.get("version", 1)) > SOLUTION_VERSION:
             raise ValueError(f"{f.name}: solution record version {doc.get('version')} is newer than this cloudet reads")
         extra = {k: v for k, v in doc.items() if k not in _RECORD_KEYS}  # an old record's "parent" too: not read
-        out.append(Solution(str(doc["id"]), str(doc["created"]), dict(doc["inputs"]), str(doc.get("note", "")), extra))
+        out.append(SavedSolution(str(doc["id"]), str(doc["created"]), dict(doc["inputs"]), str(doc.get("note", "")), extra))
     return sorted(out, key=lambda r: r.created)
 
 
@@ -91,7 +91,7 @@ class InputCheck:
     now: dict
 
 
-def check_solution(root: str | Path, run: Solution) -> tuple[bool, list[InputCheck]]:
+def check_solution(root: str | Path, run: SavedSolution) -> tuple[bool, list[InputCheck]]:
     """Whether a solution is stale (any input not the same as it used, or not readable now), and each input's
     check."""
     observations = run.extra.get("observation_versions")

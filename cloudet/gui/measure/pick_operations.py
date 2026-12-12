@@ -84,7 +84,7 @@ class PickOperations:
         destination = self.page.selected_face
         if destination is None:
             raise UserError("Select a face in the Objects tree or make a New face before pressing P.")
-        version = self.page.require_object_listing() if not replace_depth else None
+        objects_version = self.page.require_object_listing() if not replace_depth else None
         hidden = tuple(scan for scan in self.page.survey_poses() if scan not in display)
         survey_poses = self.page.survey_poses()
         poses = {scan: survey_poses[scan] for scan in display}
@@ -101,10 +101,10 @@ class PickOperations:
         else:
             self.last_pick = None
         self.window.status_now("Picking the surface from the visible scans …", workspace="measure")
-        steps = self._steps(view, destination, version, hidden, replacement)
+        steps = self._steps(view, destination, objects_version, hidden, replacement)
         self.window.run_steps("Measure Pick", steps, workspace="measure")
 
-    def _steps(self, view, destination, version, hidden, replacement):
+    def _steps(self, view, destination, objects_version, hidden, replacement):
         ray, root = view.ray, view.root
         try:
             if not view.matches(self.view):
@@ -120,7 +120,7 @@ class PickOperations:
             self.window.status("Reading nearby points in the visible scans …", workspace="measure")
             picked = yield partial(collect_pick, root, surface, tuple(view.display), view.display, ray.direction,
                                    ray.up, cancelled=lambda: self.window.closed, compute_backend=view.compute_backend)
-            save = partial(save_pick, root, picked, destination=destination, expected_version=version,
+            save = partial(save_pick, root, picked, destination=destination, expected_version=objects_version,
                            replace_pick=replacement)
             assignment, undo = yield partial(reversible_object_edit, root, save, catalogue=_picked_catalogue)
         except (OSError, ValueError) as error:

@@ -15,7 +15,7 @@ from cloudet.register.constants import GAP_MAX_CUBE_MM as MAX_CUBE_MM
 from cloudet.register.face_collection import FaceSeed, RegionOptions, WORKERS, collect_face_regions, time_call
 from cloudet.register.face_comparison import Gap, compare_scans
 from cloudet.register.face_crops import CropCache
-from cloudet.register.face_sampling import Face, band_points
+from cloudet.register.face_sampling import OverlapFaceSamples, band_points
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,7 @@ class ReviewPlacement:
 
 
 def face_gap_project(root: str | Path, seed: FaceSeed, scans, *, options: FaceGapOptions = FaceGapOptions(),
-                     cache: CropCache | None = None, previous: Face | None = None,
+                     cache: CropCache | None = None, previous: OverlapFaceSamples | None = None,
                      placement: ReviewPlacement | None = None, progress=None):
     """Compare a face across the chosen scans, increasing the crop until it fits."""
     root = Path(root)

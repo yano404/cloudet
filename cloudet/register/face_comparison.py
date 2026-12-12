@@ -11,7 +11,7 @@ from cloudet.core.plane_uncertainty import gap_fit_uncertainty
 from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
 from cloudet.register.face_descriptions import words
 from cloudet.register.gap_uncertainty import MedianGapSampler, median_reference_weights
-from cloudet.register.face_sampling import (Face, region_size, scan_heights)
+from cloudet.register.face_sampling import (OverlapFaceSamples, region_size, scan_heights)
 
 
 def _combination(pose: PoseCovariance, coeffs: dict) -> np.ndarray:
@@ -93,7 +93,7 @@ def gap_summary(d: np.ndarray, grid: GapGrid, uncertainty: GapUncertainty, *,
     return out
 
 
-def compare_scans(face: Face, seen: dict, *, pose=None, face_gap_surface_sigma_mm: float = 0.05, face_gap_block_mm: float = 100.0):
+def compare_scans(face: OverlapFaceSamples, seen: dict, *, pose=None, face_gap_surface_sigma_mm: float = 0.05, face_gap_block_mm: float = 100.0):
     """Every scan against the others. ``seen``: {scan: (its points on the face (u, v, h), their
     vertex numbers, "pick" | "band", its pick's mad µm or None)}. Per scan s: h_s per bin; d_s(bin) =
     h_s − the median of the other scans' h in that bin (where at least one other has one); its summary

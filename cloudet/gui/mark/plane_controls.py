@@ -1,4 +1,4 @@
-"""Build the Face cards and its map display editors."""
+"""Build the plane cards and its map display editors."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -9,8 +9,8 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, UNDO_REGION_TEXT
 from cloudet.gui.common.plot_settings import PlotSettings
-from cloudet.gui.mark.face_map_cache import FaceMapSettings
-from cloudet.gui.mark.face_markers import FaceMarkers
+from cloudet.gui.mark.plane_map_cache import PlaneMapSettings
+from cloudet.gui.mark.plane_markers import PlaneMarkers
 from cloudet.gui.mark.marker_view_glyphs import FaceViewLegend
 
 
@@ -52,8 +52,8 @@ def _button(text, tooltip, action):
     return button
 
 
-class FaceControls:
-    """Create the Face actions and reflect the editable state of its map."""
+class PlaneControls:
+    """Create the plane actions and reflect the editable state of its map."""
 
     def __init__(self, face, dock, features):
         self.face = face
@@ -96,7 +96,7 @@ class FaceControls:
         layout.addWidget(fit)
 
         markers, contents = _card("MARKERS ON THIS PLANE")
-        self.markers = FaceMarkers(face)
+        self.markers = PlaneMarkers(face)
         contents.addWidget(self.markers)
         contents.addWidget(FaceViewLegend())
         layout.addWidget(markers)
@@ -152,7 +152,7 @@ class MapDisplay:
     """Edit the plot's bin size and range, committing typed bin values once."""
 
     def __init__(self, plot, request_update, range_changed):
-        defaults = FaceMapSettings()
+        defaults = PlaneMapSettings()
         self.bin_mm = QDoubleSpinBox()
         self.bin_mm.setRange(0.1, 20.0)
         self.bin_mm.setDecimals(2)
@@ -187,7 +187,7 @@ class MapDisplay:
 
     def settings(self):
         """Return the settings that the next map may use."""
-        return FaceMapSettings(self._committed_bin, float(self.range_um.value()) * 1e-3)
+        return PlaneMapSettings(self._committed_bin, float(self.range_um.value()) * 1e-3)
 
     def commit_bin(self):
         """Read the typed bin size and request a map only when it changed."""

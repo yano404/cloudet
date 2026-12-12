@@ -30,7 +30,7 @@ def class_order(keys) -> list[str]:
 
 
 @dataclass
-class Solution:
+class SolverState:
     """The adjustment's unknowns while it solves (and at its end), all in the frames shifted by −o."""
 
     o: np.ndarray
@@ -168,5 +168,5 @@ class ObservationKind:
     def update(self, delta: np.ndarray) -> None:
         pass
 
-    def normals(self, sol: Solution) -> list:
+    def normals(self, sol: SolverState) -> list:
         return []

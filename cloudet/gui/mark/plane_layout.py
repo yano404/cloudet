@@ -1,12 +1,12 @@
-"""Give the Face map the remaining dock space in either orientation."""
+"""Give the plane map the remaining dock space in either orientation."""
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QGridLayout, QSizePolicy, QVBoxLayout, QWidget
 
 
-class FacePane(QWidget):
-    """Give remaining space to the plots after placing the Face controls."""
+class PlanePane(QWidget):
+    """Give remaining space to the plots after placing the plane controls."""
 
     _PLOTS_MIN_HEIGHT = 250
     _MAP_PREFERRED_HEIGHT = 220  # includes the title and x axis

@@ -11,7 +11,7 @@ from cloudet.core.picking import PickParams
 from cloudet.register.constants import GAP_CUBE_MM, GAP_SCREEN_MIN
 from cloudet.register.face_crops import read_pick_slab
 from cloudet.register.face_sampling import (
-    Face, RegionRefused, common_face, pick_face, region_in_face_frame, scan_region, seen_count,
+    OverlapFaceSamples, RegionRefused, common_face, pick_face, region_in_face_frame, scan_region, seen_count,
 )
 
 
@@ -43,7 +43,7 @@ class RegionOptions:
 class FaceCollection:
     """The shared face and the scans examined while extending its region."""
 
-    face: Face
+    face: OverlapFaceSamples
     examined: tuple[str, ...]
     readings: dict
     shown_counts: dict
@@ -80,7 +80,7 @@ def _pick_region(face, crop, transform, seed, detection, scan, tolerance):
 
 
 def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: PickParams, cache,
-                         options: RegionOptions = RegionOptions(), previous: Face | None = None, progress=None):
+                         options: RegionOptions = RegionOptions(), previous: OverlapFaceSamples | None = None, progress=None):
     """Pick the seed scan, then add every visible scan supporting that region."""
     say = progress or (lambda _text: None)
     scan, x, view_dir, view_up = seed.scan, seed.point, seed.direction, seed.up

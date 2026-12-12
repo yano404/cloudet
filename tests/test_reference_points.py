@@ -14,7 +14,7 @@ from cloudet.register.reference_points import (
     edit_note,
     import_world,
     load_reference_points,
-    observation_rows,
+    reference_observation_rows,
     parse_rows,
     save_reference_points,
     world_rows,
@@ -56,7 +56,7 @@ def saved_cones(tmp_path):
 def test_cone_rows_keep_their_provenance(saved_cones):
     st = saved_cones
     assert st.default_sigma_mm == 0.03 and st.sticker_names == {"S001"} and not st.notes
-    rows = {(r["scan"], r["id"]): r for r in observation_rows(st.references)}
+    rows = {(r["scan"], r["id"]): r for r in reference_observation_rows(st.references)}
     assert sorted(rows) == [("scan_5", "T1"), ("scan_6", "T1"), ("scan_6", "T2")]
     assert rows[("scan_6", "T2")]["note"] == "probe" and rows[("scan_6", "T2")]["source"] == "markers.json"
     assert st.references.point("T1").world is None and world_rows(st.references) == []
@@ -64,7 +64,7 @@ def test_cone_rows_keep_their_provenance(saved_cones):
 
 def test_cone_rows_distinguish_missing_sigma_from_a_value(saved_cones):
     st = saved_cones
-    rows = {(r["scan"], r["id"]): r for r in observation_rows(st.references)}
+    rows = {(r["scan"], r["id"]): r for r in reference_observation_rows(st.references)}
     assert rows[("scan_5", "T1")]["sigma"] == "" and rows[("scan_6", "T1")]["sigma"] == "0.02"
     t1 = st.references.point("T1")
     assert t1.observations[0].covariance is None and np.allclose(t1.observations[1].covariance, np.eye(3) * 4e-4)
@@ -73,7 +73,7 @@ def test_cone_rows_distinguish_missing_sigma_from_a_value(saved_cones):
 def test_rows_edited_in_the_table_are_saved_to_both_files_with_their_provenance(tmp_path):
     root = _project(tmp_path, CONES)
     st = load_reference_points(root)
-    rows = observation_rows(st.references)
+    rows = reference_observation_rows(st.references)
     rows = [r for r in rows if r["id"] != "T2"]  # deleted
     corrected = next(r for r in rows if r["scan"] == "scan_5")
     corrected.update(z="3.25", source="typed")  # corrected (the table marks a row edited by hand "typed")
@@ -99,7 +99,7 @@ def test_rows_edited_in_the_table_are_saved_to_both_files_with_their_provenance(
     assert e[("set observation", "T1@scan_5")]["before"]["xyz"] == [1.0, 2.0, 3.0]
     assert e[("set observation", "T3@scan_5")]["before"] is None
     assert edit_note(again.references, "scan_5", "T1") == "12-01 · was 1.000, 2.000, 3.000"
-    src = {(r["scan"], r["id"]): r["source"] for r in observation_rows(again.references)}
+    src = {(r["scan"], r["id"]): r["source"] for r in reference_observation_rows(again.references)}
     assert src == {("scan_5", "T1"): "typed", ("scan_6", "T1"): "markers.json", ("scan_5", "T3"): "typed"}
 
 
@@ -291,7 +291,7 @@ def test_an_import_never_removes_the_observations_of_a_scan_left_out_of_registra
     assert sorted((o.scan, o.marker) for o in load_markers(root).observations if o.kind != "sticker") == [
         ("scan_5", "T1"), ("scan_6", "T1"), ("scan_6", "T2")]
     # every row of the table checked against the known scans: the disabled scan's rows pass
-    all_rows = observation_rows(load_reference_points(root).references)
+    all_rows = reference_observation_rows(load_reference_points(root).references)
     _, checks = check_rows(all_rows, known)
     assert not [c for c in checks if c.level == "error"]
     # a row with an error (here an unknown scan) is refused, not taken as the old row deleted
@@ -314,7 +314,7 @@ def reimported_references(tmp_path):
 
 def test_reimporting_keeps_the_row_source(reimported_references):
     root = reimported_references
-    src = {(r["scan"], r["id"]): r["source"] for r in observation_rows(load_reference_points(root).references)}
+    src = {(r["scan"], r["id"]): r["source"] for r in reference_observation_rows(load_reference_points(root).references)}
     assert src[("scan_5", "T1")] == "c.csv:2"
 
 

@@ -46,11 +46,11 @@ def read_mark_guides(root, transforms, *, surfaces=None):
     else:
         versioned = ((surface.mark.scan, surface.files, surface.mark.plane, surface.mark.fingerprint)
                      for surface in surfaces if surface.mark.scan in transforms)
-    return tuple(guide for scan, record, name, version in versioned
-                 if (guide := _placed_guide(scan, record, name, version, transforms[scan])) is not None)
+    return tuple(guide for scan, record, name, plane_version in versioned
+                 if (guide := _placed_guide(scan, record, name, plane_version, transforms[scan])) is not None)
 
 
-def _placed_guide(scan, record, name, version, transform):
+def _placed_guide(scan, record, name, plane_version, transform):
     fit = (record.doc.get("fit") or {}).get("plane")
     if record.ply is None or record.indices is None or not fit:
         return None
@@ -63,7 +63,7 @@ def _placed_guide(scan, record, name, version, transform):
     local_plane = Plane(fit["normal"], fit["d"])
     normal = transform[:3, :3] @ local_plane.normal
     placed = Plane(normal, local_plane.d - normal @ transform[:3, 3])
-    return MarkGuide(scan, record.plane_id, name, version, contour, placed)
+    return MarkGuide(scan, record.plane_id, name, plane_version, contour, placed)
 
 
 @dataclass(frozen=True)

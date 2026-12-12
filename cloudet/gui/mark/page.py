@@ -1,4 +1,4 @@
-"""Coordinate a project’s Mark Browser, cloud, Face and Markers."""
+"""Coordinate a project’s Mark Browser, cloud, Plane and Markers."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from cloudet.gui.common.preferences import CACHE_FIELD, COMPUTE_FIELD, DISPLAY_F
 from cloudet.gui.mark.duplicate_stickers import DuplicateStickers
 from cloudet.gui.mark.merge_preview import MergePreview
 from cloudet.gui.mark.settings_panel import MarkSettings
-from cloudet.gui.mark.face import Face
+from cloudet.gui.mark.plane_view import PlaneView
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.mark.job_inputs import MarkInputs
 from cloudet.core.array_backend import resolve_compute_backend
@@ -81,7 +81,7 @@ class MarkPage(QWidget):
         self.settings_panel = MarkSettings(self)
         self.render_panel = RenderPanel(self)
         self._work.callback(self.render_panel.finish_background)
-        self.face = Face(self, self.run_mark_operation)
+        self.face = PlaneView(self, self.run_mark_operation)
         self._work.callback(self.face.stop_background)
         self._work.callback(self.face.features.close_review)
         self.scan_markers = ScanMarkers(self)

@@ -7,11 +7,11 @@ import numpy as np
 from cloudet.core.surface_review import ReviewLegendEntry
 from cloudet.core.surface_sections import PointSection, SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM, height_range, thin
 from cloudet.register.face_comparison import (spread_per_bin)
-from cloudet.register.face_sampling import (Face)
+from cloudet.register.face_sampling import (OverlapFaceSamples)
 from cloudet.register.face_sections import point_section
 
 
-def legend_rows(face: Face, gaps) -> list[tuple[str, str, bool]]:
+def legend_rows(face: OverlapFaceSamples, gaps) -> list[tuple[str, str, bool]]:
     """(scan, text, warn) per scan: the median of its gaps to the other scans (d_s: its height minus the
     median of the others' in each bin), its bins, the predicted 1σ and how many of it; "does not see
     this face"; "few bins"."""
@@ -30,7 +30,7 @@ def legend_rows(face: Face, gaps) -> list[tuple[str, str, bool]]:
     return rows
 
 
-def legend_entries(face: Face, gaps) -> tuple[list[ReviewLegendEntry], list[str]]:
+def legend_entries(face: OverlapFaceSamples, gaps) -> tuple[list[ReviewLegendEntry], list[str]]:
     """The legend for the displayed scans: one row per scan that shares bins with another scan: the
     median of d_s (its height minus the median of the other scans' in each bin), its bins, the predicted
     1σ and how many of it; the detail: what the points are, its pick, and its one-to-one gaps to each
@@ -92,7 +92,7 @@ def _draw_section(ax, sec: PointSection, colours: dict, order, *, rotated: bool,
             ax.plot(gs, gm, "-", color=colours[name], lw=1.8, label=name)
 
 
-def save_pictures(face: Face, gaps, out_dir: str | Path, *, project, colours: dict, along: str = "u", at_mm: float | None = None,
+def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, project, colours: dict, along: str = "u", at_mm: float | None = None,
                   band_mm: float = SECTION_BAND_MM, smooth_mm: float = SMOOTH_MM, k: int = 100,
                   stem: str | None = None, shown_points: int = 60_000, inputs=()) -> list[Path]:
     """The pictures of the GUI's Review: the zoomed points (every scan's, S's included, heights × k), the

@@ -11,7 +11,7 @@ from cloudet.data.files import project_writer, reserve_number
 from cloudet.data.records import edit_timestamp
 from cloudet.data.solutions import (
     NAMES_FILE,
-    Solution,
+    SavedSolution,
     check_solution,
     load_solutions,
     record_solution,
@@ -53,7 +53,7 @@ def check_solution_name(root: str | Path, name: str, sid: str | None = None) -> 
     return name
 
 
-def solution_stale(root: str | Path, sol: Solution) -> tuple[bool, list[str]]:
+def solution_stale(root: str | Path, sol: SavedSolution) -> tuple[bool, list[str]]:
     """Whether a solution's inputs changed since it read them, and which. The inputs it records itself (its
     settings, the overlaps it left out) do not count: the next Adjust's settings say nothing about it. A solution
     kept from before solutions were recorded does not know its inputs: never stale (said where it is shown)."""
@@ -99,7 +99,7 @@ def next_solution_id(root: str | Path) -> str:
     return f"s{number:04d}"
 
 
-def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "") -> tuple[Solution, str]:
+def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "") -> tuple[SavedSolution, str]:
     """Save an adjustment (:class:`cloudet.register.results.RegistrationResult`) as a solution: kept
     (transforms_<id>.json, not the one in use), then its record — once the record is written it is saved — then its
     name. Returns (the solution, why the name was not given: "" when it was). ``versions``: the inputs' versions
@@ -133,7 +133,7 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
         return sol, ""
 
 
-def keep_in_use(root: str | Path, *, at: str | None = None) -> Solution | None:
+def keep_in_use(root: str | Path, *, at: str | None = None) -> SavedSolution | None:
     """The solution in use without a record (transforms.json made before solutions were recorded) kept as one,
     before anything replaces it in Measure: its files copied to transforms_<id>.json and its covariance files,
     its record marked as made before (its inputs' versions are not known). None when the one in use has a record

@@ -41,7 +41,7 @@ from cloudet.data.references import (
 )
 
 __all__ = ["OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_rows", "check_rows", "edit_note", "import_world",
-           "load_reference_points", "observation_rows", "parse_rows", "save_reference_points", "point_sigma_text",
+           "load_reference_points", "reference_observation_rows", "parse_rows", "save_reference_points", "point_sigma_text",
            "world_rows"]
 
 OBS_COLUMNS = ("scan", "id", "x", "y", "z", "sigma", "use", "class", "note")
@@ -156,7 +156,7 @@ def _sigma_exact(cov) -> str:
     return text(c[0]) if c[0] == c[1] == c[2] else " / ".join(text(v) for v in c)
 
 
-def observation_rows(refs: References) -> list[dict]:
+def reference_observation_rows(refs: References) -> list[dict]:
     """The probe values per scan as the table's text rows (with each row's source and its key in ``refs``)."""
     out = []
     for p in refs.points:

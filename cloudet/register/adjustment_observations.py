@@ -50,7 +50,7 @@ __all__ = [
     "Linear",
     "MarkerObservation",
     "PhotogrammetryObservations",
-    "Solution",
+    "SolverState",
     "build",
     "class_order",
     "group_test",
@@ -64,7 +64,7 @@ from cloudet.register.observation_linearization import (
     Linear,
     MARKERS,
     PHOTO,
-    Solution,
+    SolverState,
     ObservationKind,
     ClassScales,
     dense_jacobian,
@@ -123,23 +123,23 @@ class MarkerObservation(ObservationKind):
         (cn, _), (ct, _) = self.parts
         return [(cn, scale[cn] / self.direction[1] ** 2 * P), (ct, scale[ct] / self.direction[2] ** 2 * (np.eye(3) - P))]
 
-    def registered(self, sol: Solution) -> np.ndarray:
+    def registered(self, sol: SolverState) -> np.ndarray:
         T = sol.T[self.scan]
         return transform_point(T, self._corrected(sol, self.xs))
 
-    def _shift_position(self, sol: Solution) -> str | None:
+    def _shift_position(self, sol: SolverState) -> str | None:
         position = sol.position_of.get(self.scan, self.scan)
         return position if self.kind == DEFAULT_CLASS and position in sol.cone_shift_columns else None
 
-    def _corrected(self, sol: Solution, x) -> np.ndarray:
+    def _corrected(self, sol: SolverState, x) -> np.ndarray:
         position = self._shift_position(sol)
         return x if position is None else x - sol.cone_shifts[position]
 
-    def _shift_block(self, sol: Solution, blocks: list) -> None:
+    def _shift_block(self, sol: SolverState, blocks: list) -> None:
         if (position := self._shift_position(sol)) is not None:
             blocks.append((sol.cone_shift_columns[position], -sol.T[self.scan][:3, :3]))
 
-    def linearize(self, sol: Solution) -> Linear:
+    def linearize(self, sol: SolverState) -> Linear:
         y = self.registered(sol)
         r = y - sol.X[self.marker]
         blocks = []
@@ -150,10 +150,10 @@ class MarkerObservation(ObservationKind):
         cols, J = dense_jacobian(blocks)
         return Linear(r, cols, J, self.weights(sol.T[self.scan][:3, :3], sol.scale), [slice(0, 3)])
 
-    def normals(self, sol: Solution) -> list:
+    def normals(self, sol: SolverState) -> list:
         return [] if self.direction is None else [(self.marker, rotate_vector(sol.T[self.scan], self.direction[0]))]
 
-    def report(self, sol: Solution, tests: list, Rg: np.ndarray, ctx: dict) -> None:
+    def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
         from cloudet.register.adjust import ObservationResidual
 
         test = tests[0] if tests else None
@@ -167,7 +167,7 @@ class MarkerObservation(ObservationKind):
                                       Rg.T @ sol.T[self.scan][:3, :3] @ d[0], d[1], d[2], test=test)
         ctx["observations"].append(res)
 
-    def prediction_test(self, b: Solution, scales: dict, photo: PhotogrammetryObservations | None = None,
+    def prediction_test(self, b: SolverState, scales: dict, photo: PhotogrammetryObservations | None = None,
                         photo_point: tuple | None = None):
         """Against adjustment ``b`` made without this observation (``scales``: its variance classes'
         weight scales; a class it lacks weighs 1): the marker's estimate there, or, when no other scan
@@ -229,7 +229,7 @@ class EdgeObservation(ObservationKind):
         self.Tij = pose_in_shifted_frames(self.edge.transform, o)
         self.H = shift_information(self.edge.information, self.edge.information_origin, o)
 
-    def _blocks(self, sol: Solution) -> list:
+    def _blocks(self, sol: SolverState) -> list:
         A = adjoint_of(np.linalg.inv(sol.T[self.target]))  # a scan's correction seen in the target's frame
         blocks = []
         if self.source in sol.scan_col:
@@ -238,19 +238,19 @@ class EdgeObservation(ObservationKind):
             blocks.append((sol.scan_col[self.target], -A))
         return blocks
 
-    def linearize(self, sol: Solution) -> Linear:
+    def linearize(self, sol: SolverState) -> Linear:
         e = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
         cols, J = dense_jacobian(self._blocks(sol))
         return Linear(e, cols, J, [(EDGES, sol.scale[EDGES] * self.H)], [slice(0, 6)])
 
-    def report(self, sol: Solution, tests: list, Rg: np.ndarray, ctx: dict) -> None:
+    def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
         from cloudet.register.adjust import EdgeResidual
         test = tests[0] if tests else None
         e = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
         ctx["edges"].append(EdgeResidual(self.source, self.target, e, float(e @ (sol.scale[EDGES] * self.H) @ e),
                                          information_rank(self.H), test))
 
-    def prediction_test(self, b: Solution, weight_scale: float):
+    def prediction_test(self, b: SolverState, weight_scale: float):
         """Against adjustment ``b`` made without the edge, in the frame its information is given in: the
         target's exported frame about the edge's information origin p (there the information applies as
         given, and its rank is read reliably), only in the directions it observes; its covariance

@@ -39,7 +39,7 @@ from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.project_windows import ProjectWindows, add_application_menu, add_project_actions, add_window_menu
 from cloudet.register.adjustment_inputs import reference_text
 from cloudet.gui.register.commands import RegistrationCommands
-from cloudet.gui.register.name_rules import NameRules
+from cloudet.gui.register.name_rules import NameRulesEditor
 from cloudet.gui.register.panes import RegisterPanes
 
 __all__ = ["ProjectWindow", "run"]
@@ -87,7 +87,7 @@ class ProjectWindow(QMainWindow):
         self.files = ProjectFiles(self)
         self.lifetime.files.callback(self.files.presence.close)
         self.catalogue_edits = CatalogueEdits(self)
-        self.name_rules = NameRules(self)
+        self.name_rules = NameRulesEditor(self)
         self.lifetime.detach.callback(self.name_rules.close)
         self.registration = RegistrationCommands(self)
         self.register_panes = RegisterPanes(self)

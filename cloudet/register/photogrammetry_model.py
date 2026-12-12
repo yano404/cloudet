@@ -8,7 +8,7 @@ from cloudet.core.se3 import rotate_scaled_covariance, rotate_point_blocks, skew
 from cloudet.register.observation_linearization import (
     Linear,
     PHOTO,
-    Solution,
+    SolverState,
     ObservationKind,
     dense_jacobian,
     prediction_test,
@@ -105,7 +105,7 @@ class PhotogrammetryObservations(ObservationKind):
         photogrammetry's own axes."""
         return rotate_point_blocks(self.W0, self.R) / self.s ** 2
 
-    def _jacobian(self, sol: Solution, Y: np.ndarray) -> tuple[list, np.ndarray]:
+    def _jacobian(self, sol: SolverState, Y: np.ndarray) -> tuple[list, np.ndarray]:
         blocks = []
         k3 = 3 * self.k
         if self.width:
@@ -122,7 +122,7 @@ class PhotogrammetryObservations(ObservationKind):
             blocks.append((sol.marker_col[m], Jm))
         return dense_jacobian(blocks)
 
-    def linearize(self, sol: Solution) -> Linear:
+    def linearize(self, sol: SolverState) -> Linear:
         Y = self.s * self.P @ self.R.T
         r = (Y + self.t - np.array([sol.X[m] for m in self.markers])).ravel()
         cols, J = self._jacobian(sol, Y)
@@ -138,7 +138,7 @@ class PhotogrammetryObservations(ObservationKind):
         G[:3, :3], G[:3, 3] = self.R, self.t + o - self.R @ self.centroid
         return G
 
-    def report(self, sol: Solution, tests: list, Rg: np.ndarray, ctx: dict) -> None:
+    def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
         from cloudet.register.adjust import PhotoResidual, PhotoResult
         from cloudet.data.photo_matches import Similarity
 
@@ -166,7 +166,7 @@ class PhotogrammetryObservations(ObservationKind):
             cov_sim = sol.Ninv[c : c + self.width, c : c + self.width].copy()
         ctx["photogrammetry"] = PhotoResult(sim, cov_sim, self.centroid.copy(), residuals, self.unused)
 
-    def point_prediction_test(self, b: Solution, marker: str, p, C_point, weight_scale: float):
+    def point_prediction_test(self, b: SolverState, marker: str, p, C_point, weight_scale: float):
         """A point left out, against adjustment ``b`` (this object: b's photogrammetry): its sticker's
         estimate there, with b's similarity. ``C_point``: its 3 × 3 covariance (photogrammetry frame)."""
         if marker not in b.marker_col or not self.k:

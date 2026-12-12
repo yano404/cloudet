@@ -1,4 +1,4 @@
-"""Bind the displayed residuals and Face actions to the project's Mark state."""
+"""Bind the displayed residuals and plane actions to the project's Mark state."""
 
 from dataclasses import dataclass, field
 from typing import Callable
@@ -9,11 +9,11 @@ from PySide6.QtWidgets import QDockWidget, QLabel
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.gui.mark.edit_state import entity_signature
-from cloudet.gui.mark.face_controls import FaceControls, MapDisplay
-from cloudet.gui.mark.face_edits import FaceEdits
-from cloudet.gui.mark.face_layout import FacePane
-from cloudet.gui.mark.face_map_cache import (
-    FaceMapCache, FaceMapRequest, FaceMapSettings, NO_CLOUD, PLANE_NO_MAP, ResidualMapUnavailable,
+from cloudet.gui.mark.plane_controls import PlaneControls, MapDisplay
+from cloudet.gui.mark.plane_edits import PlaneEdits
+from cloudet.gui.mark.plane_layout import PlanePane
+from cloudet.gui.mark.plane_map_cache import (
+    PlaneMapCache, PlaneMapRequest, PlaneMapSettings, NO_CLOUD, PLANE_NO_MAP, ResidualMapUnavailable,
 )
 from cloudet.gui.common.residual_plots import ResidualPlots, RegionOverlay
 from cloudet.gui.mark.marker_tools import MarkerTools
@@ -25,7 +25,7 @@ _READING_MAP = "Building the residual map …"
 @dataclass(frozen=True)
 class _MapWork:
     selection: tuple
-    request: FaceMapRequest
+    request: PlaneMapRequest
 
 
 @dataclass
@@ -38,8 +38,8 @@ class _RegionWork:
     fit: Callable | None = field(default=None, compare=False, repr=False)
 
 
-class Face(QObject):
-    """Coordinate the plots, current plane, and editing commands for a Mark face."""
+class PlaneView(QObject):
+    """Coordinate the residual plots and editing commands for the current Mark plane."""
 
     _display_requested = Signal()
 
@@ -47,8 +47,8 @@ class Face(QObject):
         super().__init__(page)
         self.page = page
         self.execute_steps = execute_steps
-        self.edits = FaceEdits(self, page)
-        self.cache = FaceMapCache(page, self.display_values)
+        self.edits = PlaneEdits(self, page)
+        self.cache = PlaneMapCache(page, self.display_values)
         self.display = None
         self.data = None
         self._last_drawn = None
@@ -69,12 +69,12 @@ class Face(QObject):
         self.dock = self._build_dock()
 
     def _build_dock(self):
-        """Build the Face plots and cards inside one dock."""
+        """Build the plane plots and cards inside one dock."""
         dock = QDockWidget("Plane", self.page.window())
         dock.setObjectName("dockFace")
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         dock.setStyleSheet(UI_STYLE)
-        self.plots = ResidualPlots(self.apply_map_region, self.click_map, FaceMapSettings().range_mm)
+        self.plots = ResidualPlots(self.apply_map_region, self.click_map, PlaneMapSettings().range_mm)
         self.regions = RegionOverlay(self.map_plot, self.apply_map_region)
         self.uv_meta_label = QLabel("Fit a plane to see residuals.")
         self.uv_meta_label.setObjectName("muted")
@@ -82,14 +82,14 @@ class Face(QObject):
         self.uv_bin_mm_spin = self.display.bin_mm
         self.uv_range_spin = self.display.range_um
         self.display_settings = self.display.gear
-        self.controls = FaceControls(self, dock, self.features)
+        self.controls = PlaneControls(self, dock, self.features)
         self.face_markers = self.controls.markers
         self.uv_fit_circle_btn = self.controls.fit_marker
         self.uv_refit_btn = self.controls.fit_plane
         self.uv_clear_refit_btn = self.controls.undo
         self.uv_clear_rect_btn = self.controls.clear
         self.fit_region_btn = self.controls.fit_region
-        pane = FacePane(dock, self.plot_widget, self.map_plot, self.histogram_plot,
+        pane = PlanePane(dock, self.plot_widget, self.map_plot, self.histogram_plot,
                         self.uv_meta_label, self.controls.widget, self.face_markers)
         dock.setWidget(pane)
         dock.setMinimumWidth(360)

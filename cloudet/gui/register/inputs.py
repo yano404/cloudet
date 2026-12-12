@@ -170,7 +170,7 @@ class Inputs:
             raise UserError(f"{path.name} not read: {e}") from e
         lines = describe_photogrammetry(points, units=params.photogrammetry_units,
                              default_sigma_mm=params.photogrammetry_sigma_mm)
-        based_on = photo_edits.file_digest(self.root)
+        based_on = photo_edits.photogrammetry_digest(self.root)
         try:
             old = photogrammetry.load_photogrammetry(self.root)
             was = f", replacing its {len(old.points)} points" if old is not None else ""
@@ -184,7 +184,7 @@ class Inputs:
             self.window.status(f"Read {len(points)} photogrammetry points · import cancelled", workspace="register")
             return
         with files.project_writer(self.root):
-            if photo_edits.file_digest(self.root) != based_on:
+            if photo_edits.photogrammetry_digest(self.root) != based_on:
                 raise UserError("registration/photogrammetry.json changed during confirmation. Read file… again.")
             out = photogrammetry.save_photogrammetry(self.root, photogrammetry.PhotoSet(points), inputs=record_inputs(self.root, records))
         self.window.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
