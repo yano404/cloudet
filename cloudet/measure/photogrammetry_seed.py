@@ -12,7 +12,6 @@ from cloudet.register.face_collection import FaceSeed
 
 MIN_PHOTO_POINTS = 3  # A plane and its initial extent need three distinct points.
 MIN_IN_PLANE_RATIO = 0.05  # Reject an almost straight line within the seed plane.
-MIN_ACQUIRED_POINTS = 500  # Minimum original vertices accepted from each scan.
 HULL_EPSILON_MM = 1e-8  # Allow roundoff for points on the polygon's boundary.
 
 

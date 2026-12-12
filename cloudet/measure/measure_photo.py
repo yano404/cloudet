@@ -8,7 +8,7 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.plane import fit_plane_lsq
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SIGMA_MM
-from cloudet.measure.face_block_fit import FaceChart
+from cloudet.core.block_plane_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, shared_face_errors
 from cloudet.measure.sticker_orientation import shape_outward, sticker_outward
 

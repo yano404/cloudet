@@ -6,11 +6,12 @@ from enum import Enum
 import numpy as np
 from scipy.ndimage import label
 
+from cloudet.core.plane_opening import PlaneOpening
 from cloudet.data.object_storage import load_objects
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_residuals import read_face_samples
 from cloudet.measure.face_scope import face_point_digest
-from cloudet.measure.inspection_planes import split_difference
+from cloudet.measure.inspection_planes import split_opening
 from cloudet.measure.review_sources import review_sources
 
 
@@ -32,8 +33,7 @@ class FacePatch:
     v_edges: np.ndarray
     height_mm: float
     fraction: float
-    tilt_mrad: float | None = None
-    separation_mm: float | None = None
+    opening: PlaneOpening | None = None
 
     def contains(self, uv):
         """Select the points in this patch in the fitted face's coordinates."""
@@ -115,10 +115,9 @@ def _patch_issue(identity, samples, rules):
     patches = residual_patches(samples.residual_field(), rules)
     frame = samples.fitted.selection_frame
     for patch in patches:
-        values = split_difference(patch, samples.scans.values(), frame, rules.inspect_split_sigma)
-        if values is not None:
-            distance, angle = values
-            split = replace(patch, separation_mm=distance, tilt_mrad=angle)
+        opening = split_opening(patch, samples, frame)
+        if opening is not None and opening.lower_mm > rules.inspect_opening_mm:
+            split = replace(patch, opening=opening)
             return InspectionIssue(IssueKind.SPLIT, (identity,), patch=split)
     return InspectionIssue(IssueKind.PATCH, (identity,), patch=patches[0]) if patches else None
 

@@ -106,5 +106,5 @@ INSPECT_SCAN_FACES = 3
 # Minimum covered fraction and height (mm) of a connected residual patch.
 INSPECT_PATCH_FRACTION = 0.05
 INSPECT_PATCH_HEIGHT_MM = 0.05
-# Position and tilt must both exceed this many standard deviations to split.
-INSPECT_SPLIT_SIGMA = 1.0
+INSPECT_OPENING_MM = 0.05  # Minimum opening beyond uncertainty for an Inspect split.
+MARK_MERGE_OPENING_MM = 0.5  # Minimum opening beyond uncertainty for a Mark Merge confirmation.

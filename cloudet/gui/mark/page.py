@@ -43,6 +43,7 @@ class MarkPage(QWidget):
         model = self.window().project_state.mark
         parameters = (
             self.state.settings.detection, self.state.settings.features, self.state.settings.markers,
+            self.state.settings.rules.mark_merge_opening_mm,
             self.window().preferences.compute_backend,
             display_key(self.state.view_settings), self.face.controls.diameter.value(),
             self.face.display_values(), self.face.region_bounds,

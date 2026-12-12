@@ -1,39 +1,26 @@
-"""Compare the fits on two measured parts of one surface."""
+"""Compare the fitted surfaces on the two sides of a residual patch."""
+
+from collections import defaultdict
 
 import numpy as np
 
-from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.measure.face_block_fit import FaceChart, fit_block_plane
+from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
+from cloudet.core.plane_opening import plane_opening
 
 
-def split_difference(patch, samples, frame, sigma):
-    """Return the height and angle if both parts differ beyond their fit errors."""
+def split_opening(patch, samples, frame):
+    """Compare a patch and its surroundings using adequate support from each scan."""
+    by_scan = defaultdict(list)
+    for index, points in samples.scans.items():
+        by_scan[samples.source_keys[index].scan].append(points)
     in_patch, outside = [], []
-    for points in samples:
+    for sources in by_scan.values():
+        points = np.unique(np.concatenate(sources), axis=0) if len(sources) > 1 else sources[0]
         inside = patch.contains(frame.project(points))
-        in_patch.append(points[inside])
-        outside.append(points[~inside])
-    try:
-        first, second = (fit_block_plane(np.concatenate(parts)) for parts in (in_patch, outside))
-        return _significant_difference(first, second, sigma)
-    except (CalculationRefused, ValueError):
+        if np.count_nonzero(inside) >= MIN_SURFACE_POINTS:
+            in_patch.append(points[inside])
+        if np.count_nonzero(~inside) >= MIN_SURFACE_POINTS:
+            outside.append(points[~inside])
+    if not in_patch or not outside:
         return None
-
-
-def _significant_difference(first, second, sigma):
-    if first.covariance is None or second.covariance is None:
-        return None
-    left, right = first.chart, second.chart
-    agreement = left.normal @ right.normal
-    angle = np.arccos(np.clip(abs(agreement), 0.0, 1.0))
-    normal = left.normal + (right.normal if agreement >= 0 else -right.normal)
-    chart = FaceChart.at((left.origin + right.origin) / 2, normal / np.linalg.norm(normal))
-    left_value, left_derivative, _, _ = chart.project_chart(left)
-    right_value, right_derivative, _, _ = chart.project_chart(right)
-    difference = abs(left_value[0] - right_value[0])
-    # The estimates use disjoint point sets. Transport each fit's errors to the same location.
-    uncertainty = (left_derivative @ first.covariance @ left_derivative.T +
-                   right_derivative @ second.covariance @ right_derivative.T)
-    if difference <= sigma * np.sqrt(uncertainty[0, 0]) or angle <= sigma * np.sqrt(np.trace(uncertainty[1:, 1:])):
-        return None
-    return float(difference), float(angle * 1e3)
+    return plane_opening(np.concatenate(in_patch), np.concatenate(outside))

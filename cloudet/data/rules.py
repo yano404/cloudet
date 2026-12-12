@@ -10,7 +10,8 @@ from cloudet.data.constants import (
     INSPECT_SCAN_FACES,
     INSPECT_SCAN_OFFSET_MM,
     INSPECT_SCAN_P,
-    INSPECT_SPLIT_SIGMA,
+    INSPECT_OPENING_MM,
+    MARK_MERGE_OPENING_MM,
     PHOTO_NEAR_MM,
     PICK_ANGLE_MRAD,
     PICK_SAME_FACE_MM,
@@ -45,7 +46,8 @@ class RuleValues:
     inspect_scan_faces: int = INSPECT_SCAN_FACES
     inspect_patch_fraction: float = INSPECT_PATCH_FRACTION
     inspect_patch_height_mm: float = INSPECT_PATCH_HEIGHT_MM
-    inspect_split_sigma: float = INSPECT_SPLIT_SIGMA
+    inspect_opening_mm: float = INSPECT_OPENING_MM
+    mark_merge_opening_mm: float = MARK_MERGE_OPENING_MM
     step_gap_mm: float = STEP_GAP_MM
     step_parallel_deg: float = STEP_PARALLEL_DEG
     step_plane_mm: float = STEP_PLANE_MM

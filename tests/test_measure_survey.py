@@ -13,7 +13,7 @@ from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.presence import project_cli_writer
 from cloudet.data.records import write_record
 from cloudet.data.registration_files import covariance_path, transforms_path
-from cloudet.measure.face_block_fit import FaceChart
+from cloudet.core.block_plane_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure import survey_workflow
 from cloudet.measure import survey_reads

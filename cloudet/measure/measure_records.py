@@ -13,7 +13,7 @@ from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.records import read_record, write_record
 from cloudet.data.registration_files import load_registration
-from cloudet.measure.face_block_fit import FaceChart, MIN_NORMAL_PROJECTION
+from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors

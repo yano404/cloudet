@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import numpy as np
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QTreeWidgetItem
+from PySide6.QtWidgets import QDialog, QTreeWidgetItem
 
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.long_message import LongMessage
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.tree_updates import rebuild_tree, select_tree_key
 from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.mark.entity_labels import circle_label
+from cloudet.mark.plane_merge import merge_opening, merge_supports
 from cloudet.mark.stickers import is_marker_circle
 
 
@@ -47,8 +51,32 @@ class PlaneTree(QObject):
             raise UserError(
                 "select two or more planes in the tree (Ctrl/Shift+click) to merge"
             )
-        target = self.page.edits.get_plane(ids[0])
-        others = [g for g in (self.page.edits.get_plane(gid) for gid in ids[1:]) if g is not None]
+        planes = [self.page.edits.get_plane(plane_id) for plane_id in ids]
+        if any(plane is None for plane in planes):
+            raise UserError("The selected planes changed. Select them again.")
+        supports = merge_supports(planes)
+        if len(supports) < 2:
+            self._merge_planes(planes)
+            return
+        compare = partial(merge_opening, self.page.state.full_points, supports,
+                          self.page.state.settings.rules.mark_merge_opening_mm)
+        self.page.window().status_now("Checking how far the planes open …", workspace="mark")
+        self.page.run_mark_operation(self._check_merge(ids, planes, compare))
+
+    def _check_merge(self, ids, planes, compare):
+        opening = yield compare
+        if self.selected_plane_ids() != ids:
+            return
+        if opening is not None:
+            summary = f"The planes open by up to {opening.distance_mm:.3g} mm. Merge them?"
+            dialog = LongMessage(self.page, "Merge planes", summary, "", ok="Merge")
+            if self.page.window().dialogs.run(dialog) != QDialog.Accepted:
+                self.page.window().status("Merge cancelled.", workspace="mark")
+                return
+        self._merge_planes(planes)
+
+    def _merge_planes(self, planes):
+        target, *others = planes
         merged = target["indices"]
         for other in others:
             merged = np.union1d(merged, other["indices"])
@@ -57,7 +85,7 @@ class PlaneTree(QObject):
             self.page.window().project_state.mark.delete_planes([g["id"] for g in others])
             self.page.window().project_state.mark.select(target["id"])
         self.page.window().status(
-            f"merged {len(ids)} planes into {target['name']} "
+            f"merged {len(planes)} planes into {target['name']} "
             f"({len(merged):,} pts) — press Fit to refit", workspace="mark"
         )
 

@@ -14,7 +14,7 @@ from cloudet.data.objects import Objects
 from cloudet.data.object_storage import save_objects
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.measure.face_block_fit import FaceChart
+from cloudet.core.block_plane_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.construction_geometry import ConstructionGeometry
 from cloudet.measure import survey_assembly

@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+from PySide6.QtWidgets import QDialog
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.layout import scan_dir
@@ -11,6 +12,7 @@ from cloudet.data.mark_plane_conversion import convert_mark_planes
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from register_testbed import open_window
+from test_mark_behavior import tree_row
 from window_actions import wait_for_result
 
 
@@ -61,3 +63,26 @@ def test_fit_all_preserves_the_separated_surfaces(tmp_path, qtbot):
     assert [len(np.load(plane.indices)) for plane in saved] == [2200, 1200]
     heights = [-plane.doc["fit"]["plane"]["d"] / plane.doc["fit"]["plane"]["normal"][2] for plane in saved]
     assert abs(abs(heights[1] - heights[0]) - 1.2) < 0.01
+
+
+def test_cancelling_a_merge_keeps_the_planes(tmp_path, qtbot, monkeypatch):
+    write_parallel_surfaces(tmp_path)
+    convert_mark_planes(tmp_path)
+    prompts = []
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("mark")
+        mark = window.mark_page
+        wait_for_result(qtbot, lambda: mark.state.open_scan == "a" and mark.state.base_display_xyz is not None)
+
+        def cancel(dialog):
+            prompts.append(dialog.windowTitle())
+            return QDialog.Rejected
+
+        monkeypatch.setattr(window.dialogs, "run", cancel)
+        for plane_id in (0, 1):
+            tree_row(mark.browser.tree, ("plane", plane_id)).setSelected(True)
+        mark.browser.merge_btn.click()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+
+        assert prompts == ["Merge planes"]
+        assert len(mark.edits.planes) == 2

@@ -87,5 +87,7 @@ def issue_detail(issue, face_name):
         return f"{issue.scan} differs by {delta:+.0f} µm (p {issue.p:.3g})."
     patch = issue.patch
     if issue.kind is IssueKind.SPLIT:
-        return f"The two parts differ by {patch.separation_mm:.3g} mm and {patch.tilt_mrad:.3g} mrad."
+        opening, sigma = (value * MICROMETRES_PER_MILLIMETRE for value in
+                          (patch.opening.distance_mm, patch.opening.sigma_mm))
+        return f"The two parts open by up to {opening:.0f} µm (1σ {sigma:.0f} µm)."
     return f"A patch covers {patch.fraction:.0%} of the face and differs by {patch.height_mm * 1e3:+.0f} µm."

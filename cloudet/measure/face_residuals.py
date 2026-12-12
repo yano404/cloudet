@@ -13,7 +13,7 @@ from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
-from cloudet.measure.face_block_fit import BLOCK_WIDTH_MM
+from cloudet.core.block_plane_fit import BLOCK_WIDTH_MM, SURFACE_CELL_MM
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_source_points import points_digest, read_source_points
 from cloudet.measure.measure_records import RecordedFace
@@ -23,7 +23,7 @@ from cloudet.measure.source_identity import SourceIdentity
 from cloudet.measure.survey_solution import identify_adjustment
 
 
-RESIDUAL_CELL_MM = BLOCK_WIDTH_MM / 8  # Display finer detail inside each uncertainty block.
+RESIDUAL_CELL_MM = SURFACE_CELL_MM
 MAX_HIGHLIGHT_POINTS = 12_000  # Preserve coverage without adding a second full cloud to the view.
 
 

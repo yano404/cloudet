@@ -17,7 +17,8 @@ from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.measure.face_guides import MAX_OUTLINE_SAMPLES, outline
 from cloudet.measure.face_point_claims import FacePointClaims
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.photogrammetry_seed import MIN_ACQUIRED_POINTS, photogrammetry_seed
+from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
+from cloudet.measure.photogrammetry_seed import photogrammetry_seed
 from cloudet.measure.pick_surface import collect_connected_surface, surface_crops
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_solution import identify_adjustment
@@ -110,7 +111,7 @@ def _find_points(root, inputs, seed, crops, excluded_scans, cancelled, preview):
             continue
         regions = {grown.scan: grown, **grown.regions}
         for scan, region in regions.items():
-            if scan in excluded_scans or len(region.index) < MIN_ACQUIRED_POINTS:
+            if scan in excluded_scans or len(region.index) < MIN_SURFACE_POINTS:
                 continue
             collected[scan] = (region.index, (grown, region) if preview else None)
     return collected
@@ -137,7 +138,7 @@ def _find_one(root, inputs, face, links, claims, crops, cancelled, preview):
     sources, outlines = [], {}
     for scan, (rows, region) in regions.items():
         available = claims.available(face.id, scan, rows)
-        if len(available) >= MIN_ACQUIRED_POINTS:
+        if len(available) >= MIN_SURFACE_POINTS:
             sources.append(Source("pick", scan, region=available))
             if region is not None:
                 outlines[scan] = _preview_outline(region, available)

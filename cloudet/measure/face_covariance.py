@@ -7,7 +7,7 @@ from scipy.linalg import block_diag
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_RADIAN
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.face_block_fit import FaceChart
+from cloudet.core.block_plane_fit import FaceChart
 
 RANK_TOLERANCE = 1e-10  # Relative tolerance after putting height and slope on comparable scales.
 FACE_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")

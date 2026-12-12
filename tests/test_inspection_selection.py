@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 
+from cloudet.core.plane_opening import PlaneOpening
 from cloudet.data.object_storage import load_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import inspection_operations
@@ -22,7 +23,7 @@ def findings(tmp_path, qtbot, monkeypatch):
     opposing_faces_project(tmp_path)
     run_survey(tmp_path)
     patch = FacePatch(np.ones((1, 1), dtype=bool), np.array([-200., 0.]), np.array([-200., 200.]),
-                      .2, .5, tilt_mrad=.3, separation_mm=.2)
+                      .2, .5, opening=PlaneOpening(.2, .03))
     issues = (
         InspectionIssue(IssueKind.SCAN, ("left",), "scan", .25, .001),
         InspectionIssue(IssueKind.SPLIT, ("left",), patch=patch),

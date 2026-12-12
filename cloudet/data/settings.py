@@ -310,6 +310,7 @@ def settings_from_document(doc: dict, *, root=None, warn=print) -> CloudetSettin
         reg_raw.update(dict.fromkeys(_STICKER_HOLD_FIELDS, old_hold))
 
     rules_raw = dict(doc.get("rules", {}))
+    rules_raw.pop("inspect_split_sigma", None)
     if "same_plane_mm" in rules_raw:
         rules_raw.setdefault("pick_same_face_mm", rules_raw["same_plane_mm"])
 

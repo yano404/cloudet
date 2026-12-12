@@ -1,33 +1,69 @@
-"""Measure a possible split with the complete support of both planes."""
+"""Compare fitted surfaces only where both have adequate measured support."""
 
 import numpy as np
 import pytest
 
-from cloudet.measure.face_selection_frame import FaceSelectionFrame
-from cloudet.measure.inspection import FacePatch
-from cloudet.measure.inspection_planes import split_difference
+from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
+from cloudet.core.plane_opening import plane_opening
+from cloudet.data.rules import RuleValues
 
 
-def _panel(positive, points_per_block):
-    rng = np.random.default_rng(17 if positive else 39)
-    block_centres = [(x, y) for x in (25, 75, 125, 175) for y in (-75, -25, 25, 75)]
-    uv = np.vstack([rng.uniform(-5, 5, size=(points_per_block, 2)) + centre for centre in block_centres])
-    if not positive:
-        uv[:, 0] *= -1
-    height = rng.normal(0, 0.015, len(uv))
-    if positive:
-        height += 1.4 + 0.003 * uv[:, 1]
-    return np.column_stack((uv, height))
+@pytest.fixture
+def panel_coordinates():
+    coordinates = np.linspace(-170., 170., 65)
+    return np.column_stack([axis.ravel() for axis in np.meshgrid(coordinates, coordinates)])
 
 
-def test_thinning_the_points_can_remove_the_support_for_a_split():
-    origin = np.zeros(3)
-    frame = FaceSelectionFrame(origin, np.array([1., 0., 0.]), np.array([0., 1., 0.]), origin)
-    patch = FacePatch(np.array([[False], [True]]), np.array([-200., 0., 200.]), np.array([-100., 100.]), 1.4, .5)
-    dense, sparse = _panel(False, 180), _panel(True, 60)
+def panel(coordinates, heights):
+    return np.column_stack((coordinates, np.broadcast_to(heights, len(coordinates))))
 
-    distance, tilt = split_difference(patch, (dense, sparse), frame, 3)
 
-    assert distance == pytest.approx(1.4, abs=0.005)
-    assert tilt == pytest.approx(3, abs=0.05)
-    assert split_difference(patch, (dense[::2], sparse[::2]), frame, 3) is None
+@pytest.mark.parametrize(("difference", "flag"), [(0.030, False), (0.080, True)])
+def test_parallel_planes_use_the_opening_limit(panel_coordinates, difference, flag):
+    first = panel(panel_coordinates, 0.)
+    second = panel(panel_coordinates, difference)
+
+    opening = plane_opening(first, second)
+
+    assert opening.distance_mm == pytest.approx(difference)
+    assert (opening.lower_mm > RuleValues().inspect_opening_mm) is flag
+
+
+def test_crossing_planes_open_toward_the_edges(panel_coordinates):
+    first = panel(panel_coordinates, 0.)
+    second = panel(panel_coordinates, 0.002 * panel_coordinates[:, 0])
+
+    opening = plane_opening(first, second)
+
+    assert opening.distance_mm == pytest.approx(0.34, abs=0.001)
+
+
+def test_the_opening_does_not_extend_beyond_shared_coverage(panel_coordinates):
+    first = panel(panel_coordinates, 0.)
+    second_uv = panel_coordinates[np.abs(panel_coordinates[:, 0]) <= 80.]
+    second = panel(second_uv, 0.002 * second_uv[:, 0])
+
+    opening = plane_opening(first, second)
+
+    assert opening.distance_mm == pytest.approx(0.16, abs=0.012)
+
+
+def test_disjoint_surfaces_have_no_common_opening(panel_coordinates):
+    first = panel(panel_coordinates, 0.)
+    second = panel(panel_coordinates + np.array([400., 0.]), 1.)
+
+    assert plane_opening(first, second) is None
+
+
+def test_a_sparse_strip_does_not_trigger_an_opening(panel_coordinates):
+    first = panel(panel_coordinates, 0.)
+    strip_uv = panel_coordinates[np.abs(panel_coordinates[:, 0]) <= 5.4]
+    assert len(strip_uv) < MIN_SURFACE_POINTS
+
+    assert plane_opening(first, panel(strip_uv, 1.)) is None
+
+
+def test_the_opening_limit_subtracts_two_standard_deviations():
+    from cloudet.core.plane_opening import PlaneOpening
+
+    assert PlaneOpening(0.080, 0.020).lower_mm < RuleValues().inspect_opening_mm

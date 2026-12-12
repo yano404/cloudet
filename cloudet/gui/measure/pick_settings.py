@@ -26,7 +26,8 @@ class PickSettings(QWidget):
             ("inspect_scan_faces", "Open Register when a scan is off on at least", " faces", 999),
             ("inspect_patch_fraction", "Inspect a patch if its fraction exceeds", "", 1.),
             ("inspect_patch_height_mm", "and its height exceeds", " mm", 999.),
-            ("inspect_split_sigma", "Separate if position and tilt both exceed", " σ", 999.),
+            ("inspect_opening_mm", "Split if opening − 2σ exceeds", " mm", 999.),
+            ("mark_merge_opening_mm", "Confirm Merge if opening − 2σ exceeds", " mm", 999.),
         ):
             if isinstance(upper, int):
                 value = QSpinBox()

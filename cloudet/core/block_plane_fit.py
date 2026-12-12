@@ -10,6 +10,8 @@ from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.plane import Plane, fit_plane_lsq
 
 BLOCK_WIDTH_MM = 50.0  # Width of each square of approximately independent residuals.
+SURFACE_CELL_MM = BLOCK_WIDTH_MM / 8  # Width of cells used to compare observed surface coverage.
+MIN_SURFACE_POINTS = 500  # Minimum number of original scan vertices supporting a surface.
 MIN_POINTS_PER_BLOCK = 50  # Smaller blocks have too little support for a residual mean.
 MIN_RELIABLE_BLOCKS = 10  # Flag an estimate with fewer independent residual means.
 PLANE_PARAMETERS = 3  # One height and two slopes.
