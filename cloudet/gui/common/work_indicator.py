@@ -1,9 +1,13 @@
 """Display the shared work activity at the right of the status bar."""
 
-from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
+_ICON_SIZE = 16  # Logical pixels for the activity and result icons.
+_RIM_INSET = 2.5  # Inset of the rim's centreline in logical pixels.
+_STROKE_WIDTH = 1.5  # Use the same stroke width for the rim and its mark.
+_MARK_INNER_FRACTION = 0.5  # Interior mark as a fraction of the inside diameter.
 _SPINNER_FRAME_MS = 75  # Keep the animation legible without repainting the window.
 _SPINNER_STEP_DEG = 30
 
@@ -11,6 +15,7 @@ _SPINNER_STEP_DEG = 30
 class _WorkMark(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
+        self.setFixedSize(_ICON_SIZE, _ICON_SIZE)
         self.state = ""
         self.angle = 0
         self.timer = QTimer(self)
@@ -33,18 +38,27 @@ class _WorkMark(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         colour = {"done": QColor("#28764c"), "failed": QColor("#b52828")}.get(self.state, self.palette().text().color())
-        pen_width = self.width() / 10.0
-        painter.setPen(QPen(colour, pen_width))
-        bounds = QRectF(self.rect())
-        rim = bounds.adjusted(pen_width, pen_width, -pen_width, -pen_width)
+        painter.setPen(QPen(colour, _STROKE_WIDTH, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        rim = QRectF(self.rect()).adjusted(_RIM_INSET, _RIM_INSET, -_RIM_INSET, -_RIM_INSET)
         if self.state == "running":
             painter.drawArc(rim, self.angle * 16, 270 * 16)
         elif self.state in ("done", "failed"):
             painter.drawEllipse(rim)
-            glyph_font = self.font()
-            glyph_font.setPixelSize(round(self.height() * 0.65))
-            painter.setFont(glyph_font)
-            painter.drawText(self.rect(), Qt.AlignCenter, "✓" if self.state == "done" else "!")
+            self._draw_result_mark(painter, rim)
+
+    def _draw_result_mark(self, painter, rim):
+        centre = rim.center()
+        half = (rim.width() - _STROKE_WIDTH) * _MARK_INNER_FRACTION / 2
+        mark = QPainterPath()
+        if self.state == "done":
+            mark.moveTo(centre.x() - half, centre.y())
+            mark.lineTo(centre.x() - half / 3, centre.y() + half)
+            mark.lineTo(centre.x() + half, centre.y() - half)
+        else:
+            mark.moveTo(centre.x(), centre.y() - half)
+            mark.lineTo(centre.x(), centre.y())
+            painter.drawPoint(QPointF(centre.x(), centre.y() + half))
+        painter.drawPath(mark)
 
 
 class WorkIndicator(QWidget):
@@ -84,8 +98,6 @@ class WorkIndicator(QWidget):
         self.label.setText(self.fontMetrics().elidedText(text, Qt.ElideRight, width))
         self.setToolTip(f"{text}\n{detail}" if detail else text)
         self.setAccessibleName(text)
-        extent = self.label.fontMetrics().capHeight()
-        self.mark.setFixedSize(extent, extent)
         self.mark.show_state(state)
         self.setVisible(bool(state))
 
