@@ -169,8 +169,8 @@ _worker_cancel = None
 
 def _initialize_worker(refits, cancel):
     global _worker_refits, _worker_cancel
-    if hasattr(os, "nice"):
-        os.nice(max(0, _CHECK_NICE - os.nice(0)))
+    if hasattr(os, "getpriority") and os.getpriority(os.PRIO_PROCESS, 0) < _CHECK_NICE:
+        os.setpriority(os.PRIO_PROCESS, 0, _CHECK_NICE)
     _worker_refits, _worker_cancel = refits, cancel
 
 

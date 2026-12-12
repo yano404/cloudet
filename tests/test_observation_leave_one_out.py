@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
+import os
+import subprocess
+import sys
 import numpy as np
 import pytest
 from cloudet.register.adjust import adjust
@@ -440,3 +443,27 @@ def test_cancelling_parallel_refits_leaves_no_record(checked_reference, stop_at)
     assert done == {"launch": 0, "first result": 1, "last result": total}[stop_at]
     assert result is None
     assert not list((checked_reference / "registration" / "checks").glob("*.json"))
+
+
+@pytest.mark.skipif(not hasattr(os, "getpriority"), reason="Unix process priorities")
+def test_parallel_check_works_at_inherited_low_priority(checked_reference):
+    from cloudet.data.settings import CloudetSettings, save_settings
+
+    save_settings(checked_reference, CloudetSettings(registration=HELD))
+    command = """
+import os
+import sys
+from cloudet.data.settings import load_settings
+from cloudet.register.loo import leave_one_out
+
+project = sys.argv[1]
+assert os.getpriority(os.PRIO_PROCESS, 0) >= 15
+rows = leave_one_out(project, load_settings(project).registration,
+                     kinds=("photogrammetry",), workers=2, save=False)
+assert len(rows["photogrammetry"]) > 1
+"""
+    inherited = os.getpriority(os.PRIO_PROCESS, 0)
+    priority = ["nice", "-n", str(15 - inherited)] if inherited < 15 else []
+    completed = subprocess.run([*priority, sys.executable, "-B", "-c", command, str(checked_reference)],
+                               capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
