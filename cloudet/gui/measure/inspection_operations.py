@@ -187,13 +187,14 @@ class InspectionOperations:
             return (), ()
         patch = issue.patch
         fitted = self.record.face(issue.faces[0])
-        if fitted is None or fitted.chart is None:
+        frame = fitted.selection_frame if fitted is not None else None
+        if frame is None:
             return (), ()
         horizontal, vertical = np.nonzero(patch.cells)
         lower = np.array([patch.u_edges[horizontal.min()], patch.v_edges[vertical.min()]])
         upper = np.array([patch.u_edges[horizontal.max() + 1], patch.v_edges[vertical.max() + 1]])
         uv = np.array([lower, [upper[0], lower[1]], upper, [lower[0], upper[1]]])
-        vertices = to_display(fitted.chart.origin + uv @ fitted.chart.axes.T)
+        vertices = to_display(frame.to_world(uv))
         key = ("inspect part", issue.faces[0])
         return ((Stroke(key, vertices, PART_COLOUR, PART_OUTLINE_WIDTH, front=True, closed=True, dashed=True),),
                 (PickTarget(key, vertices, connected=True, filled=True, priority=1, tooltip="Part to inspect"),))

@@ -27,9 +27,9 @@ class PointSelection:
 def select_point_rows(root, record, face, contains):
     """Translate a predicate on the fitted face's local (u, v) to saved point numbers."""
     fitted = record.face(face.id)
-    if fitted is None or not record.is_current or fitted.chart is None:
+    frame = fitted.selection_frame if fitted is not None else None
+    if not record.is_current or frame is None:
         raise InvalidMeasurement("Measure the face before choosing part of it.")
-    chart = fitted.chart
     with capture_reads() as reads:
         scans = load_scans(root)
         snapshot = read_project_pose_snapshot(root, record.solution.suffix or "", scans=scans)
@@ -44,11 +44,11 @@ def select_point_rows(root, record, face, contains):
                 continue
             coordinates = transform_rows(transforms[source.scan], read_source_points(root, source, clouds, reads))
             rows = source_vertex_numbers(root, source, reads)
-            region = contains((coordinates - chart.origin) @ chart.axes)
+            region = contains(frame.project(coordinates))
             if np.any(region):
                 sources[source.scan].append(rows[region])
     names = tuple(name for name in face.photo if name in placed and name not in face.excluded_photo
-                  and contains(((placed[name] - chart.origin) @ chart.axes)[None, :])[0])
+                  and contains(frame.project(placed[name][None, :]))[0])
     return PointSelection(tuple(Source("pick", scan, region=np.concatenate(parts)) for scan, parts in sources.items()),
                           names)
 

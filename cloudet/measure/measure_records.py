@@ -14,6 +14,7 @@ from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.records import read_record, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_block_fit import FaceChart, MIN_NORMAL_PROJECTION
+from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
 from cloudet.measure.survey_reads import SurveyReadSet
@@ -34,6 +35,11 @@ class RecordedFace:
     warnings: tuple[str, ...]
     sources: tuple[str, ...]
     assumed_error_mm: float | None
+
+    @property
+    def selection_frame(self):
+        """Use the display and edit coordinates of this fitted result."""
+        return None if self.plane is None or self.chart is None else FaceSelectionFrame.at(self.plane, self.chart)
 
     def standard_errors(self, component):
         """Return one saved component in µm and µrad."""

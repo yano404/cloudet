@@ -194,7 +194,7 @@ def _aligned_inplane_basis(
     return u, v, center
 
 
-def _align_inplane_frame(
+def align_inplane_frame(
     u_src: np.ndarray,
     v_src: np.ndarray,
     normal: np.ndarray,
@@ -277,7 +277,7 @@ def residual_uv_map(
 def _map_coordinates(pts, plane, u_axis, v_axis, center):
     """Reuse the requested frame or align a frame to the planar patch."""
     if u_axis is not None and v_axis is not None:
-        u, v = _align_inplane_frame(u_axis, v_axis, plane.normal)
+        u, v = align_inplane_frame(u_axis, v_axis, plane.normal)
         if center is None:
             center = pts.mean(axis=0)
         else:

@@ -210,3 +210,30 @@ def test_splitting_a_scoped_fit_keeps_the_points_outside_its_scope(fitted_projec
     effective = measured_faces(root, record.solution.identity, load_objects(root))
     rows = np.concatenate([face.picks()[0].region for _, face in effective])
     np.testing.assert_array_equal(np.sort(rows), np.arange(2500))
+
+
+def test_tilted_fit_selects_the_vertices_drawn_in_the_rectangle(fitted_project):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    from cloudet.measure.face_point_rows import select_point_rows
+    from cloudet.measure.face_residuals import read_face_residuals
+
+    root = fitted_project
+    record = load_active_survey(root)
+    body = deepcopy(record.body)
+    normal = np.array([.2, 0., 1.])
+    body["faces"]["front"]["plane"] = [*(normal / np.linalg.norm(normal)), 0.]
+    tilted = replace(record, body=body)
+    residuals = read_face_residuals(root, tilted, "front")
+    points, = residuals.scan_points.values()
+    axes = tilted.face("front").chart
+    original_uv = (points.xyz - axes.origin) @ axes.axes
+    selected_index = np.argmax(np.linalg.norm(points.uv - original_uv, axis=1))
+    u, v = points.uv[selected_index]
+    margin = 1e-5
+    contains = rectangle_contains((u - margin, u + margin, v - margin, v + margin))
+
+    selected = select_point_rows(root, tilted, load_objects(root).face("front"), contains)
+
+    np.testing.assert_array_equal(selected.sources[0].region, [selected_index])

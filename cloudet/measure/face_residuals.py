@@ -111,11 +111,10 @@ def _saved_points(project, record, face_id):
     return scan_points, photo_points
 
 
-def _review_points(points, grid):
+def _review_points(points, frame):
     step = (len(points) + MAX_HIGHLIGHT_POINTS - 1) // MAX_HIGHLIGHT_POINTS
     sample = points[::step].copy()
-    uv = (sample - grid["center"]) @ np.column_stack((grid["u_axis"], grid["v_axis"]))
-    return ReviewPoints(sample, uv, len(points))
+    return ReviewPoints(sample, frame.project(sample), len(points))
 
 
 def read_face_residuals(project, record, face_id) -> FaceResiduals | None:
@@ -123,7 +122,8 @@ def read_face_residuals(project, record, face_id) -> FaceResiduals | None:
     if not record.is_current:
         raise InvalidMeasurement("The recorded fit has earlier inputs.")
     face = record.face(face_id)
-    if face is None or face.plane is None or face.chart is None:
+    frame = face.selection_frame if face is not None else None
+    if frame is None:
         return None
     scans, photos = _saved_points(project, record, face_id)
     points = tuple((scans or photos).values())
@@ -134,5 +134,5 @@ def read_face_residuals(project, record, face_id) -> FaceResiduals | None:
                            u_axis=chart.axes[:, 0], v_axis=chart.axes[:, 1], center=chart.origin)
     mean = grid["mean"] if scans else np.full_like(grid["mean"], np.nan)
     return FaceResiduals(mean, grid["u_edges"], grid["v_edges"], BLOCK_WIDTH_MM,
-                         {index: _review_points(xyz, grid) for index, xyz in scans.items()},
-                         {name: _review_points(xyz, grid) for name, xyz in photos.items()}, bool(scans), grid['r'])
+                         {index: _review_points(xyz, frame) for index, xyz in scans.items()},
+                         {name: _review_points(xyz, frame) for name, xyz in photos.items()}, bool(scans), grid['r'])

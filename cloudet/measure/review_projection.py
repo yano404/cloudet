@@ -118,10 +118,10 @@ def make_review_projection(record, identity, residuals):
         return None
     points = np.vstack([item[2] for item in items])
     bins = np.unique(np.floor(points[:, :2] / REVIEW_CELL_MM).astype(np.int64), axis=0)
-    chart = fitted.chart
+    frame = fitted.selection_frame
     heights = _heights(items, bins)
     owners = {choice.key: np.isfinite(height) for (choice, _, _), height in zip(items, heights)}
-    face = Face("", chart.origin, chart.origin, fitted.plane.normal, *chart.axes.T, REVIEW_CELL_MM, len(points),
+    face = Face("", frame.plane_origin, frame.plane_origin, fitted.plane.normal, frame.u, frame.v, REVIEW_CELL_MM, len(points),
                 mad_sigma(residuals.point_residuals_mm) * MICROMETRES_PER_MILLIMETRE, False,
                 bins[:, 0], bins[:, 1], np.zeros(len(bins)), points, np.arange(len(points)), owners=owners)
     gaps = {choice.key: Gap(choice.key, height, height, uvh, np.arange(len(uvh)))
