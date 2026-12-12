@@ -320,12 +320,15 @@ def check_open_name_rules(qtbot, w, answer):
         return QDialog.Accepted
 
     w.dialogs.run = name_face
-    face = w.register_panes.objects_tab.new_face()
+    objects = w.register_panes.objects_tab
+    owner = next(item for key, item in objects.items.items() if key[0] == "object" and key[1] is not None)
+    objects.tree.setCurrentItem(owner)
+    w.register_panes.card_button["New face here…"].click()
     settle_window(qtbot, w)
     assert any(p.child(i).text(0) == "Touch face"
                for p in (dialog.tree.topLevelItem(row) for row in range(dialog.tree.topLevelItemCount()))
                for i in range(p.childCount()))
-    w.register_panes.objects_tab.edit("move photo", ("ZBOXL11",), face)
+    objects.edit("move photo", ("ZBOXL11",), "Touch_face")
     settle_window(qtbot, w)
     assert any(dialog.preview_table.item(i, 1).text().endswith(" › Touch face")
                for i in range(dialog.preview_table.rowCount()))

@@ -4,19 +4,16 @@ from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QComboBox, QDialog, QInputDialog, QListWidget
+from PySide6.QtWidgets import QDialog, QInputDialog, QListWidget
 
 from cloudet.data.object_storage import load_objects
 from cloudet.data.markers import load_markers, save_markers
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings, save_settings
-from cloudet.register import mark_assignments
-from cloudet.register.assign import MarkPlane, assign_mark_planes
 from cloudet.register.overlaps import edge_key, load_edges, read_index
 from register_testbed import objects_root, objects_window, open_window, register, root
 from test_mark_behavior import tree_row
-from window_actions import button, headers, screen_point, tab, table_rows
+from window_actions import button, headers, tab, table_rows
 from window_actions import wait_for_result
 
 
@@ -69,63 +66,6 @@ def test_rename_preserves_object_id(objects_window, monkeypatch):
     choose_text(monkeypatch, window, "Rack")
     button(window, "Rename…").click()
     assert load_objects(window.project_state.view.root).object("frame").name == "Rack"
-
-
-def test_moves_existing_face_to_the_chosen_object(objects_window, monkeypatch):
-    """RG-005: Move to object changes the face owner and preserves its assigned points."""
-    window = objects_window
-    choose_row(window, "Objects", ("face", "front"))
-
-    def choose_rail(dialog):
-        choices = dialog.findChild(QComboBox)
-        choices.setCurrentIndex(choices.findData("rail"))
-        return QDialog.Accepted
-
-    monkeypatch.setattr(window.dialogs, "run", choose_rail)
-    button(window, "Move to object…").click()
-    saved = load_objects(window.project_state.view.root)
-    assert saved.owner("front").id == "rail"
-    assert saved.face("front").photo == ("P1",)
-
-
-def test_moves_points_selected_in_the_viewport(qtbot, objects_window, monkeypatch):
-    """RG-006: Two photogrammetry marks chosen in 3D are moved to one face."""
-    window = objects_window
-    choose_row(window, "Objects", ("unassigned photo",))
-    button(window, "Select in 3D").click()
-    plotter = window.view3d.plotter
-    for name, point in (("P2", (200., 80., 30.)), ("P3", (120., 30., 60.))):
-        QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, point))
-        wait_for_result(qtbot, lambda: name in window.register_panes.objects_tab.photo_pick)
-
-    def destination(dialog):
-        assert set(dialog.selected()) == {"P2", "P3"}
-        dialog.faces.setCurrentIndex(dialog.faces.findData("side"))
-        assert dialog.move.isEnabled()
-        return QDialog.Accepted
-
-    monkeypatch.setattr(window.dialogs, "run", destination)
-    window.register_panes.objects_tab.move_selected_photo()
-    assert set(load_objects(window.project_state.view.root).face("side").photo) == {"P2", "P3"}
-
-
-def test_mark_plane_assignment_is_explicit(objects_window, monkeypatch):
-    """RG-014: The Mark faces table persists only the assignment the user chooses."""
-    window = objects_window
-    marks = [MarkPlane("a", 4, "side", 1, ("S12",), ("P1",)),
-             MarkPlane("b", 3, "corner", 1, ("S12",), ("P1",))]
-    monkeypatch.setattr(mark_assignments, "mark_planes", lambda _, **options: marks)
-
-    def choose_face(dialog):
-        assert dialog.table.item(0, 1).text() == "S12"
-        assert all(combo.currentData() is None for combo in dialog.choices.values())
-        combo = dialog.table.cellWidget(0, 2)
-        combo.setCurrentIndex(combo.findData("front"))
-        return QDialog.Accepted
-
-    monkeypatch.setattr(window.dialogs, "run", choose_face)
-    button(tab(window.register_panes.tabs, "Objects"), "Mark planes…").click()
-    assert assign_mark_planes(load_objects(window.project_state.view.root), marks).given == {marks[0].key: "front"}
 
 
 def test_position_selection_filters_cones_for_fixed_scan(register):

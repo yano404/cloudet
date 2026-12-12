@@ -36,29 +36,34 @@ class MarkGuide:
         return self.scan, self.plane_id
 
 
-def read_mark_guides(root, transforms):
+def read_mark_guides(root, transforms, *, surfaces=None):
     """Read the footprints of saved, placed Mark planes."""
-    with capture_reads() as reads:
-        return tuple(_mark_guides(root, transforms, reads))
+    if surfaces is None:
+        with capture_reads() as reads:
+            records = tuple(register_planes(root, plane_ids=dict.fromkeys(transforms)))
+        versioned = ((scan, record, record.doc["name"], content_digest(reads[record.source.resolve()]))
+                     for scan, record in records)
+    else:
+        versioned = ((surface.mark.scan, surface.files, surface.mark.plane, surface.mark.fingerprint)
+                     for surface in surfaces if surface.mark.scan in transforms)
+    return tuple(guide for scan, record, name, version in versioned
+                 if (guide := _placed_guide(scan, record, name, version, transforms[scan])) is not None)
 
 
-def _mark_guides(root, transforms, records):
-    for scan, record in register_planes(root, plane_ids=dict.fromkeys(transforms)):
-        if record.ply is None or record.indices is None or not (record.doc.get("fit") or {}).get("plane"):
-            continue
-        count = len(np.load(record.indices, allow_pickle=False, mmap_mode="r"))
-        if not count:
-            continue
-        rows = np.linspace(0, count - 1, min(count, MAX_OUTLINE_SAMPLES), dtype=np.int64)
-        local = read_ply_xyz_rows(record.ply, rows)
-        contour = transform_rows(transforms[scan], outline(local))
-        digest = content_digest(records[record.source.resolve()])
-        fit = record.doc["fit"]["plane"]
-        local_plane = Plane(fit["normal"], fit["d"])
-        transform = transforms[scan]
-        normal = transform[:3, :3] @ local_plane.normal
-        placed = Plane(normal, local_plane.d - normal @ transform[:3, 3])
-        yield MarkGuide(scan, record.plane_id, record.doc["name"], digest, contour, placed)
+def _placed_guide(scan, record, name, version, transform):
+    fit = (record.doc.get("fit") or {}).get("plane")
+    if record.ply is None or record.indices is None or not fit:
+        return None
+    count = len(np.load(record.indices, allow_pickle=False, mmap_mode="r"))
+    if not count:
+        return None
+    rows = np.linspace(0, count - 1, min(count, MAX_OUTLINE_SAMPLES), dtype=np.int64)
+    local = read_ply_xyz_rows(record.ply, rows)
+    contour = transform_rows(transform, outline(local))
+    local_plane = Plane(fit["normal"], fit["d"])
+    normal = transform[:3, :3] @ local_plane.normal
+    placed = Plane(normal, local_plane.d - normal @ transform[:3, 3])
+    return MarkGuide(scan, record.plane_id, name, version, contour, placed)
 
 
 def assign_mark_guide(root, face_id, guide, expected_version):

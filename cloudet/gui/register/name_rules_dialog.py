@@ -193,7 +193,7 @@ class NameRulesDialog(QDialog):
         self.preview_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.preview_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
         preview_box.addWidget(self.preview_table, 1)
-        note = QLabel("Rows set by hand (Move to face…) are kept. Apply fills only empty rows.")
+        note = QLabel("Rows assigned by hand are kept. Apply fills only empty rows.")
         note.setWordWrap(True)
         preview_box.addWidget(note)
         return right

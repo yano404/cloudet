@@ -264,7 +264,7 @@ def settings_effects(root, scans, doc, before, after):
             "on Match to stickers, {n} photogrammetry points pair with a different sticker (Objects)"),
         "photo_near_mm": lambda: count(samples["flags"], "{n} pairs change their ⚠ (Objects)"),
         "circle_plane_mm": lambda: count(samples["planes"],
-            "on opening Mark planes…, {n} Mark planes change which stickers lie on them (Objects)"),
+            "in Objects, {n} Mark planes change which stickers lie on them"),
         "step_gap_mm": lambda: count(samples["splits"], "{n} faces change whether they can be split into levels (Objects)", bool),
         "step_plane_mm": lambda: count(samples["splits"], "{n} faces change whether they can be split into levels (Objects)", bool),
         "step_parallel_deg": lambda: count(samples["splits"], "{n} faces change whether their levels are parallel (Objects)",

@@ -11,60 +11,6 @@ from photo_testbed import make_photo_window
 from register_view_testbed import window
 
 
-def choose_object(dialog, identity):
-    """Select the visible object row with the requested saved ID."""
-    from PySide6.QtWidgets import QComboBox, QDialog
-
-    combo = dialog.findChild(QComboBox)
-    first = combo.findData("north")
-    second = combo.findData("south")
-    assert first >= 0 and second >= 0
-    assert combo.itemText(first) != combo.itemText(second)
-    combo.setCurrentIndex(combo.findData(identity))
-    return QDialog.Accepted
-
-
-@pytest.fixture
-def same_named_objects(window):
-    pane = window.register_panes.objects_tab
-    pane.edit("new object", "north", "North")
-    pane.edit("new object", "south", "South")
-    pane.edit("rename object", "south", "North")
-    return window
-
-
-@pytest.mark.rendering
-@pytest.mark.parametrize("identity", ["north", "south"])
-def test_new_face_uses_the_selected_object_id(same_named_objects, identity):
-    from PySide6.QtWidgets import QDialog, QInputDialog
-
-    window = same_named_objects
-
-    def answer(dialog):
-        if isinstance(dialog, QInputDialog):
-            dialog.setTextValue("End")
-            return QDialog.Accepted
-        return choose_object(dialog, identity)
-
-    window.dialogs.run = answer
-    face = window.register_panes.objects_tab.new_face()
-    assert load_objects(window.project_state.view.root).owner(face).id == identity
-
-
-@pytest.mark.rendering
-@pytest.mark.parametrize("identity", ["north", "south"])
-def test_move_face_uses_the_selected_object_id(same_named_objects, identity):
-    window = same_named_objects
-    pane = window.register_panes.objects_tab
-    pane.edit("new face", None, "Start")
-    face, = load_objects(window.project_state.view.root).unassigned
-    window.dialogs.run = lambda dialog: choose_object(dialog, identity)
-
-    pane.ask_move_face(face.id)
-
-    assert load_objects(window.project_state.view.root).owner(face.id).id == identity
-
-
 def accept_dialog(**values):
     """A run_dialog that fills a dialog and accepts it (QInputDialog: text / item)."""
     from PySide6.QtWidgets import QDialog, QInputDialog
@@ -126,25 +72,17 @@ def test_the_new_object_can_be_named_manually(window, named_rail):
 
 @pytest.fixture
 def rail_in_the_name_rule_dialog(qtbot, window, named_rail):
-    from PySide6.QtWidgets import QComboBox, QInputDialog
-
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
-
-    def answer_face(dialog):
-        if isinstance(dialog, QInputDialog):
-            dialog.setTextValue("Rail bracket")
-        else:
-            choices = dialog.findChild(QComboBox)
-            choices.setCurrentIndex(choices.findData("Rail"))
-        return 1
 
     window.name_rules.edit()
     dialog = window.name_rules.dialog
     assert isinstance(dialog, NameRulesDialog) and not dialog.isModal()
     window.name_rules.edit()
     assert window.name_rules.dialog is dialog
-    window.dialogs.run = answer_face
-    named_rail.new_face()
+    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and ("object", "Rail") in named_rail.items)
+    named_rail.tree.setCurrentItem(named_rail.items[("object", "Rail")])
+    window.dialogs.run = accept_dialog(text="Rail bracket")
+    window.register_panes.card_button["New face here…"].click()
     wait_for_result(qtbot, lambda: named_rail.reads.worker is None and ("face", "Rail_bracket") in named_rail.items,
                     timeout=30_000)
     return named_rail, dialog
@@ -161,10 +99,7 @@ def test_a_new_face_appears_in_the_open_rule_dialog(rail_in_the_name_rule_dialog
 def rail_with_manually_placed_photo_points(window, rail_in_the_name_rule_dialog):
     tab, dialog = rail_in_the_name_rule_dialog
     photos = ("ZBOXL12", "ZBOXL13")
-    for name in photos:
-        tab.items[("photo", name, None)].setSelected(True)
-    window.dialogs.run = accept_dialog(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("Rail_bracket")))
-    tab.move_selected_photo()
+    tab.edit("move photo", photos, "Rail_bracket")
     return tab, dialog, photos
 
 
@@ -211,73 +146,6 @@ def test_renaming_a_proposed_face_updates_the_project(window, objects_from_rules
     window.dialogs.run = accept_dialog(text="BOX inside")
     tab.ask_rename("face", "BOX_L", "left")
     assert load_objects(root).face("BOX_L").name == "BOX inside"
-
-
-@pytest.mark.rendering
-def test_a_point_can_be_moved_after_applying_name_rules(window, objects_from_rules):
-    tab, root = objects_from_rules
-    window.dialogs.run = accept_dialog(text="BOX inside")
-    tab.ask_rename("face", "BOX_L", "left")
-    window.dialogs.run = accept_dialog(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("BOX_U")))
-    tab.ask_move_photo("ZBOXL11")
-    assert "ZBOXL11" in load_objects(root).face("BOX_U").photo
-
-
-@pytest.fixture
-def manually_assigned_mark_face(window, monkeypatch):
-    from cloudet.register.object_edits import edit_objects
-    from cloudet.register import mark_assignments, object_inputs_view
-    from cloudet.register.assign import MarkPlane, assign_mark_planes
-
-    root = window.project_state.view.root
-    edit_objects(root, "new object", "rail", "Rail")
-    edit_objects(root, "new face", "rail", "Rail bracket")
-    edit_objects(root, "move photo", ("ZBOXL12",), "Rail_bracket")
-    marks = [MarkPlane("scan_1", 4, "side", 1, ("S12",), ("ZBOXL12",)),
-             MarkPlane("scan_2", 3, "corner", 1, ("S12",), ("ZBOXL12",))]
-    for owner in (mark_assignments, object_inputs_view):
-        monkeypatch.setattr(owner, "mark_planes", lambda _, **kwargs: marks)
-    assert assign_mark_planes(load_objects(root), marks).given == {}
-
-    def choose(dialog):
-        assert dialog.table.item(0, 1).text() == "S12"
-        assert all(combo.currentText() == "—" for combo in dialog.choices.values())
-        dialog.choices[marks[0].key].setCurrentIndex(1)
-        return 1
-
-    window.dialogs.run = choose
-    window.register_panes.objects_tab.mark_planes()
-    return root, marks
-
-
-@pytest.mark.rendering
-def test_selecting_a_mark_face_persists_the_assignment(manually_assigned_mark_face):
-    from cloudet.data.objects import Objects
-    from cloudet.register.assign import assign_mark_planes
-    from cloudet.register.object_inputs_view import object_report_inputs
-
-    root, marks = manually_assigned_mark_face
-    saved = load_objects(root) or Objects()
-    assert assign_mark_planes(saved, marks).given == {marks[0].key: "Rail_bracket"}
-    view = object_report_inputs(root)
-    assert [source.mark_key for source in view.mark_sources["Rail_bracket"]] == [marks[0].key]
-
-
-@pytest.mark.rendering
-def test_clearing_a_saved_mark_face_removes_its_assignment(window, manually_assigned_mark_face):
-    from cloudet.register.assign import assign_mark_planes
-
-    root, marks = manually_assigned_mark_face
-
-    def clear(dialog):
-        assert dialog.choices[marks[0].key].currentData() == "Rail_bracket"
-        assert dialog.choices[marks[1].key].currentText() == "—"
-        dialog.choices[marks[0].key].setCurrentIndex(0)
-        return 1
-
-    window.dialogs.run = clear
-    window.register_panes.objects_tab.mark_planes()
-    assert assign_mark_planes(load_objects(root), marks).given == {}
 
 
 @pytest.fixture

@@ -5,8 +5,6 @@ from __future__ import annotations
 
 from functools import partial
 
-from dataclasses import replace
-
 import numpy as np
 
 from PySide6.QtCore import QSignalBlocker, Qt
@@ -24,13 +22,11 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.se3 import transform_point
-from cloudet.data import photogrammetry
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
-from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.scene_content import (
-    CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR,
+    CameraFit, LabelledPoint, SceneContent, Stroke, PHOTO_MARK_COLOUR,
 )
 from cloudet.gui.common.tree_updates import (
     append_tree_row, clear_tree, current_tree_key, rebuild_tree, reveal_tree_key,
@@ -40,7 +36,6 @@ from cloudet.gui.register.object_scene import link_counts
 from cloudet.gui.register.object_scene_actions import ObjectSceneActions
 from cloudet.gui.register.observation_rows import photo_sigma
 from cloudet.register import reference_points
-from cloudet.register.object_inputs_view import photogrammetry_similarity
 from cloudet.register.object_tree import proposal_words
 from cloudet.register.object_tree import load_objects_browser
 
@@ -81,10 +76,7 @@ class ObjectsTab(ObjectActions):
         self.create_btn.clicked.connect(lambda: self.window.guard(self.create))
         actions.addWidget(self.create_btn, 0, 0)
         buttons = (
-            ("Mark planes…", self.mark_planes, "Choose which object face uses each Mark plane"),
             ("New object…", self.new_object, "Add an object"),
-            ("New face…", self.new_face, "Create a face on one object or under Unassigned"),
-            ("Move to face…", self.move_selected_photo, "Move the selected photogrammetry points"),
             ("Match to stickers", self.match, "Match again with the project rules and keep manual links and exclusions"),
         )
         for i, (text, fn, tip) in enumerate(buttons, 2):
@@ -113,7 +105,6 @@ class ObjectsTab(ObjectActions):
         )
         self._serial = 0
         self.items: dict = {}  # data tuple -> item (tests find rows)
-        self.photo_pick = set()
         self.scene_actions = ObjectSceneActions(self)
         self.scene_actions.bind_keys()
 
@@ -365,13 +356,13 @@ class ObjectsTab(ObjectActions):
         o = self.objs
         if kind == "unassigned photo":
             self.window.register_panes.set_card("<b>PHOTOGRAMMETRY POINTS</b>", [
-                ("Select in 3D", self.scene_actions.show_photo, "Click photogrammetry points to select or deselect them"),
-                ("Move to face…", self.move_selected_photo, "Choose points and their destination")])
+                ("Select in 3D", self.scene_actions.show_photo, "Click a point or hold Ctrl or Cmd while dragging")])
         elif kind == "object" and data[1] is not None:
             obj = o.object(data[1])
             self.window.register_panes.set_card(f"<b>OBJECT {obj.name}</b><br>faces: {len(obj.faces)} · photogrammetry points: "
                               f"{sum(len(f.photo) for f in obj.faces)}",
-                              [("Rename…", lambda: self.ask_rename("object", obj.id, obj.name), "A new name")],
+                              [("Rename…", lambda: self.ask_rename("object", obj.id, obj.name), "A new name"),
+                               ("New face here…", lambda: self.scene_actions.new_empty_face(obj.id), "Create a face in this object")],
                               tip=f"id {obj.id}")
         elif kind == "face":
             f = o.face(data[1])
@@ -379,8 +370,7 @@ class ObjectsTab(ObjectActions):
             pr = self.levels.get(f.id)
             text = f"<b>FACE {owner.name if owner else 'Unassigned'} › {f.name}</b><br>photogrammetry points: {len(f.photo)}"
             face_tip = f"made by {(f.made or {}).get('by', '?')}"
-            buttons = [("Rename…", lambda: self.ask_rename("face", f.id, f.name), "A new name"),
-                       ("Move to object…", lambda: self.ask_move_face(f.id), "Another object holds this face")]
+            buttons = [("Rename…", lambda: self.ask_rename("face", f.id, f.name), "A new name")]
             if pr is not None:
                 text += "<br><span style='color:#7c3aed'>" + proposal_text(pr) + "</span>"
                 face_tip += "\ndistance from the largest level's plane: " + ", ".join(
@@ -406,7 +396,7 @@ class ObjectsTab(ObjectActions):
                               f"{self._photo_values(name)}{how}",
                               [("Edit in table…", lambda: self.window.register_panes.inputs.edit_table("photogrammetry", ("photo", name)),
                                 "The photogrammetry table, at this row"),
-                               ("Move to face…", lambda: self.move_selected_photo(name), "Move the selected photogrammetry points"),
+                               ("Select in 3D", lambda: self.scene_actions.show_photo(name), "Select this point in the object scene"),
                                ("Change match…", lambda: self.ask_change(name), "Link to a sticker, exclude, use again, "
                                                                                 "unlink (a reason is required)")])
             self.window.register_panes.table.select_keys([("photo", name)])
@@ -443,28 +433,3 @@ class ObjectsTab(ObjectActions):
                 scans.append(observation.scan)
         self.window.placed_view.show_focus(SceneContent(scans=tuple(scans), points=tuple(points), fit=CameraFit.MARKS,
                                                 label=f"{name} ↔ {pair.marker}"))
-
-    # ---------------------------------------------------------------- changes
-
-    def pick_photo_in_3d(self):
-        photo = self._loaded.photo if self._loaded is not None else photogrammetry.load_photogrammetry(self.window.project_state.view.root)
-        if not photo or not photo.points:
-            raise UserError("Read the photogrammetry points first.")
-        similarity = photogrammetry_similarity(self.window.project_state.view.root)
-        M, t = similarity if similarity is not None else (np.eye(3), np.zeros(3))
-        coordinates = np.asarray([M @ np.asarray(p.xyz) + t for p in photo.points])
-
-        def points():
-            return tuple(LabelledPoint(point.name, position,
-                                       SELECTED_PHOTO_MARK_COLOUR if point.name in self.photo_pick else PHOTO_MARK_COLOUR,
-                                       point.name, size=7 if point.name in self.photo_pick else None, symbol="filled_circle")
-                         for position, point in zip(coordinates, photo.points))
-
-        def picked(name):
-            self.photo_pick.symmetric_difference_update({name})
-            self.window.placed_view.restyle(replace(scene, points=points()))
-
-        scene = SceneContent(points=points(), label="Photogrammetry points", on_pick=picked, fit=CameraFit.MARKS,
-                             targets=tuple(PickTarget(point.name, position[None])
-                                           for position, point in zip(coordinates, photo.points)))
-        self.window.placed_view.show_focus(scene)

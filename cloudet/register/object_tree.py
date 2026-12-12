@@ -261,6 +261,12 @@ def load_objects_browser(root: str | Path, previous: ObjectsBrowser | None = Non
         return result
 
 
+def require_browser_inputs(browser):
+    """Refuse an edit when the inputs used to display its selected geometry changed."""
+    if _browser_versions(browser.root, browser.scans) != browser.versions:
+        raise CalculationRefused("The object scene changed. Open Objects and choose the geometry again.")
+
+
 def _read_objects_browser(root, objects, catalog, scans, versions):
     photo = load_photogrammetry(root)
     markers = load_markers(root)
@@ -278,7 +284,7 @@ def _read_objects_browser(root, objects, catalog, scans, versions):
         transforms = load_transforms(root)
     except (OSError, ValueError, KeyError):
         transforms = None
-    guides = read_mark_guides(root, transforms) if transforms else ()
+    guides = read_mark_guides(root, transforms, surfaces=surfaces) if transforms else ()
     similarity = photogrammetry_similarity(root) if transforms else None
     if similarity is not None:
         linear, offset = similarity

@@ -1,14 +1,10 @@
 """Apply object, face and photogrammetry assignment commands."""
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog
 
-from cloudet.data import object_storage, photogrammetry
-from cloudet.data.objects import Objects
-from cloudet.register import mark_assignments, matching, object_edits, photo_matching
+from cloudet.register import matching, object_edits, photo_matching
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_destination, ask_mark_planes, ask_new_face, ask_text, object_options
-from cloudet.gui.register.point_assignment import MovePhotoDialog
+from cloudet.gui.common.object_dialogs import ask_text
 
 from .match_dialog import ChangeMatchDialog
 
@@ -44,73 +40,11 @@ class ObjectActions:
         if name is not None and name.strip() != old:
             self.edit(f"rename {what}", target, name)
 
-    def move_selected_photo(self, fallback=None) -> None:
-        self.window.files.require_editable()
-        names = [data[1] for item in self.tree.selectedItems()
-                 if (data := item.data(0, Qt.UserRole)) and data[0] == "photo"]
-        names.extend(key[1] for key in self.window.register_panes.table.selected_keys() if key[0] == "photo")
-        names.extend(self.photo_pick)
-        if not names and fallback is not None:
-            names = [fallback]
-        self.ask_move_photo(names)
-
-    def ask_move_photo(self, names) -> None:
-        root = self.window.project_state.view.root
-        photo = photogrammetry.load_photogrammetry(root)
-        if not photo or not photo.points:
-            raise UserError("Read the photogrammetry points first.")
-        selected = {names} if isinstance(names, str) else set(names)
-
-        def add_face():
-            chosen = self.new_face()
-            return object_storage.load_objects(root) or Objects(), chosen
-
-        dlg = MovePhotoDialog(self.window, photo.points, object_storage.load_objects(root) or Objects(),
-                              selected & {p.name for p in photo.points}, add_face)
-        if self.window.dialogs.run(dlg) == QDialog.Accepted and dlg.move.isEnabled():
-            self.photo_pick.difference_update(dlg.selected())
-            self.edit("move photo", dlg.selected(), dlg.faces.currentData())
-
-    def ask_move_face(self, fid: str) -> None:
-        destination = ask_destination(self.window, "Move a face", f"Object for {fid}:",
-                                      object_options(self.objs.objects))
-        if destination is not None:
-            self.edit("move face", fid, destination.identity)
-
     def new_object(self) -> None:
         self.window.files.require_editable()
         name = ask_text(self.window, "New object", "Name (e.g. chamber, floor, rail):")
         if name and name.strip():
             self.edit("new object", name.strip().replace(" ", "_"), name.strip())
-
-    def new_face(self) -> str | None:
-        self.window.files.require_editable()
-
-        objs = object_storage.load_objects(self.window.project_state.view.root) or Objects()
-        choice = ask_new_face(self.window, objs)
-        if choice is not None:
-            owner, name = choice
-            self.edit("new face", owner, name)
-            if self.objs is not None:
-                faces = self.objs.object(owner).faces if owner is not None else self.objs.unassigned
-                return next((f.id for f in faces if f.name == name), None)
-        return None
-
-    def mark_planes(self) -> None:
-        self.window.files.require_editable()
-
-        view = self.window.project_state.view
-        self.window.status_now("Reading the Mark planes …", workspace="register")
-        selection = mark_assignments.read_mark_choices(view.root, view.settings.rules)
-        self.window.status(f"Read {len(selection.marks)} Mark planes", workspace="register")
-        choices = ask_mark_planes(self.window, selection)
-        if choices is None:
-            return
-        try:
-            mark_assignments.apply_mark_choices(view.root, view.settings.rules, selection, choices)
-        except ValueError as error:
-            raise UserError(str(error)) from error
-        self.refresh()
 
     def match(self) -> None:
         self.window.files.require_editable()

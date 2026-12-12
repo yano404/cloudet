@@ -15,6 +15,7 @@ from cloudet.gui.common.tree_updates import reveal_tree_key
 from cloudet.gui.register.object_scene import ObjectTargetKind, catalogue_scene, face_title
 from cloudet.register.mark_guides import assign_mark_guide, remove_mark_guide
 from cloudet.register.object_edits import edit_objects, photo_owners
+from cloudet.register.object_tree import require_browser_inputs
 from cloudet.register.object_undo import reversible_object_edit
 
 
@@ -159,14 +160,15 @@ class ObjectSceneActions:
         if root != self.window.project_state.view.root:
             return
         version = dict(browser.versions)[photogrammetry_path(root)]
-        previous, saved_version = set_point_use(root, dict.fromkeys(names, False), expected_version=version)
-        self.window.edit_history.remember("Photogrammetry exclusion", root,
-                                         partial(self._restore_photo_use, root, previous, saved_version))
+        previous, saved = set_point_use(root, dict.fromkeys(names, False), expected_version=version)
+        if previous != saved:
+            self.window.edit_history.remember("Photogrammetry exclusion", root,
+                                             partial(self._restore_photo_use, root, previous, saved))
         self._reload_photo_use()
         self.window.status(f"{len(names)} photogrammetry points left out of the next adjustment.", workspace="register")
 
-    def _restore_photo_use(self, root, previous, version):
-        set_point_use(root, previous, expected_version=version)
+    def _restore_photo_use(self, root, previous, saved):
+        set_point_use(root, {name: point.use for name, point in previous.items()}, expected_points=saved)
         self._reload_photo_use()
         self.window.status("Photogrammetry exclusion undone.", workspace=self.window.workspace)
 
@@ -183,6 +185,15 @@ class ObjectSceneActions:
         name = ask_text(self.window, f"New face under {owner}", details, write_button="Create")
         if name and name.strip():
             self._save_catalogue(browser, "New face", "new face from photo", names, name)
+
+    def new_empty_face(self, owner):
+        """Name an empty face directly in the object chosen in the Browser."""
+        self.window.files.require_editable()
+        browser = self.browser
+        name = browser.objects.object(owner).name
+        face = ask_text(self.window, f"New face under {name}", "Face name", write_button="Create")
+        if face and face.strip():
+            self._save_catalogue(browser, "New face", "new face", owner, face)
 
     def _start_move(self, face):
         self.moving_face = (self.browser, face)
@@ -211,7 +222,7 @@ class ObjectSceneActions:
         if root != self.window.project_state.view.root:
             return
         version = dict(browser.versions)[objects_path(root)]
-        self.save(label, partial(edit_objects, root, operation, target, value, expected_version=version))
+        self.save(browser, label, partial(edit_objects, root, operation, target, value, expected_version=version))
         self.photos.clear()
 
     def _mark_commands(self, guide):
@@ -221,7 +232,7 @@ class ObjectSceneActions:
         commands = []
         if linked is not None:
             title = face_title(self.browser.objects, linked)
-            command = partial(self._edit_mark, remove_mark_guide, linked, guide, "Mark plane removal")
+            command = partial(self._edit_mark, self.browser, remove_mark_guide, linked, guide, "Mark plane removal")
             commands.append((f"Remove from {title}", self._guard(command) if editable else None))
         elif face is not None:
             title = face_title(self.browser.objects, face)
@@ -230,7 +241,7 @@ class ObjectSceneActions:
             if points:
                 distance = float(np.median(guide.plane.distances(points)))
                 self.window.status(f"{guide.scan} · {distance:.3g} mm from {title} photogrammetry.", workspace="register")
-            command = partial(self._edit_mark, assign_mark_guide, face, guide, "Mark plane assignment")
+            command = partial(self._edit_mark, self.browser, assign_mark_guide, face, guide, "Mark plane assignment")
             commands.append((f"Add this Mark plane to {title}", self._guard(command) if editable else None))
         else:
             commands.append(("Select the destination face in the Browser", None))
@@ -251,16 +262,23 @@ class ObjectSceneActions:
     def _guard(self, command):
         return lambda: self.window.guard(command, workspace="register")
 
-    def _edit_mark(self, edit, face, guide, label):
-        root = self.browser.root
-        version = dict(self.browser.versions)[objects_path(root)]
-        self.save(label, partial(edit, root, face, guide, version))
+    def _edit_mark(self, browser, edit, face, guide, label):
+        root = browser.root
+        version = dict(browser.versions)[objects_path(root)]
+        self.save(browser, label, partial(edit, root, face, guide, version))
 
-    def save(self, label, command):
+    def save(self, browser, label, command):
         """Save an edit and add its inverse to the window's Edit menu."""
         self.window.files.require_editable()
-        root = self.browser.root
-        objects, undo = reversible_object_edit(root, command)
+        root = browser.root
+        if root != self.window.project_state.view.root:
+            return
+
+        def save_current():
+            require_browser_inputs(browser)
+            return command()
+
+        objects, undo = reversible_object_edit(root, save_current)
         if undo is not None:
             self.window.edit_history.remember(label, root, partial(self._undo, root, undo))
         self.tab.publish_object_edit(objects)

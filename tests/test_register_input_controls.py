@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -18,6 +19,58 @@ VENDOR = ("Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z\n"
           "ZBL1D13,-0.887,-145.95,-6606.691,0.242,0.112,0.176\n"
           "ZBOXL11,10.0,20.0,-6000.0,0.2,0.2,0.2\n"
           "XYZ9,1.0,2.0,3.0,,,\n")
+
+
+@pytest.fixture
+def two_photo_points(tmp_path):
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("A", (1., 2., 3.)), PhotoPoint("B", (4., 5., 6.))]))
+    return tmp_path
+
+
+def test_sequential_exclusions_can_both_be_undone(two_photo_points):
+    from cloudet.data.photo_edits import set_point_use
+    from cloudet.data.photogrammetry import load_photogrammetry
+
+    project = two_photo_points
+    _, first = set_point_use(project, {"A": False})
+    _, second = set_point_use(project, {"B": False})
+
+    set_point_use(project, {"B": True}, expected_points=second)
+    set_point_use(project, {"A": True}, expected_points=first)
+
+    assert {point.name for point in load_photogrammetry(project).used()} == {"A", "B"}
+
+
+def test_undo_refuses_to_change_a_point_edited_after_exclusion(two_photo_points):
+    from cloudet.data.photo_edits import TableChangedMeanwhile, set_point_use
+    from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
+
+    project = two_photo_points
+    _, saved = set_point_use(project, {"A": False})
+    photo = load_photogrammetry(project)
+    photo.points[0] = replace(photo.points[0], xyz=(1., 2., 4.))
+    save_photogrammetry(project, photo)
+
+    with pytest.raises(TableChangedMeanwhile, match="selected points changed"):
+        set_point_use(project, {"A": True}, expected_points=saved)
+    assert load_photogrammetry(project).get("A") == photo.points[0]
+
+
+def test_catalogue_command_refuses_changed_photo_coordinates(two_photo_points):
+    from cloudet.core.calculation_errors import CalculationRefused
+    from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
+    from cloudet.register.object_tree import load_objects_browser, require_browser_inputs
+
+    project = two_photo_points
+    browser = load_objects_browser(project)
+    photo = load_photogrammetry(project)
+    photo.points[0] = replace(photo.points[0], xyz=(1., 2., 4.))
+    save_photogrammetry(project, photo)
+
+    with pytest.raises(CalculationRefused, match="object scene changed"):
+        require_browser_inputs(browser)
 
 
 @pytest.fixture
