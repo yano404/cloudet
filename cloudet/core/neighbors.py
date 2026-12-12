@@ -311,17 +311,9 @@ def depth_layers_along_ray(
 ) -> list[dict]:
     """Cluster points near a camera ray into depth layers (front → back).
 
-    Used when several surfaces overlap in the 2D view: the VTK picker only
-    returns the frontmost hit, so the GUI lets the user cycle these layers.
-
-    ``gap_mm`` is the depth void that separates two layers. Left at ``None``
-    it adapts to the cloud's own along-ray spacing, which grows with
-    decimation and with how obliquely the surface is seen — a fixed
-    threshold splits one such surface into several phantom layers.
-
-    Returns a list of dicts with keys ``seed`` (representative point, front
-    of the layer), ``depth_mm`` (mean distance from ``origin`` along the
-    ray), and ``n_points``.
+    Return the frontmost seed, mean depth and point count for each layer.
+    With no explicit gap, let the cloud's spacing along the ray set the
+    threshold so oblique surfaces do not produce spurious layers.
     """
     points = np.asarray(points, dtype=np.float64)
     if len(points) == 0:
@@ -333,47 +325,48 @@ def depth_layers_along_ray(
         return []
     direction = direction / norm
 
-    rel = points - origin
-    t = rel @ direction
-    radial = np.linalg.norm(rel - t[:, None] * direction, axis=1)
-    keep = (t > 0.0) & (radial <= float(cylinder_radius_mm))
+    relative = points - origin
+    depths = relative @ direction
+    radial = np.linalg.norm(relative - depths[:, None] * direction, axis=1)
+    keep = (depths > 0.0) & (radial <= float(cylinder_radius_mm))
     if not np.any(keep):
         return []
 
-    tt = t[keep]
-    pts = points[keep]
-    order = np.argsort(tt)
-    tt = tt[order]
-    pts = pts[order]
+    depths = depths[keep]
+    samples = points[keep]
+    order = np.argsort(depths)
+    depths = depths[order]
+    samples = samples[order]
 
     if gap_mm is None:
-        steps = np.diff(tt)
+        steps = np.diff(depths)
         # The median step describes sampling within a surface; a void between
         # surfaces is an order of magnitude larger and survives the median.
         typical = float(np.median(steps)) if len(steps) else 0.0
         threshold = max(float(min_gap_mm), 10.0 * typical)
     else:
         threshold = float(gap_mm)
+    return _depth_layers(depths, samples, threshold, min_points)
 
+
+def _depth_layers(depths, points, threshold, min_points) -> list[dict]:
+    """Summarize each contiguous run of depths separated by a gap."""
     layers: list[dict] = []
     start = 0
-    for i in range(1, len(tt) + 1):
-        at_end = i == len(tt)
-        gap = True if at_end else (tt[i] - tt[i - 1]) > threshold
+    for end in range(1, len(depths) + 1):
+        gap = end == len(depths) or (depths[end] - depths[end - 1]) > threshold
         if not gap:
             continue
-        chunk_t = tt[start:i]
-        chunk_p = pts[start:i]
-        start = i
-        if len(chunk_t) < int(min_points):
+        layer_depths = depths[start:end]
+        seed = points[start]
+        start = end
+        if len(layer_depths) < int(min_points):
             continue
-        # Seed = point nearest the front of this layer (stable under occlusion).
-        seed = chunk_p[0]
         layers.append(
             {
                 "seed": np.asarray(seed, dtype=np.float64),
-                "depth_mm": float(chunk_t.mean()),
-                "n_points": int(len(chunk_t)),
+                "depth_mm": float(layer_depths.mean()),
+                "n_points": int(len(layer_depths)),
             }
         )
     return layers

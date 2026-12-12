@@ -17,6 +17,7 @@ from cloudet.core.circle import (
 from cloudet.core.circle_feature import CircleFeatureParams, FeatureFrame, fit_circle_feature
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM as RIM_THRESHOLD_MM
 from cloudet.data.schema import circle_from_json, circle_to_json, plane_from_json
+from cloudet.mark.group_state import thaw
 
 
 RIM_FINISH_FAILED_WARNING = "{why}: fit it by hand again (not exported)"
@@ -233,7 +234,7 @@ def rim_fit_from_detect(group_points: np.ndarray, plane, center, diameter_mm: fl
     n = np.asarray(plane.normal, dtype=np.float64)
     d = np.asarray(cir_res.circle.center, dtype=np.float64) - np.asarray(center, dtype=np.float64)
     moved = float(np.linalg.norm(d - (d @ n) * n))
-    if moved > max_move_mm:
+    if not moved <= max_move_mm:
         return RimRefit(None, moved, f"the rim fit moved {moved:.2f} mm from Detect's centre "
                                      f"(more than {max_move_mm:g} mm: it did not hold to this sticker's edge)")
     entry = rim_circle_entry(cir_res, group_points, sel, plane_index=plane_index, how="rim_detect",
@@ -242,75 +243,76 @@ def rim_fit_from_detect(group_points: np.ndarray, plane, center, diameter_mm: fl
     return RimRefit(entry, moved)
 
 
+def _finish_saved_rim(circle, points, group_indices, plane_index, plane, how, features, max_move_mm):
+    """Refit the narrow rim and preserve the existing marker identity."""
+    try:
+        result, band, _ = rim_fit_finish(
+            points, plane, float(circle.get("diameter_mm", 20.32)),
+            np.asarray(circle["center"], dtype=np.float64), threshold=RIM_THRESHOLD_MM)
+        displacement = np.asarray(result.circle.center) - np.asarray(circle["center"], dtype=np.float64)
+        normal = np.asarray(plane.normal, dtype=np.float64)
+        moved = float(np.linalg.norm(displacement - (displacement @ normal) * normal))
+    except ValueError as error:
+        return {"dot": measure_marker_point(circle, points),
+                "rim_finish": {"failed": f"no narrow-band rim fit ({error})", "moved_mm": None}}
+    if moved > max_move_mm:
+        return {
+            "dot": measure_marker_point(circle, points),
+            "rim_finish": {
+                "failed": f"the narrow-band rim fit moved {moved:.2f} mm from this centre (more than {max_move_mm:g} mm)",
+                "moved_mm": moved,
+            },
+        }
+
+    entry = rim_circle_entry(result, points, band, plane_index=plane_index, how=how,
+                             group_indices=group_indices, features=features,
+                             up_normal=circle.get("feature_normal"))
+    # Keep the previous displacement after an idempotent refit.
+    if moved >= 1e-3:
+        entry["rim_finish"] = {"moved_mm": round(moved, 6)}
+    elif "rim_finish" in circle:
+        prior = circle["rim_finish"]
+        entry["rim_finish"] = None if (prior or {}).get("failed") else prior
+    for field in ("rim_refit", "feature_normal"):
+        if field in circle and field not in entry:
+            entry[field] = circle[field]
+    entry.update({field: circle[field] for field in ("name", "name_auto", "circle_index") if field in circle})
+    return entry
+
+
 def measure_scan_markers(groups, points: np.ndarray, features=None,
                          max_move_mm: float = RIM_MAX_MOVE_MM) -> tuple[list, list[str]]:
-    """What Measure marker points changes in one scan (its cloud ``points``).
+    """Return changed circle fields and names with no measurable marker point.
 
-    ``groups``: model groups (``id``, ``name``, ``indices``, ``entities``).
-    Every rim fit ends with the narrow-band finish (:func:`rim_fit_finish`;
-    one that moves too far, or fails, records why: not exported). Every
-    circular feature gets its ``dot``, ``rim_check`` and the
-    ``feature_quality`` it gives. Returns ``(edits,
-    unmeasurable)``: ``(group id, circle index, changed fields)`` for the
-    circles whose record would change, and ``group/name`` of those left
-    without a marker point.
+    Rims end with the same narrow-band fit used on detection so an
+    unchanged marker keeps its coordinates and its export status.
     """
-    from cloudet.mark.group_model import thaw
-
     edits, unmeasurable = [], []
-    for g in groups:
-        feats = [(k, thaw(c)) for k, c in enumerate(g.entities("circle"))
-                 if "circular_feature" in (c.get("reasons") or ())]
-        if not feats:
+    for group in groups:
+        circles = [(index, thaw(circle)) for index, circle in enumerate(group.entities("circle"))
+                   if "circular_feature" in (circle.get("reasons") or ())]
+        if not circles:
             continue
-        pts = points[g.indices]
-        planes = {int(pl.get("plane_index", 0)): pl for pl in g.entities("plane")}
-        for k, c in feats:
-            how = next((r for r in (c.get("reasons") or []) if r in RIM_FIT_REASONS), None)
-            pk = int(c.get("support_plane_index", 0))
-            if how is not None and pk in planes:  # a rim fit: the finish every rim fit ends with
-                plane = plane_from_json(dict(planes[pk]))
-                try:
-                    res, band, _rounds = rim_fit_finish(pts, plane, float(c.get("diameter_mm", 20.32)),
-                                                        np.asarray(c["center"], dtype=np.float64), threshold=RIM_THRESHOLD_MM)
-                    d = np.asarray(res.circle.center) - np.asarray(c["center"], dtype=np.float64)
-                    n = np.asarray(plane.normal, dtype=np.float64)
-                    moved = float(np.linalg.norm(d - (d @ n) * n))
-                    failed = None if moved <= max_move_mm else (
-                        f"the narrow-band rim fit moved {moved:.2f} mm from this centre (more than {max_move_mm:g} mm)")
-                except ValueError as e:
-                    res, moved, failed = None, None, f"no narrow-band rim fit ({e})"
-                if failed is None:
-                    entry = rim_circle_entry(res, pts, band, plane_index=pk, how=how, group_indices=g.indices,
-                                             features=features, up_normal=c.get("feature_normal"))
-                    # finished already (moved by nothing): keep how far it moved it then, so measuring
-                    # again edits nothing; a failure then is not this result's
-                    if moved >= 1e-3:
-                        entry["rim_finish"] = {"moved_mm": round(moved, 6)}
-                    elif "rim_finish" in c:
-                        entry["rim_finish"] = None if (c["rim_finish"] or {}).get("failed") else c["rim_finish"]
-                    for key in ("rim_refit", "feature_normal"):
-                        if key in c and key not in entry:
-                            entry[key] = c[key]
-                    keep = {key: c[key] for key in ("name", "name_auto", "circle_index") if key in c}
-                    new = {**entry, **keep}
-                else:
-                    new = {"dot": measure_marker_point(c, pts), "rim_finish": {"failed": failed, "moved_mm": moved}}
-                changes = {key: val for key, val in new.items() if not _same(val, c.get(key))}
-                if marker_point({**c, **new}) is None:
-                    unmeasurable.append(f"{g.name}/{c.get('name', k)}")
-                if changes:
-                    edits.append((g.id, int(c.get("circle_index", k)), changes))
-                continue
-            new = {"dot": measure_marker_point(c, pts)}
-            if marker_point(new) is None:
-                unmeasurable.append(f"{g.name}/{c.get('name', k)}")
-            new["rim_check"] = rim_check(c, pts, g.indices, features=features)
-            new["feature_quality"] = with_rim_quality(c.get("feature_quality"), new["rim_check"])
-            original = next(e for kk, e in feats if kk == k)
-            changes = {key: val for key, val in new.items() if not _same(val, original.get(key))}
+        group_points = points[group.indices]
+        planes = {int(plane.get("plane_index", 0)): plane for plane in group.entities("plane")}
+        for index, circle in circles:
+            how = next((reason for reason in (circle.get("reasons") or []) if reason in RIM_FIT_REASONS), None)
+            plane_index = int(circle.get("support_plane_index", 0))
+            if how is not None and plane_index in planes:
+                plane = plane_from_json(dict(planes[plane_index]))
+                fields = _finish_saved_rim(circle, group_points, group.indices, plane_index, plane, how,
+                                          features, max_move_mm)
+                point = marker_point({**circle, **fields})
+            else:
+                fields = {"dot": measure_marker_point(circle, group_points)}
+                point = marker_point(fields)
+                fields["rim_check"] = rim_check(circle, group_points, group.indices, features=features)
+                fields["feature_quality"] = with_rim_quality(circle.get("feature_quality"), fields["rim_check"])
+            if point is None:
+                unmeasurable.append(f"{group.name}/{circle.get('name', index)}")
+            changes = {key: value for key, value in fields.items() if not _same(value, circle.get(key))}
             if changes:
-                edits.append((g.id, int(c.get("circle_index", k)), changes))
+                edits.append((group.id, int(circle.get("circle_index", index)), changes))
     return edits, unmeasurable
 
 

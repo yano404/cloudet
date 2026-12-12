@@ -83,36 +83,10 @@ def text_xyz_to_ply(
     free_margin_bytes: int = 1 << 30,
     progress: Callable[[int], None] | None = None,
 ) -> ConvertResult:
-    """Convert a text point cloud to a double-precision binary PLY.
+    """Convert the first three numeric columns to an atomic binary PLY.
 
-    Parameters
-    ----------
-    src:
-        Text file with at least three numeric columns; the first three are
-        read as x, y, z. Blank lines and ``#`` comments are skipped; CRLF and
-        LF line endings both work.
-    dst:
-        Output path (default: ``src`` with a ``.ply`` suffix).
-    delimiter:
-        ``"auto"`` (sniff from the first data line), ``"comma"``,
-        ``"semicolon"``, ``"tab"`` or ``"space"`` (any whitespace).
-    chunk_rows:
-        Rows parsed per chunk (memory ~ ``chunk_rows * 24`` bytes plus parsing
-        overhead).
-    overwrite:
-        Replace an existing ``dst``; otherwise ``FileExistsError`` is raised.
-    free_margin_bytes:
-        Refuse to start unless the destination volume has the estimated output
-        size plus this margin free.
-    progress:
-        Optional callback receiving the running number of points written.
-
-    Raises
-    ------
-    ValueError
-        No points, fewer than three columns, or a non-finite coordinate.
-    OSError
-        Not enough free disk space.
+    Read in bounded chunks and check the free-space margin before writing.
+    If no destination is given, replace the source suffix with ``.ply``.
     """
     src = Path(src)
     dst = src.with_suffix(".ply") if dst is None else Path(dst)
@@ -128,15 +102,7 @@ def text_xyz_to_ply(
     sniffed, bytes_per_line = _sniff(src)
     delim = sniffed if _DELIMITERS[delimiter] == "auto" else _DELIMITERS[delimiter]
 
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    est_points = int(src.stat().st_size / bytes_per_line) + 1
-    need = est_points * _BYTES_PER_POINT + free_margin_bytes
-    free = shutil.disk_usage(dst.parent).free
-    if free < need:
-        raise OSError(
-            f"not enough free space on {dst.parent}: about {need / 1e9:.2f} GB "
-            f"needed (estimated {est_points} points), {free / 1e9:.2f} GB free"
-        )
+    _check_conversion_space(src, dst.parent, bytes_per_line, free_margin_bytes)
 
     result: ConvertResult
 
@@ -149,6 +115,19 @@ def text_xyz_to_ply(
 
     write_atomic(dst, write, mkdir=False)
     return result
+
+
+def _check_conversion_space(source, directory, bytes_per_line, free_margin):
+    """Require space for the estimated point count before streaming the file."""
+    directory.mkdir(parents=True, exist_ok=True)
+    estimated_points = int(source.stat().st_size / bytes_per_line) + 1
+    needed = estimated_points * _BYTES_PER_POINT + free_margin
+    free = shutil.disk_usage(directory).free
+    if free < needed:
+        raise OSError(
+            f"not enough free space on {directory}: about {needed / 1e9:.2f} GB "
+            f"needed (estimated {estimated_points} points), {free / 1e9:.2f} GB free"
+        )
 
 
 def _write_header(output):

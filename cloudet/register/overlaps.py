@@ -363,41 +363,43 @@ def _compute_edges(root, params, *, force, progress, cancelled):
             out.centers[sid] = cloud(sid).mean(axis=0)
     out.records.update((pair, reusable[pair]) for pair in pairs if pair in reusable)
 
-    edir = edges_dir(root)
-    edir.mkdir(parents=True, exist_ok=True)
+    folder = edges_dir(root)
+    folder.mkdir(parents=True, exist_ok=True)
     with project_writer(root):
         _write_index(root, out, fps, key)
-    for a, b in todo:
+    for source, target in todo:
         if cancelled is not None and cancelled():
             break
         if progress:
-            progress(f"ICP {a} → {b}", done / len(todo))
-        src, tgt = cloud(a), cloud(b)
-        n_ov = estimate_overlap(src, tgt, params.overlap_mm)
-        rec = EdgeRecord(a, b, "no_overlap", n_ov)
-        if n_ov >= params.min_overlap_points:
-            try:
-                res = pair_icp(
-                    src,
-                    tgt,
-                    max_distance_mm=params.overlap_mm,
-                    icp_block_mm=params.icp_block_mm,
-                    max_iterations=params.max_iterations,
-                )
-            except ValueError as e:
-                rec.status, rec.message = "failed", str(e)
-            else:
-                rec.status, rec.result = "ok", res
+            progress(f"ICP {source} → {target}", done / len(todo))
+        record = _compute_pair(source, target, cloud(source), cloud(target), params)
         with project_writer(root):
-            if rec.result is not None:
-                _save_result(edir / _pair_file(a, b), rec.result)
-            out.records[(a, b)] = rec
+            if record.result is not None:
+                _save_result(folder / _pair_file(source, target), record.result)
+            out.records[(source, target)] = record
             _write_index(root, out, fps, key)
         done += 1
     _prepare_review_blocks(root, by_id, out, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
     return out
+
+
+def _compute_pair(source, target, source_points, target_points, params):
+    overlap = estimate_overlap(source_points, target_points, params.overlap_mm)
+    if overlap >= params.min_overlap_points:
+        try:
+            result = pair_icp(
+                source_points,
+                target_points,
+                max_distance_mm=params.overlap_mm,
+                icp_block_mm=params.icp_block_mm,
+                max_iterations=params.max_iterations,
+            )
+        except ValueError as error:
+            return EdgeRecord(source, target, "failed", overlap, str(error))
+        return EdgeRecord(source, target, "ok", overlap, result=result)
+    return EdgeRecord(source, target, "no_overlap", overlap)
 
 
 def _prepare_review_blocks(root, scans, edges, progress, cancelled):

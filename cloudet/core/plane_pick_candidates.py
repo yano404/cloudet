@@ -152,29 +152,8 @@ def _connected_indices(
     min_pts = int(params.min_points_per_cell)
 
     if ctx.name == "cupy" and n_in >= 1_000:
-        xp = ctx.xp
-        pts_g = device_points.pts if device_points is not None else ctx.to_device(points)
-        mask_g = xp.zeros(len(points), dtype=xp.bool_)
-        mask_g[candidate_idx] = True
-        inpts = pts_g[mask_g]
-        u_g = xp.asarray(u, dtype=xp.float64)
-        v_g = xp.asarray(v, dtype=xp.float64)
-        center_g = inpts.mean(axis=0)
-        uu_g = (inpts - center_g) @ u_g
-        vv_g = (inpts - center_g) @ v_g
-        umin = float(uu_g.min().item())
-        vmin = float(vv_g.min().item())
-        iu = xp.floor((uu_g - umin) / cs).astype(xp.int64)
-        iv = xp.floor((vv_g - vmin) / cs).astype(xp.int64)
-        grid_shape = (int(iu.max().item()) + 1, int(iv.max().item()) + 1)
-        counts_g = xp.zeros(grid_shape, dtype=xp.int64)
-        xp.add.at(counts_g, (iu, iv), 1)
-        counts = ctx.asnumpy(counts_g)
-        center_np = ctx.asnumpy(center_g)
-        iu_np = ctx.asnumpy(iu)
-        iv_np = ctx.asnumpy(iv)
-        umin_f = umin
-        vmin_f = vmin
+        counts, center_np, iu_np, iv_np, umin_f, vmin_f = _device_cell_counts(
+            points, candidate_idx, (u, v), cs, ctx, device_points)
     else:
         iu_np = np.floor((uu - uu.min()) / cs).astype(np.int64)
         iv_np = np.floor((vv - vv.min()) / cs).astype(np.int64)
@@ -201,6 +180,28 @@ def _connected_indices(
 
     keep = labels[iu_np, iv_np] == main
     return candidate_idx[keep]
+
+
+def _device_cell_counts(points, candidate_idx, basis, cell_size, context, device_points):
+    """Project the candidates and count their grid cells on the device."""
+    xp = context.xp
+    device_coords = device_points.pts if device_points is not None else context.to_device(points)
+    mask = xp.zeros(len(points), dtype=xp.bool_)
+    mask[candidate_idx] = True
+    candidates = device_coords[mask]
+    u, v = (xp.asarray(axis, dtype=xp.float64) for axis in basis)
+    center = candidates.mean(axis=0)
+    uu = (candidates - center) @ u
+    vv = (candidates - center) @ v
+    u_min = float(uu.min().item())
+    v_min = float(vv.min().item())
+    iu = xp.floor((uu - u_min) / cell_size).astype(xp.int64)
+    iv = xp.floor((vv - v_min) / cell_size).astype(xp.int64)
+    grid_shape = (int(iu.max().item()) + 1, int(iv.max().item()) + 1)
+    counts = xp.zeros(grid_shape, dtype=xp.int64)
+    xp.add.at(counts, (iu, iv), 1)
+    return (context.asnumpy(counts), context.asnumpy(center),
+            context.asnumpy(iu), context.asnumpy(iv), u_min, v_min)
 
 
 def _select_candidates(

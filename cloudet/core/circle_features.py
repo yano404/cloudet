@@ -160,70 +160,26 @@ def marker_dot(
     n_bootstrap: int = 200,
     seed: int = 0,
 ) -> dict:
-    """The point photogrammetry measures on a sticker: the top of its silver dot.
+    """Measure the silver dot relative to a plane fitted to its surrounding ring.
 
-    ``circle`` is a fitted sticker (its in-plane centre is the dot's centre:
-    dot and rim are taken as concentric), ``points`` the points around it
-    (the group). Only points within ``slab_mm`` of the circle's plane count.
-
-    * The **local face** is a plane fitted (from the median height, 3 MAD
-      outliers dropped) to the
-      ring ``ring × R`` around the sticker, not the group's plane: the face
-      can be tilted against that at the sticker. ``normal`` is its normal,
-      turned to the side of ``up``; ``ring_rms_mm`` (of the kept points) /
-      ``ring_outlier_frac`` (share dropped: a step or another part nearby) /
-      ``n_ring`` / ``ring_coverage`` (share of 12 sectors around the centre
-      with points) describe the fit.
-    * ``face_xyz``: the circle's centre carried along the circle's normal onto
-      the local face.
-    * ``height_mm`` (h_dot): median height above the local face, along
-      ``normal``, of the points within ``dot_radius_mm`` of ``face_xyz``;
-      ``n_dot`` of them, ``height_sigma_mm`` the bootstrap scatter of the
-      median.
-
-    The marker point is ``face_xyz + height_mm · normal``. What cannot be
-    measured is ``None`` and never filled in; ``reason`` says why
-    (``few_ring_points``: fewer than ``min_ring``; ``face_tilted``: the ring's
-    plane more than 60° off the circle; ``few_dot_points``: fewer than
-    ``min_dot`` dot points), ``None`` when all was measured.
+    The local face can tilt relative to the group's plane. The marker point
+    is ``face_xyz + height_mm * normal``. Missing measurements retain their
+    diagnostic reason and any ring or dot samples already counted.
     """
     pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-    cn = np.asarray(circle.normal, dtype=np.float64)
-    c0 = np.asarray(circle.center, dtype=np.float64)
-    R = circle.radius_mm
     out = {
         "face_xyz": None, "normal": None, "height_mm": None, "n_dot": 0, "height_sigma_mm": None,
         "n_ring": 0, "ring_rms_mm": None, "ring_coverage": 0.0, "ring_outlier_frac": None, "reason": None,
         "params": {"ring": [float(ring[0]), float(ring[1])], "dot_radius_mm": float(dot_radius_mm),
                    "slab_mm": float(slab_mm)},
     }
-    h0 = (pts - c0) @ cn
-    near = pts[np.abs(h0) <= slab_mm]
-    u, v = plane_uv_basis(cn)
-    xy = _to_uv(near, c0, u, v)
-    r = np.linalg.norm(xy, axis=1)
-    in_ring = (r >= ring[0] * R) & (r <= ring[1] * R)
-    out["n_ring"] = int(in_ring.sum())
-    if out["n_ring"] < min_ring:
-        out["reason"] = "few_ring_points"
+    fitted = _local_marker_face(pts, circle, up, ring, slab_mm, min_ring, out)
+    if fitted is None:
         return out
-    sectors = np.floor((np.arctan2(xy[in_ring, 1], xy[in_ring, 0]) + np.pi) / (2 * np.pi) * 12).astype(int) % 12
-    out["ring_coverage"] = len(np.unique(sectors)) / 12.0
-    n, d, keep = _fit_plane(near[in_ring], cn)
-    if float(n @ np.asarray(up, dtype=np.float64)) < 0:
-        n, d = -n, -d
-    if abs(float(n @ cn)) < 0.5:  # more than 60° off the circle: not the sticker's face
-        out["reason"] = "face_tilted"
-        return out
-    res = near[in_ring][keep] @ n - d
-    out["ring_rms_mm"] = float(np.sqrt(np.mean(res**2)))
-    out["ring_outlier_frac"] = float(1.0 - keep.mean())
-    face = c0 + (d - float(n @ c0)) / float(n @ cn) * cn
-    out["face_xyz"] = [float(x) for x in face]
-    out["normal"] = [float(x) for x in n]
-    h = (pts - face) @ n
-    radial = np.linalg.norm((pts - face) - h[:, None] * n, axis=1)
-    dot = h[(np.abs(h) <= slab_mm) & (radial < dot_radius_mm)]
+    face, normal = fitted
+    height = (pts - face) @ normal
+    radial = np.linalg.norm((pts - face) - height[:, None] * normal, axis=1)
+    dot = height[(np.abs(height) <= slab_mm) & (radial < dot_radius_mm)]
     out["n_dot"] = int(len(dot))
     if len(dot) < min_dot:
         out["reason"] = "few_dot_points"
@@ -233,6 +189,38 @@ def marker_dot(
     meds = np.median(dot[rng.integers(0, len(dot), (int(n_bootstrap), len(dot)))], axis=1)
     out["height_sigma_mm"] = float(np.std(meds))
     return out
+
+
+def _local_marker_face(points, circle, up, ring, slab_mm, min_ring, report):
+    """Fit the ring and project the circle centre onto that local plane."""
+    cn = np.asarray(circle.normal, dtype=np.float64)
+    c0 = np.asarray(circle.center, dtype=np.float64)
+    R = circle.radius_mm
+    h0 = (points - c0) @ cn
+    near = points[np.abs(h0) <= slab_mm]
+    u, v = plane_uv_basis(cn)
+    xy = _to_uv(near, c0, u, v)
+    r = np.linalg.norm(xy, axis=1)
+    in_ring = (r >= ring[0] * R) & (r <= ring[1] * R)
+    report["n_ring"] = int(in_ring.sum())
+    if report["n_ring"] < min_ring:
+        report["reason"] = "few_ring_points"
+        return None
+    sectors = np.floor((np.arctan2(xy[in_ring, 1], xy[in_ring, 0]) + np.pi) / (2 * np.pi) * 12).astype(int) % 12
+    report["ring_coverage"] = len(np.unique(sectors)) / 12.0
+    n, d, keep = _fit_plane(near[in_ring], cn)
+    if float(n @ np.asarray(up, dtype=np.float64)) < 0:
+        n, d = -n, -d
+    if abs(float(n @ cn)) < 0.5:  # more than 60° off the circle: not the sticker's face
+        report["reason"] = "face_tilted"
+        return None
+    res = near[in_ring][keep] @ n - d
+    report["ring_rms_mm"] = float(np.sqrt(np.mean(res**2)))
+    report["ring_outlier_frac"] = float(1.0 - keep.mean())
+    face = c0 + (d - float(n @ c0)) / float(n @ cn) * cn
+    report["face_xyz"] = [float(x) for x in face]
+    report["normal"] = [float(x) for x in n]
+    return face, n
 
 
 def scan_line_coverage(
@@ -246,23 +234,9 @@ def scan_line_coverage(
     min_run: int = 5,
     parallel_deg: float = 15.0,
 ) -> dict:
-    """How densely scan lines cover a sticker, from the points' file order.
+    """Measure step, spacing, and missing coverage of the dominant scan pass.
 
-    ``order`` are the points' indices in the cloud file: a laser line probe
-    writes a scan line as consecutive indices. Points within ``slab_mm`` of
-    the circle's plane and ``radius_ratio × R`` of its centre are split into
-    runs (consecutive indices, no jump over 5 point steps); the direction
-    most runs share is the main pass.
-
-    * ``line_step_mm``: median distance between consecutive points of a line;
-    * ``line_spacing_mm``: median distance between neighbouring lines of the
-      main pass, across them;
-    * ``line_gap_mm``: the widest gap across the main pass direction between
-      any points within R of the centre: where the position across the lines
-      is not measured (sparse lines, or lines missing);
-    * ``line_direction``: the main pass direction (unit, world), ``n_lines``.
-
-    ``None`` values with fewer than ``min_points`` points or no runs.
+    The file order identifies contiguous samples along each scan line.
     """
     pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     order = np.asarray(order, dtype=np.int64).reshape(-1)
@@ -275,36 +249,47 @@ def scan_line_coverage(
     sel = (np.abs(h) <= slab_mm) & (np.linalg.norm(xy, axis=1) < radius_ratio * R)
     if sel.sum() < min_points:
         return out
-    o = np.argsort(order[sel], kind="stable")
-    q, gi = xy[sel][o], order[sel][o]
-    di = np.diff(gi)
-    step = np.linalg.norm(np.diff(q, axis=0), axis=1)
-    unit = int(di[di > 0].min()) if (di > 0).any() else 1
-    along = di == unit
-    if not along.any():
-        return out
-    med = float(np.median(step[along]))
-    breaks = np.flatnonzero(~along | (step > 5.0 * med))
-    runs = [q[r] for r in np.split(np.arange(len(q)), breaks + 1) if len(r) >= min_run]
+    sort = np.argsort(order[sel], kind="stable")
+    samples = xy[sel][sort]
+    runs, median_step = _scan_line_runs(samples, order[sel][sort], min_run)
     if not runs:
         return out
+    direction, main = _main_scan_pass(runs, parallel_deg)
+    across = np.array([-direction[1], direction[0]])
+    positions = np.sort([float(np.median(run @ across)) for run, in_main in zip(runs, main) if in_main])
+    gaps = np.diff(positions)
+    gaps = gaps[gaps > 0.5 * median_step]  # Pieces of the same line do not count as separate lines.
+    out["line_step_mm"] = median_step
+    out["line_spacing_mm"] = float(np.median(gaps)) if len(gaps) else None
+    along, transverse = samples @ direction, samples @ across
+    inner = np.sort(transverse[(np.abs(along) < R) & (np.abs(transverse) < R)])
+    out["line_gap_mm"] = float(np.max(np.diff(inner))) if len(inner) >= 2 else None
+    out["line_direction"] = [float(x) for x in (direction[0] * u + direction[1] * v)]
+    out["n_lines"] = int(main.sum())
+    return out
+
+
+def _scan_line_runs(samples, order, min_run):
+    """Separate a scan line when file indices or point spacing jump."""
+    index_steps = np.diff(order)
+    point_steps = np.linalg.norm(np.diff(samples, axis=0), axis=1)
+    unit = int(index_steps[index_steps > 0].min()) if (index_steps > 0).any() else 1
+    along = index_steps == unit
+    if not along.any():
+        return [], None
+    median_step = float(np.median(point_steps[along]))
+    breaks = np.flatnonzero(~along | (point_steps > 5.0 * median_step))
+    runs = [samples[run] for run in np.split(np.arange(len(samples)), breaks + 1) if len(run) >= min_run]
+    return runs, median_step
+
+
+def _main_scan_pass(runs, parallel_deg):
+    """Average the directions in the most common pass, weighted by each run's length."""
     dirs = np.array([np.linalg.svd(p - p.mean(axis=0), full_matrices=False)[2][0] for p in runs])
     cos = np.cos(np.radians(parallel_deg))
     counts = [(np.abs(dirs @ d0) > cos).sum() for d0 in dirs]
-    main = np.abs(dirs @ dirs[int(np.argmax(counts))]) > cos
-    # the pass direction: the length-weighted mean of its runs (one short run's is noisy)
     ref = dirs[int(np.argmax(counts))]
-    D = sum(np.sign(d @ ref) * d * len(p) for d, p, m in zip(dirs, runs, main) if m)
-    D = D / np.linalg.norm(D)
-    P = np.array([-D[1], D[0]])
-    pos = np.sort([float(np.median(p @ P)) for p, m in zip(runs, main) if m])
-    gaps = np.diff(pos)
-    gaps = gaps[gaps > 0.5 * med]                       # pieces of one line are not two lines
-    out["line_step_mm"] = med
-    out["line_spacing_mm"] = float(np.median(gaps)) if len(gaps) else None
-    a, b = q @ D, q @ P
-    inner = np.sort(b[(np.abs(a) < R) & (np.abs(b) < R)])
-    out["line_gap_mm"] = float(np.max(np.diff(inner))) if len(inner) >= 2 else None
-    out["line_direction"] = [float(x) for x in (D[0] * u + D[1] * v)]
-    out["n_lines"] = int(main.sum())
-    return out
+    main = np.abs(dirs @ ref) > cos
+    direction = sum(np.sign(direction @ ref) * direction * len(run)
+                    for direction, run, in_main in zip(dirs, runs, main) if in_main)
+    return direction / np.linalg.norm(direction), main

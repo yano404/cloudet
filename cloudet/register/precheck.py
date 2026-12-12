@@ -21,6 +21,7 @@ from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjust import UndeterminedScans
 from cloudet.register.adjustment_inputs import adjustment_inputs
 from cloudet.register.constants import OVERLAP_MIN_SHARE
+from cloudet.register.overlap_faces import directions
 from cloudet.data.markers import STICKER_CLASS
 
 MIN_SHARE_TEXT = f"{100 * OVERLAP_MIN_SHARE:g} %"
@@ -273,10 +274,10 @@ def _faces_for(root, inp, params, face_cache, clouds, cancelled=None):
 
 def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None,
              face_cache: dict | None = None, cancelled=None) -> PreCheck:
-    """The next Adjust's network checked (see the module docstring): nothing is saved. ``face_cache``: the
-    overlaps' faces found before (kept by the caller across runs: they depend on the ICP result only)."""
-    from cloudet.register.overlap_faces import directions
+    """Test the next Adjust's network without saving a solution.
 
+    Reuse overlap surfaces from ``face_cache`` when the ICP result is unchanged.
+    """
     try:
         inp = adjustment_inputs(root, params, exclude_edges=exclude_edges, require_overlaps=True)
     except (OSError, ValueError) as e:
@@ -285,18 +286,7 @@ def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None
     stickers = _photo_stickers(inp)
     cones = _cones_of(inp)
     reps = inp.scans.position_representatives()
-    used = {}
-    for e in inp.edges:
-        source, target = reps.get(e.source), reps.get(e.target)
-        if source is not None and target is not None:
-            used.setdefault(source, set()).add(target)
-            used.setdefault(target, set()).add(source)
-    left = {}
-    for x in inp.edge_exclusions:
-        a, b = (reps.get(s, s) for s in sorted(x.scans))
-        if a != b:
-            left.setdefault(a, set()).add(b)
-            left.setdefault(b, set()).add(a)
+    used, left = _overlap_ties(inp, reps)
     datum = inp.photogrammetry_datum
     ref = "photogrammetry (world)" if datum else next((f"{s.id} fixed" for s in inp.scans.enabled() if s.fixed), "?")
 
@@ -335,15 +325,40 @@ def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None
     rows.sort(key=lambda r: (r.t_std_um is None, -(r.t_std_um or 0.0)))  # largest 1σ first, the fixed scan last
     w = {k: c.weight_scale for k, c in a.classes.items()}
     faces = _faces_for(root, inp, params, face_cache, {}, cancelled)
-    holds = []
-    for e in inp.edges:
-        found, why = faces[(e.source, e.target)]
-        d = directions(e.information, w.get("edges", 1.0), found if found is not None else [],
-                       to_world=a.transforms.get(e.target))
-        if found is not None and found.faces and not d["faces"]:
-            why = f"its faces hold less than {MIN_SHARE_TEXT} of the ICP's points each"
-        holds.append(OverlapHold(e.source, e.target, d["sigmas_um"], d["faces"], d["holds"], d["weakest"], why))
+    holds = _describe_overlap_holds(inp.edges, faces, w.get("edges", 1.0), a.transforms)
     return PreCheck(True, "", rows, holds, (), ref, w, tuple(b["position"] for b in a.cone_shifts.values()))
+
+
+def _overlap_ties(inputs, representatives):
+    """Group accepted overlaps and manual exclusions by device position."""
+    used = {}
+    for edge in inputs.edges:
+        source = representatives.get(edge.source)
+        target = representatives.get(edge.target)
+        if source is not None and target is not None:
+            used.setdefault(source, set()).add(target)
+            used.setdefault(target, set()).add(source)
+    left = {}
+    for exclusion in inputs.edge_exclusions:
+        source, target = (representatives.get(scan, scan) for scan in sorted(exclusion.scans))
+        if source != target:
+            left.setdefault(source, set()).add(target)
+            left.setdefault(target, set()).add(source)
+    return used, left
+
+
+def _describe_overlap_holds(edges, faces, weight, transforms):
+    """Summarize the directions supported by each overlap's surfaces."""
+    holds = []
+    for edge in edges:
+        found, reason = faces[(edge.source, edge.target)]
+        held = directions(edge.information, weight, found if found is not None else [],
+                          to_world=transforms.get(edge.target))
+        if found is not None and found.faces and not held["faces"]:
+            reason = f"its faces hold less than {MIN_SHARE_TEXT} of the ICP's points each"
+        holds.append(OverlapHold(edge.source, edge.target, held["sigmas_um"], held["faces"],
+                                held["holds"], held["weakest"], reason))
+    return holds
 
 
 def changes(before: PreCheck | None, now: PreCheck) -> dict:

@@ -103,17 +103,15 @@ def _progressive_refine_plane(
     if max_R is not None and max_R < R:
         max_R = R
 
+    def candidates(radius):
+        return _select_candidates(
+            work, plane, clicked, _expand_params(params, radius),
+            inplane_radius_mm=radius, connect=False, compute_backend=compute_backend,
+        )
+
     prev_n = np.asarray(plane.normal, dtype=np.float64)
     for _ in range(int(params.max_expand_rounds)):
-        idx = _select_candidates(
-            work,
-            plane,
-            clicked,
-            _expand_params(params, R),
-            inplane_radius_mm=R,
-            connect=False,
-            compute_backend=compute_backend,
-        )
+        idx = candidates(R)
         if len(idx) < 3:
             break
         plane = fit_plane_lsq(work[idx], compute_backend=compute_backend)
@@ -130,29 +128,13 @@ def _progressive_refine_plane(
         if max_R is not None:
             R_next = min(R_next, float(max_R))
 
-        idx_next = _select_candidates(
-            work,
-            plane,
-            clicked,
-            _expand_params(params, R_next),
-            inplane_radius_mm=R_next,
-            connect=False,
-            compute_backend=compute_backend,
-        )
+        idx_next = candidates(R_next)
         if len(idx_next) <= len(idx):
             break
         if settled and len(idx_next) < int(1.05 * len(idx)):
             if max_R is not None:
                 R = float(max_R)
-                idx_cap = _select_candidates(
-                    work,
-                    plane,
-                    clicked,
-                    _expand_params(params, R),
-                    inplane_radius_mm=R,
-                    connect=False,
-                    compute_backend=compute_backend,
-                )
+                idx_cap = candidates(R)
                 if len(idx_cap) >= 3:
                     plane = fit_plane_lsq(work[idx_cap], compute_backend=compute_backend)
             break

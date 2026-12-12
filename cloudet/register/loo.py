@@ -85,23 +85,8 @@ def _test_observations(inp, used, doc, kinds, progress, cancelled):
     # Restart from the full estimate and continue to estimate the same cone shifts.
     start = replace(inp.options(used), initial_weights=w0, initial_transforms=full.transforms,
                     shift_positions=tuple(full.cone_shifts) if used.cone_position_shifts else None)
-    testable = {(o.scan, o.marker) for o in full.observations if o.test is not None}
     photo = inp.photogrammetry
-    jobs = []
-    # with correlated points, leaving one out is not the group test: those keep Adjust's (Baarda's) test
-    if ("photogrammetry" in kinds and photo is not None and full.photogrammetry is not None
-            and _block_diagonal(photo.covariance)):
-        jobs += [("photogrammetry", i) for i, r in enumerate(full.photogrammetry.residuals)]
-    if inp.markers is not None:
-        for i, o in enumerate(inp.markers.observations):
-            if not o.use or o.scan not in full.transforms:
-                continue
-            k = "stickers" if o.kind == STICKER_CLASS else "cones"
-            if k in kinds and (o.scan, o.marker) in testable:  # nothing else checks the others
-                jobs.append((k, i))
-    if "edges" in kinds:
-        tested_edges = {(e.source, e.target) for e in full.edges if e.test is not None}
-        jobs += [("edges", i) for i, e in enumerate(inp.edges) if (e.source, e.target) in tested_edges]
+    jobs = list(_testable_observations(inp, full, kinds))
     out = {"version": CHECK.version, "adjustment_id": doc.get("adjustment_id"),
            "adjustment_created": doc.get("created"), "photogrammetry": {}, "observations": {}, "edges": {}}
     by_obs = {(k.scan, k.marker): k for k in full.kinds if isinstance(k, MarkerObservation)}
@@ -151,6 +136,29 @@ def _test_observations(inp, used, doc, kinds, progress, cancelled):
     if progress is not None:
         progress("done", 1.0)
     return out
+
+
+def _testable_observations(inputs, full, kinds):
+    """Yield the testable rows of the adjustment in their original order."""
+    photo = inputs.photogrammetry
+    # Correlated photogrammetry points retain the grouped test from Adjust.
+    if ("photogrammetry" in kinds and photo is not None and full.photogrammetry is not None
+            and _block_diagonal(photo.covariance)):
+        for index in range(len(full.photogrammetry.residuals)):
+            yield "photogrammetry", index
+    if inputs.markers is not None:
+        testable = {(row.scan, row.marker) for row in full.observations if row.test is not None}
+        for index, row in enumerate(inputs.markers.observations):
+            if not row.use or row.scan not in full.transforms:
+                continue
+            kind = "stickers" if row.kind == STICKER_CLASS else "cones"
+            if kind in kinds and (row.scan, row.marker) in testable:
+                yield kind, index
+    if "edges" in kinds:
+        testable = {(row.source, row.target) for row in full.edges if row.test is not None}
+        for index, row in enumerate(inputs.edges):
+            if (row.source, row.target) in testable:
+                yield "edges", index
 
 
 def load_leave_one_out(root: str | Path, doc: dict | None, *, old: bool = False) -> dict | None:

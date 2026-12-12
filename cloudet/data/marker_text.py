@@ -51,67 +51,62 @@ def parse_markers_text(text: str) -> list[Observation]:
     if not rows:
         raise ValueError("no data rows found")
 
-    first = rows[0]
+    index, has_header = _marker_columns(rows[0])
+    width = max(index[key] for key in _DEFAULT_ORDER) + 1
+    return [_marker_row(row, number, index, width, has_header)
+            for number, row in enumerate(rows[int(has_header):], start=1 + int(has_header))]
+
+
+def _marker_columns(first: list[str]) -> tuple[dict[str, int], bool]:
     known = {a for aliases in _ALIASES.values() for a in aliases}
     # A header row names its columns; a data row has numbers in x, y, z.
-    has_header = sum(c.strip().lower() in known for c in first) >= 3
-    if has_header:
-        index = table_columns(first, _ALIASES)
-        missing = [k for k in _DEFAULT_ORDER if k not in index]
-        if missing:
-            raise ValueError(
-                f"header is missing column(s): {', '.join(missing)} "
-                f"(found: {', '.join(first)})"
-            )
-        unknown = [c for i, c in enumerate(first) if c.strip() and i not in index.values()]
-        if unknown:
-            raise ValueError(
-                f"header column(s) not understood: {', '.join(unknown)} "
-                f"(known: {', '.join(COLUMN_ORDER)})"
-            )
-        body = rows[1:]
-        first_line = 2
-    else:
-        index = {k: i for i, k in enumerate(COLUMN_ORDER)}
-        body = rows
-        first_line = 1
+    if sum(cell.strip().lower() in known for cell in first) < 3:
+        return {name: index for index, name in enumerate(COLUMN_ORDER)}, False
+    index = table_columns(first, _ALIASES)
+    missing = [name for name in _DEFAULT_ORDER if name not in index]
+    if missing:
+        raise ValueError(
+            f"header is missing column(s): {', '.join(missing)} "
+            f"(found: {', '.join(first)})"
+        )
+    unknown = [cell for column, cell in enumerate(first) if cell.strip() and column not in index.values()]
+    if unknown:
+        raise ValueError(
+            f"header column(s) not understood: {', '.join(unknown)} "
+            f"(known: {', '.join(COLUMN_ORDER)})"
+        )
+    return index, True
 
-    out: list[Observation] = []
-    required_width = max(index[key] for key in _DEFAULT_ORDER) + 1
-    for n, row in enumerate(body, start=first_line):
-        where = f"row {n}"
-        if len(row) < required_width:
-            raise ValueError(f"{where}: expected at least {required_width} columns, got {len(row)}")
-        extra = [c for i, c in enumerate(row) if c.strip() and i not in index.values()]
-        if extra:
-            raise ValueError(
-                f"{where}: value(s) {', '.join(map(repr, extra))} in no known column "
-                + ("(columns are named by the header)" if has_header
-                   else f"(without a header the columns are {', '.join(COLUMN_ORDER)})")
-            )
 
-        values = named_cells(row, index)
-        try:
-            xyz = tuple(float(values[k]) for k in ("x", "y", "z"))  # type: ignore[arg-type]
-        except ValueError:
-            raise ValueError(f"{where}: x, y, z must be numbers (got {row[index['x']:index['z'] + 1]})") from None
-        use = values.get("use", "")
-        sigma = values.get("sigma_mm", "")
-        try:
-            out.append(
-                Observation(
-                    scan=values["scan"],
-                    marker=values["marker"],
-                    xyz=xyz,  # type: ignore[arg-type]
-                    use=enabled_cell(use, false_words=_FALSE, true_words=_TRUE),
-                    sigma_mm=float(sigma) if sigma else None,
-                    note=values.get("note", ""),
-                    kind=(values.get("class") or DEFAULT_CLASS).lower(),
-                )
-            )
-        except ValueError as e:
-            raise ValueError(f"{where}: {e}") from None
-    return out
+def _marker_row(row, number, index, width, has_header) -> Observation:
+    where = f"row {number}"
+    if len(row) < width:
+        raise ValueError(f"{where}: expected at least {width} columns, got {len(row)}")
+    extra = [cell for column, cell in enumerate(row) if cell.strip() and column not in index.values()]
+    if extra:
+        raise ValueError(
+            f"{where}: value(s) {', '.join(map(repr, extra))} in no known column "
+            + ("(columns are named by the header)" if has_header
+               else f"(without a header the columns are {', '.join(COLUMN_ORDER)})")
+        )
+    values = named_cells(row, index)
+    try:
+        xyz = tuple(float(values[key]) for key in ("x", "y", "z"))  # type: ignore[arg-type]
+    except ValueError:
+        raise ValueError(f"{where}: x, y, z must be numbers (got {row[index['x']:index['z'] + 1]})") from None
+    sigma = values.get("sigma_mm", "")
+    try:
+        return Observation(
+            scan=values["scan"],
+            marker=values["marker"],
+            xyz=xyz,  # type: ignore[arg-type]
+            use=enabled_cell(values.get("use", ""), false_words=_FALSE, true_words=_TRUE),
+            sigma_mm=float(sigma) if sigma else None,
+            note=values.get("note", ""),
+            kind=(values.get("class") or DEFAULT_CLASS).lower(),
+        )
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from None
 
 
 def read_markers_csv(path: str | Path) -> list[Observation]:

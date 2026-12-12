@@ -112,97 +112,70 @@ def _check_binary_payload(path: Path, offset: int, n_vertex: int, itemsize: int)
 
 
 def _read_binary_xyz_only(
-    f, n_vertex: int, *, itemsize: int, count: int, out_dtype: np.dtype
+    path: Path, offset: int, n_vertex: int, dtype: np.dtype
 ) -> np.ndarray:
-    buf = np.fromfile(f, dtype=out_dtype, count=count)
-    if buf.size != count:
+    count = n_vertex * 3
+    _check_binary_payload(path, offset, n_vertex, 3 * dtype.itemsize)
+    with path.open("rb") as stream:
+        stream.seek(offset)
+        values = np.fromfile(stream, dtype=dtype, count=count)
+    if values.size != count:
         raise InvalidPointCloud(
-            f"binary PLY truncated: got {buf.size} values, expected {count}"
+            f"binary PLY truncated: got {values.size} values, expected {count}"
         )
-    out = buf.reshape(n_vertex, 3)
-    if out_dtype != np.float64:
-        return out.astype(np.float64, copy=False)
-    return out
+    return values.reshape(n_vertex, 3).astype(np.float64, copy=False)
+
+
+def _read_double_xyz_prefix(
+    path: Path, offset: int, n_vertex: int, vertex_size: int
+) -> np.ndarray:
+    """Read the three contiguous doubles at the start of each vertex."""
+    byte_count = n_vertex * vertex_size
+    double_size = np.dtype(np.float64).itemsize
+    with path.open("rb") as stream:
+        stream.seek(offset)
+        raw = np.fromfile(stream, dtype=np.uint8, count=byte_count)
+    if raw.size != byte_count:
+        raise InvalidPointCloud(
+            f"binary PLY truncated: got {raw.size} bytes, expected {byte_count}"
+        )
+    return (
+        raw.reshape(n_vertex, vertex_size)[:, :3 * double_size]
+        .reshape(n_vertex, 3, double_size)
+        .view(np.float64)
+        .reshape(n_vertex, 3)
+        .copy()
+    )
 
 
 def _read_binary_xyz(
     path: Path, offset: int, n_vertex: int, props: list[tuple[str, str]]
 ) -> np.ndarray:
     """Load x/y/z from a binary_little_endian vertex block."""
-    dtype = _vertex_dtype(props)
-
-    # Fast path: contiguous xyz-only clouds (common for cloudet groups / Open3D).
-    if props == [("x", "f8"), ("y", "f8"), ("z", "f8")]:
-        _check_binary_payload(path, offset, n_vertex, 24)
-        with open(path, "rb") as f:
-            f.seek(offset)
-            return _read_binary_xyz_only(
-                f, n_vertex, itemsize=24, count=n_vertex * 3, out_dtype=np.float64
-            )
-
+    double_xyz = [("x", "f8"), ("y", "f8"), ("z", "f8")]
+    if props == double_xyz:
+        return _read_binary_xyz_only(path, offset, n_vertex, np.dtype(np.float64))
     if props == [("x", "f4"), ("y", "f4"), ("z", "f4")]:
-        _check_binary_payload(path, offset, n_vertex, 12)
-        with open(path, "rb") as f:
-            f.seek(offset)
-            return _read_binary_xyz_only(
-                f, n_vertex, itemsize=12, count=n_vertex * 3, out_dtype=np.float32
-            )
+        return _read_binary_xyz_only(path, offset, n_vertex, np.dtype(np.float32))
 
-    # Fast path: double x/y/z first, extra vertex properties after.
-    if (
-        len(props) >= 3
-        and props[0] == ("x", "f8")
-        and props[1] == ("y", "f8")
-        and props[2] == ("z", "f8")
-    ):
-        vertex_size = dtype.itemsize
-        _check_binary_payload(path, offset, n_vertex, vertex_size)
-        if n_vertex >= _MMAP_MIN_VERTICES:
-            mm = np.memmap(
-                path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,)
-            )
-            out = np.empty((n_vertex, 3), dtype=np.float64)
-            out[:, 0] = mm["x"]
-            out[:, 1] = mm["y"]
-            out[:, 2] = mm["z"]
-            return out
-        with open(path, "rb") as f:
-            f.seek(offset)
-            raw = np.fromfile(f, dtype=np.uint8, count=n_vertex * vertex_size)
-        if raw.size != n_vertex * vertex_size:
-            raise InvalidPointCloud(
-                f"binary PLY truncated: got {raw.size} bytes, "
-                f"expected {n_vertex * vertex_size}"
-            )
-        return (
-            raw.reshape(n_vertex, vertex_size)[:, :24]
-            .reshape(n_vertex, 3, 8)
-            .view(np.float64)
-            .reshape(n_vertex, 3)
-            .copy()
-        )
-
+    dtype = _vertex_dtype(props)
     _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
     if n_vertex >= _MMAP_MIN_VERTICES:
-        mm = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
-        out = np.empty((n_vertex, 3), dtype=np.float64)
-        out[:, 0] = mm["x"]
-        out[:, 1] = mm["y"]
-        out[:, 2] = mm["z"]
-        return out
-
-    with open(path, "rb") as f:
-        f.seek(offset)
-        data = np.fromfile(f, dtype=dtype, count=n_vertex)
-    if len(data) != n_vertex:
-        raise InvalidPointCloud(
-            f"binary PLY truncated: got {len(data)} of {n_vertex} vertices"
-        )
-    out = np.empty((n_vertex, 3), dtype=np.float64)
-    out[:, 0] = data["x"]
-    out[:, 1] = data["y"]
-    out[:, 2] = data["z"]
-    return out
+        data = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
+    elif props[:3] == double_xyz:
+        return _read_double_xyz_prefix(path, offset, n_vertex, dtype.itemsize)
+    else:
+        with path.open("rb") as stream:
+            stream.seek(offset)
+            data = np.fromfile(stream, dtype=dtype, count=n_vertex)
+        if len(data) != n_vertex:
+            raise InvalidPointCloud(
+                f"binary PLY truncated: got {len(data)} of {n_vertex} vertices"
+            )
+    points = np.empty((n_vertex, 3), dtype=np.float64)
+    for axis, name in enumerate(("x", "y", "z")):
+        points[:, axis] = data[name]
+    return points
 
 
 def validate_xyz(points: np.ndarray, source: str | Path, *, allow_empty: bool = False) -> np.ndarray:

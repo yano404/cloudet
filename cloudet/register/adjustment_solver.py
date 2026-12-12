@@ -16,7 +16,7 @@ def solve_adjustment(observations, sol, class_keys, held, *, variance_components
     """Gauss–Newton to convergence; with ``variance_components`` the classes' weights are re-estimated
     (except the ``held`` ones) and solved again, up to 20 rounds. Moves ``sol``'s poses and markers.
     Returns (iterations, converged, each class's statistics, the inverse normal matrix and the VCE outcome)."""
-    n, T, X = sol.n, sol.T, sol.X
+    n = sol.n
     counts = {c: 0 for c in class_keys}
     dofs = {c: 0 for c in class_keys}
     for ob in observations:
@@ -38,15 +38,7 @@ def solve_adjustment(observations, sol, class_keys, held, *, variance_components
             if iterations == 1:  # the structure, not the weights, decides it: scaling the classes keeps it
                 _check_singular(N, *names)
             delta = np.linalg.solve(N, -b)
-            for s, c in poses.items():
-                T[s] = twist_retract(delta[c : c + 6]) @ T[s]
-            T.update({s: T[p] for s, p in aliases.items()})
-            for p, c in sol.cone_shift_columns.items():
-                sol.cone_shifts[p] += delta[c : c + 3]
-            for m, c in sol.marker_col.items():
-                X[m] = X[m] + delta[c : c + 3]
-            for ob in observations:
-                ob.update(delta)
+            _apply_adjustment_step(sol, poses, aliases, observations, delta)
             if float(np.max(np.abs(delta))) < tol:
                 converged = True
                 break
@@ -77,6 +69,21 @@ def solve_adjustment(observations, sol, class_keys, held, *, variance_components
         for key, factor in update.items():
             sol.scale[key] /= factor
     return iterations, converged, stats, Ninv, vce_status
+
+
+def _apply_adjustment_step(solution, pose_columns, shared_positions, observations, delta):
+    """Update free poses and propagate each position pose to its member scans."""
+    poses = solution.T
+    markers = solution.X
+    for scan, column in pose_columns.items():
+        poses[scan] = twist_retract(delta[column:column + 6]) @ poses[scan]
+    poses.update({scan: poses[position] for scan, position in shared_positions.items()})
+    for position, column in solution.cone_shift_columns.items():
+        solution.cone_shifts[position] += delta[column:column + 3]
+    for marker, column in solution.marker_col.items():
+        markers[marker] = markers[marker] + delta[column:column + 3]
+    for observation in observations:
+        observation.update(delta)
 
 
 def _normal_equations(n, observations, sol):

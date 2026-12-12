@@ -132,72 +132,71 @@ def check_markers(
     (well under 1 mm). Larger differences usually mean a mislabeled marker or a
     mixed-up scan id / coordinate frame.
     """
-    out: list[Issue] = []
     if len(markers) == 0:
         return [Issue("error", "no_observations", "markers.json has no observations")]
 
+    issues: list[Issue] = []
     if scans is not None:
-        for sid in markers.scans():
-            if sid not in scans:
-                out.append(
+        for scan in markers.scans():
+            if scan not in scans:
+                issues.append(
                     Issue(
                         "error",
                         "unknown_scan",
-                        f"observations refer to scan {sid!r}, which is not in scans.json",
-                        scan=sid,
+                        f"observations refer to scan {scan!r}, which is not in scans.json",
+                        scan=scan,
                     )
                 )
 
     used = markers.used()
-    counts: dict[tuple[str, str], int] = defaultdict(int)
-    for o in used:
-        counts[(o.scan, o.marker)] += 1
-    for (sid, name), n in counts.items():
-        if n > 1:
-            out.append(
-                Issue(
-                    "error",
-                    "duplicate_observation",
-                    f"scan {sid!r} has {n} used observations of marker {name!r}",
-                    scan=sid,
-                    marker=name,
-                )
-            )
-
+    issues.extend(_duplicate_observations(used))
     enabled = None if scans is None else [scan.id for scan in scans.enabled()]
     positions = marker_positions(used, None if enabled is None else set(enabled))
+    if enabled is not None:
+        issues.extend(_scan_coverage(positions, enabled, min_shared))
+    issues.extend(_position_checks(positions, max_disagreement_mm))
+    issues.extend(_link_checks(positions, enabled, min_shared))
+    return issues
+
+
+def _duplicate_observations(used):
+    counts: dict[tuple[str, str], int] = defaultdict(int)
+    for observation in used:
+        counts[(observation.scan, observation.marker)] += 1
+    for (scan, name), count in counts.items():
+        if count > 1:
+            yield Issue(
+                "error",
+                "duplicate_observation",
+                f"scan {scan!r} has {count} used observations of marker {name!r}",
+                scan=scan,
+                marker=name,
+            )
+
+
+def _scan_coverage(positions, enabled, min_shared):
     per_scan = defaultdict(set)
     for marker, observations in positions.items():
         for scan in observations:
             per_scan[scan].add(marker)
-
-    if enabled is not None:
-        for scan in enabled:
-            count = len(per_scan.get(scan, ()))
-            if count == 0:
-                out.append(
-                    Issue(
-                        "warning",
-                        "scan_without_markers",
-                        f"scan {scan!r} has no marker observations; it can only be "
-                        "tied to the others through point-cloud overlap",
-                        scan=scan,
-                    )
-                )
-            elif count < min_shared:
-                out.append(
-                    Issue(
-                        "warning",
-                        "few_markers",
-                        f"scan {scan!r} has {count} marker(s); {min_shared} are needed "
-                        "to fix a rigid transform",
-                        scan=scan,
-                    )
-                )
-
-    out.extend(_position_checks(positions, max_disagreement_mm))
-    out.extend(_link_checks(positions, enabled, min_shared))
-    return out
+    for scan in enabled:
+        count = len(per_scan.get(scan, ()))
+        if count == 0:
+            yield Issue(
+                "warning",
+                "scan_without_markers",
+                f"scan {scan!r} has no marker observations; it can only be "
+                "tied to the others through point-cloud overlap",
+                scan=scan,
+            )
+        elif count < min_shared:
+            yield Issue(
+                "warning",
+                "few_markers",
+                f"scan {scan!r} has {count} marker(s); {min_shared} are needed "
+                "to fix a rigid transform",
+                scan=scan,
+            )
 
 
 def _position_checks(positions, max_disagreement_mm):

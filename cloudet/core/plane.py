@@ -303,32 +303,9 @@ def _robust_fit_plane_cupy(
     seed: int = 0,
 ) -> FitResult:
     xp = ctx.xp
-    n = len(points)
     pts = pts_dev if pts_dev is not None else ctx.to_device(points)
     fit_mask_g = ctx.to_device_bool(fit_mask) if fit_mask is not None else None
-    n_fit = int(xp.count_nonzero(fit_mask_g).item()) if fit_mask_g is not None else n
-
-    if fit_mask_g is not None:
-        fit_idx = xp.flatnonzero(fit_mask_g)
-    else:
-        fit_idx = None
-
-    if max_fit_points is not None and n_fit > int(max_fit_points):
-        rng = np.random.default_rng(int(seed))
-        if fit_idx is not None:
-            sel = xp.asarray(
-                _sample_indices(n_fit, int(max_fit_points), rng), dtype=xp.int64
-            )
-            work_pts = pts[fit_idx[sel]]
-        else:
-            sel = xp.asarray(
-                _sample_indices(n, int(max_fit_points), rng), dtype=xp.int64
-            )
-            work_pts = pts[sel]
-    elif fit_idx is not None:
-        work_pts = pts[fit_idx]
-    else:
-        work_pts = pts
+    work_pts = _plane_fit_samples_device(pts, len(points), fit_mask_g, max_fit_points, seed, xp)
 
     plane, thr, converged, it = _robust_fit_iterate_cupy(
         work_pts,
@@ -363,3 +340,14 @@ def _robust_fit_plane_cupy(
         stats_inliers=residual_stats(r_np[inlier_np]),
         stats_all=stats_all,
     )
+
+
+def _plane_fit_samples_device(points, count, mask, max_points, seed, xp):
+    """Sample the selected points while leaving their coordinates on the device."""
+    selected_count = int(xp.count_nonzero(mask).item()) if mask is not None else count
+    eligible = xp.flatnonzero(mask) if mask is not None else None
+    if max_points is not None and selected_count > int(max_points):
+        rng = np.random.default_rng(int(seed))
+        sample = xp.asarray(_sample_indices(selected_count, int(max_points), rng), dtype=xp.int64)
+        return points[eligible[sample] if eligible is not None else sample]
+    return points[eligible] if eligible is not None else points

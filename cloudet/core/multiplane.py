@@ -77,58 +77,50 @@ def extract_planes(
     The picker click is only used to anchor the first plane.
     """
     points = np.asarray(points, dtype=np.float64)
-    n = len(points)
-    remaining = np.ones(n, dtype=bool)
+    point_count = len(points)
+    remaining = np.ones(point_count, dtype=bool)
     planes: list[dict] = []
+    plane_params = params.plane
+    if plane_params.min_points > params.min_plane_points:
+        plane_params = replace(plane_params, min_points=params.min_plane_points)
 
-    for k in range(params.max_planes):
-        n_rem = int(np.count_nonzero(remaining))
-        if n_rem < max(params.min_plane_points, 3):
+    for plane_index in range(params.max_planes):
+        remaining_count = int(np.count_nonzero(remaining))
+        if remaining_count < max(params.min_plane_points, 3):
             break
-        if n_rem < params.min_remaining_fraction * n:
+        if remaining_count < params.min_remaining_fraction * point_count:
             break
-
-        sub = points[remaining]
-        pp = params.plane
-        if pp.min_points > params.min_plane_points:
-            pp = replace(pp, min_points=params.min_plane_points)
         try:
-            res: MainPlaneResult = extract_main_plane(
-                sub,
-                params=pp,
-                clicked=clicked if k == 0 else None,
-                coarse_plane=coarse_plane if k == 0 else None,
+            result = extract_main_plane(
+                points[remaining],
+                params=plane_params,
+                clicked=clicked if not plane_index else None,
+                coarse_plane=coarse_plane if not plane_index else None,
             )
         except ValueError:
             break
 
-        n_in = res.n_main
-        if n_in < params.min_plane_points:
+        if result.n_main < params.min_plane_points or (result.status == "fail" and planes):
             break
-        if res.status == "fail" and not planes:
-            # even the dominant surface is not a plane: report it and stop
-            pass
-        elif res.status == "fail":
+        plane = _plane_record(points, remaining, plane_index, result)
+        planes.append(plane)
+        if result.status == "fail":
             break
-
-        mask = np.zeros(n, dtype=bool)
-        mask[np.flatnonzero(remaining)] = res.main_mask
-
-        r_signed = res.plane.signed_distances(points[mask])
-        bimodal = bimodality_flag(
-            r_signed, res.fit.stats_inliers["mad_sigma"]
-        )
-
-        planes.append({
-            "plane_index": k,
-            "result": res,
-            "mask": mask,
-            "n_points": int(np.count_nonzero(mask)),
-            "bimodal": bool(bimodal),
-        })
-
-        if res.status == "fail":
-            break
-        remaining &= ~mask
+        remaining &= ~plane["mask"]
 
     return planes
+
+
+def _plane_record(points, remaining, plane_index, result: MainPlaneResult) -> dict:
+    """Map the fitted plane's mask back to the original points."""
+    mask = np.zeros(len(points), dtype=bool)
+    mask[np.flatnonzero(remaining)] = result.main_mask
+    residuals = result.plane.signed_distances(points[mask])
+    bimodal = bimodality_flag(residuals, result.fit.stats_inliers["mad_sigma"])
+    return {
+        "plane_index": plane_index,
+        "result": result,
+        "mask": mask,
+        "n_points": int(np.count_nonzero(mask)),
+        "bimodal": bool(bimodal),
+    }

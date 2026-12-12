@@ -113,39 +113,7 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
     if not obs:
         raise ValueError("no matched sticker observation has both centres")
 
-    def pts(oo, method):
-        return np.array([o.xyz if method == "rim" else o.xyz_detect for o in oo], dtype=np.float64)
-
-    # per scan: rigid, scale fixed, each point left out of its own fit (4+ stickers)
-    for sid in dict.fromkeys(o.scan for o in obs):
-        oo = [o for o in obs if o.scan == sid]
-        if len(oo) < 4:
-            out.left_out.append(f"{sid}: {len(oo)} matched sticker(s); a scan's own fit with each point left "
-                                "out needs 4")
-            continue
-        P = out.scale * np.array([photo_of[o.marker] for o in oo])
-        loo = True
-        res = {}
-        try:
-            for m in METHODS:
-                X = pts(oo, m)
-                r = np.zeros_like(X)
-                for k in range(len(oo)):
-                    keep = [i for i in range(len(oo)) if i != k]
-                    S = fit_similarity(P[keep], X[keep], fixed_scale=True)
-                    r[k] = X[k] - S.apply(P[k])
-                res[m] = r
-        except ValueError as e:
-            out.left_out.append(f"{sid}: {e}")
-            continue
-        summ = {"n": len(oo), "loo": loo}
-        for m in METHODS:
-            sp = [_split(res[m][k], np.asarray(o.normal)) for k, o in enumerate(oo)]
-            summ[m] = {"normal_rms_um": _rms([a for a, _ in sp]), "face_rms_um": _rms([b for _, b in sp])}
-            for k, o in enumerate(oo):
-                out.rows.append({"way": "per scan", "scan": sid, "marker": o.marker, "method": m,
-                                 "normal_um": sp[k][0] * 1e3, "face_um": sp[k][1] * 1e3})
-        out.per_scan[sid] = summ
+    _compare_per_scan(out, obs, photo_of, fit_similarity)
 
     # common frame: cones + edges registration, one similarity per method (its failure leaves the per-scan part)
     try:
@@ -155,12 +123,51 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
         return out
     oo = [o for o in obs if o.scan in T]
     try:
-        _common_frame(out, oo, T, pose_sigma, photo_of, pts, params)
+        _common_frame(out, oo, T, pose_sigma, photo_of, _centre_points, params)
     except ValueError as e:
         out.common, out.common_scans = {}, {}
         out.rows = [r for r in out.rows if r["way"] != "common frame"]
         out.left_out.append(f"common frame: {e}")
     return out
+
+
+def _centre_points(observations, method):
+    return np.array([row.xyz if method == "rim" else row.xyz_detect for row in observations], dtype=np.float64)
+
+
+def _compare_per_scan(report, observations, photo_of, fit_similarity):
+    """Compare centers with each point left out of its scan's own rigid fit."""
+    for scan in dict.fromkeys(row.scan for row in observations):
+        measured = [row for row in observations if row.scan == scan]
+        if len(measured) < 4:
+            report.left_out.append(f"{scan}: {len(measured)} matched sticker(s); a scan's own fit with each point left "
+                                   "out needs 4")
+            continue
+        coordinates = report.scale * np.array([photo_of[row.marker] for row in measured])
+        residuals = {}
+        try:
+            for method in METHODS:
+                points = _centre_points(measured, method)
+                delta = np.zeros_like(points)
+                for index in range(len(measured)):
+                    keep = [other for other in range(len(measured)) if other != index]
+                    fit = fit_similarity(coordinates[keep], points[keep], fixed_scale=True)
+                    delta[index] = points[index] - fit.apply(coordinates[index])
+                residuals[method] = delta
+        except ValueError as error:
+            report.left_out.append(f"{scan}: {error}")
+            continue
+        summary = {"n": len(measured), "loo": True}
+        for method in METHODS:
+            components = [_split(delta, np.asarray(row.normal)) for delta, row in zip(residuals[method], measured)]
+            summary[method] = {
+                "normal_rms_um": _rms([normal for normal, _ in components]),
+                "face_rms_um": _rms([face for _, face in components]),
+            }
+            for row, (normal, face) in zip(measured, components):
+                report.rows.append({"way": "per scan", "scan": scan, "marker": row.marker, "method": method,
+                                    "normal_um": normal * 1e3, "face_um": face * 1e3})
+        report.per_scan[scan] = summary
 
 
 def _common_frame(out, oo, T, pose_sigma, photo_of, pts, params) -> None:

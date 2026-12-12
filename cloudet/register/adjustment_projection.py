@@ -15,53 +15,39 @@ def report_adjustment(problem: AdjustmentProblem, scans, fit) -> Adjustment:
     iterations, pose_converged, stats, Ninv, vce_status = fit
     sol = problem.solution
     sol.Ninv = Ninv
-    enabled, fixed_poses = problem.scans, problem.fixed_poses
     observations = problem.observations
     _free, marker_names, _extra_names = problem.unknown_names
-    centers_xyz, hops = problem.centers, problem.hops
-    position_of = sol.position_of
     scan_col, marker_col = sol.scan_col, sol.marker_col
     origin = sol.o
     n = problem.size_without_cone_shifts
     total_chi = sum(s.chi2 for s in stats.values())
     total_red = sum(s.redundancy for s in stats.values())
     sigma0_sq = total_chi / total_red if total_red > 1e-9 else float("nan")
-    transforms = {s: pose_from_shifted_frames(sol.T[s], origin) for s in enabled}
+    transforms, scan_diag = _reported_poses(problem, Ninv)
     marker_xyz = {m: sol.X[m] + origin for m in marker_names}
-    scan_diag = {s: _scan_diagnostics(s, transforms[s], centers_xyz.get(s), origin, scan_col, Ninv,
-                                     position_of[s] in fixed_poses, hops[s])
-                 for s in enabled}
 
-    # the photogrammetry frame: solved with the similarity held at G (photogrammetry → solving frame);
-    # every result is moved by G⁻¹ (a rotation of the covariance about the moved origin)
-    G = next((g for g in (getattr(ob, "datum_motion", lambda _origin: None)(origin) for ob in observations) if g is not None),
-             None)
-    Rg = np.eye(3) if G is None else G[:3, :3]
-    G_inv = np.eye(4) if G is None else inverse_transform(G)
-    ctx = {"observations": [], "edges": [], "photogrammetry": None,
-           "normals": [nm for ob in observations for nm in ob.normals(sol)]}
-    for ob in observations:
-        lin = ob.linearize(sol) if ob.classes() else None
-        tests = obs_mod.quick_tests(lin, Ninv) if lin is not None else []
-        ob.report(sol, tests, Rg, ctx)
+    datum = _datum_motion(observations, origin)
+    rotation = np.eye(3) if datum is None else datum[:3, :3]
+    to_result_frame = np.eye(4) if datum is None else inverse_transform(datum)
+    reports = _observation_reports(observations, sol, Ninv, rotation)
     photo_cross, photo_names, photo_cov = _photo_cross(observations, sol, Ninv)
     shifts = _cone_shift_statistics(sol, scans)
     # The leading block of the joint inverse is the covariance after marginalising b.
     Ninv = Ninv[:n, :n]
     photo_cross = photo_cross[:n]
-    if G is not None:
+    if datum is not None:
         if photo_cross.size:
-            photo_cross = _turned_rows(photo_cross, Rg, scan_col, marker_col)
-        transforms = {s: G_inv @ Ts for s, Ts in transforms.items()}
-        marker_xyz = {m: transform_point(G_inv, xm) for m, xm in marker_xyz.items()}
-        scan_diag = {s: replace(d, translation_weak_direction=Rg.T @ d.translation_weak_direction)
+            photo_cross = _turned_rows(photo_cross, rotation, scan_col, marker_col)
+        transforms = {s: to_result_frame @ Ts for s, Ts in transforms.items()}
+        marker_xyz = {m: transform_point(to_result_frame, xm) for m, xm in marker_xyz.items()}
+        scan_diag = {s: replace(d, translation_weak_direction=rotation.T @ d.translation_weak_direction)
                      for s, d in scan_diag.items()}
-        Ninv = _turned_covariance(Ninv, Rg, scan_col, marker_col)
+        Ninv = _turned_covariance(Ninv, rotation, scan_col, marker_col)
 
     return Adjustment(
         transforms=transforms,
         markers=marker_xyz,
-        origin=transform_point(G_inv, origin),
+        origin=transform_point(to_result_frame, origin),
         iterations=iterations,
         converged=pose_converged and vce_status != "iteration limit",
         pose_converged=pose_converged,
@@ -69,9 +55,9 @@ def report_adjustment(problem: AdjustmentProblem, scans, fit) -> Adjustment:
         sigma0_sq=sigma0_sq,
         classes={c: st for c, st in stats.items() if st.count > 0},  # only the kinds observed
         scans=scan_diag,
-        edges=ctx["edges"],
-        observations=ctx["observations"],
-        photogrammetry=ctx["photogrammetry"],
+        edges=reports["edges"],
+        observations=reports["observations"],
+        photogrammetry=reports["photogrammetry"],
         covariance=Ninv,
         scan_columns=dict(scan_col),
         marker_columns=dict(marker_col),
@@ -83,6 +69,42 @@ def report_adjustment(problem: AdjustmentProblem, scans, fit) -> Adjustment:
         cone_shifts=shifts,
         device_positions=scans.position_bindings(),
     )
+
+
+def _reported_poses(problem, covariance):
+    """Move the solved poses out of the shifted frame before reporting their uncertainty."""
+    solution = problem.solution
+    transforms = {scan: pose_from_shifted_frames(solution.T[scan], solution.o) for scan in problem.scans}
+    diagnostics = {
+        scan: _scan_diagnostics(
+            scan, pose, problem.centers.get(scan), solution.o, solution.scan_col, covariance,
+            solution.position_of[scan] in problem.fixed_poses, problem.hops[scan],
+        )
+        for scan, pose in transforms.items()
+    }
+    return transforms, diagnostics
+
+
+def _datum_motion(observations, origin):
+    """Return the datum transform from its frame into the solving frame."""
+    for observation in observations:
+        datum_motion = getattr(observation, "datum_motion", None)
+        if datum_motion is not None and (motion := datum_motion(origin)) is not None:
+            return motion
+    return None
+
+
+def _observation_reports(observations, solution, covariance, rotation):
+    """Evaluate residuals and tests in the frame of the reported solution."""
+    reports = {
+        "observations": [], "edges": [], "photogrammetry": None,
+        "normals": [normal for observation in observations for normal in observation.normals(solution)],
+    }
+    for observation in observations:
+        linearization = observation.linearize(solution) if observation.classes() else None
+        tests = obs_mod.quick_tests(linearization, covariance) if linearization is not None else []
+        observation.report(solution, tests, rotation, reports)
+    return reports
 
 
 def _cone_shift_statistics(sol, scans):

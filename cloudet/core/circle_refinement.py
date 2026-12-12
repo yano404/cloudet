@@ -327,33 +327,8 @@ def robust_fit_circle(
             pr = robust_fit_plane(pts, threshold=threshold, seed=seed)
             plane = pr.plane
 
-    if init is None:
-        boot = 1.0 if threshold is None else float(threshold)
-        cir0, mask0 = ransac_circle(
-            pts,
-            boot,
-            n_iterations=ransac_iterations,
-            seed=seed,
-            plane=plane,
-            diameter_mm=diameter_mm,
-            diameter_fixed=fixed,
-        )
-        n_ransac = ransac_iterations
-    else:
-        # Project seed center onto the locked plane.
-        seed_c = np.asarray(init.center, dtype=np.float64).reshape(3)
-        seed_c = seed_c - plane.signed_distances(seed_c.reshape(1, 3))[0] * plane.normal
-        cir0 = Circle(
-            center=seed_c,
-            normal=plane.normal,
-            diameter_mm=float(diameter_mm)
-            if (fixed and diameter_mm is not None)
-            else float(init.diameter_mm),
-            diameter_fixed=fixed,
-        )
-        mask0 = np.ones(len(pts), dtype=bool)
-        n_ransac = 0
-
+    cir0, mask0 = _initial_circle(pts, plane, diameter_mm, fixed, init, threshold, ransac_iterations, seed)
+    n_ransac = ransac_iterations if init is None else 0
     cir, mask, thresh, converged, status, reasons = _refine_circle_on_plane(
         pts, plane, diameter_mm, fixed, cir0, mask0, threshold, sigma_factor, max_iterations, seed,
     )
@@ -375,6 +350,25 @@ def robust_fit_circle(
         status=status,
         reasons=reasons,
     )
+
+
+def _initial_circle(points, plane, diameter_mm, fixed, initial, threshold, iterations, seed):
+    """Seed refinement by RANSAC or project the supplied circle onto the fit plane."""
+    if initial is None:
+        return ransac_circle(
+            points,
+            1.0 if threshold is None else float(threshold),
+            n_iterations=iterations,
+            seed=seed,
+            plane=plane,
+            diameter_mm=diameter_mm,
+            diameter_fixed=fixed,
+        )
+    center = np.asarray(initial.center, dtype=np.float64).reshape(3)
+    center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
+    diameter = float(diameter_mm) if fixed and diameter_mm is not None else float(initial.diameter_mm)
+    return Circle(center=center, normal=plane.normal, diameter_mm=diameter, diameter_fixed=fixed), np.ones(
+        len(points), dtype=bool)
 
 
 def _circle_input(points, diameter_mm, diameter_fixed):

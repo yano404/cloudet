@@ -112,13 +112,7 @@ def pair_icp(
     information voxel. The optional block and overlap widths model correlated
     surface errors for the fit's information matrix.
     """
-    # Import Open3D only for callers that actually align point clouds.
-    try:
-        import open3d as o3d
-    except ImportError as exc:  # pragma: no cover - depends on the environment
-        raise ImportError(
-            "pair_icp needs open3d (pip install 'cloudet[open3d]')"
-        ) from exc
+    open3d = _overlap_engine()
 
     src = np.asarray(source_xyz, dtype=np.float64).reshape(-1, 3)
     tgt = np.asarray(target_xyz, dtype=np.float64).reshape(-1, 3)
@@ -130,16 +124,12 @@ def pair_icp(
     init_c = pose_in_shifted_frames(T0, c)  # ICP works about the pair's centre c
 
     reg, target_cloud = _search_overlap(
-        o3d, src - c, tgt - c, init_c, normal_radius_mm=normal_radius_mm, max_distance_mm=max_distance_mm,
+        open3d, src - c, tgt - c, init_c, normal_radius_mm=normal_radius_mm, max_distance_mm=max_distance_mm,
         max_iterations=max_iterations, robust_k_mm=robust_k_mm,
     )
     Tc = np.asarray(reg.transformation, dtype=np.float64)
     corr = np.asarray(reg.correspondence_set, dtype=np.int64).reshape(-1, 2)
-    if len(corr) < min_correspondences:
-        raise ValueError(
-            f"ICP found only {len(corr)} correspondences within {max_distance_mm} mm "
-            "(too little overlap?)"
-        )
+    _require_correspondences(len(corr), min_correspondences, max_distance_mm)
 
     p, n, r = _overlap_inliers(src, tgt, corr, Tc, c, target_cloud.normals, robust_k_mm, min_correspondences)
     rmse, sigma, keep, H, n_blocks = _edge_information(
@@ -159,6 +149,20 @@ def pair_icp(
         n_blocks=n_blocks,
         shape_information=point_to_plane_information(p, n, 1.0) / len(p),
     )
+
+
+def _overlap_engine():
+    # Defer importing Open3D because reading cached overlaps does not need it.
+    try:
+        import open3d
+    except ImportError as error:  # pragma: no cover - depends on the environment
+        raise ImportError("pair_icp needs open3d (pip install 'cloudet[open3d]')") from error
+    return open3d
+
+
+def _require_correspondences(count, minimum, distance_mm):
+    if count < minimum:
+        raise ValueError(f"ICP found only {count} correspondences within {distance_mm} mm (too little overlap?)")
 
 
 def _edge_information(p, n, r, sensor_sigma_mm, info_voxel_mm, icp_block_mm, icp_shared_sigma_mm):

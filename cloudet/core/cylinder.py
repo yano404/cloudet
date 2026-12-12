@@ -85,6 +85,38 @@ def _cylinder_tangents(u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return e1, e2
 
 
+def _fit_samples(points, max_points, seed):
+    samples = np.asarray(points, dtype=np.float64, order="C")
+    if samples.ndim != 2 or samples.shape[1] != 3:
+        raise ValueError("points must have shape (N, 3)")
+    if len(samples) < 3:
+        raise ValueError("need at least 3 points")
+    if len(samples) <= int(max_points):
+        return samples
+    rng = np.random.default_rng(int(seed))
+    return samples[rng.choice(len(samples), size=int(max_points), replace=False)]
+
+
+def _axis_trial(parameters, residual, evaluate, damping, lock_direction, fixed):
+    jacobian = _axis_jacobian(parameters, residual, evaluate)
+    curvature = jacobian.T @ jacobian
+    gradient = jacobian.T @ residual
+    curvature.flat[:: len(parameters) + 1] += damping
+    try:
+        delta = -np.linalg.solve(curvature, gradient)
+    except np.linalg.LinAlgError:
+        return None
+    if not np.all(np.isfinite(delta)) or float(np.linalg.norm(delta)) < 1e-10:
+        return None
+    trial = parameters + delta
+    if not lock_direction:
+        trial[2] = float(np.clip(trial[2], -0.4, 0.4))
+        trial[3] = float(np.clip(trial[3], -0.4, 0.4))
+    if not fixed:
+        trial[-1] = max(float(trial[-1]), 1e-6)
+    return trial
+
+
 def refine_cylinder_geometric(
     points: np.ndarray,
     init: Cylinder,
@@ -97,79 +129,49 @@ def refine_cylinder_geometric(
     max_points: int = 50_000,
     seed: int = 0,
 ) -> Cylinder:
-    """Nonlinear least-squares refine minimizing radial residuals ``ρ − r``.
-
-    With ``lock_direction``, only the axis point (and
-    optionally diameter) move in the plane perpendicular to the seed axis.
-    """
-    pts_all = np.asarray(points, dtype=np.float64, order="C")
-    if pts_all.ndim != 2 or pts_all.shape[1] != 3:
-        raise ValueError("points must have shape (N, 3)")
-    if len(pts_all) < 3:
-        raise ValueError("need at least 3 points")
-
-    if len(pts_all) > int(max_points):
-        rng = np.random.default_rng(int(seed))
-        pts = pts_all[
-            rng.choice(len(pts_all), size=int(max_points), replace=False)
-        ]
-    else:
-        pts = pts_all
-
+    """Minimize radial residuals, optionally keeping the seed direction fixed."""
+    samples = _fit_samples(points, max_points, seed)
     fixed = init.diameter_fixed if diameter_fixed is None else bool(diameter_fixed)
     if fixed and diameter_mm is not None and float(diameter_mm) <= 0:
         raise ValueError("diameter_fixed requires diameter_mm > 0")
-    diam0 = float(init.diameter_mm if diameter_mm is None else diameter_mm)
-    u = np.asarray(init.direction, dtype=np.float64).reshape(3)
-    u = u / np.linalg.norm(u)
-    p = np.asarray(init.point, dtype=np.float64).reshape(3).copy()
-    centroid = pts.mean(axis=0)
-    p = p + float((centroid - p) @ u) * u
-    r = max(0.5 * diam0, 1e-6)
-
-    lam = float(damping)
+    initial_diameter = float(init.diameter_mm if diameter_mm is None else diameter_mm)
+    direction = np.asarray(init.direction, dtype=np.float64).reshape(3)
+    direction = direction / np.linalg.norm(direction)
+    axis_point = np.asarray(init.point, dtype=np.float64).reshape(3).copy()
+    centroid = samples.mean(axis=0)
+    axis_point = axis_point + float((centroid - axis_point) @ direction) * direction
+    radius = max(0.5 * initial_diameter, 1e-6)
+    damping = float(damping)
 
     def residual_vec(parameters):
-        axis_point, direction, radius = _decode_axis(parameters, u, r, centroid, lock_direction, fixed)
-        return distances_to_axis(pts, axis_point, direction) - radius
+        trial_point, trial_direction, trial_radius = _decode_axis(
+            parameters, direction, radius, centroid, lock_direction, fixed)
+        return distances_to_axis(samples, trial_point, trial_direction) - trial_radius
 
-    x = _pack_axis(u, p, r, centroid, lock_direction, fixed)
-    prev_cost = float(np.dot(residual_vec(x), residual_vec(x)))
+    parameters = _pack_axis(direction, axis_point, radius, centroid, lock_direction, fixed)
+    previous_cost = float(np.dot(residual_vec(parameters), residual_vec(parameters)))
 
     for _ in range(int(max_iterations)):
-        res = residual_vec(x)
-        pdim = len(x)
-        J = _axis_jacobian(x, res, residual_vec)
-        JTJ = J.T @ J
-        g = J.T @ res
-        JTJ.flat[:: pdim + 1] += lam
-        try:
-            delta = -np.linalg.solve(JTJ, g)
-        except np.linalg.LinAlgError:
+        trial = _axis_trial(parameters, residual_vec(parameters), residual_vec,
+                            damping, lock_direction, fixed)
+        if trial is None:
             break
-        if not np.all(np.isfinite(delta)) or float(np.linalg.norm(delta)) < 1e-10:
-            break
-        x_trial = x + delta
-        if not lock_direction:
-            x_trial[2] = float(np.clip(x_trial[2], -0.4, 0.4))
-            x_trial[3] = float(np.clip(x_trial[3], -0.4, 0.4))
-        if not fixed:
-            x_trial[-1] = max(float(x_trial[-1]), 1e-6)
-        cost = float(np.dot(residual_vec(x_trial), residual_vec(x_trial)))
-        if cost < prev_cost * (1.0 - 1e-12):
-            p, u, r = _decode_axis(x_trial, u, r, centroid, lock_direction, fixed)
-            prev_cost = cost
-            lam = max(lam * 0.4, 1e-8)
-            x = _pack_axis(u, p, r, centroid, lock_direction, fixed)  # reabsorb direction into u; reset d1,d2
+        cost = float(np.dot(residual_vec(trial), residual_vec(trial)))
+        if cost < previous_cost * (1.0 - 1e-12):
+            axis_point, direction, radius = _decode_axis(trial, direction, radius, centroid, lock_direction, fixed)
+            previous_cost = cost
+            damping = max(damping * 0.4, 1e-8)
+            # Use the accepted direction as the reference for the next tangent step.
+            parameters = _pack_axis(direction, axis_point, radius, centroid, lock_direction, fixed)
         else:
-            lam = min(lam * 2.5, 1e6)
-            if lam >= 1e5:
+            damping = min(damping * 2.5, 1e6)
+            if damping >= 1e5:
                 break
 
     return Cylinder(
-        point=p,
-        direction=u,
-        diameter_mm=(2.0 * r) if not fixed else diam0,
+        point=axis_point,
+        direction=direction,
+        diameter_mm=(2.0 * radius) if not fixed else initial_diameter,
         diameter_fixed=fixed,
     )
 

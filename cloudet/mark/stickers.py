@@ -32,7 +32,6 @@ import numpy as np
 
 from cloudet.mark.constants import FEW_DOT_POINTS, MATCH_MM, RIM_MAX_MOVE_MM, SAME_POINT_MM
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
-from cloudet.core.circle import rim_fit_finish
 from cloudet.data.markers import STICKER_CLASS, MarkerSet, Observation
 
 __all__ = [
@@ -274,39 +273,12 @@ def merge_stickers(
     prefix: str = "S",
     scans: Iterable[str] | None = None,
 ) -> StickerMerge:
-    """Sticker observations of ``circles`` added to ``existing``.
+    """Replace sticker observations for the scans being exported.
 
-    Sticker observations already in ``existing`` for the scans in ``circles``
-    (and for ``scans``, so a scan whose circles were all removed loses its
-    old stickers too) are replaced; everything else (cones, other scans) is
-    kept. Unnamed
-    circles keep the name of ``existing``'s sticker of their scan at the same
-    point (:func:`_previous_names`), else get the name of a circle of another
-    scan within ``match_mm`` (a named one if there is one), else a new
-    ``<prefix>NNN`` that no sticker of ``existing`` had. ``sigma_mm``
-    is the a-priori noise per coordinate; the adjustment re-estimates it
-    for the class (variance components). The noise along the sticker's
-    normal and in its face is a setting of the adjustment
-    (``RegistrationParams.sticker_sigma_*``), not written here.
-
-    Names always win over positions: circles with the same name are one
-    sticker however far apart (with a warning beyond ``match_mm``), and
-    position matching only names circles that have no name. Frames of scans
-    far apart in the survey chain can disagree by more than ``match_mm``, so
-    an unnamed circle that gets a new name although another scan has a
-    circle within ``warn_mm`` is reported: name both to match them.
-
-    A sticker observation of ``existing`` set not used (``use: false``,
-    why in its note) stays so, with its note, while a circle of the same scan
-    gives the same point; otherwise that decision is dropped, with a warning.
-    Stickers read as not used only because they are older are replaced.
-
-    ``rows`` lists every sticker (scans that see it, largest distance
-    between its centers); ``names`` gives each circle's sticker name by
-    ``(scan, source)``; ``warnings`` flags a name used twice in one scan,
-    two circles of one scan within ``match_mm`` (one sticker fitted twice),
-    a name whose centers are more than ``match_mm`` apart, an unnamed circle
-    near two different names, and the ``warn_mm`` case above.
+    Explicit names take precedence, then matching previous observations,
+    then nearby circles in other scans. Keep exclusions for matching points
+    and report ambiguous matches, name changes, and dropped exclusions.
+    Pass ``scans`` to replace observations even for scans with no circles.
     """
     replaced = {c.scan for c in circles} | set(scans or ())
     kept = [] if existing is None else [
@@ -326,27 +298,26 @@ def merge_stickers(
 
     names: list[str | None] = [c.name for c in circles]
     auto = [n is None for n in names]
-    P = np.array([c.center for c in circles], dtype=np.float64).reshape(-1, 3)
-    names, was = _previous_names(circles, names, previous, P, match_mm)
-    _name_new_stickers(circles, names, auto, P, used_names, warnings, match_mm=match_mm, warn_mm=warn_mm,
+    centers = np.array([c.center for c in circles], dtype=np.float64).reshape(-1, 3)
+    names, previous_names = _previous_names(circles, names, previous, centers, match_mm)
+    _name_new_stickers(circles, names, auto, centers, used_names, warnings, match_mm=match_mm, warn_mm=warn_mm,
                        prefix=prefix)
-    warnings += _fitted_twice(circles, P, match_mm)
-    # one place says every name that changed since the previous export, however it changed
-    for i, c in enumerate(circles):
-        if was[i] is not None and names[i] != was[i]:
-            warnings.append(f"{c.scan} {c.source}: was {was[i]}, now {names[i]}")
+    warnings += _fitted_twice(circles, centers, match_mm)
+    for circle, name, old_name in zip(circles, names, previous_names):
+        if old_name is not None and name != old_name:
+            warnings.append(f"{circle.scan} {circle.source}: was {old_name}, now {name}")
 
-    new, by_name, still_unused = _sticker_observation_list(circles, names, unused, sigma_mm, warnings)
-    rows = _sticker_rows(circles, by_name, P, auto, warnings, match_mm=match_mm)
+    observations, by_name, still_unused = _sticker_observation_list(circles, names, unused, sigma_mm, warnings)
+    rows = _sticker_rows(circles, by_name, centers, auto, warnings, match_mm=match_mm)
     sigma_default = None if existing is None else existing.sigma_mm
-    for k, o in enumerate(unused):
-        if k not in still_unused:
+    for index, observation in enumerate(unused):
+        if index not in still_unused:
             warnings.append(
-                f"{o.scan} {o.marker}: was not used ({o.note}); no circle of this export gives the "
+                f"{observation.scan} {observation.marker}: was not used ({observation.note}); no circle of this export gives the "
                 "same point any more (measured again or removed), so it is no longer set not used"
             )
-    return StickerMerge(MarkerSet(kept + new, sigma_mm=sigma_default), rows, warnings,
-                        {(c.scan, c.source): names[i] for i, c in enumerate(circles)})
+    return StickerMerge(MarkerSet(kept + observations, sigma_mm=sigma_default), rows, warnings,
+                        {(circle.scan, circle.source): name for circle, name in zip(circles, names)})
 
 
 def _name_new_stickers(circles, names, auto, P, used_names, warnings, *, match_mm, warn_mm, prefix) -> None:

@@ -14,6 +14,7 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.markers import (
     STICKER_CLASS, ChangedMeanwhile, MarkerSet, load_markers, manual_digest_now, save_markers,
 )
+from cloudet.data.settings import load_settings
 from cloudet.mark.stickers import (
     RIM_FINISH_FAILED_WARNING, StickerMerge, circles_from_docs, dot_warnings,
     is_marker_circle, marker_point, merge_stickers, rim_check_warnings, select_features,
@@ -105,15 +106,9 @@ def sticker_table(
 ) -> tuple[list[StickerRow], StickerMerge]:
     """Circles of all scans, and the markers :func:`export_markers` would write.
 
-    ``docs`` overrides the saved group documents of some scans (the open
-    scan's unsaved state). Circles passing :func:`select_features` are
-    exported; the stickers of every scan in ``scan_ids`` are replaced, except a scan with a group that cannot be
-    read: none of its circles are written and its stickers in markers.json are kept as they are (a group not read
-    never removes what an earlier export wrote).
-    ``manual``: the hand-entered (non-sticker) observations to write with
-    them (entered but not exported yet); None: those of markers.json.
-    ``unreadable``: for a scan given in ``docs``, its groups that cannot be read (id -> why: the caller's view
-    of the disk); a scan read here finds its own.
+    A scan with an unreadable group keeps all its previously exported stickers.
+    Supply ``docs`` and ``unreadable`` to preview unsaved groups, and ``manual``
+    to preview unsaved reference points.
     """
     select = select_features(diameter_mm, include_warned=include_warned)
     docs = dict(docs or {})
@@ -121,8 +116,6 @@ def sticker_table(
     circles = []
     skipped: list[str] = []
     held: list[str] = []  # scans with a group that cannot be read: their stickers in markers.json kept as they are
-    from cloudet.data.settings import load_settings
-
     centre_warning_mm = load_settings(root).markers.centre_warning_mm
     for sid in scan_ids:
         if sid in docs:
@@ -150,7 +143,13 @@ def sticker_table(
     if manual is not None:
         stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]
         merged.markers = MarkerSet(list(manual) + stickers, sigma_mm=merged.markers.sigma_mm)
-    merged.warnings[:0] = skipped  # shown with the marker table and before export
+    _summarize_exports(rows, merged, held, skipped)
+    return rows, merged
+
+
+def _summarize_exports(rows, merged, held, skipped):
+    """Attach warnings and the exported name and scan count to the preview."""
+    merged.warnings[:0] = skipped
     # Every selected circle that is not exported is said before export, with why.
     dropped = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
                + f" ({next((w for w in r.warnings if 'not exported' in w), 'no marker point')})"
@@ -170,7 +169,6 @@ def sticker_table(
         if r.used:
             r.export_name = merged.names.get((r.scan, r.source))
             r.n_scans = seen.get(r.export_name, 0)
-    return rows, merged
 
 
 @dataclass
