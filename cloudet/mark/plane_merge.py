@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from itertools import combinations
 
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
-from cloudet.core.plane_opening import plane_opening
+from cloudet.core.plane_opening import opening_between, opening_surface
 
 
 @dataclass(frozen=True)
@@ -37,12 +37,17 @@ def merge_supports(planes):
 
 def measure_openings(cloud, supports, cancelled=lambda: False):
     """Measure each pair over its own observed points using the shared opening."""
-    points = [cloud[indices] for indices in supports]
-    measurements = []
-    for left, right in combinations(points, 2):
+    surfaces = []
+    for indices in supports:
         if cancelled():
             return None
-        opening = plane_opening(left, right)
+        if surface := opening_surface(cloud[indices]):
+            surfaces.append(surface)
+    measurements = []
+    for left, right in combinations(surfaces, 2):
+        if cancelled():
+            return None
+        opening = opening_between(left, right)
         if opening is not None:
             measurements.append(opening)
     return MergeOpenings(tuple(measurements))

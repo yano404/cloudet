@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.core.block_plane_fit import FaceChart, MIN_SURFACE_POINTS, fit_block_plane
+from cloudet.core.block_plane_fit import BlockPlane, FaceChart, MIN_SURFACE_POINTS, fit_block_plane
 from cloudet.core.calculation_errors import CalculationRefused
 
 
@@ -24,29 +24,53 @@ class PlaneOpening:
         return self.distance_mm - OPENING_SIGMAS * self.sigma_mm
 
 
+@dataclass(frozen=True)
+class OpeningSurface:
+    """The observed points and the fit used to compare a surface."""
+
+    points: np.ndarray
+    fit: BlockPlane
+
+
+def opening_surface(points):
+    """Prepare the fit once when the points support an opening estimate."""
+    if len(points) < MIN_SURFACE_POINTS:
+        return None
+    try:
+        fit = fit_block_plane(points)
+    except CalculationRefused:
+        return None
+    return OpeningSurface(points, fit) if fit.covariance is not None else None
+
+
 def plane_opening(first, second):
     """Compare two supported fits at the observed positions of either surface."""
     if min(len(first), len(second)) < MIN_SURFACE_POINTS:
         return None
+    return opening_between(opening_surface(first), opening_surface(second))
+
+
+def opening_between(first, second):
+    """Compare previously fitted surfaces over the union of their observed points."""
+    if first is None or second is None:
+        return None
+    left, right = first.fit.chart, second.fit.chart
+    sign = 1 if left.normal @ right.normal >= 0 else -1
+    normal = left.normal + sign * right.normal
+    common = FaceChart.at((left.origin + right.origin) / 2, normal / np.linalg.norm(normal))
     try:
-        left, right = fit_block_plane(first), fit_block_plane(second)
-        if left.covariance is None or right.covariance is None:
-            return None
-        sign = 1 if left.chart.normal @ right.chart.normal >= 0 else -1
-        normal = left.chart.normal + sign * right.chart.normal
-        common = FaceChart.at((left.chart.origin + right.chart.origin) / 2, normal / np.linalg.norm(normal))
-        return _opening_at_observed_points(common, left, right, first, second)
+        return _opening_at_observed_points(common, first, second)
     except CalculationRefused:
         return None
 
 
-def _opening_at_observed_points(common, left, right, first, second):
-    left_value, left_derivative, _, _ = common.project_chart(left.chart)
-    right_value, right_derivative, _, _ = common.project_chart(right.chart)
+def _opening_at_observed_points(common, first, second):
+    left_value, left_derivative, _, _ = common.project_chart(first.fit.chart)
+    right_value, right_derivative, _, _ = common.project_chart(second.fit.chart)
     delta = left_value - right_value
-    left_covariance = left_derivative @ left.covariance @ left_derivative.T
-    right_covariance = right_derivative @ right.covariance @ right_derivative.T
-    extremes = (_largest_at_points(common, delta, points) for points in (first, second))
+    left_covariance = left_derivative @ first.fit.covariance @ left_derivative.T
+    right_covariance = right_derivative @ second.fit.covariance @ right_derivative.T
+    extremes = (_largest_at_points(common, delta, surface.points) for surface in (first, second))
     distance, position = max(extremes, key=lambda extreme: extreme[0])
     jacobian = np.r_[1., position]
     variance = jacobian @ (left_covariance + right_covariance) @ jacobian

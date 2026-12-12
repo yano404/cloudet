@@ -68,3 +68,26 @@ def test_the_opening_limit_subtracts_two_standard_deviations():
     from cloudet.core.plane_opening import PlaneOpening
 
     assert PlaneOpening(0.080, 0.020).lower_mm < RuleValues().inspect_opening_mm
+
+
+
+def test_merge_fits_each_selected_surface_only_once(monkeypatch):
+    from cloudet.core import plane_opening as openings
+    from cloudet.mark.plane_merge import measure_openings
+
+    grid = np.linspace(-80., 80., 45)
+    uv = np.array(np.meshgrid(grid, grid)).reshape(2, -1).T
+    points = np.vstack([panel(uv, height) for height in (0., 0.2, 0.5)])
+    supports = np.split(np.arange(len(points)), 3)
+    fitted = []
+    original = openings.fit_block_plane
+
+    def fit(samples):
+        fitted.append(samples)
+        return original(samples)
+
+    monkeypatch.setattr(openings, "fit_block_plane", fit)
+    result = measure_openings(points, supports)
+
+    assert len(result.measurements) == 3
+    assert len(fitted) == len(supports)
