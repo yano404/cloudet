@@ -11,6 +11,7 @@ from cloudet.gui.common.jobs import JobName
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.common.workers import ComputeWorker
 from cloudet.gui import window as window_module
 from cloudet.gui.project_windows import ProjectWindows
@@ -48,6 +49,7 @@ def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
 
     assert windows.current.project_state.view.root == folder.resolve()
     assert load_scans(folder) is not None and not load_scans(folder).scans
+    assert windows.current.workspace == "register"
 
 
 def test_refuses_a_nonempty_folder_for_creation(windows, tmp_path, monkeypatch):
@@ -211,12 +213,13 @@ def test_reopens_a_pane_after_switching_projects(windows, tmp_path, monkeypatch,
     save_scans(first, ScanSet())
     save_scans(target, ScanSet())
     windows.start(first)
+    windows.current.set_workspace(workspace)
     old_canvas = windows.current.register_panes.face_review.review.zoom
 
     choose(windows, target, monkeypatch, "Open Project…")
 
     successor = windows.current
-    successor.set_workspace(workspace)
+    assert successor.workspace == workspace
     successor.dockset.raise_(pane)
     dock = successor.dockset.docks[pane]
     assert dock.close()
@@ -224,6 +227,23 @@ def test_reopens_a_pane_after_switching_projects(windows, tmp_path, monkeypatch,
     qtbot.waitUntil(dock.isVisible)
     canvas = successor.register_panes.face_review.review.zoom
     assert canvas is not None and canvas is not old_canvas
+
+
+def test_replacing_mark_with_a_read_only_project_opens_register(windows, tmp_path, monkeypatch):
+    first = tmp_path / "first"
+    target = tmp_path / "target"
+    save_scans(first, ScanSet())
+    save_scans(target, ScanSet())
+    windows.start(first)
+    windows.current.set_workspace("mark")
+    read_only = ProjectFiles.read_only.fget
+    monkeypatch.setattr(ProjectFiles, "read_only", property(
+        lambda files: files.window.project_state.view.root == target or read_only(files)))
+
+    choose(windows, target, monkeypatch, "Open Project…")
+
+    assert windows.current.project_state.view.root == target
+    assert windows.current.workspace == "register"
 
 
 def test_closing_the_canvas_blocks_reentrant_commands(windows, tmp_path, monkeypatch):

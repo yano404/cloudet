@@ -175,6 +175,12 @@ class ProjectWindows:
             successor.setGeometry(current.geometry())
             if current.isMaximized():
                 successor.setWindowState(successor.windowState() | Qt.WindowMaximized)
+            if current.workspace != successor.workspace:
+                try:
+                    successor.set_workspace(current.workspace)
+                except Exception:
+                    self._dispose_prepared(successor)
+                    raise
         return successor
 
     @staticmethod
