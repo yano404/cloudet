@@ -17,13 +17,11 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QHBoxLayout,
     QLabel,
-    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -32,7 +30,6 @@ from cloudet.gui.register.cone_shifts import ConeShiftCard
 from cloudet.gui.register.overlap_connections import OverlapConnections
 from cloudet.gui.register.observations import summary_lines
 from cloudet.gui.common.probability_marks import test_colour, test_probability_text
-from cloudet.register.loo import CheckMode
 
 __all__ = ["SETTING_BOXES", "SummaryPanel", "single_tests"]
 
@@ -133,17 +130,6 @@ class SummaryPanel:
             b.setToolTip(tip)
             row.addWidget(b)
             self.buttons[text] = b
-        self.check_options = QToolButton()
-        self.check_options.setText("…")
-        self.check_options.setAccessibleName("Check options")
-        self.check_options.setToolTip("Choose how to check the solution.")
-        menu = QMenu(self.check_options)
-        self.check_exact = menu.addAction("Check all exactly")
-        self.check_exact.setToolTip("Leave out each observation and adjust again with new weights.")
-        self.check_exact.triggered.connect(lambda: self.window.guard(lambda: self.window.registration.check(mode=CheckMode.EXACT)))
-        self.check_options.setMenu(menu)
-        self.check_options.setPopupMode(QToolButton.InstantPopup)
-        row.addWidget(self.check_options)
         lay.addLayout(row)
         self.buttons["Save solution…"] = QPushButton("Save solution…")
         self.buttons["Save solution…"].setToolTip("Keep this adjustment as a solution (only its name is asked); Measure "
@@ -369,6 +355,5 @@ class SummaryPanel:
         can_check = writable and not busy and window.registration.check_target() is not None
         self.buttons["Check"].setEnabled(can_check)
         self.buttons["Check"].setToolTip("Save the solution first" if window.project_state.view.pending is not None else "")
-        self.check_options.setEnabled(can_check)
         self.buttons["Save solution…"].setVisible(window.project_state.view.pending is not None)
         self.buttons["Save solution…"].setEnabled(writable and not busy)

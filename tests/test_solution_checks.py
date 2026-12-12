@@ -21,7 +21,7 @@ def checked_saved_run(qtbot, adjusted, qapp):
     kept = transforms_path(root, run).read_bytes()
     assert window.registration.check_target() == run
     assert window.register_panes.summary.buttons["Check"].isEnabled()
-    window.registration.check()
+    window.register_panes.summary.buttons["Check"].click()
     assert window.statusBar().currentMessage() == "Checking the solution …"
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=120_000)
     return window, root, run, original, kept
@@ -69,6 +69,7 @@ def test_check_completion_summarizes_observations_in_the_status(checked_saved_ru
 
 @pytest.mark.rendering
 def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project):
+    from cloudet.cli import main
     from cloudet.data.checks import leave_one_out_path
     from cloudet.data.registration_files import load_registration
     from cloudet.gui.window import ProjectWindow
@@ -77,14 +78,13 @@ def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project)
     checked = adjust_and_save(adjusted, qtbot, "Checked")
     adjusted.register_panes.solutions_tab.radios[checked].click()
     adjusted.close()
+    assert main(["register", str(project), "--check"]) == 0
 
     window = ProjectWindow(project)
     window.actions.raise_errors = True
     try:
         wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
         assert window.registration.check_target() == ""
-        window.register_panes.summary.check_exact.trigger()
-        wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=120_000)
         identity = load_registration(project)["adjustment_id"]
         path = leave_one_out_path(project, identity)
         saved = path.read_bytes()
@@ -107,3 +107,41 @@ def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project)
         assert exact_tooltips()
     finally:
         window.close()
+
+
+@pytest.mark.rendering
+def test_exact_probabilities_from_the_command_line_survive_check(qtbot, adjusted, project):
+    from cloudet.cli import main
+    from cloudet.data.checks import check_for_adjustment
+    from cloudet.data.registration_files import load_registration
+    from cloudet.gui.window import ProjectWindow
+
+    adjusted.close()
+    assert main(["register", str(project), "--check"]) == 0
+    identity = load_registration(project)["adjustment_id"]
+    before = check_for_adjustment(project, identity)
+    sections = ("edges", "observations", "photogrammetry")
+    tested = [value for section in sections for value in before[section].values()]
+    assert tested and all(value["exact"] for value in tested)
+
+    window = ProjectWindow(project)
+    window.actions.raise_errors = True
+    try:
+        wait_for_result(qtbot, lambda: window.register_panes.summary.buttons["Check"].isEnabled())
+        window.register_panes.summary.buttons["Check"].click()
+        wait_for_result(qtbot, lambda: "observations ·" in window.statusBar().currentMessage(), timeout=120_000)
+        after = check_for_adjustment(project, identity)
+        assert {section: after[section] for section in sections} == {section: before[section] for section in sections}
+    finally:
+        window.close()
+
+
+@pytest.mark.rendering
+def test_registration_has_one_check_command(adjusted):
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QToolButton
+
+    panel = adjusted.register_panes.summary
+    assert panel.buttons["Check"].isEnabled()
+    assert not any("check" in action.text().lower() for action in panel.widget.findChildren(QAction))
+    assert not any(button.menu() for button in panel.widget.findChildren(QToolButton))

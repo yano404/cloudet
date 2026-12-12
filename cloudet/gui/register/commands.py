@@ -63,7 +63,7 @@ class RegistrationCommands:
             return self.window.project_state.view.solution
         return ACTIVE_SOLUTION if self.window.project_state.view.registration is not None else None
 
-    def check(self, *, mode=loo.CheckMode.SCREEN) -> None:
+    def check(self) -> None:
         """Check the selected saved solution on a worker."""
         self.window.files.require_editable()
 
@@ -94,13 +94,12 @@ class RegistrationCommands:
 
         def calculate(job):
             return loo.leave_one_out(root, params, cancelled=job.cancelled, name=name, workers=MAX_CHECK_WORKERS,
-                                     completed=job.report_progress, mode=mode)
+                                     completed=job.report_progress, mode=loo.CheckMode.SCREEN)
 
-        screening = "fixed weights" if mode is loo.CheckMode.SCREEN else ""
         self.window.job_queue.submit(
             JobName.CHECK, calculate, done,
             inputs=self.window.project_state.request(JobName.CHECK, (name,), key), reject_if_running=True,
-            progress_labels=ProgressLabels(screening, "exact"),
+            progress_labels=ProgressLabels("fixed weights", "exact"),
         )
 
     def compare_pair(self):

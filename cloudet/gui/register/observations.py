@@ -97,7 +97,7 @@ class ObservationsTable:
             "Baarda's test compares this observation against all the others. Degrees of freedom: "
             "cone 3, ICP overlap 6, sticker normal 1, sticker in face 2. "
             "Check can show approximate p values from the fixed-weight test. "
-            "Hover a value for its method or choose Check all exactly to refit every observation.")
+            "Hover a value to see how it was calculated.")
         t.verticalHeader().setVisible(False)
         t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
