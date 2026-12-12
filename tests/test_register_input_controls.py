@@ -115,8 +115,8 @@ def test_two_exclusions_restore_their_pairs_in_reverse_order(paired_photo_points
 
     root = paired_photo_points
     first, second = _exclude_point(root, "A"), _exclude_point(root, "B")
-    second.undo(root)
-    first.undo(root)
+    second(root)
+    first(root)
 
     assert {pair.photo for pair in load_matches(root).used_pairs()} == {"A", "B"}
     assert {point.name for point in load_photogrammetry(root).used()} == {"A", "B"}

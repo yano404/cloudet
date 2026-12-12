@@ -86,6 +86,7 @@ class ProjectWindow(QMainWindow):
         self.dialogs = WindowDialogs(self, self._project_root) if dialogs is None else dialogs
         self.files = ProjectFiles(self)
         self.lifetime.files.callback(self.files.presence.close)
+        self.catalogue_edits = CatalogueEdits(self)
         self.name_rules = NameRules(self)
         self.lifetime.detach.callback(self.name_rules.close)
         self.registration = RegistrationCommands(self)
@@ -209,7 +210,6 @@ class ProjectWindow(QMainWindow):
         )
         self.project_menu.setToolTipsVisible(True)
         self.edit_history = EditHistory(self)
-        self.catalogue_edits = CatalogueEdits(self)
         self.view_controls = ViewMenu(self, self.dockset, lambda: self.guard(self.reset_layout))
         add_window_menu(self)
         self._update_workspace_menu(self.workspace)

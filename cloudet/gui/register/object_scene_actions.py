@@ -9,6 +9,7 @@ from cloudet.data.files import project_writer
 from cloudet.data.object_storage import objects_path
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.gui.common.action_menu import action_menu
+from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.mark_assignment import face_title, mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.common.scene_content import CameraFit
@@ -246,18 +247,17 @@ class ObjectSceneActions:
             with project_writer(root):
                 require_browser_inputs(browser)
                 version = dict(browser.versions)[photogrammetry_path(root)]
-                result = exclude_points_and_pairs(root, selected, expected_version=version)
+                restore = exclude_points_and_pairs(root, selected, expected_version=version)
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"Points could not be left out. {error}", workspace="register")
             return
-        if result.changed:
-            self.window.edit_history.remember("Photogrammetry exclusion", root,
-                                             partial(self._restore_photo_use, root, result))
+        if restore is not None:
+            self.window.edit_history.record(UndoRecord(
+                "Photogrammetry exclusion", root, restore,
+                lambda _result, _workspace: self.tab.after_stickers_saved(
+                    "Photogrammetry exclusion undone.", include_precheck=True),
+            ))
         self.tab.after_stickers_saved(f"{counted(len(selected), 'point')} left out · Undo", include_precheck=True)
-
-    def _restore_photo_use(self, root, result):
-        result.undo(root)
-        self.tab.after_stickers_saved("Photogrammetry exclusion undone.", include_precheck=True)
 
     def _updating(self):
         self.window.status("Updating… try again in a moment.", workspace="register")

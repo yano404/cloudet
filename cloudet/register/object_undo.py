@@ -1,33 +1,25 @@
 """Restore the catalogue records touched by a reversible edit."""
 
-from dataclasses import dataclass
+from functools import partial
 
 from cloudet.data.files import project_writer, write_npy_atomic
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import from_json, load_objects, objects_path, save_objects, to_json
 
 
-@dataclass(frozen=True)
-class ObjectUndo:
-    """The catalogue snapshots and any attachments removed by one edit."""
-
-    before: dict
-    after: dict
-    removed_regions: dict
-
-    def apply(self, root):
-        """Restore changed records only when they still match the saved edit."""
-        with project_writer(root):
-            current = to_json(load_objects(root) or Objects())
-            document = self.before if current == self.after else restore_catalogue(current, self.before, self.after)
-            folder = objects_path(root).parent
-            for name, points in self.removed_regions.items():
-                path = folder / "picks" / name
-                if not path.is_file():
-                    write_npy_atomic(path, points)
-            restored = from_json(document, folder)
-            save_objects(root, restored)
-            return restored
+def _restore_objects(before, after, removed_regions, root):
+    """Restore changed records only when they still match the saved edit."""
+    with project_writer(root):
+        current = to_json(load_objects(root) or Objects())
+        document = before if current == after else restore_catalogue(current, before, after)
+        folder = objects_path(root).parent
+        for name, points in removed_regions.items():
+            path = folder / "picks" / name
+            if not path.is_file():
+                write_npy_atomic(path, points)
+        restored = from_json(document, folder)
+        save_objects(root, restored)
+        return restored
 
 
 def reversible_object_edit(root, edit, *, catalogue=None):
@@ -42,7 +34,7 @@ def reversible_object_edit(root, edit, *, catalogue=None):
         if before == after:
             return result, None
         removed = {name: points for name, points in regions.items() if name not in retained}
-        return result, ObjectUndo(before, after, removed)
+        return result, partial(_restore_objects, before, after, removed)
 
 
 def _owners(document):

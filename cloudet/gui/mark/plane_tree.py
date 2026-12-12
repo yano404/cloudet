@@ -9,6 +9,7 @@ from PySide6.QtCore import QItemSelectionModel, QObject, QSignalBlocker, Qt, Sig
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDialog, QTreeWidgetItem
 
+from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
 from cloudet.gui.common.scan_row import set_scan_dot
@@ -300,10 +301,14 @@ class PlaneTree(QObject):
         after = None if new_name == default else new_name, None
         self.page.edits.edit_entity(plane_id, "circle", circle_index, name=after[0], name_auto=after[1])
         undo = partial(self._undo_circle_name, scan, plane_id, circle_index, entity_signature(circle), before, after)
-        window.edit_history.remember("Sticker name", window.project_state.view.root, undo)
+        window.edit_history.record(UndoRecord(
+            "Sticker name", window.project_state.view.root, undo,
+            lambda _result, workspace: window.status("Sticker name restored · Save in Mark to export it.",
+                                                     workspace=workspace),
+        ))
         window.status(f"Sticker renamed to {new_name} · Undo", workspace="mark")
 
-    def _undo_circle_name(self, scan, plane_id, circle_index, signature, before, after):
+    def _undo_circle_name(self, scan, plane_id, circle_index, signature, before, after, _root):
         window = self.page.window()
         try:
             circle = window.project_state.mark.plane(plane_id, scan).entity("circle", circle_index)
@@ -313,7 +318,6 @@ class PlaneTree(QObject):
                 or (circle.get("name"), circle.get("name_auto")) != after):
             raise UserError("This sticker changed after it was renamed.")
         self.page.edits.edit_entity(plane_id, "circle", circle_index, sid=scan, name=before[0], name_auto=before[1])
-        window.status("Sticker name restored · Save in Mark to export it.", workspace=window.workspace)
 
     def edit_item(self, item, column):
         """Edits in the tree become model commands after the signal returns.
@@ -346,9 +350,9 @@ class PlaneTree(QObject):
         if renamed:
             key = model.open_sid, plane_id
             undo = partial(self._undo_plane_name, key, model.plane(plane_id).digest, previous_name)
-            window.edit_history.remember("Plane name", window.project_state.view.root, undo)
+            window.edit_history.record(UndoRecord("Plane name", window.project_state.view.root, undo))
 
-    def _undo_plane_name(self, key, digest, previous_name):
+    def _undo_plane_name(self, key, digest, previous_name, _root):
         model = self.page.window().project_state.mark
         scan, plane_id = key
         try:

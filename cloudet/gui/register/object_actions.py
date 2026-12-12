@@ -7,6 +7,7 @@ from cloudet.data.settings import load_settings
 from cloudet.register import object_edits
 from cloudet.register.matching import rematch_project
 from cloudet.register.object_undo import reversible_object_edit
+from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 
@@ -61,19 +62,16 @@ class ObjectActions:
 
     def _match_steps(self, root):
         try:
-            edit = yield partial(_match_current_inputs, root)
+            result, restore = yield partial(_match_current_inputs, root)
         except (OSError, ValueError) as error:
             self.window.status(f"Points could not be matched: {error}", workspace="register")
             return
-        self.window.edit_history.remember("Match to stickers", root, partial(self._undo_matching, root, edit))
-        result = edit.after
+        self.window.edit_history.record(UndoRecord(
+            "Match to stickers", root, restore,
+            lambda _result, _workspace: self.after_stickers_saved("Sticker matching undone."),
+        ))
         self.after_stickers_saved(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
                                f"{len(result.unmatched_photo)} without a counterpart · Undo")
-
-    def _undo_matching(self, root, edit):
-        edit.undo(root)
-        self.after_stickers_saved("Sticker matching undone.")
-
 
 
 def _match_current_inputs(root):

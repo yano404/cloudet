@@ -283,6 +283,17 @@ def test_undo_restores_the_original_face(qtbot, face_after_region_refit):
 
 
 @pytest.mark.rendering
+def test_edit_menu_undo_restores_the_region_fit(mark_window, face_after_region_refit):
+    face = face_after_region_refit
+    assert mark_window.edit_history.action.isEnabled()
+
+    mark_window.edit_history.action.trigger()
+
+    assert "selection_refit" not in face.active_plane_entry().get("reasons", ())
+    assert not face.uv_clear_refit_btn.isEnabled()
+
+
+@pytest.mark.rendering
 def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, photo_window, qapp):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest

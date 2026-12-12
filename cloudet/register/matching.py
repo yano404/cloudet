@@ -96,36 +96,28 @@ def _recorded(res: MatchResult, op: str, photo: str, marker, mine, reason: str) 
     return replace(res, edits=[*res.edits, entry])
 
 
-@dataclass(frozen=True)
-class StickerMatchEdit:
-    """The matching records immediately before and after an edit."""
-
-    before: MatchResult | None
-    after: MatchResult
-    photo: str | None = None
-
-    def undo(self, root):
-        """Restore the previous pairing, keeping the history of actions."""
-        with project_writer(root):
-            current = load_matches(root)
-            if current is None or replace(current, edits=[]) != replace(self.after, edits=[]):
-                raise ValueError("The sticker matching changed after this edit.")
-            if self.before is None:
-                matches_path(root).unlink()
-                return
-            history = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "op": "undo",
-                       "photo": self.photo, "reason": "Undid a sticker match edit"}
-            save_matches(root, replace(self.before, edits=[*current.edits, history]))
+def _restore_matches(before, after, photo, root):
+    """Restore the previous pairing, keeping the history of actions."""
+    with project_writer(root):
+        current = load_matches(root)
+        if current is None or replace(current, edits=[]) != replace(after, edits=[]):
+            raise ValueError("The sticker matching changed after this edit.")
+        if before is None:
+            matches_path(root).unlink()
+            return
+        history = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "op": "undo",
+                   "photo": photo, "reason": "Undid a sticker match edit"}
+        save_matches(root, replace(before, edits=[*current.edits, history]))
 
 
-def rematch_project(root, params, *, near_mm=None) -> StickerMatchEdit:
+def rematch_project(root, params, *, near_mm=None):
     """Run automatic matching and keep the preceding matches for Undo."""
     from cloudet.register.photo_matching import match_project
 
     with project_writer(root):
         before = load_matches(root)
         after = match_project(root, params, near_mm=near_mm)
-    return StickerMatchEdit(before, after)
+    return after, partial(_restore_matches, before, after, None)
 
 
 @dataclass(frozen=True)
@@ -158,11 +150,11 @@ def publish_pair_edit(root, change, *, photo_use=None, expected_photo_version=No
         return PairPublication(previous_matches, matches, previous_points, points)
 
 
-def edit_project_match(root, op, photo, *, reason, marker=None, reason_required=True) -> StickerMatchEdit:
+def edit_project_match(root, op, photo, *, reason, marker=None, reason_required=True):
     """Write a hand edit, refusing a link to measurements that no longer match."""
     change = partial(_change_saved_pair, root, op, photo, marker, reason, reason_required)
     publication = publish_pair_edit(root, change)
-    return StickerMatchEdit(publication.previous_matches, publication.matches, photo)
+    return publication.matches, partial(_restore_matches, publication.previous_matches, publication.matches, photo)
 
 
 def _change_saved_pair(root, operation, photo, marker, reason, required, matches):
@@ -212,4 +204,5 @@ def _measure_link(root, matches, pair, *, require_placement=False):
 def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, marker: str | None = None,
                          reason_required: bool = True):
     """Save a hand change, measuring new links in the current alignment frame."""
-    return edit_project_match(root, op, photo, reason=reason, marker=marker, reason_required=reason_required).after
+    matches, _ = edit_project_match(root, op, photo, reason=reason, marker=marker, reason_required=reason_required)
+    return matches

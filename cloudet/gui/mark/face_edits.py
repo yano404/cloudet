@@ -1,10 +1,12 @@
 """Run region and marker edit commands using the face's current map."""
 
 from dataclasses import dataclass, replace
+from functools import partial
 from time import perf_counter
 
 import numpy as np
 
+from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.mark.sticker_measurements import measure_scan_markers
@@ -23,23 +25,12 @@ class _Support:
     indices: np.ndarray
 
 
-@dataclass(frozen=True)
-class _RegionUndo:
-    """The geometry and measurement fields before one range refit."""
-
-    geometry: dict
-    changed_to: str
-    marker_fields: dict
-
-
 class FaceEdits:
     """Capture the face inputs, run the calculations, and enter the finished edit."""
 
     def __init__(self, face, page):
         self.face = face
         self.page = page
-        self._undo = {}
-        self._undo_model = None
 
     def _support(self):
         target = self.face.current_target()
@@ -140,21 +131,19 @@ class FaceEdits:
         )
         return True
 
-    def _undo_stack(self, target):
-        model = self.page.window().project_state.mark
-        if model is not self._undo_model:
-            self._undo.clear()
-            self._undo_model = model
-        key = model.open_sid, target.region["id"]
-        stack = self._undo.setdefault(key, [])
-        if stack and stack[-1].changed_to != entity_signature(target.geometry):
-            stack.clear()
-        return stack
+    def _region_undo(self):
+        current = self.face.current_target()
+        if isinstance(current, str):
+            return None
+        window = self.page.window()
+        model = window.project_state.mark
+        scope = _region_scope(model, model.open_sid, current[0]["id"])
+        entry = window.edit_history.latest(scope)
+        return entry if entry is not None and entry.applicable() else None
 
     def can_undo_region_plane(self):
-        """Whether the selected fitted plane has a region edit to undo."""
-        current = self.face.current_target()
-        return not isinstance(current, str) and bool(self._undo_stack(self._support()))
+        """Whether the selected plane still has a region edit to undo."""
+        return self._region_undo() is not None
 
     def fit_region_plane(self):
         """Replace the active plane's fit and remeasure its markers."""
@@ -197,12 +186,20 @@ class FaceEdits:
         for _, index, fields in changes:
             marker = previous.entity("circle", index)
             prior[index] = (entity_signature({**marker, **fields}), {key: marker.get(key) for key in fields})
-        self._undo_stack(target).append(_RegionUndo(target.geometry, entity_signature(entry), prior))
+        scan = model.open_sid
+        expected = entity_signature(entry)
+        unchanged = partial(self._region_unchanged, model, scan, plane_id, expected)
         with model.transaction():
             model.update_plane(plane_id, fit=updated.fit)
             for _, index, fields in changes:
                 page.edits.edit_entity(plane_id, "circle", index, **fields)
             model.select(plane_id)
+        window = page.window()
+        window.edit_history.record(UndoRecord(
+            "plane in region", window.project_state.view.root,
+            partial(self._restore_region, model, scan, plane_id, unchanged, target.geometry, prior),
+            self._region_restored, scope=_region_scope(model, scan, plane_id), applicable=unchanged,
+        ))
         self.face.show_region(bounds)
         page.window().status(
             f"{name} refitted on {count:,} points · mad {entry['mad_sigma_mm'] * 1e3:.0f} µm",
@@ -210,19 +207,39 @@ class FaceEdits:
         )
 
     def undo_region_plane(self):
-        """Restore the preceding fit and measured markers of this plane."""
-        if not self.can_undo_region_plane():
-            return
-        target = self._support()
-        undo = self._undo_stack(target).pop()
-        self.page.edits.aux(undo.geometry)["uv_rect"] = self.face.region_bounds
-        model = self.page.window().project_state.mark
-        plane_id = target.region["id"]
-        previous = model.plane(plane_id)
+        """Restore the preceding shared history entry for this plane."""
+        entry = self._region_undo()
+        if entry is not None:
+            self.page.window().edit_history.undo(entry)
+
+    def _region_unchanged(self, model, scan, plane_id, expected):
+        if self.page.window().project_state.mark is not model:
+            return False
+        try:
+            geometry = model.plane(plane_id, scan).fit.get("plane")
+        except KeyError:
+            return False
+        return geometry is not None and entity_signature(geometry) == expected
+
+    def _restore_region(self, model, scan, plane_id, unchanged, geometry, marker_fields, _root):
+        if not unchanged():
+            raise UserError("This plane changed after it was fitted in the region.")
+        if model.open_sid == scan and self.page.edits.active_plane_id == plane_id:
+            self.page.edits.aux(geometry)["uv_rect"] = self.face.region_bounds
+        previous = model.plane(plane_id, scan)
         with model.transaction():
-            model.update_plane(plane_id, fit={**previous.fit, "plane": undo.geometry})
-            for index, (signature, fields) in undo.marker_fields.items():
+            model.update_plane(plane_id, sid=scan, fit={**previous.fit, "plane": geometry})
+            for index, (signature, fields) in marker_fields.items():
                 marker = previous.entity("circle", index)
                 if marker is not None and entity_signature(marker) == signature:
-                    self.page.edits.edit_entity(plane_id, "circle", index, **fields)
-        self.page.window().status(f"Restored the previous fit of {target.region['name']}", workspace="mark")
+                    self.page.edits.edit_entity(plane_id, "circle", index, sid=scan, **fields)
+        return previous.name
+
+    def _region_restored(self, name, workspace):
+        if workspace == "mark":
+            self.face.show_uv_for_selection()
+        self.page.window().status(f"Restored the previous fit of {name}", workspace=workspace)
+
+
+def _region_scope(model, scan, plane_id):
+    return "mark plane region", model, scan, plane_id

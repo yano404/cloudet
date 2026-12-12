@@ -129,7 +129,8 @@ def test_undo_of_first_matching_removes_the_matches(tmp_path, monkeypatch):
         return result
 
     monkeypatch.setattr(photo_matching, "match_project", match)
-    rematch_project(tmp_path, RegistrationParams()).undo(tmp_path)
+    _, restore = rematch_project(tmp_path, RegistrationParams())
+    restore(tmp_path)
 
     assert load_matches(tmp_path) is None
 

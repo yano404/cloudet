@@ -124,6 +124,7 @@ class ObjectsTab(ObjectActions):
         self.items: dict = {}  # data tuple -> item (tests find rows)
         self.scene_actions = ObjectSceneActions(self)
         self.scene_actions.bind_keys()
+        window.catalogue_edits.subscribe("register", self._restore_catalogue)
 
     def _selection_changed(self, item, _previous):
         return self.window.guard(partial(self.selected, item))
@@ -169,6 +170,9 @@ class ObjectsTab(ObjectActions):
         if self._loaded is not None:
             self.window.name_rules.refresh_from_inputs(self._loaded.photo, objects)
         self.refresh(completed=completed)
+
+    def _restore_catalogue(self, restored, message):
+        self.publish_object_edit(restored.objects, completed=message)
 
     def _read_objects(self, request):
         previous = self._cached

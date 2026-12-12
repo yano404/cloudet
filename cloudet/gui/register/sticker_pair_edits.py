@@ -5,6 +5,7 @@ from functools import partial
 from PySide6.QtWidgets import QMessageBox
 
 from cloudet.data.files import project_writer
+from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.register.match_layout import LONG_PAIR_MM, PairSegment
 from cloudet.register.matching import edit_project_match
@@ -25,8 +26,8 @@ class StickerPairEdits:
         if distance > LONG_PAIR_MM and not self._confirm_distant_pair(distance):
             return
 
-        def outcome(edit):
-            pair = next(pair for pair in edit.after.used_pairs() if pair.photo == photo)
+        def outcome(matches):
+            pair = next(pair for pair in matches.used_pairs() if pair.photo == photo)
             prior = browser.pairing.segments.get(photo)
             before = "" if prior is None else f" (was {prior.distance_mm:.2f} mm)"
             return f"{photo} paired with the sticker {pair.distance_mm:.2f} mm away{before} · Undo"
@@ -74,22 +75,21 @@ class StickerPairEdits:
         try:
             with project_writer(browser.root):
                 require_browser_inputs(browser)
-                result = edit_project_match(browser.root, operation, photo, marker=sticker, reason=reason)
+                matches, restore = edit_project_match(browser.root, operation, photo, marker=sticker, reason=reason)
         except (OSError, ValueError) as error:
             self.window.status(f"Pair could not be changed. {error}", workspace="register")
             return
-        self.window.edit_history.remember("Sticker pair", browser.root, partial(self._undo, browser.root, result))
-        self.tab.after_stickers_saved(outcome(result))
-
-    def _undo(self, root, result):
-        result.undo(root)
-        self.tab.after_stickers_saved("Sticker pairing undone.")
-
+        self.window.edit_history.record(UndoRecord(
+            "Sticker pair", browser.root, restore,
+            lambda _result, _workspace: self.tab.after_stickers_saved("Sticker pairing undone."),
+        ))
+        self.tab.after_stickers_saved(outcome(matches))
 
 
-def _pair_outcome(operation, photo, edit):
+
+def _pair_outcome(operation, photo, matches):
     if operation == "exclude":
-        excluded = sum(pair.excluded for pair in edit.after.pairs)
+        excluded = sum(pair.excluded for pair in matches.pairs)
         return f"{photo}'s pair left out of Adjust ({excluded} left out) · Undo"
     result = "used again in Adjust" if operation == "include" else "unlinked"
     return f"{photo}'s pair {result} · Undo"

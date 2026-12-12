@@ -213,7 +213,6 @@ def test_matching_runs_off_the_window_thread(qtbot, face_view, monkeypatch):
     from threading import Event, get_ident
 
     from cloudet.gui.register import object_actions
-    from cloudet.register.matching import StickerMatchEdit
 
     window, browser = face_view
     main_thread = get_ident()
@@ -225,7 +224,7 @@ def test_matching_runs_off_the_window_thread(qtbot, face_view, monkeypatch):
         began.set()
         assert release.wait(10)
         matches = load_matches(root)
-        return StickerMatchEdit(matches, matches)
+        return matches, lambda _root: None
 
     monkeypatch.setattr(object_actions, "rematch_project", match)
     try:

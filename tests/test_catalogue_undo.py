@@ -25,7 +25,7 @@ def test_restores_one_face_while_keeping_the_next_edit(renamed):
     objects.face("side").decisions.excluded_scans["scan"] = FaceExclusion("separate surface")
     save_objects(root, objects)
 
-    restored = undo.apply(root)
+    restored = undo(root)
 
     assert restored.face("top").name == "Top"
     assert restored.face("side").decisions.excluded_scans == {"scan": FaceExclusion("separate surface")}
@@ -36,6 +36,6 @@ def test_refuses_to_restore_a_face_that_was_edited_again(renamed):
     edit_objects(root, "rename face", "top", "Top plate")
 
     with pytest.raises(ValueError, match="Face top changed"):
-        undo.apply(root)
+        undo(root)
 
     assert load_objects(root).face("top").name == "Top plate"

@@ -77,6 +77,8 @@ class MeasurePage(QWidget):
         layout.addWidget(self.browser)
         self.card = self._make_card()
         self._mount_panes()
+        window.catalogue_edits.subscribe("measure", self._restore_catalogue, fitted=self.faces.show_record,
+                                         reload_fit=self.faces.reload)
 
     def _make_card(self):
         panel = QWidget()
@@ -416,6 +418,11 @@ class MeasurePage(QWidget):
             self.faces.show_record(None)
         self._show_objects(objects)
         self._read_objects()
+
+    def _restore_catalogue(self, restored, _message):
+        self.apply_objects(restored.objects, refitting=restored.refit)
+        if restored.face is not None:
+            self.browser.choose_face(restored.face)
 
     def _show_objects(self, objects):
         self.objects = objects

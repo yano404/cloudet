@@ -1,20 +1,24 @@
 """Expose project edits through one chronological Undo history."""
 
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from functools import partial
+from pathlib import Path
 
 from PySide6.QtGui import QKeySequence
 
 
 @dataclass(frozen=True, eq=False)
-class EditEntry:
-    """One successful edit and the guarded command that can reverse it."""
+class UndoRecord:
+    """Reverse an edit within its project and update the view after restoration."""
 
     label: str
-    root: object
-    reverse: object
-    face: str | None = None
+    root: Path
+    apply: Callable
+    after_restore: Callable | None = None
+    scope: Hashable | None = None
     kind: object = None
+    background: bool = False
+    applicable: Callable[[], bool] | None = None
 
 
 class EditHistory:
@@ -22,47 +26,57 @@ class EditHistory:
 
     def __init__(self, window):
         self.window = window
-        self.entries = []
+        self.entries: list[UndoRecord] = []
         menu = window.menuBar().addMenu("Edit")
         self.action = menu.addAction("Undo", lambda: window.guard(self.undo, workspace=window.workspace))
         self.action.setShortcut(QKeySequence.Undo)
         self.action.setEnabled(False)
 
-    def remember(self, label, root, undo):
-        """Record the synchronous inverse of a successful edit."""
-        def reverse(finished):
-            undo()
-            finished()
-
-        self.remember_operation(label, root, reverse)
-
-    def remember_operation(self, label, root, reverse, *, face=None, kind=None):
-        """Record an inverse that reports when the reversal has been saved."""
-        self.entries.append(EditEntry(label, root, reverse, face, kind))
+    def record(self, edit: UndoRecord) -> None:
+        """Register the inverse of an edit that succeeded."""
+        self.entries.append(edit)
         self._update()
 
-    def for_face(self, identity):
-        """Find this face's latest inspection edit in the same chronological history."""
-        if identity is None:
-            return None
+    def latest(self, scope: Hashable) -> UndoRecord | None:
+        """Find the most recent edit affecting one selected part of the project."""
         root = self.window.project_state.view.root
-        return next((entry for entry in reversed(self.entries) if entry.root == root and entry.face == identity), None)
+        return next((entry for entry in reversed(self.entries) if entry.root == root and entry.scope == scope), None)
 
-    def undo(self, entry=None):
-        """Reverse a chosen edit, or the latest edit, until its save succeeds."""
+    def undo(self, entry: UndoRecord | None = None) -> None:
+        """Reverse the chosen edit and retire its command once restored."""
         if not self.entries:
             return
         entry = self.entries[-1] if entry is None else entry
         if entry not in self.entries:
             return
-        if entry.root == self.window.project_state.view.root:
-            self.window.files.require_editable()
-            entry.reverse(partial(self._finished, entry))
-        else:
+        window = self.window
+        if entry.root != window.project_state.view.root:
             self.entries.clear()
             self._update()
+            return
+        window.files.require_editable()
+        workspace = window.workspace
+        if entry.background:
+            status = f"Undoing {entry.label.lower()} …"
+            window.status_now(status, workspace=workspace)
+            window.run_steps(status, self._restore_steps(entry, workspace), workspace=workspace)
+        else:
+            result = entry.apply(entry.root)
+            self._restored(entry)
+            if entry.after_restore is not None:
+                entry.after_restore(result, workspace)
 
-    def _finished(self, entry):
+    def _restore_steps(self, entry, workspace):
+        try:
+            result = yield lambda: entry.apply(entry.root)
+        except (OSError, KeyError, ValueError) as error:
+            self.window.status(f"Undo could not be saved: {error}", workspace=workspace)
+            return
+        self._restored(entry)
+        if entry.after_restore is not None:
+            yield from entry.after_restore(result, workspace)
+
+    def _restored(self, entry):
         self.entries.remove(entry)
         self._update()
 
