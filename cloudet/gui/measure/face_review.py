@@ -51,8 +51,10 @@ class FaceReview(QWidget):
         if self.view is None:
             self._mount()
         self.heading.setText(title)
-        self.view.show(projection.surface, focus=self._selection)
-        self._selection = self.view.data.focus
+        key = projection.key_for(self._selection)
+        if key is None:
+            self._selection = None
+        self.view.show(projection.surface, focus=key)
         self.selection_changed.emit(*self.highlighted())
 
     def clear(self, message="Choose a face to compare its measured sources."):
@@ -78,13 +80,14 @@ class FaceReview(QWidget):
 
     def choose(self, key):
         """Publish the selected row's source or photo point to the main view."""
-        self._selection = key
+        selected = self._projection.choices.get(key) if self._projection is not None else None
+        self._selection = selected.identity if selected is not None else None
         self.selection_changed.emit(*self.highlighted())
 
     def highlighted(self):
         """Return the source and optional photogrammetry point selected in Review."""
         projection = self._projection
-        selected = projection.choices.get(self._selection) if projection is not None else None
+        selected = projection.choices.get(projection.key_for(self._selection)) if projection is not None else None
         return (None, None) if selected is None else (selected.source, selected.point)
 
     def _colour(self, key):

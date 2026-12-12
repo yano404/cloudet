@@ -224,11 +224,7 @@ class InspectionOperations:
         if source is not None and source.scan is not None:
             value = source.comparison
             reason = FaceExclusion("Excluded in Review", value.difference_mm, value.position_p)
-            face = self.page.objects.face(target.face)
-            found = self.page.face_search.result(face.id)
-            available = (*face.sources, *(found.sources if found is not None else ()))
-            mark = next((candidate.mark_key for candidate in available
-                         if candidate.kind == "mark" and candidate.label() == value.label), None)
+            mark = selection.identity.mark_key
             if mark is not None:
                 return self._run(exclude_mark, (mark,), "Mark plane excluded.", target=target)
             return self._run(exclude_scan, (source.scan, reason), "Scan excluded from this face.", target=target)

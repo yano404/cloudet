@@ -112,6 +112,30 @@ def test_review_source_stays_selected_when_returning_from_register(fitted, qtbot
     assert review.highlighted()[0].comparison.label == source.comparison.label
 
 
+def test_excluding_the_highlighted_source_does_not_highlight_its_replacement(tmp_path, qtbot):
+    from cloudet.data.object_faces import Face, Source
+    from cloudet.data.object_storage import save_objects
+    from cloudet.data.objects import Objects
+    from survey_testbed import placed_scan_project
+
+    clouds = placed_scan_project(tmp_path)
+    sources = [Source("pick", name, region=np.arange(len(points))) for name, points in clouds.items()]
+    save_objects(tmp_path, Objects(unassigned=[Face("panel", "Panel", sources=sources)]))
+    run_survey(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        qtbot.waitUntil(lambda: ("face", "panel") in page.browser.items and page.faces.record is not None)
+        page.browser.choose_face("panel")
+        review = show_review(page.faces, qtbot)
+        review.view.choose("source 0")
+        dict(review.commands("source 0"))["Exclude from this face"]()
+        qtbot.waitUntil(lambda: review.legend is not None and review.legend.count() == 2
+                        and not window.job_queue.sequence.busy)
+
+        assert review.highlighted() == (None, None)
+
+
 def test_assumed_error_is_saved_in_the_result(fitted, qtbot, monkeypatch):
     window, root, _ = fitted
 

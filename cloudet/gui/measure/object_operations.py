@@ -112,7 +112,9 @@ class ObjectOperations:
         elif kind == "face" and self.page.faces.record is not None and self.page.faces.record.is_current:
             edit = partial(move_measured_face_points, root, origin, target, self.page.faces.record, expected_version=version)
         else:
-            index = picked[0] if kind == "source" else None
+            index = picked[0].index_in(face.sources) if kind == "source" else None
+            if kind == "source" and index is None:
+                raise UserError("The source assignment changed. Select it again.")
             edit = partial(move_scan_sources, root, origin, target, source_index=index,
                            expected=tuple(map(source_to_record, face.sources)), expected_version=version)
         name = self.page.face_name(target)

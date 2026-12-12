@@ -15,6 +15,7 @@ from cloudet.gui.common.tree_updates import (
     append_tree_row, current_tree_key, expand_tree_parents, rebuild_tree, select_tree_key,
 )
 from cloudet.measure.review_sources import review_sources
+from cloudet.measure.source_identity import SourceIdentity
 
 
 def face_sources_text(face):
@@ -129,11 +130,11 @@ class MeasureBrowser(QTabWidget):
 
     def _face(self, parent, face):
         node = self._row(("face", face.id), face.name, face_sources_text(face), parent=parent)
-        ordered = sorted(enumerate(face.sources), key=lambda item: self.source_order(item[1].scan, item[1].label()))
-        for index, source in ordered:
+        ordered = sorted(face.sources, key=lambda source: self.source_order(source.scan, source.label()))
+        for source in ordered:
             title = source.label()
             flag = "no saved points" if source.kind == "pick" and source.point_count is None else ""
-            item = self._row(("source", face.id, index), title, flag, parent=node)
+            item = self._row(("source", face.id, SourceIdentity.attached(source)), title, flag, parent=node)
             set_scan_dot(item, source.scan, self.colour)
         if face.photo:
             self._row(("photogrammetry", face.id), f"photogrammetry · {len(face.photo)} points", parent=node)
@@ -162,8 +163,8 @@ class MeasureBrowser(QTabWidget):
             group.setText(1, "⚠ sources disagree" if disagrees else face_sources_text(face))
             group.setForeground(1, test_colour("suspect" if disagrees else "ok"))
             group.setToolTip(1, face_sources_text(face))
-            for index, source in enumerate(face.sources):
-                item = self.items.get(("source", face.id, index))
+            for source in face.sources:
+                item = self.items.get(("source", face.id, SourceIdentity.attached(source)))
                 if item is not None:
                     self._flag_source(item, source.label(), labels, fitted, warnings,
                                       missing=source.kind == "pick" and source.point_count is None)

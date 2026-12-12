@@ -472,7 +472,9 @@ class MeasurePage(QWidget):
                 title = self.face_name(face.id)
                 text = f"{title}\n{face_sources_text(face)}"
                 if kind == "source":
-                    text += "\n" + face.sources[key[1]].label()
+                    index = key[1].index_in(face.sources)
+                    if index is not None:
+                        text += "\n" + face.sources[index].label()
         self.browser.show_card(text.partition("\n")[0])
         self.selection.setText(text)
         self.selection.setVisible(bool(text) and face is None)

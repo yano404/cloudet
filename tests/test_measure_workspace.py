@@ -106,8 +106,10 @@ def test_sources_keep_catalogue_order_after_a_round_trip(project, qtbot):
 
 
 def test_scan_source_has_the_catalogue_colour(measuring):
+    from cloudet.measure.source_identity import SourceIdentity
+
     browser = measuring.measure_page.browser
-    source = browser.items["source", "top", 0]
+    source = browser.items["source", "top", SourceIdentity("pick", "a")]
     pixmap = source.icon(0).pixmap(11, 11).toImage()
 
     assert pixmap.pixelColor(5, 5).name() == measuring.placed_view.colour("a")

@@ -10,7 +10,8 @@ from cloudet.core.surface_review import (
 )
 from cloudet.core.surface_sections import bin_medians_dense
 from cloudet.measure.face_block_fit import BLOCK_WIDTH_MM
-from cloudet.measure.review_sources import review_sources
+from cloudet.measure.review_sources import ReviewSource, review_sources
+from cloudet.measure.source_identity import SourceIdentity
 
 
 REVIEW_CELL_MM = BLOCK_WIDTH_MM / 8  # Subdivide the independent fit blocks for display.
@@ -21,9 +22,13 @@ class ReviewSourceSelection:
     """An item in the legend and the scan or photo point selected by it."""
 
     key: str
-    title: str
-    source: object = None
-    point: str | None = None
+    identity: SourceIdentity
+    source: ReviewSource | None = None
+
+    @property
+    def point(self):
+        """Return the photo point when this row represents one observation."""
+        return self.identity.photo
 
 
 @dataclass(frozen=True)
@@ -32,6 +37,10 @@ class ReviewProjection:
 
     surface: SurfaceReview
     choices: dict[str, ReviewSourceSelection]
+
+    def key_for(self, identity):
+        """Find the present legend row for a previously selected input."""
+        return next((choice.key for choice in self.choices.values() if choice.identity == identity), None)
 
 
 def _words(difference, sigma, probability):
@@ -46,10 +55,10 @@ def _words(difference, sigma, probability):
     return " · ".join(parts)
 
 
-def _scan_entry(row, surface, fitted):
+def _scan_entry(row, surface, fitted, identity):
     key = f"source {row.index}"
     title = row.scan
-    choice = ReviewSourceSelection(key, title, row)
+    choice = ReviewSourceSelection(key, identity, row)
     values = row.comparison
     heights = fitted.plane.signed_distances(surface.xyz)
     words = _words(values.difference_mm, values.sigma_mm, values.position_p)
@@ -67,7 +76,7 @@ def _photo_entries(row, residuals):
             continue
         key = f"photogrammetry {point.name}"
         description = _words(point.difference_mm, point.sigma_mm, point.p)
-        choice = ReviewSourceSelection(key, point.name, row, point.name)
+        choice = ReviewSourceSelection(key, SourceIdentity.photo_point(point.name), row)
         entry = ReviewLegendEntry(key, description, "Photo point with the sticker thickness accounted for.",
                             point.disagrees, label=point.name)
         yield choice, entry, np.column_stack((observed.uv, [point.difference_mm]))
@@ -79,14 +88,14 @@ def _items(record, identity, fitted, residuals):
         if row.scan is None:
             yield from _photo_entries(row, residuals)
         elif row.index in residuals.scan_points:
-            yield _scan_entry(row, residuals.scan_points[row.index], fitted)
+            yield _scan_entry(row, residuals.scan_points[row.index], fitted, residuals.source_keys[row.index])
     # Also draw assigned points whose photogrammetry plane could not be tested.
     tested = {point.name for row in rows for point in row.comparison.points}
     for name, points in residuals.photo_points.items():
         if name in tested:
             continue
         key = f"photogrammetry {name}"
-        yield (ReviewSourceSelection(key, name, point=name),
+        yield (ReviewSourceSelection(key, SourceIdentity.photo_point(name)),
                ReviewLegendEntry(key, "no test", "Assigned photo point", label=name),
                np.column_stack((points.uv, fitted.plane.signed_distances(points.xyz))))
 

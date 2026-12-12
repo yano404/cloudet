@@ -1,7 +1,7 @@
 """Make a face-on residual map using the points in its saved estimate."""
 
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -19,6 +19,7 @@ from cloudet.measure.face_source_points import points_digest, read_source_points
 from cloudet.measure.measure_records import RecordedFace
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.review_sources import review_sources
+from cloudet.measure.source_identity import SourceIdentity
 from cloudet.measure.survey_solution import identify_adjustment
 
 
@@ -47,6 +48,7 @@ class FaceResiduals:
     photo_points: dict[str, ReviewPoints]
     has_scan_residuals: bool
     point_residuals_mm: np.ndarray
+    source_keys: dict[int, SourceIdentity] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,7 @@ class FaceSamples:
     fitted: RecordedFace
     scans: dict[int, np.ndarray]
     photos: dict[str, np.ndarray]
+    source_keys: dict[int, SourceIdentity]
 
     def residual_field(self):
         """Bin signed distances in the same local coordinates as the saved fit."""
@@ -95,7 +98,7 @@ def _scan_points(project, face, snapshot, wanted, reads):
         raise InvalidMeasurement("The face's saved scans are unavailable.")
     clouds = {scan.id: resolve_cloud_path(project, scan) for scan in scans.enabled()}
     transforms = snapshot.pose.transforms
-    points = {}
+    points, keys = {}, {}
     for source in face.sources:
         digests = wanted.get((source.scan, source.label()))
         if not digests or source.scan not in transforms:
@@ -103,10 +106,12 @@ def _scan_points(project, face, snapshot, wanted, reads):
         local = read_source_points(project, source, clouds, reads)
         matches = digests.get(points_digest(local))
         if matches:
-            points[matches.popleft()] = transform_rows(transforms[source.scan], local)
+            index = matches.popleft()
+            points[index] = transform_rows(transforms[source.scan], local)
+            keys[index] = SourceIdentity.attached(source)
     if any(indices for digests in wanted.values() for indices in digests.values()):
         raise InvalidMeasurement("The face's points changed. Measure the face again.")
-    return points
+    return points, keys
 
 
 def _photo_points(project, snapshot, names):
@@ -136,9 +141,9 @@ def _saved_points(project, record, face_id):
                      if face.id == face_id), None)
         if face is None:
             raise InvalidMeasurement("The face was removed.")
-        scan_points = _scan_points(project, face, snapshot, wanted, reads) if wanted else {}
+        scan_points, keys = _scan_points(project, face, snapshot, wanted, reads) if wanted else ({}, {})
         photo_points = _photo_points(project, snapshot, tuple(dict.fromkeys((*photo_names, *face.photo))))
-    return scan_points, photo_points
+    return scan_points, photo_points, keys
 
 
 def _review_points(points, frame):
@@ -154,8 +159,8 @@ def read_face_samples(project, record, face_id) -> FaceSamples | None:
     face = record.face(face_id)
     if face is None or face.plane is None or face.chart is None:
         return None
-    scans, photos = _saved_points(project, record, face_id)
-    return FaceSamples(face, scans, photos) if scans or photos else None
+    scans, photos, keys = _saved_points(project, record, face_id)
+    return FaceSamples(face, scans, photos, keys) if scans or photos else None
 
 
 def read_face_residuals(project, record, face_id) -> FaceResiduals | None:
@@ -168,4 +173,4 @@ def read_face_residuals(project, record, face_id) -> FaceResiduals | None:
     return FaceResiduals(field.mean_mm, field.u_edges_mm, field.v_edges_mm, BLOCK_WIDTH_MM,
                          {index: _review_points(xyz, frame) for index, xyz in samples.scans.items()},
                          {name: _review_points(xyz, frame) for name, xyz in samples.photos.items()},
-                         bool(samples.scans), field.point_residuals_mm)
+                         bool(samples.scans), field.point_residuals_mm, samples.source_keys)
