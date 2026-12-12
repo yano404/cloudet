@@ -134,3 +134,38 @@ def test_menu_undo_uses_the_order_of_register_and_measure_edits(findings, qtbot)
     wait_for_result(qtbot, lambda: page.object_reads.wanted is None and page.attachment_reads.wanted is None
                     and page.faces.record_reads.wanted is None and not window.job_queue.sequence.busy)
     assert load_objects(root).face("right").name == "Right"
+
+
+def test_approving_a_face_restores_the_remaining_individual_finding(tmp_path, qtbot, monkeypatch):
+    from dataclasses import replace
+
+    from cloudet.data.settings import load_settings, save_settings
+    from cloudet.measure.inspection import group_scan_issues
+
+    opposing_faces_project(tmp_path)
+    settings = load_settings(tmp_path)
+    save_settings(tmp_path, replace(settings, rules=replace(settings.rules, inspect_scan_faces=2)))
+    run_survey(tmp_path)
+    patch = FacePatch(np.ones((1, 1), dtype=bool), np.array([-200., 0.]), np.array([-200., 200.]), .2, .5)
+    issues = (InspectionIssue(IssueKind.SCAN, ("left",), "scan", .25, .001),
+              InspectionIssue(IssueKind.SCAN, ("right",), "scan", .25, .001),
+              InspectionIssue(IssueKind.PATCH, ("left",), patch=patch))
+    initial = InspectionResult(group_scan_issues(issues, 2), individual=issues)
+    monkeypatch.setattr(inspection_operations, "inspect_faces", lambda *_, **__: initial)
+
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        page.stages.buttons[MeasureStage.INSPECT].click()
+        panel = page.inspection.panel
+        qtbot.waitUntil(lambda: panel.issues.count() == 2)
+        assert panel.issues.item(0).data(Qt.UserRole).kind is IssueKind.REPEATED
+        panel.issues.setCurrentRow(1)
+        assert page.selected_face == "left"
+
+        panel.buttons["accept"].click()
+        qtbot.waitUntil(lambda: panel.issues.count() == 1 and panel.issues.isEnabled()
+                        and panel.issues.item(0).data(Qt.UserRole).kind is IssueKind.SCAN)
+        assert panel.issues.item(0).data(Qt.UserRole).faces == ("right",)
+        assert load_objects(tmp_path).face("left").decisions.approved is not None
+        assert load_objects(tmp_path).face("right").decisions.approved is None

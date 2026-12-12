@@ -60,14 +60,20 @@ def test_paired_stickers_show_a_link_without_saving(catalogue):
     assert not load_objects(window.project_state.view.root).face("front").sources
 
 
-def choose_menu(qtbot, window, point, mouse_button, text):
-    from PySide6.QtWidgets import QApplication
-
+def choose_menu(qtbot, window, point, mouse_button, text, *, before_command=None):
     viewport = window.view3d.plotter
     QTest.mouseClick(viewport, mouse_button, pos=screen_point(viewport, point))
+    run_open_menu(qtbot, text, before_command)
+
+
+def run_open_menu(qtbot, text, before_command):
+    from PySide6.QtWidgets import QApplication
+
     qtbot.waitUntil(lambda: QApplication.activePopupWidget() is not None)
     menu = QApplication.activePopupWidget()
     command = next(action for action in menu.actions() if action.text() == text)
+    if before_command is not None:
+        before_command()
     command.trigger()
     menu.close()
 
@@ -279,3 +285,40 @@ def test_measure_removes_a_mark_plane_through_the_same_menu(qtbot, assigned_meas
     face = load_objects(project).face("front")
     assert ("a", 1) in face.decisions.excluded_marks
     assert not any(source.mark_key == ("a", 1) for source in face.sources)
+
+
+@pytest.mark.parametrize("workspace", ["register", "measure"])
+def test_an_open_assignment_menu_rejects_a_changed_mark_plane(qtbot, measure_mark, workspace):
+    from cloudet.core.plyio import read_ply_xyz
+    from cloudet.mark.plane_model import ProjectModel
+    from cloudet.mark.plane_repository import DiskPlaneRepository
+
+    window, project, point = measure_mark
+    if workspace == "register":
+        window.set_workspace("register")
+        objects = window.register_panes.objects_tab
+        wait_for_result(qtbot, lambda: objects.reads.wanted is None)
+        objects.tree.setCurrentItem(objects.items["face", "front"])
+    def rename_in_mark():
+        model = ProjectModel(DiskPlaneRepository(project, points_for=lambda scan: read_ply_xyz(project / f"{scan}.ply")))
+        model.open_scan("a")
+        model.update_plane(1, name="Revised panel")
+        model.save()
+
+    messages = []
+    window.statusBar().messageChanged.connect(messages.append)
+    command = "Add this Mark plane to Frame › Front"
+    if workspace == "register":
+        choose_menu(qtbot, window, point, Qt.RightButton, command, before_command=rename_in_mark)
+    else:
+        from cloudet.gui.measure.scene import SceneItem, SceneItemKind
+
+        viewport = window.view3d.plotter
+        scene = window.measure_page.placed.content
+        mark = SceneItem(SceneItemKind.MARK_PLANE, "a", 1)
+        scene.on_context(mark, viewport.mapToGlobal(screen_point(viewport, point)))
+        run_open_menu(qtbot, command, rename_in_mark)
+    refusal = "The object scene changed" if workspace == "register" else "The Mark plane has changed"
+    wait_for_result(qtbot, lambda: any(refusal in message for message in messages))
+
+    assert not any(source.mark_key == ("a", 1) for source in load_objects(project).face("front").sources)

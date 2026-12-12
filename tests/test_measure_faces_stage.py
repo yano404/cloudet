@@ -153,3 +153,51 @@ def test_inspection_keeps_the_previous_count_while_checking_found_faces(tmp_path
         finally:
             release.set()
         qtbot.waitUntil(lambda: page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · done")
+
+
+def test_cancelling_after_the_first_preview_keeps_the_saved_acquisition(tmp_path, qtbot, monkeypatch):
+    from cloudet.data.face_acquisition import face_acquisition_path
+    from cloudet.data.object_faces import Face
+    from cloudet.data.object_storage import save_objects
+
+    photogrammetry_search_project(tmp_path)
+    acquire = face_search.find_faces
+    acquire(tmp_path, cancelled=lambda: False, progress=lambda *_: None)
+    saved = face_acquisition_path(tmp_path, "placed")
+    before = saved.read_bytes()
+    objects = load_objects(tmp_path)
+    objects.add_face(Face("other", "Other"), "fixture")
+    save_objects(tmp_path, objects)
+    run_survey(tmp_path)
+    first, release = Event(), Event()
+
+    def pause_after_one(root, *, progress, **options):
+        def report(count, total):
+            progress(count, total)
+            if count == 1:
+                first.set()
+                assert release.wait(10)
+        return acquire(root, progress=report, **options)
+
+    monkeypatch.setattr(face_search, "find_faces", pause_after_one)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        qtbot.waitUntil(page.stages.find.isEnabled)
+        find_button = page.stages.find if page.stages.find.isVisible() else page.stages.find_again
+        try:
+            find_button.click()
+            qtbot.waitUntil(first.is_set)
+            page.stages.buttons[MeasureStage.INSPECT].click()
+            assert not page.inspection.panel.buttons["accept"].isEnabled()
+            assert page.stages.cancel.isEnabled()
+            page.stages.cancel.click()
+        finally:
+            release.set()
+        page.stages.buttons[MeasureStage.FACES].click()
+        qtbot.waitUntil(lambda: not page.stages.cancel.isVisible() and page.stages.find.isEnabled())
+        qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.is_current
+                        and not window.job_queue.sequence.busy)
+
+        assert saved.read_bytes() == before
+        assert tuple(load_face_acquisition(tmp_path, "placed").faces) == ("top",)

@@ -1,6 +1,7 @@
 """Select planes and resolve duplicate sticker names in the scan view."""
 
 from dataclasses import replace
+from threading import Event
 
 import numpy as np
 import pytest
@@ -23,17 +24,16 @@ pytestmark = pytest.mark.rendering
 CENTRES = ((-45., 0., 12.), (45., 0., 12.08))
 
 
-def write_mark_scene(root):
-    """Create two separated, sampled flat patches that can be merged."""
+def write_mark_scene(root, centres=CENTRES):
+    """Create separated, sampled flat patches that can be merged."""
     axis = np.linspace(-24.0, 24.0, 41)
     u, v = (values.ravel() for values in np.meshgrid(axis, axis))
     generator = np.random.default_rng(11)
-    for side, position in enumerate(CENTRES):
+    patches = []
+    for centre in centres:
         normal = generator.normal(0., 0.003, len(u))
-        patch = np.column_stack((u, v, normal)) + position
-        if side == 0:
-            first = patch
-    cloud = np.vstack((first, patch))
+        patches.append(np.column_stack((u, v, normal)) + centre)
+    cloud = np.vstack(patches)
     write_ply_xyz(root / "sample.ply", cloud)
     save_scans(root, ScanSet([Scan("sample", "sample.ply", fixed=True)]))
     defaults = CloudetSettings()
@@ -41,10 +41,10 @@ def write_mark_scene(root):
     return len(u)
 
 
-def add_mark_regions(mark, count, name=None):
-    """Set fits of the two patches, optionally with a sticker on each."""
+def add_mark_regions(mark, count, name=None, *, centres=CENTRES, first=0):
+    """Set patch fits, optionally with a sticker on each."""
     model = mark.window().project_state.mark
-    for plane, centre in enumerate(CENTRES):
+    for plane, centre in enumerate(centres, start=first):
         points = np.arange(plane * count, (plane + 1) * count)
         geometry = {"normal": [0., 0., 1.], "d": -centre[2], "threshold_mm": 0.03, "mad_sigma_mm": 0.003,
                     "n_points": count, "status": "ok", "inlier_local": np.arange(count)}
@@ -57,13 +57,14 @@ def add_mark_regions(mark, count, name=None):
 
 
 @pytest.fixture
-def mark_scene(tmp_path, qtbot):
-    count = write_mark_scene(tmp_path)
+def mark_scene(tmp_path, qtbot, request):
+    centres = getattr(request, "param", CENTRES)
+    count = write_mark_scene(tmp_path, centres)
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("mark")
         page = window.mark_page
         wait_for_result(qtbot, lambda: page.state.open_scan == "sample" and page.state.base_display_xyz is not None)
-        add_mark_regions(page, count)
+        add_mark_regions(page, count, centres=centres)
         wait_for_result(qtbot, lambda: page.face.has_current_map, timeout=5_000)
         plotter = window.view3d.plotter
         plotter.camera_position = [(0., 0., 310.), (0., 0., 12.), (0., 1., 0.)]
@@ -207,3 +208,63 @@ def test_a_failed_opening_can_be_retried(qtbot, failed_opening):
     wait_for_result(qtbot, failed_opening.browser.merge_btn.isEnabled, timeout=5_000)
 
     assert "max opening" in label.text()
+
+
+def test_the_same_sticker_name_warns_only_within_one_scan(tmp_path, qtbot):
+    count = write_mark_scene(tmp_path)
+    scans = ScanSet([Scan("sample", "sample.ply", fixed=True), Scan("other", "sample.ply")])
+    save_scans(tmp_path, scans)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("mark")
+        page = window.mark_page
+        wait_for_result(qtbot, lambda: page.state.base_display_xyz is not None)
+        add_mark_regions(page, count, "S001", centres=CENTRES[:1])
+        window.project_state.mark.save()
+        page.scans.open_scan("other")
+        wait_for_result(qtbot, lambda: page.state.open_scan == "other" and page.face.has_current_map is False
+                        and page.state.base_display_xyz is not None)
+        add_mark_regions(page, count, "S001", centres=CENTRES[:1])
+
+        def warnings():
+            return [button.text() for button in window.statusBar().findChildren(QToolButton)
+                    if button.isVisible() and "stickers named" in button.text()]
+
+        assert not warnings()
+        add_mark_regions(page, count, "S001", centres=CENTRES[1:], first=1)
+
+        wait_for_result(qtbot, lambda: warnings() == ["2 stickers named S001 in other"])
+
+
+@pytest.mark.parametrize("mark_scene", [(*CENTRES, (0., 72., 13.5))], indirect=True)
+def test_merge_uses_the_replacement_selection_after_a_late_opening(qtbot, mark_scene, monkeypatch):
+    from cloudet.gui.mark import merge_preview
+
+    calculate = merge_preview.measure_openings
+    ready, release = Event(), Event()
+
+    def pause_larger_opening(cloud, supports, cancelled):
+        if len(supports) != 3:
+            return calculate(cloud, supports, cancelled)
+        result = calculate(cloud, supports)
+        ready.set()
+        assert release.wait(10)
+        return result
+
+    monkeypatch.setattr(merge_preview, "measure_openings", pause_larger_opening)
+    model = mark_scene.window().project_state.mark
+    try:
+        model.select_planes({0, 1, 2}, 0)
+        wait_for_result(qtbot, ready.is_set)
+        model.select_planes({0, 1}, 0)
+        assert not mark_scene.browser.merge_btn.isEnabled()
+    finally:
+        release.set()
+    wait_for_result(qtbot, mark_scene.browser.merge_btn.isEnabled)
+    assert mark_scene.merge_preview.result.maximum.distance_mm == pytest.approx(.08, abs=.005)
+
+    def unexpected_confirmation(_dialog):
+        pytest.fail("the opening of the removed plane was used for confirmation")
+
+    monkeypatch.setattr(mark_scene.window().dialogs, "run", unexpected_confirmation)
+    mark_scene.browser.merge_btn.click()
+    assert tuple(plane["id"] for plane in mark_scene.edits.planes) == (0, 2)

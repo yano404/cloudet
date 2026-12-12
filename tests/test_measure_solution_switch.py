@@ -122,10 +122,11 @@ def test_failed_switch_can_recalculate_from_try_again(measured, qtbot, monkeypat
     qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "second")
 
 
-def test_previous_width_stays_visible_until_the_new_fit_is_ready(measured, qtbot, monkeypatch):
+@pytest.fixture
+def measuring_another_solution(measured, qtbot, monkeypatch):
     window, _, _ = measured
     page = window.measure_page
-    page.choose_stage(MeasureStage.BUILD)
+    page.stages.buttons[MeasureStage.BUILD].click()
     begin, release = Event(), Event()
     original = face_details.refit_after_switch
 
@@ -136,19 +137,52 @@ def test_previous_width_stays_visible_until_the_new_fit_is_ready(measured, qtbot
 
     monkeypatch.setattr(face_details, "refit_after_switch", pause)
     try:
-        window.set_workspace("register")
-        panes = window.register_panes
-        panes.tabs.setCurrentWidget(panes.solutions_tab.page)
-        panes.solutions_tab.radios["s0002"].click()
-        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
-        window.set_workspace("measure")
+        _choose(window, qtbot, "s0002")
         qtbot.waitUntil(begin.is_set)
-        assert page.assembly.retained
-        assert page.assembly.dimensions.table.rowCount() == 1
-        assert not page.assembly.dimensions.table.isEnabled()
+        yield measured, release.set
     finally:
         release.set()
-    qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "second")
+        qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "second")
+
+
+def test_previous_width_stays_visible_until_the_new_fit_is_ready(measuring_another_solution):
+    (window, _, _), _resume = measuring_another_solution
+    page = window.measure_page
+
+    assert page.assembly.retained
+    assert page.assembly.dimensions.table.rowCount() == 1
+    assert not page.assembly.dimensions.table.isEnabled()
+
+
+def test_build_uses_only_the_new_measurement_for_export(measuring_another_solution, qtbot, monkeypatch):
+    import json
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    (window, root, previous), resume = measuring_another_solution
+    width = json.loads(previous.read_text())["body"]["assembly"]["measurements"][0]["value"]
+    assembly = window.measure_page.assembly
+    target = root / "current-geometry.json"
+    monkeypatch.setattr(window.dialogs, "save_file", lambda *_: str(target))
+
+    assert not assembly.build.load_recipe.isEnabled()
+    assert not assembly.dimensions.export.isEnabled()
+    assembly.build.load_recipe.click()
+    assembly.dimensions.export.click()
+    assert not target.exists()
+
+    resume()
+    qtbot.waitUntil(assembly.build.load_recipe.isEnabled)
+    window.dockset.raise_("measure_dimensions")
+    table = assembly.dimensions.table
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualItemRect(table.item(0, 0)).center())
+    assert assembly.dimensions.export.isEnabled()
+    assembly.dimensions.export.click()
+    qtbot.waitUntil(lambda: target.is_file() and not window.job_queue.sequence.busy)
+
+    exported, = json.loads(target.read_text())["body"]["measures"]
+    assert exported["value"] == pytest.approx(width + 1, abs=1e-5)
 
 
 def test_current_solution_heading_names_the_previous_one(measured, qtbot):

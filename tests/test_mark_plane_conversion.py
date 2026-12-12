@@ -409,3 +409,40 @@ def test_face_export_cannot_replace_scan_records(tmp_path, capsys, flags):
     assert main(["evaluate-faces", str(tmp_path), *flags, "--json", str(destination)]) == 1
     assert "outside the project records" in capsys.readouterr().err
     assert destination.read_bytes() == original
+
+
+def test_reexport_retains_the_rounded_sticker_decision(repeated_marker_names):
+    from dataclasses import replace
+
+    from cloudet.data.markers import load_markers, save_markers
+    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+    from cloudet.mark.sticker_table import export_markers, sticker_table
+
+    root = repeated_marker_names
+    for number in (0, 1):
+        legacy = scan_dir(root, "a") / "groups" / f"group_{number:03d}.json"
+        saved_group = json.loads(legacy.read_text())
+        circle = saved_group["fit"]["circles"][0]
+        circle.update(reasons=["circular_feature"], status="ok")
+        circle["dot"]["n_dot"] = 60
+        legacy.write_text(json.dumps(saved_group))
+    markers = load_markers(root)
+    first = replace(markers.observations[0], xyz=(.0000005, 0., .15), normal=(0., 0., 1.),
+                    face_xyz=(0., 0., 0.), offset_mm=.15, use=False, note="same/cir0; kept out by hand")
+    assert first.has_dot_point() and first.dot_point_error() is None
+    save_markers(root, replace(markers, observations=[first, *markers.observations[1:]]))
+    pair = MatchPair("P1", "S001", (0., 0., .15), fixed=True, excluded=True, note="reviewed")
+    matches = save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3)), [pair], 2.))
+    before = matches.read_bytes()
+
+    convert_mark_planes(root)
+    _, merged = sticker_table(root, ("a",), {})
+    export_markers(root, merged)
+
+    by_name = {row.marker: row for row in load_markers(root).observations}
+    assert by_name["S001"].circle_key == ("a", 0, 0)
+    assert not by_name["S001"].use
+    assert by_name["S001"].note.endswith("; kept out by hand")
+    assert by_name["S002"].circle_key == ("a", 1, 0)
+    assert by_name["S002"].use
+    assert matches.read_bytes() == before

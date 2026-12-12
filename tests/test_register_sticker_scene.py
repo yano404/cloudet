@@ -46,19 +46,22 @@ def pairing_project(objects_root):
     return project
 
 
+def show_front_pair_view(window, qtbot):
+    tab(window.register_panes.tabs, "Objects")
+    browser = window.register_panes.objects_tab
+    wait_for_result(qtbot, lambda: browser.reads.wanted is None and browser.scene_actions.browser is not None)
+    browser.tree.setCurrentItem(browser.items["face", "front"])
+    wait_for_result(qtbot, lambda: window.placed_view.reads.wanted is None)
+    plotter = window.view3d.plotter
+    plotter.camera_position = [(110., 120., 44.), (110., 120., 30.), (0., 1., 0.)]
+    plotter.reset_camera_clipping_range()
+    return browser
+
+
 @pytest.fixture
 def face_view(qtbot, pairing_project):
     with open_window(qtbot, pairing_project) as window:
-        tab(window.register_panes.tabs, "Objects")
-        browser = window.register_panes.objects_tab
-        wait_for_result(qtbot, lambda: browser.reads.wanted is None and browser.scene_actions.browser is not None)
-        browser.tree.setCurrentItem(browser.items["face", "front"])
-        wait_for_result(qtbot, lambda: window.placed_view.reads.wanted is None)
-        xyz = (110., 120., 30.)
-        plotter = window.view3d.plotter
-        plotter.camera_position = [(110., 120., 44.), xyz, (0., 1., 0.)]
-        plotter.reset_camera_clipping_range()
-        yield window, browser
+        yield window, show_front_pair_view(window, qtbot)
 
 
 def link_stroke(window):
@@ -233,3 +236,39 @@ def test_matching_runs_off_the_window_thread(qtbot, face_view, monkeypatch):
     finally:
         release.set()
     wait_for_result(qtbot, lambda: "points matched" in window.statusBar().currentMessage())
+
+
+def test_pair_confirmation_cannot_save_after_the_photo_moves(qtbot, face_view, pairing_project, monkeypatch):
+    window, _ = face_view
+    before = load_matches(pairing_project)
+    prompts = []
+
+    def move_point_before_reply(dialog):
+        prompts.append(dialog.text())
+        photo = load_photogrammetry(pairing_project)
+        photo.points = [replace(point, xyz=tuple(np.asarray(point.xyz) + (0., .5, 0.)))
+                        if point.name == "P1" else point for point in photo.points]
+        save_photogrammetry(pairing_project, photo)
+        return QMessageBox.Yes
+
+    monkeypatch.setattr(window.dialogs, "run", move_point_before_reply)
+    click(window, ObjectTargetKind.PHOTO, "P1")
+    distant = ObjectTarget(ObjectTargetKind.STICKER, "S3")
+    wait_for_result(qtbot, lambda: any(target.key == distant for target in window.placed_view.content.targets))
+    click(window, ObjectTargetKind.STICKER, "S3")
+    wait_for_result(qtbot, lambda: "The object scene changed" in window.status_message(workspace="register"))
+
+    assert prompts == ["This sticker is 3.5 mm away. Pair anyway?"]
+    assert load_matches(pairing_project) == before
+
+    assert window.close()
+    with open_window(qtbot, pairing_project) as current_window:
+        show_front_pair_view(current_window, qtbot)
+        monkeypatch.setattr(current_window.dialogs, "run", lambda _dialog: QMessageBox.Yes)
+        click(current_window, ObjectTargetKind.PHOTO, "P1")
+        wait_for_result(qtbot, lambda: any(target.key == distant for target in current_window.placed_view.content.targets))
+        click(current_window, ObjectTargetKind.STICKER, "S3")
+        wait_for_result(qtbot, lambda: any(pair.marker == "S3" for pair in load_matches(pairing_project).used_pairs()))
+
+    pair, = load_matches(pairing_project).used_pairs()
+    assert (pair.marker, pair.fixed, pair.distance_mm) == ("S3", True, pytest.approx(2.96))

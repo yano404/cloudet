@@ -139,3 +139,54 @@ def test_previous_connections_are_disabled_until_precheck_finishes(qtbot, networ
     choose_line(connection, pair)
     assert window.project_state.overlap is None
     wait_for_result(qtbot, connection.diagram.isEnabled)
+
+
+def test_another_overlap_at_the_same_positions_replaces_a_late_review(qtbot, overlap_root, monkeypatch):
+    from dataclasses import replace
+    from threading import Event
+
+    from cloudet.data.scans import load_scans, save_scans
+    from cloudet.data.settings import load_settings
+    from cloudet.register import overlap_review
+    from cloudet.register.overlaps import compute_edges
+    from cloudet.register.results import adjust_project
+    from register_testbed import open_window
+
+    scans = load_scans(overlap_root)
+    scans.scans.append(replace(scans.get("b"), id="c"))
+    save_scans(overlap_root, scans)
+    settings = load_settings(overlap_root).registration
+    compute_edges(overlap_root, settings)
+    adjust_project(overlap_root, settings)
+    started, release = Event(), Event()
+    calculate = overlap_review.face_review
+
+    def hold_first(root, look, *arguments, **options):
+        result = calculate(root, look, *arguments, **options)
+        if look.target == "b":
+            started.set()
+            assert release.wait(10)
+        return result
+
+    monkeypatch.setattr(overlap_review, "face_review", hold_first)
+    with open_window(qtbot, overlap_root) as window:
+        panes = window.register_panes
+        connections = panes.summary.connections
+        second = ("a", "c")
+        wait_for_result(qtbot, lambda: frozenset(second) in connections.diagram.edges)
+        panes.summary.widget.ensureWidgetVisible(connections)
+        try:
+            choose_line(connections, ("a", "b"))
+            wait_for_result(qtbot, lambda: panes.card_table.rowCount() > 0)
+            panes.card_table.selectRow(0)
+            wait_for_result(qtbot, started.is_set)
+            choose_line(connections, second)
+            assert "a ↔ c" in connections.note.text()
+        finally:
+            release.set()
+        wait_for_result(qtbot, lambda: panes.card_table.rowCount() > 0 and "a → c" in panes.card.toolTip())
+
+        panes.card_table.selectRow(0)
+        wait_for_result(qtbot, lambda: panes.face_review.current)
+        assert panes.face_review.what() == "face A of a–c"
+        assert panes.table.selected_keys() == [("overlap", *second)]
