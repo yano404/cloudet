@@ -36,3 +36,24 @@ An adjustment records the inputs and exclusions that produced it, including the 
 - `gui.common` provides shared presentation and interaction. `gui.mark`, `gui.register` and `gui.measure` own their workspace-specific views and actions.
 
 For API entry points, start with [Core](../api/core.md), [Data](../api/data.md), [Mark](../api/mark.md), [Register](../api/register.md) or [Measure](../api/measure.md). See [Getting Started](../getting-started.md#running-the-full-test-suite) for offscreen tests.
+
+## Window ownership
+
+| Owner | State |
+|---|---|
+| Project window | One project view, the shared menus, active workspace, dock layouts, one placed viewport and one worker queue |
+| Project state | Published settings, scans, active pose, unsaved adjustment, selection keys and request identities |
+| Workspace | The current edit or selection, its dock contents and its presentation of the shared viewport |
+| Job queue | Running workers, requests waiting for a lane, delivery guards and recent results keyed by their inputs |
+| Mac preferences | Display and performance settings for this Mac, independent of project files |
+
+A **scan** is a point cloud in its exported frame. A device **position** groups scans taken from one setup. An **adjustment** estimates poses from observations, and a saved **solution** records that adjustment and its inputs. A measured **object** has named **faces**. Each face has one or more **sources**, such as a marked plane, photo points or a set of picked scan points. A survey result records the geometry, uncertainty and construction made from those sources.
+
+## Choosing a work boundary
+
+| Use | When to use it |
+|---|---|
+| `window.guard` | A user action that reads or edits on the GUI thread. It reports refusals at the window boundary and blocks conflicting input during an edit. |
+| `job_queue.submit` | A named background calculation started by an explicit action, such as Adjust or Compare. Results are adopted only for the requested input revisions. |
+| `job_queue.latest` | A read or calculation driven by a changing selection. Each lane holds only the newest waiting request and validates it again on delivery. |
+| `window.run_steps` and `WorkSequence` | An edit that waits for dependent computations or dialogs. The generator yields each worker step and resumes on the GUI thread with input ownership and revision checks. |

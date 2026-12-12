@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from cloudet.gui.common.jobs import JobName
 from dataclasses import replace
 import numpy as np
 import pytest
@@ -165,7 +166,7 @@ def test_closing_during_adjust_waits_for_it(qtbot, qapp, project):
     w.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.register_panes.precheck.result is not None, timeout=60_000)
     w.registration.adjust()
-    job = w.job_queue.active["adjust"]
+    job = w.job_queue.active[JobName.ADJUST]
     w.close()  # asks it to stop and waits: no thread destroyed while running
     assert job.isFinished() and w.project_state.view.pending is None  # its result is not wanted any more
 

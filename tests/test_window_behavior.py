@@ -9,7 +9,7 @@ from PySide6.QtGui import QHelpEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QToolTip
 
-from cloudet.gui.common.jobs import Job
+from cloudet.gui.common.jobs import JobName, Job
 from cloudet.gui.common.scene_content import CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.data.presence import ProjectPresence
 from register_testbed import open_window, register, root
@@ -247,7 +247,7 @@ def test_close_waits_for_a_cancelled_job(qtbot, register, monkeypatch):
         return None
 
     monkeypatch.setattr(Job, "stop", stop)
-    register.job_queue.submit("test computation", work, applied.append)
+    register.job_queue.submit(JobName.CHECK, work, applied.append)
     assert entered.wait(10)
     assert register.close()
     assert finished.is_set()

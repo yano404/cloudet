@@ -1,5 +1,6 @@
 """Regression checks for durable project records and window state."""
 
+from cloudet.gui.common.jobs import JobName
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -86,9 +87,9 @@ def test_second_open_cannot_edit_the_project(tmp_path):
 
 @pytest.mark.rendering
 def test_completing_a_compare_enables_registration_buttons(qtbot, window, qapp):
-    window.job_queue.submit("compare", lambda _: None, lambda _: None)
+    window.job_queue.submit(JobName.COMPARE, lambda _: None, lambda _: None)
     assert not window.register_panes.summary.buttons["Adjust"].isEnabled()
-    wait_for_result(qtbot, lambda: "compare" not in window.job_queue.active, timeout=30_000)
+    wait_for_result(qtbot, lambda: JobName.COMPARE not in window.job_queue.active, timeout=30_000)
     assert window.register_panes.summary.buttons["Adjust"].isEnabled()
 
 

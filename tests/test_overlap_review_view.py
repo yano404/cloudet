@@ -6,6 +6,7 @@ import pytest
 pytest.importorskip("open3d")
 
 from window_actions import wait_for_result
+from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.scene_content import CameraFit
 from adjustment_window_testbed import adjusted, project, qapp, walls
 
@@ -283,7 +284,7 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
     keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
     st.tree.setCurrentItem(st.items[keys[0]])
     try:
-        wait_for_result(qtbot, lambda: st.look_result is not None and "faced" in w.job_queue.active, timeout=60_000)
+        wait_for_result(qtbot, lambda: st.look_result is not None and JobName.OVERLAP_RESIDUALS in w.job_queue.active, timeout=60_000)
         scan_item = st.nodes["scan", keys[0][0]]
         st.tree.setCurrentItem(scan_item)
         assert scan_item.data(0, Qt.UserRole)[0] == "scan"
@@ -305,7 +306,7 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
     try:
         st.review_face(0, "joint")
         st.tree.setCurrentItem(st.items[keys[1]])
-        wait_for_result(qtbot, lambda: "review" not in w.job_queue.active, timeout=60_000)
+        wait_for_result(qtbot, lambda: JobName.REVIEW not in w.job_queue.active, timeout=60_000)
     finally:
         release_look.set()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)

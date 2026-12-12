@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QGridLayout, QLabel, QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget
 
+from cloudet.gui.common.jobs import JobName
 from cloudet.gui.register.observation_rows import sticker_pairs
 from cloudet.gui.register.overlap_rows import overlap_rows
 from cloudet.data.markers import load_markers
@@ -291,8 +292,8 @@ class Positions:
         root, params = Path(self.window.project_state.view.root), self.window.project_state.view.settings.registration
 
         self.compute_btn.setEnabled(False)
-        inputs = self.window.project_state.request("overlaps")
-        self.window.job_queue.submit("overlaps", lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
+        inputs = self.window.project_state.request(JobName.COMPUTE_OVERLAPS)
+        self.window.job_queue.submit(JobName.COMPUTE_OVERLAPS, lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
                            self._computed, inputs=inputs, on_finished=self.sync_compute_button, error_label="overlaps not computed")
 
     def sync_compute_button(self):
@@ -302,7 +303,7 @@ class Positions:
     @property
     def worker(self):
         """Return the active overlap calculation, if any."""
-        return self.window.job_queue.active.get("overlaps")
+        return self.window.job_queue.active.get(JobName.COMPUTE_OVERLAPS)
 
     def _computed(self, edges) -> None:
         self.refresh()

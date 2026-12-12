@@ -3,6 +3,7 @@ kind keeps it, the reason optional (the note column), Pre-check run again, "*" w
 
 from __future__ import annotations
 
+from cloudet.gui.common.jobs import JobName
 import os
 import shutil
 
@@ -68,7 +69,7 @@ def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_
     _tick(w, key, False)  # no note typed: no reason
     got = load_edge_exclusions(w.project_state.view.root)
     assert [(e.scans, e.reason) for e in got] == [(("a", "b"), "")] and got[0].date  # the date kept
-    assert w.register_panes.precheck.stale() or "precheck" in w.job_queue.active  # runs again
+    assert w.register_panes.precheck.stale() or JobName.PRECHECK in w.job_queue.active  # runs again
     wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
     assert all((o.source, o.target) != ("a", "b") for o in w.register_panes.precheck.result.overlaps)  # left out of the next
     from cloudet.register.precheck import changes

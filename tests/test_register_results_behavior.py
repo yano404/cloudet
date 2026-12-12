@@ -8,6 +8,7 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
 from PySide6.QtWidgets import QApplication, QDialog, QInputDialog
 
+from cloudet.gui.common.jobs import JobName
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.input_versions import input_versions
 from cloudet.data.registration_files import load_registration, transforms_path
@@ -236,7 +237,7 @@ def test_review_result_from_a_replaced_solution_is_discarded(qtbot, saved_soluti
         tab(window.register_panes.tabs, "Solutions")
         window.register_panes.solutions_tab.radios[cones].click()
         select_overlap(window)
-        wait_for_result(qtbot, lambda: not (window.job_queue.active.keys() - {"review"}))
+        wait_for_result(qtbot, lambda: not (window.job_queue.active.keys() - {JobName.REVIEW}))
     finally:
         release.set()
     wait_for_result(qtbot, lambda: not window.job_queue.active)

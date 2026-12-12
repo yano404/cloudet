@@ -1,20 +1,21 @@
 """Project changes notify consumers independently of the window."""
 
+from cloudet.gui.common.jobs import JobName
 from cloudet.gui.project_state import ProjectState
 
 
 def test_opening_another_project_discards_the_previous_request(tmp_path):
     state = ProjectState()
     state.open(tmp_path / "first")
-    request = state.request("review", ("a", "b", 1), ("solution",))
+    request = state.request(JobName.REVIEW, ("a", "b", 1), ("solution",))
     state.open(tmp_path / "second")
     assert not state.accepts(request)
 
 
 def test_new_request_supersedes_the_previous_selection():
     state = ProjectState()
-    first = state.request("review", ("a", "b", 1))
-    second = state.request("review", ("a", "b", 2))
+    first = state.request(JobName.REVIEW, ("a", "b", 1))
+    second = state.request(JobName.REVIEW, ("a", "b", 2))
     assert not state.accepts(first)
     assert state.accepts(second)
 

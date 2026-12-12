@@ -6,7 +6,21 @@ from enum import Enum, auto
 
 from .workers import ComputeWorker
 
-__all__ = ["Job", "JobPurpose"]
+__all__ = ["Job", "JobName", "JobPurpose"]
+
+
+class JobName(str, Enum):
+    """Name a command that owns one background request lane."""
+
+    ADJUST = "adjust"
+    PRECHECK = "precheck"
+    CHECK = "check"
+    COMPARE = "compare"
+    COMPUTE_OVERLAPS = "overlaps"
+    REVIEW = "review"
+    OVERLAP_FACES = "overlap faces"
+    OVERLAP_RESIDUALS = "overlap residuals"
+    REGISTER_SETTINGS = "Register settings effects"
 
 
 class JobPurpose(Enum):

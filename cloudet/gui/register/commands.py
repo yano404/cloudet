@@ -1,5 +1,6 @@
 """Send registration calculations to the project's worker queue."""
 
+from cloudet.gui.common.jobs import JobName
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.project_state import PendingAdjustment
@@ -13,7 +14,7 @@ class RegistrationCommands:
         self.window = window
 
     def busy(self) -> bool:
-        return any(k in self.window.job_queue.active for k in ("adjust", "check", "compare"))
+        return any(k in self.window.job_queue.active for k in (JobName.ADJUST, JobName.CHECK, JobName.COMPARE))
 
     def adjust(self) -> None:
         """Compute an adjustment in the background and display the unsaved result."""
@@ -40,8 +41,8 @@ class RegistrationCommands:
             kinds = adjusted_kinds_text(res.adjustment)
             self.window.status(f"Adjusted (not saved) · {len(res.adjustment.scans)} scans · {kinds}")
 
-        self.window.job_queue.submit("adjust", lambda _: adjustment_with_inputs(root, params), done,
-                    inputs=self.window.project_state.request("adjust", versions=key), queue=False, versions=self.window.register_panes.precheck.current_versions,
+        self.window.job_queue.submit(JobName.ADJUST, lambda _: adjustment_with_inputs(root, params), done,
+                    inputs=self.window.project_state.request(JobName.ADJUST, versions=key), reject_if_running=True, versions=self.window.register_panes.precheck.current_versions,
                     on_outdated=lambda: self.window.status("Adjustment inputs changed. Run Pre-check before Adjusting again."))
 
     def check_target(self):
@@ -79,9 +80,9 @@ class RegistrationCommands:
                         f"in {leave_one_out_path(root, res['adjustment_id']).name} with the solution's id; the solution unchanged")
             self.window.files.reload_registration()
 
-        self.window.job_queue.submit("check", lambda cancelled: leave_one_out(root, params, cancelled=cancelled, name=name,
+        self.window.job_queue.submit(JobName.CHECK, lambda cancelled: leave_one_out(root, params, cancelled=cancelled, name=name,
                                                              progress=lambda m, f: None), done,
-                    inputs=self.window.project_state.request("check", (name,), key), queue=False)
+                    inputs=self.window.project_state.request(JobName.CHECK, (name,), key), reject_if_running=True)
 
     def compare_pair(self):
         """Return two selected solutions or the selection paired with the active solution."""
@@ -136,6 +137,6 @@ class RegistrationCommands:
             if self.window.placed_view.reads.worker is None:
                 self.window.status(f"Compared {labels[0]} and {labels[1]}")
 
-        self.window.job_queue.submit("compare", lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
+        self.window.job_queue.submit(JobName.COMPARE, lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
                                                                    cancelled=cancelled), done,
-                    inputs=self.window.project_state.request("compare", pair, key), queue=False, versions=self.window.register_panes.precheck.current_versions)
+                    inputs=self.window.project_state.request(JobName.COMPARE, pair, key), reject_if_running=True, versions=self.window.register_panes.precheck.current_versions)

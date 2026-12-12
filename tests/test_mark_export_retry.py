@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from cloudet.gui.common.jobs import JobName
 import pytest
 from photo_testbed import make_photo_window, qapp, mark_window
 from mark_export_testbed import close_without_retry, save_sticker, mark_export_window
@@ -140,7 +141,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
         assert reopened.workspace == "register"
         reopened.guard(reopened.register_panes.precheck.run)
         reopened.guard(reopened.registration.adjust)
-        assert not {"precheck", "adjust"}.intersection(started)
+        assert not {JobName.PRECHECK, JobName.ADJUST}.intersection(started)
         messages = " ".join([*reopened.errors, reopened.statusBar().currentMessage()]).lower()
         assert "sticker" in messages and "export" in messages
         for box in reopened.findChildren(QMessageBox):
@@ -155,7 +156,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
         assert_sticker_removed(reopened)
 
         reopened.register_panes.precheck.run()
-        assert "precheck" in started
+        assert JobName.PRECHECK in started
     finally:
         close_without_retry(reopened)
 

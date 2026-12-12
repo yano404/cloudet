@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from cloudet.gui.common.jobs import JobName
 from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.data.files import FileVersion
 from cloudet.data.pose_files import read_pose_snapshot
@@ -108,14 +109,14 @@ class ReviewOperations:
     def _start(self, request, show, is_current):
         window = self.window
         view = window.register_panes.face_review
-        inputs = window.project_state.request("review", request.selection, request.versions)
+        inputs = window.project_state.request(JobName.REVIEW, request.selection, request.versions)
 
         def done(result):
             if result is not None:
                 show(request, *result)
 
         view.begin_calculation(request, request.placement)
-        window.job_queue.submit("review", request.calculate, done, inputs=inputs,
+        window.job_queue.submit(JobName.REVIEW, request.calculate, done, inputs=inputs,
                          on_finished=lambda: view.end_calculation(request),
                          versions=lambda: self._versions(request.look, request.index), current=lambda: is_current(request), reuse=True)
 

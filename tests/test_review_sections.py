@@ -7,6 +7,7 @@ import pytest
 from pyqtgraph import ImageItem
 from PySide6.QtWidgets import QMessageBox
 
+from cloudet.gui.common.jobs import JobName
 from cloudet.register import overlap_review
 from register_testbed import adjusted_template, overlap_root, overlap_window
 from window_actions import tab
@@ -197,7 +198,7 @@ def test_overlap_use_can_change_while_review_builds_blocks(overlap_window, tmp_p
         qtbot.waitUntil(entered.is_set)
         window.register_panes.card_check.setChecked(False)
         assert any(entry.scans == ("a", "b") for entry in load_edge_exclusions(root))
-        assert "review" in window.job_queue.active
+        assert JobName.REVIEW in window.job_queue.active
     finally:
         release.set()
     qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
@@ -246,7 +247,7 @@ def test_closing_during_block_preparation_skips_the_point_file_read(overlap_wind
     window.register_panes.card_table.selectRow(0)
     try:
         qtbot.waitUntil(entered.is_set)
-        worker = window.job_queue.active["review"]
+        worker = window.job_queue.active[JobName.REVIEW]
         stop = worker.stop
 
         def cancel():

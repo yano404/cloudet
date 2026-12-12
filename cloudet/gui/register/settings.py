@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.common.jobs import JobName
 from cloudet.data.rules import RuleValues
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.gui.common.errors import UserError
@@ -210,7 +211,7 @@ class RegisterSettings:
         def describe(_cancelled):
             return settings_effects(view.root, view.scans, doc, current, saved)
 
-        window.job_queue.submit("Register settings effects", describe, lambda result: self._show_effect(saved, result))
+        window.job_queue.submit(JobName.REGISTER_SETTINGS, describe, lambda result: self._show_effect(saved, result))
         if saved.rules.review_band_mm != current.rules.review_band_mm and panes.face_review.look is not None:
             panes.scans_tab.refresh_review()
 

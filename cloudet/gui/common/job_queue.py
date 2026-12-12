@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt
 
 from .errors import UserError, report_exception
 from .input_gate import InputGate
-from .jobs import Job, JobPurpose
+from .jobs import Job, JobName, JobPurpose
 from .one_at_a_time import OneAtATime
 from .work_activity import WorkActivity, computing_title
 from .work_sequence import WorkSequence
@@ -27,8 +27,19 @@ _DELIVER_DURING_EDIT = frozenset({
 _RETAINED_RESULTS_PER_COMMAND = 3  # Revisit a few selections without retaining all their point arrays.
 
 _COMMAND_TITLES = {
-    "adjust": "Adjust", "precheck": "Pre-check", "check": "Check", "compare": "Compare",
-    "overlaps": "Compute overlaps", "review": "Review", "look": "Find overlap faces", "faced": "Compare overlap faces",
+    JobName.ADJUST: "Adjust",
+    JobName.PRECHECK: "Pre-check",
+    JobName.CHECK: "Check",
+    JobName.COMPARE: "Compare",
+    JobName.COMPUTE_OVERLAPS: "Compute overlaps",
+    JobName.REVIEW: "Review",
+    JobName.OVERLAP_FACES: "Find overlap faces",
+    JobName.OVERLAP_RESIDUALS: "Compare overlap faces",
+    JobName.REGISTER_SETTINGS: "Register settings effects",
+}
+_REJECTION_LABELS = {
+    JobName.OVERLAP_FACES: "look",
+    JobName.OVERLAP_RESIDUALS: "faced",
 }
 _BACKGROUND_TITLES = {
     JobPurpose.REQUEST: "Read project data", JobPurpose.PICK_INDEX: "Build the pick index",
@@ -199,20 +210,21 @@ class JobQueue:
         self._requests.append(lane)
         return lane
 
-    def submit(self, name, calculate, done, *, inputs=None, on_finished=None, on_error=None,
-               error_label=None, queue=True, versions=None, current=None, on_outdated=None, reuse=False):
+    def submit(self, name: JobName, calculate, done, *, inputs=None, on_finished=None, on_error=None,
+               error_label=None, reject_if_running=False, versions=None, current=None, on_outdated=None, reuse=False):
         """Start a named command, optionally reusing a recently adopted result for the same inputs."""
+        rejection_label = _REJECTION_LABELS.get(name, name.value)
         lane = self._named.get(name)
         if lane is None:
             lane = self.latest(
                 JobPurpose.REQUEST, lambda request: request.calculate, self._publish,
                 current=self._named_current, discarded=self._named_discarded,
-                finished=self._named_finished, report_as=name, label=lambda request: request.label,
+                finished=self._named_finished, report_as=rejection_label, label=lambda request: request.label,
                 retained=lambda request: request.saved,
             )
             self._named[name] = lane
-        if lane.worker is not None and not queue:
-            raise UserError(f"{name} is running already")
+        if lane.worker is not None and reject_if_running:
+            raise UserError(f"{rejection_label} is running already")
         if inputs is None:
             inputs = self._project.request(name)
         saved = None
@@ -221,8 +233,8 @@ class JobQueue:
             saved = next((result for result in reversed(results) if result.inputs == inputs), None)
             done = partial(self._save_result, results, inputs, done)
         idle = lane.worker is None
-        label = computing_title(_COMMAND_TITLES.get(name, name), self._status()[1])
-        lane.request(_Request(calculate, done, inputs, on_finished, on_error, error_label or name,
+        label = computing_title(_COMMAND_TITLES[name], self._status()[1])
+        lane.request(_Request(calculate, done, inputs, on_finished, on_error, error_label or rejection_label,
                               versions, current, on_outdated, label, saved))
         if idle:
             self._changed()

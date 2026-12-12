@@ -7,6 +7,7 @@ from time import monotonic
 import numpy as np
 from PySide6.QtGui import QColor
 
+from cloudet.gui.common.jobs import JobName
 from cloudet.core.se3 import transform_point, transform_rows
 from cloudet.gui.common.scene_content import CameraFit, CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
@@ -117,7 +118,7 @@ class OverlapCard:
         root, params, scans = Path(self.window.project_state.view.root), self.window.project_state.view.settings.registration, self.window.project_state.view.scans
         cache = self.window.register_panes.overlap_faces
         key = overlap_review.face_key(record, params)
-        request = self.window.project_state.request("look", pair, key)
+        request = self.window.project_state.request(JobName.OVERLAP_FACES, pair, key)
 
         def current():
             edge = None if self.positions.edges is None else self.positions.edges.records.get(pair)
@@ -126,7 +127,7 @@ class OverlapCard:
                     and overlap_review.face_key(edge, self.window.project_state.view.settings.registration) == key)
 
         self.window.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …")
-        self.window.job_queue.submit("look", lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache),
+        self.window.job_queue.submit(JobName.OVERLAP_FACES, lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache),
                                  self.show_look, inputs=request, current=current)
 
     def show_look(self, look):
@@ -206,7 +207,7 @@ class OverlapCard:
             self._fill_card()
             self._next_difference(look, index + 1)
 
-        self.window.job_queue.submit("faced", lambda cancelled: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
+        self.window.job_queue.submit(JobName.OVERLAP_RESIDUALS, lambda cancelled: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
                                                               cancelled, only={index}), done, current=lambda: self.is_current(look))
 
     def _difference_text(self, index, placement):

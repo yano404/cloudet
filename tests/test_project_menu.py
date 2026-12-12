@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QTreeWidget, QWidget
 
+from cloudet.gui.common.jobs import JobName
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
@@ -273,7 +274,7 @@ def test_progress_follows_a_job_across_workspace_changes(windows, tmp_path, qtbo
     def calculate(_cancelled):
         assert release.wait(10)
 
-    queue.submit("compare", calculate, lambda _: None)
+    queue.submit(JobName.COMPARE, calculate, lambda _: None)
     try:
         window.set_workspace("mark")
         assert "Compare" in window.work_indicator.toolTip()

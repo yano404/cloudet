@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from cloudet.gui.common.jobs import JobName
 import pytest
 from photo_testbed import make_photo_window, mark_window, qapp
 from support import read_project_json
@@ -267,8 +268,8 @@ def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):
     window = mark_window
     results = []
     with window.job_queue.editing():
-        window.job_queue.submit("test", lambda _cancelled: "complete", results.append)
-        qtbot.waitUntil(lambda: not window.job_queue.active["test"].isRunning())
+        window.job_queue.submit(JobName.CHECK, lambda _cancelled: "complete", results.append)
+        qtbot.waitUntil(lambda: not window.job_queue.active[JobName.CHECK].isRunning())
         assert results == []
     qtbot.waitUntil(lambda: results == ["complete"])
 
