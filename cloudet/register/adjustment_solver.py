@@ -5,14 +5,14 @@ from __future__ import annotations
 import numpy as np
 from cloudet.core.se3 import twist_retract
 from cloudet.register.adjustment_diagnostics import (ClassStats)
-from cloudet.register.adjustment_types import (UndeterminedScans)
+from cloudet.register.adjustment_types import AdjustmentCancelled, UndeterminedScans
 
 
 _SINGULAR_REL = 1e-12
 
 
 def solve_adjustment(observations, sol, class_keys, held, *, variance_components, max_iterations, tol, names,
-           vce_rounds=20, vce_tol=1e-3):
+           vce_rounds=20, vce_tol=1e-3, cancelled=None):
     """Gauss–Newton to convergence; with ``variance_components`` the classes' weights are re-estimated
     (except the ``held`` ones) and solved again, up to 20 rounds. Moves ``sol``'s poses and markers.
     Returns (iterations, converged, each class's statistics, the inverse normal matrix and the VCE outcome)."""
@@ -33,6 +33,8 @@ def solve_adjustment(observations, sol, class_keys, held, *, variance_components
     for round_index in range(rounds):
         converged = n == 0
         for _ in range(max_iterations if n else 0):
+            if cancelled is not None and cancelled():
+                raise AdjustmentCancelled
             iterations += 1
             N, b, _, _ = _normal_equations(n, observations, sol)
             if iterations == 1:  # the structure, not the weights, decides it: scaling the classes keeps it
@@ -43,6 +45,8 @@ def solve_adjustment(observations, sol, class_keys, held, *, variance_components
                 converged = True
                 break
 
+        if cancelled is not None and cancelled():
+            raise AdjustmentCancelled
         N, b, Nc, chi = _normal_equations(n, observations, sol)
         Ninv = np.linalg.inv(N) if n else np.zeros((0, 0))
         factors = {}

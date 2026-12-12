@@ -1,6 +1,6 @@
 """Publish running and finished work independently of the selected workspace."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 
 from PySide6.QtCore import QObject, Signal
@@ -16,6 +16,18 @@ class WorkResult:
     detail: str = ""
 
 
+@dataclass(frozen=True)
+class RunningWork:
+    """Progress of one running operation, with a rate measured since counts began."""
+
+    title: str
+    started: float
+    completed: int = 0
+    total: int | None = None
+    began_counting: float | None = None
+    remaining_seconds: float | None = None
+
+
 class WorkActivity(QObject):
     """Track operations by their lifetime, even when names are repeated."""
 
@@ -28,21 +40,33 @@ class WorkActivity(QObject):
 
     @property
     def running(self):
-        """Titles of the work currently in progress, in start order."""
-        return tuple(title for title, _ in self._running.values())
+        """Operations currently in progress, in start order."""
+        return tuple(self._running.values())
 
     def title_for(self, token):
         """Return the label belonging to a particular running operation."""
         entry = self._running.get(token)
-        return None if entry is None else entry[0]
+        return None if entry is None else entry.title
 
     def begin(self, title):
         """Start one operation and replace the previous completion notice."""
         token = object()
-        self._running[token] = title, monotonic()
+        self._running[token] = RunningWork(title, monotonic())
         self.result = None
         self.changed.emit()
         return token
+
+    def report(self, token, completed, total):
+        """Publish the count and estimate the remaining time from completed work."""
+        operation = self._running.get(token)
+        if operation is None:
+            return
+        now = monotonic()
+        began = operation.began_counting if operation.began_counting is not None else now
+        remaining = (now - began) * (total - completed) / completed if completed else None
+        self._running[token] = replace(operation, completed=completed, total=total,
+                                       began_counting=began, remaining_seconds=remaining)
+        self.changed.emit()
 
     def finish(self, token, *, cancelled=False, failure=None, detail=""):
         """End one operation and keep its outcome unless its result was discarded."""
@@ -50,8 +74,7 @@ class WorkActivity(QObject):
         if operation is None:
             return
         if not cancelled and (failure is not None or self.result is None or self.result.failure is None):
-            title, started = operation
-            self.result = WorkResult(title, monotonic() - started, failure, detail)
+            self.result = WorkResult(operation.title, monotonic() - operation.started, failure, detail)
         self.changed.emit()
 
     def clear(self):

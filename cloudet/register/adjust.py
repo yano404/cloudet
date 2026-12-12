@@ -60,6 +60,7 @@ from cloudet.register.adjustment_diagnostics import (
 )
 from cloudet.register.adjustment_solver import solve_adjustment
 from cloudet.register.adjustment_types import (
+    AdjustmentCancelled,
     PairEdge,
     PhotoObservations,
     UndeterminedScans,
@@ -141,12 +142,15 @@ def adjust(
     *,
     photogrammetry: PhotoObservations | None = None,
     options: AdjustOptions = AdjustOptions(),
+    cancelled=None,
 ) -> Adjustment:
     """Solve poses and marker positions and report covariance and residual tests.
 
     Use enabled scans and the observations that link them. Report unmatched
     survey points in ``PhotoResult.unused`` and refuse an undetermined network.
     """
+    if cancelled is not None and cancelled():
+        raise AdjustmentCancelled
     problem = prepare_adjustment(
         scans, markers, edges, default_sigma_mm=options.default_sigma_mm, centers=options.centers, origin=options.origin,
         variance_components=options.variance_components, fixed_variance=options.fixed_variance,
@@ -160,10 +164,12 @@ def adjust(
             problem.observations, problem.solution, problem.class_keys, problem.held_classes,
             variance_components=options.variance_components, max_iterations=options.max_iterations, tol=options.tol,
             names=problem.unknown_names, vce_rounds=60 if cone_shifts else 20,
-            vce_tol=1e-6 if cone_shifts else 1e-3,
+            vce_tol=1e-6 if cone_shifts else 1e-3, cancelled=cancelled,
         )
     except UndeterminedScans as error:
         position_of = problem.solution.position_of
         unlinked = [scan for scan in problem.scans if position_of[scan] in error.scans]
         raise UndeterminedScans(str(error), unlinked) from error
+    if cancelled is not None and cancelled():
+        raise AdjustmentCancelled
     return report_adjustment(problem, scans, fit)

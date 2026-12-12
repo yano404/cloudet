@@ -8,6 +8,10 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.photo_matches import Similarity
 
 
+class AdjustmentCancelled(Exception):
+    """The caller stopped the adjustment before it could produce a result."""
+
+
 class UndeterminedScans(CalculationRefused):
     """The observations leave these scans' positions undetermined: not linked to a fixed scan,
     or linked too weakly (``scans``: their ids). Adjusting without them is the caller's choice."""

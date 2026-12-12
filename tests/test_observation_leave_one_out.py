@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 import numpy as np
 import pytest
 from cloudet.register.adjust import adjust
@@ -311,3 +312,37 @@ def test_restoring_an_observations_use_restores_the_adjustments_inputs(tmp_path)
     set_use(root, key, True)
 
     assert solution_stale(root, solution) == (False, [])
+
+
+@pytest.fixture
+def checked_reference(tmp_path):
+    root = saved_reference_project(tmp_path)
+    adjust_project(root, HELD)
+    return root
+
+
+def test_parallel_refits_preserve_results_in_input_order(checked_reference):
+    from cloudet.register.loo import leave_one_out
+
+    settings = dict(kinds=("photogrammetry", "cones"), save=False)
+    before = leave_one_out(checked_reference, HELD, **settings)
+    after = leave_one_out(checked_reference, HELD, workers=2, **settings)
+    assert before["photogrammetry"] and before["observations"]
+    assert json.dumps(after) == json.dumps(before)
+
+
+def test_cancelling_parallel_refits_leaves_no_record(checked_reference):
+    from cloudet.register.loo import leave_one_out
+
+    counts = []
+
+    def completed(done, total):
+        counts.append((done, total))
+
+    result = leave_one_out(checked_reference, HELD, kinds=("photogrammetry",), workers=2,
+                           completed=completed, cancelled=lambda: len(counts) >= 2)
+
+    assert [done for done, _ in counts] == [0, 1]
+    assert counts[-1][1] > 1
+    assert result is None
+    assert not list((checked_reference / "registration" / "checks").glob("*.json"))

@@ -8,6 +8,7 @@ from cloudet.gui.project_state import PendingAdjustment
 from cloudet.mark.sticker_export import pending_export_message
 from cloudet.register import loo, results, solution_comparison
 from cloudet.register.adjustment_inputs import adjusted_kinds_text
+from cloudet.register.check_refits import MAX_CHECK_WORKERS
 from cloudet.register.solution_store import measure_solution, solution_label, solution_names
 
 
@@ -85,12 +86,13 @@ class RegistrationCommands:
                         f"in {leave_one_out_path(root, res['adjustment_id']).name} with the solution's id; the solution unchanged", workspace="register")
             self.window.files.reload_registration()
 
-        def calculate(cancelled):
-            return loo.leave_one_out(root, params, cancelled=cancelled, name=name, progress=lambda _message, _fraction: None)
+        def calculate(cancelled, report):
+            return loo.leave_one_out(root, params, cancelled=cancelled, name=name, workers=MAX_CHECK_WORKERS, completed=report)
 
         self.window.job_queue.submit(
             JobName.CHECK, calculate, done,
             inputs=self.window.project_state.request(JobName.CHECK, (name,), key), reject_if_running=True,
+            reports_progress=True,
         )
 
     def compare_pair(self):

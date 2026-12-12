@@ -255,3 +255,29 @@ def test_reused_result_is_not_delivered_after_close(work, qtbot):
         queue.close()
 
     assert applied == [1]
+
+
+def test_delivers_worker_progress_through_activity(work, qtbot):
+    from PySide6.QtCore import QThread
+
+    queue, _, _ = work
+    release = Event()
+    updates = []
+    gui_thread = QThread.currentThread()
+
+    def collect():
+        updates.extend((entry.completed, entry.total, QThread.currentThread() == gui_thread)
+                       for entry in queue.activity.running if entry.total is not None)
+
+    def calculate(_, report):
+        report(2, 10)
+        assert release.wait(10)
+
+    queue.activity.changed.connect(collect)
+    queue.submit(JobName.CHECK, calculate, lambda _: None, reports_progress=True)
+    try:
+        qtbot.waitUntil(lambda: bool(updates))
+        assert updates == [(2, 10, True)]
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not queue.active)

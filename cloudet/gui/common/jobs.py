@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from enum import Enum, auto
 
+from PySide6.QtCore import Signal
+
 from .workers import ComputeWorker
 
 __all__ = ["Job", "JobName", "JobPurpose"]
@@ -36,12 +38,21 @@ class JobPurpose(Enum):
 
 
 class Job(ComputeWorker):
-    """``fn(cancelled)``: ``cancelled()`` is True once :meth:`stop` was asked (a computation that cannot stop
-    ignores it)."""
+    """Run cancellable work and relay counts from work that reports progress."""
 
-    def __init__(self, fn, parent=None):
+    progress = Signal(int, int)
+
+    def __init__(self, fn, parent=None, *, reports_progress=False):
         self.cancel = False
-        super().__init__(lambda: fn(lambda: self.cancel), parent)
+        super().__init__(lambda: self._calculate(fn, reports_progress), parent)
+
+    def _calculate(self, fn, reports_progress):
+        def cancelled():
+            return self.cancel
+
+        if reports_progress:
+            return fn(cancelled, self.progress.emit)
+        return fn(cancelled)
 
     def stop(self) -> None:
         self.cancel = True

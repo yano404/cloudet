@@ -58,3 +58,24 @@ def test_a_cancelled_job_leaves_no_initial_result(indicator):
     activity.finish(job, cancelled=True)
 
     assert display.isHidden()
+
+
+def test_shows_progress_for_counted_work(indicator):
+    activity, display = indicator
+    job = activity.begin("Check")
+    activity.report(job, 120, 374)
+
+    assert display.accessibleName() == "Computing Check… 120 / 374"
+
+
+def test_tooltip_estimates_remaining_time(indicator, monkeypatch):
+    from cloudet.gui.common import work_activity
+
+    clock = iter([0.0, 2.0, 8.0])
+    monkeypatch.setattr(work_activity, "monotonic", lambda: next(clock))
+    activity, display = indicator
+    job = activity.begin("Check")
+    activity.report(job, 0, 10)
+    activity.report(job, 2, 10)
+
+    assert "Check: about 24 s remaining" in display.toolTip()

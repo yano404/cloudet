@@ -230,10 +230,11 @@ class AdjustmentInputs:
             cone_position_shifts=params.cone_position_shifts,
         )
 
-    def adjust(self, params: RegistrationParams, *, options: AdjustOptions | None = None) -> Adjustment:
+    def adjust(self, params: RegistrationParams, *, options: AdjustOptions | None = None,
+               cancelled=None) -> Adjustment:
         """Estimate poses from the selected observations."""
         return adjust(self.scans, self.markers, self.edges, photogrammetry=self.photogrammetry,
-                      options=self.options(params) if options is None else options)
+                      options=self.options(params) if options is None else options, cancelled=cancelled)
 
 
 def adjustment_inputs(root: str | Path, params: RegistrationParams, *,

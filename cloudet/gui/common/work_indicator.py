@@ -23,6 +23,8 @@ class _WorkMark(QWidget):
         self.timer.timeout.connect(self._advance)
 
     def show_state(self, state):
+        if self.state == state:
+            return
         self.state = state
         if state == "running":
             self.timer.start()
@@ -80,11 +82,11 @@ class WorkIndicator(QWidget):
 
     def refresh(self):
         """Draw the current state without changing the status messages on the left."""
-        titles = self.activity.running
+        operations = self.activity.running
         result = self.activity.result
-        if titles:
-            heading = _running_title(titles)
-            self._show("running", heading)
+        if operations:
+            heading = _running_title(operations)
+            self._show("running", heading, _estimates(operations))
         elif result is None:
             self._show("", "")
         elif result.failure is not None:
@@ -102,10 +104,32 @@ class WorkIndicator(QWidget):
         self.setVisible(bool(state))
 
 
-def _running_title(titles):
-    if len(titles) > 1:
-        return f"{len(titles)} jobs: {', '.join(titles)}"
-    title = titles[0]
-    if title.split(maxsplit=1)[0].endswith("ing"):
-        return f"{title[0].upper()}{title[1:]}…"
-    return f"Computing {title}…"
+def _running_title(operations):
+    if len(operations) > 1:
+        return f"{len(operations)} jobs: {', '.join(_operation_title(operation) for operation in operations)}"
+    operation = operations[0]
+    title = _operation_title(operation)
+    if not operation.total:
+        title += "…"
+    if operation.title.split(maxsplit=1)[0].endswith("ing"):
+        return f"{title[0].upper()}{title[1:]}"
+    return f"Computing {title}"
+
+
+def _operation_title(operation):
+    title = operation.title
+    if operation.total:
+        return f"{title}… {operation.completed} / {operation.total}"
+    return title
+
+
+def _estimates(operations):
+    return "\n".join(
+        f"{operation.title}: about {_elapsed(operation.remaining_seconds)} remaining"
+        for operation in operations if operation.remaining_seconds is not None
+    )
+
+
+def _elapsed(seconds):
+    minutes, seconds = divmod(round(seconds), 60)
+    return f"{minutes} min {seconds:02d} s" if minutes else f"{seconds} s"
