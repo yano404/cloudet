@@ -26,7 +26,7 @@ class PrecheckControl:
         self.window.files.refresh_from_disk(precheck=False)
         self.after_reload()
 
-    def after_reload(self, *, announce=True, following=None) -> None:
+    def after_reload(self, *, announce=True) -> None:
         """Check the shared inputs, optionally leaving another action's status visible."""
         root = self.window.project_state.view.root
         if root is None:
@@ -50,7 +50,7 @@ class PrecheckControl:
                 self.window.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.window.register_panes.overlap_faces
         self.window.job_queue.submit(JobName.PRECHECK, lambda job: precheck(root, params, face_cache=cache, cancelled=job.cancelled),
-                       lambda result: self._publish(result, key, announce=announce, following=following),
+                       lambda result: self._publish(result, key, announce=announce),
                        inputs=self.window.project_state.request(JobName.PRECHECK, versions=key),
                        on_error=lambda error: self._show_failure(error, key),
                        versions=self.window.project_state.registration_versions, on_outdated=self.run)
@@ -68,25 +68,21 @@ class PrecheckControl:
 
         self.window.register_panes.present_result(JobName.PRECHECK, show, current=current)
 
-    def _publish(self, result, key, *, announce, following) -> None:
+    def _publish(self, result, key, *, announce) -> None:
         if self.result is not None and key != self.versions:
             self.previous = self.result  # what the change column compares with
         self.result, self.versions = result, key
         self.window.register_panes.present_result(
-            JobName.PRECHECK, lambda foreground: self._present(foreground and announce, following),
+            JobName.PRECHECK, lambda foreground: self._present(foreground and announce),
             current=lambda: self.result is result and key == self.window.project_state.registration_versions(),
         )
 
-    def _present(self, foreground, following):
+    def _present(self, foreground):
         result = self.result
         self.window.register_panes.scans_tab.update_pose()
         if foreground:
             self.window.status(result.summary(), 10_000, workspace="register")
-        if following is not None:
-            message, owner = following
-            largest = result.largest(1)
-            detail = f"largest 1σ now {largest[0].t_std_um:.0f} µm" if largest and result.ok else result.summary()
-            self.window.status(f"{message} · {detail}", 10_000, workspace="register", after=owner)
+        self.window.register_panes.objects_tab.show_precheck_feedback(result)
         self.window.register_panes.summary.set_blocker("" if result.ok else result.reason)
         self.window.register_panes.precheck_view.show_result(result, self.previous, self.window.project_state.view.settings.registration)
         self.window.register_panes.show_connections(result)

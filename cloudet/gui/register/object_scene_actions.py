@@ -252,19 +252,11 @@ class ObjectSceneActions:
         if result.changed:
             self.window.edit_history.remember("Photogrammetry exclusion", root,
                                              partial(self._restore_photo_use, root, result))
-        self._reload_photo_use(f"{len(selected)} points left out · Undo")
+        self.tab.after_stickers_saved(f"{len(selected)} points left out · Undo", include_precheck=True)
 
     def _restore_photo_use(self, root, result):
         result.undo(root)
-        self._reload_photo_use("Photogrammetry exclusion undone.")
-
-    def _reload_photo_use(self, message):
-        self.window.files.inputs_changed(precheck=False)
-        if self.window.workspace == "register":
-            self.tab.refresh(completed=message, precheck=True)
-        else:
-            self.window.status(message, workspace=self.window.workspace)
-            self.window.register_panes.precheck.after_reload()
+        self.tab.after_stickers_saved("Photogrammetry exclusion undone.", include_precheck=True)
 
     def _updating(self):
         self.window.status("Updating… try again in a moment.", workspace="register")

@@ -79,11 +79,11 @@ class StickerPairEdits:
             self.window.status(f"Pair could not be changed. {error}", workspace="register")
             return
         self.window.edit_history.remember("Sticker pair", browser.root, partial(self._undo, browser.root, result))
-        self.tab.refresh_matching(outcome(result))
+        self.tab.after_stickers_saved(outcome(result))
 
     def _undo(self, root, result):
         result.undo(root)
-        self.tab.refresh_matching("Sticker pairing undone.")
+        self.tab.after_stickers_saved("Sticker pairing undone.")
 
 
 

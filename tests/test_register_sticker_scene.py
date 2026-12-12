@@ -183,3 +183,14 @@ def test_a_photo_point_left_out_of_adjust_can_still_be_selected(face_view):
 
     assert browser.scene_actions.photos == {"P2"}
     assert browser.scene_actions.pair_photo is None
+
+
+def test_check_feedback_survives_a_replaced_objects_read(qtbot, face_view):
+    window, browser = face_view
+    browser.after_stickers_saved("2 points left out", include_precheck=True)
+    browser.refresh()
+
+    wait_for_result(qtbot, lambda: window.statusBar().currentMessage().startswith("2 points left out ·"),
+                    timeout=5_000)
+
+    assert not window.register_panes.precheck.stale()

@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 
 import numpy as np
 
@@ -53,6 +55,19 @@ def cone_location(owner):
     if owner.exclusion is ObservationExclusion.UNASSIGNED:
         return owner.exclusion.value
     return owner.storage_scan
+
+
+@dataclass(frozen=True, eq=False)
+class _ObjectsRead:
+    root: Path
+    revision: int
+
+
+@dataclass(frozen=True, eq=False)
+class _ObjectCompletion:
+    message: str
+    revision: int
+    include_precheck: bool
 
 
 class ObjectsTab(ObjectActions):
@@ -105,7 +120,7 @@ class ObjectsTab(ObjectActions):
             JobPurpose.REQUEST, self._read_objects, self._apply_objects,
             current=lambda _: window.workspace == "register", remember=self._remember_objects, report_as="objects",
         )
-        self._serial = 0
+        self._completion = None
         self.items: dict = {}  # data tuple -> item (tests find rows)
         self.scene_actions = ObjectSceneActions(self)
         self.scene_actions.bind_keys()
@@ -118,16 +133,35 @@ class ObjectsTab(ObjectActions):
     def shown(self) -> None:
         self.refresh()
 
-    def refresh(self, *, completed=None, precheck=False) -> None:
+    def refresh(self, *, completed=None) -> None:
         """Refresh the browser from a single set of saved inputs."""
-        root = self.window.project_state.view.root
-        if root is None:
+        view = self.window.project_state.view
+        if view.root is None:
             return
         self.update_create_button()
-        self._serial += 1
-        request = (root, self._serial, completed, precheck)
-        self.window.status("Updating Objects…" if completed else "Reading the objects …", owner=request, workspace="register")
+        if completed is not None:
+            self._completion = _ObjectCompletion(completed, view.input_revision, include_precheck=False)
+        request = _ObjectsRead(view.root, view.input_revision)
+        message = "Reading the objects …" if self._current_completion() is None else "Updating Objects…"
+        self.window.status(message, owner=request, workspace="register")
         self.reads.request(request)
+
+    def after_stickers_saved(self, message, *, include_precheck=False):
+        """Refresh the saved observations and schedule their network check independently of the browser."""
+        self.window.files.inputs_changed(precheck=False)
+        if self._is_active():
+            revision = self.window.project_state.view.input_revision
+            self._completion = _ObjectCompletion(message, revision, include_precheck)
+            self.refresh()
+        else:
+            self.window.status(message, workspace=self.window.workspace)
+        self.window.register_panes.precheck.after_reload(announce=False)
+
+    def _current_completion(self):
+        completion = self._completion
+        if completion is not None and completion.revision != self.window.project_state.view.input_revision:
+            self._completion = None
+        return self._completion
 
     def publish_object_edit(self, objects, *, completed=None) -> None:
         """Use the saved object records immediately while the tree updates."""
@@ -137,9 +171,8 @@ class ObjectsTab(ObjectActions):
         self.refresh(completed=completed)
 
     def _read_objects(self, request):
-        root = request[0]
         previous = self._cached
-        return lambda _job: load_objects_browser(root, previous)
+        return lambda _job: load_objects_browser(request.root, previous)
 
     def _remember_objects(self, request, result):
         self._cached = result
@@ -154,12 +187,29 @@ class ObjectsTab(ObjectActions):
             return
         self.window.files.note_read_problem("Objects", None)
         self._display(worker.result)
-        completed, precheck = request[2:]
         if self._is_active():
-            self.window.status(completed or "Objects ready", owner=request if precheck else None,
-                               after=request, workspace="register")
-        if precheck:
-            self.window.register_panes.precheck.after_reload(announce=False, following=(completed, request))
+            completion = self._current_completion()
+            if completion is None or completion.revision != request.revision:
+                self.window.status("Objects ready", after=request, workspace="register")
+                return
+            owner = completion if completion.include_precheck else None
+            self.window.status(completion.message, owner=owner, after=request, workspace="register")
+            if owner is None:
+                self._completion = None
+            else:
+                precheck = self.window.register_panes.precheck
+                if not precheck.stale():
+                    self.show_precheck_feedback(precheck.result)
+
+    def show_precheck_feedback(self, result):
+        """Add fresh network uncertainty to the completion of the matching edit."""
+        completion = self._current_completion()
+        if completion is None or not completion.include_precheck or not self._is_active():
+            return
+        largest = result.largest(1)
+        detail = f"largest 1σ now {largest[0].t_std_um:.0f} µm" if largest and result.ok else result.summary()
+        if self.window.status(f"{completion.message} · {detail}", 10_000, workspace="register", after=completion):
+            self._completion = None
 
     def _is_active(self):
         return self.window.workspace == "register" and self.window.register_panes.tabs.currentWidget() is self.page

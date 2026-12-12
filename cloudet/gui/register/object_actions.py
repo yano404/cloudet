@@ -61,18 +61,9 @@ class ObjectActions:
             raise UserError(f"not matched: {e}") from e
         self.window.edit_history.remember("Match to stickers", view.root, partial(self._undo_matching, view.root, edit))
         result = edit.after
-        self.refresh_matching(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
+        self.after_stickers_saved(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
                                f"{len(result.unmatched_photo)} without a counterpart · Undo")
 
     def _undo_matching(self, root, edit):
         edit.undo(root)
-        self.refresh_matching("Sticker matching undone.")
-
-    def refresh_matching(self, message):
-        """Reload observations and refresh the scene after a matching edit."""
-        self.window.files.inputs_changed(precheck=False)
-        self.window.register_panes.precheck.after_reload(announce=False)
-        if self.window.workspace == "register":
-            self.refresh(completed=message)
-        else:
-            self.window.status(message, workspace=self.window.workspace)
+        self.after_stickers_saved("Sticker matching undone.")
