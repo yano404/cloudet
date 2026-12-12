@@ -7,7 +7,7 @@ from typing import Callable, Mapping
 
 import numpy as np
 from pyvista import Arrow as ArrowMesh
-from pyvista import Color, Line, lines_from_points
+from pyvista import Color, Line, line_segments_from_points, lines_from_points
 
 from cloudet.core.se3 import transform_rows
 from cloudet.register.constants import FOCUS_HALF_MM
@@ -172,8 +172,12 @@ class Scene:
                 continue
             self._remove(key)
             name = mark.name or self._name(key)
-            self.plotter.add_mesh(mark.mesh, name=name, color=mark.colour, style=mark.style, opacity=mark.opacity,
-                                  line_width=mark.width, reset_camera=False, pickable=False, render=False)
+            actor = self.plotter.add_mesh(
+                mark.mesh, name=name, color=mark.colour, style=mark.style, opacity=mark.opacity,
+                line_width=mark.width, reset_camera=False, pickable=False, render=False,
+            )
+            if mark.front:
+                self.foreground.put(name, actor)
             self._register(key, (name,), mark)
 
     def _draw_points(self, points, expected):
@@ -273,7 +277,7 @@ class Scene:
             name = self._name(key)
             expected.add(key)
             prior = self._items.get(key)
-            if (prior is not None and (prior.front, prior.closed) == (stroke.front, stroke.closed)
+            if (prior is not None and (prior.front, prior.closed, prior.dashed) == (stroke.front, stroke.closed, stroke.dashed)
                     and np.array_equal(prior.points, stroke.points)):
                 if (prior.colour, prior.width) != (stroke.colour, stroke.width):
                     prop = self._actor(name).GetProperty()
@@ -281,8 +285,11 @@ class Scene:
                     prop.SetColor(*Color(stroke.colour).float_rgb)
             else:
                 self._remove(key)
-                mesh = (Line(*stroke.points) if category == "line" else
-                        lines_from_points(np.asarray(stroke.points, float), close=stroke.closed))
+                if stroke.dashed:
+                    mesh = _dashed_outline(stroke.points, stroke.closed)
+                else:
+                    mesh = (Line(*stroke.points) if category == "line" else
+                            lines_from_points(np.asarray(stroke.points, float), close=stroke.closed))
                 options = {"lighting": False} if category == "tip" else {}
                 actor = self.plotter.add_mesh(mesh, name=name, color=stroke.colour, line_width=stroke.width,
                                               reset_camera=False, pickable=False, render=False, **options)
@@ -338,3 +345,21 @@ class Scene:
         bounds = tuple(np.column_stack((low, high)).ravel())
         self.plotter.reset_camera(bounds=bounds, render=False)
         self.foreground.reset_clipping()
+
+
+OUTLINE_DASH_MM = 12.0  # World-space dash length on an unmeasured face.
+
+
+def _dashed_outline(points, closed):
+    vertices = np.asarray(points, dtype=float)
+    if closed:
+        vertices = np.vstack((vertices, vertices[0]))
+    starts, ends = vertices[:-1], vertices[1:]
+    segments = []
+    for start, end in zip(starts, ends):
+        count = max(1, int(np.ceil(np.linalg.norm(end - start) / OUTLINE_DASH_MM)))
+        fractions = np.arange(count) / count
+        direction = end - start
+        segments.extend(np.stack((start + fractions[:, None] * direction,
+                                  start + (fractions + 0.5 / count)[:, None] * direction), axis=1))
+    return line_segments_from_points(np.asarray(segments).reshape(-1, 3))

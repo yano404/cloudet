@@ -7,11 +7,12 @@ from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import QEvent
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QToolTip, QVBoxLayout, QWidget
 
 from .render_surface import mount_render_view
 from .scene import Scene
 from .selection import MarkSelection, nearest_mark
+from .viewport_prompt import ViewportPrompt
 
 __all__ = ["View3D"]
 
@@ -86,6 +87,13 @@ class View3D(QWidget):
         """Put a presentation's controls above the canvas."""
         self._layout.insertWidget(0, widget)
         widget.setVisible(visible)
+
+    def mount_prompt(self, widget, *, visible):
+        """Mount an interactive notice over the current canvas."""
+        canvas = self.plotter if self.plotter is not None else self
+        prompt = ViewportPrompt(canvas, widget)
+        widget.setVisible(visible)
+        return prompt
 
     def clear_picking(self):
         """Forget the active selection when a presentation leaves the canvas."""
@@ -256,9 +264,25 @@ class View3D(QWidget):
             self.plotter.renderer.axes_widget.SetViewport(0, 0, side / size.width(), side / size.height())
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
-        if watched is self.plotter and event.type() == QEvent.Resize:
-            self._size_axes(event.size())
+        if watched is self.plotter:
+            if event.type() == QEvent.Resize:
+                self._size_axes(event.size())
+            elif event.type() == QEvent.ToolTip and self._show_mark_tooltip(event):
+                return True
         return super().eventFilter(watched, event)
+
+    def _show_mark_tooltip(self, event):
+        focus = self._selection_target()
+        if focus is None:
+            return False
+        tips = {target.key: target.tooltip for target in focus.targets if target.tooltip}
+        if not tips:
+            return False
+        key = self._mark_at(event.pos(), focus.targets)
+        if key in tips:
+            QToolTip.showText(event.globalPos(), tips[key], self.plotter)
+            return True
+        return False
 
     def _selection_target(self):
         return self._displayed if self._displayed is not None and self._displayed.on_pick is not None else None
@@ -266,11 +290,14 @@ class View3D(QWidget):
     def _click(self, position, focus):
         if self._selection_target() is not focus or self._receive_mark is None:
             return
+        key = self._mark_at(position, focus.targets)
+        if key is not None:
+            self._receive_mark(lambda: focus.on_pick(key))
+
+    def _mark_at(self, position, targets):
         renderer = self.plotter.renderer
         camera_matrix = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
             renderer.GetTiledAspectRatio(), -1, 1)
         projection = np.array([[camera_matrix.GetElement(row, column) for column in range(4)] for row in range(4)])
         size = (self.plotter.width(), self.plotter.height())
-        key = nearest_mark(focus.targets, projection, size, (position.x(), position.y()))
-        if key is not None:
-            self._receive_mark(lambda: focus.on_pick(key))
+        return nearest_mark(targets, projection, size, (position.x(), position.y()))

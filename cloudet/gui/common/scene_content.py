@@ -53,6 +53,7 @@ class MeshMark:
     opacity: float = 1.0
     style: str = "surface"
     name: str | None = None
+    front: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -106,6 +107,7 @@ class Stroke:
     width: float
     front: bool = False
     closed: bool = False
+    dashed: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -116,6 +118,8 @@ class PickTarget:
     points: np.ndarray
     connected: bool = False
     filled: bool = False
+    priority: int = 0
+    tooltip: str = ""
 
 
 @dataclass(frozen=True, eq=False)

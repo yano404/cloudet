@@ -293,6 +293,9 @@ class ProjectWindow(QMainWindow):
         from cloudet.gui.measure.page import MeasurePage
 
         self.measure_page = MeasurePage(self, self._bind_placed("measure", cache=False))
+        presentation = self._presentations["measure"]
+        self.view_sessions.attach_controls(presentation, self.measure_page.stages)
+        self.view_sessions.attach_prompt(presentation, self.measure_page.stages.prompt)
 
     def _show_measure(self, _first):
         self.measure_page.enter()

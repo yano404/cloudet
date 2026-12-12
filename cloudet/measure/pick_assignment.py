@@ -6,10 +6,11 @@ from math import degrees
 import numpy as np
 
 from cloudet.core.se3 import transform_rows
-from cloudet.data.files import capture_reads, project_writer
+from cloudet.data.files import FileVersion, capture_reads, project_writer
 from cloudet.data.markers import load_markers
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects
+from cloudet.data.object_faces import Source
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, objects_version, save_objects
 from cloudet.data.photo_matches import load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
@@ -29,6 +30,14 @@ SHARED_REGION_FRACTION = 0.5  # Original rows shared with the smaller of two mat
 
 
 @dataclass(frozen=True)
+class PickEdit:
+    """The sources before one manual Pick and the version it wrote."""
+
+    sources: tuple[Source, ...]
+    version: FileVersion
+
+
+@dataclass(frozen=True)
 class PickAssignment:
     """A saved destination and the number of new original rows per scan."""
 
@@ -37,6 +46,7 @@ class PickAssignment:
     reason: str
     counts: dict
     notices: tuple[str, ...] = ()
+    edit: PickEdit | None = None
 
 
 def _parts(face):
@@ -127,18 +137,25 @@ def _existing_geometry(project, objects, snapshot, pick, rules, records):
     return geometries
 
 
-def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS_VERSION):
+def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS_VERSION, replace_pick=None):
     """Route once across all supporting scans and merge only new source indices."""
     with project_writer(project), capture_reads() as reads:
         snapshot = read_project_pose_snapshot(project)
         if identify_adjustment(project, "", snapshot.registration, reads) != picked.solution:
             raise InvalidMeasurement("The adjustment changed. Pick again in the current solution.")
-        objects = load_objects(project, expected_version=expected_version) or Objects()
+        version = replace_pick.version if replace_pick is not None else expected_version
+        objects = load_objects(project, expected_version=version) or Objects()
+        before = ()
+        if destination is not None:
+            chosen = objects.face(destination)
+            if replace_pick is not None:
+                chosen.sources = list(replace_pick.sources)
+            before = tuple(chosen.sources)
         face = picked.face
         parts = _parts(face)
         mark = _covered_mark(project, parts)
-        if mark:
-            return PickAssignment(objects, None, f"Already marked on {mark}. Use Mark planes… to assign it.", {})
+        if mark and destination is None:
+            return PickAssignment(objects, None, f"Already marked on {mark}. Click its outline in Measure to assign it.", {})
         rules = load_settings(project).rules
         names = _sticker_names(project, face, snapshot.pose.transforms, parts, rules.circle_plane_mm)
         points = np.vstack([face.uvh, *(region.uvh for region in face.regions.values())])
@@ -153,8 +170,11 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
         for scan, indices in parts.items():
             target, counts[scan] = add_pick(objects, route, PickInfo(scan, indices))
             route = Routing(target.id, route.rule, route.why, route.notices)
-        if any(counts.values()):
+        edit = None
+        if any(counts.values()) or replace_pick is not None:
             if picked.compute_backend is not None:
                 objects.record_pick_device(route.face, counts, picked.compute_backend)
             save_objects(project, objects)
-        return PickAssignment(objects, route.face, route.why, counts, tuple(route.notices))
+            if destination is not None:
+                edit = PickEdit(before, objects_version(project))
+        return PickAssignment(objects, route.face, route.why, counts, tuple(route.notices), edit)

@@ -6,7 +6,6 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.object_storage import ANY_OBJECTS_VERSION
 from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.gui.common.depth_candidates import DepthCandidates
 from cloudet.gui.common.errors import UserError
@@ -46,21 +45,30 @@ class PickOperations:
         self.window = page.window
         self.controls = page.next_pick
         self.view = None
+        self.last_pick = None
         self.candidates = DepthCandidates()
         self.controls.back.clicked.connect(lambda: self.cycle(-1))
         self.controls.forward.clicked.connect(lambda: self.cycle(1))
-        self.window.keys.add_view_keys("measure", self.window.view3d.plotter,
-                                       {"p": lambda: self.window.guard(self.start, workspace="measure")})
+        self.window.keys.add_view_keys("measure", self.window.view3d.plotter, {
+            "p": lambda: self.window.guard(self.start, workspace="measure"),
+            "less": lambda: self.cycle(-1),
+            "greater": lambda: self.cycle(1),
+        })
 
     def cycle(self, step):
-        """Choose which surface the next Pick will add from the same ray."""
-        self.candidates = self.candidates.step(step)
-        self.controls.show_depth(self.candidates.index, len(self.candidates.layers))
+        """Replace the most recent Pick with a different layer of the same ray."""
+        chosen = self.candidates.step(step)
+        if chosen is self.candidates:
+            return
+        self.candidates = chosen
+        self.controls.show_depth(chosen.index, len(chosen.layers))
+        if self.last_pick is not None:
+            self.window.guard(lambda: self.start(replace_depth=True), workspace="measure")
 
-    def start(self):
+    def start(self, *, replace_depth=False):
         """Read the active viewport and begin one input-owning Pick."""
         self.window.files.require_editable()
-        ray = self.page.survey_ray()
+        ray = self.view.ray if replace_depth else self.page.survey_ray()
         placed = self.page.placed
         revision = self.window.project_state.view
         shown_points = placed.points
@@ -69,18 +77,30 @@ class PickOperations:
             raise UserError("Place the pointer on a visible scan and press P.")
         if len(display) != len(placed.scans_shown):
             raise UserError("Wait for the visible scans to finish loading.")
-        destination = self.controls.destination.currentData()
-        version = self.page.require_object_listing() if destination is not None else ANY_OBJECTS_VERSION
+        destination = self.page.selected_face
+        if destination is None:
+            raise UserError("Select a face in the Objects tree or make a New face before pressing P.")
+        version = self.page.require_object_listing() if not replace_depth else None
+        hidden = tuple(scan for scan in self.page.survey_poses() if scan not in display)
         survey_poses = self.page.survey_poses()
         poses = {scan: survey_poses[scan] for scan in display}
         compute = resolve_compute_backend(self.window.preferences.compute_backend,
                                           n_points=sum(len(points) for points in display.values()))
         view = PickView(ray, revision.root, display, poses, revision.input_revision,
                         revision.settings.detection.local_radius_mm, compute)
+        replacement = None
+        if replace_depth:
+            target, saved = self.last_pick
+            if not view.matches(self.view) or target != destination:
+                raise UserError("The view or face changed. Press P to select a new ray.")
+            replacement = saved
+        else:
+            self.last_pick = None
         self.window.status_now("Picking the surface from the visible scans …", workspace="measure")
-        self.window.run_steps("Measure Pick", self._steps(view, destination, version), workspace="measure")
+        steps = self._steps(view, destination, version, hidden, replacement)
+        self.window.run_steps("Measure Pick", steps, workspace="measure")
 
-    def _steps(self, view, destination, version):
+    def _steps(self, view, destination, version, hidden, replacement):
         ray, root = view.ray, view.root
         try:
             if not view.matches(self.view):
@@ -96,16 +116,18 @@ class PickOperations:
             self.window.status("Reading nearby points in the visible scans …", workspace="measure")
             picked = yield partial(collect_pick, root, surface, tuple(view.display), view.display, ray.direction,
                                    ray.up, cancelled=lambda: self.window.closed, compute_backend=view.compute_backend)
-            assignment = yield partial(save_pick, root, picked, destination=destination, expected_version=version)
+            assignment = yield partial(save_pick, root, picked, destination=destination, expected_version=version,
+                                       replace_pick=replacement)
         except (OSError, ValueError) as error:
             self.window.status(f"Pick could not finish: {error}", workspace="measure")
             return
         if assignment.face_id is None:
             self.window.status(assignment.reason, workspace="measure")
             return
-        if not any(assignment.counts.values()):
+        if not any(assignment.counts.values()) and assignment.edit is None:
             self.window.status(f"{self.page.face_name(assignment.face_id)} · no new points", workspace="measure")
             return
+        self.last_pick = (destination, assignment.edit) if assignment.edit is not None else None
         self.page.apply_objects(assignment.objects, refitting=True)
         self.page.browser.choose_face(assignment.face_id)
         title = self.page.face_name(assignment.face_id)
@@ -117,5 +139,6 @@ class PickOperations:
             return
         self.page.faces.show_record(record)
         counts = " · ".join(f"{scan} +{count:,} points" for scan, count in assignment.counts.items() if count)
-        self.window.status(" · ".join((title, assignment.reason, counts, "fitted and saved", *assignment.notices)),
+        notices = (*assignment.notices, *(f"{scan} is hidden: its points were not picked" for scan in hidden))
+        self.window.status(" · ".join((title, counts, "fitted and saved", *notices)),
                            workspace="measure")

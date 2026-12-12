@@ -47,8 +47,8 @@ class MarkSelection(QObject):
 
 
 def nearest_mark(marks, projection, size, pointer):
-    """Find the nearest projected mark, using depth to break ties."""
-    best, chosen = (MARK_RADIUS_PIXELS ** 2, float("inf")), None
+    """Find a projected mark within reach, ordered by priority, distance and depth."""
+    best, chosen = (float("inf"), float("inf"), float("inf")), None
     for mark in marks:
         target = mark if isinstance(mark, PickTarget) else PickTarget(*mark)
         positions = np.asarray(target.points, float).reshape(-1, 3)
@@ -72,8 +72,8 @@ def nearest_mark(marks, projection, size, pointer):
                 distances = np.append(distances, 0.)
                 depths = np.append(depths, depth)
         index = int(np.argmin(distances))
-        score = (distances[index], depths[index])
-        if score < best:
+        score = (target.priority, distances[index], depths[index])
+        if distances[index] < MARK_RADIUS_PIXELS ** 2 and score < best:
             best, chosen = score, target.key
     return chosen
 

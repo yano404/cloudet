@@ -90,7 +90,8 @@ def _verify_region(region, attachment, where):
         raise ValueError(f"{where}: the pick's region {attachment.file} is not the one objects.json was written with")
 
 
-def _source_from_record(record, base, where, regions, *, listing):
+def source_from_record(record, base, where, regions=None, *, listing=False):
+    """Read a saved face source with its original point numbers when requested."""
     scan = str(record["scan"])
     if record.get("kind") == "mark":
         return Source("mark", scan, int(record["plane_id"]),
@@ -121,7 +122,7 @@ def face_from_record(record: dict, base: Path | None, *, regions=None, listing=F
     excluded = record.get("excluded_photo", [])
     if not isinstance(excluded, list):
         raise ValueError(f"face {face_id}: excluded_photo must be an array")
-    sources = [_source_from_record(source, base, f"face {face_id}", regions, listing=listing)
+    sources = [source_from_record(source, base, f"face {face_id}", regions, listing=listing)
                for source in record.get("sources") or ()]
     return Face(face_id, str(record["name"]), record.get("direction"), tuple(record.get("photo") or ()),
                 sources, dict(record.get("made") or {}), record.get("assumed_error_mm"), tuple(excluded))

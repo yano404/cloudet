@@ -1,0 +1,84 @@
+"""Show the three Measure stages and the next available action."""
+
+from enum import Enum
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+
+class MeasureStage(Enum):
+    """The order in which the operator examines and uses object faces."""
+
+    FACES = "Faces"
+    INSPECT = "Inspect"
+    BUILD = "Build"
+
+
+class MeasureStages(QWidget):
+    """Expose the page navigation and the acquisition controls over the main view."""
+
+    def __init__(self, select, find, cancel, open_objects, open_solutions):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        navigation = QHBoxLayout()
+        self.group = QButtonGroup(self)
+        self.buttons = {}
+        for number, stage in enumerate(MeasureStage, 1):
+            button = QPushButton(f"{number} {stage.value}")
+            button.setCheckable(True)
+            self.group.addButton(button)
+            button.clicked.connect(lambda _checked=False, item=stage: select(item))
+            self.buttons[stage] = button
+            navigation.addWidget(button)
+        self.buttons[MeasureStage.FACES].setChecked(True)
+        layout.addLayout(navigation)
+        action_row = QWidget()
+        actions = QHBoxLayout(action_row)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.addStretch(1)
+        self.prompt = QFrame()
+        self.prompt.setObjectName("card")
+        self.prompt.setAutoFillBackground(True)
+        prompt_layout = QVBoxLayout(self.prompt)
+        self.notice = QLabel()
+        self.notice.setAlignment(Qt.AlignCenter)
+        self.notice.setTextFormat(Qt.PlainText)
+        self.notice.setWordWrap(True)
+        prompt_layout.addWidget(self.notice)
+        self.open_objects = QPushButton("Open Objects")
+        self.open_objects.clicked.connect(open_objects)
+        self.open_solutions = QPushButton("Open Solutions")
+        self.open_solutions.clicked.connect(open_solutions)
+        self.find = QPushButton("Find faces from photogrammetry")
+        self.find.clicked.connect(find)
+        self.find_again = QPushButton("Find faces from photogrammetry")
+        self.find_again.clicked.connect(find)
+        self.cancel = QPushButton("Cancel")
+        self.cancel.clicked.connect(cancel)
+        for action in (self.open_objects, self.open_solutions, self.find):
+            prompt_layout.addWidget(action, 0, Qt.AlignHCenter)
+        for action in (self.find_again, self.cancel):
+            actions.addWidget(action)
+        action_row.setMinimumHeight(self.find_again.sizeHint().height())
+        layout.addWidget(action_row)
+        self.show_context(MeasureStage.FACES, "", None, False, False)
+
+    def show_counts(self, found, total, issues=0):
+        """Show the number found and the number still requiring inspection."""
+        self.buttons[MeasureStage.FACES].setText(f"1 Faces · {found} / {total}")
+        self.buttons[MeasureStage.INSPECT].setText(f"2 Inspect · {issues} to look at" if issues else "2 Inspect")
+
+    def show_context(self, stage, message, destination, can_find, running):
+        """Offer only the action that resolves the current prerequisite."""
+        self.buttons[stage].setChecked(True)
+        self.notice.setText(message)
+        self.notice.setVisible(bool(message))
+        self.open_objects.setVisible(destination == "objects")
+        self.open_solutions.setVisible(destination == "solutions")
+        finding = stage is MeasureStage.FACES and destination is None and can_find and not running
+        self.find.setVisible(finding and bool(message))
+        self.find.setEnabled(finding)
+        self.find_again.setVisible(finding and not message)
+        self.cancel.setVisible(running)
+        self.prompt.setVisible(bool(message) and not running and stage is MeasureStage.FACES)

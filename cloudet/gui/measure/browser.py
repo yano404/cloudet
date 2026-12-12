@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.probability_marks import test_colour
 from cloudet.gui.common.tree_updates import (
@@ -75,16 +76,21 @@ class MeasureBrowser(QTabWidget):
     def fill(self, objects):
         """Show objects, unassigned faces and one row per saved source."""
         selection = current_tree_key(self.tree)
+        expanded = {key: row.isExpanded() for key, row in self.items.items() if key[0] in ("object", "unassigned")}
         with rebuild_tree(self.tree):
             self.items.clear()
+            ids = tuple(owner.id for owner in objects.objects)
             for owner in objects.objects:
                 count = len(owner.faces)
                 node = self._row(("object", owner.id), owner.name, f"{count} face" if count == 1 else f"{count} faces")
+                set_scan_dot(node, owner.id, lambda identity: object_colour(identity, ids))
                 for face in owner.faces:
                     self._face(node, face)
+                node.setExpanded(expanded.get(('object', owner.id), True))
             unassigned = self._row(("unassigned",), "Unassigned", str(len(objects.unassigned)))
             for face in objects.unassigned:
                 self._face(unassigned, face)
+            unassigned.setExpanded(expanded.get(('unassigned',), True))
         expand_tree_parents(self.items.get(selection))
         if select_tree_key(self.tree, self.items, selection) is None:
             self.selected(None)
@@ -159,3 +165,23 @@ class MeasureBrowser(QTabWidget):
         item.setText(1, text)
         item.setToolTip(1, tip)
         item.setForeground(1, test_colour("suspect" if text == "⚠" else "ok"))
+
+
+    def show_acquisition(self, objects, result, photo_available, record):
+        """Show acquired scan counts and explain why an empty face was not found."""
+        for _, face in objects.faces():
+            item = self.items["face", face.id]
+            found = result(face.id)
+            fit = record.face(face.id) if record is not None and record.is_current else None
+            if fit is not None and fit.plane is not None and "⚠" in item.text(1):
+                continue
+            scans = {source.scan for source in face.sources}
+            if found is not None:
+                scans.update(found.scans)
+            text = f"✓ {len(scans)} scan{'s' if len(scans) != 1 else ''}" if scans else None
+            if text is None:
+                count = len(set(face.photo) - set(face.excluded_photo))
+                text = found.reason if found is not None else (
+                    f"{count} photo" if photo_available and count else "no photogrammetry points")
+            item.setText(1, text)
+            item.setToolTip(1, text)

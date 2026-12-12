@@ -14,6 +14,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.register.object_edits import edit_objects
 from survey_testbed import fixed_adjustment, picked_project
+from cloudet.gui.measure.stages import MeasureStage
 from register_testbed import open_window
 
 
@@ -56,7 +57,9 @@ def test_card_shows_saved_tilts_in_microradians(fitted):
 
 def test_residual_map_shows_the_saved_fit(fitted, qtbot):
     window, _, _ = fitted
-    view = window.measure_page.faces.residuals
+    page = window.measure_page
+    page.stages.buttons[MeasureStage.INSPECT].click()
+    view = page.faces.residuals
     qtbot.waitUntil(view.plot.isVisible)
 
     assert "distance from the fitted plane" in view.headline.text()
@@ -136,6 +139,7 @@ def test_zero_removes_a_position_assumption(fitted, qtbot, monkeypatch):
     monkeypatch.setattr(window.dialogs, "run", reply)
     button = window.measure_page.faces.card.assume
     for _ in range(2):
+        qtbot.waitUntil(lambda: window.measure_page.object_reads.worker is None)
         button.click()
         qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 

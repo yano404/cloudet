@@ -14,6 +14,7 @@ from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.measure.face_block_fit import BLOCK_WIDTH_MM
+from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_source_points import points_digest, read_source_points
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.review_sources import review_sources
@@ -100,10 +101,10 @@ def _saved_points(project, record, face_id):
         objects = load_objects(project)
         if objects is None:
             raise InvalidMeasurement("The face's saved sources are unavailable.")
-        try:
-            face = objects.face(face_id)
-        except KeyError as error:
-            raise InvalidMeasurement("The face was removed.") from error
+        face = next((face for _, face in measured_faces(project, record.solution.identity, objects)
+                     if face.id == face_id), None)
+        if face is None:
+            raise InvalidMeasurement("The face was removed.")
         scan_points = _scan_points(project, face, snapshot, wanted, reads) if wanted else {}
         photo_points = _photo_points(project, snapshot, (*photo_names, *face.excluded_photo))
     return scan_points, photo_points

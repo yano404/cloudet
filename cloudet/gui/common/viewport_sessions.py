@@ -17,6 +17,7 @@ class ViewPresentation:
     receive_mark: Callable | None = None
     point_picker: Callable | None = None
     controls: object = None
+    prompt: object = None
     camera: object = None
 
 
@@ -48,14 +49,18 @@ class ViewportSessions:
             placed.clear_project()
         self._placed.clear()
 
-    def attach_controls(self, presentation, widget, point_picker):
+    def attach_controls(self, presentation, widget, point_picker=None):
         """Mount a presentation's controls once and enable its point picker if active."""
         presentation.controls = widget
         presentation.point_picker = point_picker
         active = presentation is self.active
         self.viewport.mount_controls(widget, visible=active)
-        if active:
+        if active and point_picker is not None:
             self.viewport.pick_points(point_picker)
+
+    def attach_prompt(self, presentation, widget):
+        """Mount a prompt that is hidden when its presentation leaves the view."""
+        presentation.prompt = self.viewport.mount_prompt(widget, visible=presentation is self.active)
 
     def select(self, presentation):
         """Activate the chosen presentation, retaining each presentation's point of view."""
@@ -67,6 +72,8 @@ class ViewportSessions:
             previous.camera = self.viewport.camera_state()
             if previous.controls is not None:
                 previous.controls.hide()
+            if previous.prompt is not None:
+                previous.prompt.widget.hide()
         self.viewport.clear_picking()
         self.viewport.caption.setVisible(presentation is None or presentation.show_caption)
         if presentation is None:

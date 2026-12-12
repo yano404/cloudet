@@ -4,9 +4,9 @@ from functools import partial
 
 from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_destination, ask_mark_planes, ask_new_face, ask_text, face_options
+from cloudet.gui.common.object_dialogs import ask_destination, ask_text, face_options
+from cloudet.measure.face_guides import assign_mark_guide
 from cloudet.measure.survey_workflow import refit_after_edit
-from cloudet.register.mark_assignments import apply_mark_choices, read_mark_choices
 from cloudet.register.object_edits import edit_objects
 from cloudet.register.object_source_edits import move_scan_sources
 
@@ -19,7 +19,7 @@ class ObjectOperations:
         self.window = page.window
         self.selection = None
         for button, action in ((page.browser.new_object, self.new_object), (page.next_pick.new_face, self.new_face),
-                               (page.browser.move, self.move), (page.next_pick.mark_planes, self.mark_planes)):
+                               (page.browser.move, self.move), (page.add_mark_plane, self.add_mark_plane)):
             button.clicked.connect(lambda _checked=False, command=action: self.window.guard(command, workspace="measure"))
 
     def select(self, selection):
@@ -28,7 +28,7 @@ class ObjectOperations:
         editable = not self.window.files.read_only
         self.page.browser.new_object.setEnabled(editable)
         self.page.next_pick.new_face.setEnabled(editable)
-        self.page.next_pick.mark_planes.setEnabled(editable)
+        self.page.add_mark_plane.setEnabled(editable and self.page.mark_guide is not None)
         self.page.browser.move.setEnabled(editable and bool(selection) and selection[0] in
                                           ("face", "source", "photogrammetry"))
 
@@ -44,12 +44,21 @@ class ObjectOperations:
     def new_face(self):
         """Save an empty face and route the next Pick to it."""
         version = self.page.require_object_listing()
-        choice = ask_new_face(self.window, self.page.objects)
-        if choice is None:
+        owner = None
+        if self.selection is not None:
+            kind, *key = self.selection
+            if kind == "object":
+                owner = key[0]
+            elif kind in ("face", "source", "photogrammetry"):
+                parent = self.page.objects.owner(key[0])
+                owner = None if parent is None else parent.id
+        title = "Unassigned" if owner is None else self.page.objects.object(owner).name
+        name = ask_text(self.window, "New face", f"Face name in {title}:")
+        if not name or not name.strip():
             return
-        owner, name = choice
+        choice = owner, name.strip()
         root = self.window.project_state.view.root
-        edit = partial(edit_objects, root, "new face", owner, name, expected_version=version)
+        edit = partial(edit_objects, root, "new face", *choice, expected_version=version)
         self.page.run_edit("Saving the face …", self._edit_steps(root, edit, "Face saved.", route_to=choice))
 
     def move(self):
@@ -78,10 +87,16 @@ class ObjectOperations:
         self.page.run_edit("Moving the sources …", self._edit_steps(
             root, edit, f"Sources moved to {destination.label}.", selected=target, refit=True))
 
-    def mark_planes(self):
-        """Open the same Mark plane choices as Register and measure the accepted assignment."""
-        view = self.window.project_state.view
-        self.page.run_edit("Reading the Mark planes …", self._mark_steps(view.root, view.settings.rules))
+    def add_mark_plane(self):
+        """Assign the indicated Mark plane to the selected object face."""
+        guide, face = self.page.mark_guide, self.page.selected_face
+        if guide is None or face is None:
+            raise UserError("Select an object face, then click a Mark plane outline in 3D.")
+        version = self.page.require_object_listing()
+        root = self.window.project_state.view.root
+        edit = partial(assign_mark_guide, root, face, guide, version)
+        self.page.run_edit("Adding the Mark plane …", self._edit_steps(
+            root, edit, f"Added the Mark plane to {self.page.face_name(face)}.", selected=face, refit=True))
 
     def set_photo_use(self, face_id, point, use):
         """Refit after retaining or excluding one of this face's photo points."""
@@ -90,19 +105,6 @@ class ObjectOperations:
         edit = partial(edit_objects, root, "use photo point in face", face_id, (point, use), expected_version=version)
         result = f"{point} included in the face fit." if use else f"{point} excluded from the face fit."
         self.page.run_edit("Saving photo point use and recalculating …", self._edit_steps(root, edit, result, refit=True))
-
-    def _mark_steps(self, root, rules):
-        selection = yield partial(read_mark_choices, root, rules)
-        choices = ask_mark_planes(self.window, selection)
-        if choices is None:
-            self.window.status("Mark plane choices kept.", workspace="measure")
-            return
-        changed = sum(choice != selection.previous.get(key) for key, choice in choices.items())
-        if not changed:
-            self.window.status("Mark plane choices unchanged.", workspace="measure")
-            return
-        edit = partial(apply_mark_choices, root, rules, selection, choices)
-        yield from self._edit_steps(root, edit, f"Changed {changed} Mark plane assignments.", refit=True)
 
     def _edit_steps(self, root, edit, message, *, selected=None, route_to=None, refit=False):
         try:
@@ -115,7 +117,6 @@ class ObjectOperations:
             owner, name = route_to
             faces = objects.unassigned if owner is None else objects.object(owner).faces
             selected = next(face.id for face in faces if face.name == name)
-            self.page.next_pick.choose_destination(selected)
         if selected is not None:
             self.page.browser.choose_face(selected)
         if refit:

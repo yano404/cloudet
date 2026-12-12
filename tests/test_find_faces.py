@@ -1,0 +1,88 @@
+"""Acquire a connected region without changing the operator's object file."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.data.object_faces import Face, Source
+from cloudet.data.object_storage import load_objects, objects_path, save_objects
+from cloudet.measure.face_inputs import measured_faces
+from cloudet.measure.find_faces import find_faces, mark_links
+from cloudet.measure.photogrammetry_seed import photogrammetry_seed
+from cloudet.register.assign import MarkPlane
+from survey_testbed import photogrammetry_search_project
+
+
+def find(root, *, cancelled=lambda: False):
+    return find_faces(root, cancelled=cancelled, progress=lambda *_: None)
+
+
+def test_keeps_original_vertex_numbers_in_both_scans(tmp_path):
+    photogrammetry_search_project(tmp_path)
+
+    find(tmp_path)
+
+    saved = load_face_acquisition(tmp_path, "placed").faces["top"]
+    assert saved.scans == ("first", "second")
+    assert all(len(source.region) >= 500 and source.region.max() < 201 ** 2 for source in saved.sources)
+
+
+def test_reacquiring_keeps_manual_points(tmp_path):
+    photogrammetry_search_project(tmp_path)
+    objects = load_objects(tmp_path)
+    manual = Source("pick", "first", region=np.arange(3))
+    objects.face("top").sources.append(manual)
+    save_objects(tmp_path, objects)
+    index = objects_path(tmp_path)
+    before = index.read_bytes()
+
+    find(tmp_path)
+
+    assert index.read_bytes() == before
+    _, face = measured_faces(tmp_path, "placed", load_objects(tmp_path))[0]
+    assert np.isin(manual.region, face.picks("first")[0].region).all()
+
+
+def test_cancellation_keeps_the_previous_acquisition(tmp_path):
+    photogrammetry_search_project(tmp_path)
+    before = find(tmp_path)
+
+    assert find(tmp_path, cancelled=lambda: True) is None
+    saved = load_face_acquisition(tmp_path, "placed")
+    assert saved.faces["top"].scans == before.faces["top"].scans
+
+
+@pytest.mark.parametrize("points,message", [
+    ([], "no photogrammetry points"),
+    ([(0, 0, 0), (1, 0, 0)], "fewer than 3 points"),
+    ([(0, 0, 0), (1, 0, 0), (2, 0, 0)], "points in a line"),
+])
+def test_weak_photogrammetry_has_a_specific_reason(points, message):
+    with pytest.raises(ValueError, match=message):
+        photogrammetry_seed(points)
+
+
+def test_marks_with_stickers_on_two_faces_are_unassigned(tmp_path):
+    photogrammetry_search_project(tmp_path)
+    objects = load_objects(tmp_path)
+    face = objects.face("top")
+    face.photo = face.photo[:3]
+    objects.add_face(Face("side", "Side", photo=("P4",)), "fixture")
+    mark = MarkPlane("first", 4, "p4", photo=("P1", "P4"))
+
+    linked, notices = mark_links(objects, (mark,))
+
+    assert not linked
+    assert notices == ("first › p4 has paired stickers on 2 faces.",)
+
+
+def test_mark_link_uses_sticker_matches(tmp_path):
+    photogrammetry_search_project(tmp_path)
+    objects = load_objects(tmp_path)
+    mark = MarkPlane("first", 4, "p4", photo=("P1", "P2"))
+
+    linked, _ = mark_links(objects, (mark, replace(mark, plane_id=5, photo=())))
+
+    assert linked == {"top": [mark]}

@@ -47,11 +47,11 @@ def test_browser_lists_the_recorded_face_sources(measuring):
     ]
 
 
-def test_next_pick_lists_an_unassigned_face_with_its_owner(measuring):
-    destination = measuring.measure_page.next_pick.destination
-    destination.setCurrentIndex(destination.findData("base"))
+def test_pick_destination_follows_the_tree_selection(measuring):
+    page = measuring.measure_page
+    page.browser.choose_face("base")
 
-    assert destination.currentText() == "Unassigned › Base"
+    assert page.next_pick.destination.text() == "Base · P adds to this face"
 
 
 @pytest.fixture
@@ -63,17 +63,14 @@ def colliding_face_names(project):
     return project
 
 
-def test_next_pick_distinguishes_faces_with_the_same_display_name(qtbot, colliding_face_names):
+def test_pick_remembers_the_selected_identity(qtbot, colliding_face_names):
     with open_window(qtbot, colliding_face_names) as window:
         window.set_workspace("measure")
-        measure = window.measure_page
-        wait_for_result(qtbot, lambda: ("face", "loose_end") in measure.browser.items)
-        destination = measure.next_pick.destination
+        page = window.measure_page
+        wait_for_result(qtbot, lambda: ("face", "loose_end") in page.browser.items)
 
-        owned = destination.findData("rail_end")
-        unassigned = destination.findData("loose_end")
-        assert owned >= 0 and unassigned >= 0
-        assert destination.itemText(owned) != destination.itemText(unassigned)
+        page.browser.choose_face("rail_end")
+        assert page.selected_face == "rail_end"
 
 
 @pytest.mark.parametrize("face_id,other_id", [("rail_end", "loose_end"), ("loose_end", "rail_end")])

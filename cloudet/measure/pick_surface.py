@@ -78,19 +78,33 @@ def collect_pick(project, surface, visible, display, direction, up, *, cancelled
     with project_reader(project), capture_reads() as reads:
         snapshot = read_project_pose_snapshot(project)
         solution = identify_adjustment(project, "", snapshot.registration, reads)
-    transforms = snapshot.pose.transforms
-    if surface.scan not in transforms:
-        raise InvalidMeasurement("The selected scan has no saved placement.")
     settings = load_settings(project)
-    rules = settings.rules
-    detection = settings.detection if compute_backend is None else settings.detection.on_device(compute_backend)
-    tolerance = rules.pick_same_face_mm, degrees(rules.pick_angle_mrad * 1e-3)
-    shown = {scan: transform_rows(transforms[scan], points)
-             for scan, points in display.items() if scan in transforms}
-    crops = CropCache(
+    crops = surface_crops(cancelled)
+    seed = FaceSeed(surface.scan, surface.seed, direction, up)
+    face = collect_connected_surface(project, seed, visible, snapshot.pose.transforms, settings, crops,
+                                    display=display, compute_backend=compute_backend)
+    return PickedSurface(face, solution, compute_backend)
+
+
+def surface_crops(cancelled):
+    """Reuse original scan crops and prepare missing point blocks when needed."""
+    return CropCache(
         exact_blocks=True, read_blocks=partial(load_blocks, exact=True, hash_source=False),
         prepare_blocks=partial(_require_blocks, cancelled=cancelled), cancelled=cancelled,
     )
+
+
+def collect_connected_surface(project, seed, visible, transforms, settings, crops, *, display=None,
+                              compute_backend=None):
+    """Grow one seed across the eligible scans with the same rules as a pointer Pick."""
+    if seed.scan not in transforms:
+        raise InvalidMeasurement("The selected scan has no saved placement.")
+    rules = settings.rules
+    detection = settings.detection if compute_backend is None else settings.detection.on_device(compute_backend)
+    tolerance = rules.pick_same_face_mm, degrees(rules.pick_angle_mrad * 1e-3)
+    shown = None if display is None else {
+        scan: transform_rows(transforms[scan], points) for scan, points in display.items() if scan in transforms
+    }
     size = GAP_CUBE_MM
     while True:
         crops.begin()
@@ -98,11 +112,11 @@ def collect_pick(project, surface, visible, display, direction, up, *, cancelled
             options = RegionOptions(cube_mm=size, display=shown, screen_min=GAP_SCREEN_MIN,
                                     band_mm=rules.pick_same_face_mm, same_face=tolerance)
             collected = collect_face_regions(
-                project, FaceSeed(surface.scan, surface.seed, direction, up), visible,
+                project, seed, visible,
                 transforms=transforms, detection=detection, cache=crops, options=options,
             )
         except RegionRefused as error:
             raise InvalidMeasurement(str(error)) from error
         if not collected.face.beyond or size * 2 > GAP_MAX_CUBE_MM:
-            return PickedSurface(collected.face, solution, compute_backend)
+            return collected.face
         size *= 2

@@ -20,6 +20,7 @@ from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.data.settings import load_settings
 from cloudet.measure.face_block_fit import FaceChart, MIN_RELIABLE_BLOCKS, fit_block_plane
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
+from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_source_points import points_digest, read_source_points
 from cloudet.measure.measure_photo import fit_photo_plane, photo_source, survey_photo_inputs
 from cloudet.measure.survey_reads import SurveyReadSet
@@ -145,7 +146,7 @@ def measure_survey(project, *, solution=ACTIVE_SOLUTION):
         snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
         reference = identify_adjustment(root, suffix, snapshot.registration, records)
         clouds = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled()}
-        pairs = objects.faces()
+        pairs = measured_faces(root, reference.identity, objects)
         owners = {face.id: None if obj is None else (obj.id, obj.name, face.direction) for obj, face in pairs}
         photo, shared = survey_photo_inputs(snapshot, load_photogrammetry(root), [face for _, face in pairs],
                                             settings.registration, load_matches(root), load_markers(root))

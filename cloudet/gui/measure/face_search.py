@@ -1,0 +1,114 @@
+"""Deliver acquisition progress and guides to the active Measure view."""
+
+from functools import partial
+
+from PySide6.QtCore import QObject, Qt, Signal
+
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.jobs import JobPurpose
+from cloudet.measure.face_guides import FaceGuides, read_face_guides
+from cloudet.measure.find_faces import find_faces
+from cloudet.measure.survey_workflow import run_survey
+
+
+class FaceSearch(QObject):
+    """Use the window's work lanes to find faces and update their scene."""
+
+    found = Signal(object, str, object)
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+        self.window = page.window
+        self.guides = FaceGuides({}, (), None)
+        self.previews = {}
+        self.found.connect(self._preview, Qt.QueuedConnection)
+        queue = self.window.job_queue
+        self.reads = queue.latest(
+            JobPurpose.REQUEST, lambda inputs: lambda _cancelled: read_face_guides(inputs.selection[0]),
+            self._show_guides, current=lambda inputs: self.window.project_state.accepts(inputs),
+        )
+        self.work = queue.latest(
+            JobPurpose.REQUEST, self._search, self._done,
+            current=lambda inputs: self.window.project_state.accepts(inputs),
+            finished=lambda _inputs: self.page.update_face_stage(), label=lambda _inputs: "Finding faces",
+            reports_progress=lambda _inputs: True,
+        )
+
+    @property
+    def running(self):
+        """Whether a face search is still finishing."""
+        return self.work.worker is not None
+
+    def refresh(self):
+        """Read the current adjustment's guides off the window thread."""
+        view = self.window.project_state.view
+        if not self.page.survey_poses():
+            self.guides = FaceGuides({}, (), None)
+            return
+        self.reads.request(self.window.project_state.request("face guides", (view.root, object())))
+
+    def start(self):
+        """Find the current objects' faces without replacing their edits."""
+        self.window.files.require_editable()
+        self.page.require_object_listing()
+        if self.running:
+            raise UserError("Finding faces is already in progress.")
+        self.previews = {}
+        self.window.status_now("Finding faces from photogrammetry …", workspace="measure")
+        view = self.window.project_state.view
+        self.work.request(self.window.project_state.request("Find faces", (view.root, object())))
+        self.page.update_face_stage()
+
+    def cancel(self):
+        """Stop after the current read or face, keeping the saved acquisition."""
+        self.work.cancel(stop_running=True)
+        self.previews.clear()
+        self.window.status("Stopping the face search …", workspace="measure")
+        self.page.refresh_face_guides()
+
+    def _search(self, request):
+        def calculate(cancelled, progress):
+            root = request.selection[0]
+            acquisition = find_faces(root, cancelled=cancelled, progress=progress, found=partial(self.found.emit, request))
+            if acquisition is not None and not cancelled():
+                run_survey(root)
+            return acquisition
+        return calculate
+
+    def _preview(self, request, identity, result):
+        if self.work.wanted is request and self.window.project_state.accepts(request):
+            self.previews[identity] = result
+            self.page.refresh_face_guides()
+
+    def _done(self, _request, worker):
+        self.previews = {}
+        if worker.error is not None:
+            self.window.status(f"Could not find faces: {worker.error}", workspace="measure")
+            self.refresh()
+            return
+        if worker.result is None:
+            return
+        acquisition = worker.result
+        self.guides = FaceGuides(self.guides.photos, self.guides.marks, acquisition)
+        count = sum(bool(face.sources) for face in acquisition.faces.values())
+        summary = f"Found {count} of {len(acquisition.faces)} faces."
+        if acquisition.notices:
+            summary += " " + " ".join(acquisition.notices)
+        self.window.status(summary, workspace="measure")
+        if self.window.workspace == "measure":
+            self.page.faces.reload()
+        self.page.refresh_face_guides()
+
+    def _show_guides(self, _request, worker):
+        if worker.error is None:
+            self.guides = worker.result
+        elif self.window.workspace == "measure":
+            self.window.status(f"Could not read face guides: {worker.error}", workspace="measure")
+        self.page.refresh_face_guides()
+
+    def result(self, identity):
+        """Return the latest available found information for one object face."""
+        if identity in self.previews:
+            return self.previews[identity]
+        return self.guides.acquired.faces.get(identity) if self.guides.acquired is not None else None

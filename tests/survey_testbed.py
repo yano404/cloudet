@@ -7,7 +7,7 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.block_cache import prepare_source_blocks
-from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
@@ -114,3 +114,20 @@ def placed_scan_project(root):
     np.savez(covariance_path(root), covariance=np.zeros((0, 0)), origin=np.zeros(3),
              scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int), adjustment_id="placed")
     return display
+
+
+def photogrammetry_search_project(root):
+    """Give a marked object three non-collinear photo points over two dense scans."""
+    placed_scan_project(root)
+    names = ("P1", "P2", "P3", "P4")
+    photos = [PhotoPoint(name, xyz) for name, xyz in zip(
+        names, ((-45., -45., .28), (45., -45., .28), (45., 45., .28), (-45., 45., .28)))]
+    save_photogrammetry(root, PhotoSet(photos))
+    path = transforms_path(root)
+    registration = load_payload(path, TRANSFORMS)
+    registration["reference"] = {"kind": "photogrammetry"}
+    registration["photogrammetry"] = {
+        "similarity": {"rotation": np.eye(3).tolist(), "translation": [0., 0., 0.], "scale": 1.0},
+    }
+    store_payload(path, TRANSFORMS, registration, root=root)
+    save_objects(root, Objects([Obj("fixture", "Fixture", faces=[Face("top", "Top", photo=names)])]))

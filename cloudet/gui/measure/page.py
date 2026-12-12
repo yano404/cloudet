@@ -12,18 +12,19 @@ from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.frame import PANE_TITLES
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
-from cloudet.gui.common.object_dialogs import face_options
 from cloudet.gui.common.scene_content import (
     CameraFit, CloudMark, LabelledPoint, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR, SceneContent,
 )
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
 from cloudet.gui.measure.build_operations import BuildOperations
 from cloudet.gui.measure.face_details import FaceDetails
-from cloudet.gui.measure.face_marks import face_marks
+from cloudet.gui.measure.face_marks import SCAN_CONTEXT_COLOUR, face_marks
+from cloudet.gui.measure.face_search import FaceSearch
 from cloudet.gui.measure.next_pick import NextPick
 from cloudet.gui.measure.object_operations import ObjectOperations
 from cloudet.gui.measure.pick_operations import PickOperations
 from cloudet.gui.measure.pick_settings import PickSettings
+from cloudet.gui.measure.stages import MeasureStage, MeasureStages
 from cloudet.measure.frame import RigidFrame
 
 
@@ -41,10 +42,20 @@ class MeasurePage(QWidget):
         self._object_listing = None
         self.display_axes = None
         self._display_signature = None
+        self.selected_face = None
+        self.mark_guide = None
+        self.stage = MeasureStage.FACES
         self.settings = PickSettings(window)
         self.browser = MeasureBrowser(self.settings, placed.colour, self.select, self.source_order)
         self.faces = FaceDetails(self)
         self.next_pick = NextPick()
+        self.add_mark_plane = QPushButton("Add Mark plane to this face")
+        self.add_mark_plane.hide()
+        self.face_search = FaceSearch(self)
+        self.stages = MeasureStages(
+            self.choose_stage, lambda: self.window.guard(self.face_search.start, workspace="measure"),
+            self.face_search.cancel, lambda: self.open_register("objects"), lambda: self.open_register("solutions"),
+        )
         self.edits = ObjectOperations(self)
         self.picks = PickOperations(self)
         self.assembly = BuildOperations(self)
@@ -71,6 +82,7 @@ class MeasurePage(QWidget):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.addWidget(self.next_pick)
+        layout.addWidget(self.add_mark_plane)
         self.solution_notice = QLabel()
         self.solution_notice.setTextFormat(Qt.PlainText)
         self.solution_notice.setObjectName("card")
@@ -119,6 +131,8 @@ class MeasurePage(QWidget):
         self._read_objects()
         self.settings.load(view.settings)
         self._show_scans(view)
+        self.face_search.refresh()
+        self.choose_stage(self.stage)
 
     def _read_objects(self):
         project = self.window.project_state
@@ -228,7 +242,7 @@ class MeasurePage(QWidget):
         self.faces.residuals.highlight_points(region, photo_marks)
         content = self.placed.content
         if content is not None and (clouds or labels or content.clouds or content.points):
-            context = REVIEW_CONTEXT_COLOUR if clouds or labels else None
+            context = REVIEW_CONTEXT_COLOUR if clouds or labels else SCAN_CONTEXT_COLOUR
             update = replace(content, clouds=tuple(clouds), points=tuple(labels), fit=CameraFit.KEEP,
                              uniform_scan_colour=context)
             self.placed.restyle(self._with_face_marks(update, self.faces.record))
@@ -246,14 +260,79 @@ class MeasurePage(QWidget):
             prefix = "display axes · "
             transforms = self.display_axes.place_transforms(poses)
         content = SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit,
-                               own_axes=fixed and transforms is None, transforms=transforms, caption_prefix=prefix)
+                               own_axes=fixed and transforms is None, transforms=transforms, caption_prefix=prefix,
+                               uniform_scan_colour=SCAN_CONTEXT_COLOUR)
         self.placed.show_focus(self._with_face_marks(content, self.faces.record))
 
     def _with_face_marks(self, content, record):
-        outlines, centres, targets = face_marks(record, content.scans, self._display_points)
-        points = tuple(point for point in content.points if not isinstance(point.key, tuple) or point.key[0] != "face")
-        return replace(content, strokes=outlines, points=(*points, *centres), targets=targets,
-                       on_pick=self.browser.choose_face if targets else None)
+        marks = face_marks(self.objects, record, self.face_search, content.scans, self.selected_face,
+                           self._display_points)
+        other = tuple(point for point in content.points
+                      if not isinstance(point.key, tuple) or point.key[0] != "face")
+        return replace(content, strokes=marks.strokes, points=(*other, *marks.points), meshes=marks.meshes,
+                       targets=marks.targets, on_pick=self.choose_scene_item if marks.targets else None)
+
+    def choose_scene_item(self, identity):
+        """Select an object face or offer to assign the Mark plane indicated in 3D."""
+        if not isinstance(identity, tuple):
+            self.browser.choose_face(identity)
+            return
+        _, scan, plane = identity
+        self.mark_guide = next((guide for guide in self.face_search.guides.marks if guide.key == (scan, plane)), None)
+        self.add_mark_plane.setVisible(self.mark_guide is not None and self.selected_face is not None)
+        self.add_mark_plane.setEnabled(not self.window.files.read_only)
+        if self.mark_guide is not None:
+            self.window.status(f"Mark plane {self.mark_guide.title} on {scan} selected.", workspace="measure")
+
+    def open_register(self, pane):
+        """Take the operator to the requested prerequisite in Register."""
+        self.window.set_workspace("register")
+        panes = self.window.register_panes
+        tab = panes.objects_tab if pane == "objects" else panes.solutions_tab
+        panes.tabs.setCurrentWidget(tab.page)
+
+    def choose_stage(self, stage):
+        """Show the panes used for this stage of Measure."""
+        self.stage = stage
+        panels = {MeasureStage.FACES: (), MeasureStage.INSPECT: ("measure_residuals", "measure_review"),
+                  MeasureStage.BUILD: ("measure_build", "measure_dimensions")}
+        for name in (*panels[MeasureStage.INSPECT], *panels[MeasureStage.BUILD]):
+            self.window.dockset.docks[name].setVisible(name in panels[stage])
+        self.faces.card.setVisible(stage is MeasureStage.INSPECT and self.selected_face is not None)
+        self._update_nominal()
+        self.update_face_stage()
+
+    def update_face_stage(self):
+        """Update guidance and counts from the current objects and saved inputs."""
+        pairs = self.objects.faces()
+        acquired = self.face_search.result
+        found = sum(bool(face.sources or (acquired(face.id) and acquired(face.id).sources)) for _, face in pairs)
+        self.stages.show_counts(found, len(pairs))
+        notice, destination = "", None
+        photo = self.face_search.guides.photos
+        if not pairs:
+            notice, destination = "Create objects in Register › Objects.", "objects"
+        elif not self.survey_poses():
+            notice, destination = "Choose the solution Measure uses in Register › Solutions.", "solutions"
+        elif not any(name in photo for _, face in pairs for name in face.photo):
+            notice = "No photogrammetry: select a face and add points by hand with P."
+        elif not found:
+            notice = "Find the faces that have photogrammetry points."
+        can_find = bool(pairs and photo and self.survey_poses() and not self.window.files.read_only)
+        if self.window.workspace != "measure":
+            return
+        self.stages.show_context(self.stage, notice, destination, can_find, self.face_search.running)
+
+    def refresh_face_guides(self):
+        """Update the catalog and its 3D scene as face results arrive."""
+        if self.window.workspace != "measure":
+            return
+        record = self.faces.record
+        self.browser.show_acquisition(self.objects, self.face_search.result, bool(self.face_search.guides.photos), record)
+        self.update_face_stage()
+        content = self.placed.content
+        if content is not None:
+            self.placed.restyle(self._with_face_marks(content, record))
 
     def survey_poses(self):
         """Return placements used by measurement, including a lone unadjusted scan."""
@@ -336,15 +415,12 @@ class MeasurePage(QWidget):
     def _show_objects(self, objects):
         self.objects = objects
         self.browser.fill(objects)
-        self.next_pick.set_destinations(face_options(objects.faces()))
         self.show_fit_usage(self.faces.record)
 
     def show_fit_usage(self, record):
         """Mark the assigned sources represented in the current result."""
         self.browser.show_fit_usage(self.objects, record)
-        content = self.placed.content
-        if content is not None:
-            self.placed.restyle(self._with_face_marks(content, record))
+        self.refresh_face_guides()
         self.assembly.show_record(record)
         self._update_nominal()
 
@@ -361,6 +437,8 @@ class MeasurePage(QWidget):
 
     def select(self, selection):
         """Describe the object, face or source selected in the Browser."""
+        self.mark_guide = None
+        self.add_mark_plane.hide()
         self.edits.select(selection)
         text = ""
         face = None
@@ -385,10 +463,19 @@ class MeasurePage(QWidget):
         self.selection.setVisible(bool(text) and face is None)
         self.assembly.select_object(owner_id)
         self._update_nominal()
+        previous = self.selected_face
+        self.selected_face = face.id if face is not None else None
+        acquisition = self.face_search.result(face.id) if face is not None else None
+        if self.selected_face != previous and acquisition is not None and acquisition.sticker_names:
+            names = ", ".join(acquisition.sticker_names)
+            self.window.status(f"{title}: Mark plane linked by paired stickers ({names}).", workspace="measure")
+        self.next_pick.show_destination(title)
         self.faces.select(face, title)
+        self.faces.card.setVisible(self.stage is MeasureStage.INSPECT and face is not None)
+        self.refresh_face_guides()
 
     def _update_nominal(self):
-        self.nominal.setVisible(self.assembly.build.centre.isEnabled())
+        self.nominal.setVisible(self.stage is MeasureStage.BUILD and self.assembly.build.centre.isEnabled())
         description = self.assembly.describe_object()
         if description:
             self.selection.setText(description)
