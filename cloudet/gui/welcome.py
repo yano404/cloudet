@@ -12,11 +12,11 @@ from PySide6.QtWidgets import (
 )
 
 import cloudet
-from cloudet.gui.common.icons import cube_icon, project_folder_icon
+from cloudet.gui.common.icons import app_icon, project_folder_icon
 from cloudet.gui.common.widgets import muted_label, muted_text
 
 
-_BRAND_ICON_PX = 44  # Cube badge in the opening panel.
+_BRAND_ICON_PX = 44  # Logical size of the Cloudet mark in the opening panel.
 _COMMAND_ICON_PX = 17  # Match the height of the project command captions.
 _COMMAND_INSET_PX = 10  # Space from the native button border to the icon.
 _ROW_INSET_PX = 8  # Padding around both lines of each recent project.
@@ -65,8 +65,10 @@ class WelcomePanel(QWidget):
     def _brand(self):
         layout = QHBoxLayout()
         mark = QLabel()
-        icon = cube_icon(QColor("#165398"), background=QColor("#e4eefa"), size=_BRAND_ICON_PX)
-        mark.setPixmap(icon.pixmap(QSize(_BRAND_ICON_PX, _BRAND_ICON_PX)))
+        size = QSize(_BRAND_ICON_PX, _BRAND_ICON_PX)
+        mark.setFixedSize(size)
+        mark.setAlignment(Qt.AlignCenter)
+        mark.setPixmap(app_icon().pixmap(size, self.devicePixelRatioF()))
         layout.addWidget(mark)
         words = QVBoxLayout()
         words.setSpacing(0)

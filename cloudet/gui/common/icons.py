@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from importlib import resources
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 
@@ -40,14 +40,14 @@ def app_icon() -> QIcon:
     return QIcon()
 
 
-def cube_icon(colour, *, background=None, size=_ICON_GRID) -> QIcon:
-    """Draw the cube used for display settings and the opening panel."""
+def cube_icon(colour) -> QIcon:
+    """Draw the cube used for display settings."""
     paths = (
         ((12, 2), (21, 7), (21, 17), (12, 22), (3, 17), (3, 7), (12, 2)),
         ((3, 7), (12, 12), (21, 7)),
         ((12, 12), (12, 22)),
     )
-    return _outline_icon(paths, colour, background=background, size=size)
+    return _outline_icon(paths, colour)
 
 
 def chip_icon(colour) -> QIcon:
@@ -71,20 +71,12 @@ def project_folder_icon(colour, *, create: bool) -> QIcon:
     return _outline_icon(paths, colour)
 
 
-def _outline_icon(paths, colour, *, background=None, size=_ICON_GRID) -> QIcon:
-    pixmap = QPixmap(size * _ICON_DPR, size * _ICON_DPR)
+def _outline_icon(paths, colour) -> QIcon:
+    pixmap = QPixmap(_ICON_GRID * _ICON_DPR, _ICON_GRID * _ICON_DPR)
     pixmap.setDevicePixelRatio(_ICON_DPR)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    painter.scale(size / _ICON_GRID, size / _ICON_GRID)
-    if background is not None:
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(background)
-        painter.drawRoundedRect(QRectF(0, 0, _ICON_GRID, _ICON_GRID), 6, 6)
-        painter.translate(5, 5)
-        painter.scale(0.6, 0.6)
-        painter.setBrush(Qt.NoBrush)
     painter.setPen(QPen(colour, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     for first, *points in paths:
         path = QPainterPath()
