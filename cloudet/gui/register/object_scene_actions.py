@@ -12,6 +12,7 @@ from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.mark_assignment import face_title, mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.common.scene_content import CameraFit
+from cloudet.gui.common.text import counted
 from cloudet.gui.common.tree_updates import reveal_tree_key
 from cloudet.gui.register.object_scene import (
     ObjectTargetKind, catalogue_scene,
@@ -163,7 +164,7 @@ class ObjectSceneActions:
         if self.pair_photo is not None:
             message = "Click a hollow sticker to pair it, or right-click a face to move the photo point there."
         elif names:
-            message = f"{len(names)} photogrammetry points selected · right-click a face to move them there"
+            message = f"{counted(len(names), 'photogrammetry point')} selected · right-click a face to move them there"
         else:
             message = "Click or drag with the selection modifier to select photogrammetry points."
         self.window.status(message, workspace="register")
@@ -252,7 +253,7 @@ class ObjectSceneActions:
         if result.changed:
             self.window.edit_history.remember("Photogrammetry exclusion", root,
                                              partial(self._restore_photo_use, root, result))
-        self.tab.after_stickers_saved(f"{len(selected)} points left out · Undo", include_precheck=True)
+        self.tab.after_stickers_saved(f"{counted(len(selected), 'point')} left out · Undo", include_precheck=True)
 
     def _restore_photo_use(self, root, result):
         result.undo(root)

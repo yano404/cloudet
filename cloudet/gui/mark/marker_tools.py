@@ -35,6 +35,7 @@ from cloudet.data.schema import plane_from_json
 from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.gui.mark.detection_review import MarkerReview
 from cloudet.gui.mark.marker_quality import feature_quality_text, sigma_text
+from cloudet.gui.common.text import counted
 from cloudet.mark.marker_detection import detect_markers, refit_marker_candidates
 from cloudet.mark.stickers import is_marker_circle
 from cloudet.gui.common.errors import UserError
@@ -168,11 +169,16 @@ class MarkerTools:
         source = _DetectedFace(self.page.state.open_scan, g["id"], entity_signature(p),
                                cloud, indices, params, diam)
         try:
-            found, side = yield lambda: detect_markers(cloud[indices], plane, basis, centers, diam, params)
+            detected = yield lambda: detect_markers(cloud[indices], plane, basis, centers, diam, params)
         finally:
             self._restore_step_height()
+        found, side = detected.candidates, detected.side
         if not found:
-            self.page.window().status(f"no circular features found on {g['name']}", workspace="mark")
+            message = f"no circular features found on {g['name']}"
+            if count := detected.already_registered:
+                note = "already registered" if count == 1 else "all already registered"
+                message = f"found {counted(count, 'circle')}, {note}"
+            self.page.window().status(message, workspace="mark")
             return
         self._feat_candidates = list(found)
         self._feat_side = side
@@ -180,7 +186,7 @@ class MarkerTools:
         self.draw_feature_overlay()
         n_ok = sum(1 for f in found if f.ok)
         self.page.window().status(
-            f"{len(found)} candidate(s) on {g['name']} "
+            f"{counted(len(found), 'candidate')} on {g['name']} "
             f"({n_ok} without warnings, up = {'+' if side > 0 else '-'}normal); review and accept", workspace="mark"
         )
         self._open_feature_review()

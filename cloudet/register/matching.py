@@ -187,6 +187,8 @@ def _measure_link(root, matches, pair, *, require_placement=False):
 
     points = load_photogrammetry(root)
     point = None if points is None else points.get(pair.photo)
+    if point is not None and not point.use:
+        raise ValueError("The point is left out; use it again or Undo")
     markers = load_markers(root)
     usable = set() if markers is None else {row.marker for row in markers.used() if row.kind == "sticker"}
     if problem := pair_input_problem(pair, point, usable):

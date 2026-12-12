@@ -67,6 +67,7 @@ def test_detect_skips_previously_accepted_markers(make_face):
     assert table.rowCount() == 1
     trial.accept(dialog, table, checked={0})
     assert trial.detect() == (None, None)
+    assert "found 2 circles, all already registered" in trial.mark.window().status_message(workspace="mark")
 
 
 @pytest.mark.rendering
@@ -84,10 +85,10 @@ def test_selected_warning_has_a_contrasting_rim(make_face, monkeypatch):
     detect = marker_tools.detect_markers
 
     def warn(*args, **kwargs):
-        results, side = detect(*args, **kwargs)
-        for fit in results:
+        result = detect(*args, **kwargs)
+        for fit in result.candidates:
             fit.warnings.append("Check this candidate")
-        return results, side
+        return result
 
     monkeypatch.setattr(marker_tools, "detect_markers", warn)
     trial = make_face(sticker_face())

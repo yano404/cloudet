@@ -15,6 +15,7 @@ from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import transforms_path
 from cloudet.gui.register.object_scene import ObjectTarget, ObjectTargetKind
 from cloudet.gui.register.sticker_pair_scene import LINK_COLOUR, LONG_LINK_COLOUR
+from cloudet.register.matching import change_project_match
 from register_testbed import objects_root, open_window, root
 from window_actions import screen_point, tab, wait_for_result
 
@@ -183,6 +184,14 @@ def test_a_photo_point_left_out_of_adjust_can_still_be_selected(face_view):
 
     assert browser.scene_actions.photos == {"P2"}
     assert browser.scene_actions.pair_photo is None
+    assert "1 photogrammetry point selected" in window.status_message(workspace="register")
+
+
+def test_linking_a_point_left_out_explains_how_to_use_it_again(pairing_project):
+    previous = load_matches(pairing_project)
+    with pytest.raises(ValueError, match="The point is left out; use it again or Undo"):
+        change_project_match(pairing_project, "link", "P2", marker="S2", reason="checked")
+    assert load_matches(pairing_project) == previous
 
 
 def test_check_feedback_survives_a_replaced_objects_read(qtbot, face_view):

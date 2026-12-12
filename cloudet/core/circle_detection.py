@@ -69,10 +69,15 @@ def detect_circle_features(
     return found
 
 
+def near_registered_circle(center, centers, radius):
+    """Check whether a centre lies within the detection radius of a registered circle."""
+    return centers is not None and len(centers) > 0 and np.min(np.hypot(*(centers - center).T)) < radius
+
+
 def _near_existing(center, radius, excluded, found):
-    if excluded is not None and np.min(np.hypot(*(excluded - center).T)) < radius:
-        return True
-    return any(np.hypot(*(fit.center_uv - center)) < radius for fit in found)
+    return near_registered_circle(center, excluded, radius) or any(
+        np.hypot(*(fit.center_uv - center)) < radius for fit in found
+    )
 
 
 def _height_peaks(uvh, R, p, cell_mm, max_cells, max_candidates):
