@@ -1,5 +1,4 @@
-"""The use check of the OBSERVATIONS table (newgui_4, layout design 12-02): one switch for every kind, saved where each
-kind keeps it, the reason optional (the note column), Pre-check run again, "*" where the solution shown differs."""
+"""Toggle each observation type, persist its use flag, and update Pre-check."""
 
 from __future__ import annotations
 

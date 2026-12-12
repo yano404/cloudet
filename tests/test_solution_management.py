@@ -133,7 +133,7 @@ def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(qtbot, a
     new_id = load_registration(w.project_state.view.root, rid)["adjustment_id"]
     seen = []
 
-    def interleaved(src, dst):  # the old window reloads (recover_previous) between two steps of this one
+    def interleaved(src, dst):  # another reader reloads between two publication steps
         if dst.parent == transforms_path(w.project_state.view.root).parent and not seen:
             seen.append(1)
             code = ("import sys; from cloudet.register.results import recover_previous; "

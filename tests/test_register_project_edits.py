@@ -19,7 +19,7 @@ def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_m
 
     write_photo_project(tmp_path)
     st = load_reference_points(tmp_path)  # this window reads
-    ms = load_markers(tmp_path)  # the old window's Mark saves a cone T2 meanwhile
+    ms = load_markers(tmp_path)  # another window saves a cone meanwhile
     save_markers(tmp_path, MarkerSet(ms.observations + [Observation("scan_1", "T2", (5.0, 5.0, 5.0))],
                                      sigma_mm=ms.sigma_mm))
     with pytest.raises(ChangedMeanwhile):
@@ -58,7 +58,7 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     assert w.register_panes.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1).startswith("✓")
     p = w.project_state.view.root / "registration" / "transforms.json"
-    doc = read_project_json(p)  # the old window adjusts without the overlap
+    doc = read_project_json(p)  # another window adjusts without the overlap
     doc["edges"][0].update(used=False, reason="excluded: by the other window")
     doc["created"] = "2026-12-02T09:00:00+00:00"
     p.write_text(json.dumps(doc))
@@ -69,7 +69,7 @@ def test_the_window_reads_the_project_again_when_a_tab_is_shown_and_before_an_ac
     assert "2026-12-02" in w.solution_label.text()
     from dataclasses import replace
 
-    s = load_settings(w.project_state.view.root)  # changed in the old window
+    s = load_settings(w.project_state.view.root)  # another window changes the setting
     save_settings(w.project_state.view.root, replace(s, registration=replace(s.registration, voxel_mm=4.0)))
     seen = []
     monkeypatch.setattr(edges_mod, "compute_edges", lambda root, params, **kw: seen.append(params.voxel_mm) or

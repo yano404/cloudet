@@ -1,5 +1,4 @@
-"""The old window's saves of settings.json put on it only what that window changed (newgui_3): the new
-window's Use / Hold / Frame row saved meanwhile is kept."""
+"""Save settings from two windows without replacing another window’s changes."""
 
 from __future__ import annotations
 

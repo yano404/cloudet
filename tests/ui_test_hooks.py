@@ -176,8 +176,7 @@ def dispose_test_windows(before):
         if isinstance(window, QMainWindow) and isValid(window):
             if not getattr(window, "closed", False):
                 assert window.close(), f"Test window refused to close: {window.windowTitle()}"
-            # The old window waits for workers on close. Its CLI then exits the
-            # process, so tests also need to finish its still-live VTK widget.
+            # Close any plotter still attached after its main window has closed.
             plotter = getattr(window, "plotter", None)
             if plotter is not None:
                 plotter.close()

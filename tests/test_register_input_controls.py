@@ -1,5 +1,4 @@
-"""The new window, stage 2 (newgui_2) part 1: the observations' inputs moved to the OBSERVATIONS table and the
-Objects tree — the photogrammetry read as the CLI reads it, the probe values' σ, the table's three tabs."""
+"""Edit Register inputs through the Observations controls and dialogs."""
 
 from __future__ import annotations
 
@@ -233,7 +232,7 @@ def test_a_probe_value_without_sigma_is_told_not_counted_as_a_notice(tmp_path):
     _, checks = check_rows(rows, ["scan_1", "scan_2"], default_sigma_mm=0.03)
     assert [c.level for c in checks] == ["info", "info"]
     assert checks[0].text == "T1: σ: file default 0.03 mm"
-    _, old = check_rows(rows, ["scan_1", "scan_2"])  # the old window's table: as before
+    _, old = check_rows(rows, ["scan_1", "scan_2"])  # loaded from saved observations
     assert [c.level for c in old] == ["notice", "notice"]
 
 

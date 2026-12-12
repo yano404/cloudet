@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 from dataclasses import replace
 
 import pytest
 
+from PySide6.QtWidgets import QApplication, QDialog, QInputDialog
+
+from cloudet.data.markers import MarkerSet, Observation, save_markers
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.data.settings import CloudetSettings, save_settings
+from cloudet.gui.window import ProjectWindow
+from cloudet.measure.survey_workflow import run_survey
+from cloudet.register.overlaps import compute_edges
+from cloudet.register.position_edits import edit_position, move_scans
+from cloudet.register.results import adjust_project
 from overlap_testbed import OVERLAP_SETTINGS, write_overlap_project
 from photo_testbed import qapp
+from register_testbed import open_window
+from survey_testbed import picked_project
 from workspace_smoke_actions import (
     apply_workspace_settings,
     check_open_name_rules,
@@ -29,36 +40,30 @@ pytestmark = pytest.mark.rendering
 
 @pytest.fixture(scope="module")
 def walls_with_inputs(tmp_path_factory):
-    from cloudet.register.position_edits import edit_position, move_scans
-    from cloudet.data.settings import CloudetSettings, save_settings
-    from cloudet.register.overlaps import compute_edges
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
-    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-    from cloudet.register.results import adjust_project
-
-    root = write_overlap_project(tmp_path_factory.mktemp("touch"))
+    root = write_overlap_project(tmp_path_factory.mktemp("overlaps"))
     params = replace(OVERLAP_SETTINGS, use_photogrammetry=False)
-    s0 = CloudetSettings()  # Sparse walls need a wider pick radius.
-    save_settings(root, CloudetSettings(registration=params, detection=replace(s0.detection, local_radius_mm=30.0)))
-    pid = edit_position(root, None, "位置 1")
-    move_scans(root, pid, ["a"])
+    defaults = CloudetSettings()
+    # Sparse walls need a wider pick radius.
+    save_settings(root, CloudetSettings(registration=params, detection=replace(defaults.detection, local_radius_mm=30.0)))
+    position = edit_position(root, None, "位置 1")
+    move_scans(root, position, ["a"])
     compute_edges(root, params)
-    save_markers(root, MarkerSet([Observation("a", "T1", (2100.0, -400.0, 1100.0), position_id=pid),
+    _add_measurements(root, position)
+    adjust_project(root, params)
+    return root
+
+
+def _add_measurements(root, position):
+    save_markers(root, MarkerSet([Observation("a", "T1", (2100.0, -400.0, 1100.0), position_id=position),
                                   Observation("b", "T1", (2100.0, -400.0, 1100.0)),
                                   Observation("a", "S001", (2100.0, -400.0, 1100.0), kind="sticker",
                                               use=False)], sigma_mm=0.03))
     save_photogrammetry(root, PhotoSet([PhotoPoint("ZBOXL11", (1.0, 2.0, 3.0)),
                                         PhotoPoint("ZBOXL12", (5.0, 2.0, 3.0)),
                                         PhotoPoint("ZBL1D11", (9.0, 2.0, 3.0))]))
-    adjust_project(root, params)
-    return root
 
 
 def test_measure_review_can_visit_a_scan_after_editing_photo_use(qtbot, tmp_path):
-    from cloudet.measure.survey_workflow import run_survey
-    from register_testbed import open_window
-    from survey_testbed import picked_project
-
     picked_project(tmp_path, with_photo=True)
     run_survey(tmp_path)
     with open_window(qtbot, tmp_path) as window:
@@ -81,78 +86,78 @@ def test_measure_review_can_visit_a_scan_after_editing_photo_use(qtbot, tmp_path
         settle_window(qtbot, window)
 
 
-def test_workspace_controls_raise_no_errors(qapp, walls_with_inputs, tmp_path,
-                                                                     monkeypatch, qtbot):
-    from PySide6.QtWidgets import QApplication, QDialog
-
-    from cloudet.gui.window import ProjectWindow
-
+@pytest.fixture
+def workspace_window(qapp, walls_with_inputs, tmp_path, monkeypatch, qtbot):
     def unexpected_cursor(*_):
-        pytest.fail("the new window requested a native override cursor")
+        pytest.fail("Cloudet requested a native override cursor")
 
     monkeypatch.setattr(QApplication, "setOverrideCursor", unexpected_cursor)
     monkeypatch.setattr(QApplication, "restoreOverrideCursor", unexpected_cursor)
     root = tmp_path / "p"
     shutil.copytree(walls_with_inputs, root)
-    w = ProjectWindow(root)
+    window = ProjectWindow(root)
     statuses = []
-    w.statusBar().messageChanged.connect(statuses.append)
-    w.show()  # use the dock tabs created by Qt on the offscreen platform
-    w.actions.raise_errors = False  # errors are collected (the box the user would see), not raised
+    window.statusBar().messageChanged.connect(statuses.append)
+    window.show()  # The offscreen platform still creates the dock tabs.
+    window.actions.raise_errors = False
     opened = []
-    pressed = []
 
-    def answer(dlg):
-        """Every dialog opened; the ones that make something to touch next accepted, the others closed."""
-        opened.append(type(dlg).__name__)
-        title = dlg.windowTitle()
-        if title.startswith("Save"):
-            if hasattr(dlg, "setTextValue"):
-                dlg.setTextValue(f"s{len(opened)}")
+    def answer(dialog):
+        """Save solutions so the test can visit their rows. Close other dialogs."""
+        opened.append(type(dialog).__name__)
+        if dialog.windowTitle().startswith("Save"):
+            if isinstance(dialog, QInputDialog):
+                dialog.setTextValue(f"s{len(opened)}")
             return QDialog.Accepted
         return QDialog.Rejected
 
-    w.dialogs.run = answer
-    w.dialogs.open_file = lambda *a: ""
-    w.dialogs.open_files = lambda *a: []
-    settle_window(qtbot, w)
-    check_register_tabs(w, root, monkeypatch)
+    window.dialogs.run = answer
+    window.dialogs.open_file = lambda *args: ""
+    window.dialogs.open_files = lambda *args: []
+    settle_window(qtbot, window)
+    return window, root, statuses, answer
 
-    def press_summary(skip=()):
-        for label, b in list(w.register_panes.summary.buttons.items()):
-            if label not in skip and b.isEnabled() and b.isVisibleTo(w):
-                pressed.append(label)
-                b.click()
-                settle_window(qtbot, w)
 
-    create_objects_from_rules(qtbot, w)
-    press_summary()  # Adjust, then Save … (accepted): a saved solution shown
-    press_summary(skip=("Adjust",))  # Check, Compare on it
+def _press_summary(qtbot, window, pressed, *, skip=()):
+    for label, button in list(window.register_panes.summary.buttons.items()):
+        if label not in skip and button.isEnabled() and button.isVisibleTo(window):
+            pressed.append(label)
+            button.click()
+            settle_window(qtbot, window)
 
-    visit_register_rows(qtbot, w, pressed)
 
-    check_position_card(qtbot, w)
-    apply_workspace_settings(qtbot, w, root)
-    check_open_name_rules(qtbot, w, answer)
+def test_workspace_controls_raise_no_errors(qtbot, monkeypatch, workspace_window):
+    window, root, statuses, answer = workspace_window
+    pressed = []
+    check_register_tabs(window, root, monkeypatch)
+    create_objects_from_rules(qtbot, window)
+    _press_summary(qtbot, window, pressed)  # Adjust, then Save … (accepted): a saved solution shown
+    _press_summary(qtbot, window, pressed, skip=("Adjust",))  # Check, Compare on it
 
-    visit_observations(qtbot, w, pressed)
+    visit_register_rows(qtbot, window, pressed)
 
-    switch_solution_and_docks(qtbot, w, pressed)
-    press_summary(skip=("Adjust", "Check"))
-    visit_measure(qtbot, w)
+    check_position_card(qtbot, window)
+    apply_workspace_settings(qtbot, window, root)
+    check_open_name_rules(qtbot, window, answer)
+
+    visit_observations(qtbot, window, pressed)
+
+    switch_solution_and_docks(qtbot, window, pressed)
+    _press_summary(qtbot, window, pressed, skip=("Adjust", "Check"))
+    visit_measure(qtbot, window)
     # Some patches on the sparse walls are recognized as cylinders before either scan has enough points.
     expected_refusals = {
         "review: No cylinder bins contain enough points for Review. Check the face band.",
         "review: No cylinder bins have enough points from both scans. Check the face band.",
     }
-    assert set(w.actions.errors) <= expected_refusals, w.actions.errors
-    w.actions.errors.clear()
+    assert set(window.actions.errors) <= expected_refusals, window.actions.errors
+    window.actions.errors.clear()
     # Recomputing the same overlaps leaves the saved calculation inputs current.
-    w.register_panes.summary.buttons["Check"].click()
-    settle_window(qtbot, w)
-    assert w.statusBar().currentMessage().startswith("checked (")
-    w.close()
-    assert not w.actions.errors, w.actions.errors
+    window.register_panes.summary.buttons["Check"].click()
+    settle_window(qtbot, window)
+    assert window.statusBar().currentMessage().startswith("checked (")
+    window.close()
+    assert not window.actions.errors, window.actions.errors
     for start in ("Pre-check: running", "Adjusting", "Checking the solution", "Computing the overlaps",
                   "Finding the points the ICP", "Reviewing face", "Applying Register settings",
                   "Applying Mark settings", "Opening "):

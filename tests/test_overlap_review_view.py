@@ -49,8 +49,8 @@ def test_overlap_faces_can_be_reviewed_in_both_placements(qtbot, adjusted, qapp,
     assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
     assert "face A of" in w.register_panes.review_dock.toolTip() and "From the previous selection." not in w.register_panes.review_dock.toolTip()
     assert "Solution" in fr.head.toolTip() and "d over the whole face" in fr.head.toolTip()
-    assert fr.review.face is not None and fr.review.zoom is not None  # the old window's display: zoom, map, …
-    assert len(w.placed_view.overlay_lines) == 2  # the two section lines on the new window's 3D view
+    assert fr.review.face is not None and fr.review.zoom is not None
+    assert len(w.placed_view.overlay_lines) == 2  # the two section lines in 3D
     assert w.register_panes.card_table.item(0, 3).text().endswith("µm")  # its d in the table (from the start)
     assert w.placed_view.content.fit is CameraFit.KEEP and "face A chosen" in w.placed_view.content.label  # the face strong
     big = [cloud for cloud in w.placed_view.content.clouds if cloud.size == 7]

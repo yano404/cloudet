@@ -197,7 +197,7 @@ def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
     from cloudet.data.settings import load_settings, save_settings
 
     w = window
-    s = load_settings(w.project_state.view.root)  # the old window saves another setting; this window has not read it
+    s = load_settings(w.project_state.view.root)  # another window changes a setting this window has not read
     save_settings(w.project_state.view.root, dc_replace(s, registration=dc_replace(s.registration, voxel_mm=5.0,
                                                                         use_cones=False)))
     w.register_panes.summary.boxes["hold_photogrammetry"].setChecked(True)

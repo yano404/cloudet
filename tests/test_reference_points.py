@@ -1,5 +1,4 @@
-"""Register's Reference points (layout design R1, R1b) and Objects tab (R1c, R1d: the read-only tree): the data behind
-them. One set of cone data whichever way it is entered (the tab, or Mark's Enter markers… + Export)."""
+"""Check reference point files, observation records and the Objects tree."""
 
 from __future__ import annotations
 
