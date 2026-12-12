@@ -34,9 +34,8 @@ class PrecheckControl:
         if message := self.window.files.read_problem() or pending_export_message(root):
             self.versions = None
             self._submitted_versions = None
-            self.window.project_state.request(JobName.PRECHECK, versions=(message,))
-            if self.window.workspace == "register":
-                self.window.register_panes.summary.set_blocker(message)
+            request = self.window.project_state.request(JobName.PRECHECK, versions=(message,))
+            self._present_blocker(message, current=lambda: self.window.project_state.accepts(request))
             self.window.status(message, workspace="register")
             return
         params, key = self.window.project_state.view.settings.registration, self.window.project_state.registration_versions()
@@ -51,15 +50,22 @@ class PrecheckControl:
         cache = self.window.register_panes.overlap_faces
         self.window.job_queue.submit(JobName.PRECHECK, lambda cancelled: precheck(root, params, face_cache=cache, cancelled=cancelled),
                        lambda result: self._publish(result, key),
-                       inputs=self.window.project_state.request(JobName.PRECHECK, versions=key), on_error=self._show_failure,
+                       inputs=self.window.project_state.request(JobName.PRECHECK, versions=key),
+                       on_error=lambda error: self._show_failure(error, key),
                        versions=self.window.project_state.registration_versions, on_outdated=self.run)
 
-    def _show_failure(self, error):
-        self.window.register_panes.discard_presentation(JobName.PRECHECK)
-        if self.window.workspace == "register":
-            self.window.register_panes.summary.set_blocker(f"Pre-check failed: {error}")
+    def _show_failure(self, error, key):
+        self.versions = None
+        self._present_blocker(f"Pre-check failed: {error}",
+                              current=lambda: key == self.window.project_state.registration_versions())
+
+    def _present_blocker(self, message, *, current):
+        def show(_foreground):
+            self.window.register_panes.summary.set_blocker(message)
             if self.result is not None:
-                self.window.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now", current=False)
+                self.window.dockset.mark("precheck", "of the settings or inputs before: Pre-check stopped", current=False)
+
+        self.window.register_panes.present_result(JobName.PRECHECK, show, current=current)
 
     def _publish(self, result, key) -> None:
         if self.result is not None and key != self.versions:

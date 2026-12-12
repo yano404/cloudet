@@ -87,6 +87,24 @@ def test_deferred_mark_warning_is_dropped_with_its_window(windows, tmp_path, mon
     assert warnings == []
 
 
+def test_deferred_warning_is_delivered_on_return_to_mark(windows, tmp_path, qtbot, monkeypatch):
+    save_scans(tmp_path, ScanSet())
+    windows.start(tmp_path)
+    window = windows.current
+    window.set_workspace("mark")
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: warnings.append(text))
+
+    window.mark_page._warn_unreadable(1, "A group cannot be read.")
+    window.set_workspace("register")
+    QApplication.processEvents()
+    assert not warnings
+
+    window.set_workspace("mark")
+    qtbot.waitUntil(lambda: bool(warnings))
+    assert warnings == ["A group cannot be read."]
+
+
 def test_measured_face_rows_do_not_follow_a_project_switch(windows, tmp_path, qtbot, monkeypatch):
     first, target = (tmp_path / name for name in ("first", "target"))
     first.mkdir()

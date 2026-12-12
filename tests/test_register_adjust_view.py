@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from threading import Event
 import numpy as np
 import pytest
 
@@ -116,6 +117,50 @@ def test_window_adjust_matches_the_current_calculation(window_with_pending_adjus
         np.testing.assert_array_equal(pending.transforms[scan], transform)
     assert {kind: values.weight_scale for kind, values in pending.classes.items()} == {
         kind: values.weight_scale for kind, values in reference.classes.items()}
+
+
+@pytest.mark.rendering
+def test_returning_to_register_updates_the_adjustment_summary(window, qtbot):
+    panes = window.register_panes
+    previous = panes.summary.solution.text()
+    panes.summary.buttons["Adjust"].click()
+    window.set_workspace("mark")
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    assert panes.summary.solution.text() == previous
+
+    window.set_workspace("register")
+    assert "adjusted, not saved" in panes.summary.solution.text()
+
+
+@pytest.mark.rendering
+def test_returning_to_register_displays_a_waiting_precheck_failure(window, qtbot, monkeypatch, ui_errors):
+    from cloudet.gui.register import precheck_control
+
+    panes = window.register_panes
+    may_retry = Event()
+    attempts = []
+    window.actions.raise_errors = False
+
+    def fail_once(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ValueError("observations could not be read")
+        assert may_retry.wait(10)
+        return precheck(*args, **kwargs)
+
+    monkeypatch.setattr(precheck_control, "precheck", fail_once)
+    window.set_workspace("mark")
+    panes.precheck.after_reload()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    ui_errors.expect(JobName.PRECHECK.value, ValueError)
+    assert "observations could not be read" not in panes.summary.precheck_line.text()
+
+    try:
+        window.set_workspace("register")
+        assert "observations could not be read" in panes.summary.precheck_line.text()
+    finally:
+        may_retry.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
 
 
 @pytest.mark.rendering

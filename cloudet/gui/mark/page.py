@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from contextlib import ExitStack
 from copy import deepcopy
 from typing import Callable
@@ -61,7 +62,9 @@ class MarkPage(QWidget):
         self.feedback = MarkFeedback(self.state, lambda: window.preferences.compute_backend)
         self.closed = False
         self._input_widgets = ()
+        self._group_warnings = deque()
         self._work = ExitStack()
+        self._work.callback(self._group_warnings.clear)
         self._work.callback(self.edits.close)
         self._work.callback(self.state.set_view_listener, prepare=None, sync=None)
 
@@ -209,12 +212,17 @@ class MarkPage(QWidget):
     def _warn_unreadable(self, count, message):
         window = self.window()
         window.status(f"{count} unreadable group(s) kept on disk", workspace="mark")
+        self._group_warnings.append(message)
+        self.show_group_warnings()
 
-        def show_warning():
-            if window.workspace == "mark":
-                QMessageBox.warning(self, "Unreadable groups", message)
+    def show_group_warnings(self):
+        """Deliver pending warnings outside the edit, when Mark can show them."""
+        if self._group_warnings:
+            self.window().lifetime.defer(self._deliver_group_warnings)
 
-        window.lifetime.defer(show_warning)
+    def _deliver_group_warnings(self):
+        while self._group_warnings and not self.closed and self.window().workspace == "mark":
+            QMessageBox.warning(self, "Unreadable groups", self._group_warnings.popleft())
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if self.closed:

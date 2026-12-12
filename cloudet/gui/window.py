@@ -313,6 +313,7 @@ class ProjectWindow(QMainWindow):
             page.start_project()
         else:
             page.stickers.refresh_marker_rows(reload_disk=True)
+        page.show_group_warnings()
         self._show_mark_path()
         self.frame_label.setText("frame: the scan's own (as exported)")
         self.mark_path.show()
