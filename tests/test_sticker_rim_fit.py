@@ -235,3 +235,43 @@ def test_detect_refit_stays_on_sticker(rim_with_nearby_decoy):
                                 group_indices=np.arange(len(points)))
     assert refit.entry is not None and refit.moved_mm < 0.5
     assert np.linalg.norm(np.asarray(refit.entry["center"])[:2]) < 0.1
+
+
+@pytest.fixture(params=[np.nan, np.inf])
+def invalid_rim_fit(request, monkeypatch):
+    from types import SimpleNamespace
+
+    from cloudet.mark import sticker_measurements
+
+    invalid_center = np.array([request.param, 0.0, 0.0])
+    result = SimpleNamespace(circle=SimpleNamespace(center=invalid_center))
+    monkeypatch.setattr(sticker_measurements, "rim_fit_finish", lambda *args, **kwargs: (result, [], 1))
+
+
+def test_detect_rejects_nonfinite_rim_fit(invalid_rim_fit, rim_with_nearby_decoy):
+    from cloudet.mark.stickers import rim_fit_from_detect
+
+    points, plane, center = rim_with_nearby_decoy
+    refit = rim_fit_from_detect(points, plane, center, 2 * STICKER_RADIUS_MM, plane_index=0,
+                               group_indices=np.arange(len(points)))
+    assert (refit.entry, refit.moved_mm, refit.failed) == (
+        None, None, "the fitted rim centre displacement is not finite",
+    )
+
+
+def test_saved_rim_records_nonfinite_fit_as_failure(invalid_rim_fit):
+    from types import SimpleNamespace
+
+    from cloudet.mark.sticker_measurements import measure_scan_markers
+
+    points = sticker_cloud(np.random.default_rng(0))
+    circle = sticker_circle(0, (5.0, -3.0, 0.0), reasons=["circular_feature", "rim_click"],
+                            diameter_mm=2 * STICKER_RADIUS_MM)
+    entities = {"circle": [circle], "plane": [{"normal": [0, 0, 1], "d": 0}]}
+    group = SimpleNamespace(id=0, name="Face", indices=np.arange(len(points)),
+                            entities=entities.__getitem__)
+    edits, _ = measure_scan_markers([group], points)
+    assert edits[0][2]["rim_finish"] == {
+        "failed": "the fitted rim centre displacement is not finite",
+        "moved_mm": None,
+    }

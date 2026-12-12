@@ -21,6 +21,7 @@ from cloudet.mark.group_state import thaw
 
 
 RIM_FINISH_FAILED_WARNING = "{why}: fit it by hand again (not exported)"
+NONFINITE_RIM_MOVE = "the fitted rim centre displacement is not finite"
 
 
 NOT_MEASURED_WARNING = (
@@ -216,6 +217,15 @@ class RimRefit:
     failed: str | None = None
 
 
+def _rim_displacement_mm(fitted_center, start_center, face_normal) -> float | None:
+    """Measure the movement in the face, or return None for an invalid fit."""
+    normal = np.asarray(face_normal, dtype=np.float64)
+    with np.errstate(invalid="ignore", over="ignore"):
+        displacement = np.asarray(fitted_center, dtype=np.float64) - np.asarray(start_center, dtype=np.float64)
+        moved = float(np.linalg.norm(displacement - (displacement @ normal) * normal))
+    return moved if np.isfinite(moved) else None
+
+
 def rim_fit_from_detect(group_points: np.ndarray, plane, center, diameter_mm: float, *, plane_index: int,
                         group_indices, features=None, max_move_mm: float = RIM_MAX_MOVE_MM,
                         threshold: float = RIM_THRESHOLD_MM, up_normal=None) -> RimRefit:
@@ -231,10 +241,10 @@ def rim_fit_from_detect(group_points: np.ndarray, plane, center, diameter_mm: fl
                                                np.asarray(center, dtype=np.float64), threshold=threshold)
     except ValueError as e:
         return RimRefit(None, None, f"no rim fit around Detect's circle ({e})")
-    n = np.asarray(plane.normal, dtype=np.float64)
-    d = np.asarray(cir_res.circle.center, dtype=np.float64) - np.asarray(center, dtype=np.float64)
-    moved = float(np.linalg.norm(d - (d @ n) * n))
-    if moved > max_move_mm:
+    moved = _rim_displacement_mm(cir_res.circle.center, center, plane.normal)
+    if moved is None:
+        return RimRefit(None, None, NONFINITE_RIM_MOVE)
+    if not moved <= max_move_mm:
         return RimRefit(None, moved, f"the rim fit moved {moved:.2f} mm from Detect's centre "
                                      f"(more than {max_move_mm:g} mm: it did not hold to this sticker's edge)")
     entry = rim_circle_entry(cir_res, group_points, sel, plane_index=plane_index, how="rim_detect",
@@ -249,19 +259,20 @@ def _finish_saved_rim(circle, points, group_indices, plane_index, plane, how, fe
         result, band, _ = rim_fit_finish(
             points, plane, float(circle.get("diameter_mm", 20.32)),
             np.asarray(circle["center"], dtype=np.float64), threshold=RIM_THRESHOLD_MM)
-        displacement = np.asarray(result.circle.center) - np.asarray(circle["center"], dtype=np.float64)
-        normal = np.asarray(plane.normal, dtype=np.float64)
-        moved = float(np.linalg.norm(displacement - (displacement @ normal) * normal))
     except ValueError as error:
-        return {"dot": measure_marker_point(circle, points),
-                "rim_finish": {"failed": f"no narrow-band rim fit ({error})", "moved_mm": None}}
-    if not moved <= max_move_mm:
+        moved, failure = None, f"no narrow-band rim fit ({error})"
+    else:
+        moved = _rim_displacement_mm(result.circle.center, circle["center"], plane.normal)
+        if moved is None:
+            failure = NONFINITE_RIM_MOVE
+        elif not moved <= max_move_mm:
+            failure = f"the narrow-band rim fit moved {moved:.2f} mm from this centre (more than {max_move_mm:g} mm)"
+        else:
+            failure = None
+    if failure is not None:
         return {
             "dot": measure_marker_point(circle, points),
-            "rim_finish": {
-                "failed": f"the narrow-band rim fit moved {moved:.2f} mm from this centre (more than {max_move_mm:g} mm)",
-                "moved_mm": moved,
-            },
+            "rim_finish": {"failed": failure, "moved_mm": moved},
         }
 
     entry = rim_circle_entry(result, points, band, plane_index=plane_index, how=how,
