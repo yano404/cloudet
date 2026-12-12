@@ -65,19 +65,37 @@ def test_a_malformed_points_file_is_refused(tmp_path, bad, why):
         load_photogrammetry(tmp_path)
 
 
-def test_points_from_csv_text_with_sigmas_use_and_note():
+@pytest.fixture
+def points_with_optional_cells():
     text = (
         "name,x,y,z,sigma_mm,use,note\n"
         "A,1,2,3,0.1,,\n"
         "B,4,5,6,,no,scale bar\n"
     )
-    a, b = parse_photogrammetry_text(text)
-    assert (a.name, a.xyz, a.sigma_mm, a.use) == ("A", (1.0, 2.0, 3.0), 0.1, True)
-    assert (b.sigma_mm, b.use, b.note) == (None, False, "scale bar")
-    (c,) = parse_photogrammetry_text("name\tx\ty\tz\tsx\tsy\tsz\nC\t1\t2\t3\t0.1\t0.2\t0.3\n")
-    np.testing.assert_allclose(np.diag(c.covariance), [0.01, 0.04, 0.09])
-    (d,) = parse_photogrammetry_text("D,1.5,2.5,3.5\n", units="m")  # no header: name, x, y, z
-    assert d.xyz == (1500.0, 2500.0, 3500.0)
+    return parse_photogrammetry_text(text)
+
+
+def test_scalar_sigma_cell_is_retained(points_with_optional_cells):
+    point, _ = points_with_optional_cells
+    assert (point.name, point.xyz, point.sigma_mm, point.use) == ("A", (1.0, 2.0, 3.0), 0.1, True)
+
+
+def test_exclusion_cells_keep_the_note(points_with_optional_cells):
+    _, point = points_with_optional_cells
+    assert (point.sigma_mm, point.use, point.note) == (None, False, "scale bar")
+
+
+def test_axis_sigmas_are_read_from_tsv():
+    point, = parse_photogrammetry_text("name\tx\ty\tz\tsx\tsy\tsz\nC\t1\t2\t3\t0.1\t0.2\t0.3\n")
+    np.testing.assert_allclose(np.diag(point.covariance), [0.01, 0.04, 0.09])
+
+
+def test_headerless_coordinates_can_be_in_metres():
+    point, = parse_photogrammetry_text("D,1.5,2.5,3.5\n", units="m")
+    assert point.xyz == (1500.0, 2500.0, 3500.0)
+
+
+def test_text_import_refuses_unknown_units():
     with pytest.raises(ValueError, match="units"):
         parse_photogrammetry_text("D,1,2,3\n", units="parsec")
 
@@ -96,16 +114,28 @@ def _real_like(n=80, header=REAL_HEADER, sep=","):
     return header.replace(",", sep) + "\n" + "\n".join(rows) + "\n", xyz, sig
 
 
-def test_the_photogrammetry_header_point_label_and_sigma_x_reads_with_sigmas(tmp_path):
-    """The delivered file's header (Point Label, X, Y, Z, Sigma X, Sigma Y, Sigma Z): all 80 with their own sigmas."""
+@pytest.fixture
+def labelled_table(tmp_path):
     text, xyz, sig = _real_like()
     path = tmp_path / "marker_points.csv"
     path.write_text(text)
-    pts = read_photogrammetry_csv(path)
-    assert len(pts) == 80 and pts[0].name == "ZPN1L10"
-    np.testing.assert_allclose([p.xyz for p in pts], np.round(xyz, 3))
-    np.testing.assert_allclose([np.sqrt(np.diag(p.covariance)) for p in pts], np.round(sig, 3))
-    assert describe_photogrammetry(pts, units="mm", default_sigma_mm=0.2) == ["80 points (mm), all with their own sigma"]
+    return read_photogrammetry_csv(path), xyz, sig
+
+
+def test_point_label_header_reads_the_coordinates(labelled_table):
+    points, xyz, _ = labelled_table
+    assert len(points) == 80 and points[0].name == "ZPN1L10"
+    np.testing.assert_allclose([point.xyz for point in points], np.round(xyz, 3))
+
+
+def test_sigma_axis_headers_read_each_points_sigma(labelled_table):
+    points, _, sigmas = labelled_table
+    np.testing.assert_allclose([np.sqrt(np.diag(point.covariance)) for point in points], np.round(sigmas, 3))
+
+
+def test_summary_counts_points_with_their_own_sigma(labelled_table):
+    points, _, _ = labelled_table
+    assert describe_photogrammetry(points, units="mm", default_sigma_mm=0.2) == ["80 points (mm), all with their own sigma"]
 
 
 @pytest.mark.parametrize("header", [
@@ -115,24 +145,29 @@ def test_the_photogrammetry_header_point_label_and_sigma_x_reads_with_sigmas(tmp
     "Point ID,X,Y,Z,σx,σy,σz",
     "Target,X,Y,Z,Std. X,Std. Y,Std. Z",
 ])
-def test_headers_with_units_case_and_spaces_are_recognised(header):
+def test_coordinate_header_variants(header):
     text, xyz, sig = _real_like(5, header)
     pts = parse_photogrammetry_text(text)
     np.testing.assert_allclose([p.xyz for p in pts], np.round(xyz, 3))
     np.testing.assert_allclose([np.sqrt(np.diag(p.covariance)) for p in pts], np.round(sig, 3))
 
 
-def test_tabs_and_a_utf8_bom_read_like_commas(tmp_path):
-    text, xyz, sig = _real_like(6, sep="\t")
+def test_tsv_with_byte_order_mark(tmp_path):
+    text, _, sig = _real_like(6, sep="\t")
     path = tmp_path / "points.tsv"
     path.write_bytes(b"\xef\xbb\xbf" + text.encode("utf-8"))
     pts = read_photogrammetry_csv(path)
     assert [p.name for p in pts][:2] == ["ZPN1L10", "ZPN1L11"]
     np.testing.assert_allclose([np.sqrt(np.diag(p.covariance)) for p in pts], np.round(sig, 3))
-    assert [p.name for p in parse_photogrammetry_text("﻿" + text)] == [p.name for p in pts]  # pasted, BOM kept
 
 
-def test_without_a_name_column_the_error_lists_the_headers_found_and_accepted():
+def test_pasting_tsv_with_byte_order_mark_keeps_point_names():
+    text, _, _ = _real_like(6, sep="\t")
+    pasted = parse_photogrammetry_text("﻿" + text)
+    assert [p.name for p in pasted] == [p.name for p in parse_photogrammetry_text(text)]
+
+
+def test_missing_name_error_describes_the_available_columns():
     with pytest.raises(ValueError) as e:
         parse_photogrammetry_text("Nr.,X,Y,Z,Sigma X\n1,1,2,3,0.1\n")
     msg = str(e.value)
@@ -182,21 +217,34 @@ def test_dx_is_not_taken_for_a_sigma():
     assert p.covariance is None and p.sigma_mm is None
 
 
-def test_points_closer_than_1_mm_are_warned_and_still_read():
-    """ZBOXU15 / ZBOXR17 are two measurements of the same point, 0.17 mm apart."""
+@pytest.fixture
+def points_with_a_close_pair():
     text = (REAL_HEADER + "\n"
             "ZBOXR17,-504.799,2.845,-3507.639,0.203,0.121,0.196\n"
             "ZBOXU14,-465.088,1.012,-3532.997,0.172,0.123,0.501\n"
             "ZBOXU15,-504.927,2.805,-3507.742,0.421,0.167,0.26\n"
             "FAR,0,0,0\n")
-    pts = parse_photogrammetry_text(text)
-    assert len(pts) == 4
-    (w,) = photogrammetry_warnings(pts)
-    assert "ZBOXR17 and ZBOXU15" in w and "0.17 mm" in w
-    assert photogrammetry_warnings(pts, same_point_mm=0.1) == []
-    lines = describe_photogrammetry(pts, default_sigma_mm=0.2)
+    return parse_photogrammetry_text(text)
+
+
+def test_reading_keeps_nearby_measurements(points_with_a_close_pair):
+    assert len(points_with_a_close_pair) == 4
+
+
+def test_distance_warning_names_the_nearby_pair(points_with_a_close_pair):
+    warning, = photogrammetry_warnings(points_with_a_close_pair)
+    assert "ZBOXR17 and ZBOXU15" in warning and "0.17 mm" in warning
+
+
+def test_lower_distance_threshold_leaves_the_pair_unflagged(points_with_a_close_pair):
+    assert photogrammetry_warnings(points_with_a_close_pair, same_point_mm=0.1) == []
+
+
+def test_summary_includes_nearby_point_warning(points_with_a_close_pair):
+    warning, = photogrammetry_warnings(points_with_a_close_pair)
+    lines = describe_photogrammetry(points_with_a_close_pair, default_sigma_mm=0.2)
     assert lines[0] == "4 points, 3 with their own sigma; 1 take the default sigma (0.2 mm)"
-    assert lines[1:] == [f"warning: {w}"]
+    assert lines[1:] == [f"warning: {warning}"]
 
 
 def test_the_old_forms_still_read():

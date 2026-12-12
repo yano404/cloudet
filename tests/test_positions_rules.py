@@ -25,7 +25,8 @@ from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import Scan, ScanSet, legacy_position_id, load_scans, save_scans
 
 
-def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):
+@pytest.fixture
+def migrated_positions(tmp_path):
     scans = ScanSet([Scan("a", "a.ply", fixed=True, position="位置 1"),
                      Scan("b", "b.ply", position="位置 1"), Scan("c", "c.ply", position="位置 2")])
     save_scans(tmp_path, scans)
@@ -40,24 +41,53 @@ def test_migrate_and_rename_preserves_poses_members_and_cones(tmp_path):
     original = (tmp_path / "scans.json").read_bytes()
 
     assert migrate_positions(tmp_path)
+    return original, initial, edges, load_scans(tmp_path)
+
+
+def test_migration_keeps_the_input_files(tmp_path, migrated_positions):
+    original, *_ = migrated_positions
     assert (tmp_path / "scans.json.before-positions").read_bytes() == original
     assert (tmp_path / "registration/markers.json.before-positions").exists()
     assert not migrate_positions(tmp_path)
-    migrated = load_scans(tmp_path)
+
+
+def test_migration_preserves_position_membership(tmp_path, migrated_positions):
+    _, initial, _, migrated = migrated_positions
     pid = migrated.get("a").position_id
     assert migrated.get("b").position_id == pid
     assert len(migrated.positions) == 3
     assert migrated.matches_position_bindings(initial.device_positions)
-    assert not any("position" in s for s in read_project_json(tmp_path / "scans.json")["scans"])
+    assert not any("position" in scan for scan in read_project_json(tmp_path / "scans.json")["scans"])
+
+
+@pytest.fixture
+def renamed_positions(tmp_path, migrated_positions):
+    *_, migrated = migrated_positions
+    pid = migrated.get("a").position_id
     keys = input_versions(tmp_path)
     edit_position(tmp_path, pid, "Left arm")
-    renamed = load_scans(tmp_path)
+    return load_scans(tmp_path), pid, keys
+
+
+def test_renaming_a_position_changes_only_its_label(tmp_path, migrated_positions, renamed_positions):
+    *_, migrated = migrated_positions
+    renamed, pid, keys = renamed_positions
     assert renamed.position_name(pid) == "Left arm"
     assert renamed.position_bindings() == migrated.position_bindings()
     assert input_versions(tmp_path) == keys
+
+
+def test_cones_follow_the_position_id_after_renaming(tmp_path, renamed_positions):
+    renamed, pid, _ = renamed_positions
     assert load_markers(tmp_path).observations[0].position_id == pid
     resolved = resolve_position_cones(load_markers(tmp_path), renamed)
-    assert [m.marker for m in resolved] == ["T4", "T4"]
+    assert [row.marker for row in resolved] == ["T4", "T4"]
+
+
+def test_migrating_positions_preserves_the_solution(tmp_path, migrated_positions, renamed_positions):
+    _, initial, edges, _ = migrated_positions
+    renamed, _, _ = renamed_positions
+    resolved = resolve_position_cones(load_markers(tmp_path), renamed)
     final = adjust(renamed, resolved, edges)
     assert [(e.source, e.target) for e in final.edges] == [("c", "b")]
     for scan in renamed.ids():
@@ -72,19 +102,26 @@ def test_unchanged_scan_membership_leaves_named_positions_on_disk(tmp_path):
     assert record.read_bytes() == before
 
 
-def test_recognizes_specific_faces_and_reports_unread_names():
-    rules = sample_name_rules()
-    examples = {"ZBL1D21": ("Block One", "downstream flange", 21),
-                "ZBL1D25": ("Block One", "downstream", 25),
-                "ZPN1L17": ("Panel One", "left plate", 17)}
-    for name, expected in examples.items():
-        match, issue = rules.interpret(name)
-        assert (match.object_name, match.face_name, match.marker) == expected and not issue
-    assert rules.interpret("ZUNKNOWN21") == (None, "no object with {sym} UNKNOWN")
-    assert rules.interpret("ZBL1X3") == (None, "Block One has no face with {face} X")
+@pytest.mark.parametrize("name, expected", [
+    ("ZBL1D21", ("Block One", "downstream flange", 21)),
+    ("ZBL1D25", ("Block One", "downstream", 25)),
+    ("ZPN1L17", ("Panel One", "left plate", 17)),
+])
+def test_marker_number_selects_the_face(name, expected):
+    match, issue = sample_name_rules().interpret(name)
+    assert (match.object_name, match.face_name, match.marker) == expected and not issue
 
 
-def test_overlapping_ranges_flag_the_marker_and_apply_only_fills_empty_rows(tmp_path):
+@pytest.mark.parametrize("name, issue", [
+    ("ZUNKNOWN21", "no object with {sym} UNKNOWN"),
+    ("ZBL1X3", "Block One has no face with {face} X"),
+])
+def test_unrecognized_parts_are_reported(name, issue):
+    assert sample_name_rules().interpret(name) == (None, issue)
+
+
+@pytest.fixture
+def marker_preview(tmp_path):
     rules = NameRules((ObjectRule("Block One", ("BL1",), (
         FaceRule("downstream", "D"), FaceRule("flange", "D", "21–24"), FaceRule("bracket", "D", "22, 29"),
     )),), PATTERN)
@@ -94,9 +131,21 @@ def test_overlapping_ranges_flag_the_marker_and_apply_only_fills_empty_rows(tmp_
     edit_objects(tmp_path, "new face", "BL1", "downstream")
     edit_objects(tmp_path, "new face", "BL1", "hand-picked")
     edit_objects(tmp_path, "move photo", ("ZBL1D21",), "hand-picked")
-    rows = marker_rows(rules, names, load_objects(tmp_path))
+    return marker_rows(rules, names, load_objects(tmp_path))
+
+
+def test_preview_shows_the_existing_hand_assignment(marker_preview):
+    rows = marker_preview
     assert rows[0].source == "hand" and "flange" in rows[0].note
+
+
+def test_preview_flags_overlapping_face_ranges(marker_preview):
+    rows = marker_preview
     assert rows[1].problem == "two faces" and not rows[1].suggestion
+
+
+def test_applying_the_preview_fills_only_unambiguous_empty_rows(tmp_path, marker_preview):
+    rows = marker_preview
     # A human edit after the preview is protected too.
     edit_objects(tmp_path, "move photo", ("ZBL1D26",), "hand-picked")
     assert apply_marker_rows(tmp_path, rows) == 1
@@ -107,18 +156,35 @@ def test_overlapping_ranges_flag_the_marker_and_apply_only_fills_empty_rows(tmp_
     assert apply_marker_rows(tmp_path, rows) == 0
 
 
-def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
+@pytest.fixture
+def changed_rules(tmp_path):
     edit_objects(tmp_path, "new object", "rail", "Rail")
     edit_objects(tmp_path, "new face", "rail", "Rail support")
     original = load_objects(tmp_path)
     obs = MarkerSet([Observation("a", "T4", (1, 2, 3), use=False)])
     save_markers(tmp_path, obs)
-    assert RuleValues().test_level(.005) == "suspect"
-    assert RegistrationParams().min_blocks == 10 and RegistrationParams().min_inliers == 3000
     settings = CloudetSettings(name_rules=sample_name_rules())
     save_settings(tmp_path, replace(settings, rules=replace(settings.rules, strong_p=.006, same_plane_deg=5)))
+    return original, obs
+
+
+def test_changed_threshold_is_used_for_the_test_mark(tmp_path, changed_rules):
+    assert RuleValues().test_level(.005) == "suspect"
     assert load_settings(tmp_path).rules.test_level(.005) == "strong"
-    assert load_objects(tmp_path) == original and load_markers(tmp_path).observations == obs.observations
+
+
+def test_overlap_defaults_match_the_original_thresholds():
+    assert RegistrationParams().min_blocks == 10 and RegistrationParams().min_inliers == 3000
+
+
+def test_rules_leave_manual_assignments_unchanged(tmp_path, changed_rules):
+    original, _ = changed_rules
+    assert load_objects(tmp_path) == original
+
+
+def test_rules_leave_excluded_cones_unchanged(tmp_path, changed_rules):
+    _, observations = changed_rules
+    assert load_markers(tmp_path).observations == observations.observations
 
 
 @pytest.mark.parametrize(("pattern", "point"), [
@@ -126,7 +192,7 @@ def test_changing_rules_keeps_assignments_and_use_choices(tmp_path):
     ("Z{sym}-{face}{num}", "ZBL1-D21"),
     ("P[{num}].{face}+{sym}$", "P[21].D+BL1$"),
 ])
-def test_name_pattern_literal_text_and_field_order_survive_save(tmp_path, pattern, point):
+def test_the_user_pattern_is_restored_from_settings(tmp_path, pattern, point):
     rules = replace(sample_name_rules(), pattern=pattern)
     save_settings(tmp_path, CloudetSettings(name_rules=rules))
     rules = load_settings(tmp_path).name_rules
@@ -138,18 +204,28 @@ def test_name_pattern_literal_text_and_field_order_survive_save(tmp_path, patter
         assert rules.interpret("P[21]xD+BL1$")[0] is None
 
 
-def test_only_the_symbol_is_required_and_points_keep_their_unassigned_face(tmp_path):
-    rules = NameRules((ObjectRule("BOX", ("BOX",)),), pattern="Z{sym}")
+@pytest.fixture
+def object_only_rules():
+    return NameRules((ObjectRule("BOX", ("BOX",)),), pattern="Z{sym}")
+
+
+def test_pattern_can_name_only_the_object(object_only_rules):
+    rules = object_only_rules
     match, problem = rules.interpret("ZBOX")
     assert not problem and match.object_name == "BOX"
     assert match.face_name is None and match.marker is None
+
+
+def test_object_only_match_does_not_create_a_face(tmp_path, object_only_rules):
+    rules = object_only_rules
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("ZBOX", (0, 0, 0))]))
     rows = marker_rows(rules, ["ZBOX"], Objects())
     assert rows[0].target == "BOX" and apply_marker_rows(tmp_path, rows) == 0
     assert load_objects(tmp_path) is None
 
 
-def test_apply_creates_local_face_names_and_uses_the_existing_face(tmp_path):
+@pytest.fixture
+def applied_face_names(tmp_path):
     rules = NameRules(tuple(ObjectRule(obj, (symbol,), (FaceRule("D", "D"),))
                             for obj, symbol in (("Block One", "BL1"), ("BOX", "BOX"))), PATTERN)
     names = ("ZBL1D21", "ZBOXD21")
@@ -158,9 +234,18 @@ def test_apply_creates_local_face_names_and_uses_the_existing_face(tmp_path):
     edit_objects(tmp_path, "new face", "BL1", "D")
     rows = marker_rows(rules, names, load_objects(tmp_path))
     assert apply_marker_rows(tmp_path, rows) == 2
-    objs = load_objects(tmp_path)
+    return rules, names, load_objects(tmp_path)
+
+
+def test_rule_application_names_faces_in_their_own_objects(applied_face_names):
+    rules, names, objs = applied_face_names
     first, second = [objs.face_of_photo(name) for name in names]
     assert first.name == second.name == "D"
-    assert first.id == "D" and first.id != second.id
+    assert first.id != second.id
     assert [objs.owner(face.id).name for face in (first, second)] == ["Block One", "BOX"]
     assert [row.target for row in marker_rows(rules, names, objs)] == ["Block One › D", "BOX › D"]
+
+
+def test_rule_application_reuses_the_saved_face_id(applied_face_names):
+    _, names, objs = applied_face_names
+    assert objs.face_of_photo(names[0]).id == "D"

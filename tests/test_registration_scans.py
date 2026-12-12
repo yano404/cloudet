@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import ntpath
+import shutil
+from pathlib import PureWindowsPath
 
 import pytest
 
 from cloudet.data.scans import (
     Scan,
     ScanSet,
+    _relative_cloud_path,
     is_valid_scan_id,
     load_scans,
     resolve_cloud_path,
@@ -16,17 +20,23 @@ from cloudet.data.scans import (
     scan_set_from_files,
     scans_path,
 )
+from support import read_project_json
 
 
-def test_roundtrip_and_terse_file(tmp_path):
-    ss = ScanSet(
+@pytest.fixture
+def saved_scans(tmp_path):
+    scans = ScanSet(
         [
             Scan("scan_1", "ply/a.ply", label="位置 1", fixed=True, n_points=12),
             Scan("scan_2", "ply/b.ply"),
             Scan("scan_16", "ply/c.ply", enabled=False),
         ]
     )
-    path = save_scans(tmp_path, ss)
+    return save_scans(tmp_path, scans), scans
+
+
+def test_catalogue_omits_default_values(saved_scans, tmp_path):
+    path, _ = saved_scans
     assert path == scans_path(tmp_path) == tmp_path / "scans.json"
     doc = read_project_json(path)
     assert doc["version"] == 1 and doc["units"] == "mm"
@@ -34,15 +44,34 @@ def test_roundtrip_and_terse_file(tmp_path):
     assert doc["scans"][1] == {"id": "scan_2", "cloud": "ply/b.ply"}
     assert doc["scans"][2]["enabled"] is False
     assert "位置 1" in path.read_text(encoding="utf-8")  # not \u-escaped
-    back = load_scans(tmp_path)
-    assert back.scans == ss.scans
-    assert back.ids() == ["scan_1", "scan_2", "scan_16"]
-    assert [s.id for s in back.enabled()] == ["scan_1", "scan_2"]
-    assert [s.id for s in back.fixed()] == ["scan_1"]
-    assert "scan_2" in back and "nope" not in back
-    assert back.get("scan_2").cloud == "ply/b.ply"
+
+
+def test_saved_catalogue_restores_scan_order(saved_scans, tmp_path):
+    _, original = saved_scans
+    restored = load_scans(tmp_path)
+    assert restored.scans == original.scans
+    assert restored.ids() == ["scan_1", "scan_2", "scan_16"]
+
+
+def test_enabled_scans_exclude_disabled_entries(saved_scans, tmp_path):
+    assert [scan.id for scan in load_scans(tmp_path).enabled()] == ["scan_1", "scan_2"]
+
+
+def test_fixed_scans_exclude_free_entries(saved_scans, tmp_path):
+    assert [scan.id for scan in load_scans(tmp_path).fixed()] == ["scan_1"]
+
+
+def test_lookup_uses_known_ids(saved_scans, tmp_path):
+    scans = load_scans(tmp_path)
+    assert "scan_2" in scans
+    assert scans.get("scan_2").cloud == "ply/b.ply"
+
+
+def test_lookup_rejects_unknown_ids(saved_scans, tmp_path):
+    scans = load_scans(tmp_path)
+    assert "nope" not in scans
     with pytest.raises(KeyError):
-        back.get("nope")
+        scans.get("nope")
 
 
 def test_load_missing_returns_none(tmp_path):
@@ -61,9 +90,12 @@ def test_invalid_ids(bad):
         Scan(bad, "x.ply")
 
 
-def test_scan_requires_cloud_and_sane_n_points():
+def test_scan_requires_a_cloud():
     with pytest.raises(ValueError, match="cloud"):
         Scan("s", "  ")
+
+
+def test_scan_refuses_a_negative_point_count():
     with pytest.raises(ValueError, match="n_points"):
         Scan("s", "x.ply", n_points=-1)
 
@@ -90,10 +122,15 @@ def test_load_rejects_bad_documents(tmp_path):
             load_scans(tmp_path)
 
 
-def test_load_tolerates_bom_and_unknown_keys(tmp_path):
+@pytest.mark.parametrize("bom, extras", [
+    (b"\xef\xbb\xbf", {}),
+    (b"", {"future_key": 1}),
+    (b"\xef\xbb\xbf", {"future_key": 1}),
+], ids=["byte-order-mark", "unrecognised-key", "both"])
+def test_load_tolerates_catalogue_extensions(tmp_path, bom, extras):
     (tmp_path / "scans.json").write_bytes(
-        b"\xef\xbb\xbf" + json.dumps(
-            {"scans": [{"id": "a", "cloud": "a.ply", "future_key": 1}]}
+        bom + json.dumps(
+            {"scans": [{"id": "a", "cloud": "a.ply", **extras}]}
         ).encode()
     )
     assert load_scans(tmp_path).ids() == ["a"]
@@ -118,11 +155,18 @@ def test_scan_set_from_files_numbered_natural_order(tmp_path):
     assert all(s.enabled for s in ss.scans)
 
 
-def test_scan_set_from_files_fixed_first_off_and_no_sort(tmp_path):
+@pytest.fixture
+def catalogue_in_file_order(tmp_path):
     files = [tmp_path / "b_2.ply", tmp_path / "a_1.ply"]
-    ss = scan_set_from_files(tmp_path, files, fixed_first=False, sort=False)
-    assert ss.ids() == ["scan_2", "scan_1"]
-    assert not any(s.fixed for s in ss.scans)
+    return scan_set_from_files(tmp_path, files, fixed_first=False, sort=False)
+
+
+def test_unsorted_catalogue_keeps_the_file_order(catalogue_in_file_order):
+    assert catalogue_in_file_order.ids() == ["scan_2", "scan_1"]
+
+
+def test_catalogue_can_start_without_a_fixed_scan(catalogue_in_file_order):
+    assert not any(scan.fixed for scan in catalogue_in_file_order.scans)
 
 
 def test_scan_set_from_files_falls_back_to_stems(tmp_path):
@@ -148,21 +192,14 @@ def test_scan_set_from_files_paths_outside_project_stay_usable(tmp_path):
     assert resolve_cloud_path(proj, ss.scans[0]).resolve() == cloud.resolve()
 
 
-def test_scan_set_from_files_rejects_empty_and_repeats(tmp_path):
+def test_import_requires_at_least_one_cloud(tmp_path):
     with pytest.raises(ValueError, match="no point cloud"):
         scan_set_from_files(tmp_path, [])
+
+
+def test_import_refuses_repeated_paths(tmp_path):
     with pytest.raises(ValueError, match="more than once"):
         scan_set_from_files(tmp_path, [tmp_path / "a_1.ply", tmp_path / "a_1.ply"])
-
-
-# --- the same scans.json on macOS, Linux and Windows ----------------------------------------------
-
-import ntpath  # noqa: E402
-import shutil  # noqa: E402
-from pathlib import PureWindowsPath  # noqa: E402
-
-from cloudet.data.scans import _relative_cloud_path  # noqa: E402
-from support import read_project_json
 
 
 def test_relative_cloud_paths_resolve_on_windows():
@@ -173,7 +210,7 @@ def test_relative_cloud_paths_resolve_on_windows():
         assert ntpath.normpath(str(p)) == r"D:\survey\20261118\ply\scan_5.ply", cloud
 
 
-def test_a_path_written_on_windows_resolves_on_macos_and_linux(tmp_path):
+def test_windows_relative_paths_resolve_on_posix(tmp_path):
     proj = tmp_path / "survey_project"
     proj.mkdir()
     (tmp_path / "ply").mkdir()
@@ -206,7 +243,7 @@ def test_scans_added_on_windows_are_written_with_forward_slashes():
     assert _relative_cloud_path(proj, r"E:\ply\scan_5.ply", pathmod=ntpath) == "E:/ply/scan_5.ply"
 
 
-def test_project_and_clouds_moved_together_still_resolve(tmp_path):
+def test_relative_cloud_paths_survive_project_relocation(tmp_path):
     """The move to an external disk: project and ply/ side by side keep working."""
     a = tmp_path / "internal" / "20261118"
     (a / "ply").mkdir(parents=True)

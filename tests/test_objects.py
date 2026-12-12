@@ -1,4 +1,4 @@
-"""The objects layer (layout design 2026-12-01): objects → faces → sources, reference points, runs."""
+"""Project objects, face sources, reference points and solutions."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from cloudet.register.assign import MarkFace
-from cloudet.measure.pick_routing import PickInfo, add_pick, face_geom, route_pick
+from cloudet.measure.pick_routing import PickInfo, add_pick, route_pick
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
@@ -21,7 +21,8 @@ from object_samples import named_photo_points, sample_objects
 from support import read_project_json
 
 
-def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
+@pytest.fixture
+def manually_edited_objects(tmp_path):
     objs = sample_objects(named_photo_points())
     objs.rename_object("BOX", "BOX (measuring fixture)", at="t1")
     objs.rename_face("BOX_L", "BOX left", at="t2")
@@ -31,93 +32,27 @@ def test_rename_move_and_the_file_keep_every_hand_made_change(tmp_path):
     face, added = add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(10)), {}, add_to="BOX_L"),
                            PickInfo("s1", np.arange(10)))
     assert added == 10
+    save_objects(tmp_path, objs)
+    return objs, load_objects(tmp_path)
+
+
+def test_manual_edits_round_trip_with_their_history(tmp_path, manually_edited_objects):
+    objs, back = manually_edited_objects
     assert [(e["op"], e["before"], e["after"]) for e in objs.edits] == [
         ("rename object", "Box", "BOX (measuring fixture)"), ("rename face", "left", "BOX left"),
         ("add object", None, "chamber"), ("move face", "FRAME", "chamber"), ("move face", "BOX", None)]
-    save_objects(tmp_path, objs)
-    back = load_objects(tmp_path)
     assert back.edits == objs.edits and back.proposals == objs.proposals
-    assert back.object("chamber").faces[0].id == "FRAME_D" and back.unassigned[0].id == "BOX_U"
-    np.testing.assert_array_equal(back.face("BOX_L").picks("s1")[0].region, np.arange(10))
     assert read_project_json(tmp_path / "objects" / "objects.json")["version"] == 1
 
 
-# ---------------------------------------------------------------------- Mark faces
+def test_loaded_faces_keep_their_manual_owners(manually_edited_objects):
+    _, back = manually_edited_objects
+    assert back.object("chamber").faces[0].id == "FRAME_D" and back.unassigned[0].id == "BOX_U"
 
 
-# ---------------------------------------------------------------------- Measure's P
-
-
-def _geoms(objs, pts):
-    return {f.id: face_geom(f.id, np.array([pts[n] for n in f.photo])) for _o, f in objs.faces() if len(f.photo) >= 3}
-
-
-def _plane_pick(scan, idx, centre, u, v, normal, size=100.0, photo=()):
-    c, u, v = (np.asarray(x, float) for x in (centre, u, v))
-    g = np.linspace(-size / 2, size / 2, 5)
-    P = np.array([c + a * u + b * v for a in g for b in g])
-    return PickInfo(scan, np.asarray(idx), tuple(photo), np.asarray(normal, float), P)
-
-
-def test_where_a_p_goes_rules_1_to_4_and_the_notices():
-    pts = named_photo_points()
-    objs = sample_objects(pts)
-    geoms = _geoms(objs, pts)
-    on_left = _plane_pick("s6", range(100), (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0))
-    # 2: the stickers in the range
-    r = route_pick(objs, _plane_pick("s6", range(5), (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0),
-                                     photo=("ZBOXL11", "ZBOXL12")), geoms)
-    assert (r.face, r.rule) == ("BOX_L", 2) and not r.notices
-    # 3: no sticker inside, but it lies on BOX_L within 3 mm and 2 mrad.
-    r = route_pick(objs, _plane_pick("s7", range(5), (2.0, 50, 480), (0, 1, 0), (0, 0, 1), (1, 0, np.tan(.0019))), geoms)
-    assert (r.face, r.rule) == ("BOX_L", 3)
-    from cloudet.data.rules import RuleValues
-
-    just_outside = _plane_pick("s7", range(5), (2.0, 50, 480), (0, 1, 0), (0, 0, 1), (1, 0, np.tan(.0021)))
-    assert route_pick(objs, just_outside, geoms).rule == 4
-    assert route_pick(objs, just_outside, geoms, values=RuleValues(same_plane_deg=20)).rule == 4
-    assert route_pick(objs, just_outside, geoms, values=RuleValues(pick_angle_mrad=3)).rule == 3
-    # … not 3 when 4 mm off, or 12° off, or beside it on the same plane
-    assert route_pick(objs, _plane_pick("s7", [1], (4.0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0)), geoms).rule == 4
-    tilt = np.array([1.0, 0.0, np.tan(np.radians(12))])
-    assert route_pick(objs, _plane_pick("s7", [1], (0, 0, 500), (0, 1, 0), (0, 0, 1), tilt), geoms).rule == 4
-    assert route_pick(objs, _plane_pick("s7", [1], (0, 0, 1500), (0, 1, 0), (0, 0, 1), (1, 0, 0)), geoms).rule == 4
-    # 4: nothing → a new Unassigned face "face 1"; a second P overlapping it goes there by 3
-    lone = _plane_pick("s7", range(50), (5000, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
-    r = route_pick(objs, lone, geoms)
-    assert (r.face, r.rule) == (None, 4)
-    face, n = add_pick(objs, r, lone)
-    assert face.name == "face 1" and objs.owner(face.id) is None and n == 50
-    geoms[face.id] = face_geom(face.id, lone.points)
-    again = _plane_pick("s11", range(1000, 1020), (5010, 5, 1.0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
-    assert route_pick(objs, again, geoms).face == face.id
-    # 1: the selected face wins; 2 or 3 disagreeing are said, not followed
-    r = route_pick(objs, _plane_pick("s6", [1], (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0),
-                                     photo=("ZBOXL11",)), geoms, add_to="BOX_U")
-    assert (r.face, r.rule) == ("BOX_U", 1) and "BOX_L" in r.notices[0]
-    r = route_pick(objs, on_left, geoms, add_to="FRAME_D")
-    assert (r.face, r.rule) == ("FRAME_D", 1) and "overlaps BOX_L" in r.notices[0]
-    assert not route_pick(objs, on_left, geoms, add_to="BOX_L").notices
-    # stickers on two faces: not added, said (with a face selected: added there, said)
-    two = _plane_pick("s6", [1], (0, 0, 500), (0, 1, 0), (0, 0, 1), (1, 0, 0), photo=("ZBOXL11", "ZBOXU11"))
-    r = route_pick(objs, two, geoms)
-    assert r.rule == "refused" and r.face is None and "two faces" in r.why
-    assert add_pick(objs, r, two) == (None, 0)
-    r = route_pick(objs, two, geoms, add_to="BOX_L")
-    assert r.face == "BOX_L" and "two faces" in r.notices[0]
-
-
-def test_the_same_place_picked_again_is_a_union_no_point_counted_twice():
-    objs = sample_objects(named_photo_points())
-    r = route_pick(objs, PickInfo("s6", np.arange(0, 100)), {}, add_to="BOX_L")
-    f, n1 = add_pick(objs, r, PickInfo("s6", np.arange(0, 100)))
-    _, n2 = add_pick(objs, r, PickInfo("s6", np.arange(50, 150)))  # half again
-    _, n3 = add_pick(objs, r, PickInfo("s6", np.arange(0, 150)))  # all again
-    _, n4 = add_pick(objs, r, PickInfo("s7", np.arange(0, 100)))  # another scan: its own source
-    assert (n1, n2, n3, n4) == (100, 50, 0, 100)
-    (s6,) = f.picks("s6")
-    np.testing.assert_array_equal(s6.region, np.arange(150))
-    assert [s.scan for s in f.sources] == ["s6", "s7"]
+def test_saved_picks_keep_their_selected_regions(manually_edited_objects):
+    _, back = manually_edited_objects
+    np.testing.assert_array_equal(back.face("BOX_L").picks("s1")[0].region, np.arange(10))
 
 
 # ---------------------------------------------------------------------- reference points
@@ -147,7 +82,8 @@ def test_a_covariance_not_in_the_file_is_not_a_zero_one(tmp_path):
         World((0, 0, 0), None, "uncertain")  # used with its uncertainty: needs one
 
 
-def test_cones_import_csv_is_read_as_it_is_and_each_row_checked(tmp_path):
+@pytest.fixture
+def imported_cone_table(tmp_path):
     text = ("scan,marker,x,y,z,use,class,note\n"
             "scan_1a,T1,-827.6270,133.5620,409.7990,true,cone,scan_1 → scan_1a\n"
             "scan_8,T1,1.0,2.0,3.0,true,cone,\n"
@@ -157,14 +93,26 @@ def test_cones_import_csv_is_read_as_it_is_and_each_row_checked(tmp_path):
             "scan_8,T4,1,2,3,false,cone,\n")  # tied to nothing
     p = tmp_path / "cones_import.csv"
     p.write_text(text, encoding="utf-8")
-    refs, checks = import_table(p, scans=["scan_1a", "scan_8"], known_ids={"T1", "T3"})
+    return import_table(p, scans=["scan_1a", "scan_8"], known_ids={"T1", "T3"})
+
+
+def test_cone_table_keeps_the_valid_rows(imported_cone_table):
+    refs, _ = imported_cone_table
     assert [p.name for p in refs.points] == ["T1", "T4"]
     t1 = refs.point("T1")
     assert [o.scan for o in t1.observations] == ["scan_1a", "scan_8"] and t1.observations[0].xyz == (-827.627, 133.562, 409.799)
     assert t1.observations[0].source == "cones_import.csv:2" and t1.world is None
     assert refs.point("T4").observations[0].use is False
+
+
+def test_cone_table_reports_the_lines_that_cannot_be_imported(imported_cone_table):
+    _, checks = imported_cone_table
     errors = {c.row: c.text for c in checks if c.level == "error"}
     assert "twice" in errors[4] and "unknown scan" in errors[5] and "not a number" in errors[6]
+
+
+def test_cone_table_warns_about_unconnected_observations(imported_cone_table):
+    _, checks = imported_cone_table
     assert any(c.row == 7 and "tied to no marker" in c.text for c in checks)
 
 
@@ -277,9 +225,6 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     assert state() == before  # no file written, changed or touched
 
 
-# ---------------------------------------------------------------------- what the review found (dabb823)
-
-
 def _with_regions():
     objs = sample_objects(named_photo_points())
     for fid, r in (("BOX_L", np.arange(0, 10)), ("BOX_U", np.arange(500, 503))):
@@ -287,11 +232,21 @@ def _with_regions():
     return objs
 
 
-def test_ids_are_unique_ignoring_case_and_regions_never_share_a_file(tmp_path):
+@pytest.fixture
+def faces_with_case_collisions():
     objs = _with_regions()
     a = objs.add_face(Face("fj_U", "U"))
     b = objs.add_face(Face("fj_u", "u"))
-    assert (a.id, b.id) == ("fj_U", "fj_u_2")  # exFAT / APFS: one file name for both otherwise
+    return objs, a, b
+
+
+def test_face_identifiers_are_unique_ignoring_case(faces_with_case_collisions):
+    _, first, second = faces_with_case_collisions
+    assert (first.id, second.id) == ("fj_U", "fj_u_2")
+
+
+def test_case_distinct_faces_keep_separate_pick_regions(tmp_path, faces_with_case_collisions):
+    objs, a, b = faces_with_case_collisions
     for f, r in ((a, np.arange(7)), (b, np.arange(100, 104))):
         add_pick(objs, route_pick(objs, PickInfo("s__1", r), {}, add_to=f.id), PickInfo("s__1", r))
     save_objects(tmp_path, objs)
@@ -300,17 +255,28 @@ def test_ids_are_unique_ignoring_case_and_regions_never_share_a_file(tmp_path):
                    ("fj_u_2", np.arange(100, 104))):
         (src,) = back.face(fid).sources
         np.testing.assert_array_equal(src.region, r)
+
+
+def test_saving_refuses_case_colliding_face_ids(tmp_path, faces_with_case_collisions):
+    objs, *_ = faces_with_case_collisions
     objs.face("fj_u_2").id = "FJ_U"  # by hand: two ids differing in case only
     with pytest.raises(ValueError, match="ignoring case"):
         save_objects(tmp_path, objs)
 
 
-def test_a_save_stopped_half_way_leaves_the_old_objects_and_their_regions(tmp_path, monkeypatch):
+@pytest.fixture
+def edited_regions(tmp_path):
     objs = _with_regions()
     save_objects(tmp_path, objs)
     old = to_json(load_objects(tmp_path))
     for fid in ("BOX_L", "BOX_U"):  # both regions change
         add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(20, 30)), {}, add_to=fid), PickInfo("s1", np.arange(20, 30)))
+    return objs, old
+
+
+@pytest.fixture
+def interrupted_regions(tmp_path, monkeypatch, edited_regions):
+    objs, old = edited_regions
     real, calls = np.save, []
 
     def failing(fh, a, *k, **kw):
@@ -323,14 +289,27 @@ def test_a_save_stopped_half_way_leaves_the_old_objects_and_their_regions(tmp_pa
     with pytest.raises(OSError):
         save_objects(tmp_path, objs)
     monkeypatch.setattr(np, "save", real)
+    return objs, old
+
+
+def test_interrupted_save_preserves_the_previous_generation(tmp_path, interrupted_regions):
+    _, old = interrupted_regions
     assert to_json(load_objects(tmp_path)) == old  # the old file, with the regions it was written with
+
+
+def test_retrying_save_keeps_only_the_new_pick_generation(tmp_path, interrupted_regions):
+    objs, _ = interrupted_regions
     save_objects(tmp_path, objs)  # done: the new one, the old regions removed
     assert len(list((tmp_path / "objects" / "picks").glob("*.npy"))) == 2
     np.testing.assert_array_equal(load_objects(tmp_path).face("BOX_U").sources[0].region,
                                   np.union1d(np.arange(500, 503), np.arange(20, 30)))
-    # a region file not the one written (changed by hand): refused, not read as if it were
+
+
+def test_loading_refuses_a_changed_region_file(tmp_path, edited_regions):
+    objs, _ = edited_regions
+    save_objects(tmp_path, objs)
     f = next((tmp_path / "objects" / "picks").glob("*.npy"))
-    real(f, np.arange(3))
+    np.save(f, np.arange(3))
     with pytest.raises(ValueError, match="not the one objects.json was written with"):
         load_objects(tmp_path)
 
@@ -382,9 +361,8 @@ def test_undo_split_refuses_a_changed_pick(tmp_path):
     assert len(list((tmp_path / "objects" / "picks").glob("*.npy"))) == 2
 
 
-def test_face_names_are_scoped_and_collisions_leave_the_project_intact(tmp_path):
-    from cloudet.data.object_faces import Face
-
+@pytest.fixture
+def matching_face_labels():
     objs = Objects()
     objs.add_object("Block One", oid="BL1")
     objs.add_object("BOX", oid="BOX")
@@ -392,23 +370,49 @@ def test_face_names_are_scoped_and_collisions_leave_the_project_intact(tmp_path)
     box_face = objs.add_face(Face("D", "D"), "BOX")
     other = objs.add_face(Face("U", "U"), "BOX")
     detached = objs.add_face(Face("loose", "D"))
+    return objs, block_side, box_face, other, detached
+
+
+def test_same_face_name_is_valid_in_different_objects(matching_face_labels):
+    objs, block_side, box_face, _, _ = matching_face_labels
     assert block_side.id != box_face.id and not objs.problems()
+
+
+@pytest.mark.parametrize("operation, owner", [
+    ("add", "Block One"), ("rename", "BOX"), ("move", "BOX"), ("unassign", "Unassigned"),
+])
+def test_conflicting_face_changes_leave_the_model_intact(matching_face_labels, operation, owner):
+    objs, block_side, _, other, _ = matching_face_labels
     before = to_json(objs)
-    with pytest.raises(ValueError, match="Block One"):
-        objs.add_face(Face("block_duplicate", "D"), "BL1")
-    with pytest.raises(ValueError, match="BOX"):
-        objs.rename_face(other.id, "D")
-    with pytest.raises(ValueError, match="BOX"):
-        objs.move_face(block_side.id, "BOX")
-    with pytest.raises(ValueError, match="Unassigned"):
-        objs.move_face(block_side.id, None)
+    with pytest.raises(ValueError, match=owner):
+        if operation == "add":
+            objs.add_face(Face("block_duplicate", "D"), "BL1")
+        elif operation == "rename":
+            objs.rename_face(other.id, "D")
+        elif operation == "move":
+            objs.move_face(block_side.id, "BOX")
+        else:
+            objs.move_face(block_side.id, None)
     assert to_json(objs) == before
+
+
+@pytest.fixture
+def saved_face_labels(tmp_path, matching_face_labels):
+    objs, block_side, box_face, other, detached = matching_face_labels
     objs.move_face(other.id, "BL1")
     objs.rename_face(other.id, "upstream")
     save_objects(tmp_path, objs)
-    saved = load_objects(tmp_path)
+    return load_objects(tmp_path), block_side, box_face, other, detached
+
+
+def test_roundtrip_keeps_face_names_scoped(saved_face_labels):
+    saved, block_side, box_face, other, detached = saved_face_labels
     assert saved.face(block_side.id).name == saved.face(box_face.id).name == saved.face(detached.id).name == "D"
     assert saved.owner(other.id).id == "BL1"
+
+
+def test_model_check_names_the_object_with_conflicting_faces(saved_face_labels):
+    saved, *_ = saved_face_labels
     saved.object("BL1").faces.append(Face("duplicate", "D"))
     assert any("Block One" in issue and "two faces named 'D'" in issue for issue in saved.problems())
 

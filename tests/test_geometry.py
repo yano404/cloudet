@@ -102,19 +102,27 @@ def test_intersect_three_planes_degenerate_raises():
         intersect_three_planes(p1, p2, p3)
 
 
-def test_beam_axis_and_target_hit():
-    """Offset tracker walls → virtual beam axis ∩ target."""
+@pytest.fixture
+def offset_walls():
     left = Plane(np.array([1.0, 0.0, 0.0]), 50.0)   # x = -50
     front = Plane(np.array([0.0, 1.0, 0.0]), 20.0)  # y = -20
-    left_in = offset_plane(left, 50.0)    # → x = 0
-    front_in = offset_plane(front, 20.0)  # → y = 0
+    return offset_plane(left, 50.0), offset_plane(front, 20.0)
+
+
+def test_offset_walls_pass_through_the_origin(offset_walls):
+    left_in, front_in = offset_walls
     assert abs(left_in.d) < 1e-12
     assert abs(front_in.d) < 1e-12
 
-    axis = intersect_planes(left_in, front_in)
+
+def test_axis_follows_the_intersection_of_offset_walls(offset_walls):
+    axis = intersect_planes(*offset_walls)
     assert np.allclose(np.abs(axis.direction), [0, 0, 1])
     assert np.allclose(axis.point[:2], [0.0, 0.0])
 
+
+def test_axis_hits_the_target_plane(offset_walls):
+    axis = intersect_planes(*offset_walls)
     target = Plane(np.array([0.0, 0.0, 1.0]), -100.0)  # z = 100
     hit = intersect_line_plane(axis, target)
     assert np.allclose(hit, [0.0, 0.0, 100.0])
@@ -172,42 +180,70 @@ def test_line_from_two_points():
         line_from_two_points(a, a)
 
 
-def test_plane_patch_and_line_segment_helpers():
-    from cloudet.measure.geometry import line_segment_points, plane_patch_corners
+def test_plane_patch_projects_its_center_onto_the_plane():
+    from cloudet.measure.geometry import plane_patch_corners
 
     p = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
     corners = plane_patch_corners(p, center=np.array([10.0, 20.0, 5.0]), size_mm=100.0)
     assert corners.shape == (4, 3)
     assert np.allclose(corners[:, 2], 0.0)  # projected onto z=0
+
+
+def test_line_segment_points_straddle_the_center():
+    from cloudet.measure.geometry import line_segment_points
+
     line = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
     seg = line_segment_points(line, half_length_mm=50.0)
     assert np.allclose(seg, [[0, 0, -50], [0, 0, 50]])
 
 
-def test_distance_points_and_point_plane():
+def test_distance_between_points():
     a = np.array([0.0, 0.0, 0.0])
     b = np.array([3.0, 4.0, 0.0])
     assert distance_points(a, b) == pytest.approx(5.0)
+
+
+def test_distance_to_a_plane_is_unsigned():
     plane = Plane(np.array([0.0, 0.0, 1.0]), -10.0)  # z = 10
     assert distance_point_plane(np.array([1.0, 2.0, 10.0]), plane) == pytest.approx(0.0)
     assert distance_point_plane(np.array([0.0, 0.0, 12.0]), plane) == pytest.approx(2.0)
     assert distance_point_plane(np.array([0.0, 0.0, 8.0]), plane) == pytest.approx(2.0)
+
+
+def test_projection_to_a_plane_preserves_in_plane_coordinates():
+    plane = Plane(np.array([0.0, 0.0, 1.0]), -10.0)
     foot = project_point_to_plane(np.array([5.0, 6.0, 12.0]), plane)
     assert np.allclose(foot, [5.0, 6.0, 10.0])
 
 
-def test_distance_point_line_and_angles():
+def test_distance_to_a_line():
     line = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
     assert distance_point_line(np.array([3.0, 4.0, 10.0]), line) == pytest.approx(5.0)
+
+
+def test_projection_to_an_axis_keeps_the_axial_coordinate():
+    line = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
     assert np.allclose(project_point_to_line(np.array([3.0, 4.0, 10.0]), line), [0, 0, 10])
+
+
+def test_angle_between_planes():
     xy = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
     xz = Plane(np.array([0.0, 1.0, 0.0]), 0.0)
     assert angle_planes_deg(xy, xz) == pytest.approx(90.0)
     assert angle_planes_deg(xy, xy) == pytest.approx(0.0)
+
+
+def test_angle_between_lines():
     z = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
     x = Line(np.array([0.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]))
     assert angle_lines_deg(z, x) == pytest.approx(90.0)
     assert angle_lines_deg(z, z) == pytest.approx(0.0)
+
+
+def test_angle_of_a_line_to_a_plane():
+    xy = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
+    z = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
+    x = Line(np.array([0.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]))
     assert angle_line_plane_deg(z, xy) == pytest.approx(90.0)
     assert angle_line_plane_deg(x, xy) == pytest.approx(0.0)
     diag = Line(np.array([0.0, 0.0, 0.0]), np.array([1.0, 0.0, 1.0]))
