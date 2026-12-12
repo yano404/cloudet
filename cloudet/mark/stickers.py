@@ -138,7 +138,7 @@ class StickerMerge:
     rows: list[dict] = field(default_factory=list)  # one per sticker: name, scans, spread_mm, auto
     # what changes the export or can break the adjustment (asked before export)
     warnings: list[str] = field(default_factory=list)
-    names: dict[tuple[str, str], str] = field(default_factory=dict)  # (scan, source) -> sticker name
+    by_circle: dict[tuple[str, int, int], Observation] = field(default_factory=dict)
     # what each row's Status says too (quality warnings): counted, not asked about
     notes: list[str] = field(default_factory=list)
     replaced_scans: frozenset[str] = frozenset()  # scans whose stickers this export replaces
@@ -320,8 +320,8 @@ def merge_stickers(
                 f"{observation.scan} {observation.marker}: was not used ({observation.note}); no circle of this export gives the "
                 "same point any more (measured again or removed), so it is no longer set not used"
             )
-    return StickerMerge(MarkerSet(kept + observations, sigma_mm=sigma_default), rows, warnings,
-                        {(circle.scan, circle.source): name for circle, name in zip(circles, names)})
+    by_circle = {o.circle_key: o for o in observations if o.circle_key is not None}
+    return StickerMerge(MarkerSet(kept + observations, sigma_mm=sigma_default), rows, warnings, by_circle)
 
 
 def _name_new_stickers(circles, names, auto, P, used_names, warnings, *, match_mm, warn_mm, prefix) -> None:
@@ -392,8 +392,7 @@ def _sticker_observation_list(circles, names, unused, sigma_mm, warnings):
     still_unused: set[int] = set()
     for i, c in enumerate(circles):
         by_name.setdefault(names[i], []).append(i)
-        was = next((k for k, o in enumerate(unused) if o.scan == c.scan
-                    and max(abs(a - b) for a, b in zip(o.xyz, c.center)) <= SAME_POINT_MM), None)
+        was = _previously_unused(c, unused, still_unused)
         if was is not None:
             still_unused.add(was)
             warnings.append(f"{c.scan} {c.source} {names[i]}: kept not used ({unused[was].note})")
@@ -418,6 +417,17 @@ def _sticker_observation_list(circles, names, unused, sigma_mm, warnings):
             )
         )
     return new, by_name, still_unused
+
+
+def _previously_unused(circle, unused, kept):
+    candidates = [(index, obs) for index, obs in enumerate(unused)
+                  if index not in kept and obs.scan == circle.scan
+                  and max(abs(a - b) for a, b in zip(obs.xyz, circle.center)) <= SAME_POINT_MM]
+    source = (circle.scan, circle.plane_id, circle.circle_index)
+    matching = [index for index, observation in candidates if observation.circle_key == source]
+    if not matching:
+        matching = [index for index, observation in candidates if observation.circle_key is None]
+    return matching[0] if len(matching) == 1 else None
 
 
 def _sticker_rows(circles, by_name, P, auto, warnings, *, match_mm) -> list[dict]:

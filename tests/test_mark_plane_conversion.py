@@ -123,6 +123,25 @@ def test_the_register_plane_listing_inherits_group_names(named_groups):
     assert [mark.plane for mark in mark_planes(root)] == ["Survey fit D", "Panel edge", "Survey fit D p1"]
 
 
+def test_default_like_group_names_follow_the_new_plane_number(named_groups):
+    root, scan = named_groups
+    record = scan / "groups" / "group_002.json"
+    record.write_text(json.dumps(dict(json.loads(record.read_bytes()), name="G7")))
+
+    assert [(row["fit"], row["plane"]) for row in convert_mark_planes(root) if row["group"] == "G7"] == [
+        (0, "p0"), (1, "p2"),
+    ]
+
+
+def test_conversion_report_disambiguates_repeated_plane_names(repeated_marker_names, capsys):
+    root = repeated_marker_names
+    assert main(["convert-project", str(root)]) == 0
+
+    rows = load_payload(root / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION)["converted"]
+    assert [row["plane"] for row in rows] == ["same", "same (2)"]
+    assert "a\tsame\t0\tsame (2)" in capsys.readouterr().out
+
+
 def test_object_link_fingerprint_follows_the_converted_record(previous_project):
     root, scan = previous_project
     convert_mark_planes(root)

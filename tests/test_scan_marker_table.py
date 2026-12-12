@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from dataclasses import replace
 
 pytest.importorskip("PySide6")
 
 from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.layout import scan_dir
 from cloudet.mark.sticker_table import marker_rows, sticker_table
+from support import save_plane
 from scan_project_testbed import dot_measurement_record, sticker_feature, plane_fit_record, write_scan_project, write_saved_features, replace_groups, open_mark
 
 
@@ -90,6 +92,29 @@ def test_marker_rows_show_the_residuals_of_the_last_adjustment(tmp_path):
     assert c.residual_mm == pytest.approx(0.005) and c.residual_normal_mm is None
     assert by[("cone", "scan_5", "T2")].residual_mm is None   # not in that adjustment
     assert marker_rows(*sticker_table(root, ["scan_5"]))[0].residual_mm is None  # no adjustment
+
+
+def test_identical_plane_labels_do_not_mix_sticker_records(tmp_path):
+    root = write_scan_project(tmp_path)
+    scan = "scan_5"
+    folder = scan_dir(root, scan)
+    points = np.zeros((3, 3))
+    for plane_id, name, position in ((0, "first", (100., 0., 0.)), (1, "second", (200., 0., 0.))):
+        circle = dict(sticker_feature(0, position), name=name, name_auto=False)
+        save_plane(folder, plane_id, "same", points, np.arange(3), None, None,
+                   fit_summary={"plane": plane_fit_record(), "circles": [circle]})
+    _, preview = sticker_table(root, [scan])
+    prior = [replace(row, use=False, note="left out") if row.plane_id == 0 else row for row in preview.markers]
+    save_markers(root, MarkerSet(prior))
+    adjustment = {"observations": [{"scan": scan, "marker": "second", "kind": "sticker",
+                                    "residual_mm": [0.01, 0., 0.]}]}
+
+    rows = marker_rows(*sticker_table(root, [scan]), adjustment)
+
+    assert [(row.sticker.circle_key, row.name, row.use, row.residual_mm) for row in rows] == [
+        ((scan, 0, 0), "first", False, None),
+        ((scan, 1, 0), "second", True, pytest.approx(0.01)),
+    ]
 
 
 @pytest.mark.rendering

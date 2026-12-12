@@ -89,7 +89,7 @@ def test_a_sticker_set_not_used_stays_so_while_its_measurement_is_unchanged(tmp_
     again = merge_stickers(circles, existing)
     o = next(o for o in again.markers if o.xyz == first.xyz)
     assert (o.use, o.note, o.marker) == (False, why, first.marker)
-    assert again.names[("scan_a", "face/cir0")] == first.marker
+    assert again.by_circle[("scan_a", 0, 0)].marker == first.marker
     assert any("kept not used" in w and first.marker in w for w in again.warnings)
     assert all(o.use for o in again.markers if o.xyz != first.xyz)
 
@@ -118,7 +118,7 @@ def test_unnamed_stickers_keep_their_names_from_one_export_to_the_next(tmp_path)
     a = write_sticker_project(tmp_path / "a", [sticker_circle(0, (100, 0, 0)), sticker_circle(1, (200, 0, 0)), sticker_circle(2, (300, 0, 0))])
     b = write_sticker_project(tmp_path / "b", [sticker_circle(0, (200.5, 0, 0))])
     first = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
-    was = dict(first.names)
+    was = {key: row.marker for key, row in first.by_circle.items()}
     assert len(set(was.values())) == 3
 
     # scan_a: a new sticker before the others, the second measured again, the third removed;
@@ -127,11 +127,11 @@ def test_unnamed_stickers_keep_their_names_from_one_export_to_the_next(tmp_path)
     b2 = write_sticker_project(tmp_path / "b2", [sticker_circle(0, (200.5, 0, 0)), sticker_circle(1, (100.4, 0, 0))])
     second = merge_stickers(sticker_observations(a2, "scan_a") + sticker_observations(b2, "scan_b"),
                             first.markers)
-    now = second.names
-    assert now[("scan_a", "face/cir1")] == was[("scan_a", "face/cir0")]
-    assert now[("scan_a", "face/cir2")] == was[("scan_a", "face/cir1")] == now[("scan_b", "face/cir0")]
-    assert now[("scan_b", "face/cir1")] == was[("scan_a", "face/cir0")]  # joins the kept name
-    assert now[("scan_a", "face/cir0")] not in set(was.values())  # the removed S003 is not reused
+    now = {key: row.marker for key, row in second.by_circle.items()}
+    assert now[("scan_a", 0, 1)] == was[("scan_a", 0, 0)]
+    assert now[("scan_a", 0, 2)] == was[("scan_a", 0, 1)] == now[("scan_b", 0, 0)]
+    assert now[("scan_b", 0, 1)] == was[("scan_a", 0, 0)]  # joins the kept name
+    assert now[("scan_a", 0, 0)] not in set(was.values())  # the removed S003 is not reused
     assert not second.warnings
 
 
@@ -141,13 +141,13 @@ def test_a_point_that_kept_two_names_gets_one_with_a_warning(tmp_path):
     a = write_sticker_project(tmp_path / "a", [sticker_circle(0, (0, 0, 0))])
     b = write_sticker_project(tmp_path / "b", [sticker_circle(0, (10, 0, 0))])
     first = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
-    na, nb = first.names[("scan_a", "face/cir0")], first.names[("scan_b", "face/cir0")]
+    na, nb = first.by_circle[("scan_a", 0, 0)].marker, first.by_circle[("scan_b", 0, 0)].marker
     assert na < nb
     b2 = write_sticker_project(tmp_path / "b2", [sticker_circle(0, (1.0, 0, 0))])
     old = MarkerSet([o if o.scan == "scan_a" else Observation(o.scan, o.marker, (1.0, 0.0, 0.0), kind="sticker")
                      for o in first.markers.observations])  # scan_b's earlier point already here
     second = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b2, "scan_b"), old)
-    assert second.names[("scan_b", "face/cir0")] == second.names[("scan_a", "face/cir0")] == na
+    assert second.by_circle[("scan_b", 0, 0)].marker == second.by_circle[("scan_a", 0, 0)].marker == na
     assert any(f"scan_b face/cir0: was {nb}, now {na}" in w for w in second.warnings)
 
 
@@ -156,7 +156,7 @@ def matching_manual_name(tmp_path):
     a = write_sticker_project(tmp_path / "a", [sticker_circle(0, (0, 0, 0))])
     b = write_sticker_project(tmp_path / "b", [sticker_circle(0, (8, 0, 0))])
     first = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
-    na, nb = first.names[("scan_a", "face/cir0")], first.names[("scan_b", "face/cir0")]
+    na, nb = first.by_circle[("scan_a", 0, 0)].marker, first.by_circle[("scan_b", 0, 0)].marker
     b2 = write_sticker_project(tmp_path / "b2", [sticker_circle(0, (8, 0, 0), na)])
     second = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b2, "scan_b"), first.markers)
     return second, na, nb
@@ -164,7 +164,7 @@ def matching_manual_name(tmp_path):
 
 def test_copying_a_previous_name_joins_the_sticker_observations(matching_manual_name):
     second, na, _ = matching_manual_name
-    assert second.names[("scan_a", "face/cir0")] == second.names[("scan_b", "face/cir0")] == na
+    assert second.by_circle[("scan_a", 0, 0)].marker == second.by_circle[("scan_b", 0, 0)].marker == na
 
 
 def test_only_the_renamed_observation_gets_a_name_change_warning(matching_manual_name):

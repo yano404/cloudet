@@ -25,6 +25,11 @@ def marker_point(circle: Mapping) -> tuple[float, float, float] | None:
     return (float(top[0]), float(top[1]), float(top[2]))
 
 
+def circle_key(scan, plane_id, circle_index):
+    """Identify a fitted circle without relying on its displayed name."""
+    return (scan, plane_id, circle_index) if plane_id is not None and circle_index is not None else None
+
+
 @dataclass(frozen=True)
 class Observation:
     """Scan ``scan`` measured marker ``marker`` at ``xyz`` (mm, scan's frame)."""
@@ -121,6 +126,11 @@ class Observation:
     @property
     def position_key(self):
         return self.position_id or self.position
+
+    @property
+    def circle_key(self):
+        """The Mark source of this observation, if one was recorded."""
+        return circle_key(self.scan, self.plane_id, self.circle_index)
 
     def has_dot_point(self) -> bool:
         """A sticker whose xyz is its silver-dot point (version 3 fields present)."""

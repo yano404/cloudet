@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
 
 import numpy as np
 
-from cloudet.data.marker_types import marker_point
+from cloudet.core.se3 import transform_point
+from cloudet.data.marker_types import circle_key, marker_point
 from cloudet.data.files import project_writer
 from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
@@ -20,6 +22,8 @@ from cloudet.mark.stickers import (
     RIM_FINISH_FAILED_WARNING, StickerMerge, circles_from_docs, dot_warnings,
     is_marker_circle, merge_stickers, rim_check_warnings, select_features,
 )
+
+RESIDUAL_COORDINATE_TOLERANCE_MM = 0.00002  # Stored estimates and residuals are rounded separately.
 
 
 @dataclass
@@ -46,13 +50,20 @@ class StickerRow:
     plane_id: int | None = None  # where the circle is (the Markers panel opens it)
     circle_index: int | None = None
 
+    @property
+    def circle_key(self):
+        """Look up the observation of this circle independently of its label."""
+        return circle_key(self.scan, self.plane_id, self.circle_index)
+
 
 def _circles_of(docs: list[dict]):
-    """(plane name/cir<index>, circle json) of every circle in ``docs``."""
+    """Read each circle together with its plane identity and display label."""
     for doc in docs:
-        gname = str(doc.get("name", f"p{doc.get('plane_id')}"))
+        plane_id = doc.get("plane_id")
+        name = str(doc.get("name", f"p{plane_id}"))
         for c in (doc.get("fit") or {}).get("circles") or []:
-            yield f"{gname}/cir{int(c.get('circle_index', 0))}", c
+            index = int(c.get("circle_index", 0))
+            yield plane_id, index, f"{name}/cir{index}", c
 
 
 def _exported(c: dict, select) -> bool:
@@ -63,8 +74,7 @@ def _exported(c: dict, select) -> bool:
 
 def _rows_of(scan: str, docs: list[dict], select, centre_warning_mm: float) -> list[StickerRow]:
     rows = []
-    gid_of = {id(c): doc.get("plane_id") for doc in docs for c in (doc.get("fit") or {}).get("circles") or []}
-    for source, c in _circles_of(docs):
+    for plane_id, circle_index, source, c in _circles_of(docs):
         if not is_marker_circle(c):  # other circles of the scan are not markers
             continue
         q = c.get("feature_quality") if isinstance(c.get("feature_quality"), dict) else {}
@@ -88,8 +98,8 @@ def _rows_of(scan: str, docs: list[dict], select, centre_warning_mm: float) -> l
                 [RIM_FINISH_FAILED_WARNING.format(why=finish_failed)] if finish_failed else []),
             used=_exported(c, select),
             selected=bool(select(c)),
-            plane_id=None if gid_of.get(id(c)) is None else int(gid_of[id(c)]),
-            circle_index=int(c.get("circle_index", 0)),
+            plane_id=plane_id,
+            circle_index=circle_index,
         ))
     return rows
 
@@ -167,8 +177,8 @@ def _summarize_exports(rows, merged, held, skipped):
         merged.notes.append(f"{len(warned)} circle(s) exported with warnings: " + "; ".join(warned))
     seen = {r["name"]: len(r["scans"]) for r in merged.rows}
     for r in rows:
-        if r.used:
-            r.export_name = merged.names.get((r.scan, r.source))
+        if r.used and (observation := merged.by_circle.get(r.circle_key)) is not None:
+            r.export_name = observation.marker
             r.n_scans = seen.get(r.export_name, 0)
 
 
@@ -200,12 +210,9 @@ def marker_rows(rows: list[StickerRow], merged: StickerMerge, transforms: dict |
     for o in obs:
         if o.use:
             scans_of.setdefault(o.marker, set()).add(o.scan)
-    stickers = {(o.scan, o.marker): o for o in obs if o.kind == STICKER_CLASS}
-    residual = {(d.get("scan"), d.get("marker"), d.get("kind")): d
-                for d in (transforms or {}).get("observations") or []}
+    residual, by_circle = _observation_residuals(transforms or {}, merged)
 
-    def with_residual(row: MarkerRow) -> MarkerRow:
-        d = residual.get((row.scan, row.name, row.kind))
+    def with_residual(row: MarkerRow, d) -> MarkerRow:
         if d is not None:
             row.residual_mm = float(np.linalg.norm(d.get("residual_mm") or [0.0, 0.0, 0.0]))
             row.residual_normal_mm = d.get("residual_normal_mm")
@@ -214,19 +221,51 @@ def marker_rows(rows: list[StickerRow], merged: StickerMerge, transforms: dict |
 
     out = []
     for r in rows:
-        o = stickers.get((r.scan, r.export_name)) if r.used else None
+        o = merged.by_circle.get(r.circle_key) if r.used else None
         out.append(with_residual(MarkerRow(
             kind=STICKER_CLASS, scan=r.scan, name=r.export_name or r.name or "", xyz=None if r.center is None else tuple(r.center),
             use=o is not None and o.use, note="" if o is None else o.note,
             n_scans=len(scans_of.get(r.export_name, ())) if r.used else 0, sticker=r,
-        )))
+        ), by_circle.get(r.circle_key) if o is not None else None))
     for o in obs:
         if o.kind != STICKER_CLASS:
             out.append(with_residual(MarkerRow(
                 kind=o.kind, scan=o.scan, name=o.marker, xyz=tuple(o.xyz), use=o.use, note=o.note,
                 n_scans=len(scans_of.get(o.marker, ())),
-            )))
+            ), residual.get((o.scan, o.marker, o.kind))))
     return out
+
+
+def _observation_residuals(document, merged):
+    named, circles = {}, {}
+    candidates = defaultdict(list)
+    for observation in merged.by_circle.values():
+        candidates[observation.scan, observation.marker].append(observation)
+    for row in document.get("observations") or ():
+        scan, marker, kind = (row.get(key) for key in ("scan", "marker", "kind"))
+        if kind != STICKER_CLASS:
+            named[scan, marker, kind] = row
+            continue
+        key = circle_key(scan, row.get("plane_id"), row.get("circle_index"))
+        if key is not None:
+            options = (merged.by_circle[key],) if key in merged.by_circle else ()
+        else:
+            options = candidates[scan, marker]
+        observed = [obs for obs in options if _is_residual_of_point(document, row, obs)]
+        if len(observed) == 1:
+            circles[observed[0].circle_key] = row
+    return named, circles
+
+
+def _is_residual_of_point(document, row, observation):
+    transform = (document.get("transforms") or {}).get(observation.scan)
+    estimated = (document.get("markers") or {}).get(row.get("marker"))
+    difference = row.get("residual_mm")
+    if transform is None or estimated is None or difference is None:
+        return True  # Some previous results identify only the unique name.
+    measured = transform_point(np.asarray(transform), observation.xyz)
+    target = np.asarray(estimated) + np.asarray(difference)
+    return np.max(np.abs(measured - target)) <= RESIDUAL_COORDINATE_TOLERANCE_MM
 
 
 def export_markers(root: str | Path, merged: StickerMerge, *, based_on: str | None = None) -> Path:

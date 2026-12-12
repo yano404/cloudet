@@ -2,8 +2,9 @@
 
 from collections import defaultdict
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+import re
 
 import numpy as np
 
@@ -28,6 +29,7 @@ from cloudet.data.project_updates import project_update, recover_project_update
 _BACKUP = ".before-mark-plane-conversion"
 _MARKER_CENTRE_MATCH_MM = 0.001  # Only coincident centres disambiguate duplicate marker labels.
 _FIRST_GENERATION = 1  # First published set of attachments belonging to each plane.
+_GROUP_NUMBER = re.compile(r"G[0-9]+")
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,7 @@ class PlaneConversion:
     old_group_id: int
     old_fit_index: int
     old_name: str
+    previous_name: str
     data: dict
     old_record: Path
     points: Path | None
@@ -61,7 +64,21 @@ def partition_fitted_groups(groups):
         first, *remaining = ordered
         prepared.append((group, first, fits[first], circles[first], bool(remaining), True))
         additional.extend((group, index, fits[index], circles[index], True, False) for index in remaining)
-    return tuple(_converted(number, *entry) for number, entry in enumerate((*prepared, *additional)))
+    return _distinct_plane_names(_converted(number, *entry) for number, entry in enumerate((*prepared, *additional)))
+
+
+def _distinct_plane_names(rows):
+    result = []
+    names = set()
+    for row in rows:
+        candidate = row.name
+        number = 2
+        while candidate in names:
+            candidate = f"{row.name} ({number})"
+            number += 1
+        names.add(candidate)
+        result.append(row if candidate == row.name else replace(row, data=dict(row.data, name=candidate)))
+    return tuple(result)
 
 
 def _partition(fit):
@@ -91,10 +108,9 @@ def _partition(fit):
 def _converted(number, group, index, geometry, circles, split_points, first):
     default_name = f"G{group.gid}"
     old_name = str(group.doc.get("name", default_name))
-    if old_name == default_name:
-        name = f"p{number}"
-    else:
-        name = old_name if first else f"{old_name} p{index}"
+    inherited = old_name if first else f"{old_name} p{index}"
+    previous = f"p{number}" if old_name == default_name else inherited
+    name = f"p{number}" if _GROUP_NUMBER.fullmatch(old_name) else inherited
     data = {key: value for key, value in group.doc.items()
             if key not in {"group_id", "name", "fit", "ply_file", "indices_file", "files", "version"}}
     data.update(plane_id=number, name=name, fit={"plane": geometry, "circles": circles})
@@ -104,7 +120,7 @@ def _converted(number, group, index, geometry, circles, split_points, first):
         if (path := group.inliers.get(("circles", marker["circle_index"]))) is not None
     }
     return PlaneConversion(
-        number, group.gid, index, old_name,
+        number, group.gid, index, old_name, previous,
         data, group.source, group.ply, group.indices, group.inliers.get(("planes", index)), circle_inliers, split_points,
     )
 
@@ -172,7 +188,8 @@ def _previous_conversion_matches(scan, directory, rows, report):
     recorded = [entry for entry in report.get("converted", ()) if entry["scan"] == scan]
     mapping = _scan_mapping(scan, rows)
     numbered = [dict(entry, plane=f"p{row.plane_id}") for entry, row in zip(mapping, rows)]
-    return recorded in (mapping, numbered) and all(_matching_plane(directory, row) for row in rows)
+    prior = [dict(entry, plane=row.previous_name) for entry, row in zip(mapping, rows)]
+    return recorded in (mapping, numbered, prior) and all(_matching_plane(directory, row) for row in rows)
 
 
 def _matching_plane(directory, row):
