@@ -29,21 +29,31 @@ def _rot_x(t):
     return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
 
 
-def test_a_known_offset_and_tilt_come_back():
-    """B is A's surface moved 100 µm along the normal and turned 100 µrad about x: the cubes'
-    differences are 100 µm at the centre, the tilt 100 µrad (along y)."""
+@pytest.fixture(scope="module")
+def tilted_surface_result():
+    """The two surfaces differ by a 100 µm offset and a 100 µrad tilt."""
     rng = np.random.default_rng(1)
-    a = _plane_points(rng, 400_000)
-    b = _plane_points(rng, 400_000) @ _rot_x(1e-4).T + [0, 0, 0.1]
-    res = check_overlap_points("a", "b", a, b, _pose())
-    s = res.summary
-    assert s["n_cells"] >= 150
-    assert s["offset_um"] == pytest.approx(100.0, abs=3.0)
-    assert s["tilt_urad"] == pytest.approx(100.0, abs=5.0)
-    assert abs(s["tilt_v_urad"] if abs(s["tilt_v_urad"]) > abs(s["tilt_u_urad"]) else s["tilt_u_urad"]) == pytest.approx(100.0, abs=5.0)
-    centre = min(res.cells, key=lambda c: np.hypot(c.center[0], c.center[1]))
+    first = _plane_points(rng, 400_000)
+    second = _plane_points(rng, 400_000) @ _rot_x(1e-4).T + [0, 0, 0.1]
+    return check_overlap_points("a", "b", first, second, _pose())
+
+
+def test_overlap_recovers_the_centre_offset(tilted_surface_result):
+    result = tilted_surface_result
+    assert result.summary["n_cells"] >= 150
+    assert result.summary["offset_um"] == pytest.approx(100.0, abs=3.0)
+    centre = min(result.cells, key=lambda cell: np.hypot(cell.center[0], cell.center[1]))
     assert centre.median_um == pytest.approx(100.0, abs=10.0) and centre.n_b > 100
-    assert all(c.spread_um < 20 for c in res.cells)  # 10 µm noise per point
+
+
+def test_overlap_recovers_the_tilt(tilted_surface_result):
+    summary = tilted_surface_result.summary
+    assert summary["tilt_urad"] == pytest.approx(100.0, abs=5.0)
+    assert max(abs(summary["tilt_v_urad"]), abs(summary["tilt_u_urad"])) == pytest.approx(100.0, abs=5.0)
+
+
+def test_overlap_spread_stays_small_with_known_point_noise(tilted_surface_result):
+    assert all(cell.spread_um < 20 for cell in tilted_surface_result.cells)
 
 
 def test_the_predicted_sigma_uses_the_blocks_between_the_two_scans():
@@ -82,24 +92,36 @@ def test_the_section_gives_both_scans_points_along_a_line():
     assert np.median(hb) - np.median(ha) == pytest.approx(200.0, abs=5.0)  # µm
 
 
-def test_write_overlap_writes_json_csv_and_a_markdown_table(tmp_path):
+@pytest.fixture
+def exported_overlap(tmp_path):
     rng = np.random.default_rng(5)
-    a = _plane_points(rng, 50_000, size=(500.0, 500.0))
-    res = check_overlap_points("a", "b", a, a + [0, 0, 0.05], _pose())
-    files = write_overlap([res], tmp_path)
-    exported = json.loads((tmp_path / "overlap_a_b.json").read_text())
+    points = _plane_points(rng, 50_000, size=(500.0, 500.0))
+    result = check_overlap_points("a", "b", points, points + [0, 0, 0.05], _pose())
+    return tmp_path, write_overlap([result], tmp_path)
+
+
+def test_overlap_json_contains_the_cells(exported_overlap):
+    root, _ = exported_overlap
+    exported = json.loads((root / "overlap_a_b.json").read_text())
     assert exported["format"] == "cloudet.export.overlap"
-    doc = exported["body"]
-    assert doc["summary"]["n_cells"] == len(doc["cells"]) > 0 and "ratio" in doc["cells"][0]
-    assert (tmp_path / "overlap_a_b.csv").read_text().splitlines()[0].startswith("x_mm,")
-    assert "| a–b |" in (tmp_path / "summary.md").read_text()
+    payload = exported["body"]
+    assert payload["summary"]["n_cells"] == len(payload["cells"]) > 0 and "ratio" in payload["cells"][0]
+
+
+def test_overlap_csv_has_a_coordinate_header(exported_overlap):
+    root, _ = exported_overlap
+    assert (root / "overlap_a_b.csv").read_text().splitlines()[0].startswith("x_mm,")
+
+
+def test_overlap_summary_lists_the_pair(exported_overlap):
+    root, files = exported_overlap
+    assert "| a–b |" in (root / "summary.md").read_text()
     assert len(files) == 3
 
 
-def test_cli_checks_pairs_and_all_edges(tmp_path, capsys):
-    """A registered project whose scans a and b see one face (written into each scan's frame by its
-    transform): their overlap differs by ~0; --all-edges takes every saved ICP edge."""
-    from cloudet.cli import main
+@pytest.fixture
+def project_with_registered_plane(tmp_path):
+    """Put scans of one plane in their separate saved frames."""
     from cloudet.core.plyio import write_ply_xyz
     from cloudet.data.pose_files import load_pose_covariance
     from cloudet.data.scans import load_scans, resolve_cloud_path
@@ -116,6 +138,13 @@ def test_cli_checks_pairs_and_all_edges(tmp_path, capsys):
         path = resolve_cloud_path(root, scan)
         path.parent.mkdir(parents=True, exist_ok=True)
         write_ply_xyz(path, local)
+    return root
+
+
+def test_cli_checks_the_selected_pair(tmp_path, capsys, project_with_registered_plane):
+    from cloudet.cli import main
+
+    root = project_with_registered_plane
     out = tmp_path / "out"
     assert main(["check-overlap", str(root), "--pair", "a", "b", "--out", str(out)]) == 0
     exported = json.loads((out / "overlap_a_b.json").read_text())
@@ -123,7 +152,14 @@ def test_cli_checks_pairs_and_all_edges(tmp_path, capsys):
     doc = exported["body"]
     assert doc["summary"]["n_cells"] >= 25 and abs(doc["summary"]["median_um"]) < 5.0
     assert "a–b" in capsys.readouterr().out
-    assert main(["check-overlap", str(root), "--all-edges", "--out", str(out)]) == 0  # no edges saved: says so
+
+
+
+def test_cli_explains_when_no_overlaps_are_saved(tmp_path, capsys, project_with_registered_plane):
+    from cloudet.cli import main
+
+    root = project_with_registered_plane
+    assert main(["check-overlap", str(root), "--all-edges", "--out", str(tmp_path / "out")]) == 0
     assert "no ICP edges" in capsys.readouterr().out
 
 

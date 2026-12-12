@@ -53,7 +53,7 @@ def test_new_project_gets_scans_from_files_without_copying(tmp_path):
     assert not is_new_project(old)
 
 
-def test_scan_display_points_are_decimated_once_and_cached_in_the_scan(tmp_path):
+def test_reopening_display_points_reuses_the_scan_cache(tmp_path):
     root = write_scan_project(tmp_path, n_points=500)
     scan = load_scans(root).get("scan_6")
     calls = []
@@ -65,20 +65,35 @@ def test_scan_display_points_are_decimated_once_and_cached_in_the_scan(tmp_path)
     assert (scan_dir(root, "scan_6") / "cache").is_dir()
 
 
-def test_import_single_project_checks_size_and_refuses_overwrite(tmp_path):
-    root = write_scan_project(tmp_path)
-    src = tmp_path / "single"
-    write_saved_features(src, [sticker_feature(0, (0, 0, 0))])
+@pytest.fixture
+def source_for_single_scan_import(tmp_path):
+    project = write_scan_project(tmp_path)
+    source = tmp_path / "single"
+    write_saved_features(source, [sticker_feature(0, (0, 0, 0))])
+    return project, source
+
+
+def test_import_refuses_groups_from_a_cloud_of_the_wrong_size(source_for_single_scan_import):
+    project, source = source_for_single_scan_import
     with pytest.raises(ValueError, match="100"):
-        import_single_project(root, "scan_5", src, expected_n_points=99)
-    dest = import_single_project(root, "scan_5", src, expected_n_points=100)
-    assert dest == scan_dir(root, "scan_5")
-    assert len(load_scan_docs(root, "scan_5")) == 1
-    assert (dest / "manifest.json").is_file()
+        import_single_project(project, "scan_5", source, expected_n_points=99)
+
+
+def test_import_places_groups_in_the_selected_scan(source_for_single_scan_import):
+    project, source = source_for_single_scan_import
+    destination = import_single_project(project, "scan_5", source, expected_n_points=100)
+    assert destination == scan_dir(project, "scan_5")
+    assert len(load_scan_docs(project, "scan_5")) == 1
+    assert (destination / "manifest.json").is_file()
+    assert is_multiscan(project) and not is_multiscan(source)
+    assert load_scan_docs(project, "scan_6") == []
+
+
+def test_import_refuses_to_overwrite_groups(source_for_single_scan_import):
+    project, source = source_for_single_scan_import
+    import_single_project(project, "scan_5", source, expected_n_points=100)
     with pytest.raises(FileExistsError):
-        import_single_project(root, "scan_5", src, expected_n_points=100)
-    assert is_multiscan(root) and not is_multiscan(src)
-    assert load_scan_docs(root, "scan_6") == []
+        import_single_project(project, "scan_5", source, expected_n_points=100)
 
 
 @pytest.mark.rendering
@@ -94,15 +109,25 @@ def test_project_open_opens_the_fixed_scan_with_its_cloud(open_mark, tmp_path):
     assert len(window.state.full_points) == 100 and len(window.edits.groups) == 1
 
 
-@pytest.mark.rendering
-def test_project_open_without_the_scans_cloud_opens_its_groups_and_says_why(open_mark, tmp_path):
-    """A cloud on a disk not mounted: the project still opens (groups, markers); Open loads it later."""
+@pytest.fixture
+def window_without_its_cloud(open_mark, tmp_path):
     root = write_scan_project(tmp_path)
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
     (root / "ply" / "scan_5.ply").rename(root / "ply" / "away.ply")
-    window = open_mark(root)
-    assert window.state.open_scan == "scan_5" and len(window.state.full_points) == 0 and len(window.edits.groups) == 1
-    assert any("groups only, its cloud is not found" in m for m in window.status_messages)
+    return open_mark(root)
+
+
+@pytest.mark.rendering
+def test_opening_without_the_cloud_loads_its_groups(window_without_its_cloud):
+    window = window_without_its_cloud
+    assert window.state.open_scan == "scan_5"
+    assert len(window.state.full_points) == 0 and len(window.edits.groups) == 1
+
+
+@pytest.mark.rendering
+def test_opening_without_the_cloud_explains_the_missing_points(window_without_its_cloud):
+    assert any("groups only, its cloud is not found" in message
+               for message in window_without_its_cloud.status_messages)
 
 
 @pytest.mark.rendering

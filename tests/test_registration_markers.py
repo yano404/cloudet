@@ -20,7 +20,8 @@ from cloudet.data.markers import MARKERS_VERSION
 from support import read_project_json
 
 
-def test_roundtrip_and_file_location(tmp_path):
+@pytest.fixture
+def saved_markers(tmp_path):
     ms = MarkerSet(
         [
             Observation("scan_1", "T4", (-1107.102, 102.288, 76.871)),
@@ -29,21 +30,41 @@ def test_roundtrip_and_file_location(tmp_path):
         ],
         sigma_mm=0.03,
     )
-    path = save_markers(tmp_path, ms)
+    return save_markers(tmp_path, ms), ms
+
+
+def test_markers_are_written_in_the_registration_directory(tmp_path, saved_markers):
+    path, _ = saved_markers
     assert path == markers_path(tmp_path) == tmp_path / "registration" / "markers.json"
+
+
+def test_marker_record_declares_its_schema_and_units(saved_markers):
+    path, _ = saved_markers
     doc = read_project_json(path)
     assert doc["version"] == MARKERS_VERSION == 3 and doc["units"] == "mm" and doc["sigma_mm"] == 0.03
     assert doc["observations"][0] == {
         "scan": "scan_1", "marker": "T4", "xyz": [-1107.102, 102.288, 76.871]
     }
-    back = load_markers(tmp_path)
-    assert back.observations == ms.observations
-    assert back.sigma_mm == 0.03
-    assert back.scans() == ["scan_1", "scan_2"]
-    assert back.markers() == ["T4"]
-    assert [o.scan for o in back.used()] == ["scan_1"]
-    assert back.sigma_of(back.observations[0]) == 0.03
-    assert back.sigma_of(back.observations[1]) == 0.05
+
+
+
+def test_reading_the_saved_record_restores_its_observations(tmp_path, saved_markers):
+    _, original = saved_markers
+    record = load_markers(tmp_path)
+    assert record.observations == original.observations
+    assert record.scans() == ["scan_1", "scan_2"]
+    assert record.markers() == ["T4"]
+
+
+def test_used_markers_exclude_disabled_rows(tmp_path, saved_markers):
+    assert [row.scan for row in load_markers(tmp_path).used()] == ["scan_1"]
+
+
+def test_observation_sigma_overrides_the_record_default(tmp_path, saved_markers):
+    record = load_markers(tmp_path)
+    assert record.sigma_mm == 0.03
+    assert record.sigma_of(record.observations[0]) == 0.03
+    assert record.sigma_of(record.observations[1]) == 0.05
 
 
 def test_sigma_omitted_stays_none(tmp_path):
@@ -96,7 +117,7 @@ def test_load_rejects_bad_documents(tmp_path):
 
 # --- text / CSV import -------------------------------------------------------
 
-def test_parse_with_header_any_order_and_aliases():
+def test_headers_resolve_columns_by_name():
     text = "Target,Position,Z,Y,X,Note\nT1,scan_2,3,2,1,hello\n"
     (o,) = parse_markers_text(text)
     assert (o.scan, o.marker, o.xyz, o.note) == ("scan_2", "T1", (1.0, 2.0, 3.0), "hello")
@@ -167,14 +188,12 @@ def test_parse_errors_name_the_row(text, msg):
         parse_markers_text(text)
 
 
-def test_read_markers_csv_utf8_and_cp932(tmp_path):
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "cp932"])
+def test_csv_decodes_japanese_notes(tmp_path, encoding):
     body = "scan,marker,x,y,z,note\ns1,T1,1,2,3,コーン\n"
-    u = tmp_path / "u.csv"
-    u.write_bytes(b"\xef\xbb\xbf" + body.encode("utf-8"))
-    assert read_markers_csv(u)[0].note == "コーン"
-    c = tmp_path / "c.csv"
-    c.write_bytes(body.encode("cp932"))
-    assert read_markers_csv(c)[0].note == "コーン"
+    path = tmp_path / "observations.csv"
+    path.write_bytes(body.encode(encoding))
+    assert read_markers_csv(path)[0].note == "コーン"
 
 
 def test_read_markers_csv_error_names_the_file(tmp_path):
