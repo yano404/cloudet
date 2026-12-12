@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.work_activity import ProgressLabels
 from cloudet.measure.face_guides import FaceGuides, read_face_guides
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.survey_workflow import run_survey
@@ -28,13 +29,14 @@ class FaceSearch(QObject):
         self.fitting.connect(self._show_fitting, Qt.QueuedConnection)
         queue = self.window.job_queue
         self.reads = queue.latest(
-            JobPurpose.REQUEST, lambda inputs: lambda _job: read_face_guides(inputs.selection[0]),
+            JobPurpose.PROJECT_RECORDS, lambda inputs: lambda _job: read_face_guides(inputs.selection[0]),
             self._show_guides, current=lambda inputs: self.window.project_state.accepts(inputs),
         )
         self.work = queue.latest(
-            JobPurpose.REQUEST, self._search, self._done,
+            JobPurpose.PROJECT_RECORDS, self._search, self._done,
             current=lambda inputs: self.window.project_state.accepts(inputs),
             finished=self._finished, label=lambda _inputs: "Finding faces",
+            progress_labels=lambda _inputs: ProgressLabels("", "faces", "finishing…"),
         )
 
     @property
@@ -61,9 +63,12 @@ class FaceSearch(QObject):
         if self.running:
             raise UserError("Finding faces is already in progress.")
         self.previews = {}
-        self.window.status_now("Finding faces from photogrammetry …", workspace="measure")
+        waiting = self.page.inspection.reads.worker is not None
+        self.page.faces.retain_for_refit()
+        self.window.status_now("Waiting for the inspection…" if waiting else "Finding faces from photogrammetry …",
+                               workspace="measure")
         view = self.window.project_state.view
-        self.work.request(self.window.project_state.request("Find faces", (view.root, object())))
+        self.work.request(self.window.project_state.request("Find faces", (view.root, object(), self.page.found_faces())))
         self.page.update_face_stage()
 
     def cancel(self):
@@ -86,11 +91,13 @@ class FaceSearch(QObject):
 
     def _show_fitting(self, request):
         if self.work.accepts(request):
-            self.window.status("Scan regions saved. Fitting faces …", workspace="measure")
+            self.window.status("Scan regions saved. Finishing the face fits …", workspace="measure")
 
     def _finished(self, request):
         if self.work.wanted is None and self.window.project_state.accepts(request):
             self.refresh()
+            if self.window.workspace == "measure":
+                self.page.faces.reload()
         self.page.update_face_stage()
 
     def _preview(self, request, identity, result, outlines):
@@ -98,7 +105,7 @@ class FaceSearch(QObject):
             self.previews[identity] = result, outlines
             self.page.refresh_face_guides()
 
-    def _done(self, _request, worker):
+    def _done(self, request, worker):
         self.previews = {}
         if worker.error is not None:
             self.window.status(f"Could not find faces: {worker.error}", workspace="measure")
@@ -108,13 +115,12 @@ class FaceSearch(QObject):
             return
         acquisition = worker.result
         self.guides = FaceGuides(self.guides.photos, self.guides.marks, acquisition)
-        count = sum(bool(face.sources) for face in acquisition.faces.values())
-        summary = f"Found {count} of {len(acquisition.faces)} faces."
+        found = self.page.found_faces()
+        before = request.selection[2]
+        summary = f"Found {len(found)} of {len(self.page.objects.faces())} faces ({len(found - before)} new)."
         if acquisition.notices:
             summary += " " + " ".join(acquisition.notices)
         self.window.status(summary, workspace="measure")
-        if self.window.workspace == "measure":
-            self.page.faces.reload()
         self.page.refresh_face_guides()
 
     def _show_guides(self, _request, worker):

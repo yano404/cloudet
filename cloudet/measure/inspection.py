@@ -128,6 +128,13 @@ class InspectionResult:
 
     issues: tuple[InspectionIssue, ...] = ()
     approved: frozenset[str] = frozenset()
+    individual: tuple[InspectionIssue, ...] | None = None
+
+    def with_approval(self, identity, minimum_faces):
+        """Remove one approved face and regroup the existing scan findings."""
+        raw = self.issues if self.individual is None else self.individual
+        remaining = tuple(issue for issue in raw if identity not in issue.faces)
+        return InspectionResult(group_scan_issues(remaining, minimum_faces), self.approved | {identity}, remaining)
 
 
 def inspect_faces(root, record, rules, *, cancelled):
@@ -157,4 +164,4 @@ def inspect_faces(root, record, rules, *, cancelled):
             issue = _patch_issue(identity, samples, rules)
             if issue is not None:
                 issues.append(issue)
-    return InspectionResult(group_scan_issues(issues, rules.inspect_scan_faces), frozenset(approved))
+    return InspectionResult(group_scan_issues(issues, rules.inspect_scan_faces), frozenset(approved), tuple(issues))

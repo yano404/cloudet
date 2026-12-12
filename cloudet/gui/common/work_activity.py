@@ -22,6 +22,7 @@ class ProgressLabels:
 
     before_count: str
     count_unit: str
+    after_count: str = ""
 
 
 @dataclass(frozen=True)

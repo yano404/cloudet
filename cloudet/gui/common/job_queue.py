@@ -186,6 +186,7 @@ class JobQueue:
         self._named = {}
         self._saved = {}
         self._requests = []
+        self._project_workers = deque()
         self._completed = []
         self._edit_depth = 0
         self.activity = WorkActivity(parent)
@@ -295,11 +296,26 @@ class JobQueue:
         if token is not None:
             worker.progress.connect(partial(self.activity.report, token), Qt.QueuedConnection)
         worker.finished.connect(
-            lambda: self._finish(worker, partial(self._deliver_result, worker, done, report_as, token), purpose),
+            lambda: self._worker_finished(worker, partial(self._deliver_result, worker, done, report_as, token), purpose),
             Qt.QueuedConnection,
         )
-        worker.start()
+        if purpose is JobPurpose.PROJECT_RECORDS:
+            self._project_workers.append(worker)
+            if len(self._project_workers) == 1:
+                worker.start()
+        else:
+            worker.start()
         return worker
+
+    def _worker_finished(self, worker, done, purpose):
+        """Release the project record queue only after the preceding job has finished."""
+        try:
+            self._finish(worker, done, purpose)
+        finally:
+            if self._project_workers and self._project_workers[0] is worker:
+                self._project_workers.popleft()
+                if self._project_workers and not self._closed():
+                    self._project_workers[0].start()
 
     def _deliver_result(self, worker, done, report_as, token):
         try:
@@ -363,6 +379,7 @@ class JobQueue:
         for lane in self._requests:
             lane.close()
         self._requests.clear()
+        self._project_workers.clear()
         self._named.clear()
         self._saved.clear()
         self.flush()

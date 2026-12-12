@@ -119,6 +119,8 @@ def _running_title(operations):
 def _operation_title(operation):
     title = operation.title
     labels = operation.progress_labels
+    if labels is not None and labels.after_count and operation.total == operation.completed:
+        return f"{title}… {labels.after_count}"
     if operation.total:
         unit = f" {labels.count_unit}" if labels is not None and labels.count_unit else ""
         return f"{title}… {operation.completed} / {operation.total}{unit}"

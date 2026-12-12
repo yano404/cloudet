@@ -31,6 +31,7 @@ class JobPurpose(Enum):
     """Describe what a finished computation supplies to the window."""
 
     REQUEST = auto()
+    PROJECT_RECORDS = auto()
     OPERATION_STEP = auto()
     PICK_INDEX = auto()
     DISPLAY_POINTS = auto()

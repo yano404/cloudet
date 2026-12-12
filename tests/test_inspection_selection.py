@@ -1,5 +1,7 @@
 """Apply inspection operations only to the face and fit shown in the issue."""
 
+from threading import Event
+
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
@@ -78,3 +80,31 @@ def test_undo_on_the_new_part_joins_the_face(findings, qtbot):
     qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
 
     assert [face.id for _, face in load_objects(root).faces()] == ["left", "right"]
+
+
+def test_approval_keeps_other_findings_visible(findings, qtbot, monkeypatch):
+    saving, release = Event(), Event()
+    page, root = findings
+    original = inspection_operations._save_approval
+
+    def save(*args):
+        saving.set()
+        assert release.wait(10)
+        return original(*args)
+
+    monkeypatch.setattr(inspection_operations, "_save_approval", save)
+    panel = page.inspection.panel
+    panel.issues.setCurrentRow(1)
+    try:
+        panel.buttons["accept"].click()
+        qtbot.waitUntil(saving.is_set)
+        assert panel.issues.count() == 2
+        assert not panel.issues.isEnabled()
+        assert panel.details.text() == "Updating the list…"
+        assert page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · 3 to look at…"
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
+    assert panel.issues.count() == 1
+    assert panel.issues.isEnabled()
+    assert load_objects(root).face("left").decisions.approved is not None

@@ -63,11 +63,11 @@ class MeasurePage(QWidget):
         self.browser.mount_inspection(self.inspection.panel)
         queue = window.job_queue
         self.object_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _job: load_object_listing(request.selection[0]),
+            JobPurpose.PROJECT_RECORDS, lambda request: lambda _job: load_object_listing(request.selection[0]),
             self._show_object_listing, current=self._objects_current,
         )
         self.attachment_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda job: validate_object_attachments(
+            JobPurpose.PROJECT_RECORDS, lambda request: lambda job: validate_object_attachments(
                 request.selection[0], cancelled=job.cancelled),
             self._attachments_read, current=self._objects_current,
         )
@@ -89,6 +89,11 @@ class MeasurePage(QWidget):
         self.solution_notice.setWordWrap(True)
         self.solution_notice.hide()
         layout.addWidget(self.solution_notice)
+        self.retry_solution = QPushButton("Try again")
+        self.retry_solution.clicked.connect(self._retry_solution)
+        self.retry_solution.hide()
+        self.solution_retry_action = None
+        layout.addWidget(self.retry_solution, 0, Qt.AlignLeft)
         self.selection = QLabel("")
         self.selection.setTextFormat(Qt.PlainText)
         self.selection.setObjectName("card")
@@ -127,7 +132,7 @@ class MeasurePage(QWidget):
         self.window.files.reload_registration()
         view = self.window.project_state.view
         self.window.position_visibility.load(view.root)
-        self.faces.prepare_reload()
+        self.faces.prepare_reload(entering=True)
         self._read_objects()
         self.settings.load(view.settings)
         self._show_scans(view)
@@ -197,10 +202,16 @@ class MeasurePage(QWidget):
         self.faces.cancel_pending_reads()
         self.assembly.history.cancel()
 
-    def show_solution_notice(self, message):
+    def show_solution_notice(self, message, *, retry=None):
         """Keep the result of an adjustment change alongside the measured face."""
         self.solution_notice.setText("SOLUTION CHANGED\n" + message if message else "")
         self.solution_notice.setVisible(bool(message))
+        self.solution_retry_action = retry
+        self.retry_solution.setVisible(retry is not None)
+
+    def _retry_solution(self):
+        if self.solution_retry_action is not None:
+            self.window.guard(self.solution_retry_action, workspace="measure")
 
     def show_previous_solution(self, name):
         """Name the previous Measure solution while the workspace is active."""
@@ -324,7 +335,11 @@ class MeasurePage(QWidget):
 
     def unfound_faces(self):
         """Count catalogued faces lacking any acquired or manually assigned scan."""
-        return sum(not self._face_has_scan(face) for _, face in self.objects.faces())
+        return len(self.objects.faces()) - len(self.found_faces())
+
+    def found_faces(self):
+        """Identify catalogued faces with a scan in the displayed acquisition."""
+        return frozenset(face.id for _, face in self.objects.faces() if self._face_has_scan(face))
 
     def _face_has_scan(self, face):
         acquired = self.face_search.result(face.id)
@@ -333,8 +348,9 @@ class MeasurePage(QWidget):
     def update_face_stage(self):
         """Update guidance and counts from the current objects and saved inputs."""
         pairs = self.objects.faces()
-        found = len(pairs) - self.unfound_faces()
-        self.stages.show_counts(found, len(pairs), len(self.inspection.issues), inspected=self.inspection.ready)
+        found = len(self.found_faces())
+        self.stages.show_counts(found, len(pairs), len(self.inspection.issues), inspected=self.inspection.ready,
+                                updating=not self.inspection.panel.issues.isEnabled())
         notice, destination = "", None
         photo = self.face_search.guides.photos
         if not pairs:

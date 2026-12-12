@@ -73,11 +73,11 @@ class MeasureStages(QWidget):
         self.build_hint.setText(text)
         self.build_hint.setVisible(bool(text))
 
-    def show_counts(self, found, total, issues=0, *, inspected=False):
+    def show_counts(self, found, total, issues=0, *, inspected=False, updating=False):
         """Show the number found and the number still requiring inspection."""
         self.buttons[MeasureStage.FACES].setText(f"1 Faces · {found} / {total}")
         inspection = f" · {issues} to look at" if issues else (" · done" if inspected else "")
-        self.buttons[MeasureStage.INSPECT].setText("2 Inspect" + inspection)
+        self.buttons[MeasureStage.INSPECT].setText("2 Inspect" + inspection + ("…" if updating else ""))
 
     def show_context(self, stage, message, destination, can_find, running):
         """Offer only the action that resolves the current prerequisite."""

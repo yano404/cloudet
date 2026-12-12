@@ -4,6 +4,7 @@ from threading import Event
 
 import pytest
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.gui.measure import face_details
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
@@ -108,6 +109,27 @@ def test_switching_before_opening_measure_uses_the_new_adjustment(tmp_path, qtbo
         _select(window, qtbot, "s0002", "second")
 
         assert load_active_survey(tmp_path).solution.identity == "second"
+
+
+def test_failed_switch_can_recalculate_from_try_again(measured, qtbot, monkeypatch):
+    window, _, _ = measured
+    original = face_details.refit_after_switch
+    attempts = []
+
+    def calculate(*args, **kwargs):
+        attempts.append(args)
+        if len(attempts) == 1:
+            raise CalculationRefused("The project is busy.")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(face_details, "refit_after_switch", calculate)
+    _choose(window, "s0002")
+    page = window.measure_page
+    qtbot.waitUntil(page.retry_solution.isVisible)
+
+    page.retry_solution.click()
+
+    qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "second")
 
 
 def test_previous_width_stays_visible_until_the_new_fit_is_ready(measured, qtbot, monkeypatch):

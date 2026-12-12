@@ -7,6 +7,8 @@ from functools import partial
 import numpy as np
 
 from cloudet.data.face_decisions import FaceExclusion
+from cloudet.data.files import project_writer
+from cloudet.data.object_storage import objects_version
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.scene_content import PickTarget, Stroke
@@ -45,6 +47,8 @@ class InspectionOperations:
         self.window = page.window
         self.target = InspectionTarget(None, None)
         self.issues = ()
+        self.result = InspectionResult()
+        self.shown_inputs = None
         self.approved = frozenset()
         self.previous_issues = None
         self.ready = False
@@ -60,7 +64,7 @@ class InspectionOperations:
             ("build", "Go to Build", lambda: page.choose_stage(MeasureStage.BUILD)),
         ))
         self.reads = self.window.job_queue.latest(
-            JobPurpose.REQUEST, self._calculate, self._adopt, current=self._current,
+            JobPurpose.PROJECT_RECORDS, self._calculate, self._adopt, current=self._current,
             label=lambda _request: "Inspecting the measured faces",
         )
 
@@ -71,32 +75,42 @@ class InspectionOperations:
         """Remember which findings were already shown for the previous solution."""
         self.previous_issues = {issue.key for issue in self.issues}
 
-    def refresh(self, record):
+    def refresh(self, record, *, retain=False):
         """Review a current result or clear obsolete issues while its fit is being read."""
+        project = self.window.project_state
+        view = project.view
+        inputs = (record, view.settings.rules, objects_version(view.root)) if record is not None else None
+        if record is not None and record.is_current and self.ready and inputs == self.shown_inputs:
+            return
         self.record = record
         self.target = InspectionTarget(self.page.selected_face, record)
         self.ready = False
+        if retain:
+            self.reads.cancel(stop_running=True)
+            self._set_updating(self.issues)
+            return
         if record is None or not record.is_current:
             self.reads.cancel(stop_running=True)
             self._show(InspectionResult())
             return
-        project = self.window.project_state
-        request = project.request("inspection", (project.view.root, record, project.view.settings.rules))
+        request = project.request("inspection", (view.root, *inputs))
         self.reads.request(request)
 
     def _calculate(self, request):
-        root, record, rules = request.selection
+        root, record, rules, _ = request.selection
         return lambda job: inspect_faces(root, record, rules, cancelled=job.cancelled)
 
     def _current(self, request):
-        return self.window.project_state.accepts(request) and request.selection[1] is self.record
+        return (self.window.project_state.accepts(request) and request.selection[1] is self.record
+                and objects_version(request.selection[0]) == request.selection[3])
 
-    def _adopt(self, _request, worker):
+    def _adopt(self, request, worker):
         if worker.error is not None:
             self.window.status(f"Could not inspect the faces: {worker.error}", workspace="measure")
             self._show(InspectionResult())
         else:
             self.ready = True
+            self.shown_inputs = request.selection[1:]
             result = worker.result
             earlier, self.previous_issues = self.previous_issues, None
             new = None if earlier is None else next((issue for issue in result.issues if issue.key not in earlier), None)
@@ -106,14 +120,23 @@ class InspectionOperations:
                 self.panel.select_issue(new.key, notify=True)
 
     def _show(self, result):
+        self.result = result
         self.issues = result.issues
         self.approved = result.approved
+        self.panel.issues.setEnabled(True)
         if self.page.stage is MeasureStage.INSPECT:
             chosen = self.panel.show_issues(self.issues, self.page.face_name)
             if chosen is None:
                 self.select_face(self.page.selected_face)
             return
         self.page.refresh_face_guides()
+
+    def _set_updating(self, remaining):
+        self.panel.issues.setEnabled(False)
+        if self.page.stage is MeasureStage.INSPECT:
+            self.panel.show_issues(remaining, self.page.face_name)
+        self.panel.show_details("Updating the list…", ())
+        self.page.update_face_stage()
 
     def enter(self):
         """Show the current issue list after the operator chooses Inspect."""
@@ -150,6 +173,9 @@ class InspectionOperations:
 
     def show_actions(self):
         """Keep the actions available only for the chosen type of issue."""
+        if not self.panel.issues.isEnabled():
+            self.panel.show_details("Updating the list…", ())
+            return
         issue = self.target.issue
         record = self.record
         if issue is None or record is None or not record.is_current:
@@ -253,7 +279,27 @@ class InspectionOperations:
 
     def accept(self):
         """Approve this face only for the currently measured inputs."""
-        self._run(accept_face, (self.record,), "Face checked.")
+        target = self._require_target(self.target)
+        if target.issue is None:
+            raise UserError("Choose a finding to check.")
+        version = self.page.require_object_listing()
+        view = self.window.project_state.view
+        remaining = tuple(issue for issue in self.issues if issue.key != target.issue.key)
+        self._set_updating(remaining)
+        self.page.run_edit("Updating the list…", self._approve_steps(view.root, target, view.settings.rules, version))
+
+    def _approve_steps(self, root, target, rules, version):
+        try:
+            result, saved_version = yield partial(_save_approval, root, target, version)
+        except (OSError, KeyError, ValueError) as error:
+            self._show(self.result)
+            self.window.status(f"Face could not be checked: {error}", workspace="measure")
+            return
+        self._remember(target.face, result)
+        self.shown_inputs = (target.record, rules, saved_version)
+        self._show(self.result.with_approval(target.face, rules.inspect_scan_faces))
+        self.page.apply_objects(result.objects)
+        self.window.status("Face checked.", workspace="measure")
 
     def split(self):
         """Create a sibling from the part clicked in the scene."""
@@ -313,3 +359,9 @@ class InspectionOperations:
         else:
             self.refresh(self.record)
         self.window.status(message, workspace="measure")
+
+
+def _save_approval(root, target, version):
+    with project_writer(root):
+        result = accept_face(root, target.face, target.record, expected_version=version)
+        return result, objects_version(root)

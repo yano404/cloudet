@@ -46,19 +46,19 @@ class FaceDetails:
             lambda: window.guard(lambda: self.page.inspection.undo_region(self.map_target), workspace="measure"))
         queue = window.job_queue
         self.record_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _job: load_active_survey(request.selection[0]),
+            JobPurpose.PROJECT_RECORDS, lambda request: lambda _job: load_active_survey(request.selection[0]),
             self._record_done, current=self._record_current, report_as="Measure results",
         )
         self.switch_reads = queue.latest(
-            JobPurpose.REQUEST, self._recalculate, self._switched, current=self._switch_current,
-            label=lambda _request: "Measuring faces for the chosen solution",
+            JobPurpose.PROJECT_RECORDS, self._recalculate, self._switched, current=self._switch_current,
+            label=lambda _request: "Measuring faces for the chosen solution", report_as="Measure selected solution",
         )
         self.map_reads = queue.latest(
             JobPurpose.FACE_MAP, lambda request: lambda _job: read_face_plots(*request.selection),
             self._map_done, current=self.project.accepts, report_as="Measure residuals",
         )
 
-    def prepare_reload(self):
+    def prepare_reload(self, *, entering=False):
         """Keep the old values while the newly chosen adjustment is being read."""
         view = self.project.view
         identity = view.adjustment_id
@@ -73,6 +73,13 @@ class FaceDetails:
             else:
                 self.page.show_previous_solution(None)
                 self.page.show_solution_notice("")
+            self.show_record(None)
+        elif entering:
+            self.show_record(None)
+
+    def retain_for_refit(self):
+        """Keep the last result visible with its actions disabled during acquisition."""
+        self.retained = self.record or self.retained
         self.show_record(None)
 
     def reload(self):
@@ -135,7 +142,10 @@ class FaceDetails:
 
     def _record_done(self, request, worker):
         if worker.error is not None:
-            self.window.status(f"Could not read Measure results: {worker.error}", workspace="measure")
+            message = f"Could not read Measure results: {worker.error}"
+            if self._switch_from is not None:
+                self.page.show_solution_notice(message, retry=self.reload)
+            self.window.status(message, workspace="measure")
             return
         record = worker.result
         if record is not None and record.solution.identity != request.selection[1]:
@@ -186,7 +196,7 @@ class FaceDetails:
         _, _, previous, change, existing = request.selection
         if worker.error is not None:
             message = f"Measure could not finish: {worker.error}"
-            self.page.show_solution_notice(f"{change}\n{message}")
+            self.page.show_solution_notice(f"{change}\n{message}", retry=self.reload)
             self.window.status(message, workspace="measure")
         elif worker.result is not None:
             self._adopt_switch(worker.result, previous, change, reused=worker.result == existing)
@@ -221,7 +231,7 @@ class FaceDetails:
         if record is not None:
             self.retained = None
         self.page.show_fit_usage(record, retained=self.retained)
-        self.page.inspection.refresh(record)
+        self.page.inspection.refresh(record, retain=self.retained is not None)
         if self.page.catalogue_selection is not None:
             self.select(self.page.catalogue_selection)
 
