@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 from cloudet.data.registration_files import ACTIVE_SOLUTION
-from cloudet.data.settings import RegistrationParams
+from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.records import record_inputs
@@ -26,7 +26,8 @@ __all__ = [
     "CheckMode",
 ]
 
-_REFIT_BELOW_P = 0.05  # Re-estimate weights for rows below this fixed-weight probability.
+_REFIT_BELOW_P = 0.05  # Always refit this fixed-weight tail, even with narrower display thresholds.
+_SECTIONS = ("photogrammetry", "observations", "edges")
 
 
 class CheckMode(Enum):
@@ -65,14 +66,18 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
             raise ValueError("no registration to check (Adjust first)")
         provenance = registration_provenance(root, name)
         used, inp = inputs_in_use(root, params, name)
+        rules = load_settings(root).rules
     adjustment_id = doc.get("adjustment_id")
     check_path = leave_one_out_path(root, adjustment_id) if save else None
     snapshot = InputSnapshot(root, records)
     if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
     snapshot.require(provenance, observations=doc.get("observation_versions"))
+    cutoff = max(_REFIT_BELOW_P, rules.suspect_p, rules.strong_p)
+    previous = check_for_adjustment(root, adjustment_id) if mode is CheckMode.SCREEN else None
     try:
-        out = _test_observations(inp, used, doc, kinds, progress, cancelled, workers, completed, mode)
+        out = _test_observations(inp, used, doc, kinds, progress, cancelled, workers, completed,
+                                 mode, cutoff, previous)
     except AdjustmentCancelled:
         return None
     if cancelled():
@@ -84,6 +89,8 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
             snapshot.require_current()
             if cancelled():
                 return None
+            if mode is CheckMode.SCREEN:
+                _carry_exact_rows(out, check_for_adjustment(root, adjustment_id))
             store_payload(check_path, CHECK, out, root=root, inputs=record_inputs(root, records))
     return out
 
@@ -92,12 +99,12 @@ def _nothing_cancelled():
     return False
 
 
-def _test_observations(inputs, used, document, kinds, progress, cancelled, workers, completed, mode):
+def _test_observations(inputs, used, document, kinds, progress, cancelled, workers, completed,
+                       mode, cutoff, previous):
     full = inputs.adjust(used, cancelled=cancelled)
-    refits = CheckRefits.from_adjustment(inputs, used, full)
     omissions = tuple(testable_observations(inputs, full, kinds))
-    approximate = _screen(full, omissions) if mode is CheckMode.SCREEN else {}
-    selected = tuple(omission for omission in omissions if omission not in approximate)
+    selected, retained = _check_plan(full, omissions, mode, cutoff, previous)
+    refits = CheckRefits.from_adjustment(inputs, used, full)
 
     def started(index, omission):
         if progress is not None:
@@ -105,7 +112,7 @@ def _test_observations(inputs, used, document, kinds, progress, cancelled, worke
 
     results = refit_observations(refits, selected, workers=workers, cancelled=cancelled,
                                 started=started, completed=completed or _ignore_progress)
-    checks = {**approximate, **dict(zip(selected, results))}
+    checks = {**retained, **dict(zip(selected, results))}
     output = {"version": CHECK.version, "adjustment_id": document.get("adjustment_id"),
               "adjustment_created": document.get("created"), "photogrammetry": {}, "observations": {}, "edges": {}}
     for omission in omissions:
@@ -117,14 +124,32 @@ def _test_observations(inputs, used, document, kinds, progress, cancelled, worke
     return output
 
 
-def _screen(adjustment, omissions):
-    tests = fixed_weight_tests(adjustment)
-    approximate = {}
+def _check_plan(adjustment, omissions, mode, cutoff, previous):
+    """Select exact refits after accounting for saved and fixed-weight tests."""
+    if mode is CheckMode.EXACT:
+        return omissions, {}
+    weights = fixed_weight_tests(adjustment)
+    previous = previous or {}
+    selected, retained = [], {}
     for omission in omissions:
-        test = tests.get((omission.section, omission.key))
-        if test is not None and test.p >= _REFIT_BELOW_P:
-            approximate[omission] = {**saved_test(test), "exact": False}
-    return approximate
+        section, key = omission.section, omission.key
+        saved = previous.get(section, {}).get(key)
+        test = weights.get((section, key))
+        if saved is not None and saved.get("exact") is True:
+            retained[omission] = saved
+        elif test is not None and test.p >= cutoff:
+            retained[omission] = {**saved_test(test), "exact": False}
+        else:
+            selected.append(omission)
+    return tuple(selected), retained
+
+
+def _carry_exact_rows(output, previous):
+    """Retain the exact rows that exist when publication acquires the writer lock."""
+    previous = previous or {}
+    for section in _SECTIONS:
+        output[section].update({key: row for key, row in previous.get(section, {}).items()
+                                if row.get("exact") is True})
 
 
 def _ignore_progress(_done, _total):

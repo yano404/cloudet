@@ -377,6 +377,44 @@ def test_screening_labels_other_observations_as_approximate(screened_photo_check
     assert approximations and all(test["p"] >= 0.05 for test in approximations)
 
 
+def test_screening_uses_the_projects_suspect_threshold(adjusted_with_a_moved_photo_point, monkeypatch):
+    from cloudet.data.settings import load_settings, save_settings
+    from cloudet.register import loo
+
+    root, name, _ = adjusted_with_a_moved_photo_point
+    options = dict(kinds=("photogrammetry",), save=False)
+    settings = load_settings(root)
+    save_settings(root, replace(settings, rules=replace(settings.rules, suspect_p=0.10)))
+    exact = loo.leave_one_out(root, HELD, **options)
+    fixed = loo.fixed_weight_tests
+
+    def with_probability(adjustment):
+        tests = fixed(adjustment)
+        key = "photogrammetry", name
+        return {**tests, key: replace(tests[key], p=0.07)}
+
+    monkeypatch.setattr(loo, "fixed_weight_tests", with_probability)
+    screened = loo.leave_one_out(root, HELD, mode=loo.CheckMode.SCREEN, **options)
+    row = screened["photogrammetry"][name]
+    assert row == exact["photogrammetry"][name]
+    assert row["p"] < 0.10
+
+
+def test_screening_preserves_saved_exact_probabilities(checked_reference, monkeypatch):
+    from cloudet.register import loo
+
+    options = dict(kinds=("photogrammetry",))
+    exact = loo.leave_one_out(checked_reference, HELD, **options)
+
+    def recalculate(*_args):
+        pytest.fail("A saved exact check was recomputed")
+
+    monkeypatch.setattr(loo.CheckRefits, "evaluate", recalculate)
+    screened = loo.leave_one_out(checked_reference, HELD, mode=loo.CheckMode.SCREEN, **options)
+    assert screened["photogrammetry"] == exact["photogrammetry"]
+    assert all(row["exact"] for row in screened["photogrammetry"].values())
+
+
 @pytest.mark.parametrize("stop_at", ["launch", "first result", "last result"])
 def test_cancelling_parallel_refits_leaves_no_record(checked_reference, stop_at):
     from cloudet.register.loo import leave_one_out

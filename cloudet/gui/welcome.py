@@ -1,6 +1,6 @@
 """Present project commands and recent folders before a project is opened."""
 
-from collections import Counter
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -98,21 +98,23 @@ class WelcomePanel(QWidget):
         """Display saved folders and mark unavailable entries without dropping them."""
         self.tree.clear()
         entries = self.recent.entries()
-        abbreviated = [_abbreviated_parent(entry.folder.parent) for entry in entries]
-        occurrences = Counter((entry.folder.name, location) for entry, location in zip(entries, abbreviated))
+        parents_by_name = defaultdict(set)
+        for entry in entries:
+            parents_by_name[entry.folder.name].add(entry.folder.parent)
         today = datetime.now().astimezone().date()
-        for entry, location in zip(entries, abbreviated):
+        for entry in entries:
             folder = entry.folder
-            if occurrences[folder.name, location] > 1:
-                location = str(folder.parent)
+            location = _recent_location(folder.parent, parents_by_name[folder.name])
             stamp = entry.opened.astimezone()
             date = stamp.strftime("opened today %H:%M" if stamp.date() == today else "%Y-%m-%d %H:%M")
-            summary = f"{location} · {date}" if entry.available else "folder not found"
+            available = entry.available
+            note = date if available else "folder not found"
+            summary = f"{location} · {note}"
             item = QTreeWidgetItem([folder.name or str(folder)])
             item.setData(0, Qt.AccessibleDescriptionRole, summary)
             item.setData(0, Qt.UserRole, str(folder))
             item.setToolTip(0, f"{folder}\n{summary}")
-            if not entry.available:
+            if not available:
                 item.setForeground(0, muted_text(self.palette()))
             self.tree.addTopLevelItem(item)
 
@@ -132,7 +134,13 @@ class WelcomePanel(QWidget):
                 self.refresh()
 
 
-def _abbreviated_parent(parent):
+def _recent_location(parent, alternatives):
+    """Expose the shortest part of the location that distinguishes a same-named folder."""
+    if len(alternatives) > 1:
+        for length in range(1, len(parent.parts) + 1):
+            suffix = parent.parts[-length:]
+            if all(other == parent or other.parts[-length:] != suffix for other in alternatives):
+                return str(Path(*suffix))
     head, remainder = parent.parts[:3], parent.parts[3:]
     if len(remainder) <= 1:
         return str(parent)
@@ -212,7 +220,10 @@ class _RecentProjectRows(QStyledItemDelegate):
         location, separator, opened = text.partition(" · ")
         if not separator:
             return metrics.elidedText(text, Qt.ElideRight, width)
-        location_width = width - metrics.horizontalAdvance(separator + opened)
-        if location_width <= 0:
-            return metrics.elidedText(location, Qt.ElideLeft, width)
-        return metrics.elidedText(location, Qt.ElideMiddle, location_width) + separator + opened
+        if metrics.horizontalAdvance(text) <= width:
+            return text
+        location_width = metrics.horizontalAdvance(location)
+        remaining = width - location_width - metrics.horizontalAdvance(separator)
+        if remaining > metrics.horizontalAdvance("…"):
+            return location + separator + metrics.elidedText(opened, Qt.ElideRight, remaining)
+        return metrics.elidedText(location, Qt.ElideLeft, width)

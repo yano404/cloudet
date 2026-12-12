@@ -386,7 +386,17 @@ def test_welcome_keeps_unavailable_recent_projects_visible(windows, tmp_path):
     tree = windows.current.centralWidget().findChild(QTreeWidget)
 
     assert tree.topLevelItemCount() == 1
-    assert tree.topLevelItem(0).data(0, Qt.AccessibleDescriptionRole) == "folder not found"
+    assert tree.topLevelItem(0).data(0, Qt.AccessibleDescriptionRole).endswith(" · folder not found")
+
+
+def test_unavailable_same_named_projects_keep_distinct_locations(windows, tmp_path):
+    for location in ("east", "west"):
+        windows.recent.record(tmp_path / location / "reports" / "survey")
+    windows.start(None)
+    tree = windows.current.centralWidget().findChild(QTreeWidget)
+
+    captions = [tree.topLevelItem(index).data(0, Qt.AccessibleDescriptionRole) for index in range(2)]
+    assert captions == ["west/reports · folder not found", "east/reports · folder not found"]
 
 
 @pytest.mark.parametrize("entry_point", ["welcome", "menu"])
