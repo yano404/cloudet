@@ -99,7 +99,7 @@ def _pose_ab():
 def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
     import tracemalloc
 
-    from cloudet.register.face_comparison import gap_summary
+    from cloudet.register.face_comparison import GapGrid, GapUncertainty, gap_summary
     from cloudet.core.pose_uncertainty import scan_block
 
     pose = _pose_ab()
@@ -107,9 +107,9 @@ def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
     i, j = np.meshgrid(np.arange(-15, 15), np.arange(-15, 15))
     i, j = i.ravel(), j.ravel()
     d = 1e-4 * i + 2e-5 * j  # an exact plane: the robust fit keeps every bin
-    args = dict(a="a", b="b", pose=pose, face_gap_surface_sigma_mm=0.05, face_gap_block_mm=50.0, n_points_b=1)
+    uncertainty = GapUncertainty(pose, surface_sigma_mm=0.05, block_mm=50.0)
     o, n, u, v = np.zeros(3), np.array([0, 0, 1.0]), np.array([1.0, 0, 0]), np.array([0, 1.0, 0])
-    s = gap_summary(d, i, j, 5.0, o, n, u, v, **args)
+    s = gap_summary(d, GapGrid(i, j, 5.0, o, n, u, v), uncertainty, a="a", b="b", n_points_b=1)
     # the N × N form it replaces
     cu, cv = (i + 0.5) * 5.0, (j + 0.5) * 5.0
     X = np.c_[np.ones(len(d)), cu - cu.mean(), cv - cv.mean()]
@@ -128,7 +128,7 @@ def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
     i, j = i.ravel(), j.ravel()
     d = rng.normal(0, 0.05, len(i))
     tracemalloc.start()
-    gap_summary(d, i, j, 5.0, o, n, u, v, **args)
+    gap_summary(d, GapGrid(i, j, 5.0, o, n, u, v), uncertainty, a="a", b="b", n_points_b=1)
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert peak < 200e6

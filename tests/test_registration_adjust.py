@@ -7,7 +7,7 @@ import pytest
 
 from cloudet.data.markers import MarkerSet, Observation
 from cloudet.data.scans import Scan, ScanSet
-from cloudet.register.adjust import PairEdge, adjust, point_to_plane_information
+from cloudet.register.adjust import AdjustOptions, PairEdge, adjust, point_to_plane_information
 from cloudet.core.se3 import apply, make_transform, shift_information, so3_exp, so3_log, translate, twist_retract
 
 # Survey-like magnitudes: thousands of mm from the origin.
@@ -128,7 +128,7 @@ def test_recovers_known_corrections(use_markers, use_edges):
         _scanset(ids),
         _markers(truth, world) if use_markers else None,
         _edges(ids, centers, truth) if use_edges else (),
-        centers=centers,
+        options=AdjustOptions(centers=centers),
     )
     assert res.converged
     assert _max_point_error(res, truth, centers) < 1e-6
@@ -142,9 +142,9 @@ def test_result_does_not_depend_on_origin_or_global_offset():
     ids, centers, truth, world = _chain(seed=5)
     markers = _markers(truth, world, noise=0.03)
     edges = _edges(ids, centers, truth, noise=True)
-    ref = adjust(_scanset(ids), markers, edges, centers=centers)
+    ref = adjust(_scanset(ids), markers, edges, options=AdjustOptions(centers=centers))
 
-    other = adjust(_scanset(ids), markers, edges, centers=centers, origin=(0.0, 0.0, 0.0))
+    other = adjust(_scanset(ids), markers, edges, options=AdjustOptions(centers=centers, origin=(0.0, 0.0, 0.0)))
     for s in ids:
         assert np.allclose(other.transforms[s], ref.transforms[s], atol=1e-9)
 
@@ -159,7 +159,7 @@ def test_result_does_not_depend_on_origin_or_global_offset():
         for e in edges
     ]
     shifted = adjust(
-        _scanset(ids), sh_markers, sh_edges, centers={s: c + off for s, c in centers.items()}
+        _scanset(ids), sh_markers, sh_edges, options=AdjustOptions(centers={s: c + off for s, c in centers.items()})
     )
     for s in ids:
         back = translate(-off) @ shifted.transforms[s] @ translate(off)
@@ -176,7 +176,7 @@ def test_variance_factors_near_one_with_correct_noise():
         _scanset(ids),
         _markers(truth, world, sigma=0.03, noise=0.03, seed=12),
         _edges(ids, centers, truth, noise=True, seed=13),
-        centers=centers,
+        options=AdjustOptions(centers=centers),
     )
     assert 0.5 < res.classes["markers"].variance_factor < 2.0
     assert 0.2 < res.classes["edges"].variance_factor < 4.0
@@ -188,10 +188,10 @@ def test_variance_components_reweights_underestimated_markers():
     ids, centers, truth, world = _chain(n_scans=8, markers_per_link=8, seed=11)
     markers = _markers(truth, world, sigma=0.01, noise=0.03, seed=12)
     edges = _edges(ids, centers, truth, noise=True, seed=13)
-    plain = adjust(_scanset(ids), markers, edges, centers=centers)
+    plain = adjust(_scanset(ids), markers, edges, options=AdjustOptions(centers=centers))
     assert plain.classes["markers"].variance_factor > 4.0
 
-    vce = adjust(_scanset(ids), markers, edges, centers=centers, variance_components=True)
+    vce = adjust(_scanset(ids), markers, edges, options=AdjustOptions(centers=centers, variance_components=True))
     st = vce.classes["markers"]
     assert st.variance_factor > 4.0
     assert st.weight_scale * st.variance_factor == pytest.approx(1.0, rel=1e-2)
@@ -204,7 +204,7 @@ def test_variance_components_reweights_underestimated_markers():
 def test_hops_follow_the_chain_and_disabled_scans_are_ignored():
     ids, centers, truth, world = _chain(n_scans=5)
     res = adjust(_scanset(ids, disabled={"scan_5"}), _markers(truth, world),
-                 _edges(ids, centers, truth), centers=centers)
+                 _edges(ids, centers, truth), options=AdjustOptions(centers=centers))
     assert {s: d.hops for s, d in res.scans.items()} == {
         "scan_1": 0, "scan_2": 1, "scan_3": 2, "scan_4": 3,
     }
@@ -214,7 +214,7 @@ def test_hops_follow_the_chain_and_disabled_scans_are_ignored():
 def test_weak_direction_points_along_poorly_constrained_axis():
     ids, centers, truth, _ = _chain(n_scans=2)
     edges = _edges(ids, centers, truth, weights=(1.0, 0.02, 1.0))  # few y-normal points
-    res = adjust(_scanset(ids), None, edges, centers=centers)
+    res = adjust(_scanset(ids), None, edges, options=AdjustOptions(centers=centers))
     d = res.scans["scan_2"]
     assert abs(d.translation_weak_direction[1]) > 0.99
     assert d.translation_std_max_mm > 0.0
@@ -227,7 +227,7 @@ def test_point_covariance_matches_monte_carlo():
     errs, pred = [], None
     for k in range(150):
         res = adjust(_scanset(ids), None, _edges(ids, centers, truth, noise=True, seed=100 + k),
-                     centers=centers)
+                     options=AdjustOptions(centers=centers))
         errs.append(apply(res.transforms["scan_5"], far) - apply(truth["scan_5"], far))
         if pred is None:
             pred = res.point_covariance("scan_5", far)
@@ -242,14 +242,14 @@ def test_point_covariance_does_not_depend_on_origin():
     markers = _markers(truth, world, noise=0.03)
     edges = _edges(ids, centers, truth, noise=True)
     x = centers["scan_4"] + 123.0
-    a = adjust(_scanset(ids), markers, edges, centers=centers)
-    b = adjust(_scanset(ids), markers, edges, centers=centers, origin=(0.0, 0.0, 0.0))
+    a = adjust(_scanset(ids), markers, edges, options=AdjustOptions(centers=centers))
+    b = adjust(_scanset(ids), markers, edges, options=AdjustOptions(centers=centers, origin=(0.0, 0.0, 0.0)))
     assert np.allclose(a.point_covariance("scan_4", x), b.point_covariance("scan_4", x), rtol=1e-6)
 
 
 def test_displacement_is_reported_at_scan_center():
     ids, centers, truth, world = _chain()
-    res = adjust(_scanset(ids), _markers(truth, world), centers=centers)
+    res = adjust(_scanset(ids), _markers(truth, world), options=AdjustOptions(centers=centers))
     for s in ids:
         expect = apply(truth[s], centers[s]) - centers[s]
         assert np.allclose(res.scans[s].displacement, expect, atol=1e-6)
@@ -287,7 +287,7 @@ def test_missing_sigma_needs_default():
     markers.sigma_mm = None
     with pytest.raises(ValueError, match="sigma"):
         adjust(_scanset(ids), markers)
-    assert adjust(_scanset(ids), markers, default_sigma_mm=0.03).converged
+    assert adjust(_scanset(ids), markers, options=AdjustOptions(default_sigma_mm=0.03)).converged
 
 
 # --- stickers: separate sigma along the normal and in the face ----------------
@@ -331,17 +331,17 @@ def test_anisotropic_sticker_weights_estimate_the_poses_better():
 def test_variance_components_per_sticker_direction_recover_the_noise():
     ids, centers, truth, world = _chain(n_scans=5, markers_per_link=25, seed=11)
     ms = _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.06, sigma_t=0.1, seed=12)  # a priori wrong
-    res = adjust(_scanset(ids), ms, variance_components=True)
+    res = adjust(_scanset(ids), ms, options=AdjustOptions(variance_components=True))
     n, t = res.classes["markers:sticker:normal"], res.classes["markers:sticker:tangent"]
     assert n.count == t.count == len(ms.observations)
     assert n.dof == len(ms.observations) and t.dof == 2 * len(ms.observations)
     assert 0.06 / np.sqrt(n.weight_scale) == pytest.approx(0.03, rel=0.2)
     assert 0.1 / np.sqrt(t.weight_scale) == pytest.approx(0.2, rel=0.2)
 
-    held = adjust(_scanset(ids), ms, variance_components=True, fixed_variance=("markers:sticker",))
+    held = adjust(_scanset(ids), ms, options=AdjustOptions(variance_components=True, fixed_variance=("markers:sticker",)))
     assert held.classes["markers:sticker:normal"].weight_scale == 1.0
     assert held.classes["markers:sticker:tangent"].weight_scale == 1.0
-    one = adjust(_scanset(ids), ms, variance_components=True, fixed_variance=("markers:sticker:normal",))
+    one = adjust(_scanset(ids), ms, options=AdjustOptions(variance_components=True, fixed_variance=("markers:sticker:normal",)))
     assert one.classes["markers:sticker:normal"].weight_scale == 1.0
     assert 0.1 / np.sqrt(one.classes["markers:sticker:tangent"].weight_scale) == pytest.approx(0.2, rel=0.2)
 
@@ -405,7 +405,7 @@ def test_holding_the_cones_does_not_hold_the_stickers():
     st = _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.06, sigma_t=0.1, seed=12)
     cones = _markers(truth, {k: v for k, v in list(world.items())[:20]}, sigma=0.05, noise=0.03)
     res = adjust(_scanset(ids), MarkerSet(st.observations + cones.observations, sigma_mm=0.05),
-                 variance_components=True, fixed_variance=("markers",))
+                 options=AdjustOptions(variance_components=True, fixed_variance=("markers",)))
     assert res.classes["markers"].weight_scale == 1.0
     assert res.classes["markers:sticker:normal"].weight_scale != 1.0
     assert res.classes["markers:sticker:tangent"].weight_scale != 1.0

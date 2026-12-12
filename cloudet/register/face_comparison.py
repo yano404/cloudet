@@ -22,17 +22,39 @@ def _combination(pose: PoseCovariance, coeffs: dict) -> np.ndarray:
     return Q
 
 
-def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: float, origin, n, u, v, *, a: str,
-                b: str, pose: PoseCovariance | None, face_gap_surface_sigma_mm: float, face_gap_block_mm: float, n_points_b: int,
-                coeffs: dict | None = None, median_sigma_mm: float | None = None) -> dict:
-    """The summary of one gap d over the bins (mm, nan without a value): count, median, spread (1.4826
-    MAD), the tilt difference (robust linear fit over u, v), the predicted 1σ at the bins' centre along
-    n from the pose covariance of the scans d combines (cross blocks included) and with each scan's
-    surface error (common within a square of side face_gap_block_mm); the same for the tilt. d combines the scans'
-    heights as ``coeffs`` ({scan: c}, d = Σ c_s h_s); default d = h_b − h_a."""
+@dataclass(frozen=True)
+class GapGrid:
+    """Describe the face bins and their coordinate frame."""
+
+    bins_i: np.ndarray
+    bins_j: np.ndarray
+    bin_mm: float
+    origin: np.ndarray
+    normal: np.ndarray
+    u: np.ndarray
+    v: np.ndarray
+
+
+@dataclass(frozen=True)
+class GapUncertainty:
+    """Use the pose covariance and correlated surface error for the comparison."""
+
+    pose: PoseCovariance | None
+    surface_sigma_mm: float
+    block_mm: float
+
+
+def gap_summary(d: np.ndarray, grid: GapGrid, uncertainty: GapUncertainty, *,
+                a: str, b: str, n_points_b: int, coeffs: dict | None = None,
+                median_sigma_mm: float | None = None) -> dict:
+    """Summarize the supported bin differences, their tilt and their uncertainty.
+
+    The coefficients describe a linear combination of scan heights. If omitted,
+    the difference is the height of b minus the height of a.
+    """
     coeffs = {b: 1.0, a: -1.0} if coeffs is None else dict(coeffs)
     c2 = float(sum(c * c for c in coeffs.values()))
-    origin, n, u, v = (np.asarray(x, dtype=np.float64) for x in (origin, n, u, v))
+    origin, n, u, v = (np.asarray(x, dtype=np.float64) for x in (grid.origin, grid.normal, grid.u, grid.v))
     has = np.isfinite(d)
     out: dict = {"n_bins": int(has.sum()), "few_bins": bool(has.sum() < FEW_BINS)}
     if not has.any():
@@ -41,8 +63,8 @@ def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: f
     dd = d[has]
     med = float(np.median(dd))
     out.update(median_um=med * 1e3, spread_um=1.4826 * float(np.median(np.abs(dd - med))) * 1e3)
-    cu = (bins_i[has] + 0.5) * bin_mm
-    cv = (bins_j[has] + 0.5) * bin_mm
+    cu = (grid.bins_i[has] + 0.5) * grid.bin_mm
+    cv = (grid.bins_j[has] + 0.5) * grid.bin_mm
     X = np.c_[np.ones(len(dd)), cu - cu.mean(), cv - cv.mean()]
     use = np.ones(len(dd), dtype=bool)
     if len(dd) >= 3 and np.linalg.matrix_rank(X) == 3:
@@ -58,14 +80,14 @@ def gap_summary(d: np.ndarray, bins_i: np.ndarray, bins_j: np.ndarray, bin_mm: f
                    tilt_urad=float(np.hypot(coef[1], coef[2])) * 1e6, tilt_bins=int(use.sum()))
     centre = origin + cu.mean() * u + cv.mean() * v
     out["centre"] = centre.tolist()
-    if pose is not None:
+    if (pose := uncertainty.pose) is not None:
         jc = np.r_[np.cross(centre - pose.origin, n), n]
         Q = _combination(pose, coeffs)
-        out.update(gap_fit_uncertainty(jc, Q, c2, face_gap_surface_sigma_mm, face_gap_block_mm,
+        out.update(gap_fit_uncertainty(jc, Q, c2, uncertainty.surface_sigma_mm, uncertainty.block_mm,
                                       X, use, cu, cv, origin, u, v, pose.origin, n, "tilt_urad" in out))
         if median_sigma_mm is not None:
             out["sigma_um"] = median_sigma_mm * 1e3
-            out["sigma_with_surface_um"] = float(np.hypot(median_sigma_mm, np.sqrt(c2) * face_gap_surface_sigma_mm)) * 1e3
+            out["sigma_with_surface_um"] = float(np.hypot(median_sigma_mm, np.sqrt(c2) * uncertainty.surface_sigma_mm)) * 1e3
     return out
 
 
@@ -88,7 +110,8 @@ def compare_scans(face: Face, seen: dict, *, pose=None, face_gap_surface_sigma_m
     with np.errstate(all="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # bins no scan (or no other scan) has a value: nan
         consensus = np.nanmedian(np.where(valid, M, np.nan), axis=0) if len(order) else np.full(len(face.bins_i), np.nan)
-    geo = (face.bins_i, face.bins_j, face.bin_mm, face.origin, face.n, face.u, face.v)
+    grid = GapGrid(face.bins_i, face.bins_j, face.bin_mm, face.origin, face.n, face.u, face.v)
+    uncertainty = GapUncertainty(pose, face_gap_surface_sigma_mm, face_gap_block_mm)
     out = {}
     for k, s in enumerate(order):
         others = [j for j in range(len(order)) if j != k]
@@ -107,7 +130,7 @@ def compare_scans(face: Face, seen: dict, *, pose=None, face_gap_surface_sigma_m
                 coeffs.update((order[j], -float(share)) for j, share in zip(others, shares))
         uvh, idx, kind, mad = seen[s]
         median_sigma_mm = sampler.sigma_mm(k, others) if sampler is not None and np.isfinite(d).any() else None
-        summ = gap_summary(d, *geo, a=s, b=s, pose=pose, face_gap_surface_sigma_mm=face_gap_surface_sigma_mm, face_gap_block_mm=face_gap_block_mm, n_points_b=len(uvh),
+        summ = gap_summary(d, grid, uncertainty, a=s, b=s, n_points_b=len(uvh),
                            coeffs=coeffs, median_sigma_mm=median_sigma_mm)
         if face.surface != "plane":  # a cylinder unrolled: no plane's tilt (its slopes are not a turn of a plane)
             for k2 in [k2 for k2 in summ if k2.startswith("tilt_")]:
@@ -126,7 +149,7 @@ def compare_scans(face: Face, seen: dict, *, pose=None, face_gap_surface_sigma_m
             dd = H[s] - H[t]
             if np.isfinite(dd).any():
                 pair_sigma_mm = sampler.sigma_mm(k, [j]) if sampler is not None else None
-                ps = gap_summary(dd, *geo, a=t, b=s, pose=pose, face_gap_surface_sigma_mm=face_gap_surface_sigma_mm, face_gap_block_mm=face_gap_block_mm,
+                ps = gap_summary(dd, grid, uncertainty, a=t, b=s,
                                  n_points_b=len(uvh), median_sigma_mm=pair_sigma_mm)
                 pairs[t] = {k2: ps[k2] for k2 in ("median_um", "n_bins", "sigma_um", "sigma_with_surface_um", "few_bins")
                             if k2 in ps}

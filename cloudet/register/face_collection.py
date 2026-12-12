@@ -4,8 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from time import perf_counter
 
-import numpy as np
+from numpy.typing import ArrayLike
 
+from cloudet.data.constants import REVIEW_BAND_MM, SAME_PLANE_DEG, SAME_PLANE_MM
+from cloudet.core.picking import PickParams
+from cloudet.register.constants import GAP_CUBE_MM, GAP_SCREEN_MIN
 from cloudet.register.face_crops import read_pick_slab
 from cloudet.register.face_sampling import (
     Face, RegionRefused, common_face, pick_face, region_in_face_frame, scan_region, seen_count,
@@ -13,6 +16,27 @@ from cloudet.register.face_sampling import (
 
 
 WORKERS = 4
+
+
+@dataclass(frozen=True)
+class FaceSeed:
+    """Identify the picked point and camera orientation in the registered frame."""
+
+    scan: str
+    point: ArrayLike
+    direction: ArrayLike
+    up: ArrayLike
+
+
+@dataclass(frozen=True)
+class RegionOptions:
+    """Choose the crop, screening and plane agreement for a face search."""
+
+    cube_mm: float = GAP_CUBE_MM
+    display: dict | None = None
+    screen_min: int = GAP_SCREEN_MIN
+    band_mm: float = REVIEW_BAND_MM
+    same_face: tuple[float, float] = (SAME_PLANE_MM, SAME_PLANE_DEG)
 
 
 @dataclass(frozen=True)
@@ -55,20 +79,22 @@ def _pick_region(face, crop, transform, seed, detection, scan, tolerance):
                        same_mm=tolerance[0], same_deg=tolerance[1])
 
 
-def collect_face_regions(root, scan, x, view_dir, view_up, scans, *, transforms, detection, cache,
-                         cube_mm, face, display, screen_min, band_mm, same_face, progress):
+def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: PickParams, cache,
+                         options: RegionOptions = RegionOptions(), previous: Face | None = None, progress=None):
     """Pick the seed scan, then add every visible scan supporting that region."""
-    say = progress
+    say = progress or (lambda _text: None)
+    scan, x, view_dir, view_up = seed.scan, seed.point, seed.direction, seed.up
+    cube_mm = options.cube_mm
     det, T = detection, transforms
     skipped, screen, read, secs = {}, {}, {}, {}
     others = [name for name in scans if name != scan]
-    if face is None:
+    if previous is None:
         base = _seed_face(root, scan, x, view_dir, view_up, T[scan], det, cache, cube_mm, read, secs, say)
         regions, refused = {}, {}
     else:
-        base = face.base if face.base is not None else face
-        regions = {s: region_in_face_frame(r, face, base) for s, r in face.regions.items()}  # kept in base's u, v, h
-        refused = dict(face.refused)
+        base = previous.base if previous.base is not None else previous
+        regions = {s: region_in_face_frame(r, previous, base) for s, r in previous.regions.items()}  # kept in base's u, v, h
+        refused = dict(previous.refused)
     shown = set(others)
     regions = {s: r for s, r in regions.items() if s in shown}  # a scan no longer shown leaves the range
     refused = {s: why for s, why in refused.items() if s in shown}
@@ -90,9 +116,9 @@ def collect_face_regions(root, scan, x, view_dir, view_up, scans, *, transforms,
             for s in others:
                 if s not in T or s in regions or tried.get(s, -1) >= len(regions):
                     continue
-                if display is not None and s in display:
-                    screen[s] = seen_count(cur, display[s], band_mm=band_mm)
-                    if screen[s] < screen_min:
+                if options.display is not None and s in options.display:
+                    screen[s] = seen_count(cur, options.display[s], band_mm=options.band_mm)
+                    if screen[s] < options.screen_min:
                         continue  # not read (yet): its shown points miss the range so far
                 if s not in todo:
                     todo.append(s)
@@ -104,7 +130,7 @@ def collect_face_regions(root, scan, x, view_dir, view_up, scans, *, transforms,
                     read[s] = slabs[s].via
                     secs[f"read {s}"] = perf_counter() - t
                 picks[s] = pool.submit(time_call, secs, f"pick {s}", _pick_region, cur, slabs[s], T[s],
-                                       x, det, s, same_face)
+                                       x, det, s, options.same_face)
             joined = []
             for k, (s, fut) in enumerate(picks.items(), 1):
                 say(f"picking the face on the other scans (round {rounds}, {k}/{len(picks)}) ...")

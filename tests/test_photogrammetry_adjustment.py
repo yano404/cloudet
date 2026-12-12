@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
 from cloudet.data.photo_matches import Similarity, load_matches
-from cloudet.register.adjust import adjust
+from cloudet.register.adjust import AdjustOptions, adjust
 from cloudet.register.adjust import PhotoObservations
 from cloudet.data.markers import MarkerSet
 from cloudet.core.se3 import apply
@@ -53,12 +53,12 @@ def test_the_photogrammetry_scale_can_be_held():
 
 def test_the_photogrammetry_variance_class_is_estimated_or_held():
     scans, markers, names, xyz = photo_network(photo_sigma=0.3)
-    est = adjust(scans, markers, photogrammetry=photo_observations(names, xyz, sigma=0.1), variance_components=True,
-                 fixed_variance=("markers:sticker",))  # the stickers' noise as given: the classes separate
+    est = adjust(scans, markers, photogrammetry=photo_observations(names, xyz, sigma=0.1), options=AdjustOptions(variance_components=True,
+                 fixed_variance=("markers:sticker",)))  # the stickers' noise as given: the classes separate
     c = est.classes["photogrammetry"]
     assert 0.2 < 0.1 / np.sqrt(c.weight_scale) < 0.4  # stated 0.1, really 0.3
-    held = adjust(scans, markers, photogrammetry=photo_observations(names, xyz, sigma=0.1), variance_components=True,
-                  fixed_variance=("markers:sticker", "photogrammetry"))
+    held = adjust(scans, markers, photogrammetry=photo_observations(names, xyz, sigma=0.1), options=AdjustOptions(variance_components=True,
+                  fixed_variance=("markers:sticker", "photogrammetry")))
     assert held.classes["photogrammetry"].weight_scale == 1.0
 
 
@@ -144,7 +144,8 @@ def test_an_adjustment_that_reaches_the_iteration_limit_is_saved_separately(tmp_
     normal_adjust = AdjustmentInputs.adjust
 
     def with_iteration_limit(inputs, params):
-        return normal_adjust(inputs, params, max_iterations=1, tol=0)
+        options = replace(inputs.options(params), max_iterations=1, tol=0)
+        return normal_adjust(inputs, params, options=options)
 
     monkeypatch.setattr(AdjustmentInputs, "adjust", with_iteration_limit)
     result = adjust_project(root, PHOTO_SETTINGS)
@@ -167,7 +168,7 @@ def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivit
     photo = photo_observations(names, xyz, sigma=sigma, fixed_scale=True)
     if datum:
         photo = replace(photo, initial=Similarity(TRUE_PHOTO.rotation, TRUE_PHOTO.translation, 1.0))
-    base = adjust(scans, markers, photogrammetry=photo, photogrammetry_datum=datum)
+    base = adjust(scans, markers, photogrammetry=photo, options=AdjustOptions(photogrammetry_datum=datum))
     assert base.photo_cross.shape == (base.covariance.shape[0], 3 * len(names)) and len(base.photo_names) == len(names)
     np.testing.assert_allclose(base.photo_covariance, photo.covariance)
     probe = np.array([300.0, 1000.0, 700.0])
@@ -179,7 +180,7 @@ def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivit
         for i, coord in ((0, 0), (7, 2), (15, 1)):
             moved = xyz.copy()
             moved[i, coord] += eps
-            res = adjust(scans, markers, photogrammetry=replace(photo, xyz=moved), photogrammetry_datum=datum)
+            res = adjust(scans, markers, photogrammetry=replace(photo, xyz=moved), options=AdjustOptions(photogrammetry_datum=datum))
             dp = (apply(res.transforms[s], probe[None])[0] - y) / eps
             predicted = J @ base.photo_cross[k:k + 6, 3 * i + coord] / sigma ** 2
             np.testing.assert_allclose(dp, predicted, atol=2e-4 + 2e-3 * np.abs(predicted).max())

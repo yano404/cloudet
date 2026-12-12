@@ -38,6 +38,7 @@ links from a fixed scan.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -67,6 +68,7 @@ from cloudet.register.adjustment_types import (
 
 __all__ = [
     "Adjustment",
+    "AdjustOptions",
     "ClassStats",
     "EdgeResidual",
     "ObservationResidual",
@@ -106,24 +108,31 @@ def point_to_plane_information(
     return (J.T @ J) / float(sigma_mm) ** 2
 
 
+@dataclass(frozen=True)
+class AdjustOptions:
+    """Choose the adjustment datum, weights, starting poses and solver tolerances."""
+
+    default_sigma_mm: float | None = None
+    centers: Mapping[str, Sequence[float]] | None = None
+    origin: Sequence[float] | None = None
+    variance_components: bool = False
+    fixed_variance: Sequence[str] = ()
+    photogrammetry_datum: bool = False
+    initial_weights: Mapping[str, float] | None = None
+    initial_transforms: Mapping[str, np.ndarray] | None = None
+    cone_position_shifts: bool = False
+    shift_positions: Sequence[str] | None = None
+    max_iterations: int = 50
+    tol: float = 1e-9
+
+
 def adjust(
     scans: ScanSet,
     markers: MarkerSet | None = None,
     edges: Sequence[PairEdge] = (),
     *,
-    default_sigma_mm: float | None = None,
-    centers: Mapping[str, Sequence[float]] | None = None,
-    origin: Sequence[float] | None = None,
-    variance_components: bool = False,
-    fixed_variance: Sequence[str] = (),
     photogrammetry: PhotoObservations | None = None,
-    photogrammetry_datum: bool = False,
-    initial_weights: Mapping[str, float] | None = None,
-    initial_transforms: Mapping[str, np.ndarray] | None = None,
-    cone_position_shifts: bool = False,
-    shift_positions: Sequence[str] | None = None,
-    max_iterations: int = 50,
-    tol: float = 1e-9,
+    options: AdjustOptions = AdjustOptions(),
 ) -> Adjustment:
     """Solve scan corrections and marker positions; see the module docstring.
 
@@ -162,17 +171,17 @@ def adjust(
     Every kind of observation is handled through :mod:`cloudet.register.adjustment_observations`.
     """
     problem = prepare_adjustment(
-        scans, markers, edges, default_sigma_mm=default_sigma_mm, centers=centers, origin=origin,
-        variance_components=variance_components, fixed_variance=fixed_variance,
-        photogrammetry=photogrammetry, photogrammetry_datum=photogrammetry_datum,
-        initial_weights=initial_weights, initial_transforms=initial_transforms,
-        cone_position_shifts=cone_position_shifts, shift_positions=shift_positions,
+        scans, markers, edges, default_sigma_mm=options.default_sigma_mm, centers=options.centers, origin=options.origin,
+        variance_components=options.variance_components, fixed_variance=options.fixed_variance,
+        photogrammetry=photogrammetry, photogrammetry_datum=options.photogrammetry_datum,
+        initial_weights=options.initial_weights, initial_transforms=options.initial_transforms,
+        cone_position_shifts=options.cone_position_shifts, shift_positions=options.shift_positions,
     )
     cone_shifts = problem.solution.cone_shift_columns
     try:
         fit = solve_adjustment(
             problem.observations, problem.solution, problem.class_keys, problem.held_classes,
-            variance_components=variance_components, max_iterations=max_iterations, tol=tol,
+            variance_components=options.variance_components, max_iterations=options.max_iterations, tol=options.tol,
             names=problem.unknown_names, vce_rounds=60 if cone_shifts else 20,
             vce_tol=1e-6 if cone_shifts else 1e-3,
         )

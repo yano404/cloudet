@@ -67,9 +67,9 @@ def test_overlap_faces_can_be_reviewed_in_both_placements(qtbot, adjusted, qapp,
     reviewed_bands = []
     real = face_gap.face_gap_project
 
-    def record_band(*args, **kwargs):
-        reviewed_bands.append(kwargs["band_mm"])
-        return real(*args, **kwargs)
+    def record_band(*args, options, **kwargs):
+        reviewed_bands.append(options.regions.band_mm)
+        return real(*args, options=options, **kwargs)
 
     monkeypatch.setattr(face_gap, "face_gap_project", record_band)
     w.register_panes.tabs.setCurrentWidget(w.register_panes.register_settings.page)
@@ -107,8 +107,8 @@ def test_this_overlap_alone_places_the_source_by_the_icp(qtbot, adjusted, qapp, 
 
     from cloudet.data.pose_files import read_pose_snapshot
 
-    def spy(*a, transforms=None, snapshot=None, **k):
-        seen[k.get("progress") or len(seen)] = transforms if transforms is not None else snapshot.pose.transforms
+    def spy(*args, placement, **kwargs):
+        seen[len(seen)] = placement.snapshot.pose.transforms if placement.transforms is None else placement.transforms
         raise ValueError("stop here")
     monkeypatch.setattr(face_gap, "face_gap_project", spy)
     T = w.project_state.view.transforms

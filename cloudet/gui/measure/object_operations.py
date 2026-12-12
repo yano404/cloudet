@@ -5,7 +5,7 @@ from functools import partial
 from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_item, ask_mark_faces, ask_new_face, ask_text
-from cloudet.measure.survey_workflow import refit_active_survey
+from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.mark_assignments import apply_mark_choices, read_mark_choices
 from cloudet.register.object_edits import edit_objects
 from cloudet.register.object_source_edits import move_scan_sources
@@ -119,7 +119,7 @@ class ObjectOperations:
             self.page.browser.choose_face(selected)
         if refit:
             try:
-                record = yield partial(refit_active_survey, root)
+                record = yield partial(refit_after_edit, root)
                 self.page.faces.show_record(record)
             except (OSError, ValueError) as error:
                 message += f" Measure could not finish: {error}"

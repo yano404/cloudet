@@ -17,7 +17,7 @@ from cloudet.measure.centre_size_recipe import add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, bind_choice, recipe_from_result
 from cloudet.measure.measure_export import default_measure_export_name, export_choices, export_measure
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import refit_active_survey, run_survey, save_survey_recipe
+from cloudet.measure.survey_workflow import refit_after_edit, run_survey, save_survey_recipe
 
 
 class BuildOperations:
@@ -241,7 +241,7 @@ class BuildOperations:
                 yield partial(run_survey, root)
                 record = yield partial(load_active_survey, root)
             else:
-                record = yield partial(refit_active_survey, root)
+                record = yield partial(refit_after_edit, root)
         except (OSError, ValueError) as error:
             lead = "Recipe saved. " if saved_recipe else ""
             self.window.status(f"{lead}Measure could not finish: {error}", workspace="measure")

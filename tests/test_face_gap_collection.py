@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from cloudet.register.face_collection import FaceSeed
 from cloudet.register.face_gap import face_gap_project
 from cloudet.register.face_sampling import band_points
 from face_gap_testbed import DOWN, NORTH, sample_half_plane, sample_plane, write_placed_clouds, scene
@@ -18,7 +19,7 @@ def test_p_as_the_common_plane_keeps_the_gaps_between_scans(tmp_path, monkeypatc
     tilt[:, 2] += 2e-4 * tilt[:, 1]
     write_placed_clouds(tmp_path, monkeypatch, {"ref": sample_plane(rng, 150_000), "par": sample_plane(rng, 150_000, z=0.4),
                                           "tilt": tilt})
-    face, gaps, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["par", "tilt"])
+    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["par", "tilt"])
     assert set(face.datum) == {"ref", "par", "tilt"} and sum(face.datum_weights) == pytest.approx(1.0)
     assert "common plane of 3 scans" in datum_words(face)
     tilt_of_p = float(np.degrees(np.arccos(abs(face.n @ [0, 0, 1.0])))) * np.pi / 180 * 1e6
@@ -35,7 +36,7 @@ def test_a_scan_seeing_a_narrow_strip_barely_tilts_the_common_plane(tmp_path, mo
     strip = strip[np.abs(strip[:, 1]) < 7.5]
     strip[:, 2] += 2e-3 * strip[:, 0]
     write_placed_clouds(tmp_path, monkeypatch, {"ref": sample_plane(rng, 200_000), "strip": strip})
-    face, gaps, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["strip"])
+    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["strip"])
     w = dict(zip(face.datum, face.datum_weights))
     assert set(w) == {"ref", "strip"} and w["strip"] < 0.08
     assert float(np.arccos(abs(face.n @ [0, 0, 1.0]))) * 1e6 < 0.1 * 2000
@@ -67,7 +68,7 @@ def test_with_two_scans_d_is_the_gap_between_them_as_before(tmp_path, monkeypatc
     other = sample_plane(rng, 200_000, z=0.1)
     other[:, 2] += 1e-4 * other[:, 0]  # and tilted 100 µrad about v
     write_placed_clouds(tmp_path, monkeypatch, {"ref": S, "wide": other, "off": sample_plane(rng, 100_000, z=5.0)})
-    face, gaps, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["wide", "off"])
+    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["wide", "off"])
     a, b = gaps["ref"], gaps["wide"]
     both = np.isfinite(a.h) & np.isfinite(b.h)
     np.testing.assert_allclose(b.d[both], (b.h - a.h)[both], rtol=0, atol=1e-12)
@@ -88,7 +89,7 @@ def test_another_scans_pick_widens_the_range(tmp_path, monkeypatch):
     S = sample_half_plane(rng, 200_000, 50.0)
     other = sample_plane(rng, 200_000, z=0.1)
     write_placed_clouds(tmp_path, monkeypatch, {"ref": S, "wide": other})
-    face, gaps, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["wide"])
+    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["wide"])
     own_s, own_w = face.owners["ref"], face.owners["wide"]
     assert own_w.sum() > 1.4 * own_s.sum() and (own_s | own_w).all()
     g, r = gaps["wide"], gaps["ref"]
@@ -107,7 +108,7 @@ def test_a_scan_off_the_face_or_turned_from_it_is_not_in_the_range(tmp_path, mon
     turned = sample_plane(rng, 150_000)
     turned[:, 2] = np.tan(np.radians(15.0)) * turned[:, 0]  # through the pick, 15° about v
     write_placed_clouds(tmp_path, monkeypatch, {"ref": S, "far": far, "turned": turned})
-    face, gaps, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["far", "turned"])
+    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["far", "turned"])
     assert list(face.owners) == ["ref"] and face.owners["ref"].all()
     assert "within 3 mm of P" in info["refused"]["far"] and "15.0°" in info["refused"]["turned"]
     assert gaps["turned"].summary["region_note"] == info["refused"]["turned"]
@@ -122,7 +123,7 @@ def test_a_scan_seeing_the_face_only_beside_s_pick_has_no_seed(tmp_path, monkeyp
     beside = sample_plane(rng, 150_000)
     beside = beside[beside[:, 0] >= 80.0]
     write_placed_clouds(tmp_path, monkeypatch, {"ref": S, "beside": beside})
-    face, gaps, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["beside"])
+    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["beside"])
     assert list(face.owners) == ["ref"] and face.owners["ref"].all()
     assert "none of its points lies on the picks of ref" in info["refused"]["beside"]
 
@@ -133,8 +134,8 @@ def test_which_scan_is_picked_changes_nothing(tmp_path, monkeypatch):
     rng = np.random.default_rng(47)
     clouds = {"a": sample_plane(rng, 200_000), "b": sample_plane(rng, 200_000, z=0.2), "c": sample_half_plane(rng, 150_000, 60.0, z=-0.1)}
     write_placed_clouds(tmp_path, monkeypatch, clouds)
-    fa, ga, _ = face_gap_project(tmp_path, "a", [3.0, -2.0, 0.0], DOWN, NORTH, ["b", "c"])
-    fb, gb, _ = face_gap_project(tmp_path, "b", [4.0, -1.0, 0.2], DOWN, NORTH, ["a", "c"])
+    fa, ga, _ = face_gap_project(tmp_path, FaceSeed("a", [3.0, -2.0, 0.0], DOWN, NORTH), ["b", "c"])
+    fb, gb, _ = face_gap_project(tmp_path, FaceSeed("b", [4.0, -1.0, 0.2], DOWN, NORTH), ["a", "c"])
     assert set(fa.owners) == set(fb.owners) == {"a", "b", "c"}
     assert set(zip(fa.bins_i, fa.bins_j)) == set(zip(fb.bins_i, fb.bins_j))
     np.testing.assert_allclose(fa.n, fb.n, rtol=0, atol=1e-9)
@@ -155,7 +156,7 @@ def test_with_one_scan_off_only_its_d_is_large(tmp_path, monkeypatch):
     clouds = {"a": sample_plane(rng, 150_000), "b": sample_plane(rng, 150_000), "c": sample_plane(rng, 150_000),
               "d": sample_plane(rng, 150_000, z=0.3)}
     write_placed_clouds(tmp_path, monkeypatch, clouds)
-    face, gaps, _ = face_gap_project(tmp_path, "a", [0, 0, 0], DOWN, NORTH, ["b", "c", "d"])
+    face, gaps, _ = face_gap_project(tmp_path, FaceSeed("a", [0, 0, 0], DOWN, NORTH), ["b", "c", "d"])
     assert gaps["d"].summary["median_um"] == pytest.approx(300.0, abs=5.0)
     for s in "abc":
         assert abs(gaps[s].summary["median_um"]) < 5.0, (s, gaps[s].summary["median_um"])
@@ -177,7 +178,7 @@ def test_p_is_the_plane_the_scans_lie_on_whatever_part_each_sees(tmp_path, monke
     rng = np.random.default_rng(61)
     write_placed_clouds(tmp_path, monkeypatch, {"a": _tilted(rng, 150_000, -150, 40), "b": _tilted(rng, 150_000, -40, 150),
                                           "c": _tilted(rng, 80_000, -100, 100)})
-    face, gaps, _ = face_gap_project(tmp_path, "a", [0, 0, 0], DOWN, NORTH, ["b", "c"])
+    face, gaps, _ = face_gap_project(tmp_path, FaceSeed("a", [0, 0, 0], DOWN, NORTH), ["b", "c"])
     true_n = np.array([-1e-3, -2e-3, 1.0]) / np.linalg.norm([-1e-3, -2e-3, 1.0])
     assert float(np.degrees(np.arccos(abs(face.n @ true_n)))) * np.pi / 180 * 1e6 < 20.0  # within 20 µrad
     assert abs(float((face.origin - [0, 0, 0]) @ true_n)) < 0.005  # on the plane (5 µm)
@@ -196,7 +197,7 @@ def test_scans_shifted_parallel_leave_p_turned_as_their_plane(tmp_path, monkeypa
     write_placed_clouds(tmp_path, monkeypatch, {"a": _tilted(rng, 150_000, -150, 40, z=0.0),
                                           "b": _tilted(rng, 150_000, -40, 150, z=0.3),
                                           "c": _tilted(rng, 80_000, -100, 100, z=-0.2)})
-    face, gaps, _ = face_gap_project(tmp_path, "a", [0, 0, 0], DOWN, NORTH, ["b", "c"])
+    face, gaps, _ = face_gap_project(tmp_path, FaceSeed("a", [0, 0, 0], DOWN, NORTH), ["b", "c"])
     true_n = np.array([-1e-3, -2e-3, 1.0]) / np.linalg.norm([-1e-3, -2e-3, 1.0])
     assert float(np.arccos(min(1.0, abs(face.n @ true_n)))) * 1e6 < 20.0
     assert gaps["b"].summary["pairs"]["a"]["median_um"] == pytest.approx(300.0, abs=5.0)
@@ -224,7 +225,7 @@ def test_the_range_grows_with_each_scan_so_any_scan_pressed_gives_the_same_face(
     got = {}
     for pressed, x in (("A", [-100.0, 0, 0]), ("B", [0.0, 0, 0]), ("C", [100.0, 0, 0])):
         others = [k for k in clouds if k != pressed]
-        face, gaps, info = face_gap_project(tmp_path, pressed, x, DOWN, NORTH, others)
+        face, gaps, info = face_gap_project(tmp_path, FaceSeed(pressed, x, DOWN, NORTH), others)
         got[pressed] = (face, gaps, info)
         assert set(face.owners) == {"A", "B", "C"}, (pressed, info["refused"])
         assert "far" in info["refused"] and "far" not in face.owners
@@ -249,10 +250,10 @@ def test_a_scan_checked_after_the_pick_joins_as_if_it_had_been_shown_from_the_st
     clouds = {"A": _strip(rng, 600_000, -150, -20, z=0.0), "B": _strip(rng, 600_000, -60, 60, z=0.05),
               "C": _strip(rng, 600_000, 20, 150, z=0.10)}
     write_placed_clouds(tmp_path, monkeypatch, clouds)
-    first, _g, _i = face_gap_project(tmp_path, "A", [-100.0, 0, 0], DOWN, NORTH, ["B"])
+    first, _g, _i = face_gap_project(tmp_path, FaceSeed("A", [-100.0, 0, 0], DOWN, NORTH), ["B"])
     assert set(first.owners) == {"A", "B"}
-    again, gaps, info = face_gap_project(tmp_path, "A", [-100.0, 0, 0], DOWN, NORTH, ["B", "C"], face=first)
-    fresh, fgaps, _ = face_gap_project(tmp_path, "A", [-100.0, 0, 0], DOWN, NORTH, ["B", "C"])
+    again, gaps, info = face_gap_project(tmp_path, FaceSeed("A", [-100.0, 0, 0], DOWN, NORTH), ["B", "C"], previous=first)
+    fresh, fgaps, _ = face_gap_project(tmp_path, FaceSeed("A", [-100.0, 0, 0], DOWN, NORTH), ["B", "C"])
     assert set(again.owners) == {"A", "B", "C"}
     assert np.linalg.norm(again.origin - fresh.origin) < 1e-6 and abs(float(again.n @ fresh.n)) > 1 - 1e-12
     for sid in "ABC":

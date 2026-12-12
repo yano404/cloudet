@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 import numpy as np
 import pytest
-from cloudet.register.adjust import adjust
+from cloudet.register.adjust import AdjustOptions, adjust
 from cloudet.core.se3 import skew
 from photo_network_testbed import TRUE_POSES, photo_observations
 from cloudet.data.settings import RegistrationParams
@@ -30,7 +30,7 @@ def test_the_photogrammetry_frame_keeps_the_scans_relative_positions_and_their_e
     scans, markers, names, xyz, edges = observation_case()
     photo = photo_observations(names, xyz, fixed_scale=True)
     by_scan = adjust(scans, markers, edges, photogrammetry=photo)
-    by_photo = adjust(scans, markers, edges, photogrammetry=photo, photogrammetry_datum=True)
+    by_photo = adjust(scans, markers, edges, photogrammetry=photo, options=AdjustOptions(photogrammetry_datum=True))
     S = by_scan.photogrammetry.similarity  # photogrammetry → scan a's frame
     G = np.eye(4)
     G[:3, :3], G[:3, 3] = S.rotation, S.translation
@@ -69,9 +69,9 @@ def test_the_photogrammetry_frame_keeps_the_scans_relative_positions_and_their_e
 def test_the_photogrammetry_frame_needs_the_photogrammetry_with_its_scale_held():
     scans, markers, names, xyz, edges = observation_case()
     with pytest.raises(ValueError, match="photogrammetry points"):
-        adjust(scans, markers, edges, photogrammetry_datum=True)
+        adjust(scans, markers, edges, options=AdjustOptions(photogrammetry_datum=True))
     with pytest.raises(ValueError, match="scale held"):
-        adjust(scans, markers, edges, photogrammetry=photo_observations(names, xyz), photogrammetry_datum=True)
+        adjust(scans, markers, edges, photogrammetry=photo_observations(names, xyz), options=AdjustOptions(photogrammetry_datum=True))
 
 
 def test_a_project_adjusted_in_the_photogrammetry_frame_keeps_its_relative_result(tmp_path):
@@ -140,8 +140,8 @@ def test_an_anisotropic_photogrammetry_weighs_along_its_own_axes_whatever_its_fr
     turned = replace(base, xyz=xyz @ Q.T, covariance=np.kron(np.eye(k), Q) @ C @ np.kron(np.eye(k), Q).T,
                      initial=replace(base.initial, rotation=base.initial.rotation @ Q.T))
     for datum in (False, True):
-        a = adjust(scans, markers, edges, photogrammetry=base, photogrammetry_datum=datum)
-        b = adjust(scans, markers, edges, photogrammetry=turned, photogrammetry_datum=datum)
+        a = adjust(scans, markers, edges, photogrammetry=base, options=AdjustOptions(photogrammetry_datum=datum))
+        b = adjust(scans, markers, edges, photogrammetry=turned, options=AdjustOptions(photogrammetry_datum=datum))
         for s1, s2 in (("a", "b"), ("a", "c")):
             ra = np.linalg.inv(a.transforms[s1]) @ a.transforms[s2]
             rb = np.linalg.inv(b.transforms[s1]) @ b.transforms[s2]
@@ -155,7 +155,7 @@ def test_marker_residuals_are_given_in_the_photogrammetry_frame_there():
     scans, markers, names, xyz, edges = observation_case()
     photo = photo_observations(names, xyz, fixed_scale=True)
     by_scan = adjust(scans, markers, edges, photogrammetry=photo)
-    by_photo = adjust(scans, markers, edges, photogrammetry=photo, photogrammetry_datum=True)
+    by_photo = adjust(scans, markers, edges, photogrammetry=photo, options=AdjustOptions(photogrammetry_datum=True))
     R = by_scan.photogrammetry.similarity.rotation
     for o1, o2 in zip(by_scan.observations, by_photo.observations):
         np.testing.assert_allclose(R @ o2.residual_mm, o1.residual_mm, atol=1e-5)

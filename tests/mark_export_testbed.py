@@ -21,10 +21,8 @@ def save_sticker(window):
 
 def close_without_retry(window):
     """Release the window while keeping the simulated failure on disk."""
-    with pytest.MonkeyPatch.context() as cleanup:
-        if window.mark_page is not None:
-            cleanup.setattr(window.mark_page, "confirm_leave", lambda **kwargs: True)
-        assert window.close()
+    window.finish_project_close()
+    assert window.close()
 
 
 @pytest.fixture

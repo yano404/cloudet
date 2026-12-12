@@ -54,6 +54,8 @@ A **scan** is a point cloud in its exported frame. A device **position** groups 
 | Use | When to use it |
 |---|---|
 | `window.guard` | A user action that reads or edits on the GUI thread. It reports refusals at the window boundary and blocks conflicting input during an edit. |
-| `job_queue.submit` | A named background calculation started by an explicit action, such as Adjust or Compare. Results are adopted only for the requested input revisions. |
-| `job_queue.latest` | A read or calculation driven by a changing selection. Each lane holds only the newest waiting request and validates it again on delivery. |
+| `job_queue.submit` | A named calculation, such as Adjust or finding the faces of the selected overlap. The queue can report its progress, refuse a duplicate start or reuse a result for the same inputs. |
+| `job_queue.latest` | A loader or view that owns a request lane, such as the placed viewport loading points. It holds only the newest waiting request and validates the inputs again on delivery. |
 | `window.run_steps` and `WorkSequence` | An edit that waits for dependent computations or dialogs. The generator yields each worker step and resumes on the GUI thread with input ownership and revision checks. |
+
+Named calculations use the same request-lane rules as view-owned reads. Either can begin when a selection changes.

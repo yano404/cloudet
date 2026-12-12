@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from cloudet.register.face_collection import FaceSeed
 from cloudet.register.face_gap import face_gap_project
 from cloudet.register.face_sections import moving_median, point_section, step_line, thin
 from face_gap_testbed import DOWN, NORTH, sample_half_plane, compare_two_scans, sample_plane, write_placed_clouds, scene
@@ -93,7 +94,7 @@ def test_the_zoomed_view_draws_each_scans_pick_or_its_band_points(tmp_path, monk
     S = sample_half_plane(rng, 200_000, 50.0)
     write_placed_clouds(tmp_path, monkeypatch, {"ref": S, "wide": sample_plane(rng, 200_000, z=0.1),
                                           "far": sample_plane(rng, 40_000, z=0.2)})  # sparse: too few points for its own pick
-    face, gaps, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["wide", "far"])
+    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["wide", "far"])
     ref, wide, far = gaps["ref"], gaps["wide"], gaps["far"]
     assert shown_points(face, ref) == (ref.uvh, "pick") or shown_points(face, ref)[1] == "pick"
     assert len(ref.uvh) == face.n_points and shown_points(face, wide)[1] == "pick"

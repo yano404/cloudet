@@ -1,6 +1,7 @@
 """Compare two stored adjustments and describe their observations and weights."""
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -173,7 +174,7 @@ def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict
     except (ValueError, OSError) as error:
         return not_predicted, str(error)
     wl = {k: float(c["weight_scale"]) for k, c in (dl.get("classes") or {}).items()}
-    b = inp_l.adjust(lp, initial_weights=wl)
+    b = inp_l.adjust(lp, options=replace(inp_l.options(lp), initial_weights=wl))
     if cancelled is not None and cancelled():
         return [], ""
     weights = {kind: float(stats["weight_scale"]) for kind, stats in (dk.get("classes") or {}).items()}
@@ -187,11 +188,10 @@ def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict
                    if (o.scan, o.marker) == (scan, marker)), None)
         t = None
         if ob is not None and (scan, marker) not in by_obs:
-            from dataclasses import replace as dc_replace
 
             from cloudet.register.adjustment_observations import marker_observations
 
-            obs = marker_observations(dc_replace(inp_k.markers, observations=[dc_replace(ob, use=True)]),
+            obs = marker_observations(replace(inp_k.markers, observations=[replace(ob, use=True)]),
                                       {s.id for s in inp_k.scans.scans}, {s.id for s in inp_k.scans.enabled()}, None)
             if obs:
                 try:

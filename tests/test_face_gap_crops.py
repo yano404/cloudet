@@ -5,7 +5,8 @@ import pytest
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.core.picking import PickParams
 from cloudet.register.face_crops import CropCache, read_crop
-from cloudet.register.face_gap import face_gap_project
+from cloudet.register.face_collection import FaceSeed, RegionOptions
+from cloudet.register.face_gap import FaceGapOptions, face_gap_project
 from cloudet.register.face_plot import legend_entries, legend_rows
 from cloudet.register.face_sampling import band_points, pick_face
 from face_gap_testbed import DOWN, NORTH, compare_two_scans, sample_plane, write_placed_clouds, provide_pose_snapshot
@@ -162,12 +163,12 @@ def test_another_scan_sees_the_whole_face_whatever_was_read_before(tmp_path, mon
     pose = PoseCovariance(np.eye(12) * 1e-8, np.zeros(3), {"ref": 0, "other": 6},
                                {"ref": np.eye(4), "other": np.eye(4)})
     provide_pose_snapshot(monkeypatch, pose)
-    face, gaps, _info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"])
+    face, gaps, _info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["other"])
     assert list(gaps) == ["ref", "other"] and gaps["ref"].summary["points"] == "pick" and gaps["ref"].summary["n_points"] > 0
     fresh = gaps["other"]
     cache = CropCache()
     cache.get(tmp_path, "other", np.eye(4), [-370.0, 0, 0])  # an earlier pick's crop of s
-    again = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"], cache=cache)[1]["other"]
+    again = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["other"], cache=cache)[1]["other"]
     assert again.summary["n_bins"] == fresh.summary["n_bins"] > 1000
 
 
@@ -191,8 +192,8 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     real_slab = pd.read_slab  # another scan's own pick reads only a slab about P
     monkeypatch.setattr(pd, "read_slab", lambda *a, **k: reads.append(a[1]) or real_slab(*a, **k))
     display = {k: v[::100] for k, v in clouds.items()}  # 1 in 100, as decimated display points
-    face, gaps, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["near", "away"],
-                                           display=display)
+    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["near", "away"],
+                                        options=FaceGapOptions(regions=RegionOptions(display=display)))
     assert reads == ["ref", "near"]
     assert info["screen"]["near"] > 1000 and info["screen"]["away"] == 0
     assert gaps["near"].summary["median_um"] == pytest.approx(400.0, abs=5.0)
@@ -297,7 +298,7 @@ def test_the_pick_slab_holds_only_points_near_p(tmp_path, monkeypatch):
     real = face_crops.read_slab
     monkeypatch.setattr(face_crops, "read_slab", lambda *a, **k: seen.setdefault(a[1], real(*a, **k)))
     cache = CropCache()
-    face, gaps, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"], cache=cache)
+    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["other"], cache=cache)
     slab = seen["other"].registered(np.eye(4))
     assert len(slab) > 90_000 and np.abs(slab[:, 2]).max() <= 10.0  # the plate is not read
     assert "other" in face.owners and all(not k.startswith("other") for k in cache.sizes())
@@ -309,9 +310,9 @@ def test_a_face_reaching_the_cube_is_read_again_in_a_larger_cube(tmp_path, monke
     rng = np.random.default_rng(73)
     big = np.c_[rng.uniform(-1200, 1200, (900_000, 2)) * [1, 0.1], rng.normal(0, 0.01, 900_000)]
     write_placed_clouds(tmp_path, monkeypatch, {"ref": big})
-    cut, _g, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, [], max_cube_mm=1500.0)
+    cut, _g, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), [], options=FaceGapOptions(max_cube_mm=1500.0))
     assert cut.beyond and info["cube_mm"] == 1500.0
-    whole, _g, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, [])
+    whole, _g, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), [])
     assert not whole.beyond and info["cube_mm"] == 3000.0
     span = lambda f: (f.bins_i.max() - f.bins_i.min() + 1) * f.bin_mm
     assert span(whole) > 2300 > 1600 > span(cut)
@@ -323,9 +324,9 @@ def test_a_large_face_reused_is_read_in_the_cube_it_was_taken_in(tmp_path, monke
     rng = np.random.default_rng(74)
     strip = lambda n, z: np.c_[rng.uniform(-1200, 1200, (n, 2)) * [1, 0.1], rng.normal(z, 0.01, n)]
     write_placed_clouds(tmp_path, monkeypatch, {"ref": strip(900_000, 0.0), "other": strip(900_000, 0.05)})
-    first, _g, info = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, [])
+    first, _g, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), [])
     assert info["cube_mm"] == 3000.0 and first.cube_mm == 3000.0
-    later, _g, info2 = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"], face=first)
-    fresh, _g, _i = face_gap_project(tmp_path, "ref", [0, 0, 0], DOWN, NORTH, ["other"])
+    later, _g, info2 = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["other"], previous=first)
+    fresh, _g, _i = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["other"])
     assert info2["cube_mm"] == 3000.0 and len(later.bins_i) == len(fresh.bins_i)
     assert len(later.regions["other"].index) == len(fresh.regions["other"].index)

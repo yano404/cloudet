@@ -12,7 +12,7 @@ directions its information holds (as weighted in the solution: including the sha
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -309,7 +309,7 @@ def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None
     try:
         # the prior σ (every weight scale 1, no VCE): the same whatever solution is in use, and leaving an
         # observation out never makes a 1σ smaller (with VCE the others' weights rise and every 1σ shrank)
-        a = inp.adjust(params, variance_components=False)
+        a = inp.adjust(params, options=replace(inp.options(params), variance_components=False))
     except UndeterminedScans as e:
         rows = [ties(s, "not tied" if s in e.scans else "?") for s in dict.fromkeys(reps.values())]
         return PreCheck(False, str(e), rows, [], tuple(e.scans), ref)

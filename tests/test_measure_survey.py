@@ -359,7 +359,7 @@ def test_renaming_an_object_expires_the_assembly(tmp_path):
 
 def test_refitting_a_survey_uses_its_selected_recipe(linked_recipe):
     from cloudet.measure.measure_records import load_active_survey
-    from cloudet.measure.survey_workflow import refit_active_survey
+    from cloudet.measure.survey_workflow import refit_stale
     from cloudet.register.object_edits import edit_objects
 
     project, selected, _ = linked_recipe
@@ -367,7 +367,7 @@ def test_refitting_a_survey_uses_its_selected_recipe(linked_recipe):
     before = load_active_survey(project)
     edit_objects(project, "assume face error", "front", 0.05)
 
-    after = refit_active_survey(project, stale_solution=before.solution.identity)
+    after = refit_stale(project, before.solution.identity)
 
     assert after.body["assembly"]["recipe"] == before.body["assembly"]["recipe"]
     assert after.is_current

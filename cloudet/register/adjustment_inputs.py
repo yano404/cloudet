@@ -12,7 +12,7 @@ from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.data.calculation_values import registered_matching_frame
 from cloudet.data.settings import PositionRegistrationParams, RegistrationParams, with_registration_changes
-from cloudet.register.adjust import Adjustment, adjust
+from cloudet.register.adjust import AdjustOptions, Adjustment, adjust
 from cloudet.data.markers import MarkerSet, load_markers
 from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import ScanSet, load_scans
@@ -222,12 +222,18 @@ class AdjustmentInputs:
     photogrammetry_datum: bool = False
     edge_exclusions: tuple = ()  # the overlaps left out by a decision (recorded or for this run)
 
-    def adjust(self, params: RegistrationParams, **overrides) -> Adjustment:
-        kw = dict(centers=self.centers, variance_components=params.variance_components,
-                  fixed_variance=held_classes(params), photogrammetry=self.photogrammetry,
-                  photogrammetry_datum=self.photogrammetry_datum, cone_position_shifts=params.cone_position_shifts)
-        kw.update(overrides)
-        return adjust(self.scans, self.markers, self.edges, **kw)
+    def options(self, params: RegistrationParams) -> AdjustOptions:
+        """Use the project's datum and weight settings for these observations."""
+        return AdjustOptions(
+            centers=self.centers, variance_components=params.variance_components,
+            fixed_variance=held_classes(params), photogrammetry_datum=self.photogrammetry_datum,
+            cone_position_shifts=params.cone_position_shifts,
+        )
+
+    def adjust(self, params: RegistrationParams, *, options: AdjustOptions | None = None) -> Adjustment:
+        """Estimate poses from the selected observations."""
+        return adjust(self.scans, self.markers, self.edges, photogrammetry=self.photogrammetry,
+                      options=self.options(params) if options is None else options)
 
 
 def adjustment_inputs(root: str | Path, params: RegistrationParams, *,

@@ -135,7 +135,8 @@ def run_face_gap(args) -> int:
     from cloudet.data.scan_colours import scan_colour
     from cloudet.register.constants import GAP_CUBE_MM as CUBE_MM, GAP_MAX_CUBE_MM as MAX_CUBE_MM
     from cloudet.register.face_crops import CropCache
-    from cloudet.register.face_gap import face_gap_project
+    from cloudet.register.face_collection import FaceSeed, RegionOptions
+    from cloudet.register.face_gap import FaceGapOptions, face_gap_project
     from cloudet.register.face_plot import save_pictures
     from cloudet.register.face_sampling import datum_words
 
@@ -150,9 +151,11 @@ def run_face_gap(args) -> int:
             if args.screen:
                 display = _display_points(Path(args.project_dir), scans)
             t0 = time.perf_counter()
-            face, gaps, info = face_gap_project(args.project_dir, args.scan, args.at, args.view_dir, args.view_up, scans,
-                                                cache=cache, cube_mm=args.cube, display=display,
-                                                max_cube_mm=max(args.cube, MAX_CUBE_MM) if args.cube == CUBE_MM else args.cube)
+            regions = RegionOptions(cube_mm=args.cube, display=display)
+            max_cube_mm = max(args.cube, MAX_CUBE_MM) if args.cube == CUBE_MM else args.cube
+            seed = FaceSeed(args.scan, args.at, args.view_dir, args.view_up)
+            face, gaps, info = face_gap_project(args.project_dir, seed, scans, cache=cache,
+                                                options=FaceGapOptions(regions, max_cube_mm))
         dt = time.perf_counter() - t0
         colours = {s: scan_colour(s, ids) for s in gaps}
         along, at = ("v", args.col) if args.col is not None else ("u", args.row)

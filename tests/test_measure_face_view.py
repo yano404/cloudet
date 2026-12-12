@@ -160,14 +160,14 @@ def test_stale_fit_is_labelled_while_recalculating(fitted, qtbot, monkeypatch):
     window, root, _ = fitted
     window.set_workspace("register")
     edit_objects(root, "assume face error", "front", 0.05)
-    refit = face_details.refit_active_survey
+    refit = face_details.refit_stale
     allow_refit = Event()
 
     def controlled_refit(*args, **kwargs):
         assert allow_refit.wait(timeout=10)
         return refit(*args, **kwargs)
 
-    monkeypatch.setattr(face_details, "refit_active_survey", controlled_refit)
+    monkeypatch.setattr(face_details, "refit_stale", controlled_refit)
     try:
         window.set_workspace("measure")
         details = window.measure_page.faces

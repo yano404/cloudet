@@ -67,7 +67,7 @@ def _rms(v) -> float | None:
 def _cones_edges(root: Path, params, markers):
     """Transforms and per-scan pose 1σ (µm) of the adjustment from cones and
     accepted edges only."""
-    from cloudet.register.adjust import adjust
+    from cloudet.register.adjust import AdjustOptions, adjust
     from cloudet.data.markers import MarkerSet
     from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, held_classes
     from cloudet.register.overlaps import load_edges
@@ -77,8 +77,8 @@ def _cones_edges(root: Path, params, markers):
     edges = load_edges(root, scans)
     use, _status = accepted_edges(edges, params, exclusions=exclusions_for(root))
     cones = MarkerSet([o for o in markers.observations if o.kind != "sticker"], sigma_mm=markers.sigma_mm)
-    a = adjust(scans, cones, use, centers=(edges.centers if edges else None) or None,
-               variance_components=params.variance_components, fixed_variance=held_classes(params))
+    a = adjust(scans, cones, use, options=AdjustOptions(centers=(edges.centers if edges else None) or None,
+               variance_components=params.variance_components, fixed_variance=held_classes(params)))
     return a.transforms, {s: d.translation_std_max_mm * 1e3 for s, d in a.scans.items()}
 
 

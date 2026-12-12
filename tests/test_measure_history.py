@@ -11,7 +11,7 @@ from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
 from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.measure.measure_records import compare_measure_results
-from cloudet.measure.survey_workflow import refit_active_survey, run_survey
+from cloudet.measure.survey_workflow import refit_after_switch, run_survey
 from cloudet.register.solution_store import use_in_measure
 from survey_testbed import fixed_adjustment, opposing_scans_project, picked_project
 
@@ -31,9 +31,9 @@ def test_switching_back_reuses_the_explicit_recipe(tmp_path):
     original = run_survey(project, recipe_path=recipe).assembly.measurements
 
     use_in_measure(project, "s0002")
-    refit_active_survey(project, switched_to="second")
+    refit_after_switch(project, "second")
     use_in_measure(project, "s0001")
-    restored = refit_active_survey(project, switched_to="first")
+    restored = refit_after_switch(project, "first")
 
     assert restored.body["assembly"]["measurements"] == list(original)
     assert next(entry["recipe_selection"] for entry in restored.inputs if "recipe_selection" in entry) == "../inspection.json"

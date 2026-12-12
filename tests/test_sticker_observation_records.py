@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet
-from cloudet.register.adjust import adjust
+from cloudet.register.adjust import AdjustOptions, adjust
 from support import read_project_json
 from cloudet.data.markers import parse_markers_text
 from cloudet.core.se3 import apply, make_transform, so3_exp
@@ -80,15 +80,15 @@ def test_sticker_class_gets_its_own_variance_factor():
             obs.append(Observation(s, m, tuple(x), kind="sticker" if sticker else "cone",
                                    sigma_mm=0.05 if sticker else None))
     scans = ScanSet([Scan("s1", "a.ply", fixed=True), Scan("s2", "b.ply")])
-    res = adjust(scans, MarkerSet(obs, sigma_mm=0.02), variance_components=True)
+    res = adjust(scans, MarkerSet(obs, sigma_mm=0.02), options=AdjustOptions(variance_components=True))
     assert set(res.classes) == {"markers", "markers:sticker"}  # no edges: not reported
     assert res.classes["markers:sticker"].count == 20
     assert res.classes["markers:sticker"].weight_scale == pytest.approx(0.25, rel=0.6)  # (0.05/0.1)^2
     assert res.classes["markers"].weight_scale == pytest.approx(1.0, rel=0.6)
     assert {o.kind for o in res.observations} == {"cone", "sticker"}
 
-    held = adjust(scans, MarkerSet(obs, sigma_mm=0.02), variance_components=True,
-                  fixed_variance=("markers:sticker",))
+    held = adjust(scans, MarkerSet(obs, sigma_mm=0.02), options=AdjustOptions(variance_components=True,
+                  fixed_variance=("markers:sticker",)))
     assert held.classes["markers:sticker"].weight_scale == 1.0
     assert held.classes["markers:sticker"].variance_factor > 2.0
     # over-weighted stickers pull the pose; the cones absorb it

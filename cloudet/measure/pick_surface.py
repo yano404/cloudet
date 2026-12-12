@@ -15,7 +15,7 @@ from cloudet.mark.plane_picking import depth_search_radius, pick_depth_layers
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import SurveySolution, identify_adjustment
 from cloudet.register.constants import GAP_CUBE_MM, GAP_MAX_CUBE_MM, GAP_SCREEN_MIN
-from cloudet.register.face_collection import collect_face_regions
+from cloudet.register.face_collection import FaceSeed, RegionOptions, collect_face_regions
 from cloudet.register.face_crops import CropCache
 from cloudet.register.face_sampling import Face, RegionRefused
 
@@ -95,10 +95,11 @@ def collect_pick(project, surface, visible, display, direction, up, *, cancelled
     while True:
         crops.begin()
         try:
+            options = RegionOptions(cube_mm=size, display=shown, screen_min=GAP_SCREEN_MIN,
+                                    band_mm=rules.pick_same_face_mm, same_face=tolerance)
             collected = collect_face_regions(
-                project, surface.scan, surface.seed, direction, up, visible, transforms=transforms,
-                detection=detection, cache=crops, cube_mm=size, face=None, display=shown,
-                screen_min=GAP_SCREEN_MIN, band_mm=rules.pick_same_face_mm, same_face=tolerance, progress=lambda _: None,
+                project, FaceSeed(surface.scan, surface.seed, direction, up), visible,
+                transforms=transforms, detection=detection, cache=crops, options=options,
             )
         except RegionRefused as error:
             raise InvalidMeasurement(str(error)) from error

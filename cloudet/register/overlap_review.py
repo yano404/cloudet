@@ -79,7 +79,8 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     solution in the pose snapshot places them) or "alone" (the source placed by this overlap's ICP onto the target as the
     solution places it). A curved face is not reviewed (ValueError)."""
     from cloudet.register.face_crops import CropCache
-    from cloudet.register.face_gap import face_gap_project
+    from cloudet.register.face_collection import FaceSeed, RegionOptions
+    from cloudet.register.face_gap import FaceGapOptions, ReviewPlacement, face_gap_project
     from cloudet.register.overlap_faces import named_faces
 
     f = named_faces(look.found)[face_index]
@@ -98,8 +99,11 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     n = rotate_vector(Tt, np.asarray(f.normal, float))
     up = np.cross(n, [1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.cross(n, [0.0, 1.0, 0.0])
     up /= np.linalg.norm(up)
-    same_face = None if values is None else (values.same_plane_mm, values.same_plane_deg)
-    face, gaps, _info = face_gap_project(root, look.target, x, -n, up, [look.source], cache=cache,
-                                         transforms=transforms if placement == "alone" else None, progress=progress,
-                                         same_face=same_face, band_mm=band_mm, snapshot=snapshot, compute_backend=compute_backend)
+    regions = RegionOptions(band_mm=band_mm) if values is None else RegionOptions(
+        band_mm=band_mm, same_face=(values.same_plane_mm, values.same_plane_deg),
+    )
+    options = FaceGapOptions(regions=regions, compute_backend=compute_backend)
+    placed = ReviewPlacement(snapshot, transforms if placement == "alone" else None)
+    face, gaps, _info = face_gap_project(root, FaceSeed(look.target, x, -n, up), [look.source],
+                                        cache=cache, progress=progress, options=options, placement=placed)
     return face, gaps, lambda u, v: face.to_world(u, v)

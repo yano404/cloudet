@@ -12,7 +12,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import collect_pick, find_ray_surfaces
-from cloudet.measure.survey_workflow import refit_active_survey
+from cloudet.measure.survey_workflow import refit_after_edit
 
 
 @dataclass(frozen=True, eq=False)
@@ -111,7 +111,7 @@ class PickOperations:
         title = self.page.face_name(assignment.face_id)
         self.window.status(f"Measuring {title} …", workspace="measure")
         try:
-            record = yield partial(refit_active_survey, root)
+            record = yield partial(refit_after_edit, root)
         except (OSError, ValueError) as error:
             self.window.status(f"Pick saved. Measure could not finish: {error}", workspace="measure")
             return

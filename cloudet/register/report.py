@@ -161,7 +161,7 @@ def _leave_out_stickers(scans, markers, edges, centers, params, common):
     """Leave out each shared sticker and report its observations' residuals."""
     from cloudet.core.se3 import apply
     from cloudet.data.markers import MarkerSet
-    from cloudet.register.adjust import adjust
+    from cloudet.register.adjust import AdjustOptions, adjust
     from cloudet.register.adjustment_inputs import held_classes
 
     loo = []
@@ -169,8 +169,8 @@ def _leave_out_stickers(scans, markers, edges, centers, params, common):
         obs_m = [o for o in markers.observations if o.kind == "sticker" and o.use and o.marker == m and o.normal is not None]
         rest = [o for o in markers.observations if not (o.kind == "sticker" and o.marker == m)]
         try:
-            a = adjust(scans, MarkerSet(rest, sigma_mm=markers.sigma_mm), edges, centers=centers,
-                       variance_components=params.variance_components, fixed_variance=held_classes(params))
+            a = adjust(scans, MarkerSet(rest, sigma_mm=markers.sigma_mm), edges, options=AdjustOptions(centers=centers,
+                       variance_components=params.variance_components, fixed_variance=held_classes(params)))
         except ValueError as e:
             loo.append({"marker": m, "error": str(e)})
             continue
@@ -210,7 +210,7 @@ def _sticker_only_pairs(reference, scans, markers, edges, common, seen):
             sub = ScanSet([replace(scans.get(sa), fixed=True, enabled=True), replace(scans.get(sb), fixed=False, enabled=True)])
             obs = [o for o in markers.observations if o.kind == "sticker" and o.use and o.marker in mm and o.scan in (sa, sb)]
             try:
-                r = adjust(sub, MarkerSet(obs), [], centers=None)
+                r = adjust(sub, MarkerSet(obs))
             except ValueError as e:
                 pp.append({"pair": f"{sa}-{sb}", "n_stickers": len(mm), "error": str(e)})
                 continue

@@ -60,17 +60,33 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
     return SurveyRun(measured, comparisons, assembly, saved, reads)
 
 
-def refit_active_survey(project, *, stale_solution=None, switched_to=None):
-    """Update the active survey for an explicit edit, stale inputs, or an adjustment switch."""
+def refit_after_edit(project):
+    """Replace the active survey with a fit using the updated inputs."""
     with project_writer(project):
-        if switched_to is not None and active_adjustment_id(project, load_registration(project)) != switched_to:
-            raise InvalidMeasurement("The active adjustment changed before Measure could start.")
+        return _refit(project, load_active_survey(project))
+
+
+def refit_stale(project, solution):
+    """Refit an out-of-date survey if it still belongs to the same solution."""
+    with project_writer(project):
         record = load_active_survey(project)
-        if stale_solution is not None and (record is None or record.is_current or record.solution.identity != stale_solution):
+        if record is None or record.is_current or record.solution.identity != solution:
             return record
-        recipe_path = _stored_recipe(project, record) if record is not None else None
-        run_survey(project, recipe_path=recipe_path)
-        return load_active_survey(project)
+        return _refit(project, record)
+
+
+def refit_after_switch(project, solution):
+    """Refit after a solution switch while the selected adjustment is still active."""
+    with project_writer(project):
+        if active_adjustment_id(project, load_registration(project)) != solution:
+            raise InvalidMeasurement("The active adjustment changed before Measure could start.")
+        return _refit(project, load_active_survey(project))
+
+
+def _refit(project, record):
+    recipe_path = _stored_recipe(project, record) if record is not None else None
+    run_survey(project, recipe_path=recipe_path)
+    return load_active_survey(project)
 
 
 def save_survey_recipe(project, previous, recipe):

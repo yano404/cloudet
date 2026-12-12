@@ -410,7 +410,7 @@ class ProjectWindow(QMainWindow):
 
     def prepare_project_close(self) -> Callable[[], None] | None:
         """Ask how to handle edits, leaving them intact until the decision is applied."""
-        return (lambda: None) if self.mark_page is None else self.mark_page.prepare_leave(closing=True)
+        return (lambda: None) if self.mark_page is None else self.mark_page.prepare_close()
 
     def closeEvent(self, event):  # noqa: N802 (Qt's name)
         """Confirm edits before ending the current window's work."""
@@ -419,7 +419,10 @@ class ProjectWindow(QMainWindow):
 
             def confirm():
                 nonlocal accepted
-                accepted = self.mark_page.confirm_leave(closing=True)
+                complete = self.mark_page.prepare_close()
+                if complete is not None:
+                    complete()
+                    accepted = True
 
             if not self.guard(confirm) or not accepted:
                 event.ignore()

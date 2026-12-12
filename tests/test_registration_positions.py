@@ -7,7 +7,7 @@ import pytest
 
 from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
 from cloudet.data.settings import PositionRegistrationParams, RegistrationParams
-from cloudet.register.adjust import PairEdge, adjust
+from cloudet.register.adjust import AdjustOptions, PairEdge, adjust
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.register.polyworks_cones import (
@@ -85,7 +85,7 @@ def test_m1_estimates_only_eligible_cone_shift_and_marginalises_it(tmp_path):
         obs.append(Observation("moving", f"T{i}", tuple(xyz + shift)))
     ms = MarkerSet(obs, sigma_mm=.02)
     base = adjust(scans, ms, edges)
-    m1 = adjust(scans, ms, edges, cone_position_shifts=True)
+    m1 = adjust(scans, ms, edges, options=AdjustOptions(cone_position_shifts=True))
     assert set(m1.cone_shifts) == {"moving"}
     np.testing.assert_allclose(m1.cone_shifts["moving"]["b_mm"], shift, atol=1e-9)
     np.testing.assert_allclose(m1.transforms["moving"], edge, atol=1e-9)

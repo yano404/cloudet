@@ -82,9 +82,9 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
 def _test_observations(inp, used, doc, kinds, progress, cancelled):
     full = inp.adjust(used)
     w0 = {k: c.weight_scale for k, c in full.classes.items()}
-    start = dict(initial_weights=w0, initial_transforms=full.transforms)  # the same answer, sooner
-    if used.cone_position_shifts:
-        start["shift_positions"] = tuple(full.cone_shifts)  # keep the model, re-estimate every shift
+    # Restart from the full estimate and continue to estimate the same cone shifts.
+    start = replace(inp.options(used), initial_weights=w0, initial_transforms=full.transforms,
+                    shift_positions=tuple(full.cone_shifts) if used.cone_position_shifts else None)
     testable = {(o.scan, o.marker) for o in full.observations if o.test is not None}
     photo = inp.photogrammetry
     jobs = []
@@ -128,7 +128,7 @@ def _test_observations(inp, used, doc, kinds, progress, cancelled):
         if progress is not None:
             progress(f"{what} left out", step / len(jobs))
         try:
-            b = replace(inp, **rest).adjust(used, **start)
+            b = replace(inp, **rest).adjust(used, options=start)
         except ValueError:
             continue  # without it something is undetermined: not tested
         prediction = ObservationPrediction(b)

@@ -13,7 +13,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.register.adjust import adjust
+from cloudet.register.adjust import AdjustOptions, adjust
 from support import edge_prediction_test
 from cloudet.register.adjustment_observations import MarkerObservation, PhotogrammetryObservations
 from cloudet.data.scans import ScanSet
@@ -51,7 +51,7 @@ def _frames(case):
 def _adjust(case, **kw):
     # variance components off: their estimate stops within 0.1 % (D41), which would blur the comparison
     return adjust(kw.pop("scans"), case["markers"], case["edges"], photogrammetry=case["photo"],
-                  variance_components=False, **kw)
+                  options=AdjustOptions(variance_components=False, **kw))
 
 
 def _relative(a, s1, s2):

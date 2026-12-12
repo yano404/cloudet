@@ -212,20 +212,22 @@ class MarkPage(QWidget):
             return True
         return super().eventFilter(watched, event)
 
-    def confirm_leave(self, *, closing=False) -> bool:
+    def confirm_leave(self) -> bool:
         """Apply the user's decision when leaving the Mark workspace."""
-        complete = self.prepare_leave(closing=closing)
+        complete = self._prepare_save("leaving")
         if complete is None:
             return False
         complete()
         return True
 
-    def prepare_leave(self, *, closing=False) -> Callable[[], None] | None:
-        """Ask how to handle Mark changes and return the action to apply later."""
+    def prepare_close(self) -> Callable[[], None] | None:
+        """Ask how to handle Mark changes before the window closes."""
+        return self._prepare_save("closing")
+
+    def _prepare_save(self, action):
         stickers = self.stickers
         if not (self.scans_panel.has_dirty_groups() or self.sticker_recording.export_pending):
             return lambda: None
-        action = "closing" if closing else "leaving"
         message = f"Save Mark changes before {action}?"
         buttons = QMessageBox.Save | QMessageBox.Cancel
         if self.sticker_recording.export_pending:

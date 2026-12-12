@@ -87,13 +87,15 @@ def _perfect_photogrammetry_pose(root: Path, params) -> PoseCovariance | None:
     (its covariance ×1e-6, held), or None when it uses none, by adjusting again (as the adjustment in
     use). Not used by the reports any more (they read the covariance saved with the adjustment,
     photo_share.py); kept as the independent reference the tests compare that with."""
-    from cloudet.register.adjustment_inputs import held_classes, inputs_in_use
+    from cloudet.register.adjustment_inputs import inputs_in_use
 
     used, inp = inputs_in_use(root, params)
     if inp.photogrammetry is None:
         return None
     perfect = replace(inp.photogrammetry, covariance=inp.photogrammetry.covariance * 1e-6)
-    a = inp.adjust(used, photogrammetry=perfect, fixed_variance=tuple(held_classes(used)) + ("photogrammetry",))
+    options = inp.options(used)
+    held = (*options.fixed_variance, "photogrammetry")
+    a = replace(inp, photogrammetry=perfect).adjust(used, options=replace(options, fixed_variance=held))
     return PoseCovariance(a.covariance, a.origin, a.scan_columns, a.transforms)
 
 

@@ -16,7 +16,7 @@ from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.face_residuals import read_face_residuals
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey
 from cloudet.measure.review_sources import review_sources
-from cloudet.measure.survey_workflow import refit_active_survey
+from cloudet.measure.survey_workflow import refit_after_edit, refit_after_switch, refit_stale
 from cloudet.register.object_edits import edit_objects
 
 
@@ -145,7 +145,7 @@ class FaceDetails:
 
     def _switch_steps(self, root, identity, previous, change, kept):
         try:
-            record = yield partial(refit_active_survey, root, switched_to=identity)
+            record = yield partial(refit_after_switch, root, identity)
         except (OSError, ValueError) as error:
             message = f"Measure could not finish: {error}"
             self.page.show_solution_notice(f"{change}\n{message}")
@@ -164,7 +164,7 @@ class FaceDetails:
 
     def _refit_stale_steps(self, root, identity):
         try:
-            record = yield partial(refit_active_survey, root, stale_solution=identity)
+            record = yield partial(refit_stale, root, identity)
         except (OSError, ValueError) as error:
             self.window.status(f"Measure could not recalculate: {error}", workspace="measure")
             return
@@ -232,7 +232,7 @@ class FaceDetails:
             return
         self.page.apply_objects(objects, refitting=True)
         try:
-            record = yield partial(refit_active_survey, root)
+            record = yield partial(refit_after_edit, root)
         except (OSError, ValueError) as error:
             self.window.status(f"Assumption saved. Measure could not finish: {error}", workspace="measure")
             return

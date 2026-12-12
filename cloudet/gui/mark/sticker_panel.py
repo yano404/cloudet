@@ -195,7 +195,7 @@ class StickerPanel:
             box.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
             if box.exec() != QMessageBox.Save:
                 return
-            self.save_all_scans(markers=False)  # the export writes them below, after asking
+            self._show_saved_groups(self._save_groups())
         self.refresh_marker_rows(reload_disk=True)
         preview = self._export_preview()
         rows, merged = preview.rows, preview.merged
@@ -241,25 +241,30 @@ class StickerPanel:
         """Measure the current scan's stickers without holding up the window."""
         self.page.run_mark_operation(measure_points(self.page, lambda: self.refresh_marker_rows()))
 
-    def save_all_scans(self, *, markers=True):
-        """Save the groups and display the outcome of their sticker export."""
+    def save_all_scans(self):
+        """Save the groups and publish any pending sticker observations."""
+        saved = self._save_groups()
         recording = self.page.sticker_recording
+        if not recording.export_pending:
+            self._show_saved_groups(saved)
+            return
         try:
-            saved = recording.save_groups(self.page.window().project_state.mark)
+            note = self._write_markers()
+        except (OSError, ValueError) as error:
+            raise UserError(f"Sticker export still pending (registration/markers.json): {error}") from error
+        if message := pending_export_message(recording.root):
+            raise UserError(message)
+        self.page.window().status(note, workspace="mark")
+
+    def _save_groups(self):
+        try:
+            return self.page.sticker_recording.save_groups(self.page.window().project_state.mark)
         finally:
             self.page.groups_panel.sync_action_states()
-        if markers and recording.export_pending:
-            try:
-                note = self._write_markers()
-            except (OSError, ValueError) as error:
-                raise UserError(f"Sticker export still pending (registration/markers.json): {error}") from error
-            if message := pending_export_message(recording.root):
-                raise UserError(message)
-            self.page.window().status(note, workspace="mark")
-        elif saved:
-            self.page.window().status(f"saved scans: {', '.join(saved)}", workspace="mark")
-        else:
-            self.page.window().status("nothing to save", workspace="mark")
+
+    def _show_saved_groups(self, saved):
+        message = f"saved scans: {', '.join(saved)}" if saved else "nothing to save"
+        self.page.window().status(message, workspace="mark")
 
     def _export_preview(self):
         options = StickerExportOptions(
