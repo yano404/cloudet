@@ -15,7 +15,7 @@ from cloudet.gui.mark.face_layout import FacePane
 from cloudet.gui.mark.face_map_cache import (
     FaceMapCache, FaceMapRequest, FaceMapSettings, NO_CLOUD, PLANE_NO_MAP, ResidualMapUnavailable,
 )
-from cloudet.gui.mark.face_plots import FacePlots, RegionOverlay
+from cloudet.gui.common.residual_plots import ResidualPlots, RegionOverlay
 from cloudet.gui.mark.marker_tools import MarkerTools
 
 
@@ -74,7 +74,7 @@ class Face(QObject):
         dock.setObjectName("dockFace")
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         dock.setStyleSheet(UI_STYLE)
-        self.plots = FacePlots(self.apply_map_region, self.click_map, FaceMapSettings().range_mm)
+        self.plots = ResidualPlots(self.apply_map_region, self.click_map, FaceMapSettings().range_mm)
         self.regions = RegionOverlay(self.map_plot, self.apply_map_region)
         self.uv_meta_label = QLabel("Fit a plane to see residuals.")
         self.uv_meta_label.setObjectName("muted")

@@ -5,12 +5,14 @@ from collections import defaultdict, deque
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QTabWidget, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.probability_marks import test_colour
-from cloudet.gui.common.tree_updates import current_tree_key, rebuild_tree, select_tree_key
+from cloudet.gui.common.tree_updates import (
+    append_tree_row, current_tree_key, expand_tree_parents, rebuild_tree, select_tree_key,
+)
 from cloudet.measure.review_sources import review_sources
 
 
@@ -83,32 +85,21 @@ class MeasureBrowser(QTabWidget):
             unassigned = self._row(("unassigned",), "Unassigned", str(len(objects.unassigned)))
             for face in objects.unassigned:
                 self._face(unassigned, face)
-        self._reveal(self.items.get(selection))
+        expand_tree_parents(self.items.get(selection))
         if select_tree_key(self.tree, self.items, selection) is None:
             self.selected(None)
-
-    @staticmethod
-    def _reveal(item):
-        while item is not None and item.parent() is not None:
-            item = item.parent()
-            item.setExpanded(True)
 
     def choose_face(self, face_id):
         """Select and reveal a face after an edit or a Pick."""
         item = self.items.get(("face", face_id))
-        self._reveal(item)
+        expand_tree_parents(item)
         if item is not None:
             self.tree.setCurrentItem(item)
             self.tree.scrollToItem(item)
 
     def _row(self, key, title, flag="", *, parent=None):
-        item = QTreeWidgetItem([title, flag])
+        item = append_tree_row(self.tree, [title, flag], key, parent=parent)
         item.setToolTip(0, title)
-        item.setData(0, Qt.UserRole, key)
-        if parent is None:
-            self.tree.addTopLevelItem(item)
-        else:
-            parent.addChild(item)
         self.items[key] = item
         return item
 

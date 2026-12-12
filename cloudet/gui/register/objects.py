@@ -32,7 +32,9 @@ from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.scene_content import (
     CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR,
 )
-from cloudet.gui.common.tree_updates import clear_tree, current_tree_key, rebuild_tree, select_tree_key
+from cloudet.gui.common.tree_updates import (
+    append_tree_row, clear_tree, current_tree_key, rebuild_tree, select_tree_key,
+)
 from cloudet.gui.register.objects_ops import proposal_flag, proposal_text
 from cloudet.gui.register.observation_rows import photo_sigma
 from cloudet.register import reference_points
@@ -184,8 +186,7 @@ class ObjectsTab(ObjectActions):
                 self.levels[node.proposal['face']] = node.proposal
                 old = proposal_words(node.proposal)[0]
                 info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
-            item = QTreeWidgetItem([node.label, info])
-            item.setData(0, Qt.UserRole, node.data)
+            item = append_tree_row(t, [node.label, info], node.data, parent=parent)
             set_scan_dot(item, node.scan, self.window.placed_view.colour)
             item.setToolTip(0, node.tip or node.label)
             item.setToolTip(1, node.tip or info)
@@ -193,7 +194,6 @@ class ObjectsTab(ObjectActions):
             if colour is not None:
                 for c in (0, 1):
                     item.setForeground(c, QBrush(colour))
-            (parent.addChild(item) if parent is not None else t.addTopLevelItem(item))
             if node.data is not None:
                 self.items.setdefault(tuple(node.data), item)
             for ch in node.children:

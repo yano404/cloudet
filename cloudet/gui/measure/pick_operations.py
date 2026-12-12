@@ -8,6 +8,7 @@ import numpy as np
 
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION
 from cloudet.core.array_backend import resolve_compute_backend
+from cloudet.gui.common.depth_candidates import DepthCandidates
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.measure.pick_assignment import save_pick
@@ -45,8 +46,7 @@ class PickOperations:
         self.window = page.window
         self.controls = page.next_pick
         self.view = None
-        self.surfaces = ()
-        self.index = 0
+        self.candidates = DepthCandidates()
         self.controls.back.clicked.connect(lambda: self.cycle(-1))
         self.controls.forward.clicked.connect(lambda: self.cycle(1))
         self.window.keys.add_view_keys("measure", self.window.view3d.plotter,
@@ -54,8 +54,8 @@ class PickOperations:
 
     def cycle(self, step):
         """Choose which surface the next Pick will add from the same ray."""
-        self.index = max(0, min(self.index + step, len(self.surfaces) - 1))
-        self.controls.show_depth(self.index, len(self.surfaces))
+        self.candidates = self.candidates.step(step)
+        self.controls.show_depth(self.candidates.index, len(self.candidates.layers))
 
     def start(self):
         """Read the active viewport and begin one input-owning Pick."""
@@ -84,15 +84,15 @@ class PickOperations:
         ray, root = view.ray, view.root
         try:
             if not view.matches(self.view):
-                self.surfaces = yield partial(find_ray_surfaces, view.display, view.poses, ray.origin,
-                                              ray.direction, view.radius_mm)
-                self.index = 0
+                surfaces = yield partial(find_ray_surfaces, view.display, view.poses, ray.origin,
+                                         ray.direction, view.radius_mm)
+                self.candidates = DepthCandidates(tuple(surfaces))
             self.view = view
-            self.controls.show_depth(self.index, len(self.surfaces))
-            if not self.surfaces:
+            self.controls.show_depth(self.candidates.index, len(self.candidates.layers))
+            surface = self.candidates.current
+            if surface is None:
                 self.window.status("No surface under the pointer.", workspace="measure")
                 return
-            surface = self.surfaces[self.index]
             self.window.status("Reading nearby points in the visible scans …", workspace="measure")
             picked = yield partial(collect_pick, root, surface, tuple(view.display), view.display, ray.direction,
                                    ray.up, cancelled=lambda: self.window.closed, compute_backend=view.compute_backend)

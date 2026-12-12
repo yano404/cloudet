@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QTreeWidget
+from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
 
 
 def clear_tree(tree: QTreeWidget) -> None:
@@ -50,3 +50,21 @@ def restore_selected_rows(items, keys):
     for key in keys:
         if key in items:
             items[key].setSelected(True)
+
+
+def append_tree_row(tree, columns, key, *, parent=None):
+    """Insert a row with a stable key, under its parent or at the root."""
+    item = QTreeWidgetItem(columns)
+    item.setData(0, Qt.UserRole, key)
+    if parent is None:
+        tree.addTopLevelItem(item)
+    else:
+        parent.addChild(item)
+    return item
+
+
+def expand_tree_parents(item):
+    """Reveal an item by opening its enclosing rows."""
+    while item is not None and item.parent() is not None:
+        item = item.parent()
+        item.setExpanded(True)

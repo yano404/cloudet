@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVB
 from cloudet.register.face_plot import legend_entries
 from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 
-from .review_view import ReviewView
+from cloudet.gui.common.review_view import ReviewView
 
 __all__ = ["FaceReviewView"]
 

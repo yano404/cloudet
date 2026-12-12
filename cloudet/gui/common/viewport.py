@@ -123,6 +123,19 @@ class View3D(QWidget):
             self.plotter.enable_point_picking(callback=picker, show_message=False, use_picker=True,
                                               show_point=False, tolerance=0.01)
 
+    def ray_through(self, world):
+        """Return the camera ray through a picked point, for hit-based tools."""
+        state = self.camera_state()
+        if state is None:
+            return None
+        eye, target, up = (np.asarray(vector, dtype=np.float64) for vector in state.position)
+        direction = np.asarray(world, dtype=np.float64) - eye
+        length = float(np.linalg.norm(direction))
+        if length == 0.0:
+            direction = target - eye
+            length = float(np.linalg.norm(direction)) or 1.0
+        return PointerRay(eye, direction / length, up)
+
     def pointer_ray(self):
         """Get the camera ray under the current pointer, including parallel views."""
         plotter = self.plotter

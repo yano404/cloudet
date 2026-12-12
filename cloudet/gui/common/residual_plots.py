@@ -6,7 +6,7 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF, QSignalBlocker, Qt
 
-from cloudet.gui.mark.uv_plot import UVSelectViewBox, rdbu_r_colormap
+from .uv_plot import UVSelectViewBox, rdbu_r_colormap
 
 
 def _compact_title(plot):
@@ -15,7 +15,7 @@ def _compact_title(plot):
     plot.layout.setRowFixedHeight(0, 18)
 
 
-class FacePlots:
+class ResidualPlots:
     """Present a map and a histogram without reading the Mark edit model."""
 
     def __init__(self, apply_region, click_map, half_range_mm):

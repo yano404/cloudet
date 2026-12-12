@@ -11,6 +11,7 @@ import numpy as np
 
 from cloudet.core.plane import mad_sigma
 from cloudet.data.schema import plane_from_json
+from cloudet.gui.common.depth_candidates import DepthCandidates
 from cloudet.gui.common.errors import UserError
 from cloudet.mark.plane_fitting import fit_plane, separate_planes
 from cloudet.mark.plane_picking import DepthLayer, pick_depth_layers, pick_mark_plane
@@ -46,8 +47,7 @@ def _fit_detail(fit: dict) -> str:
 @dataclass(frozen=True)
 class _PickRay:
     raw_hit: np.ndarray
-    layers: tuple[DepthLayer, ...]
-    selected_index: int = 0
+    candidates: DepthCandidates[DepthLayer]
     replacement_plane: int | None = None
 
 
@@ -66,28 +66,13 @@ class PlaneActions:
         self._pick_ray = None
         self.view.show_depth((), 0)
 
-    def camera_ray_through(self, world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Return (camera_origin, unit direction toward ``world``)."""
-        state = self.page.window().view3d.camera_state()
-        if state is None:
-            raise UserError("3D view not available")
-        camera = state.position
-        origin = np.asarray(camera[0], dtype=np.float64)
-        world = np.asarray(world, dtype=np.float64)
-        direction = world - origin
-        direction_length = float(np.linalg.norm(direction))
-        if direction_length == 0.0:
-            # Fallback: camera look direction.
-            focus = np.asarray(camera[1], dtype=np.float64)
-            direction = focus - origin
-            direction_length = float(np.linalg.norm(direction)) or 1.0
-        return origin, direction / direction_length
-
     def _pick_layer_computation(self, world: np.ndarray):
-        origin, direction = self.camera_ray_through(world)
+        ray = self.page.window().view3d.ray_through(world)
+        if ray is None:
+            raise UserError("3D view not available")
         display = self.cloud.prepare_display_points()
         pick_radius = self.page.state.settings.detection.local_radius_mm
-        return lambda: pick_depth_layers(display, world, origin, direction, pick_radius)
+        return lambda: pick_depth_layers(display, world, ray.origin, ray.direction, pick_radius)
 
     def pick_point(self, picked_point, *_):
         """Anchor Mark's depth candidates at a picker hit on the open scan.
@@ -110,7 +95,7 @@ class PlaneActions:
             layers = yield self._pick_layer_computation(world)
         else:
             layers = (DepthLayer(world, 0.0, 1),)
-        self._pick_ray = _PickRay(world, layers)
+        self._pick_ray = _PickRay(world, DepthCandidates(tuple(layers)))
         yield from self._extract_at_current_layer(replacing=False, wall_t0=wall_t0)
 
     def cycle_pick_depth(self, delta: int):
@@ -118,27 +103,28 @@ class PlaneActions:
         ray = self._pick_ray
         if ray is None:
             raise UserError("no depth candidates — press P to pick first")
-        count = len(ray.layers)
+        count = len(ray.candidates.layers)
         if count == 1:
             raise UserError("only one surface on the view ray — nothing to step with < >")
-        selected = int(np.clip(ray.selected_index + delta, 0, count - 1))
-        if selected == ray.selected_index:
+        candidates = ray.candidates.step(delta)
+        if candidates is ray.candidates:
             raise UserError(
                 f"already at the {'nearest' if delta < 0 else 'farthest'} surface ({count} candidates)"
             )
-        self._pick_ray = replace(ray, selected_index=selected)
+        self._pick_ray = replace(ray, candidates=candidates)
         self.page.run_mark_operation(self._extract_at_current_layer(replacing=True))
 
     def _extract_at_current_layer(self, *, replacing: bool, wall_t0: float | None = None):
         flow_t0 = wall_t0 if wall_t0 is not None else time.perf_counter()
         ray = self._pick_ray
-        self.view.show_depth(ray.layers, ray.selected_index)
-        world = np.asarray(ray.layers[ray.selected_index].seed, dtype=np.float64).reshape(3)
-        depth_tag = f"surface {ray.selected_index + 1}/{len(ray.layers)}"
+        candidates = ray.candidates
+        self.view.show_depth(candidates.layers, candidates.index)
+        world = np.asarray(candidates.current.seed, dtype=np.float64).reshape(3)
+        depth_tag = f"surface {candidates.index + 1}/{len(candidates.layers)}"
         move_mm = float(np.linalg.norm(world - ray.raw_hit))
         if move_mm > 1.0:
             depth_tag += f", snapped {move_mm:.0f} mm nearer"
-        if len(ray.layers) > 1:
+        if len(candidates.layers) > 1:
             depth_tag += " (> farther / < nearer)"
 
         # Depth cycling replaces the plane this Pick made, without consuming an ID.
