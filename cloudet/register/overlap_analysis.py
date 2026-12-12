@@ -76,11 +76,6 @@ def _canonical(n: np.ndarray) -> np.ndarray:
     return n if n[k] >= 0 else -n
 
 
-def _plane(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    c = pts.mean(axis=0)
-    _, _, vt = np.linalg.svd(pts - c, full_matrices=False)
-    return c, _canonical(vt[2])
-
 
 _NEIGHBOURS = np.array(np.meshgrid([-1, 0, 1], [-1, 0, 1], [-1, 0, 1], indexing="ij")).reshape(3, -1).T
 

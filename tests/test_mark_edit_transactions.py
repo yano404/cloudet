@@ -194,7 +194,8 @@ def test_random_sequences_keep_invariants(seed):
         elif op == "save":
             m.save()
         elif op == "save_all":
-            m.save_all()
+            for scan in m.dirty_sids():
+                m.save(scan)
         elif op == "discard":
             m.discard(rng.choice("abc"))
         elif op == "merge" and len(m.doc().ids) >= 2:

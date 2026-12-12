@@ -24,7 +24,7 @@ def crossed_marker_views(mark_window, qapp, qtbot, monkeypatch):
 
     from PySide6.QtCore import Qt
 
-    from cloudet.gui.mark import face_markers
+    from cloudet.gui.mark import plane_markers
 
     page = mark_window.mark_page
     model = mark_window.project_state.mark
@@ -50,7 +50,7 @@ def crossed_marker_views(mark_window, qapp, qtbot, monkeypatch):
         fit["circles"] = [circle]
         model.update_plane(plane_id, fit=fit)
 
-    monkeypatch.setattr(face_markers, "_compute_views", compute)
+    monkeypatch.setattr(plane_markers, "_compute_views", compute)
     try:
         model.select(first, "plane", 0)
         put_marker(first, "FIRST")
@@ -102,7 +102,7 @@ def saved_marker_face(qtbot, mark_window):
     circles = [{"circle_index": index, "name": f"S{index}", "center": [1000, 40 + 15 * index, 60],
                 "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100, "reasons": ["circular_feature"]} for index in range(4)]
     group = fitted_face(qtbot, page, circles)
-    mark_window.project_state.mark.save_all()
+    mark_window.project_state.mark.save()
     table = page.face.face_markers
     qtbot.waitUntil(lambda: table.rowCount() == len(circles))
     return page, table, group

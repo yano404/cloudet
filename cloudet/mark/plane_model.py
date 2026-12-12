@@ -129,10 +129,6 @@ class ProjectModel:
         d = self.doc(sid)
         return () if d is None else d.planes
 
-    def loaded_planes(self, sid: str) -> tuple[PlaneRegion, ...]:
-        """Planes of ``sid``, read from the repository first if unread (no edit)."""
-        return self._require(sid).planes
-
     def summaries(self, sid: str) -> tuple[PlaneSummary, ...]:
         """Preview of ``sid``: its edit state if loaded, else what the repository holds."""
         d = self._docs.get(sid)
@@ -168,13 +164,6 @@ class ProjectModel:
             self._require(sid)
             self._open = sid
             self._touch("opened", sid)
-
-    def close_scan(self) -> None:
-        """No scan open. Its edits stay in the model."""
-        with self._command():
-            if self._open is not None:
-                self._touch("opened", self._open)
-            self._open = None
 
     def add_plane(
         self,
@@ -311,13 +300,6 @@ class ProjectModel:
         if partial is not None:
             raise partial
         return True
-
-    def save_all(self) -> list[str]:
-        """Save every dirty scan and return the saved IDs.
-
-        Scans saved before a failure stay saved; the error propagates.
-        """
-        return [sid for sid in self.dirty_sids() if self.save(sid)]
 
     def discard(self, sid: str | None = None) -> None:
         """Drop edits of ``sid``. A closed scan becomes unread; the open scan reloads."""

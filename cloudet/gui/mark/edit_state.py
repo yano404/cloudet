@@ -142,11 +142,6 @@ class MarkEdits:
         """The focused circle, if that kind of entity is selected."""
         return self.circle_index if self.focus_kind == "circle" else None
 
-    def unsaved_scan_ids(self) -> list[str]:
-        """Scans whose planes differ from disk."""
-        model = self.project.mark
-        return [] if model is None else model.dirty_sids()
-
     def get_plane(self, gid):
         for g in self.planes:
             if g["id"] == gid:

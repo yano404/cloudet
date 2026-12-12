@@ -265,7 +265,10 @@ def test_redrawing_the_current_overlap_keeps_its_section_lines(reviewed_overlap)
     window, _ = reviewed_overlap
     window.placed_view.redraw()
     if window.view3d.plotter is not None:
-        assert len(window.view3d.scene.section_actors) == 2
+        names = window.view3d.plotter.renderer.actors
+        assert {name for name in names if name.startswith("scene:('section',")} == {
+            "scene:('section', 0)", "scene:('section', 1)",
+        }
 
 
 @pytest.fixture

@@ -106,20 +106,16 @@ class _ConnectionsDiagram(QWidget):
     def is_weakest(self, edge):
         return frozenset((edge.source, edge.target)) == self._weakest
 
-    def _points(self):
+    def node_positions(self):
+        """Locate each labeled scan in the connection diagram."""
         radius_x = max(1, self.width() / 2 - GRAPH_MARGIN_PX)
         radius_y = max(1, self.height() / 2 - GRAPH_MARGIN_PX)
         angles = ((name, tau * index / len(self._nodes)) for index, name in enumerate(self._nodes))
         return {name: QPointF(self.width() / 2 + radius_x * cos(angle),
                               self.height() / 2 + radius_y * sin(angle)) for name, angle in angles}
 
-    def line_midpoint(self, pair):
-        """Locate the middle of a connection in the current drawing."""
-        points = self._points()
-        return (points[pair[0]] + points[pair[1]]) / 2
-
     def paintEvent(self, _event):  # noqa: N802 (Qt)
-        points = self._points()
+        points = self.node_positions()
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.Antialiasing)
@@ -154,7 +150,7 @@ class _ConnectionsDiagram(QWidget):
         if (not self.isEnabled() or pressed is None or event.button() != Qt.LeftButton or not self.edges
                 or (position - pressed).manhattanLength() > CLICK_MOVEMENT_PIXELS):
             return super().mouseReleaseEvent(event)
-        points = self._points()
+        points = self.node_positions()
         choices = [(_distance_squared(position, points[edge.source], points[edge.target]), edge.source, edge.target)
                    for edge in self.edges.values()]
         distance, source, target = min(choices)

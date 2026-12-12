@@ -291,18 +291,6 @@ class RigidFrame:
     def apply_line(self, line: Line) -> Line:
         return Line(self.apply_points(line.point), self.apply_direction(line.direction))
 
-    def relabel(self, old_id: str, new_id: str) -> "RigidFrame":
-        return RigidFrame(
-            origin=self.origin,
-            rotation=self.rotation,
-            axis_id=new_id if self.axis_id == old_id else self.axis_id,
-            origin_id=new_id if self.origin_id == old_id else self.origin_id,
-            flip_z=self.flip_z,
-            yaw_id=new_id if self.yaw_id == old_id else self.yaw_id,
-            yaw_kind=self.yaw_kind,
-            yaw_to=self.yaw_to,
-        )
-
     def to_dict(self) -> dict:
         out = {
             "kind": "aligned",

@@ -25,7 +25,7 @@ def fitted_face(qtbot, host, circles=()):
              "threshold_mm": 0.5, "status": "ok", "n_points": 1600}
     gid = host.window().project_state.mark.add_plane(np.arange(1600), fit={"plane": plane, "circles": list(circles)})
     host.window().project_state.mark.select(gid, "plane", 0)
-    host.face.run_pending_uv()
+    host.face.show_uv_for_selection()
     wait_for_result(qtbot, lambda: host.face.has_current_map, timeout=30_000)
     return gid
 
@@ -92,7 +92,7 @@ class FaceTrial:
         """Choose a plane via the Browser."""
         identifier = self.plane_id if identifier is None else identifier
         self.mark.browser.tree.setCurrentItem(tree_row(self.mark.browser.tree, ("plane", identifier)))
-        self.view.run_pending_uv()
+        self.view.show_uv_for_selection()
 
     def wait_for_map(self):
         """Wait for the selected face's map to be available."""

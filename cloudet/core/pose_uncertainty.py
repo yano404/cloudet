@@ -183,11 +183,6 @@ class RegisteredPlane:
     fit_var_mm2: float
     d: float
 
-    @property
-    def plane_array(self) -> np.ndarray:
-        """``[nx, ny, nz, d]`` with ``n · x + d = 0``."""
-        return np.array([*self.normal, self.d], dtype=np.float64)
-
 
 def register_plane(
     obs: PlaneObservation,

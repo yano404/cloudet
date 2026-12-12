@@ -16,8 +16,6 @@ from cloudet.data.mark_planes.fit_records import fit_summary_record
 log = logging.getLogger(__name__)
 
 
-
-
 ENTITY_KINDS = ("plane", "circle")
 
 
@@ -129,12 +127,6 @@ def entity_indices(fit: Mapping | None, kind: str) -> list[int]:
     return [int(e.get(key, k)) for k, e in enumerate(entity_list(fit, kind))]
 
 
-_PLANE_FIELDS = ("id", "name", "indices", "clicked", "coarse_plane", "fit")
-
-
-_VIEW_KEYS = ("visible", "color")
-
-
 @dataclass(frozen=True, eq=False)
 class PlaneRegion:
     """One picked plane. ``extras`` holds GUI-only values that are never saved."""
@@ -156,20 +148,6 @@ class PlaneRegion:
         set_(self, "coarse_plane", _opt_array(self.coarse_plane, np.float64))
         set_(self, "fit", freeze(self.fit) if self.fit else None)
         set_(self, "extras", freeze(dict(self.extras or {})))
-
-    @classmethod
-    def from_dict(cls, g: Mapping) -> PlaneRegion:
-        """From a GUI plane dict; unknown keys go to ``extras``, view keys are dropped."""
-        extras = {k: v for k, v in g.items() if k not in _PLANE_FIELDS and k not in _VIEW_KEYS}
-        return cls(
-            id=g["id"],
-            name=g.get("name", f"p{g['id']}"),
-            indices=g.get("indices", np.zeros(0, dtype=np.int64)),
-            clicked=g.get("clicked"),
-            coarse_plane=g.get("coarse_plane"),
-            fit=g.get("fit"),
-            extras=extras,
-        )
 
     def to_dict(self) -> dict:
         """Mutable GUI-style dict (fit thawed; arrays stay read-only)."""

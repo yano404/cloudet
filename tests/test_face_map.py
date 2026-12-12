@@ -6,7 +6,7 @@ from threading import Event, get_ident
 import numpy as np
 import pytest
 
-from cloudet.gui.mark import face_map_cache
+from cloudet.gui.mark import plane_map_cache
 from mark_face_testbed import STICKERS, make_face, sticker_face
 
 
@@ -16,13 +16,13 @@ pytestmark = pytest.mark.rendering
 def test_map_generation_does_not_run_in_the_selection_event(make_face, monkeypatch):
     ui_thread = get_ident()
     workers = []
-    calculate = face_map_cache.plane_uv_data
+    calculate = plane_map_cache.plane_uv_data
 
     def observe(*args, **kwargs):
         workers.append(get_ident())
         return calculate(*args, **kwargs)
 
-    monkeypatch.setattr(face_map_cache, "plane_uv_data", observe)
+    monkeypatch.setattr(plane_map_cache, "plane_uv_data", observe)
     make_face(sticker_face([]))
     assert len(workers) == 1
     assert workers[0] != ui_thread
@@ -30,13 +30,13 @@ def test_map_generation_does_not_run_in_the_selection_event(make_face, monkeypat
 
 def test_unchanged_face_reuses_the_map(make_face, monkeypatch):
     calls = []
-    calculate = face_map_cache.plane_uv_data
+    calculate = plane_map_cache.plane_uv_data
 
     def observe(*args, **kwargs):
         calls.append(True)
         return calculate(*args, **kwargs)
 
-    monkeypatch.setattr(face_map_cache, "plane_uv_data", observe)
+    monkeypatch.setattr(plane_map_cache, "plane_uv_data", observe)
     trial = make_face(sticker_face([]))
     original = trial.mark.face.data["uv"]
     trial.choose_plane()
@@ -52,7 +52,7 @@ def test_a_failed_map_is_reported_once_for_the_same_inputs(make_face, qtbot, mon
         calls.append(True)
         raise ValueError("test map failure")
 
-    monkeypatch.setattr(face_map_cache, "plane_uv_data", fail)
+    monkeypatch.setattr(plane_map_cache, "plane_uv_data", fail)
     trial = make_face(sticker_face([]), wait=False)
     qtbot.waitUntil(lambda: "Residual map failed" in trial.view.uv_meta_label.text())
     assert str(ui_errors.expect("residual map", ValueError)) == "test map failure"
@@ -72,7 +72,7 @@ def test_map_band_includes_points_above_the_plane_inliers(make_face):
 def hold_region(monkeypatch):
     started, release = Event(), Event()
     requests = []
-    region_request = face_map_cache.FaceMapCache.region_request
+    region_request = plane_map_cache.PlaneMapCache.region_request
 
     def hold(cache, *args):
         compute = region_request(cache, *args)
@@ -85,7 +85,7 @@ def hold_region(monkeypatch):
 
         return read
 
-    monkeypatch.setattr(face_map_cache.FaceMapCache, "region_request", hold)
+    monkeypatch.setattr(plane_map_cache.PlaneMapCache, "region_request", hold)
     yield started, release, requests
     release.set()
 
@@ -129,7 +129,7 @@ def test_display_range_changes_the_histogram_threshold(make_face, qtbot):
 
 def test_map_ignores_region_input_while_the_new_map_is_pending(make_face, qtbot, monkeypatch):
     trial = make_face(sticker_face([]))
-    calculate = face_map_cache.plane_uv_data
+    calculate = plane_map_cache.plane_uv_data
     started, release = Event(), Event()
 
     def wait_for_release(*args, **kwargs):
@@ -137,7 +137,7 @@ def test_map_ignores_region_input_while_the_new_map_is_pending(make_face, qtbot,
         assert release.wait(10), "test did not release the map calculation"
         return calculate(*args, **kwargs)
 
-    monkeypatch.setattr(face_map_cache, "plane_uv_data", wait_for_release)
+    monkeypatch.setattr(plane_map_cache, "plane_uv_data", wait_for_release)
     trial.view.display.range_um.setValue(200.)
     try:
         qtbot.waitUntil(started.is_set)
@@ -191,7 +191,7 @@ def test_retry_of_a_failed_map_keeps_the_refit_axes(make_face, qtbot, monkeypatc
         raise RuntimeError("test retry")
 
     with monkeypatch.context() as patch:
-        patch.setattr(face_map_cache, "plane_uv_data", unavailable)
+        patch.setattr(plane_map_cache, "plane_uv_data", unavailable)
         trial.view.display.range_um.setValue(200.)
         qtbot.waitUntil(lambda: "test retry" in trial.messages[-1])
         ui_errors.expect(kind=RuntimeError)
@@ -230,7 +230,7 @@ def test_map_key_changes_with_each_input(make_face, input_name, monkeypatch):
 
 
 def test_reselecting_a_face_does_not_start_a_second_pending_map(make_face, qtbot, monkeypatch):
-    calculate = face_map_cache.plane_uv_data
+    calculate = plane_map_cache.plane_uv_data
     entered, release = Event(), Event()
     calls = []
 
@@ -240,7 +240,7 @@ def test_reselecting_a_face_does_not_start_a_second_pending_map(make_face, qtbot
         assert release.wait(10), "test did not release the map calculation"
         return calculate(*args, **kwargs)
 
-    monkeypatch.setattr(face_map_cache, "plane_uv_data", block_first_request)
+    monkeypatch.setattr(plane_map_cache, "plane_uv_data", block_first_request)
     trial = make_face(sticker_face([]), wait=False)
     try:
         qtbot.waitUntil(entered.is_set)
@@ -252,7 +252,7 @@ def test_reselecting_a_face_does_not_start_a_second_pending_map(make_face, qtbot
 
 
 def test_closing_drops_the_waiting_map_request(make_face, qtbot, monkeypatch):
-    calculate = face_map_cache.plane_uv_data
+    calculate = plane_map_cache.plane_uv_data
     entered, release = Event(), Event()
     calls = []
 
@@ -262,7 +262,7 @@ def test_closing_drops_the_waiting_map_request(make_face, qtbot, monkeypatch):
         assert release.wait(10), "test did not release the map calculation"
         return calculate(*args, **kwargs)
 
-    monkeypatch.setattr(face_map_cache, "plane_uv_data", block_first_request)
+    monkeypatch.setattr(plane_map_cache, "plane_uv_data", block_first_request)
     def save_faces(trial):
         plane = {**trial.geometry, "d": 0.02}
         trial.add_plane(plane)

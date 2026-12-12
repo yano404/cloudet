@@ -37,29 +37,6 @@ def test_to_dict_is_a_mutable_copy():
     assert g.name == "p0"
 
 
-@pytest.fixture
-def loaded_group():
-    d = {
-        "id": 3, "name": "A", "indices": np.arange(4), "visible": False,
-        "color": (1, 0, 0), "clicked": [1, 2, 3], "coarse_plane": None,
-        "fit": fit_record(), "wall_s": 0.5,
-    }
-    return PlaneRegion.from_dict(d)
-
-
-def test_group_roundtrip_retains_extras(loaded_group):
-    assert loaded_group.extras["wall_s"] == 0.5
-    packed = loaded_group.to_dict()
-    assert packed["wall_s"] == 0.5
-    assert PlaneRegion.from_dict(packed).digest == loaded_group.digest
-
-
-def test_group_roundtrip_drops_view_keys(loaded_group):
-    packed = loaded_group.to_dict()
-    assert "visible" not in packed
-    assert "color" not in packed
-
-
 def test_digest_ignores_extras():
     base = plane_region(0, fit=fit_record())
     with_timing = PlaneRegion(id=0, name="p0", indices=np.arange(3), fit=fit_record(), extras={"wall_s": 1.0})

@@ -144,7 +144,7 @@ def test_duplicate_warning_can_return_from_measure(qtbot, duplicate_warning):
     warning, = (button for button in window.statusBar().findChildren(QToolButton)
                 if "stickers named" in button.text())
 
-    window.project_state.mark.save_all()
+    window.project_state.mark.save()
     for workspace in ("register", "measure"):
         window.set_workspace(workspace)
         assert window.workspace == workspace

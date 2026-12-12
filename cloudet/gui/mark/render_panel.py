@@ -93,11 +93,6 @@ class RenderPanel:
         self._plane_marks = {}
         self._plane_regions = {}
 
-    @property
-    def display_pending(self):
-        """Whether a plane's display points are still being prepared."""
-        return self._display_jobs.worker is not None
-
     def scene_geometry(self):
         """Return the base cloud, coloured planes and active outlines."""
         self._sync_base()

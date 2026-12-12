@@ -298,11 +298,6 @@ class Scene:
                     self.foreground.put(name, actor)
             self._register(key, (name,), stroke)
 
-    @property
-    def section_actors(self):
-        """Actors of the current section lines."""
-        return tuple(self._actor(name) for name in self._overlays)
-
     def draw_overlay(self, lines):
         """Update the section lines without changing anything else in view."""
         for name in self._overlays:

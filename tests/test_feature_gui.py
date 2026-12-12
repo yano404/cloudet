@@ -319,19 +319,19 @@ def test_duplicate_region_fit_obeys_the_replacement_choice(make_face, monkeypatc
 
 @pytest.mark.rendering
 def test_fit_discards_a_click_arriving_during_a_worker(make_face, qtbot, monkeypatch):
-    from cloudet.gui.mark import face_edits
+    from cloudet.gui.mark import plane_edits
 
     trial = make_face(sticker_face())
     trial.select_region(STICKERS[0])
     entered, release = Event(), Event()
-    fit = face_edits.fit_region_marker
+    fit = plane_edits.fit_region_marker
 
     def blocked_fit(*args, **kwargs):
         entered.set()
         assert release.wait(10), "test did not release the marker fit"
         return fit(*args, **kwargs)
 
-    monkeypatch.setattr(face_edits, "fit_region_marker", blocked_fit)
+    monkeypatch.setattr(plane_edits, "fit_region_marker", blocked_fit)
     trial.view.fit_region_btn.click()
     try:
         qtbot.waitUntil(entered.is_set)

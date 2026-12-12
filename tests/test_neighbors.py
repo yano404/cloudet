@@ -25,8 +25,7 @@ def test_large_radius_slabbed_matches_bruteforce():
     center = np.zeros(3)
     radius = 40.0  # (40 cells)^3 ≫ 8000
     got = np.sort(grid.radius_indices(center, radius))
-    # Chunked reference (same as new bruteforce helper).
-    want = np.sort(grid._bruteforce_radius_indices(center, radius))
+    want = np.flatnonzero(np.linalg.norm(pts - center, axis=1) <= radius)
     assert np.array_equal(got, want)
 
 

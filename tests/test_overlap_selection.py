@@ -24,7 +24,8 @@ def network(qtbot, overlap_window):
 
 
 def choose_line(connection, pair):
-    position = connection.diagram.line_midpoint(pair).toPoint()
+    nodes = connection.diagram.node_positions()
+    position = ((nodes[pair[0]] + nodes[pair[1]]) / 2).toPoint()
     QTest.mouseClick(connection.diagram, Qt.LeftButton, pos=position)
 
 

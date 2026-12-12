@@ -185,22 +185,6 @@ class VoxelHashGrid:
         """Grid resolution matched to the neighbour query radius."""
         return max(float(radius_mm), 1.0)
 
-    def _bruteforce_radius_indices(self, center: np.ndarray, radius: float) -> np.ndarray:
-        """Full-cloud radius filter in chunks (never allocates ``(N, 3)``)."""
-        center = np.asarray(center, dtype=np.float64).reshape(3)
-        r2 = float(radius) * float(radius)
-        parts: list[np.ndarray] = []
-        n = len(self.points)
-        for i in range(0, n, _INDEX_CHUNK):
-            sl = np.asarray(self.points[i : i + _INDEX_CHUNK], dtype=np.float64)
-            d2 = np.einsum("ij,ij->i", sl - center, sl - center, optimize=True)
-            hit = np.flatnonzero(d2 <= r2)
-            if hit.size:
-                parts.append(hit + i)
-        if not parts:
-            return np.empty(0, dtype=np.int64)
-        return np.concatenate(parts)
-
     def _radius_indices_slabbed(
         self, center: np.ndarray, radius: float, lo: np.ndarray, hi: np.ndarray
     ) -> np.ndarray:
@@ -257,18 +241,6 @@ class VoxelHashGrid:
             for p in pos
         ]
         return np.concatenate(chunks)
-
-    def _cell_indices(self, key: int) -> np.ndarray:
-        pos = np.searchsorted(self._cell_keys, key)
-        if pos == len(self._cell_keys) or self._cell_keys[pos] != key:
-            return np.empty(0, dtype=np.int64)
-        start = self._cell_starts[pos]
-        end = (
-            self._cell_starts[pos + 1]
-            if pos + 1 < len(self._cell_starts)
-            else len(self._order)
-        )
-        return self._order[start:end]
 
     def radius_indices(self, center, radius: float) -> np.ndarray:
         """Indices of all points within ``radius`` of ``center``."""

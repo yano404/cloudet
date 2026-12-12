@@ -198,10 +198,6 @@ class PlaneView(QObject):
         mad = float(geometry["mad_sigma_mm"]) * 1e3
         self.uv_meta_label.setText(f"{count:,} pts · {fit} MAD {mad:.0f} µm · {geometry.get('status', '')}")
 
-    def run_pending_uv(self):
-        """Request a refresh; the worker's completion publishes the map."""
-        self.show_uv_for_selection()
-
     def _selection(self, region, geometry):
         # This is the geometry identity used by the model's derived data cache.
         return self.page.state.open_scan, region["id"], entity_signature(geometry)
