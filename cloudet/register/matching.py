@@ -11,7 +11,7 @@ import numpy as np
 from cloudet.data.files import project_writer
 from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, save_matches
 
-__all__ = ["OPS", "candidates", "change_match", "change_project_match"]
+__all__ = ["OPS", "change_match", "change_project_match", "edit_project_match"]
 
 OPS = ("link", "exclude", "include", "unlink")
 
@@ -151,26 +151,3 @@ def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, 
                          reason_required: bool = True):
     """Save a hand change, measuring new links in the current alignment frame."""
     return edit_project_match(root, op, photo, reason=reason, marker=marker, reason_required=reason_required).after
-
-
-def candidates(root: str | Path, photo: str, k: int = 8) -> list[tuple[str, float]]:
-    """The registered stickers nearest to photogrammetry point ``photo`` (moved by the matching's similarity):
-    [(sticker, mm)], nearest first; [] without a registration or matches."""
-    from cloudet.data.markers import load_markers
-    from cloudet.register.photo_matching import llp_sticker_points
-    from cloudet.data.photo_matches import load_matches
-    from cloudet.data.photogrammetry import load_photogrammetry
-    from cloudet.data.registration_files import load_transforms
-
-    res, pts, markers = load_matches(root), load_photogrammetry(root), load_markers(root)
-    pt = None if pts is None else pts.get(photo)
-    try:
-        T = load_transforms(root)
-    except (OSError, ValueError, KeyError):
-        T = None
-    if res is None or pt is None or markers is None or not T:
-        return []
-    llp = llp_sticker_points(markers, T)
-    x = res.similarity.apply(np.asarray(pt.xyz, float)[None])[0]
-    d = sorted((float(np.linalg.norm(np.asarray(v) - x)), m) for m, v in llp.items())
-    return [(m, dist) for dist, m in d[:k]]

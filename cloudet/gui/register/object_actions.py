@@ -1,12 +1,8 @@
 """Apply object, face and photogrammetry assignment commands."""
 
-from PySide6.QtWidgets import QDialog
-
-from cloudet.register import matching, object_edits, photo_matching
+from cloudet.register import object_edits, photo_matching
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
-
-from .match_dialog import ChangeMatchDialog
 
 
 class ObjectActions:
@@ -59,20 +55,3 @@ class ObjectActions:
         self.refresh()
         self.window.status(f"photogrammetry: {len(res.used_pairs())} matched, RMS {res.rms_mm * 1e3:.0f} µm, "
                         f"{len(res.unmatched_photo)} without a counterpart; pairs by hand kept", workspace="register")
-
-    def ask_change(self, photo: str) -> None:
-
-        dlg = ChangeMatchDialog(self.window, photo, self._pair(photo), matching.candidates(self.window.project_state.view.root, photo))
-        if self.window.dialogs.run(dlg) != QDialog.Accepted:
-            return
-        op, marker, reason = dlg.answer()
-        self.change(op, photo, marker, reason)
-
-    def change(self, op: str, photo: str, marker: str | None, reason: str) -> None:
-
-        try:
-            matching.change_project_match(self.window.project_state.view.root, op, photo, reason=reason, marker=marker)
-        except (OSError, ValueError) as e:
-            raise UserError(f"{photo}: not changed: {e}") from e
-        self.window.status(f"{photo}: {op}" + (f" {marker}" if marker else "") + " — applies at the next Adjust", workspace="register")
-        self.refresh()

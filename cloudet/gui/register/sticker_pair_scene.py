@@ -70,7 +70,7 @@ def pair_scene(scene, layout, names, selected, armed):
         if armed is not None and layout.can_pair(armed, name):
             targets.append(PickTarget(ObjectTarget(ObjectTargetKind.STICKER, name), position[None], priority=0,
                                       tooltip=f"{name} · unmatched sticker"))
-    label = f"■ photo · ● paired sticker · ○ unmatched sticker · red: > {LONG_PAIR_MM:g} mm"
+    label = f"■ photo · ● paired · ○ unpaired · red: > {LONG_PAIR_MM:g} mm · click photo, then ○"
     marks = stickers + points if armed is None else points + stickers
     return replace(scene, points=tuple(marks), strokes=tuple(strokes), targets=tuple(targets), label=label)
 

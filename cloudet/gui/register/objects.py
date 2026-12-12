@@ -26,7 +26,7 @@ from cloudet.data.observation_ownership import ObservationExclusion, observation
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.scene_content import (
-    CameraFit, LabelledPoint, SceneContent, Stroke, PHOTO_MARK_COLOUR,
+    CameraFit, LabelledPoint, SceneContent, Stroke,
 )
 from cloudet.gui.common.tree_updates import (
     append_tree_row, clear_tree, current_tree_key, rebuild_tree, reveal_tree_key,
@@ -410,11 +410,9 @@ class ObjectsTab(ObjectActions):
                               f"{self._photo_values(name)}{how}",
                               [("Edit in table…", lambda: self.window.register_panes.inputs.edit_table("photogrammetry", ("photo", name)),
                                 "The photogrammetry table, at this row"),
-                               ("Select in 3D", lambda: self.scene_actions.show_photo(name), "Select this point in the object scene"),
-                               ("Change match…", lambda: self.ask_change(name), "Link to a sticker, exclude, use again, "
-                                                                                "unlink (a reason is required)")])
+                               ("Select in 3D", lambda: self.scene_actions.show_photo(name), "Select this point in the object scene")])
             self.window.register_panes.table.select_keys([("photo", name)])
-            self._focus_photo(name, pair)
+            self.scene_actions.show_photo(name)
         elif kind == "obs":
             self.window.register_panes.set_card(f"<b>{data[2]}</b> in {data[1]} (that scan's frame)")
 
@@ -430,22 +428,3 @@ class ObjectsTab(ObjectActions):
     def _pair(self, name):
         matches = None if self._loaded is None else self._loaded.matches
         return None if matches is None else next((pair for pair in matches.pairs if pair.photo == name), None)
-
-    def _focus_photo(self, name, pair):
-        """Show the registered positions of the paired sticker."""
-        if self.scene_actions.show_pair(name):
-            return
-        if pair is None:
-            self.window.placed_view.show_focus(None)
-            return
-        transforms = self.window.placed_view.registered()
-        markers = None if self._loaded is None else self._loaded.markers
-        points, scans = [], []
-        for observation in markers.used() if markers is not None else ():
-            if observation.marker == pair.marker and observation.scan in transforms:
-                position = transform_point(transforms[observation.scan], np.asarray(observation.xyz, float))
-                points.append(LabelledPoint((pair.marker, observation.scan), position, PHOTO_MARK_COLOUR,
-                                            f"{pair.marker} · {observation.scan}", symbol="filled_circle"))
-                scans.append(observation.scan)
-        self.window.placed_view.show_focus(SceneContent(scans=tuple(scans), points=tuple(points), fit=CameraFit.MARKS,
-                                                label=f"{name} ↔ {pair.marker}"))
