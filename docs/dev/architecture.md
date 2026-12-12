@@ -6,7 +6,7 @@ Cloudet separates point and pose calculations, persistent project data, the thre
 |---|---|
 | `cloudet.core` | Point-cloud I/O, spatial queries, geometry, fitting and coordinate transforms |
 | `cloudet.data` | Project state, typed records, validated reads, transactions, file layout and caches |
-| `cloudet.mark` | Picking and fitting scan features, group edits and sticker export |
+| `cloudet.mark` | Picking and fitting scan features, plane edits and sticker export |
 | `cloudet.register` | Observations, overlaps, adjustment and diagnostic comparisons, and assignment of Mark planes or photo points |
 | `cloudet.measure` | Face fitting and source comparison, geometry construction, uncertainty propagation and quantity export |
 | `cloudet.gui` | Windows, workspaces, shared views and dispatch of user operations |
@@ -34,6 +34,13 @@ An adjustment records the inputs and exclusions that produced it, including the 
 - Register calculates poses, pose uncertainty and observation residuals, and expresses them in a chosen reference frame. Its Review operations compare surfaces in the common frame.
 - Measure uses the active or explicitly selected solution to fit object faces from their sources. A recipe constructs geometry and quantities with propagated uncertainty. A display frame can be changed independently of the saved survey frame.
 - `gui.common` provides shared presentation and interaction. `gui.mark`, `gui.register` and `gui.measure` own their workspace-specific views and actions.
+
+### From Mark planes to measured quantities
+
+- Mark records the plane and the original scan vertex numbers used by the fit. A Measure face owns its assigned Mark planes, Picks and photogrammetry points. Fit regions and exclusions limit the calculation while the assignment stays available for later edits.
+- Measure's **Faces** fills available scan regions from photogrammetry and allows a Pick in the selected face. The survey reads those inputs and the chosen adjustment. **Inspect** uses the full fit support for its findings and displays residuals and source comparisons.
+- Register and Measure pass a `SurfaceReview` to the same plots. Each supplies its own reference and source values. The shared section calculations use local millimetre coordinates and show heights in micrometres.
+- **Build** uses the recorded face estimates to construct geometry and propagate uncertainty. The GUI and CLI publish the same geometry and quantity records.
 
 For API entry points, start with [Core](../api/core.md), [Data](../api/data.md), [Mark](../api/mark.md), [Register](../api/register.md) or [Measure](../api/measure.md). See [Getting Started](../getting-started.md#running-the-full-test-suite) for offscreen tests.
 

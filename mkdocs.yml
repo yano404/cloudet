@@ -80,7 +80,7 @@ nav:
           - Overview: api/data.md
           - Records: api/data-records.md
           - Schema: api/data-schema.md
-          - Groups: api/data-groups.md
+          - Mark planes: api/data-mark-planes.md
           - Cloud conversion: api/data-conversion.md
           - Spatial cache: api/data-spatial-cache.md
       - Mark:

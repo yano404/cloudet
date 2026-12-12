@@ -1,11 +1,11 @@
 # cloudet.mark
 
-Pick scan regions and fit their features. Group and marker operations return the fitted parameters together with the point support needed for review.
+Pick scan regions and fit their features. Plane and marker operations return fitted parameters together with the points supporting the fit.
 
 ::: cloudet.mark.plane_picking
     options:
-      members: [pick_group_plane, pick_depth_layers]
+      members: [pick_mark_plane, pick_depth_layers]
 
 ::: cloudet.mark.plane_fitting
     options:
-      members: [fit_group_planes]
+      members: [fit_plane, separate_planes]

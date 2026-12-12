@@ -6,18 +6,18 @@ Run `cloudet`, then choose **New Project** or **Open Project**. You can change p
 
 1. In **Mark**, choose **Add scans** in the **Browser**. Select **Add PLY files…** or **Add all PLY files in a folder…**.
 2. Review the scan IDs and confirm. The first scan is fixed by default. Cloudet references the PLY files where they are, so keep those files accessible.
-3. Double-click a scan in the **Browser** to open it. If its cloud is unavailable, saved groups can still be listed. Picking requires the cloud.
+3. Double-click a scan in the **Browser** to open it. If its cloud is unavailable, saved planes can still be listed. Picking requires the cloud.
 
-Use **File › Import single-scan project into a scan…** to bring saved groups from an earlier single-scan project into a scan of an existing project. The destination scan must refer to the same cloud and have no groups.
+Use **File › Import single-scan project into a scan…** to bring saved planes from a single-scan project into a scan of an existing project. The destination scan must refer to the same cloud and have no saved planes.
 
 ## Mark surfaces and stickers
 
 1. Point at a surface in the 3D view and press **P** to pick a connected region. Use **Fit** if it was not fitted automatically.
-2. Inspect the signed residual map and histogram in **Face**. To refine a fit, select a region of the map and use **Fit plane in region**. The original plane is kept.
+2. Inspect the signed residual map and histogram in **Face**. To replace the active fit with one over a selected region, choose **Fit plane in region**. Use **Undo** to restore the preceding fit.
 3. For a sticker, use **Fit marker** and click near its centre in the map, or use **Detect on face** to search the fitted surface. **Measure marker points** in **Markers** measures the dot positions used in the export. Check the warnings before exporting.
-4. Use **Save All** to write edited groups. **Export markers…** writes sticker observations for registration. If saving or exporting fails, read the status and retry before using the results in Register.
+4. Use **Save All** to write edited planes. **Export markers…** writes sticker observations for registration. If saving or exporting fails, read the status and retry before using the results in Register.
 
-**Fit** also responds to **F**. Use **M** to toggle appending to the current group, **V** to show only the active group, and **Ctrl+S** to save. The **Browser** controls which scans are shown. Picking in Mark acts on the open scan.
+**Fit** also responds to **F**. Use **M** to toggle merging new points into the active plane, **V** to show only that plane, and **Ctrl+S** to save. The **Browser** controls which scans are shown. Picking in Mark acts on the open scan.
 
 ## Register scans and assign sources
 
@@ -45,8 +45,8 @@ Open **Cloudet › Settings…** (⌘,) to change the display sampling, point si
 |---|---|
 | `scans.json` | Source cloud references, scan IDs and device positions |
 | `settings.json` | Settings for this project |
-| `scans/<id>/` | Saved Mark groups and scan caches |
+| `scans/<id>/` | Saved Mark planes and scan caches |
 | `registration/` | Observations and matching, overlap results in `edges/`, current transforms and covariance |
 | `objects/` | Object and face assignments, saved solutions, Measure recipe and results |
 
-Group records name their point files. Copy an entire project with its referenced clouds when moving work to another machine. Keep the clouds available at their recorded paths or preserve their relative layout. **File** and workspace commands operate on the current project; check its name before saving.
+Saved planes name their point files. Copy an entire project with its referenced clouds when moving work to another machine. Keep the clouds available at their recorded paths or preserve their relative layout. **File** and workspace commands operate on the current project, so check its name before saving.
