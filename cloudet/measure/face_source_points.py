@@ -38,8 +38,8 @@ def source_vertex_numbers(root, source, records):
         if source.region is None:
             raise InvalidMeasurement("Pick has no vertex indices. Pick the face again.")
         return source.region
-    _, inliers, indices = _mark_region(root, source, records)
-    return indices[np.isin(indices, inliers)]
+    _, rows, indices = _mark_rows(root, source, records)
+    return indices[rows]
 
 
 def _mark_region(root, source, records):
@@ -59,9 +59,18 @@ def _mark_region(root, source, records):
     return plane, inliers, indices
 
 
-def _mark_points(root, source, records):
+def _mark_rows(root, source, records):
     plane, inliers, indices = _mark_region(root, source, records)
     rows = np.flatnonzero(np.isin(indices, inliers))
     if len(rows) != len(np.unique(inliers)):
         raise InvalidMeasurement("Mark plane inliers do not match its point indices")
+    if source.region is not None:
+        rows = rows[np.isin(indices[rows], source.region)]
+        if len(rows) != len(source.region):
+            raise InvalidMeasurement("Saved face vertices no longer belong to this Mark plane.")
+    return plane, rows, indices
+
+
+def _mark_points(root, source, records):
+    plane, rows, _ = _mark_rows(root, source, records)
     return read_ply_xyz_rows(plane.ply, rows)

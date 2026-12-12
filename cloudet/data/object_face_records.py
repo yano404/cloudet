@@ -28,7 +28,6 @@ def source_to_record(source: Source, regions: dict | None = None) -> dict:
             record["plane"] = source.plane
         if source.fingerprint:
             record["fingerprint"] = source.fingerprint
-        return record
     if source.refs:
         record["refs"] = [{"phase": phase, "plane": plane, **({"fingerprint": digest} if digest else {})}
                           for phase, plane, digest in source.refs]
@@ -106,10 +105,8 @@ def _verify_region(region, attachment, where):
 def source_from_record(record, base, where, regions=None, *, listing=False):
     """Read a saved face source with its original point numbers when requested."""
     scan = str(record["scan"])
-    if record.get("kind") == "mark":
-        return Source("mark", scan, int(record["plane_id"]),
-                      plane=record.get("plane"), fingerprint=str(record.get("fingerprint", "")))
-    if record.get("kind") != "pick":
+    kind = record.get("kind")
+    if kind not in ("mark", "pick"):
         raise ValueError(f"{where}: a source is a Mark plane or a pick, not {record.get('kind')!r}")
     refs = tuple((str(ref["phase"]), str(ref["plane"]), str(ref.get("fingerprint", "")))
                  for ref in record.get("refs") or ())
@@ -126,7 +123,9 @@ def source_from_record(record, base, where, regions=None, *, listing=False):
                 points = np.load(path)
         if points is not None:
             _verify_region(points, attachment, where)
-    return Source("pick", scan, region=points, refs=refs, attachment=attachment)
+    plane_id = int(record["plane_id"]) if kind == "mark" else None
+    return Source(kind, scan, plane_id, region=points, refs=refs, attachment=attachment,
+                  plane=record.get("plane"), fingerprint=str(record.get("fingerprint", "")))
 
 
 def face_from_record(record: dict, base: Path | None, *, regions=None, listing=False) -> Face:
@@ -163,7 +162,7 @@ def validate_face_attachments(record, base, seen):
     """Check Pick attachments off thread without allocating their vertex arrays."""
     where = f"face {record['id']}"
     for source in face_source_records(record):
-        if source.get("kind") != "pick" or source.get("region") is None:
+        if source.get("region") is None:
             continue
         attachment = _attachment(source["region"])
         if attachment not in seen:

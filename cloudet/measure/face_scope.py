@@ -13,13 +13,15 @@ from cloudet.measure.face_source_points import source_vertex_numbers
 def restricted_face(root, face):
     """Apply the operator's scan, part and range decisions to a working face."""
     choices = face.decisions
+    sources = [source for source in face.sources
+               if source.kind != "mark" or source.region is None or source.region.size]
     if not choices.affects_fit():
-        return face
+        return face if len(sources) == len(face.sources) else replace(face, sources=sources)
     scope = None if choices.scope is None else _index_by_scan(choices.scope)
     removed = _index_by_scan(source for source, _ in choices.excluded_regions)
     selected, unchanged = defaultdict(list), []
     with capture_reads() as records:
-        for source in face.sources:
+        for source in sources:
             scan = source.scan
             if scan in choices.excluded_scans or source.mark_key in choices.excluded_marks:
                 continue

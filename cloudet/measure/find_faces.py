@@ -75,7 +75,9 @@ def _mark_source(mark):
 
 def _claim_sources(claims, identity, sources, mark_indices):
     for source in sources:
-        rows = mark_indices.get(source.mark_key) if source.kind == "mark" else source.region
+        rows = source.region
+        if rows is None and source.kind == "mark":
+            rows = mark_indices.get(source.mark_key)
         claims.add(identity, source.scan, rows)
 
 

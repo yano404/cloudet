@@ -37,7 +37,7 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None):
     manual_marks = {source.mark_key for _, face in all_faces for source in face.sources if source.kind == "mark"}
     claims = FacePointClaims()
     for _, face in all_faces:
-        for source in face.picks():
+        for source in face.sources:
             claims.add(face.id, source.scan, source.region)
     return [(owner, _with_found_sources(face, acquisition.faces.get(face.id), manual_marks, claims))
             for owner, face in pairs]

@@ -26,7 +26,7 @@ class PickAttachment:
 
 @dataclass(frozen=True)
 class Source:
-    """Locate a Mark plane or the saved vertex indices for one scan of a face."""
+    """Locate a full or clipped Mark plane or the saved vertices of a Pick."""
 
     kind: str
     scan: str

@@ -30,8 +30,8 @@ def test_splitting_keeps_both_halves_of_the_acquired_scan_regions(tmp_path):
     effective = {face.id: face for _, face in measured_faces(tmp_path, recorded.solution.identity, objects)}
     for scan, before in numbers.items():
         left = effective["top"].picks(scan)[0].region
-        right = effective[edit.created].picks(scan)[0].region
+        right = effective[edit.face_to_select].picks(scan)[0].region
         assert not np.intersect1d(left, right).size
         np.testing.assert_array_equal(np.union1d(left, right), before)
-    assert len(effective["top"].photo) == len(effective[edit.created].photo) == 2
-    assert all(recorded.face(identity).plane is not None for identity in ("top", edit.created))
+    assert len(effective["top"].photo) == len(effective[edit.face_to_select].photo) == 2
+    assert all(recorded.face(identity).plane is not None for identity in ("top", edit.face_to_select))

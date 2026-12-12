@@ -1,7 +1,6 @@
 """Persist manual inspection choices without overwriting acquired results."""
 
 from dataclasses import dataclass, replace
-from collections import defaultdict
 from enum import Enum, auto
 
 import numpy as np
@@ -56,14 +55,23 @@ class InspectionUndo:
 
 
 @dataclass(frozen=True)
+class SplitUndo:
+    """Identify the original face and the new part that can be joined back."""
+
+    original: str
+    part: str
+    kind = InspectionChange.SPLIT
+
+
+@dataclass(frozen=True)
 class InspectionEdit:
     """The revised catalog and the preceding choices for one face."""
 
     objects: object
     previous: FaceDecisions
     kind: InspectionChange | None
-    undo: InspectionUndo | None = None
-    created: str | None = None
+    undo: InspectionUndo | SplitUndo | None = None
+    face_to_select: str | None = None
 
     @property
     def requires_fit(self):
@@ -85,6 +93,15 @@ def change_inspection(root, identity, change, *, expected_version, kind=None):
 
 def undo_inspection(root, identity, undo, *, expected_version):
     """Undo one decision without creating a new Undo entry."""
+    if isinstance(undo, SplitUndo):
+        if identity != undo.part:
+            raise InvalidMeasurement("Select the face made by this split to undo it.")
+        with project_writer(root):
+            objects = load_objects(root, expected_version=expected_version)
+            previous = objects.face(undo.original).decisions
+            objects.undo_split(undo.original, expected_part=undo.part)
+            save_objects(root, objects)
+            return InspectionEdit(objects, previous, undo.kind, face_to_select=undo.original)
     edit = change_inspection(root, identity, undo.restore, expected_version=expected_version, kind=undo.kind)
     return replace(edit, undo=None)
 
@@ -177,7 +194,6 @@ def separate_face(root, identity, record, contains, *, expected_version):
         if not selected.sources or not remaining.sources:
             raise InvalidMeasurement("Choose one part of the face and leave points in the other part.")
         current = objects.face(identity)
-        previous = current.decisions
         owner = objects.owner(identity)
         siblings = owner.faces if owner is not None else objects.unassigned
         names = {face.name.casefold() for face in siblings}
@@ -185,27 +201,30 @@ def separate_face(root, identity, record, contains, *, expected_version):
         while f"{current.name} ({number})".casefold() in names:
             number += 1
         title = f"{current.name} ({number})"
-        kept, split_marks, excluded = _remaining_sources(root, owned.sources, selected.sources, previous)
-        sibling = Face(title, title, direction=current.direction, sources=list(selected.sources),
-                       decisions=FaceDecisions(excluded_marks=split_marks, split_from=identity))
-        sibling = objects.add_face(sibling, None if owner is None else owner.id)
-        for name in selected.photogrammetry:
-            objects.move_photo(name, sibling.id)
-        current.sources = []
-        for source in kept:
-            append_scan_source(current, source)
-        current.decisions = replace(previous,
-                                    excluded_marks=tuple(dict.fromkeys((*previous.excluded_marks, *split_marks))),
-                                    excluded_regions=(*previous.excluded_regions, *excluded),
-                                    approved=None)
+        kept, moved_marks = _remaining_sources(root, owned.sources, selected.sources)
+        sibling = Face(objects.new_face_id(title), title, direction=current.direction,
+                       photo=selected.photogrammetry, sources=list(selected.sources),
+                       made={"by": "split", "of": identity},
+                       decisions=FaceDecisions(excluded_marks=moved_marks, split_from=identity))
+        retained = _retained_part(current, kept, selected.photogrammetry)
+        objects.replace_with_split(identity, [retained, sibling])
         save_objects(root, objects)
-        return InspectionEdit(objects, previous, InspectionChange.SPLIT, created=sibling.id)
+        return InspectionEdit(objects, current.decisions, InspectionChange.SPLIT,
+                              SplitUndo(identity, sibling.id), face_to_select=sibling.id)
 
 
-def _remaining_sources(root, ownership, moved, decisions):
+def _retained_part(face, sources, moved_photo):
+    retained = replace(face, photo=tuple(name for name in face.photo if name not in moved_photo), sources=[],
+                       decisions=replace(face.decisions, approved=None))
+    for source in sources:
+        append_scan_source(retained, source)
+    return retained
+
+
+def _remaining_sources(root, ownership, moved):
+    """Keep clipped Mark planes linked to their original exclusion and point file."""
     by_scan = {source.scan: source.region for source in moved}
     retained, split_marks = [], []
-    formerly_excluded, included = defaultdict(list), defaultdict(list)
     with capture_reads() as records:
         for source in ownership:
             selected = by_scan.get(source.scan)
@@ -214,26 +233,15 @@ def _remaining_sources(root, ownership, moved, decisions):
                 continue
             rows = source_vertex_numbers(root, source, records)
             keep = rows[~np.isin(rows, selected)]
-            excluded = source.mark_key in decisions.excluded_marks
-            if not excluded:
-                included[source.scan].append(keep)
             if len(keep) == len(rows):
                 retained.append(source)
                 continue
             if source.mark_key is not None:
                 split_marks.append(source.mark_key)
-            if len(keep):
-                retained.append(Source("pick", source.scan, region=keep, refs=source.refs))
-                if excluded:
-                    formerly_excluded[source.scan].append(keep)
-    exclusions = []
-    for scan, parts in formerly_excluded.items():
-        # A vertex shared with an included source was already eligible for the fit.
-        used = np.concatenate(included[scan]) if included[scan] else ()
-        rows = np.setdiff1d(np.concatenate(parts), used)
-        if len(rows):
-            exclusions.append((Source("pick", scan, region=rows), FaceExclusion("Excluded Mark plane")))
-    return retained, tuple(split_marks), tuple(exclusions)
+            # Even an empty Mark assignment prevents Find from reclaiming the moved rows.
+            if len(keep) or source.mark_key is not None:
+                retained.append(replace(source, region=keep, attachment=None))
+    return retained, tuple(split_marks)
 
 
 def move_measured_face_points(root, identity, destination, record, *, expected_version):

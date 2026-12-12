@@ -21,8 +21,8 @@ pytestmark = pytest.mark.rendering
 def findings(tmp_path, qtbot, monkeypatch):
     opposing_faces_project(tmp_path)
     run_survey(tmp_path)
-    edges = np.array([-200., 200.])
-    patch = FacePatch(np.ones((1, 1), dtype=bool), edges, edges, .2, .5, tilt_mrad=.3, separation_mm=.2)
+    patch = FacePatch(np.ones((1, 1), dtype=bool), np.array([-200., 0.]), np.array([-200., 200.]),
+                      .2, .5, tilt_mrad=.3, separation_mm=.2)
     issues = (
         InspectionIssue(IssueKind.SCAN, ("left",), "scan", .25, .001),
         InspectionIssue(IssueKind.SPLIT, ("left",), patch=patch),
@@ -62,3 +62,18 @@ def test_a_part_does_not_remain_selected_when_the_face_changes(findings):
 
     assert not operations.panel.buttons["split"].isEnabled()
     assert len(load_objects(root).faces()) == 2
+
+
+def test_undo_on_the_new_part_joins_the_face(findings, qtbot):
+    page, root = findings
+    panel = page.inspection.panel
+    panel.issues.setCurrentRow(1)
+    page.choose_scene_item(SceneItem(SceneItemKind.INSPECTION_PART, "left"))
+    panel.buttons["split"].click()
+    qtbot.waitUntil(lambda: page.selected_face not in (None, "left", "right")
+                    and not page.window.job_queue.sequence.busy and panel.buttons["undo"].isEnabled())
+
+    panel.buttons["undo"].click()
+    qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
+
+    assert [face.id for _, face in load_objects(root).faces()] == ["left", "right"]

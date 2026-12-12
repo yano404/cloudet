@@ -23,7 +23,7 @@ def decision_records(decisions, write_source):
     if decisions.split_from is not None:
         result["split_from"] = decisions.split_from
     if decisions.excluded_marks:
-        result["excluded_marks"] = list(decisions.excluded_marks)
+        result["excluded_marks"] = [list(mark) for mark in decisions.excluded_marks]
     return result
 
 

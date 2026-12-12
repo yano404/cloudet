@@ -299,14 +299,14 @@ class InspectionOperations:
 
     def _remember(self, identity, result):
         if result.undo is not None:
-            self.history[identity].append(result.undo)
+            self.history[result.face_to_select or identity].append(result.undo)
 
     def _steps(self, root, edit, message, adopt):
         result = yield edit
         adopt(result)
         self.page.apply_objects(result.objects, refitting=result.requires_fit)
-        if result.created is not None:
-            self.page.browser.choose_face(result.created)
+        if result.face_to_select is not None:
+            self.page.browser.choose_face(result.face_to_select)
         if result.requires_fit:
             record = yield partial(refit_after_edit, root)
             self.page.faces.show_record(record)
