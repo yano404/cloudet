@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog
 
-from cloudet.gui.common.button_colours import mark_as_writing
+from cloudet.gui.common.button_colours import follow_button_colours
 
 
 def ask_text(window, title, label, value="", *, write_button=None):
@@ -17,7 +17,7 @@ def ask_text(window, title, label, value="", *, write_button=None):
     if write_button is not None:
         dialog.setOkButtonText(write_button)
         buttons = dialog.findChild(QDialogButtonBox)
-        mark_as_writing(buttons.button(QDialogButtonBox.Ok))
+        follow_button_colours(dialog, writes=(buttons.button(QDialogButtonBox.Ok),))
     return dialog.textValue() if window.dialogs.run(dialog) == QDialog.Accepted else None
 
 
