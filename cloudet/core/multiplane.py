@@ -123,3 +123,9 @@ def _plane_record(points, remaining, result: MainPlaneResult) -> dict:
         "n_points": int(np.count_nonzero(mask)),
         "bimodal": bool(bimodal),
     }
+
+
+def plane_region_rows(indices, mask):
+    """Select original cloud indices and the corresponding rows within a pick."""
+    rows = np.flatnonzero(mask)
+    return indices[rows], rows

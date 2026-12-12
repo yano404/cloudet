@@ -8,7 +8,7 @@ import numpy as np
 
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
-from cloudet.core.multiplane import MultiPlaneParams, bimodality_flag, extract_planes
+from cloudet.core.multiplane import MultiPlaneParams, bimodality_flag, extract_planes, plane_region_rows
 from cloudet.data.schema import plane_to_json
 from cloudet.mark.plane_state import PlaneRegion, thaw
 
@@ -36,7 +36,7 @@ def separate_planes(cloud: np.ndarray, region: PlaneRegion, *, ransac_backend: s
         return ()
     separated = []
     for extraction in extractions:
-        indices = region.indices[extraction["mask"]]
+        indices, _rows = plane_region_rows(region.indices, extraction["mask"])
         geometry = _plane_record(extraction, compute_backend)
         geometry["inlier_local"] = np.arange(len(indices), dtype=np.int64)
         separated.append((indices, {"plane": geometry, "circles": []}))

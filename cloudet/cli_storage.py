@@ -20,7 +20,7 @@ def build_convert_project_parser() -> argparse.ArgumentParser:
 
 def run_convert_project(args) -> int:
     """Convert the project and print its old-to-new plane table."""
-    from cloudet.data.mark_plane_conversion import convert_mark_planes
+    from cloudet.data.mark_plane_conversion import convert_mark_planes, unassigned_markers
 
     converted = convert_mark_planes(args.project)
     if not converted:
@@ -29,6 +29,8 @@ def run_convert_project(args) -> int:
     print("scan\tgroup\tfit\tplane")
     for row in converted:
         print(f"{row['scan']}\t{row['group']}\t{row['fit']}\t{row['plane']}")
+    for row in unassigned_markers(args.project):
+        print(f"{row['scan']} · {row['marker']} · {row['source']}: {row['reason']}", file=sys.stderr)
     return 0
 
 

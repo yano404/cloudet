@@ -1,15 +1,18 @@
-"""Read the retired group records for the one-time plane conversion."""
+"""Recognize previous Mark records and load them only during conversion."""
 
 from dataclasses import dataclass
 from pathlib import Path
 import re
 
 from cloudet.data.formats import GROUP, load_payload
-from cloudet.data.osfiles import glob_files
+from cloudet.data.layout import SCANS_SUBDIR
+from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.schema import migrate_group_doc
 
 
 _RECORD = re.compile(r"group_(\d{3,})\.json")
+MARK_CONVERSION_INDEX = "mark_plane_conversion.json"
+CONVERSION_REQUIRED = "Run cloudet convert-project on this project to open its saved Mark planes."
 
 
 @dataclass(frozen=True)
@@ -97,3 +100,25 @@ def _attachment(record, document, key, fallback):
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"{record.name}: attachment {name} is missing or points elsewhere.")
     return path
+
+
+class MarkConversionRequired(ValueError):
+    """The requested Mark record still uses the previous file layout."""
+
+
+def old_mark_work(root, *, scan=None):
+    """Detect unconverted Mark records in a whole project or in one scan."""
+    root = Path(root)
+    if (root / MARK_CONVERSION_INDEX).is_file():
+        return False
+    if scan is not None:
+        return has_previous_mark_records(Path(scan))
+    scans = root / SCANS_SUBDIR
+    folders = (root, *list_dir(scans)) if scans.is_dir() else (root,)
+    return any(has_previous_mark_records(folder) for folder in folders)
+
+
+def require_mark_planes(root, *, scan=None):
+    """Distinguish a project needing conversion from one with no marked planes."""
+    if old_mark_work(root, scan=scan):
+        raise MarkConversionRequired(CONVERSION_REQUIRED)

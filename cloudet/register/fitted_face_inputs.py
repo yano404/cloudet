@@ -8,6 +8,8 @@ import numpy as np
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.mark_planes.files import scan_plane_files, warn_unreadable
 from cloudet.data.layout import scan_dir
+from cloudet.data.previous_mark_records import require_mark_planes
+from cloudet.data.scans import load_scans
 
 
 @dataclass(frozen=True)
@@ -38,9 +40,8 @@ def load_face_planes(root: str | Path) -> list[FacePlane]:
 def face_planes(root: str | Path) -> list[tuple[FacePlane, np.ndarray, bool]]:
     """:func:`load_face_planes` with each plane's inlier points (scan frame)
     and whether they are its inliers (otherwise the points are the whole picked region's)."""
-    from cloudet.data.scans import load_scans
-
     root = Path(root)
+    require_mark_planes(root)
     scans = load_scans(root)
     if scans is None:
         raise FileNotFoundError(f"no scans.json in {root}")

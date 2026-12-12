@@ -12,6 +12,8 @@ from pathlib import Path
 
 
 from cloudet.data.files import publish_generation
+from cloudet.data.layout import SCANS_SUBDIR
+from cloudet.data.previous_mark_records import require_mark_planes
 from cloudet.data.osfiles import list_dir
 from cloudet.data.formats import MARK_PLANE, load_payload
 from cloudet.data.records import record_document
@@ -98,6 +100,9 @@ def scan_plane_files(d: Path, *, editable: bool = False) -> tuple[list[PlaneFile
 def scan_planes_folder(gdir: Path, *, editable: bool = False, plane_ids: set[int] | None = None) -> tuple[list[PlaneFiles], dict[int, str]]:
     """Readable planes of the planes folder ``gdir`` itself (any name), and the others."""
     gdir = Path(gdir)
+    scan = gdir.parent
+    root = scan.parent.parent if scan.parent.name == SCANS_SUBDIR else scan
+    require_mark_planes(root, scan=scan)
     folder = _Folder.list(gdir, plane_ids)
     planes, bad = [], {}
     for plane_id in sorted(folder.names):

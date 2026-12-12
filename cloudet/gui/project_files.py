@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
 from cloudet.data import registration_files
-from cloudet.data.mark_plane_conversion import old_mark_work
+from cloudet.data.previous_mark_records import MarkConversionRequired, require_mark_planes
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, transforms_path
 from cloudet.data.files import FileVersion
 from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot
@@ -55,11 +55,12 @@ class ProjectFiles:
             self.state.open(None)
             self.window.status(f"Could not recover the project records: {error}", workspace="register")
             return False
-        if old_mark_work(root):
+        try:
+            require_mark_planes(root)
+        except MarkConversionRequired as error:
             self.presence.close()
             self.state.open(None)
-            self.window.status("Run cloudet convert-project on this project to open its saved Mark planes.",
-                               workspace="register")
+            self.window.status(str(error), workspace="register")
             return False
         self.state.open(root)
         self._check_saved_solutions(root)

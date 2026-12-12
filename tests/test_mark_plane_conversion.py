@@ -5,15 +5,18 @@ import json
 import numpy as np
 import pytest
 
+from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.files import file_digest
 from cloudet.data.formats import MARKERS, OBJECTS, load_payload
 from cloudet.data.layout import scan_dir
-from cloudet.data.mark_plane_conversion import convert_mark_planes, old_mark_work
+from cloudet.data.mark_plane_conversion import convert_mark_planes, unassigned_markers
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
 from cloudet.data.object_storage import objects_path
+from cloudet.data.previous_mark_records import old_mark_work
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from survey_testbed import fixed_adjustment, picked_project
 
 
 def _old_group(scan, number, heights, *, marker=False, old_coefficients=False):
@@ -104,3 +107,56 @@ def test_converted_project_is_left_alone(previous_project):
     assert convert_mark_planes(root) == ()
     assert not old_mark_work(root)
     assert all(entry.stat().st_mtime_ns == stamp for entry, stamp in records.items())
+
+
+@pytest.mark.parametrize("flags", [(), ("--estimate-delta",)])
+def test_cli_refuses_a_project_that_still_has_groups(previous_project, capsys, flags):
+    root, _ = previous_project
+
+    assert main(["evaluate-faces", str(root), *flags]) == 1
+    assert "cloudet convert-project" in capsys.readouterr().err
+
+
+def test_cli_accepts_an_empty_plane_catalogue(tmp_path, capsys):
+    picked_project(tmp_path)
+    fixed_adjustment(tmp_path, "empty")
+
+    assert main(["evaluate-faces", str(tmp_path)]) == 0
+    assert "0 faces" in capsys.readouterr().out
+
+
+@pytest.fixture
+def repeated_marker_names(tmp_path):
+    save_scans(tmp_path, ScanSet([Scan("a", "a.ply", fixed=True)]))
+    scan = scan_dir(tmp_path, "a")
+    for index, centre in enumerate(([0., 0., 0.], [5., 0., 0.])):
+        record = _old_group(scan, index, [0])
+        old = json.loads(record.read_text())
+        old["name"] = "same"
+        old["fit"]["circles"] = [{"circle_index": 0, "center": centre, "normal": [0, 0, 1], "diameter_mm": 20.32}]
+        record.write_text(json.dumps(old))
+    path = markers_path(tmp_path)
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"version": 3, "observations": [
+        {"scan": "a", "marker": "S001", "xyz": [0., 0., 0.], "class": "sticker", "note": "same/cir0"},
+        {"scan": "a", "marker": "S002", "xyz": [5., 0., 0.], "class": "sticker", "note": "same/cir0"},
+        {"scan": "a", "marker": "S003", "xyz": [2.5, 0., 0.], "class": "sticker", "note": "same/cir0"},
+    ]}))
+    return tmp_path
+
+
+def test_repeated_marker_names_use_the_centre(repeated_marker_names):
+    root = repeated_marker_names
+    convert_mark_planes(root)
+
+    rows = load_payload(markers_path(root), MARKERS)["observations"]
+    assert [(row["marker"], row["plane_id"]) for row in rows] == [("S001", 0), ("S002", 1)]
+
+
+def test_unmatched_marker_name_is_in_the_conversion_report(repeated_marker_names, capsys):
+    root = repeated_marker_names
+    assert main(["convert-project", str(root)]) == 0
+
+    notices = unassigned_markers(root)
+    assert [row["marker"] for row in notices] == ["S003"]
+    assert "S003 · same/cir0: could not assign the marker by its centre" in capsys.readouterr().err

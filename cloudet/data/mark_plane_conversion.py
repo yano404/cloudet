@@ -1,24 +1,29 @@
 """Partition the stored fits and marker attachments from older Mark records."""
 
+from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloudet.data.files import copy_atomic, file_digest, project_writer
+import numpy as np
+
+from cloudet.core.multiplane import plane_region_rows
+from cloudet.core.plyio import read_ply_xyz_rows, write_ply_xyz
+from cloudet.data.files import copy_atomic, file_digest, project_writer, write_npy_atomic
 from cloudet.data.formats import MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
-from cloudet.data.layout import SCANS_SUBDIR, scan_dir
+from cloudet.data.layout import scan_dir
 from cloudet.data.mark_planes.paths import file_name, plane_record_name, planes_dir
 from cloudet.data.markers import markers_path
 from cloudet.data.object_face_records import split_face_records
 from cloudet.data.object_storage import objects_path
-from cloudet.data.osfiles import glob_files, list_dir
-from cloudet.data.previous_mark_records import has_previous_mark_records, previous_mark_records
+from cloudet.data.osfiles import glob_files
+from cloudet.data.previous_mark_records import MARK_CONVERSION_INDEX, old_mark_work, previous_mark_records
 from cloudet.data.project_updates import project_update, recover_project_update
 from cloudet.data.scans import load_scans
 
 
-_MAPPING = "mark_plane_conversion.json"
 _BACKUP = ".before-mark-plane-conversion"
+_MARKER_CENTRE_MATCH_MM = 0.001  # Only coincident centres disambiguate duplicate marker labels.
 _FIRST_GENERATION = 1  # First published set of attachments belonging to each plane.
 
 
@@ -36,6 +41,7 @@ class PlaneConversion:
     indices: Path | None
     inliers: Path | None
     circle_inliers: dict[int, Path]
+    split_points: bool
 
     @property
     def name(self):
@@ -50,8 +56,8 @@ def partition_fitted_groups(groups):
         fits, circles = _partition(group.doc.get("fit") or {})
         ordered = sorted(fits)
         first, *remaining = ordered
-        prepared.append((group, first, fits[first], circles[first]))
-        additional.extend((group, index, fits[index], circles[index]) for index in remaining)
+        prepared.append((group, first, fits[first], circles[first], bool(remaining)))
+        additional.extend((group, index, fits[index], circles[index], True) for index in remaining)
     return tuple(_converted(number, *entry) for number, entry in enumerate((*prepared, *additional)))
 
 
@@ -79,7 +85,7 @@ def _partition(fit):
     return fits, circles
 
 
-def _converted(number, group, index, geometry, circles):
+def _converted(number, group, index, geometry, circles, split_points):
     data = {key: value for key, value in group.doc.items()
             if key not in {"group_id", "name", "fit", "ply_file", "indices_file", "files", "version"}}
     data.update(plane_id=number, name=f"p{number}", fit={"plane": geometry, "circles": circles})
@@ -90,18 +96,8 @@ def _converted(number, group, index, geometry, circles):
     }
     return PlaneConversion(
         number, group.gid, index, str(group.doc.get("name", f"G{group.gid}")),
-        data, group.source, group.ply, group.indices, group.inliers.get(("planes", index)), circle_inliers,
+        data, group.source, group.ply, group.indices, group.inliers.get(("planes", index)), circle_inliers, split_points,
     )
-
-
-def old_mark_work(root) -> bool:
-    """Say whether this project still needs its saved Groups converted."""
-    root = Path(root)
-    if (root / _MAPPING).is_file():
-        return False
-    scans = root / SCANS_SUBDIR
-    folders = (root, *list_dir(scans)) if scans.is_dir() else (root,)
-    return any(has_previous_mark_records(folder) for folder in folders)
 
 
 def convert_mark_planes(root):
@@ -135,7 +131,7 @@ def _scan_conversions(root):
 
 def _plan_plane(directory, row):
     record = deepcopy(row.data)
-    copies = {}
+    copies, generated = {}, {}
 
     def attach(source, role, circle=None):
         if source is None:
@@ -144,32 +140,69 @@ def _plan_plane(directory, row):
         copies[destination] = source
         return destination.name
 
-    record["ply_file"] = attach(row.points, "ply")
-    record["indices_file"] = attach(row.indices, "indices")
+    if row.split_points:
+        points, indices = _fitted_region(row, record)
+        for role, field, write, value in (("ply", "ply_file", write_ply_xyz, points),
+                                          ("indices", "indices_file", write_npy_atomic, indices)):
+            destination = directory / file_name(row.plane_id, _FIRST_GENERATION, role)
+            generated[destination] = write, value
+            record[field] = destination.name
+    else:
+        record["ply_file"] = attach(row.points, "ply")
+        record["indices_file"] = attach(row.indices, "indices")
     record["files"] = 2
     if geometry := record["fit"]["plane"]:
         geometry["inlier_indices_file"] = attach(row.inliers, "plane")
     for marker in record["fit"]["circles"]:
         index = marker["circle_index"]
         marker["inlier_indices_file"] = attach(row.circle_inliers.get(index), "cir", index)
-    return directory / plane_record_name(row.plane_id), record, copies
+    return directory / plane_record_name(row.plane_id), record, copies, generated
+
+
+def _fitted_region(row, record):
+    """Keep the saved plane's original vertices and its own marker inliers."""
+    if row.points is None or row.indices is None or row.inliers is None:
+        raise ValueError(f"{row.old_record.name}: fit {row.old_fit_index} has no saved region to separate.")
+    indices = np.load(row.indices, allow_pickle=False)
+    plane_indices = np.load(row.inliers, allow_pickle=False)
+    marker_indices = [np.load(path, allow_pickle=False) for path in row.circle_inliers.values()]
+    wanted = np.unique(np.concatenate((plane_indices, *marker_indices)))
+    fitted, local_rows = plane_region_rows(indices, np.isin(indices, wanted))
+    if not len(plane_indices) or len(fitted) != len(wanted):
+        raise ValueError(f"{row.old_record.name}: fit {row.old_fit_index} does not match the saved point numbers.")
+    points = read_ply_xyz_rows(row.points, local_rows)
+    geometry = record["fit"]["plane"]
+    click = record.get("clicked")
+    target = points.mean(axis=0) if click is None else np.asarray(click)
+    nearest = points[np.argmin(np.linalg.norm(points - target, axis=1))]
+    record.update(num_points=len(fitted), clicked=nearest.tolist(),
+                  coarse_plane=[*geometry["normal"], geometry["d"]])
+    return points, fitted
 
 
 def _converted_references(root, sources):
-    names, ids, markers = {}, {}, {}
+    names, ids, markers = {}, {}, defaultdict(list)
     for scan, (directory, rows) in sources.items():
         for row in rows:
             names[scan, row.old_name, row.old_fit_index] = row.name
             ids[scan, row.old_group_id, row.old_fit_index] = row, directory / plane_record_name(row.plane_id)
             for marker in row.data["fit"]["circles"]:
                 label = f"cir{marker['circle_index']}"
-                markers[scan, f"{row.old_name}/{label}"] = row.plane_id, marker["circle_index"], f"{row.name}/{label}"
-    paths = {}
+                markers[scan, f"{row.old_name}/{label}"].append(
+                    (row.plane_id, marker["circle_index"], f"{row.name}/{label}", marker.get("center")))
+    paths, unresolved = {}, []
     path = markers_path(root)
     if path.is_file():
         document = load_payload(path, MARKERS)
+        retained = []
         for row in document.get("observations", ()):
-            _move_marker_ref(row, markers)
+            unassigned = _move_marker_ref(row, markers)
+            if unassigned:
+                unresolved.append({"scan": row["scan"], "marker": row["marker"], "source": unassigned,
+                                   "reason": "could not assign the marker by its centre"})
+            else:
+                retained.append(row)
+        document["observations"] = retained
         paths[path] = MARKERS, document
     path = objects_path(root)
     if path.is_file():
@@ -178,21 +211,48 @@ def _converted_references(root, sources):
             for source in face.get("sources", ()):
                 _move_source(source, ids, names)
         paths[path] = OBJECTS, document
-    return paths
+    return paths, unresolved
 
 
 def _move_marker_ref(row, markers):
     if row.get("class") != "sticker":
         return
+    matched = {}
     for field in ("source", "note"):
         value = row.get(field)
         if not isinstance(value, str):
             continue
         label, separator, comment = value.partition(";")
-        match = markers.get((row.get("scan"), label))
-        if match is not None:
-            row["plane_id"], row["circle_index"], label = match
-            row[field] = label + separator + comment
+        candidates = markers.get((row.get("scan"), label), ())
+        if not candidates:
+            continue
+        possible = candidates if len(candidates) == 1 else [
+            candidate for candidate in candidates
+            if _same_marker_centre(row.get("xyz"), candidate[3])
+        ]
+        if len(possible) != 1:
+            return label
+        plane, circle, target, _centre = possible[0]
+        matched[field] = plane, circle, target + separator + comment
+    if len({entry[:2] for entry in matched.values()}) > 1:
+        return row.get("source") or row.get("note")
+    for field, (plane, circle, name) in matched.items():
+        row.update(plane_id=plane, circle_index=circle)
+        row[field] = name
+    return None
+
+
+def _same_marker_centre(observed, fitted):
+    if observed is None or fitted is None:
+        return False
+    observed, fitted = np.asarray(observed, dtype=float), np.asarray(fitted, dtype=float)
+    return observed.shape == fitted.shape == (3,) and np.linalg.norm(observed - fitted) <= _MARKER_CENTRE_MATCH_MM
+
+
+def unassigned_markers(root):
+    """Read the conversion report's markers whose source could not be identified."""
+    report = load_payload(Path(root) / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION)
+    return report.get("unassigned_markers", ())
 
 
 def _object_faces(document):
@@ -221,11 +281,12 @@ def _move_source(source, ids, names):
 
 
 def _publish_conversion(root, sources, planes, mapping):
-    attachments = {destination: source for _, _, copies in planes for destination, source in copies.items()}
+    attachments = {destination: source for _, _, copies, _ in planes for destination, source in copies.items()}
+    generated = {destination: operation for _, _, _, writes in planes for destination, operation in writes.items()}
     references = tuple(path for path in (markers_path(root), objects_path(root)) if path.is_file())
     backups = {root / _BACKUP / path.relative_to(root): path for path in references}
-    mapping_path = root / _MAPPING
-    new_files = (*attachments, *(path for path, _, _ in planes), *backups, mapping_path)
+    mapping_path = root / MARK_CONVERSION_INDEX
+    new_files = (*attachments, *generated, *(path for path, _, _, _ in planes), *backups, mapping_path)
     for path in new_files:
         if path.exists() or path.is_symlink():
             raise FileExistsError(f"{path.name} already exists. Conversion was not applied.")
@@ -234,9 +295,14 @@ def _publish_conversion(root, sources, planes, mapping):
         for destination, source in {**attachments, **backups}.items():
             destination.parent.mkdir(parents=True, exist_ok=True)
             copy_atomic(source, destination)
-        for path, record, _ in planes:
+        for path, (write, value) in generated.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write(path, value)
+        for path, record, _, _ in planes:
             path.parent.mkdir(parents=True, exist_ok=True)
             store_payload(path, MARK_PLANE, record, root=root)
-        for path, (kind, document) in _converted_references(root, sources).items():
+        updated, unresolved = _converted_references(root, sources)
+        for path, (kind, document) in updated.items():
             store_payload(path, kind, document, root=root)
-        store_payload(mapping_path, MARK_PLANE_CONVERSION, {"converted": list(mapping)}, root=root)
+        store_payload(mapping_path, MARK_PLANE_CONVERSION,
+                      {"converted": list(mapping), "unassigned_markers": unresolved}, root=root)
