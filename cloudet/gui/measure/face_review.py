@@ -36,8 +36,6 @@ class FaceReview(QWidget):
             own_canvas=window.lifetime.views.callback, actions=self.commands, focus_changed=self.choose,
         )
         self.view.arrange(side=True)
-        self.view.controls.map_combo.setItemText(0, "sources")
-        self.view.controls.map_combo.setToolTip("Show where the sources are, or their heights relative to the fitted face.")
         self.contents.addWidget(self.view.widget, 1)
 
     def present(self, title, record, identity, residuals):
@@ -53,13 +51,7 @@ class FaceReview(QWidget):
         if self.view is None:
             self._mount()
         self.heading.setText(title)
-        frame = projection.face
-
-        def to_world(u, v):
-            return frame.origin + u * frame.u + v * frame.v
-
-        self.view.show(frame, projection.gaps, scans=projection.choices, transforms=dict.fromkeys(projection.choices),
-                       to_world=to_world, legend=projection.legend, focus=self._selection)
+        self.view.show(projection.surface, focus=self._selection)
         self._selection = self.view.data.focus
         self.selection_changed.emit(*self.highlighted())
 

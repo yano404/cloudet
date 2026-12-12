@@ -96,7 +96,8 @@ def _display_points(root: Path, scans) -> dict:
 
 def build_face_gap_parser() -> argparse.ArgumentParser:
     """A picked face and the shown scans' surfaces against it, as Register's Review dock shows them."""
-    from cloudet.register.constants import GAP_CUBE_MM as CUBE_MM, SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM
+    from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM
+    from cloudet.register.constants import GAP_CUBE_MM as CUBE_MM
 
     p = argparse.ArgumentParser(
         prog="cloudet face-gap",

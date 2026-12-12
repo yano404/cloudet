@@ -4,11 +4,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from cloudet.register.face_sections import line_extent, point_section, step_line
+from cloudet.core.surface_review import SurfaceReview
+from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM, line_extent, point_section, step_line
 
 HEIGHT_EXAGGERATION = 100  # Ratio of height to in-plane distance in the local 3D view.
-SECTION_BAND_MM = 1.0  # Default half-width of each section's point selection.
-SECTION_MEDIAN_MM = 5.0  # Default moving median window along a section.
 SECTION_LINE_VERTICES = 40  # Vertices used to trace a section line on the registered face.
 
 
@@ -16,59 +15,45 @@ SECTION_LINE_VERTICES = 40  # Vertices used to trace a section line on the regis
 class ReviewData:
     """Keep plot choices and the calculated face independent of the widgets."""
 
-    face: object = None
-    gaps: dict = field(default_factory=dict)
-    scan_ids: tuple = ()
-    transforms: dict = field(default_factory=dict)
+    surface: SurfaceReview | None = None
+    sources: dict = field(default_factory=dict)
     focus: str | None = None
     cross_u: float = 0.0
     cross_v: float = 0.0
     map_mode: str = "scans"
     band_mm: float = SECTION_BAND_MM
-    smooth_mm: float = SECTION_MEDIAN_MM
+    smooth_mm: float = SECTION_SMOOTH_MM
     k: int = HEIGHT_EXAGGERATION
     plane_step_um: float | None = None
     show_planes: bool = True
     show_bins: bool = False
-    to_world: object = None
-    legend: tuple | None = None
     only: str | None = None
 
-    def show(self, face, gaps, scans, transforms, to_world, *, legend=None, focus=None):
-        """Set a face and put the sections through the point that seeded it."""
-        self.face = face
-        self.gaps = dict(gaps)
-        self.scan_ids = tuple(scans)
-        self.transforms = dict(transforms)
-        self.to_world = to_world
-        self.focus = focus if focus in self.gaps else None
+    @property
+    def face(self):
+        """Return the cells of the surface shown in both map and sections."""
+        return self.surface.grid if self.surface is not None else None
+
+    def show(self, surface: SurfaceReview | None, *, focus=None):
+        """Set the surface and place its initial crosshair."""
+        self.surface = surface
+        self.sources = {} if surface is None else {series.key: series for series in surface.series}
+        self.focus = focus if focus in self.sources else None
         self.only = None
-        self.legend = legend
-        if face is None:
-            self.cross_u = self.cross_v = 0.0
-            return
-        offset = np.asarray(face.seed, dtype=np.float64) - face.origin
-        self.cross_u, self.cross_v = float(offset @ face.u), float(offset @ face.v)
+        self.cross_u, self.cross_v = (0.0, 0.0) if surface is None else surface.frame.section_origin()
 
-    def shown(self):
-        """Return the scan labels in display order."""
-        return self.scan_ids
+    def drawn_sources(self):
+        """Return the visible sources in display order."""
+        return [source for key, source in self.sources.items() if self.only is None or key == self.only]
 
-    def drawn_gaps(self):
-        """Return the computed gaps in display order."""
-        return [self.gaps[scan] for scan in self.scan_ids if scan in self.gaps and (self.only is None or scan == self.only)]
-
-    def zoom_gaps(self):
-        """Return the gaps that have points to draw in 3D."""
-        return [gap for gap in self.drawn_gaps() if len(gap.uvh)]
+    def zoom_sources(self):
+        """Return the visible sources that have points in the local scene."""
+        return [source for source in self.drawn_sources() if len(source.uvh_mm)]
 
     def source_label(self, key):
-        """Name a displayed source using its legend when one was supplied."""
-        if self.legend is not None:
-            entry = next((row for row in self.legend[2] if row.scan == key), None)
-            if entry is not None:
-                return entry.label or key
-        return key
+        """Name a source using its legend if available."""
+        entry = next((row for row in self.surface.legend.entries if row.key == key), None)
+        return key if entry is None else entry.label or key
 
     def step(self, axis, delta):
         """Move the requested section by one bin on the face."""
@@ -82,7 +67,8 @@ class ReviewData:
         if self.face is None:
             return None
         at = self.cross_v if along == "u" else self.cross_u
-        return point_section(self.face, self.drawn_gaps(), along=along, at_mm=at,
+        samples = {source.key: source.uvh_mm for source in self.drawn_sources()}
+        return point_section(self.face, samples, along=along, at_mm=at,
                              band_mm=self.band_mm, smooth_mm=self.smooth_mm)
 
     def line_ends(self, along):
@@ -93,11 +79,11 @@ class ReviewData:
 
     def section_lines(self):
         """Trace the sections on the registered plane or cylindrical surface."""
-        if self.face is None or self.to_world is None:
+        if self.surface is None:
             return []
         lines = []
         for axis in ("u", "v"):
             start, end = self.line_ends(axis)
             local = np.linspace(start, end, SECTION_LINE_VERTICES)
-            lines.append(np.array([self.to_world(u, v) for u, v in local]))
+            lines.append(np.array([self.surface.frame.to_world(u, v) for u, v in local]))
         return lines

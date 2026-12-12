@@ -59,23 +59,8 @@ CROP_CHUNK_POINTS = 4_000_000
 # Distance from the crop edge that triggers a range warning (mm).
 GAP_EDGE_MM = 10.0
 
-# Distance from a section line for selecting points (mm).
-SECTION_BAND_MM = 1.0
-
-# Moving median window along a section (mm).
-SECTION_SMOOTH_MM = 5.0
-
-# Maximum plotted points per scan in the zoomed face view.
-GAP_SHOWN_POINTS = 300_000
-
 # Special warning for a gap measured over fewer bins.
 FEW_BINS = 20
-
-# Height magnifications available in the Review zoomed view.
-ZOOMS = (10, 30, 100, 300, 1000)
-
-# Available spacings of Review's height grid (µm).
-PLANE_STEPS_UM = (10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0)
 
 # Largest grid allocated by the dense normal filter (cells).
 DENSE_NORMAL_MAX_CELLS = 40_000_000

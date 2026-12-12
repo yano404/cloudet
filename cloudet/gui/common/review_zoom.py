@@ -1,12 +1,11 @@
-"""Draw the height-magnified 3D scene of an overlap face."""
+"""Draw the height-magnified 3D scene of a measured surface."""
 
 import numpy as np
 import pyvista as pv
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from cloudet.gui.common.render_surface import mount_render_view
-from cloudet.register.constants import GAP_SHOWN_POINTS as SHOWN_POINTS
-from cloudet.register.face_sections import plane_step_um, shown_points, thin
+from cloudet.core.surface_sections import REVIEW_SHOWN_POINTS, plane_step_um, thin
 
 ZOOM_ELEVATION = (0.0, 30.0)  # Camera tilt limits above the local face (degrees).
 ZOOM_START_ELEVATION = 12.0  # Initial camera tilt above the local face (degrees).
@@ -68,87 +67,93 @@ class ReviewZoom:
         cam.up = (0.0, 0.0, 1.0)
 
     def plane_step(self) -> float:
-        """The reference planes' spacing (µm): the one chosen, else a round value that puts about six
-        planes over the heights drawn and keeps them apart on the screen."""
-
+        """Choose a round spacing that keeps reference planes apart on screen."""
         if self.data.plane_step_um:
             return float(self.data.plane_step_um)
-        f = self.data.face
-        hz = [p[:, 2] for p in (shown_points(f, g)[0] for g in self.data.zoom_gaps()) if len(p)] if f is not None else []
-        if f is None or not hz:
+        face = self.data.face
+        heights = self._drawn_heights(self.data.zoom_sources())
+        if face is None or heights is None:
             return 100.0
-        lo, hi = np.quantile(np.concatenate(hz), [0.002, 0.998]) * 1e3
-        b = f.bin_mm
-        span = max((f.bins_i.max() - f.bins_i.min() + 1) * b, (f.bins_j.max() - f.bins_j.min() + 1) * b)
-        return plane_step_um(float(lo), float(hi), self.data.k, span)
+        low, high = heights * 1e3
+        return plane_step_um(float(low), float(high), self.data.k, self._span(face))
+
+    @staticmethod
+    def _drawn_heights(sources):
+        heights = [source.uvh_mm[:, 2] for source in sources]
+        return np.quantile(np.concatenate(heights), [0.002, 0.998]) if heights else None
+
+    @staticmethod
+    def _span(face):
+        return max(np.ptp(face.bins_i) + 1, np.ptp(face.bins_j) + 1) * face.bin_mm
 
     def draw(self) -> None:
-        """The zoomed points: S's points and the compared scan's (every seeing scan's with "all") at
-        (u, v, k × h) in their colours (at most SHOWN_POINTS per scan; the counts are written); planes
-        parallel to P at round heights, labelled; the cross at height 0; optionally each bin's median."""
-
-
-        z = self.zoom
-        if z is None:
+        """Draw visible sources, their cell medians, and the reference heights."""
+        plotter = self.zoom
+        if plotter is None:
             return
-        f = self.data.face
-        drawn = self.data.zoom_gaps()
-        step = self.plane_step() if f is not None else None
-        key = (id(f), self.data.focus, tuple((id(g), self.colour(g.scan)) for g in drawn), self.data.k,
-               self.data.show_bins, self.data.show_planes, step, self.point_size())
+        face = self.data.face
+        sources = self.data.zoom_sources()
+        step = self.plane_step() if face is not None else None
+        key = (id(face), self.data.focus, tuple((id(source), self.colour(source.key)) for source in sources),
+               self.data.k, self.data.show_bins, self.data.show_planes, step, self.point_size())
         if key == self._zoom_drawn:
             self.update_sections()
             return
         self._zoom_drawn = key
-        z.clear()
+        plotter.clear()
         self._section_position = None
-        if f is None:
-            z.render()
-            return
-        b, k = f.bin_mm, self.data.k
-        counts = []
-        shown = {g.scan: shown_points(f, g) for g in drawn}
-        for g in drawn:
-            pts, what = shown[g.scan]
-            if not len(pts):
-                continue
-            q = thin(len(pts), SHOWN_POINTS, g.scan)
-            P = np.c_[pts[q, 0], pts[q, 1], pts[q, 2] * k]
-            faint = self.data.focus is not None and g.scan != self.data.focus
-            z.add_points(P, color=self.colour(g.scan), name=f"p_{g.scan}", point_size=self._scan_point_size(g.scan),
-                         opacity=0.12 if faint else 1.0, render_points_as_spheres=False, lighting=False, render=False)
-            chosen = f" of {len(pts):,}" if len(q) < len(pts) else ""
-            kind = " points" if self.data.legend else (" pick points" if what == "pick" else " band points")
-            counts.append(f"{self.data.source_label(g.scan)}: {len(q):,}{chosen}{kind}")
-            if self.data.show_bins:
-                m = np.isfinite(g.h)
-                if m.any():
-                    cu, cv = (f.bins_i[m] + 0.5) * b, (f.bins_j[m] + 0.5) * b
-                    z.add_mesh(_squares(cu, cv, g.h[m] * k, b * 0.9), color=self.colour(g.scan), name=f"s_{g.scan}",
-                               show_edges=False, lighting=False, opacity=0.5, render=False)
+        if face is not None:
+            self._draw_surface(face, sources, step)
+        plotter.render()
+
+    def _draw_surface(self, face, sources, step):
+        counts = [self._draw_source(face, source) for source in sources]
         if counts:
-            z.add_text("\n".join(counts) + (f"\nheight grid every {step:g} µm" if self.data.show_planes else ""),
-                       position="lower_left", font_size=8, color="#444444", name="counts", render=False)
-        lo_u, hi_u = f.bins_i.min() * b, (f.bins_i.max() + 1) * b
-        lo_v, hi_v = f.bins_j.min() * b, (f.bins_j.max() + 1) * b
-        hz = [pts[:, 2] for pts, _what in shown.values() if len(pts)]
-        lo_h, hi_h = (np.quantile(np.concatenate(hz), [0.002, 0.998])) if hz else (0.0, 0.0)
+            grid = f"\nheight grid every {step:g} µm" if self.data.show_planes else ""
+            self.zoom.add_text("\n".join(counts) + grid, position="lower_left", font_size=8,
+                               color="#444444", name="counts", render=False)
+        size = face.bin_mm
+        lo_u, hi_u = face.bins_i.min() * size, (face.bins_i.max() + 1) * size
+        lo_v, hi_v = face.bins_j.min() * size, (face.bins_j.max() + 1) * size
+        heights = self._drawn_heights(sources)
+        lo_h, hi_h = (0.0, 0.0) if heights is None else heights
         if self.data.show_planes:
-            self._draw_planes(f, step, float(lo_h) * 1e3, float(hi_h) * 1e3)
+            self._draw_planes(face, step, float(lo_h) * 1e3, float(hi_h) * 1e3)
         self._place_sections()
-        span = max(hi_u - lo_u, hi_v - lo_v)
-        if not self._zoom_camera_set:  # from the pick's lower edge (u right as at the pick), looking down a little
-            c = np.array([(lo_u + hi_u) / 2, (lo_v + hi_v) / 2, 0.0])
-            el = np.radians(ZOOM_START_ELEVATION)
-            z.camera.focal_point = tuple(c)
-            z.camera.position = tuple(c + span * 2.0 * np.array([0.0, -np.cos(el), np.sin(el)]))
-            z.camera.up = (0.0, 0.0, 1.0)
+        if not self._zoom_camera_set:
+            centre = np.array([(lo_u + hi_u) / 2, (lo_v + hi_v) / 2, 0.0])
+            elevation = np.radians(ZOOM_START_ELEVATION)
+            direction = np.array([0.0, -np.cos(elevation), np.sin(elevation)])
+            self.zoom.camera.focal_point = tuple(centre)
+            self.zoom.camera.position = tuple(centre + max(hi_u - lo_u, hi_v - lo_v) * 2.0 * direction)
+            self.zoom.camera.up = (0.0, 0.0, 1.0)
             self._zoom_camera_set = True
             self._zoom_refit = True
-        if self._zoom_refit:  # fit the face and most heights (a few stray points do not count)
-            self._fit_zoom((lo_u, hi_u, lo_v, hi_v, min(lo_h * k, 0.0), max(hi_h * k, 0.0)))
+        if self._zoom_refit:
+            scale = self.data.k
+            self._fit_zoom((lo_u, hi_u, lo_v, hi_v, min(lo_h * scale, 0.0), max(hi_h * scale, 0.0)))
             self._zoom_refit = False
-        z.render()
+
+    def _draw_source(self, face, source):
+        points, scale = source.uvh_mm, self.data.k
+        indices = thin(len(points), REVIEW_SHOWN_POINTS, source.key)
+        vertices = np.c_[points[indices, :2], points[indices, 2] * scale]
+        focus = self.data.focus
+        faint = focus is not None and source.key != focus
+        colour = self.colour(source.key)
+        self.zoom.add_points(vertices, color=colour, name=f"p_{source.key}", point_size=self._scan_point_size(source.key),
+                             opacity=0.12 if faint else 1.0, render_points_as_spheres=False, lighting=False, render=False)
+        if self.data.show_bins:
+            occupied = np.isfinite(source.height_mm)
+            if occupied.any():
+                size = face.bin_mm
+                centre_u = (face.bins_i[occupied] + 0.5) * size
+                centre_v = (face.bins_j[occupied] + 0.5) * size
+                cells = _squares(centre_u, centre_v, source.height_mm[occupied] * scale, size * 0.9)
+                self.zoom.add_mesh(cells, color=colour, name=f"s_{source.key}", show_edges=False,
+                                   lighting=False, opacity=0.5, render=False)
+        chosen = f" of {len(points):,}" if len(indices) < len(points) else ""
+        return f"{self.data.source_label(source.key)}: {len(indices):,}{chosen} {source.point_kind}"
 
     def _scan_point_size(self, scan):
         return self.point_size() + (2.0 if scan == self.data.focus else 1.0)
@@ -157,10 +162,10 @@ class ReviewZoom:
         """Restyle already uploaded points, including those in hidden Review panes."""
         if self.zoom is None or self._zoom_drawn is None:
             return
-        for gap in self.data.zoom_gaps():
-            actor = self.zoom.actors.get(f"p_{gap.scan}")
+        for source in self.data.zoom_sources():
+            actor = self.zoom.actors.get(f"p_{source.key}")
             if actor is not None:
-                actor.GetProperty().SetPointSize(self._scan_point_size(gap.scan))
+                actor.GetProperty().SetPointSize(self._scan_point_size(source.key))
         self._zoom_drawn = (*self._zoom_drawn[:-1], self.point_size())
         if render:
             self.zoom.render()

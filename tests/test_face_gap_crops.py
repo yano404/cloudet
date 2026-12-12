@@ -266,7 +266,7 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     assert gaps["away"].summary["n_points"] == 0 and gaps["away"].summary["screened"] == 0
     assert "does not see this face" in dict((r[0], r[1]) for r in legend_rows(face, gaps.values()))["away"]
     rows, unseen = legend_entries(face, list(gaps.values()))
-    assert [e.scan for e in rows] == ["ref", "near"] and unseen == ["away"]  # no row for "away"
+    assert [entry.key for entry in rows] == ["ref", "near"] and unseen == ["away"]
 
 
 def test_the_face_slab_from_the_blocks_gives_the_gap_of_the_whole_crop(tmp_path, monkeypatch):

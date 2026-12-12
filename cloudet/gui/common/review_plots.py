@@ -6,11 +6,8 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem, QMenu
 
-from cloudet.register.face_comparison import spread_per_bin
-from cloudet.register.face_descriptions import height_words
-from cloudet.register.face_plot import legend_entries
-from cloudet.register.face_sampling import datum_words
-from cloudet.register.face_sections import height_range, thin
+from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
+from cloudet.core.surface_sections import bin_spread, height_range, thin
 
 from .review_splitter import ReviewSplitter
 
@@ -73,12 +70,12 @@ class ReviewPlots:
             plot.getAxis("left").setWidth(56)
         for plot in (self.proj_plot, self.vsection_plot):
             plot.getAxis("bottom").setHeight(42)
-        vb = self.vsection_plot.getViewBox()  # narrow at 1240 px: fewer labels on its height axis, none overlapping
+        vb = self.vsection_plot.getViewBox()  # Keep the height labels apart in a narrow pane.
         vb.sigRangeChanged.connect(lambda *_: _thin_ticks(self.vsection_plot))
         vb.sigResized.connect(lambda *_: _thin_ticks(self.vsection_plot))
         self.legend_list = QListWidget()
         self.legend_list.setMinimumSize(100, 60)
-        self.legend_list.setWordWrap(True)  # narrow at 1240 px: rows wrap (P's weights, the scans' gaps)
+        self.legend_list.setWordWrap(True)  # Keep all of a source's comparison readable in a narrow pane.
         self.legend_list.setTextElideMode(Qt.ElideNone)
         self.legend_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.legend_list.setResizeMode(QListWidget.Adjust)
@@ -132,10 +129,10 @@ class ReviewPlots:
             return
         plot.clear()
         self._section_marks.clear()
-        f = self.data.face
-        if f is None:
+        face = self.data.face
+        if face is None:
             return
-        i, j, b = f.bins_i, f.bins_j, f.bin_mm
+        i, j, b = face.bins_i, face.bins_j, face.bin_mm
         ni, nj = i.max() - i.min() + 1, j.max() - j.min() + 1
         rect = QRectF(i.min() * b, j.min() * b, ni * b, nj * b)
 
@@ -182,24 +179,18 @@ class ReviewPlots:
         self.proj_plot.setRange(xRange=(horizontal.min() * size - 10, (horizontal.max() + 1) * size + 10),
                                yRange=(vertical.min() * size - 10, (vertical.max() + 1) * size + 10), padding=0)
 
-    def _map_bins(self, g) -> np.ndarray:
-        """The bins where a scan's points are: its pick's (owners), else the bins where it has a height."""
-        m = self.data.face.owners.get(g.scan)
-        return m if m is not None else np.isfinite(g.h)
-
     def _draw_map_scans(self, image) -> None:
         """Where each scan's points are, in its colour, pale and laid over each other (overlaps darker);
         the chosen scan strong, the others fainter."""
         if self._proj_bar is not None:
             self._proj_bar.setVisible(False)
         painted = {}
-        for g in self.data.drawn_gaps():
-            m = self._map_bins(g)
-            if not m.any():
+        for source in self.data.drawn_sources():
+            if not source.covered.any():
                 continue
-            alpha = 0.25 if self.data.focus is None else (0.65 if g.scan == self.data.focus else 0.07)
-            self._proj_items.append(image(m, self.colour(g.scan), alpha))
-            painted[g.scan] = int(m.sum())
+            alpha = 0.25 if self.data.focus is None else (0.65 if source.key == self.data.focus else 0.07)
+            self._proj_items.append(image(source.covered, self.colour(source.key), alpha))
+            painted[source.key] = int(source.covered.sum())
         self.map_drawn = ("scans", painted)
 
     def _draw_map_gaps(self, plot, ni: int, nj: int, rect) -> None:
@@ -207,15 +198,20 @@ class ReviewPlots:
         middle), with a colour scale."""
 
 
-        f = self.data.face
-        i, j = f.bins_i, f.bins_j
-        g = self.data.gaps.get(self.data.focus) if self.data.focus is not None else None
-        if g is not None:  # the chosen scan's d: its height minus the median of the others' (µm)
-            values, title, cmap = g.d * 1e3, f"{self.data.source_label(g.scan)}: d (µm)", pg.colormap.get("CET-D1")
-            lim = float(np.nanpercentile(np.abs(values), 98)) if np.isfinite(values).any() else 1.0
-            levels = (-max(lim, 1.0), max(lim, 1.0))
-        else:  # how far the scans' heights lie apart in each bin (µm)
-            values, title, cmap = spread_per_bin(self.data.drawn_gaps()) * 1e3, "max − min (µm)", pg.colormap.get("viridis")
+        face = self.data.face
+        i, j = face.bins_i, face.bins_j
+        source = self.data.sources.get(self.data.focus)
+        labels = self.data.surface.labels
+        if source is not None:
+            values = source.comparison_mm * MICROMETRES_PER_MILLIMETRE
+            title = f"{self.data.source_label(source.key)}: {labels.comparison} ({labels.units})"
+            cmap = pg.colormap.get("CET-D1")
+            limit = float(np.nanpercentile(np.abs(values), 98)) if np.isfinite(values).any() else 1.0
+            levels = (-max(limit, 1.0), max(limit, 1.0))
+        else:
+            values = bin_spread(item.height_mm for item in self.data.drawn_sources()) * MICROMETRES_PER_MILLIMETRE
+            title = f"max − min ({labels.units})"
+            cmap = pg.colormap.get("viridis")
             levels = (0.0, max(float(np.nanpercentile(values, 98)), 1.0) if np.isfinite(values).any() else 1.0)
         arr = np.full((ni, nj), np.nan)
         arr[i - i.min(), j - j.min()] = values
@@ -233,7 +229,7 @@ class ReviewPlots:
             self._proj_bar.axis.setLabel(title)
         self._proj_bar.axis.setLabel(title)
         self._proj_bar.setVisible(True)
-        self.map_drawn = ("gaps", None if g is None else g.scan, values)
+        self.map_drawn = ("gaps", None if source is None else source.key, values)
 
     def _share_ranges(self) -> None:
         """The horizontal section's u and the vertical one's v: the projection's."""
@@ -260,30 +256,31 @@ class ReviewPlots:
             plot.setTitle("")
             return
         row = along == "u"
-        for g in self.data.drawn_gaps():
-            ss, hh = sec.points.get(g.scan, (np.zeros(0), np.zeros(0)))
+        for source in self.data.drawn_sources():
+            ss, hh = sec.points.get(source.key, (np.zeros(0), np.zeros(0)))
             if not len(ss):
                 continue
-            k = thin(len(ss), SECTION_DRAWN, g.scan)
-            c = pg.mkColor(self.colour(g.scan))
-            dots = pg.mkColor(self.colour(g.scan))
+            k = thin(len(ss), SECTION_DRAWN, source.key)
+            c = pg.mkColor(self.colour(source.key))
+            dots = pg.mkColor(self.colour(source.key))
             dots.setAlpha(70)
             x, y = (ss[k], hh[k]) if row else (hh[k], ss[k])
             plot.addItem(pg.ScatterPlotItem(x, y, size=2.5, pen=None, brush=dots, pxMode=True))
-            gs, gm = sec.smooth[g.scan]
+            gs, gm = sec.smooth[source.key]
             plot.plot(*((gs, gm) if row else (gm, gs)), pen=pg.mkPen(c, width=2.5), connect="finite")
+        labels = self.data.surface.labels
         if row:
             plot.setTitle(f"line v = {sec.at_mm:.0f} mm", size="8pt")  # short: a title sets the plot's least width
         else:
             plot.setTitle("")  # its top in line with the projection's
-            plot.getAxis("bottom").setLabel(f"µm → {'outside' if getattr(self.data.face, 'surface', 'plane') == 'cylinder' else 'nearer'}"
+            plot.getAxis("bottom").setLabel(f"{labels.units} → {labels.positive_direction}"
                                             f" · line u = {sec.at_mm:.0f} mm")
         plot.setToolTip(f"Every scan's points within ±{sec.band_mm:g} mm of the {'horizontal' if row else 'vertical'} "
-                        f"line ({'v' if row else 'u'} = {sec.at_mm:.0f} mm), {height_words(self.data.face)}; "
+                        f"line ({'v' if row else 'u'} = {sec.at_mm:.0f} mm), {labels.reference_height}; "
                         f"the lines: each scan's moving median over {sec.smooth_mm:g} mm.")
         hr = height_range(sec)  # a few stray points do not squash the rest
         if row:
-            plot.setLabel("left", "µm ↑ outside" if getattr(self.data.face, "surface", "plane") == "cylinder" else "µm ↑ nearer")
+            plot.setLabel("left", f"{labels.units} ↑ {labels.positive_direction}")
             if hr is not None:
                 plot.setYRange(*hr, padding=0)
         elif hr is not None:
@@ -298,45 +295,34 @@ class ReviewPlots:
         if lst is None:
             return
         lst.clear()
-        f = self.data.face
-        if f is None:
+        surface = self.data.surface
+        if surface is None:
             return
-
-        if self.data.legend is None:
-            rows, unseen = legend_entries(f, self.data.drawn_gaps())
-            title = datum_words(f, short=True)
-            tip = datum_words(f) + (".\nEach scan's number: the median over the bins of its radial difference "
-                                   "minus the median of the other scans' there." if f.surface == "cylinder" else
-                                   ".\nP is the mean of the scans' own planes, each fitted to its pick and weighted "
-                                   "by the range bins it covers. Each scan's number: the median over the bins of its "
-                                   "height minus the median of the other scans' heights there.")
-        else:
-            title, tip, rows = self.data.legend
-            unseen = ()
+        legend = surface.legend
         bold = QFont(lst.font())
         bold.setBold(True)
-        head = QListWidgetItem(title)
+        head = QListWidgetItem(legend.title)
         head.setFlags(Qt.ItemIsEnabled)
         head.setForeground(QColor("#333333"))
-        head.setToolTip(tip)
+        head.setToolTip(legend.detail)
         lst.addItem(head)
-        for e in rows:
-            text = f"{e.label or e.scan}  {e.short}" + (f"\n    {e.pairs} µm" if e.pairs else "")  # one to one: always shown
-            it = QListWidgetItem(_swatch(self.colour(e.scan)), text)
-            it.setData(Qt.UserRole, e.scan)
-            it.setToolTip(e.detail + ("\nClick again: every scan alike." if e.scan == self.data.focus else
-                                      "\nClick: draw it strong (the others faint) and its gaps on the 2D map."))
-            if e.warn:
-                it.setForeground(QColor("#b45309"))
-            if e.scan == self.data.focus:
-                it.setFont(bold)
-                it.setBackground(QColor(0, 0, 0, 22))
-            lst.addItem(it)
-        no_pos = [s for s in self.data.shown() if s not in self.data.transforms]
-        for text, names in (("not seeing the face", unseen), ("no position (not compared)", no_pos)):
-            if names:
-                it = QListWidgetItem(f"{text}: {len(names)} scan{'s' if len(names) > 1 else ''}")
-                it.setToolTip("\n".join(f"{s}: {f.refused[s]}" if s in f.refused else s for s in names))
-                it.setForeground(QColor("#777777"))
-                it.setFlags(Qt.ItemIsEnabled)
-                lst.addItem(it)
+        for entry in legend.entries:
+            pairs = f"\n    {entry.pairs} {surface.labels.units}" if entry.pairs else ""
+            text = f"{entry.label or entry.key}  {entry.short}{pairs}"
+            item = QListWidgetItem(_swatch(self.colour(entry.key)), text)
+            item.setData(Qt.UserRole, entry.key)
+            selected = entry.key == self.data.focus
+            item.setToolTip(entry.detail + ("\nClick again: every scan alike." if selected else
+                                            "\nClick: draw it strong (the others faint) and its gaps on the 2D map."))
+            if entry.warn:
+                item.setForeground(QColor("#b45309"))
+            if selected:
+                item.setFont(bold)
+                item.setBackground(QColor(0, 0, 0, 22))
+            lst.addItem(item)
+        for title, reasons in legend.notices:
+            item = QListWidgetItem(title)
+            item.setToolTip("\n".join(reasons))
+            item.setForeground(QColor("#777777"))
+            item.setFlags(Qt.ItemIsEnabled)
+            lst.addItem(item)

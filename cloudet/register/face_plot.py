@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 import numpy as np
-from cloudet.register.constants import SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM
+from cloudet.core.surface_review import ReviewLegendEntry
+from cloudet.core.surface_sections import PointSection, SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM, height_range, thin
 from cloudet.register.face_comparison import (spread_per_bin)
 from cloudet.register.face_sampling import (Face)
-from cloudet.register.face_sections import (PointSection, height_range, point_section, thin)
+from cloudet.register.face_sections import point_section
 
 
 def legend_rows(face: Face, gaps) -> list[tuple[str, str, bool]]:
@@ -30,19 +30,7 @@ def legend_rows(face: Face, gaps) -> list[tuple[str, str, bool]]:
     return rows
 
 
-@dataclass(frozen=True)
-class LegendEntry:
-    """One legend row: ``short`` is what the row says, ``detail`` the rest (shown on hovering)."""
-
-    scan: str
-    short: str
-    detail: str
-    warn: bool = False
-    pairs: str = ""  # its one-to-one gaps to the other scans, short ("vs scan_2 −146 · vs scan_3 −125")
-    label: str = ""
-
-
-def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
+def legend_entries(face: Face, gaps) -> tuple[list[ReviewLegendEntry], list[str]]:
     """The legend for the displayed scans: one row per scan that shares bins with another scan: the
     median of d_s (its height minus the median of the other scans' in each bin), its bins, the predicted
     1σ and how many of it; the detail: what the points are, its pick, and its one-to-one gaps to each
@@ -76,7 +64,7 @@ def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:
             few += (f" Its own plane against P: {tu:+.2f} mrad about u, {tv:+.2f} mrad about v (P is the mean of the "
                     f"scans' planes; × k in the zoomed view, 1 mrad looks like {np.degrees(np.arctan(0.1)):.0f}° at ×100).")
         brief = " · ".join(f"vs {t} {q['median_um']:+.0f}" for t, q in s.get("pairs", {}).items())
-        rows.append(LegendEntry(
+        rows.append(ReviewLegendEntry(
             g.scan, short,
             (f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median over {s['n_bins']:,} bins of its radial "
              f"difference minus the median of the other scans' in the same {face.bin_mm:g} mm bin. Its radial "

@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QPushButton, QWidget
 
 from cloudet.gui.common.plot_settings import PlotSettings
-from cloudet.register.constants import PLANE_STEPS_UM, ZOOMS
+from cloudet.core.surface_sections import PLANE_STEPS_UM, ZOOMS
 
 CONTROL_TEXT = "QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox { font-size: 11px; }"
 
@@ -58,9 +58,6 @@ class ReviewControls:
         self.map_combo = QComboBox()
         self.map_combo.addItem("scans", "scans")
         self.map_combo.addItem("gaps", "gaps")
-        self.map_combo.setToolTip("scans: where each scan's points are (its pick, or its points on the face), in its "
-                                  "colour; gaps: how far the scans lie apart in each bin (max − min), or the chosen "
-                                  "scan's gaps to the others")
         self.map_combo.currentIndexChanged.connect(lambda _: guard(lambda: view.set_map_mode(self.map_combo.currentData())))
         self.map_header = self._map_header(view.step, guard)
         projection = QFormLayout()

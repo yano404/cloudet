@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import numpy as np
+from cloudet.core.surface_sections import bin_medians_dense
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.register.constants import (
     DENSE_NORMAL_MAX_CELLS,
@@ -83,21 +84,6 @@ def _range_grid(face) -> tuple[np.ndarray, int, int]:
     grid = np.full((int(face.bins_i.max()) - i0 + 1, int(face.bins_j.max()) - j0 + 1), -1, dtype=np.int64)
     grid[face.bins_i - i0, face.bins_j - j0] = np.arange(len(face.bins_i))
     return grid, i0, j0
-
-
-def bin_medians_dense(pos: np.ndarray, h: np.ndarray, n_bins: int, min_points: int) -> np.ndarray:
-    """Per bin (``pos``: each point's bin, 0 … n_bins − 1): the median of h over its points (nan with fewer
-    than ``min_points``), sorted by a radix sort when the bins fit 16 bits."""
-    out = np.full(n_bins, np.nan)
-    if not len(h):
-        return out
-    order = np.argsort(pos.astype(np.uint16) if n_bins < 65536 else pos, kind="stable")
-    counts = np.bincount(pos, minlength=n_bins)
-    starts = np.r_[0, np.cumsum(counts)[:-1]]
-    hs = h[order]
-    for q in np.flatnonzero(counts >= min_points):
-        out[q] = float(np.median(hs[starts[q]:starts[q] + counts[q]]))
-    return out
 
 
 @dataclass(frozen=True)

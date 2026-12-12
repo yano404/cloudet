@@ -5,6 +5,7 @@ from __future__ import annotations
 import warnings
 from dataclasses import dataclass, field, replace
 import numpy as np
+from cloudet.core.surface_sections import bin_spread
 from cloudet.register.constants import FEW_BINS
 from cloudet.core.plane_uncertainty import gap_fit_uncertainty
 from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
@@ -174,20 +175,8 @@ def _pair_summaries(index, others, heights, order, grid, uncertainty, n_points, 
 
 
 def spread_per_bin(gaps) -> np.ndarray:
-    """Per range bin, how far the scans' heights there lie apart: max − min of h over the scans with a
-    value (nan where fewer than two have one)."""
-    gaps = list(gaps)
-    if not gaps:
-        return np.zeros(0)
-    M = np.vstack([g.h for g in gaps])
-    ok = np.isfinite(M)
-    with np.errstate(all="ignore"), warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)  # bins no scan (or no other scan) has a value: nan
-        hi = np.nanmax(np.where(ok, M, np.nan), axis=0)
-        lo = np.nanmin(np.where(ok, M, np.nan), axis=0)
-    out = hi - lo
-    out[ok.sum(axis=0) < 2] = np.nan
-    return out
+    """Find the spread of the scans’ heights in each bin."""
+    return bin_spread(gap.h for gap in gaps)
 
 
 @dataclass(frozen=True)

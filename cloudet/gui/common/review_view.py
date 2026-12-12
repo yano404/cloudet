@@ -68,14 +68,6 @@ class ReviewView:
     def face(self):
         return self.data.face
 
-    @face.setter
-    def face(self, value):
-        self.data.face = value
-
-    @property
-    def gaps(self):
-        return self.data.gaps
-
     @property
     def map_mode(self):
         return self.data.map_mode
@@ -106,9 +98,12 @@ class ReviewView:
         """Close the settings popups when the dock moves."""
         self.controls.dismiss()
 
-    def show(self, face, gaps, *, scans, transforms, to_world, legend=None, focus=None):
-        """Display the computed face, ordered scan gaps and local frame."""
-        self.data.show(face, gaps, scans, transforms, to_world, legend=legend, focus=focus)
+    def show(self, surface, *, focus=None):
+        """Display one surface comparison and its local frame."""
+        self.data.show(surface, focus=focus)
+        if surface is not None:
+            self.controls.map_combo.setItemText(0, surface.labels.coverage)
+            self.controls.map_combo.setToolTip(surface.labels.map_hint)
         self.zoom_view.reset_camera()
         self._draw_plots()
 
@@ -181,7 +176,7 @@ class ReviewView:
 
     def clear(self):
         """Clear the comparison and all associated drawings."""
-        self.show(None, {}, scans=(), transforms={}, to_world=None)
+        self.show(None)
 
     def select_at(self, u, v):
         """Move the sections to the point selected on the map."""

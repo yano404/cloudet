@@ -5,12 +5,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
-from cloudet.core.plane import mad_sigma
+from cloudet.core.surface_review import (
+    ReviewFrame, ReviewGrid, ReviewLabels, ReviewLegend, ReviewLegendEntry, ReviewSeries, SurfaceReview,
+)
+from cloudet.core.surface_sections import bin_medians_dense
 from cloudet.measure.face_block_fit import BLOCK_WIDTH_MM
 from cloudet.measure.review_sources import review_sources
-from cloudet.register.face_comparison import Gap
-from cloudet.register.face_plot import LegendEntry
-from cloudet.register.face_sampling import Face, bin_medians_dense
 
 
 REVIEW_CELL_MM = BLOCK_WIDTH_MM / 8  # Subdivide the independent fit blocks for display.
@@ -30,10 +30,8 @@ class ReviewSourceSelection:
 class ReviewProjection:
     """Both sections use one plane and one local range across all sources."""
 
-    face: Face
-    gaps: dict
+    surface: SurfaceReview
     choices: dict[str, ReviewSourceSelection]
-    legend: tuple
 
 
 def _words(difference, sigma, probability):
@@ -58,7 +56,7 @@ def _scan_entry(row, surface, fitted):
     detail = values.label
     if values.tilt_mrad is not None:
         detail += "\n" + f"Tilt in u and v: {values.tilt_mrad[0]:+.3g}, {values.tilt_mrad[1]:+.3g} mrad."
-    entry = LegendEntry(key, words, detail, values.disagrees, label=title)
+    entry = ReviewLegendEntry(key, words, detail, values.disagrees, label=title)
     return choice, entry, np.column_stack((surface.uv, heights))
 
 
@@ -70,7 +68,7 @@ def _photo_entries(row, residuals):
         key = f"photogrammetry {point.name}"
         description = _words(point.difference_mm, point.sigma_mm, point.p)
         choice = ReviewSourceSelection(key, point.name, row, point.name)
-        entry = LegendEntry(key, description, "Photo point with the sticker thickness accounted for.",
+        entry = ReviewLegendEntry(key, description, "Photo point with the sticker thickness accounted for.",
                             point.disagrees, label=point.name)
         yield choice, entry, np.column_stack((observed.uv, [point.difference_mm]))
 
@@ -89,7 +87,7 @@ def _items(record, identity, fitted, residuals):
             continue
         key = f"photogrammetry {name}"
         yield (ReviewSourceSelection(key, name, point=name),
-               LegendEntry(key, "no test", "Assigned photo point", label=name),
+               ReviewLegendEntry(key, "no test", "Assigned photo point", label=name),
                np.column_stack((points.uv, fitted.plane.signed_distances(points.xyz))))
 
 
@@ -120,12 +118,13 @@ def make_review_projection(record, identity, residuals):
     bins = np.unique(np.floor(points[:, :2] / REVIEW_CELL_MM).astype(np.int64), axis=0)
     frame = fitted.selection_frame
     heights = _heights(items, bins)
-    owners = {choice.key: np.isfinite(height) for (choice, _, _), height in zip(items, heights)}
-    face = Face("", frame.plane_origin, frame.plane_origin, fitted.plane.normal, frame.u, frame.v, REVIEW_CELL_MM, len(points),
-                mad_sigma(residuals.point_residuals_mm) * MICROMETRES_PER_MILLIMETRE, False,
-                bins[:, 0], bins[:, 1], np.zeros(len(bins)), points, np.arange(len(points)), owners=owners)
-    gaps = {choice.key: Gap(choice.key, height, height, uvh, np.arange(len(uvh)))
-            for (choice, _, uvh), height in zip(items, heights)}
-    legend = ("Sources of this face", "The values compare each source with the fitted face.",
-              tuple(entry for _, entry, _ in items))
-    return ReviewProjection(face, gaps, {choice.key: choice for choice, _, _ in items}, legend)
+    series = tuple(ReviewSeries(choice.key, uvh, np.isfinite(height), height, height)
+                   for (choice, _, uvh), height in zip(items, heights))
+    legend = ReviewLegend("Sources of this face", "The values compare each source with the fitted face.",
+                          tuple(entry for _, entry, _ in items))
+    labels = ReviewLabels("their heights from the face's plane", coverage="sources",
+                          map_hint="Show where the sources are, or their heights relative to the fitted face.")
+    coordinates = ReviewFrame(frame.plane_origin, frame.u, frame.v, frame.plane_origin,
+                              lambda u, v: frame.to_world(np.array([u, v])))
+    surface = SurfaceReview(coordinates, ReviewGrid(REVIEW_CELL_MM, bins[:, 0], bins[:, 1]), series, legend, labels)
+    return ReviewProjection(surface, {choice.key: choice for choice, _, _ in items})

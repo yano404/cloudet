@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from cloudet.register.face_plot import legend_entries
+from cloudet.register.review_presentation import overlap_presentation
 from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 
 from cloudet.gui.common.review_view import ReviewView
@@ -50,7 +50,8 @@ class FaceReviewView(QWidget):
         self.placement = "joint"
         self.look = None
         self.current = False  # what it shows is the current selection (else its dock says so, greyed)
-        self.rows = []
+        self.rows = ()
+        self._displayed_face = None
         for button in self.place.values():
             button.setEnabled(False)
 
@@ -77,7 +78,7 @@ class FaceReviewView(QWidget):
     def _update_heading(self):
         button_width = sum(button.sizeHint().width() for button in self.place.values())
         width = max(0, self.width() - button_width - len(self.place) * self._heading_row.spacing())
-        face = self.review.face if self.review is not None else None
+        face = self._displayed_face if self.review is not None and self.review.face is not None else None
         warning = ""
         if face is not None and face.mad_um > self.window.project_state.view.settings.rules.review_suspect_mad_um:
             warning = f" · spread {face.mad_um:.0f} µm (suspect)"
@@ -154,14 +155,15 @@ class FaceReviewView(QWidget):
                                 f"the source placed by this overlap's ICP (one transform from all the points the ICP "
                                 f"used, not fitted to this face), the target as solution {solution}")
                              + "\nd: over the whole face (the faces' table: over the ICP's points)")
-        if self.review.face is face:
+        if self.review.face is not None and self._displayed_face is face:
             self._update_heading()
             return
         gaps = dict(gaps) if isinstance(gaps, dict) else {g.scan: g for g in gaps}
-        self.review.show(face, gaps, scans=[look.target, look.source], transforms=transforms,
-                         to_world=to_world)
+        presentation = overlap_presentation(face, gaps, (look.target, look.source), transforms, to_world)
+        self._displayed_face = face
+        self.review.show(presentation)
+        self.rows = presentation.legend.entries
         self._update_heading()
-        self.rows, _unseen = legend_entries(face, list(gaps.values()))
 
     def mark_current(self, current):
         """Update the dock title and show section lines only for the active overlap."""

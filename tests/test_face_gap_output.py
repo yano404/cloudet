@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 from cloudet.register.face_collection import FaceSeed
 from cloudet.register.face_gap import face_gap_project
-from cloudet.register.face_sections import moving_median, point_section, step_line, thin
+from cloudet.core.surface_sections import moving_median, step_line, thin
+from cloudet.register.face_sections import point_section
 from face_gap_testbed import DOWN, NORTH, sample_half_plane, compare_two_scans, sample_plane, write_placed_clouds, scene
 
 
@@ -52,8 +53,8 @@ def test_face_gap_picture_data_uses_the_export_header(scene, tmp_path):
 
 
 def test_contour_spacing_uses_the_readable_steps():
-    from cloudet.register.constants import PLANE_STEPS_UM
-    from cloudet.register.face_sections import plane_step_um
+    from cloudet.core.surface_sections import PLANE_STEPS_UM
+    from cloudet.core.surface_sections import plane_step_um
 
     assert plane_step_um(-600, 200, 100, 600) == 100.0
     assert plane_step_um(-600, 200, 30, 600) == 200.0
@@ -107,9 +108,9 @@ def test_the_zoomed_view_draws_each_scans_pick_or_its_band_points(tmp_path, monk
                                           "far": sample_plane(rng, 40_000, z=0.2)})  # sparse: too few points for its own pick
     face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["wide", "far"])
     ref, wide, far = gaps["ref"], gaps["wide"], gaps["far"]
-    assert shown_points(face, ref) == (ref.uvh, "pick") or shown_points(face, ref)[1] == "pick"
-    assert len(ref.uvh) == face.n_points and shown_points(face, wide)[1] == "pick"
-    assert "far" in info["refused"] and shown_points(face, far)[1] == "band" and len(far.uvh) > 0
+    assert shown_points(ref) == (ref.uvh, "pick") or shown_points(ref)[1] == "pick"
+    assert len(ref.uvh) == face.n_points and shown_points(wide)[1] == "pick"
+    assert "far" in info["refused"] and shown_points(far)[1] == "band" and len(far.uvh) > 0
     rows, _ = legend_entries(face, gaps.values())
-    detail = {e.scan: e.detail for e in rows}
+    detail = {entry.key: entry.detail for entry in rows}
     assert "its own pick of the face" in detail["ref"] and "passing the local plane test" in detail["far"]

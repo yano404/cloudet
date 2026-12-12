@@ -192,9 +192,12 @@ def test_cylinder_legend_describes_radial_directions(cylinder_review_result):
 
 @pytest.mark.rendering
 def test_review_displays_cylinder_sections(adjusted, qapp, cylinder_review_result):
+    from cloudet.register.review_presentation import overlap_presentation
+
     _, face, gaps, to_world = cylinder_review_result
     review = adjusted.register_panes.face_review.review
-    review.show(face, gaps, scans=["t", "s"], transforms={"s": np.eye(4), "t": np.eye(4)}, to_world=to_world)
+    transforms = {"s": np.eye(4), "t": np.eye(4)}
+    review.show(overlap_presentation(face, gaps, ("t", "s"), transforms, to_world))
     assert "cylinder" in review.legend_list.item(0).text()
     assert review.current_section("u") is not None and len(review.section_lines()) == 2
 

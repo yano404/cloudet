@@ -68,7 +68,7 @@ def test_legend_explains_the_displayed_gap(compared_bump):
     rows = legend_rows(face, [ref, s_gap])
     assert rows[0][0] == "S" and "median of its gaps to the other scans" in rows[1][1] and "vs S +300 µm" in rows[1][1]
     entries, unseen = legend_entries(face, [ref, s_gap])
-    assert unseen == [] and [e.scan for e in entries] == ["S", "s"]
+    assert unseen == [] and [entry.key for entry in entries] == ["S", "s"]
     m = s_gap.summary["median_um"]
     assert entries[1].short.startswith(f"{m:+.0f} µm in front · {s_gap.summary['n_bins']:,} bins")
     assert "vs S: +300 µm" in entries[1].detail and "minus the median of the other scans' heights" in entries[1].detail
@@ -179,7 +179,8 @@ def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
 def test_the_dense_grid_sums_are_the_sorted_ones():
     """The face's local normals and bin medians on a dense grid give exactly what the exact (sorted)
     versions give (a step, a wall and an edge in the points)."""
-    from cloudet.register.face_sampling import bin_medians_dense, local_normals_ok_dense
+    from cloudet.core.surface_sections import bin_medians_dense
+    from cloudet.register.face_sampling import local_normals_ok_dense
     from cloudet.register.face_sampling import local_normals_exact as _local_normals_ok
 
     rng = np.random.default_rng(34)
