@@ -135,20 +135,35 @@ class RegistrationCommands:
         self.window.files.refresh_from_disk(precheck=False)
         root, params = self.window.project_state.view.root, self.window.project_state.view.settings.registration
         key = self.window.project_state.registration_versions()
+        panes = self.window.register_panes
+        queue = self.window.job_queue
+        inputs = self.window.project_state.request(JobName.COMPARE, pair, key)
+
+        def present(res, foreground):
+            if foreground:
+                self.window.status_now(f"Drawing the comparison of {labels[0]} and {labels[1]} …", workspace="register")
+            panes.compare_view.show_result(res, *labels, pair=pair)
+            self.sync_compare()  # current or not: the one judge
+            if foreground:
+                panes.show_centre(panes.compare_view)
+            if foreground and self.window.placed_view.reads.worker is None:
+                self.window.status(f"Compared {labels[0]} and {labels[1]}", workspace="register")
+
+        def current():
+            selected = self.compare_pair()
+            return (panes.tabs.currentWidget() is panes.solutions_tab.page
+                    and selected is not None and set(selected) == set(pair)
+                    and queue.accepts(inputs, self.window.project_state.registration_versions))
 
         def done(res):
-            self.window.status_now(f"Drawing the comparison of {labels[0]} and {labels[1]} …", workspace="register")
-            self.window.register_panes.compare_view.show_result(res, *labels, pair=pair)
-            self.sync_compare()  # current or not: the one judge
-            self.window.register_panes.show_centre(self.window.register_panes.compare_view)
-            if self.window.placed_view.reads.worker is None:
-                self.window.status(f"Compared {labels[0]} and {labels[1]}", workspace="register")
+            if res is not None:
+                panes.present_result(JobName.COMPARE, lambda foreground: present(res, foreground), current=current)
 
         def calculate(cancelled):
             return solution_comparison.compare_solutions(root, params, *pair, cancelled=cancelled)
 
-        self.window.job_queue.submit(
+        queue.submit(
             JobName.COMPARE, calculate, done,
-            inputs=self.window.project_state.request(JobName.COMPARE, pair, key),
+            inputs=inputs,
             reject_if_running=True, versions=self.window.project_state.registration_versions,
         )

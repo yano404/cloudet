@@ -356,3 +356,38 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert not w.register_panes.face_review.current and "From the previous selection." in w.register_panes.review_dock.toolTip() \
         or w.register_panes.face_review.look is None
+
+
+@pytest.mark.rendering
+def test_overlap_faces_are_presented_on_return_to_register(qtbot, adjusted, qapp, monkeypatch):
+    from threading import Event
+
+    from cloudet.gui.common.jobs import JobName
+    from cloudet.register import overlap_review
+
+    window = adjusted
+    panes = window.register_panes
+    positions = panes.scans_tab
+    started, release = Event(), Event()
+    calculate = overlap_review.look_at_overlap
+
+    def held_overlap(*args, **kwargs):
+        started.set()
+        assert release.wait(15)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_review, "look_at_overlap", held_overlap)
+    panes.tabs.setCurrentWidget(positions.page)
+    positions.select_overlap(("a", "b"))
+    try:
+        qtbot.waitUntil(started.is_set)
+        window.set_workspace("mark")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: JobName.OVERLAP_FACES not in window.job_queue.active, timeout=120_000)
+    assert positions.look_result is None
+
+    window.set_workspace("register")
+
+    qtbot.waitUntil(lambda: positions.look_result is not None, timeout=120_000)
+    assert panes.card_table.rowCount() > 0

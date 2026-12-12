@@ -300,13 +300,23 @@ class Positions:
         root, params = Path(self.window.project_state.view.root), self.window.project_state.view.settings.registration
 
         self.compute_btn.setEnabled(False)
-        inputs = self.window.project_state.request(JobName.COMPUTE_OVERLAPS)
-        self.window.job_queue.submit(JobName.COMPUTE_OVERLAPS, lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
-                           self._computed, inputs=inputs, on_finished=self.sync_compute_button, error_label="overlaps not computed")
+        state = self.window.project_state
+        queue = self.window.job_queue
+        inputs = state.request(JobName.COMPUTE_OVERLAPS)
+
+        def done(edges):
+            self.window.register_panes.present_result(
+                JobName.COMPUTE_OVERLAPS, lambda _: self._computed(edges),
+                current=lambda: queue.accepts(inputs) and state.view.settings.registration == params,
+            )
+
+        queue.submit(JobName.COMPUTE_OVERLAPS, lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
+                     done, inputs=inputs, on_finished=self.sync_compute_button, error_label="overlaps not computed")
 
     def sync_compute_button(self):
         """Allow a new overlap calculation after any completion."""
-        self.compute_btn.setEnabled(not self.window.files.read_only and self.worker is None)
+        if self.window.workspace == "register":
+            self.compute_btn.setEnabled(not self.window.files.read_only and self.worker is None)
 
     @property
     def worker(self):

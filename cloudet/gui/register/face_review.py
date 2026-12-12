@@ -105,17 +105,18 @@ class FaceReviewView(QWidget):
         self._calculation = request, placement
         self._update_heading()
 
-    def end_calculation(self, request):
+    def end_calculation(self, request, *, visible=True):
         """Restore the displayed heading when the current request has ended."""
         if self._calculation is not None and self._calculation[0] is request:
-            self.abandon_calculation()
+            self._calculation = None
+            if visible:
+                self.abandon_calculation()
 
     def abandon_calculation(self):
         """Forget the calculation when the user leaves its selection."""
-        if self._calculation is not None:
-            self._calculation = None
-            self._select_displayed_placement()
-            self._update_heading()
+        self._calculation = None
+        self._select_displayed_placement()
+        self._update_heading()
 
     def refresh_point_sizes(self):
         """Apply the local point-size preference to the displayed surface."""

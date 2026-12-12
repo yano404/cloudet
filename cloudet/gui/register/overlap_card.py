@@ -116,7 +116,11 @@ class OverlapCard:
         if record is None or record.result is None:
             return
         root, params, scans = Path(self.window.project_state.view.root), self.window.project_state.view.settings.registration, self.window.project_state.view.scans
-        cache = self.window.register_panes.overlap_faces
+        panes = self.window.register_panes
+        if panes.present_waiting_result(JobName.OVERLAP_FACES):
+            return
+        queue = self.window.job_queue
+        cache = panes.overlap_faces
         key = overlap_review.face_key(record, params)
         request = self.window.project_state.request(JobName.OVERLAP_FACES, pair, key)
 
@@ -127,11 +131,17 @@ class OverlapCard:
                     and overlap_review.face_key(edge, self.window.project_state.view.settings.registration) == key)
 
         self.window.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …", workspace="register")
-        self.window.job_queue.submit(JobName.OVERLAP_FACES, lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache),
-                                 self.show_look, inputs=request, current=current)
+
+        def done(look):
+            panes.present_result(JobName.OVERLAP_FACES, lambda _: self.show_look(look),
+                                 current=lambda: current() and queue.accepts(request))
+
+        queue.submit(JobName.OVERLAP_FACES, lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache),
+                     done, inputs=request, current=current)
 
     def show_look(self, look):
         """Show the ICP faces, then fill their table as measurements arrive."""
+        self.window.register_panes.discard_presentation(JobName.OVERLAP_RESIDUALS)
         if not self.same_look(look):
             self._clouds = {}
         self.look_result = look
@@ -195,20 +205,35 @@ class OverlapCard:
                 seconds = monotonic() - self._started
                 self.window.status(f"the faces' d from the ICP's 2 mm points: {index} faces in {seconds:.1f} s", workspace="register")
             return
-        root = Path(self.window.project_state.view.root)
-        transforms = dict(self.window.project_state.view.transforms)
-        voxel = float(self.window.project_state.view.settings.registration.voxel_mm)
+        state = self.window.project_state
+        view = state.view
+        root = Path(view.root)
+        transforms = dict(view.transforms)
+        voxel = float(view.settings.registration.voxel_mm)
         cache, clouds = self.face_residuals, self._clouds
+        queue = self.window.job_queue
+        panes = self.window.register_panes
+        inputs = state.request(JobName.OVERLAP_RESIDUALS, (look.source, look.target, index), (view.adjustment_id, voxel))
         if index == 0:
             self.window.status_now("Measuring the faces over the ICP points …", workspace="register")
 
-        def done(differences):
+        def present(differences):
             self.d2.update(differences)
             self._fill_card()
             self._next_difference(look, index + 1)
 
-        self.window.job_queue.submit(JobName.OVERLAP_RESIDUALS, lambda cancelled: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
-                                                              cancelled, only={index}), done, current=lambda: self.is_current(look))
+        def current():
+            return (self.is_current(look) and view.adjustment_id == state.view.adjustment_id
+                    and voxel == state.view.settings.registration.voxel_mm)
+
+        def done(differences):
+            panes.present_result(JobName.OVERLAP_RESIDUALS, lambda _: present(differences),
+                                 current=lambda: current() and queue.accepts(inputs))
+
+        queue.submit(JobName.OVERLAP_RESIDUALS,
+                     lambda cancelled: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
+                                                                 cancelled, only={index}),
+                     done, inputs=inputs, current=current)
 
     def _difference_text(self, index, placement):
         if index not in self.d2:

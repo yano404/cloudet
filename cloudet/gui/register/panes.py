@@ -28,6 +28,8 @@ class RegisterPanes:
         self.window = window
         self.precheck = PrecheckControl(window)
         self.overlap_faces = {}
+        self._waiting_to_present = {}
+        window.lifetime.detach.callback(self._waiting_to_present.clear)
 
     def build(self) -> None:
         """Build the browser, diagnostic docks and registration summary."""
@@ -76,6 +78,8 @@ class RegisterPanes:
         self.window.project_state.subscribe(self._project_changed)
 
     def _project_changed(self, fields):
+        if self.window.workspace != "register":
+            return
         if fields & {"registration", "solution", "pending"}:
             self.summary.fill()
             self.table.fill()
@@ -85,6 +89,43 @@ class RegisterPanes:
                 self.objects_tab.refresh()
             elif page is self.scans_tab.page:
                 self.scans_tab.refresh()
+
+    def enter(self) -> None:
+        """Refresh the active tab before showing results received while away."""
+        self.on_tab()
+        for command in tuple(self._waiting_to_present):
+            self.present_waiting_result(command)
+        self.sync_buttons()
+
+    def present_result(self, command, show, *, current):
+        """Show an active result or keep its data until the workspace can display it."""
+        self.discard_presentation(command)
+        if self.window.workspace == "register":
+            show(True)
+        else:
+            self._waiting_to_present[command] = show, current
+
+    def present_waiting_result(self, command):
+        """Use a result still current after returning to the active workspace."""
+        if self.window.workspace != "register":
+            return False
+        waiting = self._waiting_to_present.pop(command, None)
+        if waiting is None:
+            return False
+        show, current = waiting
+        if not current():
+            return False
+        show(False)
+        return True
+
+    def discard_presentation(self, command):
+        """Forget a result superseded by a new display of the same command."""
+        self._waiting_to_present.pop(command, None)
+
+    def sync_buttons(self):
+        """Refresh controls only for the active Register workspace."""
+        if self.window.workspace == "register":
+            self.summary.sync_buttons()
 
     def _build_browser_card(self, layout):
         self.card = QLabel("")
@@ -111,7 +152,7 @@ class RegisterPanes:
         layout.addWidget(self.card_box)
 
     def on_tab(self) -> None:
-        if self.window.project_state.view.root is None:  # the tabs being built
+        if self.window.workspace != "register" or self.window.project_state.view.root is None:
             return
         self.window.files.refresh_from_disk()
         self.clear_tab_selection()

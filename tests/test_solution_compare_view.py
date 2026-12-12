@@ -164,7 +164,11 @@ def test_compare_aligns_the_two_solutions_so_a_common_motion_is_no_difference():
 
 
 @pytest.fixture
-def compare_after_leaving_register(qtbot, adjusted, qapp):
+def comparison_in_flight(qtbot, adjusted, qapp, monkeypatch):
+    from threading import Event
+
+    from cloudet.register import solution_comparison
+
     window = adjusted
     base = adjust_and_save(window, qtbot, "base")
     other = adjust_and_save(window, qtbot, "other")
@@ -173,24 +177,74 @@ def compare_after_leaving_register(qtbot, adjusted, qapp):
     solutions.tree.clearSelection()
     solutions.items[base].setSelected(True)
     solutions.items[other].setSelected(True)
+    started, release = Event(), Event()
+    compare = solution_comparison.compare_solutions
+
+    def held_comparison(*args, **kwargs):
+        started.set()
+        assert release.wait(15)
+        return compare(*args, **kwargs)
+
+    monkeypatch.setattr(solution_comparison, "compare_solutions", held_comparison)
     window.registration.compare()
+    try:
+        wait_for_result(qtbot, started.is_set)
+        yield window, (base, other), release
+    finally:
+        release.set()
+        wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+
+def change_comparison_selection(window, pair):
+    solutions = window.register_panes.solutions_tab
     solutions.tree.clearSelection()
-    solutions.items[base].setSelected(True)
-    window.set_workspace("mark")
-    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
-    yield window
-    window.set_workspace("register")
+    solutions.items[pair[0]].setSelected(True)
 
 
 @pytest.mark.rendering
-def test_comparison_dock_stays_hidden_outside_register(compare_after_leaving_register):
-    window = compare_after_leaving_register
+def test_comparison_does_not_render_outside_register(comparison_in_flight, qtbot):
+    window, _, release = comparison_in_flight
+    window.set_workspace("mark")
+    release.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+    assert window.register_panes.compare_view.pair is None
     assert not window.register_panes.compare_dock.isVisibleTo(window)
 
 
 @pytest.mark.rendering
-def test_comparison_for_previous_pair_is_marked_stale(compare_after_leaving_register):
-    assert "From the previous selection." in compare_after_leaving_register.register_panes.compare_dock.toolTip()
+def test_returning_to_register_shows_completed_comparison(comparison_in_flight, qtbot):
+    window, pair, release = comparison_in_flight
+    window.set_workspace("mark")
+    release.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+    window.set_workspace("register")
+
+    assert set(window.register_panes.compare_view.pair) == set(pair)
+
+
+@pytest.mark.rendering
+def test_returning_to_register_discards_comparison_of_previous_pair(comparison_in_flight, qtbot):
+    window, pair, release = comparison_in_flight
+    change_comparison_selection(window, pair)
+    window.set_workspace("mark")
+    release.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+    window.set_workspace("register")
+
+    assert window.register_panes.compare_view.pair is None
+
+
+@pytest.mark.rendering
+def test_comparison_for_previous_pair_is_marked_stale_in_register(comparison_in_flight, qtbot):
+    window, pair, release = comparison_in_flight
+    change_comparison_selection(window, pair)
+    release.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+    assert "From the previous selection." in window.register_panes.compare_dock.toolTip()
 
 
 @pytest.fixture(scope="module")

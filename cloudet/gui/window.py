@@ -89,7 +89,7 @@ class ProjectWindow(QMainWindow):
         self.register_panes = RegisterPanes(self)
         self.job_queue = JobQueue(
             self, self.project_state, deliver=partial(self.guard, completing=True),
-            closed=lambda: self.closed, changed=lambda: self.register_panes.summary.sync_buttons(),
+            closed=lambda: self.closed, changed=self.register_panes.sync_buttons,
             on_input_blocked=self._show_busy, status=self.status_line.snapshot,
         )
         self.lifetime.jobs.callback(self.job_queue.close)
@@ -286,7 +286,7 @@ class ProjectWindow(QMainWindow):
             self.mark_page.scan_import.sync_actions()
 
     def _show_register(self, _first):
-        self.register_panes.on_tab()
+        self.register_panes.enter()
 
     def _build_measure_page(self):
         # Load the survey operations and plots when the workspace is first opened.

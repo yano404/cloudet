@@ -216,14 +216,20 @@ class RegisterSettings:
         def describe(_cancelled):
             return settings_effects(view.root, view.scans, doc, current, saved)
 
-        window.job_queue.submit(JobName.REGISTER_SETTINGS, describe, lambda result: self._show_effect(saved, result))
+        def done(result):
+            panes.present_result(JobName.REGISTER_SETTINGS,
+                                 lambda foreground: self._show_effect(saved, result, foreground=foreground),
+                                 current=lambda: window.project_state.view.settings == saved)
+
+        window.job_queue.submit(JobName.REGISTER_SETTINGS, describe, done)
         if saved.rules.review_band_mm != current.rules.review_band_mm and panes.face_review.look is not None:
             panes.scans_tab.refresh_review()
 
-    def _show_effect(self, settings, result):
+    def _show_effect(self, settings, result, *, foreground):
         if self.draft.saved == settings and not self.draft.changes(self._values()):
             self.effect.setText("\n".join(line for line in result.splitlines() if "Count unavailable" in line))
-            self.window.status(result, 12000, workspace="register")
+            if foreground:
+                self.window.status(result, 12000, workspace="register")
 
 
 _LABELS = {

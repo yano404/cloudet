@@ -105,7 +105,7 @@ class ObjectsTab(ObjectActions):
         self._cached = None
         self.reads = window.job_queue.latest(
             JobPurpose.REQUEST, self._read_objects, self._apply_objects,
-            remember=self._remember_objects, report_as="objects",
+            current=lambda _: window.workspace == "register", remember=self._remember_objects, report_as="objects",
         )
         self._serial = 0
         self.items: dict = {}  # data tuple -> item (tests find rows)

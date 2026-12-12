@@ -108,17 +108,28 @@ class ReviewOperations:
 
     def _start(self, request, show, is_current):
         window = self.window
-        view = window.register_panes.face_review
+        panes = window.register_panes
+        view = panes.face_review
+        queue = window.job_queue
         inputs = window.project_state.request(JobName.REVIEW, request.selection, request.versions)
+
+        def versions():
+            return self._versions(request.look, request.index)
+
+        def current():
+            return is_current(request)
 
         def done(result):
             if result is not None:
-                show(request, *result)
+                panes.present_result(
+                    JobName.REVIEW, lambda foreground: show(request, *result, foreground=foreground),
+                    current=lambda: current() and queue.accepts(inputs, versions),
+                )
 
         view.begin_calculation(request, request.placement)
-        window.job_queue.submit(JobName.REVIEW, request.calculate, done, inputs=inputs,
-                         on_finished=lambda: view.end_calculation(request),
-                         versions=lambda: self._versions(request.look, request.index), current=lambda: is_current(request), reuse=True)
+        queue.submit(JobName.REVIEW, request.calculate, done, inputs=inputs,
+                     on_finished=lambda: view.end_calculation(request, visible=window.workspace == "register"),
+                     versions=versions, current=current, reuse=True)
 
     def _compute_backend(self, look, index):
         if self._face(look, index).kind == "cylinder":
@@ -145,11 +156,12 @@ class ReviewOperations:
         return (self.window.project_state.selections.get("review") == request.selection
                 and self.positions.is_current(request.look))
 
-    def _show_selected(self, request, result, transforms, notice):
+    def _show_selected(self, request, result, transforms, notice, *, foreground):
         self._present(request, result, transforms, self.positions.look_result, True)
-        self.window.dockset.raise_("review")
-        self.window.status(f"face {LABELS[request.index]} of {request.look.source} ↔ "
-                           f"{request.look.target}: reviewed ({request.placement}){notice}", workspace="register")
+        if foreground:
+            self.window.dockset.raise_("review")
+            self.window.status(f"face {LABELS[request.index]} of {request.look.source} ↔ "
+                               f"{request.look.target}: reviewed ({request.placement}){notice}", workspace="register")
 
     def _refreshed_is_current(self, request):
         window = self.window
@@ -157,12 +169,13 @@ class ReviewOperations:
         return (view.look is request.look and (view.face_index, view.placement) == (request.index, request.placement)
                 and Path(window.project_state.view.root) == request.root and window.files.active_solution_name() == request.solution)
 
-    def _show_refreshed(self, request, result, transforms, notice):
+    def _show_refreshed(self, request, result, transforms, notice, *, foreground):
         window = self.window
         view = window.register_panes.face_review
         current = view.current and self.positions.is_current(request.look)
         self._present(request, result, transforms, self.positions.look_result if current else request.look, current)
-        window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}", workspace="register")
+        if foreground:
+            window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}", workspace="register")
 
 
 def _file_version(path):

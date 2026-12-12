@@ -348,3 +348,59 @@ def test_window_close_releases_the_hidden_review_canvas(displayed_review, qtbot)
 
     assert zoom.render_window is None
     assert not frames
+
+
+@pytest.fixture
+def review_ready_while_in_mark(overlap_window, qtbot, monkeypatch):
+    window = overlap_window
+    panes = window.register_panes
+    tab(panes.tabs, "Positions")
+    panes.scans_tab.select_overlap(("a", "b"))
+    qtbot.waitUntil(lambda: panes.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
+    started, release = Event(), Event()
+    calculate = overlap_review.face_review
+
+    def held_review(*args, **kwargs):
+        started.set()
+        assert release.wait(15)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_review, "face_review", held_review)
+    panes.card_table.selectRow(0)
+    try:
+        qtbot.waitUntil(started.is_set)
+        window.set_workspace("mark")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
+    return window
+
+
+def test_review_does_not_render_while_mark_is_visible(review_ready_while_in_mark):
+    face_review = review_ready_while_in_mark.register_panes.face_review
+    assert face_review.review.face is None
+
+
+def test_returning_to_register_displays_the_waiting_review(review_ready_while_in_mark, qtbot):
+    window = review_ready_while_in_mark
+    window.set_workspace("register")
+
+    qtbot.waitUntil(lambda: window.register_panes.face_review.current, timeout=120_000)
+    assert window.register_panes.face_review.review.face is not None
+
+
+def test_returning_to_register_drops_review_of_changed_inputs(review_ready_while_in_mark, qtbot):
+    from dataclasses import replace
+
+    from cloudet.data.settings import load_settings, save_settings
+
+    window = review_ready_while_in_mark
+    root = window.project_state.view.root
+    settings = load_settings(root)
+    changed = replace(settings.rules, review_band_mm=settings.rules.review_band_mm + 1)
+    save_settings(root, replace(settings, rules=changed))
+
+    window.set_workspace("register")
+    qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
+
+    assert window.register_panes.face_review.review.face is None

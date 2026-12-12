@@ -35,7 +35,8 @@ class PrecheckControl:
             self.versions = None
             self._submitted_versions = None
             self.window.project_state.request(JobName.PRECHECK, versions=(message,))
-            self.window.register_panes.summary.set_blocker(message)
+            if self.window.workspace == "register":
+                self.window.register_panes.summary.set_blocker(message)
             self.window.status(message, workspace="register")
             return
         params, key = self.window.project_state.view.settings.registration, self.window.project_state.registration_versions()
@@ -43,9 +44,10 @@ class PrecheckControl:
             return
         self._submitted_versions = key
         self.window.status_now("Pre-check: running …", workspace="register")
-        self.window.register_panes.summary.set_blocker()
-        if self.result is not None:
-            self.window.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
+        if self.window.workspace == "register":
+            self.window.register_panes.summary.set_blocker()
+            if self.result is not None:
+                self.window.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.window.register_panes.overlap_faces
         self.window.job_queue.submit(JobName.PRECHECK, lambda cancelled: precheck(root, params, face_cache=cache, cancelled=cancelled),
                        lambda result: self._publish(result, key),
@@ -53,16 +55,26 @@ class PrecheckControl:
                        versions=self.window.project_state.registration_versions, on_outdated=self.run)
 
     def _show_failure(self, error):
-        self.window.register_panes.summary.set_blocker(f"Pre-check failed: {error}")
-        if self.result is not None:
-            self.window.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now", current=False)
+        self.window.register_panes.discard_presentation(JobName.PRECHECK)
+        if self.window.workspace == "register":
+            self.window.register_panes.summary.set_blocker(f"Pre-check failed: {error}")
+            if self.result is not None:
+                self.window.dockset.mark("precheck", "of the settings or inputs before: Pre-check failed now", current=False)
 
     def _publish(self, result, key) -> None:
         if self.result is not None and key != self.versions:
             self.previous = self.result  # what the change column compares with
         self.result, self.versions = result, key
+        self.window.register_panes.present_result(
+            JobName.PRECHECK, self._present,
+            current=lambda: self.result is result and key == self.window.project_state.registration_versions(),
+        )
+
+    def _present(self, foreground):
+        result = self.result
         self.window.register_panes.scans_tab.update_pose()
-        self.window.status(result.summary(), 10000, workspace="register")
+        if foreground:
+            self.window.status(result.summary(), 10000, workspace="register")
         self.window.register_panes.summary.set_blocker("" if result.ok else result.reason)
         self.window.register_panes.precheck_view.show_result(result, self.previous, self.window.project_state.view.settings.registration)
         self.window.dockset.mark("precheck", "before adjusting")
