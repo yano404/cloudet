@@ -140,13 +140,19 @@ def test_rebuilding_the_cache_removes_earlier_block_data(tmp_path, stopped_block
     assert len(npy) == 2, npy  # the first build's data files went
 
 
-@pytest.fixture
-def crop_cache_with_an_entry(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def crop_cloud(tmp_path_factory):
+    file = tmp_path_factory.mktemp("crop-source") / "c.ply"
     rng = np.random.default_rng(15)
-    write_ply_xyz(tmp_path / "c.ply", rng.uniform(-3000, 3000, (200_000, 3)))
+    write_ply_xyz(file, rng.uniform(-3000, 3000, (200_000, 3)))
+    return file
+
+
+@pytest.fixture
+def crop_cache_with_an_entry(tmp_path, monkeypatch, crop_cloud):
     import cloudet.register.face_crops as pd
 
-    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / "c.ply")
+    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: crop_cloud)
     cache = CropCache(max_points=5_000)
     a = cache.get(tmp_path, "s", np.eye(4), [0, 0, 0])
     return cache, a

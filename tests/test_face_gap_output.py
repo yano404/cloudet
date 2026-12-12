@@ -9,12 +9,18 @@ from cloudet.register.face_sections import point_section
 from face_gap_testbed import DOWN, NORTH, sample_half_plane, compare_two_scans, sample_plane, write_placed_clouds, scene
 
 
-def test_every_picture_comes_from_the_same_points(scene):
+@pytest.fixture(scope="module")
+def step_comparison(scene):
+    reference, scans, face = scene
+    step, reference_gap = compare_two_scans(face, reference, scans["step"], "step")
+    return face, step, reference_gap
+
+
+def test_every_picture_comes_from_the_same_points(step_comparison):
     """The zoomed view draws each scan's points (u, v, h); the section's points are those of them
     near its line, its lines their moving median; the bins' medians and the legend's number (the
     median of d over the bins) come from the same points."""
-    S, s, face = scene
-    g, ref = compare_two_scans(face, S, s["step"], "step")
+    face, g, ref = step_comparison
     both = np.isfinite(g.h) & np.isfinite(ref.h)
     np.testing.assert_array_equal(g.d[both], (g.h - ref.h)[both])  # two scans: d is the one minus the other
     np.testing.assert_array_equal(ref.d[both], -g.d[both])
@@ -38,13 +44,12 @@ def test_every_picture_comes_from_the_same_points(scene):
     assert g.h[q] == pytest.approx(float(np.median(g.uvh[inb, 2])))
 
 
-def test_face_gap_picture_data_uses_the_export_header(scene, tmp_path):
+def test_face_gap_picture_data_uses_the_export_header(step_comparison, tmp_path):
     import json
 
     from cloudet.register.face_plot import save_pictures
 
-    S, scans, face = scene
-    step, ref = compare_two_scans(face, S, scans["step"], "step")
+    face, step, ref = step_comparison
     paths = save_pictures(face, [ref, step], tmp_path, project=tmp_path / "project", colours={"S": "blue", "step": "orange"}, shown_points=400)
     exported = json.loads(paths[-1].read_bytes())
     assert exported["format"] == "cloudet.export.face_gap"

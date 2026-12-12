@@ -242,11 +242,11 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
     return root
 
 
-@pytest.fixture
-def surface_error_estimate(tmp_path):
+@pytest.fixture(scope="module")
+def surface_error_estimate(tmp_path_factory):
     from cloudet.register.surface_error import estimate_delta
 
-    root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.08)
+    root = _delta_project(tmp_path_factory.mktemp("surface-estimate"), delta_faces=0.3, delta_regions=0.08)
     return estimate_delta(root, max_gap_mm=3.0)
 
 
