@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialog, QToolButton
+from PySide6.QtWidgets import QDialog, QLabel, QToolButton
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, save_scans
@@ -98,6 +98,25 @@ def test_a_tree_selection_previews_the_opening_before_merge(qtbot, mark_scene):
     assert "2 planes · max opening" in mark_scene.merge_preview.label.text()
 
 
+def test_unfitted_planes_require_merge_confirmation(qtbot, mark_scene, monkeypatch):
+    window = mark_scene.window()
+    model = window.project_state.mark
+    model.update_plane(0, fit=None)
+    model.select_planes({0, 1}, 0)
+    shown = []
+
+    def cancel(dialog):
+        shown.extend(label.text() for label in dialog.findChildren(QLabel))
+        return QDialog.Rejected
+
+    monkeypatch.setattr(window.dialogs, "run", cancel)
+    wait_for_result(qtbot, mark_scene.browser.merge_btn.isEnabled)
+    mark_scene.browser.merge_btn.click()
+
+    assert shown == ["The opening could not be checked: some planes have no fit with enough points. Merge anyway?"]
+    assert len(mark_scene.edits.planes) == 2
+
+
 @pytest.fixture
 def duplicate_warning(tmp_path, qtbot):
     count = write_mark_scene(tmp_path)
@@ -117,6 +136,22 @@ def test_warning_draws_both_rings_and_their_distance(duplicate_warning):
     strokes, points, targets = duplicate_warning.duplicate_stickers.scene()
     assert len(targets) == 2 and all(stroke.colour == DUPLICATE_COLOUR for stroke in strokes)
     assert "90 mm" in points[0].label
+
+
+def test_duplicate_warning_can_return_from_measure(qtbot, duplicate_warning):
+    window = duplicate_warning.window()
+    warning, = (button for button in window.statusBar().findChildren(QToolButton)
+                if "stickers named" in button.text())
+
+    window.project_state.mark.save_all()
+    for workspace in ("register", "measure"):
+        window.set_workspace(workspace)
+        assert window.workspace == workspace
+        assert warning.isVisible()
+    warning.click()
+
+    wait_for_result(qtbot, lambda: len(duplicate_warning.duplicate_stickers.scene()[2]) == 2)
+    assert window.workspace == "mark"
 
 
 def test_renaming_a_red_ring_is_undoable(qtbot, duplicate_warning, monkeypatch):

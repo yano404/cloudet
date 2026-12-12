@@ -43,7 +43,7 @@ class WindowStatus:
         return self._publication, message
 
     def set_action(self, text, command=None, *, tooltip=""):
-        """Offer a temporary action next to the current status."""
+        """Offer a project action that stays visible across workspace changes."""
         if text is None:
             self._action = None
             if self._action_button is not None:
@@ -114,7 +114,6 @@ class WindowStatus:
     def clear(self):
         """Clear the previous workspace's message and its owner."""
         self._stop_busy_notice()
-        self.set_action(None)
         self.owner = None
         self._expires_at = None
         self._publication += 1

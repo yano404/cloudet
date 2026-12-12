@@ -42,9 +42,9 @@ class DuplicateStickers:
         self.update_warning()
 
     def update_warning(self):
-        """Keep a direct link to show duplicate names while Mark is active."""
+        """Keep a direct link to show duplicate names in every workspace."""
         status = self.page.window().status_line
-        if not self._groups or self.page.window().workspace != "mark":
+        if not self._groups:
             status.set_action(None)
             return
         here = self.page.state.open_scan
@@ -52,12 +52,16 @@ class DuplicateStickers:
         group = self._groups[first]
         scan, name = first
         caption = f"{len(group)} stickers named {name} in {scan}"
-        action = partial(self.page.window().guard, self.show, workspace="mark")
+        action = partial(self.page.window().guard, self.show)
         status.set_action(caption, action, tooltip="Show the stickers in 3D. Click one of the red rings to rename it.")
 
     def show(self):
         """Open the scan that contains the warning and bring its rings into view."""
         if not self._groups:
+            return
+        window = self.page.window()
+        window.set_workspace("mark")
+        if window.workspace != "mark":
             return
         here = self.page.state.open_scan
         scan = here if any(key[0] == here for key in self._groups) else next(iter(self._groups))[0]

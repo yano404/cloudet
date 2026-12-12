@@ -63,9 +63,12 @@ class PlaneTree(QObject):
         if openings is None:
             return
         warning = openings.above(self.page.state.settings.rules.mark_merge_opening_mm)
-        if warning is not None:
-            summary = f"The planes open by up to {warning.distance_mm:.3g} mm. Merge them?"
-            dialog = LongMessage(self.page, "Merge planes", summary, "", ok="Merge")
+        reason = self.page.merge_preview.unchecked_reason()
+        if reason is not None or warning is not None:
+            measured = "" if warning is None else f"The measured opening reaches {warning.distance_mm:.3g} mm."
+            summary = (f"The opening could not be checked: {reason}. Merge anyway?" if reason is not None
+                       else f"The planes open by up to {warning.distance_mm:.3g} mm. Merge them?")
+            dialog = LongMessage(self.page, "Merge planes", summary, measured if reason is not None else "", ok="Merge")
             if self.page.window().dialogs.run(dialog) != QDialog.Accepted:
                 self.page.window().status("Merge cancelled.", workspace="mark")
                 return

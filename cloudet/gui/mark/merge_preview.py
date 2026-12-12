@@ -103,6 +103,17 @@ class MergePreview:
 
         window.guard(check_again, workspace="mark")
 
+    def unchecked_reason(self):
+        """Explain why the result does not cover every pair in the selection."""
+        if self._request is None:
+            return "the scan points are unavailable"
+        count = len(self._request.plane_versions)
+        if len(self._request.supports) != count:
+            return "some planes have no fit with enough points"
+        if len(self.result.measurements) < count * (count - 1) // 2:
+            return "some fitted planes have no measurable opening"
+        return None
+
     def close(self):
         """Stop an outstanding opening calculation as the page closes."""
         self._reads.cancel(stop_running=True)
