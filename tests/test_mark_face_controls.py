@@ -294,7 +294,7 @@ def test_edit_menu_undo_restores_the_region_fit(mark_window, face_after_region_r
 
 
 @pytest.mark.rendering
-def test_edit_menu_skips_the_region_fit_of_a_deleted_plane(qtbot, mark_window, face_with_selected_region):
+def test_edit_menu_retires_an_undo_whose_plane_was_deleted(qtbot, mark_window, face_with_selected_region):
     from test_mark_behavior import tree_row
 
     face = face_with_selected_region
@@ -310,10 +310,19 @@ def test_edit_menu_skips_the_region_fit_of_a_deleted_plane(qtbot, mark_window, f
     wait_for_result(qtbot, lambda: not mark_window.job_queue.sequence.busy)
     assert "selection_refit" in face.active_plane_entry()["reasons"]
 
+    history = mark_window.edit_history
     page.browser.plane_tree.edits.delete_planes([fitted])
-    mark_window.edit_history.action.trigger()
+
+    assert history.action.text() == "Undo"
+    history.action.trigger()
+    assert "can no longer be undone (the plane was deleted)" in mark_window.status_message(workspace="mark")
+    assert model.plane(other).name == "Side renamed"
+    assert history.action.text() == "Undo Plane name"
+
+    history.action.trigger()
 
     assert model.plane(other).name == "Side"
+    assert mark_window.status_message(workspace="mark") == "Plane name restored"
 
 
 @pytest.mark.rendering

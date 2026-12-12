@@ -139,7 +139,7 @@ class PlaneEdits:
         model = window.project_state.mark
         scope = _region_scope(model, model.open_sid, current[0]["id"])
         entry = window.edit_history.latest(scope)
-        return entry if entry is not None and entry.applicable() else None
+        return entry if entry is not None and entry.problem() is None else None
 
     def can_undo_region_plane(self):
         """Whether the selected plane still has a region edit to undo."""
@@ -189,7 +189,7 @@ class PlaneEdits:
         scan = model.open_sid
         expected = entity_signature(entry)
         plane_key = model, scan, plane_id
-        unchanged = partial(self._region_unchanged, plane_key, expected)
+        problem = partial(self._region_problem, plane_key, expected)
         with model.transaction():
             model.update_plane(plane_id, fit=updated.fit)
             for _, index, fields in changes:
@@ -198,8 +198,8 @@ class PlaneEdits:
         window = page.window()
         window.edit_history.record(UndoRecord(
             "plane in region", window.project_state.view.root,
-            partial(self._restore_region, plane_key, unchanged, target.geometry, prior),
-            self._region_restored, scope=_region_scope(model, scan, plane_id), applicable=unchanged,
+            partial(self._restore_region, plane_key, target.geometry, prior),
+            self._region_restored, scope=_region_scope(model, scan, plane_id), unavailable_reason=problem,
         ))
         self.face.show_region(bounds)
         page.window().status(
@@ -213,20 +213,21 @@ class PlaneEdits:
         if entry is not None:
             self.page.window().edit_history.undo(entry)
 
-    def _region_unchanged(self, plane_key, expected):
+    def _region_problem(self, plane_key, expected):
         model, scan, plane_id = plane_key
         if self.page.window().project_state.mark is not model:
-            return False
+            return "the Mark editing session was closed"
         try:
-            geometry = model.plane(plane_id, scan).fit.get("plane")
+            fit = model.plane(plane_id, scan).fit
         except KeyError:
-            return False
-        return geometry is not None and entity_signature(geometry) == expected
+            return "the plane was deleted"
+        geometry = None if fit is None else fit.get("plane")
+        if geometry is None or entity_signature(geometry) != expected:
+            return "the plane fit changed"
+        return None
 
-    def _restore_region(self, plane_key, unchanged, geometry, marker_fields, _root):
+    def _restore_region(self, plane_key, geometry, marker_fields, _root):
         model, scan, plane_id = plane_key
-        if not unchanged():
-            raise UserError("This plane changed after it was fitted in the region.")
         if model.open_sid == scan and self.page.edits.active_plane_id == plane_id:
             self.page.edits.aux(geometry)["uv_rect"] = self.face.region_bounds
         previous = model.plane(plane_id, scan)
