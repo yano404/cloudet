@@ -15,7 +15,7 @@ from register_testbed import register, root
 def test_mark_saves_when_3d_is_unavailable(qtbot, make_photo_window, monkeypatch):
     from PySide6.QtWidgets import QLabel
 
-    from support import load_group_doc
+    from support import load_plane_doc
     from cloudet.gui.common import render_surface
 
     def unavailable(*args, **kwargs):
@@ -42,11 +42,11 @@ def test_mark_saves_when_3d_is_unavailable(qtbot, make_photo_window, monkeypatch
     circle = {"circle_index": 0, "name": "Sticker", "center": [20, 20, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "status": "ok", "reasons": ["circular_feature"],
               "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
-    group_id = model.add_group([0, 1, 2], fit={"circles": [circle]})
+    plane_id = model.add_plane([0, 1, 2], fit={"circles": [circle]})
     try:
         page.browser.save_all_btn.click()
         qtbot.waitUntil(lambda: not model.is_dirty(page.state.open_scan))
-        saved = load_group_doc(page.state.project_dir, group_id)
+        saved = load_plane_doc(page.state.project_dir, plane_id)
         assert saved["fit"]["circles"][0]["name"] == "Sticker"
     finally:
         model.discard_all()

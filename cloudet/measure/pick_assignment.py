@@ -22,7 +22,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.pick_routing import PickInfo, Routing, add_pick, face_geom, overlaps, route_pick
 from cloudet.measure.survey_solution import identify_adjustment
-from cloudet.register.object_inputs_view import register_groups
+from cloudet.register.object_inputs_view import register_planes
 
 
 SHARED_REGION_FRACTION = 0.5  # Original rows shared with the smaller of two matching regions.
@@ -49,14 +49,10 @@ def _shared_region_rows(selected, recorded):
 
 
 def _covered_mark(project, parts):
-    for scan, group in register_groups(project, group_ids=dict.fromkeys(parts)):
-        selected = parts[scan]
-        for (kind, plane), path in group.inliers.items():
-            if kind != "planes":
-                continue
-            marked = np.load(path, allow_pickle=False)
-            if _shared_region_rows(selected, marked):
-                return f"{scan} › {group.doc.get('name', group.doc['group_id'])} › plane {plane}"
+    for scan, saved in register_planes(project, plane_ids=dict.fromkeys(parts)):
+        path = saved.inliers.get(("plane", None))
+        if path is not None and _shared_region_rows(parts[scan], np.load(path, allow_pickle=False)):
+            return f"{scan} › {saved.doc.get('name', f'p{saved.plane_id}')}"
     return None
 
 
@@ -142,7 +138,7 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
         parts = _parts(face)
         mark = _covered_mark(project, parts)
         if mark:
-            return PickAssignment(objects, None, f"Already marked on {mark}. Use Mark faces… to assign it.", {})
+            return PickAssignment(objects, None, f"Already marked on {mark}. Use Mark planes… to assign it.", {})
         rules = load_settings(project).rules
         names = _sticker_names(project, face, snapshot.pose.transforms, parts, rules.circle_plane_mm)
         points = np.vstack([face.uvh, *(region.uvh for region in face.regions.values())])

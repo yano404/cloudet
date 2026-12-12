@@ -29,10 +29,10 @@ def test_append_adds_a_second_surface_to_the_active_group(mark, qtbot):
     group = pick_back(mark, qtbot)
     mark.browser.mode_append_rb.click()
     mark.browser.snap_front_cb.setChecked(False)
-    mark.browser.planes.pick_point((0.0, 0.0, BACK_Z))
+    mark.browser.plane_actions.pick_point((0.0, 0.0, BACK_Z))
     wait_for_mark(qtbot, mark)
-    assert [item["id"] for item in mark.edits.groups] == [group["id"]]
-    assert len(mark.edits.active_group()["indices"]) > len(group["indices"])
+    assert [item["id"] for item in mark.edits.planes] == [group["id"]]
+    assert len(mark.edits.active_plane()["indices"]) > len(group["indices"])
 
 
 def test_solo_hides_the_other_groups(qtbot, mark, project):
@@ -40,8 +40,8 @@ def test_solo_hides_the_other_groups(qtbot, mark, project):
     near = front_indices(project[1])
     first = add_surface_group(mark, near[::2])
     second = add_surface_group(mark, near[1::2])
-    other = f"group_{first:03d}"
-    active = f"group_{second:03d}"
+    other = f"plane_{first:03d}"
+    active = f"plane_{second:03d}"
     wait_for_result(qtbot, lambda: {other, active} <= set(mark.window().view3d.plotter.actors))
     mark.browser.solo_cb.click()
     wait_for_result(qtbot, lambda: other not in mark.window().view3d.plotter.actors
@@ -55,7 +55,7 @@ def test_fit_sets_a_plane_on_the_active_group(mark, project, qtbot):
     mark.window().project_state.mark.select(group)
     mark.browser.fit_btn.click()
     wait_for_mark(qtbot, mark)
-    plane, = mark.edits.active_group()["fit"]["planes"]
+    plane = mark.edits.active_plane()["fit"]["plane"]
     assert -plane["d"] / plane["normal"][2] == pytest.approx(FRONT_Z, abs=0.001)
 
 
@@ -64,9 +64,9 @@ def test_delete_removes_the_selected_group(mark, project, monkeypatch):
     first = add_surface_group(mark, front_indices(project[1])[::2])
     chosen = add_surface_group(mark, front_indices(project[1])[1::2])
     monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: QMessageBox.Yes)
-    mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("group", chosen)))
+    mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("plane", chosen)))
     mark.browser.delete_btn.click()
-    assert [group["id"] for group in mark.edits.groups] == [first]
+    assert [group["id"] for group in mark.edits.planes] == [first]
 
 
 def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
@@ -77,7 +77,7 @@ def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
     group = put_sticker(mark, points, name="RETRY_ME")
     mark.browser.save_all_btn.click()
     assert [entry.marker for entry in load_markers(root).observations] == ["RETRY_ME"]
-    mark.browser.groups.delete_circles([(group, 0)])
+    mark.browser.plane_tree.delete_circles([(group, 0)])
 
     def reject_export(*args, **kwargs):
         raise PermissionError("destination is not writable")
@@ -175,7 +175,7 @@ def test_marker_filter_opens_a_circle_from_another_scan(qtbot, window, project):
     row, = (i for i, values in enumerate(table_rows(table)) if values[name_column] == "Second")
     assert not table.isRowHidden(row)
     table.cellDoubleClicked.emit(row, name_column)
-    wait_for_result(qtbot, lambda: host.state.open_scan == "second" and host.edits.active_group_id == group)
+    wait_for_result(qtbot, lambda: host.state.open_scan == "second" and host.edits.active_plane_id == group)
     assert host.edits.selected_circle == 0
 
 
@@ -212,7 +212,7 @@ def test_export_previews_changes_before_writing_stickers(mark, project, monkeypa
     save_markers(root, MarkerSet([Observation("sample", "A1", (1.0, 2.0, 3.0), kind="cone")]))
     group = put_sticker(mark, points, name="Before")
     mark.browser.save_all_btn.click()
-    mark.browser.groups.rename_circle("After", group, 0)
+    mark.browser.plane_tree.rename_circle("After", group, 0)
     previews = []
 
     def confirm(dialog):

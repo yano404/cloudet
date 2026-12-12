@@ -17,7 +17,7 @@ from cloudet.core.circle import (
 from cloudet.core.circle_feature import CircleFeatureParams, FeatureFrame, fit_circle_feature
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM as RIM_THRESHOLD_MM
 from cloudet.data.schema import circle_from_json, circle_to_json, plane_from_json
-from cloudet.mark.group_state import thaw
+from cloudet.mark.plane_state import thaw
 
 
 RIM_FINISH_FAILED_WARNING = "{why}: fit it by hand again (not exported)"
@@ -129,8 +129,8 @@ def dot_warnings(c: Mapping) -> list[str]:
     return out
 
 
-def rim_check(c: Mapping, group_points: np.ndarray, group_order: np.ndarray, features=None) -> dict:
-    """Quality of a rim fit beyond its own residuals, from its group's points.
+def rim_check(c: Mapping, plane_points: np.ndarray, group_order: np.ndarray, features=None) -> dict:
+    """Quality of a rim fit beyond its own residuals, from its plane's points.
 
     ``group_order``: the points' indices in the cloud file (scan lines).
     Scan-line coverage (:func:`cloudet.core.circle.scan_line_coverage`) and an
@@ -142,13 +142,13 @@ def rim_check(c: Mapping, group_points: np.ndarray, group_order: np.ndarray, fea
     coverage, …), all ``None`` when it finds no raised disc.
     """
     circle = circle_from_json(dict(c))
-    out = scan_line_coverage(group_points, group_order, circle)
+    out = scan_line_coverage(plane_points, group_order, circle)
     p = features or CircleFeatureParams()
     u, v = plane_uv_basis(circle.normal)
     best = None
     for side in (1.0, -1.0):
         frame = FeatureFrame.from_axes(circle.center, u, side * v, side * circle.normal)
-        fit = fit_circle_feature(group_points, frame, (0.0, 0.0), circle.diameter_mm, p, from_click=False)
+        fit = fit_circle_feature(plane_points, frame, (0.0, 0.0), circle.diameter_mm, p, from_click=False)
         if fit is not None and (best is None or len(fit.warnings) < len(best.warnings)):
             best = fit
     out["detect"] = None if best is None else best.metrics()
@@ -168,16 +168,16 @@ def with_rim_quality(quality: Mapping | None, chk: Mapping) -> dict:
     return {**dict(quality or {}), **{k: det.get(k) for k in ("mismatch", "feature_coverage", "ring_coverage")}}
 
 
-def rim_circle_entry(cir_res, group_points: np.ndarray, local, *, plane_index: int, how: str,
-                     group_indices, features=None, warnings=(), up_normal=None) -> dict:
+def rim_circle_entry(cir_res, plane_points: np.ndarray, local, *, how: str,
+                     plane_indices, features=None, warnings=(), up_normal=None) -> dict:
     """The record of a rim fit (``how``: one of :data:`RIM_FIT_REASONS`) of a
-    circle of a group: the fit, the black-print height and centre σ, the
+    circle of a plane: the fit, the black-print height and centre σ, the
     marker point (``dot``) and the rim checks. Fit marker, Detect and Measure
     marker points all store rim fits through this one function (no name: it
     is given when stored). ``up_normal``: the side of the face the sticker is
     on (Detect's), when not the circle's normal side: heights are measured along it."""
     local = np.asarray(local, dtype=np.int64)
-    marker = marker_circle_stats(group_points[local], cir_res.circle, cir_res.inlier_mask, height_points=group_points)
+    marker = marker_circle_stats(plane_points[local], cir_res.circle, cir_res.inlier_mask, height_points=plane_points)
     h, csig = marker["normal_offset_mm"], marker["center_sigma_mm"]
     flipped = up_normal is not None and float(np.dot(cir_res.circle.normal, up_normal)) < 0
     if flipped and h is not None:
@@ -191,7 +191,6 @@ def rim_circle_entry(cir_res, group_points: np.ndarray, local, *, plane_index: i
         "mad_sigma_mm": cir_res.stats_inliers.get("mad_sigma"),
         "threshold_mm": cir_res.threshold,
         "inlier_local": local[np.flatnonzero(cir_res.inlier_mask)].astype(np.int64),
-        "support_plane_index": int(plane_index),
         "n_selected": int(len(local)),
         "center_sigma_mm": csig,
         "normal_offset_mm": h,
@@ -199,8 +198,8 @@ def rim_circle_entry(cir_res, group_points: np.ndarray, local, *, plane_index: i
     }
     if up_normal is not None:
         entry["feature_normal"] = [float(x) for x in np.asarray(up_normal) / np.linalg.norm(up_normal)]
-    entry["dot"] = measure_marker_point(entry, group_points)
-    chk = rim_check(entry, group_points, np.asarray(group_indices), features=features)
+    entry["dot"] = measure_marker_point(entry, plane_points)
+    chk = rim_check(entry, plane_points, np.asarray(plane_indices), features=features)
     entry["rim_check"] = chk
     entry["feature_quality"] = with_rim_quality(entry["feature_quality"], chk)
     return entry
@@ -226,8 +225,8 @@ def _rim_displacement_mm(fitted_center, start_center, face_normal) -> float | No
     return moved if np.isfinite(moved) else None
 
 
-def rim_fit_from_detect(group_points: np.ndarray, plane, center, diameter_mm: float, *, plane_index: int,
-                        group_indices, features=None, max_move_mm: float = RIM_MAX_MOVE_MM,
+def rim_fit_from_detect(plane_points: np.ndarray, plane, center, diameter_mm: float, *,
+                        plane_indices, features=None, max_move_mm: float = RIM_MAX_MOVE_MM,
                         threshold: float = RIM_THRESHOLD_MM, up_normal=None) -> RimRefit:
     """The rim fit of a sticker Detect found: the finish every rim fit ends
     with (:func:`cloudet.core.circle.rim_fit_finish`, a narrow band about the
@@ -237,7 +236,7 @@ def rim_fit_from_detect(group_points: np.ndarray, plane, center, diameter_mm: fl
     sticker's edge: not used. ``up_normal``: the side of the face Detect
     found the sticker on (its heights are measured along it)."""
     try:
-        cir_res, sel, _rounds = rim_fit_finish(group_points, plane, diameter_mm,
+        cir_res, sel, _rounds = rim_fit_finish(plane_points, plane, diameter_mm,
                                                np.asarray(center, dtype=np.float64), threshold=threshold)
     except ValueError as e:
         return RimRefit(None, None, f"no rim fit around Detect's circle ({e})")
@@ -247,13 +246,13 @@ def rim_fit_from_detect(group_points: np.ndarray, plane, center, diameter_mm: fl
     if not moved <= max_move_mm:
         return RimRefit(None, moved, f"the rim fit moved {moved:.2f} mm from Detect's centre "
                                      f"(more than {max_move_mm:g} mm: it did not hold to this sticker's edge)")
-    entry = rim_circle_entry(cir_res, group_points, sel, plane_index=plane_index, how="rim_detect",
-                             group_indices=group_indices, features=features, up_normal=up_normal)
+    entry = rim_circle_entry(cir_res, plane_points, sel, how="rim_detect",
+                             plane_indices=plane_indices, features=features, up_normal=up_normal)
     entry["rim_refit"] = {"moved_mm": round(moved, 6)}
     return RimRefit(entry, moved)
 
 
-def _finish_saved_rim(circle, points, group_indices, plane_index, plane, how, features, max_move_mm):
+def _finish_saved_rim(circle, points, plane_indices, plane, how, features, max_move_mm):
     """Refit the narrow rim and preserve the existing marker identity."""
     try:
         result, band, _ = rim_fit_finish(
@@ -275,8 +274,8 @@ def _finish_saved_rim(circle, points, group_indices, plane_index, plane, how, fe
             "rim_finish": {"failed": failure, "moved_mm": moved},
         }
 
-    entry = rim_circle_entry(result, points, band, plane_index=plane_index, how=how,
-                             group_indices=group_indices, features=features,
+    entry = rim_circle_entry(result, points, band, how=how,
+                             plane_indices=plane_indices, features=features,
                              up_normal=circle.get("feature_normal"))
     # Keep the previous displacement after an idempotent refit.
     if moved >= 1e-3:
@@ -291,7 +290,7 @@ def _finish_saved_rim(circle, points, group_indices, plane_index, plane, how, fe
     return entry
 
 
-def measure_scan_markers(groups, points: np.ndarray, features=None,
+def measure_scan_markers(planes, points: np.ndarray, features=None,
                          max_move_mm: float = RIM_MAX_MOVE_MM) -> tuple[list, list[str]]:
     """Return changed circle fields and names with no measurable marker point.
 
@@ -299,31 +298,27 @@ def measure_scan_markers(groups, points: np.ndarray, features=None,
     unchanged marker keeps its coordinates and its export status.
     """
     edits, unmeasurable = [], []
-    for group in groups:
-        circles = [(index, thaw(circle)) for index, circle in enumerate(group.entities("circle"))
+    for region in planes:
+        circles = [(index, thaw(circle)) for index, circle in enumerate(region.entities("circle"))
                    if "circular_feature" in (circle.get("reasons") or ())]
         if not circles:
             continue
-        group_points = points[group.indices]
-        planes = {int(plane.get("plane_index", 0)): plane for plane in group.entities("plane")}
+        points_here = points[region.indices]
+        geometry = (region.fit or {}).get("plane")
+        plane = None if geometry is None else plane_from_json(geometry)
         for index, circle in circles:
             how = next((reason for reason in (circle.get("reasons") or []) if reason in RIM_FIT_REASONS), None)
-            plane_index = int(circle.get("support_plane_index", 0))
-            if how is not None and plane_index in planes:
-                plane = plane_from_json(dict(planes[plane_index]))
-                fields = _finish_saved_rim(circle, group_points, group.indices, plane_index, plane, how,
-                                          features, max_move_mm)
-                point = marker_point({**circle, **fields})
+            if how is not None and plane is not None:
+                fields = _finish_saved_rim(circle, points_here, region.indices, plane, how, features, max_move_mm)
             else:
-                fields = {"dot": measure_marker_point(circle, group_points)}
-                point = marker_point(fields)
-                fields["rim_check"] = rim_check(circle, group_points, group.indices, features=features)
+                fields = {"dot": measure_marker_point(circle, points_here)}
+                fields["rim_check"] = rim_check(circle, points_here, region.indices, features=features)
                 fields["feature_quality"] = with_rim_quality(circle.get("feature_quality"), fields["rim_check"])
-            if point is None:
-                unmeasurable.append(f"{group.name}/{circle.get('name', index)}")
+            if marker_point({**circle, **fields}) is None:
+                unmeasurable.append(f"{region.name}/{circle.get('name', index)}")
             changes = {key: value for key, value in fields.items() if not _same(value, circle.get(key))}
             if changes:
-                edits.append((group.id, int(circle.get("circle_index", index)), changes))
+                edits.append((region.id, int(circle.get("circle_index", index)), changes))
     return edits, unmeasurable
 
 
@@ -349,14 +344,14 @@ def rim_check_warnings(c: Mapping, *, centre_warning_mm: float = DETECT_DISAGREE
     return out
 
 
-def measure_marker_point(c: Mapping, group_points: np.ndarray, **settings) -> dict:
-    """The ``dot`` record of a saved circle measured on its group's points.
+def measure_marker_point(c: Mapping, plane_points: np.ndarray, **settings) -> dict:
+    """The ``dot`` record of a saved circle measured on its plane's points.
 
     The circle's fit is kept as it is; the local face's normal is turned to
     the side of :func:`height_normal`. ``settings`` go to
     :func:`cloudet.core.circle.marker_dot` (``ring``, ``dot_radius_mm``, …).
     """
-    return marker_dot(group_points, circle_from_json(dict(c)), up=np.asarray(height_normal(c)), **settings)
+    return marker_dot(plane_points, circle_from_json(dict(c)), up=np.asarray(height_normal(c)), **settings)
 
 
 def height_normal(c: Mapping) -> tuple[float, float, float]:

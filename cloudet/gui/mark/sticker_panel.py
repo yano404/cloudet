@@ -44,7 +44,7 @@ class StickerPanel:
         return text
 
     def edit_changed(self, change) -> None:
-        """Previews that show groups of all scans (marker counts, rings, table)."""
+        """Previews that show planes of all scans (marker counts, rings, table)."""
         if change.kinds - {"view"}:
             self.refresh_marker_rows()
 
@@ -94,7 +94,7 @@ class StickerPanel:
         return self._rows[0] if self._rows is not None else ()
 
     def discard_pending_marker_edits(self):
-        self.scans.discard_dirty_groups()
+        self.scans.discard_dirty_planes()
         self.refresh_marker_rows(reload_disk=True)
 
     def _refresh(self, *, reload_disk: bool = False) -> None:
@@ -172,30 +172,30 @@ class StickerPanel:
 
     def open_sticker_observation(self, row):
         """Select the sticker once its scan is ready."""
-        if row.group_id is None or row.circle_index is None:
-            raise UserError(f"{row.scan} {row.source}: not found in the scan's groups")
+        if row.plane_id is None or row.circle_index is None:
+            raise UserError(f"{row.scan} {row.source}: not found in the scan's planes")
         self.scans.open_scan(row.scan, lambda: self.select_sticker(row))
 
     def select_sticker(self, row):
         """Select the sticker after its scan has been opened."""
-        if self.page.edits.get_group(row.group_id) is None:
+        if self.page.edits.get_plane(row.plane_id) is None:
             raise UserError(f"{row.scan} {row.source}: the circle is gone (Refresh)")
-        self.page.window().project_state.mark.select(row.group_id, "circle", row.circle_index)
+        self.page.window().project_state.mark.select(row.plane_id, "circle", row.circle_index)
 
     def _export(self) -> None:
-        if self.scans.has_dirty_groups():
+        if self.scans.has_dirty_planes():
             box = QMessageBox(self.page)
-            box.setWindowTitle("Unsaved groups")
+            box.setWindowTitle("Unsaved planes")
             dirty = self.scans.dirty_scan_ids()
             listed = ", ".join(dirty[:8]) + ("…" if len(dirty) > 8 else "")
             box.setText(
-                f"Unsaved groups in {len(dirty)} scan(s): {listed}\n\n"
-                "Save all before export? The export reads the saved groups."
+                f"Unsaved planes in {len(dirty)} scan(s): {listed}\n\n"
+                "Save all before export? The export reads the saved planes."
             )
             box.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
             if box.exec() != QMessageBox.Save:
                 return
-            self._show_saved_groups(self._save_groups())
+            self._show_saved_planes(self._save_planes())
         self.refresh_marker_rows(reload_disk=True)
         preview = self._export_preview()
         rows, merged = preview.rows, preview.merged
@@ -242,11 +242,11 @@ class StickerPanel:
         self.page.run_mark_operation(measure_points(self.page, lambda: self.refresh_marker_rows()))
 
     def save_all_scans(self):
-        """Save the groups and publish any pending sticker observations."""
-        saved = self._save_groups()
+        """Save the planes and publish any pending sticker observations."""
+        saved = self._save_planes()
         recording = self.page.sticker_recording
         if not recording.export_pending:
-            self._show_saved_groups(saved)
+            self._show_saved_planes(saved)
             return
         try:
             note = self._write_markers()
@@ -256,13 +256,13 @@ class StickerPanel:
             raise UserError(message)
         self.page.window().status(note, workspace="mark")
 
-    def _save_groups(self):
+    def _save_planes(self):
         try:
-            return self.page.sticker_recording.save_groups(self.page.window().project_state.mark)
+            return self.page.sticker_recording.save_planes(self.page.window().project_state.mark)
         finally:
             self.page.browser.sync_action_states()
 
-    def _show_saved_groups(self, saved):
+    def _show_saved_planes(self, saved):
         message = f"saved scans: {', '.join(saved)}" if saved else "nothing to save"
         self.page.window().status(message, workspace="mark")
 

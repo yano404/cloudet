@@ -110,7 +110,7 @@ class DetectionForm:
             setting_tip(
                 "Connected surface only",
                 "Keeps only the connected component containing the clicked face, "
-                "preventing distant coplanar surfaces from joining the group.",
+                "preventing distant coplanar surfaces from joining the plane.",
                 "Full-face extraction",
                 "connect",
             )

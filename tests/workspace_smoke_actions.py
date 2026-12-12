@@ -21,7 +21,7 @@ def visit_measure(qtbot, window):
     page = window.measure_page
     for item in _items(page.browser.tree):
         page.browser.tree.setCurrentItem(item)
-    for button in (page.browser.new_object, page.next_pick.new_face, page.next_pick.mark_faces,
+    for button in (page.browser.new_object, page.next_pick.new_face, page.next_pick.mark_planes,
                    page.browser.move, page.faces.card.review, page.faces.card.assume):
         button.click()
         settle_window(qtbot, window)

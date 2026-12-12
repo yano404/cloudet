@@ -21,15 +21,15 @@ def source_to_record(source: Source, regions: dict | None = None) -> dict:
     """Encode a source and collect any Pick attachment to publish with it."""
     record = {"kind": source.kind, "scan": source.scan}
     if source.kind == "mark":
-        record.update(group_id=source.group_id, plane_index=source.plane_index)
-        if source.group:
-            record["group"] = source.group
+        record["plane_id"] = source.plane_id
+        if source.plane:
+            record["plane"] = source.plane
         if source.fingerprint:
             record["fingerprint"] = source.fingerprint
         return record
     if source.refs:
-        record["refs"] = [{"phase": a, "group": b, "plane_index": c, **({"fingerprint": fp} if fp else {})}
-                     for a, b, c, fp in source.refs]
+        record["refs"] = [{"phase": phase, "plane": plane, **({"fingerprint": digest} if digest else {})}
+                          for phase, plane, digest in source.refs]
     if regions is None and source.attachment is not None:
         record["region"] = asdict(source.attachment)
     elif source.region is not None:
@@ -93,11 +93,11 @@ def _verify_region(region, attachment, where):
 def _source_from_record(record, base, where, regions, *, listing):
     scan = str(record["scan"])
     if record.get("kind") == "mark":
-        return Source("mark", scan, int(record["group_id"]), int(record.get("plane_index", 0)),
-                      group=record.get("group"), fingerprint=str(record.get("fingerprint", "")))
+        return Source("mark", scan, int(record["plane_id"]),
+                      plane=record.get("plane"), fingerprint=str(record.get("fingerprint", "")))
     if record.get("kind") != "pick":
-        raise ValueError(f"{where}: a source is a Mark face or a pick, not {record.get('kind')!r}")
-    refs = tuple((str(ref["phase"]), str(ref["group"]), int(ref.get("plane_index", 0)), str(ref.get("fingerprint", "")))
+        raise ValueError(f"{where}: a source is a Mark plane or a pick, not {record.get('kind')!r}")
+    refs = tuple((str(ref["phase"]), str(ref["plane"]), str(ref.get("fingerprint", "")))
                  for ref in record.get("refs") or ())
     attachment = points = None
     if record.get("region") is not None:

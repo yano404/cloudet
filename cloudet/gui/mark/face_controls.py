@@ -69,12 +69,12 @@ class FaceControls:
         self.fit_marker = _button("Fit marker", "Press, then click near a marker centre on the map. Esc cancels.",
                                   face.toggle_marker_fit)
         self.fit_marker.setCheckable(True)
-        self.fit_plane = _button("Fit plane in region", "Fit a plane to the points in the region. The original plane is kept.",
+        self.fit_plane = _button("Fit plane in region", "Replace the current fit with a fit of the points in the region.",
                                  face.fit_region_plane)
         self.fit_region = _button("Fit marker in region", "Fit the marker rim using only points in the selected region.",
                                   face.fit_region_marker)
         self.clear = _button("Clear region", "Clear the selected region.", face.clear_region_command)
-        self.undo = _button("Undo plane in region", "Remove the last plane fitted in a region and return to the previous plane.",
+        self.undo = _button("Undo plane in region", "Restore the previous fit of this plane.",
                             face.undo_region_plane)
         QShortcut(QKeySequence(Qt.Key_Escape), dock, lambda: self.fit_marker.setChecked(False),
                   context=Qt.WidgetWithChildrenShortcut)
@@ -94,7 +94,7 @@ class FaceControls:
         actions.addLayout(clear_row)
         layout.addWidget(fit)
 
-        markers, contents = _card("MARKERS ON THIS FACE")
+        markers, contents = _card("MARKERS ON THIS PLANE")
         self.markers = FaceMarkers(face)
         contents.addWidget(self.markers)
         contents.addWidget(FaceViewLegend())

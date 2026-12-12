@@ -36,6 +36,8 @@ class Observation:
     position: str = ""
     source: str = ""
     position_id: str = ""
+    plane_id: int | None = None
+    circle_index: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.scan, str) or not self.scan.strip():

@@ -61,7 +61,7 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
     monkeypatch.setattr(photo, "match_project", lambda root, params, *, near_mm, save: (
         SimpleNamespace(used_pairs=lambda: [SimpleNamespace(photo="P", marker=str(params.photogrammetry_match_mm))])
         if not save else pytest.fail("a count must not save matches")))
-    monkeypatch.setattr(project, "mark_faces", lambda root, *, values: [
+    monkeypatch.setattr(project, "mark_planes", lambda root, *, values: [
         SimpleNamespace(key="face", circle_indices=(values.circle_plane_mm, values.circle_plane_deg))])
     monkeypatch.setattr(object_storage, "load_objects", lambda *_: object())
     monkeypatch.setattr(levels, "level_proposals", lambda objects, photo, rules: {

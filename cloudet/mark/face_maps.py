@@ -1,6 +1,6 @@
 """The data the Face dock draws for a fitted plane, as pure functions.
 
-``plane_uv_data`` take the group's points and the
+``plane_uv_data`` take the plane's points and the
 display settings and return the slot contents the dock keeps for the entity
 (``uv``, ``uv_basis``, ``uv_local_idx``, ``residual_hist``). They read nothing
 of the window, so they can run off the UI thread (``UvPanel`` decides when).

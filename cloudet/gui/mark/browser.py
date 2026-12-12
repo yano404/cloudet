@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QCheckBox, QDockWidget, QFrame, QGridLayout, QHBoxLayout,
+    QAbstractItemView, QButtonGroup, QCheckBox, QDockWidget, QFrame, QGridLayout, QHeaderView, QHBoxLayout,
     QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QTabWidget, QToolTip,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from cloudet.gui.common.widgets import UI_STYLE, make_collapsible_card
 from cloudet.gui.mark.cloud_access import CloudAccess
 from cloudet.gui.mark.constants import DEPTH_TIP
-from cloudet.gui.mark.group_tree import GroupTree
+from cloudet.gui.mark.plane_tree import PlaneTree
 from cloudet.gui.mark.plane_actions import PlaneActions
 
 class Browser:
@@ -23,8 +23,8 @@ class Browser:
         self.page = page
         self.cloud = CloudAccess(page, on_grid_cache_read)
         self.tree = QTreeWidget()
-        self.groups = GroupTree(page, self.tree, self.sync_action_states)
-        self.planes = PlaneActions(page, self, self.cloud, save_pending_export)
+        self.plane_tree = PlaneTree(page, self.tree, self.sync_action_states)
+        self.plane_actions = PlaneActions(page, self, self.cloud, save_pending_export)
         self.dock = self._build_dock(settings_widget)
 
     def reset_scan_view(self):
@@ -34,14 +34,14 @@ class Browser:
         ``enter_scan``) are not touched.
         """
         self.page.state.view_inputs_changed()
-        self.planes.reset_pick_tools()
+        self.plane_actions.reset_pick_tools()
         self.page.face.features.reset_cloud_candidates()
         self.page.face.uv_fit_circle_btn.setChecked(False)
         self.page.render_panel.reset_plane_box()
 
     def _build_dock(self, settings_widget):
         dock = QDockWidget("Browser", self.page.window())
-        dock.setObjectName("dockGroups")
+        dock.setObjectName("dockPlanes")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable
             | QDockWidget.DockWidgetFloatable
@@ -49,7 +49,7 @@ class Browser:
         )
         dock.setStyleSheet(UI_STYLE)
         tabs = QTabWidget()
-        tabs.addTab(self._build_groups_tab(), "Groups")
+        tabs.addTab(self._build_planes_tab(), "Planes")
         tabs.addTab(settings_widget, "Settings")
         scroll = QScrollArea(dock)
         scroll.setWidget(tabs)
@@ -60,35 +60,35 @@ class Browser:
         return dock
 
     def sync_action_states(self):
-        """Update the Browser commands for the selected scan and groups."""
-        group_count = len(self.page.edits.groups)
+        """Update the Browser commands for the selected scan and planes."""
+        plane_count = len(self.page.edits.planes)
         has_cloud = len(self.page.state.full_points) > 0
-        active = self.page.edits.active_group() is not None
-        selected = len(self.groups.selected_group_ids())
+        active = self.page.edits.active_plane() is not None
+        selected = len(self.plane_tree.selected_plane_ids())
         self.fit_btn.setEnabled(active and has_cloud)
-        self.fit_all_btn.setEnabled(bool(group_count) and has_cloud)
+        self.fit_all_btn.setEnabled(bool(plane_count) and has_cloud)
         self.merge_btn.setEnabled(selected >= 2 and has_cloud)
         self.delete_btn.setEnabled(active)
-        can_save = self.page.scans.has_dirty_groups() or self.page.sticker_recording.export_pending
+        can_save = self.page.scans.has_dirty_planes() or self.page.sticker_recording.export_pending
         self.save_all_btn.setEnabled(can_save and not self.page.window().files.read_only)
 
-    def _build_groups_tab(self) -> QWidget:
-        """The Groups tab: PICK and DEPTH cards, the group tree and its buttons."""
+    def _build_planes_tab(self) -> QWidget:
+        """The Planes tab: PICK and DEPTH cards, the plane tree and its buttons."""
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(8)
         layout.addWidget(self._scan_controls())
         self._build_pick_card(layout)
         self._build_depth_card(layout)
-        self._build_group_list(layout)
+        self._build_plane_list(layout)
         return page
 
     def _scan_controls(self):
-        # Compact bar: Add scans. The group tree itself lists scans as roots.
+        # Compact bar: Add scans. The plane tree itself lists scans as roots.
         bar = QWidget()
         bar_lay = QHBoxLayout(bar)
         bar_lay.setContentsMargins(0, 0, 0, 0)
-        hint = QLabel("Double-click a scan to open. Groups hang under the open scan.")
+        hint = QLabel("Double-click a scan to open. Select one of its planes to see the fit.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         bar_lay.addWidget(hint, stretch=1)
@@ -123,7 +123,7 @@ class Browser:
         if event.type() == QEvent.ToolTip and isinstance(event, QHelpEvent):
             item = tree.itemAt(event.pos())
             data = item.data(0, Qt.UserRole) if item is not None else None
-            tip = item.text(1).strip() if data and data[0] == "plane" else ""
+            tip = item.toolTip(1) if data and data[0] == "plane" else ""
             if tip:
                 QToolTip.showText(event.globalPos(), tip, tree)
             else:
@@ -144,8 +144,8 @@ class Browser:
         pick_card, pick_layout = make_collapsible_card("PICK")
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Mode"))
-        self.mode_new_rb = QCheckBox("New")
-        self.mode_append_rb = QCheckBox("Append")
+        self.mode_new_rb = QCheckBox("New plane")
+        self.mode_append_rb = QCheckBox("Add to selected plane")
         self.mode_group = QButtonGroup(self.page)
         self.mode_group.setExclusive(True)
         self.mode_group.addButton(self.mode_new_rb)
@@ -162,7 +162,7 @@ class Browser:
         mode_row.addStretch()
         pick_layout.addLayout(mode_row)
 
-        self.append_cb = QCheckBox("Append picks to active group")
+        self.append_cb = QCheckBox("Add to selected plane")
         self.append_cb.hide()
         self.append_cb.toggled.connect(
             lambda checked: (
@@ -171,7 +171,7 @@ class Browser:
             )
         )
         pick_layout.addWidget(self.append_cb)
-        self.solo_cb = QCheckBox("Show only active group")
+        self.solo_cb = QCheckBox("Show only active plane")
         self.solo_cb.toggled.connect(lambda _: self.page.state.view_inputs_changed())
         pick_layout.addWidget(self.solo_cb)
         self.autofit_cb = QCheckBox("Auto-fit after pick")
@@ -181,12 +181,11 @@ class Browser:
             "turn off for faster picking, then press Fit when ready."
         )
         pick_layout.addWidget(self.autofit_cb)
-        self.multiplane_cb = QCheckBox("Extract multiple planes (p0, p1, …)")
+        self.multiplane_cb = QCheckBox("Separate nearby planes")
         self.multiplane_cb.setChecked(False)
         self.multiplane_cb.setToolTip(
-            "Split one picked group into several planes (near-parallel faces). "
-            "Each plane appears as p0, p1, … under the group and can be imported "
-            "into Reduction as G6_p1, etc. Keep off for one-click one-face."
+            "Create one plane for each surface found in a new pick. "
+            "Each plane has its own colour and can be selected separately."
         )
         pick_layout.addWidget(self.multiplane_cb)
 
@@ -220,7 +219,7 @@ class Browser:
         self.depth_prev_btn.setObjectName("depthArrow")
         self.depth_prev_btn.setToolTip("Nearer surface on the view ray (key <)")
         self.depth_prev_btn.clicked.connect(
-            lambda: self.page.window().guard(lambda: self.planes.cycle_pick_depth(-1), workspace="mark")
+            lambda: self.page.window().guard(lambda: self.plane_actions.cycle_pick_depth(-1), workspace="mark")
         )
         depth_row.addWidget(self.depth_prev_btn)
         self.depth_label = QLabel("— / —")
@@ -232,7 +231,7 @@ class Browser:
         self.depth_next_btn.setObjectName("depthArrow")
         self.depth_next_btn.setToolTip("Farther surface on the view ray (key >)")
         self.depth_next_btn.clicked.connect(
-            lambda: self.page.window().guard(lambda: self.planes.cycle_pick_depth(+1), workspace="mark")
+            lambda: self.page.window().guard(lambda: self.plane_actions.cycle_pick_depth(+1), workspace="mark")
         )
         depth_row.addWidget(self.depth_next_btn)
         depth_box.addLayout(depth_row)
@@ -248,37 +247,36 @@ class Browser:
         self.depth_card = depth_card
         self.show_depth([], 0)
 
-    def _build_group_list(self, layout: QVBoxLayout) -> None:
-        """GROUPS: the group tree, Fit / Fit All / Merge / Delete and Save All (in one box: Register
+    def _build_plane_list(self, layout: QVBoxLayout) -> None:
+        """PLANES: the plane tree, Fit / Fit All / Merge / Delete and Save All (in one box: Register
         hides it)."""
         box = QWidget()
         window, layout = layout, QVBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
         window.addWidget(box, stretch=1)
-        self.group_list_box = box
+        self.plane_list_box = box
         heading = QHBoxLayout()
-        groups_title = QLabel("GROUPS")
-        groups_title.setObjectName("sectionTitle")
-        heading.addWidget(groups_title)
-        groups_title.hide()
+        planes_title = QLabel("PLANES")
+        planes_title.setObjectName("sectionTitle")
+        heading.addWidget(planes_title)
+        planes_title.hide()
         heading.addStretch()
-        group_count_label = QLabel("0")
-        group_count_label.setObjectName("muted")
-        heading.addWidget(group_count_label)
-        group_count_label.hide()
+        plane_count_label = QLabel("0")
+        plane_count_label.setObjectName("muted")
+        heading.addWidget(plane_count_label)
+        plane_count_label.hide()
         layout.addLayout(heading)
-        self.tree.setHeaderLabels(["name", "geometry", "points", "quality"])
-        self.tree.setColumnWidth(0, 100)
-        self.tree.setColumnWidth(1, 320)
-        self.tree.setToolTip(
-            "Planes: n, d. Circles: Φ and center."
-        )
+        self.tree.setHeaderLabels(["name", "fit", "points", "markers"])
+        self.tree.header().setStretchLastSection(False)
+        for column in range(4):
+            self.tree.header().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self.tree.setToolTip("Select a plane to see its residuals and markers.")
         self.tree.setAlternatingRowColors(True)
         self.tree.setMouseTracking(True)
         self.tree.viewport().setMouseTracking(True)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.tree.itemChanged.connect(self.groups.edit_item)
-        self.tree.currentItemChanged.connect(self.groups.select_item)
+        self.tree.itemChanged.connect(self.plane_tree.edit_item)
+        self.tree.currentItemChanged.connect(self.plane_tree.select_item)
         layout.addWidget(self.tree, stretch=1)
         self.tree.setRootIsDecorated(True)
         self.tree.setExpandsOnDoubleClick(False)
@@ -290,38 +288,36 @@ class Browser:
         self.fit_btn = QPushButton("Fit")
         self.fit_btn.setObjectName("primaryBtn")
         self.fit_btn.setToolTip(
-            "Fit a plane to the active group (key F). Needed when Auto-fit after pick is off, "
+            "Fit a plane to the active plane (key F). Needed when Auto-fit after pick is off, "
             "or to re-fit after changing settings."
         )
-        self.fit_btn.clicked.connect(lambda: self.page.window().guard(self.planes.fit_active_group, workspace="mark"))
+        self.fit_btn.clicked.connect(lambda: self.page.window().guard(self.plane_actions.fit_active_plane, workspace="mark"))
         toolbar.addWidget(self.fit_btn, 0, 0)
         self.fit_all_btn = QPushButton("Fit All")
         self.fit_all_btn.setObjectName("secondaryBtn")
-        self.fit_all_btn.setToolTip("Fit every group (e.g. after changing fit settings).")
-        self.fit_all_btn.clicked.connect(lambda: self.page.window().guard(self.planes.fit_all, workspace="mark"))
+        self.fit_all_btn.setToolTip("Fit every plane (e.g. after changing fit settings).")
+        self.fit_all_btn.clicked.connect(lambda: self.page.window().guard(self.plane_actions.fit_all, workspace="mark"))
         toolbar.addWidget(self.fit_all_btn, 0, 1)
         self.merge_btn = QPushButton("Merge")
         self.merge_btn.setObjectName("secondaryBtn")
-        self.merge_btn.clicked.connect(lambda: self.page.window().guard(self.groups.merge_selected, workspace="mark"))
+        self.merge_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.merge_selected, workspace="mark"))
         toolbar.addWidget(self.merge_btn, 0, 2)
         self.delete_btn = QPushButton("Delete")
         self.delete_btn.setObjectName("dangerBtn")
         self.delete_btn.setToolTip(
-            "Delete the selected plane or circle, or the whole group if a "
-            "group row is selected. Backspace does the same. Double-click a "
-            "name to rename."
+            "Delete the selected planes. Backspace does the same. Double-click a name to rename it."
         )
-        self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.groups.delete_active_selection, workspace="mark"))
+        self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.delete_active_selection, workspace="mark"))
         toolbar.addWidget(self.delete_btn, 0, 3)
         layout.addLayout(toolbar)
         self.save_all_btn = QPushButton("Save All")
         self.save_all_btn.setObjectName("primaryBtn")
         self.save_all_btn.setToolTip(
-            "Save groups for every scan with unsaved changes (Ctrl+S). "
+            "Save planes for every scan with unsaved changes (Ctrl+S). "
             "In a multi-scan project, visited scans kept in the session are "
             "written too — not only the open one."
         )
-        self.save_all_btn.clicked.connect(lambda: self.page.window().guard(self.planes.save_all_groups, workspace="mark"))
+        self.save_all_btn.clicked.connect(lambda: self.page.window().guard(self.plane_actions.save_all_planes, workspace="mark"))
         layout.addWidget(self.save_all_btn)
 
     def show_depth(self, layers, selected_index):

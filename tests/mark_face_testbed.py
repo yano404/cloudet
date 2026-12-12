@@ -21,9 +21,9 @@ STICKERS = ((-25., -20., 0.31), (25., 18., 0.30))
 
 
 def fitted_face(qtbot, host, circles=()):
-    plane = {"plane_index": 0, "normal": [1., 0., 0.], "d": -1000., "mad_sigma_mm": 0.01,
+    plane = {"normal": [1., 0., 0.], "d": -1000., "mad_sigma_mm": 0.01,
              "threshold_mm": 0.5, "status": "ok", "n_points": 1600}
-    gid = host.window().project_state.mark.add_group(np.arange(1600), fit={"planes": [plane], "circles": list(circles)})
+    gid = host.window().project_state.mark.add_plane(np.arange(1600), fit={"plane": plane, "circles": list(circles)})
     host.window().project_state.mark.select(gid, "plane", 0)
     host.face.run_pending_uv()
     wait_for_result(qtbot, lambda: host.face.has_current_map, timeout=30_000)
@@ -52,11 +52,11 @@ def sticker_face(features=STICKERS):
 
 @dataclass
 class FaceTrial:
-    """The open window and the current face's editable group."""
+    """The open window and the current face's editable plane."""
 
     window: ProjectWindow
     qtbot: object
-    group_id: int
+    plane_id: int
     messages: list[str]
 
     @property
@@ -68,29 +68,31 @@ class FaceTrial:
         return self.mark.face
 
     @property
-    def group(self):
-        return self.mark.edits.get_group(self.group_id)
+    def region(self):
+        return self.mark.edits.get_plane(self.plane_id)
 
     @property
-    def planes(self):
-        return self.group["fit"]["planes"]
+    def geometry(self):
+        return self.region["fit"]["plane"]
 
     @property
     def circles(self):
-        return (self.group["fit"] or {}).get("circles") or []
+        return (self.region["fit"] or {}).get("circles") or []
 
     def ready(self):
-        """Wait for the face's calculations to finish."""
+        """Wait for the plane's calculations to finish."""
         self.qtbot.waitUntil(lambda: not (self.mark.window().job_queue.sequence.busy or self.view.region_fit_pending),
                             timeout=15_000)
 
-    def choose_plane(self, index):
-        """Choose a plane via the Browser."""
-        self.mark.browser.tree.setCurrentItem(tree_row(self.mark.browser.tree, ("plane", self.group_id, index)))
+    def add_plane(self, geometry):
+        """Add another fitted plane from the fixture's scan."""
+        return self.window.project_state.mark.add_plane(self.region["indices"], fit={"plane": geometry})
 
-    def choose_group(self):
-        """Choose the enclosing group via the Browser."""
-        self.mark.browser.tree.setCurrentItem(tree_row(self.mark.browser.tree, ("group", self.group_id)))
+    def choose_plane(self, identifier=None):
+        """Choose a plane via the Browser."""
+        identifier = self.plane_id if identifier is None else identifier
+        self.mark.browser.tree.setCurrentItem(tree_row(self.mark.browser.tree, ("plane", identifier)))
+        self.view.run_pending_uv()
 
     def wait_for_map(self):
         """Wait for the selected face's map to be available."""
@@ -160,9 +162,9 @@ def make_face(tmp_path, qtbot):
         window.ws_buttons["mark"].click()
         mark = window.mark_page
         qtbot.waitUntil(lambda: mark.state.open_scan == "face" and mark.state.base_display_xyz is not None, timeout=15_000)
-        plane = {"plane_index": 0, "normal": list(normal), "d": 0.,
+        plane = {"normal": list(normal), "d": 0.,
                  "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(points), "status": "ok"}
-        group = mark.window().project_state.mark.add_group(np.arange(len(mark.state.full_points)), fit={"planes": [plane]})
+        group = mark.window().project_state.mark.add_plane(np.arange(len(mark.state.full_points)), fit={"plane": plane})
         trial = FaceTrial(window, qtbot, group, messages)
         if configure is not None:
             configure(trial)

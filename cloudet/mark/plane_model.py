@@ -4,7 +4,7 @@ State ownership and update contract:
 
 - Edit state lives only in :class:`ProjectModel`. The open scan and closed
   scans share one representation (:class:`ScanDoc`).
-- Values are immutable. :class:`Group`, :class:`ScanView` and
+- Values are immutable. :class:`PlaneRegion`, :class:`ScanView` and
   :class:`ScanDoc` are frozen; fit payloads are deep-frozen
   (:class:`FrozenDict` / :class:`FrozenList`, read-only arrays), so an
   in-place edit outside a command raises ``TypeError`` / ``ValueError``.
@@ -22,16 +22,16 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 
-from cloudet.data.group.files import PartialCommit
+from cloudet.data.mark_planes.files import PartialCommit
 
 __all__ = [
     "Change",
-    "DiskGroupRepository",
+    "DiskPlaneRepository",
     "FrozenDict",
     "FrozenList",
-    "Group",
-    "GroupRepository",
-    "GroupSummary",
+    "PlaneRegion",
+    "PlaneRepository",
+    "PlaneSummary",
     "LoadedScan",
     "ProjectModel",
     "ScanDoc",
@@ -43,13 +43,13 @@ __all__ = [
 ]
 
 
-from cloudet.mark.group_repository import DiskGroupRepository, GroupRepository
-from cloudet.mark.group_state import (
+from cloudet.mark.plane_repository import DiskPlaneRepository, PlaneRepository
+from cloudet.mark.plane_state import (
     FOCUS_KINDS,
     FrozenDict,
     FrozenList,
-    Group,
-    GroupSummary,
+    PlaneRegion,
+    PlaneSummary,
     LoadedScan,
     ScanDoc,
     ScanView,
@@ -66,7 +66,7 @@ from cloudet.mark.group_state import (
 class Change:
     """What a command (or transaction) changed. Listeners re-query the model."""
 
-    kinds: frozenset[str]  # "opened", "groups", "view", "saved", "discarded"
+    kinds: frozenset[str]  # "opened", "planes", "view", "saved", "discarded"
     sids: frozenset[str]
 
 
@@ -78,7 +78,7 @@ _UPDATABLE = frozenset({"name", "indices", "clicked", "coarse_plane", "fit", "ex
 class ProjectModel:
     """Edit state of all scans, keyed by scan ID. See module docstring."""
 
-    def __init__(self, repository: GroupRepository):
+    def __init__(self, repository: PlaneRepository):
         self._repo = repository
         self._open: str | None = None
         self._docs: dict[str, ScanDoc] = {}
@@ -90,7 +90,7 @@ class ProjectModel:
         self._pending_sids: set[str] = set()
 
     @property
-    def repository(self) -> GroupRepository:
+    def repository(self) -> PlaneRepository:
         return self._repo
 
     # -- subscription -------------------------------------------------------
@@ -116,7 +116,7 @@ class ProjectModel:
         return self._docs.get(sid)
 
     def unreadable(self, sid: str) -> dict[int, str]:
-        """The groups of ``sid`` that cannot be read (id -> why): the loaded doc's, else what the repository
+        """The planes of ``sid`` that cannot be read (id -> why): the loaded doc's, else what the repository
         finds ({} for a repository that cannot say)."""
         d = self._docs.get(sid)
         if d is not None:
@@ -124,35 +124,35 @@ class ProjectModel:
         peek = getattr(self._repo, "peek_unreadable", None)
         return {} if peek is None else peek(sid)
 
-    def groups(self, sid: str | None = None) -> tuple[Group, ...]:
-        """Groups of a loaded scan (default: the open one); () if unread."""
+    def planes(self, sid: str | None = None) -> tuple[PlaneRegion, ...]:
+        """Planes of a loaded scan (default: the open one); () if unread."""
         d = self.doc(sid)
-        return () if d is None else d.groups
+        return () if d is None else d.planes
 
-    def loaded_groups(self, sid: str) -> tuple[Group, ...]:
-        """Groups of ``sid``, read from the repository first if unread (no edit)."""
-        return self._require(sid).groups
+    def loaded_planes(self, sid: str) -> tuple[PlaneRegion, ...]:
+        """Planes of ``sid``, read from the repository first if unread (no edit)."""
+        return self._require(sid).planes
 
-    def summaries(self, sid: str) -> tuple[GroupSummary, ...]:
+    def summaries(self, sid: str) -> tuple[PlaneSummary, ...]:
         """Preview of ``sid``: its edit state if loaded, else what the repository holds."""
         d = self._docs.get(sid)
         if d is not None:
-            return tuple(GroupSummary.of(g) for g in d.groups)
+            return tuple(PlaneSummary.of(g) for g in d.planes)
         return tuple(sorted(self._repo.peek(sid), key=lambda s: s.id))
 
-    def group(self, gid: int, sid: str | None = None) -> Group:
-        for g in self.groups(sid):
+    def plane(self, gid: int, sid: str | None = None) -> PlaneRegion:
+        for g in self.planes(sid):
             if g.id == gid:
                 return g
-        raise KeyError(f"no group {gid}")
+        raise KeyError(f"no plane {gid}")
 
     def view(self, sid: str | None = None) -> ScanView:
         d = self.doc(sid)
         return ScanView() if d is None else d.view
 
     @property
-    def active_group_id(self) -> int | None:
-        return self.view().active_group_id
+    def active_plane_id(self) -> int | None:
+        return self.view().active_plane_id
 
     def is_dirty(self, sid: str | None = None) -> bool:
         d = self.doc(sid)
@@ -176,7 +176,7 @@ class ProjectModel:
                 self._touch("opened", self._open)
             self._open = None
 
-    def add_group(
+    def add_plane(
         self,
         indices,
         *,
@@ -187,75 +187,70 @@ class ProjectModel:
         extras: Mapping | None = None,
         sid: str | None = None,
     ) -> int:
-        """Append a new group, make it active and return its id (ids are never reused)."""
+        """Append a new plane, make it active and return its id (ids are never reused)."""
         with self._command():
             sid, d = self._target(sid)
-            gid = d.next_group_id
-            if isinstance(self._repo, DiskGroupRepository):
-                gid = self._repo.reserve_group_id(sid, gid)
-            g = Group(
+            gid = d.next_plane_id
+            if isinstance(self._repo, DiskPlaneRepository):
+                gid = self._repo.reserve_plane_id(sid, gid)
+            g = PlaneRegion(
                 id=gid,
-                name=f"G{gid}" if name is None else name,
+                name=f"p{gid}" if name is None else name,
                 indices=indices,
                 clicked=clicked,
                 coarse_plane=coarse_plane,
                 fit=fit,
                 extras=extras or {},
             )
-            view = replace(d.view, active_group_id=gid, focus="group")
-            self._put(sid, d.evolve(groups=(*d.groups, g), view=view), "groups")
+            view = replace(d.view, active_plane_id=gid, focus="plane")
+            self._put(sid, d.evolve(planes=(*d.planes, g), view=view), "planes")
             return gid
 
-    def update_group(self, gid: int, *, sid: str | None = None, **changes) -> None:
-        """Replace fields of one group (``name``, ``indices``, ``clicked``, ``coarse_plane``, ``fit``, ``extras``)."""
+    def update_plane(self, gid: int, *, sid: str | None = None, **changes) -> None:
+        """Replace fields of one plane (``name``, ``indices``, ``clicked``, ``coarse_plane``, ``fit``, ``extras``)."""
         bad = set(changes) - _UPDATABLE
         if bad:
             raise TypeError(f"cannot update {sorted(bad)}")
         with self._command():
             sid, d = self._target(sid)
-            new = replace(d.group(gid), **changes)
-            self._put(sid, d.evolve(groups=[new if g.id == gid else g for g in d.groups]), "groups")
+            new = replace(d.plane(gid), **changes)
+            self._put(sid, d.evolve(planes=[new if g.id == gid else g for g in d.planes]), "planes")
 
-    def delete_groups(self, gids, *, sid: str | None = None) -> None:
-        """Delete groups; if the active one goes, the lowest remaining id becomes active."""
+    def delete_planes(self, gids, *, sid: str | None = None) -> None:
+        """Delete planes; if the active one goes, the lowest remaining id becomes active."""
         gids = {int(g) for g in gids}
         with self._command():
             sid, d = self._target(sid)
             missing = gids - set(d.ids)
             if missing:
-                raise KeyError(f"no groups {sorted(missing)}")
+                raise KeyError(f"no planes {sorted(missing)}")
             if not gids:
                 return
             view = d.view
-            if view.active_group_id in gids:
-                view = replace(view, active_group_id=None, focus="group")
-            self._put(sid, d.evolve(groups=[g for g in d.groups if g.id not in gids], view=view), "groups")
+            if view.active_plane_id in gids:
+                view = replace(view, active_plane_id=None, focus="plane")
+            self._put(sid, d.evolve(planes=[g for g in d.planes if g.id not in gids], view=view), "planes")
 
-    def select(self, gid: int, kind: str = "group", index: int | None = None, *, sid: str | None = None) -> None:
-        """Make ``gid`` active and focus a row of it (``group`` or one of its entities).
-
-        Selecting the group row resets the current plane to the first one.
-        """
+    def select(self, gid: int, kind: str = "plane", index: int | None = None, *, sid: str | None = None) -> None:
+        """Select a plane or one of the markers that belongs to it."""
         if kind not in FOCUS_KINDS:
             raise ValueError(f"unknown focus kind {kind!r}")
         with self._command():
             sid, d = self._target(sid)
-            g = d.group(gid)
-            view = replace(d.view, active_group_id=g.id, focus=kind)
-            if kind == "group":
-                view = replace(view, plane_index=-1)
-            elif index is not None:
+            g = d.plane(gid)
+            view = replace(d.view, active_plane_id=g.id, focus=kind)
+            if kind == "circle" and index is not None:
                 if g.entity(kind, index) is None:
-                    raise IndexError(f"group {gid} has no {kind} {index}")
-                view = replace(view, **{f"{kind}_index": int(index)})
+                    raise IndexError(f"plane {gid} has no {kind} {index}")
+                view = replace(view, circle_index=int(index))
             self._put(sid, d.evolve(view=view), "view")
 
     def set_active(self, gid: int, *, sid: str | None = None) -> None:
         """Make ``gid`` active, keeping the focus kind where it still applies."""
         with self._command():
             sid, d = self._target(sid)
-            d.group(gid)
-            self._put(sid, d.evolve(view=replace(d.view, active_group_id=int(gid))), "view")
+            d.plane(gid)
+            self._put(sid, d.evolve(view=replace(d.view, active_plane_id=int(gid))), "view")
 
     def set_hidden(self, gids, hidden: bool = True, *, sid: str | None = None) -> None:
         gids = {int(g) for g in gids}
@@ -263,7 +258,7 @@ class ProjectModel:
             sid, d = self._target(sid)
             missing = gids - set(d.ids)
             if missing:
-                raise KeyError(f"no groups {sorted(missing)}")
+                raise KeyError(f"no planes {sorted(missing)}")
             h = d.view.hidden | gids if hidden else d.view.hidden - gids
             self._put(sid, d.evolve(view=replace(d.view, hidden=frozenset(h))), "view")
 
@@ -276,22 +271,22 @@ class ProjectModel:
             d = self._docs.get(sid)
             if d is None or not d.dirty:
                 return False
-            disk = {g.id: g.digest for g in d.groups}
+            disk = {g.id: g.digest for g in d.planes}
             try:
-                self._repo.save(sid, d.changed_groups(), delete=d.deleted_ids())
+                self._repo.save(sid, d.changed_planes(), delete=d.deleted_ids())
             except PartialCommit as e:
                 # what reached the disk is saved (kept, not rolled back with the
                 # command): the next save writes only the rest
                 partial = e
                 disk = dict(d.disk)
-                disk.update({g.id: g.digest for g in d.changed_groups() if g.id in e.committed})
+                disk.update({g.id: g.digest for g in d.changed_planes() if g.id in e.committed})
                 for gid in e.deleted:
                     disk.pop(gid, None)
             self._docs[sid] = ScanDoc.make(
-                d.groups,
+                d.planes,
                 disk=disk,
                 view=d.view,
-                next_group_id=d.next_group_id,
+                next_plane_id=d.next_plane_id,
                 unreadable=d.unreadable,
             )
             self._touch("saved", sid)
@@ -324,7 +319,7 @@ class ProjectModel:
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
-        """Group commands: one notification at the end; on error, roll everything back."""
+        """Batch commands: one notification at the end; on error, roll everything back."""
         with self._command(body=False):
             yield
 

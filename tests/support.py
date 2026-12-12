@@ -1,7 +1,7 @@
 """Helpers the tests share and cloudet does not use: a group writer for fixtures, short readers and an
 in-memory repository.
 
-``tests/`` is on the path: ``from support import save_group``.
+``tests/`` is on the path: ``from support import save_plane``.
 """
 
 from __future__ import annotations
@@ -14,26 +14,25 @@ from typing import Iterable, Sequence
 import numpy as np
 
 from cloudet.core.picking import PickParams
-from cloudet.data.group.files import commit_groups, recover, scan_group_docs, scan_group_files, warn_unreadable
-from cloudet.mark.group_model import Group, GroupSummary, LoadedScan
-from cloudet.data.group.storage import group_files_for_id, stage_group
+from cloudet.data.mark_planes.files import commit_planes, scan_plane_docs, scan_plane_files, warn_unreadable
+from cloudet.mark.plane_model import PlaneRegion, PlaneSummary, LoadedScan
+from cloudet.data.mark_planes.storage import plane_files_for_id, stage_plane
 from cloudet.register.adjust import Adjustment, PairEdge
 from cloudet.data.layout import scan_dir
 from cloudet.register.adjustment_observations import EdgeObservation
 from cloudet.mark.stickers import StickerCircle, circles_from_docs
 
 
-def load_group_doc(project_dir: Path, group_id: int) -> dict | None:
+def load_plane_doc(project_dir: Path, plane_id: int) -> dict | None:
     """Read a fixture's group document through the project reader."""
-    files = group_files_for_id(project_dir, group_id)
+    files = plane_files_for_id(project_dir, plane_id)
     return None if files is None else files.doc
 
 
-def load_group_docs(project_dir: str | Path) -> list[dict]:
+def load_plane_docs(project_dir: str | Path) -> list[dict]:
     """Read the fixture's group documents after opening any pending update."""
     directory = Path(project_dir)
-    recover(directory)
-    docs, unreadable = scan_group_docs(directory)
+    docs, unreadable = scan_plane_docs(directory)
     warn_unreadable(directory, unreadable)
     return docs
 
@@ -59,9 +58,9 @@ def read_project_json(path: Path) -> dict:
 # --------------------------------------------------------------------------- a group on disk
 
 
-def save_group(
+def save_plane(
     project_dir: str | Path,
-    group_id: int,
+    plane_id: int,
     name: str,
     points: np.ndarray,
     indices: np.ndarray | None,
@@ -71,34 +70,34 @@ def save_group(
     detection: PickParams | None = None,
     fit_summary: dict | None = None,
 ) -> Path:
-    """Write one group in ``project_dir/groups`` through cloudet's own writer (``stage_group`` and
-    ``commit_groups``, as the model's repository does). Returns its json path."""
+    """Write one group in ``project_dir/planes`` through cloudet's own writer (``stage_plane`` and
+    ``commit_planes``, as the model's repository does). Returns its json path."""
 
     def stage(stager) -> None:
-        stage_group(stager.group(group_id), group_id, name, points, indices, coarse_plane, clicked,
+        stage_plane(stager.plane(plane_id), plane_id, name, points, indices, coarse_plane, clicked,
                     color=color, detection=detection, fit_summary=fit_summary)
 
-    commit_groups(Path(project_dir), stage, replaced={int(group_id)})
-    return Path(project_dir) / "groups" / f"group_{int(group_id):03d}.json"
+    commit_planes(Path(project_dir), stage, replaced={int(plane_id)})
+    return Path(project_dir) / "planes" / f"plane_{int(plane_id):03d}.json"
 
 
-def load_inlier_indices(project_dir: str | Path, group_id: int, kind: str, index: int) -> np.ndarray | None:
+def load_inlier_indices(project_dir: str | Path, plane_id: int, kind: str, index: int) -> np.ndarray | None:
     """The source-cloud indices one fit of a saved group used (``kind``: planes, circles)."""
-    groups, _bad = scan_group_files(Path(project_dir))
-    files = next((g for g in groups if g.gid == int(group_id)), None)
-    path = None if files is None else files.inliers.get((kind, int(index)))
+    groups, _bad = scan_plane_files(Path(project_dir))
+    files = next((g for g in groups if g.plane_id == int(plane_id)), None)
+    path = None if files is None else files.inliers.get(("plane", None) if kind in ("plane", "planes") else ("cir", int(index)))
     return None if path is None else np.load(path)
 
 
 def load_scan_docs(root: str | Path, scan_id: str) -> list[dict]:
     """The saved group documents for one scan."""
     directory = scan_dir(root, scan_id)
-    return load_group_docs(directory) if (directory / "groups").is_dir() else []
+    return load_plane_docs(directory) if (directory / "planes").is_dir() else []
 
 
 def sticker_observations(project: str | Path, scan: str, *, select=None) -> list[StickerCircle]:
     """The circles saved in ``project``'s groups, as sticker circles of ``scan``."""
-    return circles_from_docs(load_group_docs(project), scan, select=select)
+    return circles_from_docs(load_plane_docs(project), scan, select=select)
 
 
 def edge_prediction_test(b: Adjustment, edge: PairEdge, weight_scale: float = 1.0):
@@ -115,7 +114,7 @@ def edge_prediction_test(b: Adjustment, edge: PairEdge, weight_scale: float = 1.
 class InMemoryRepository:
     """A ``ProjectModel`` repository that keeps the groups in memory and counts loads and saves."""
 
-    data: dict[str, tuple[Group, ...]] = field(default_factory=dict)
+    data: dict[str, tuple[PlaneRegion, ...]] = field(default_factory=dict)
     n_loads: int = 0
     n_saves: int = 0
 
@@ -123,10 +122,10 @@ class InMemoryRepository:
         self.n_loads += 1
         return LoadedScan(tuple(self.data.get(sid, ())))
 
-    def peek(self, sid: str) -> list[GroupSummary]:
-        return [GroupSummary.of(g) for g in self.data.get(sid, ())]
+    def peek(self, sid: str) -> list[PlaneSummary]:
+        return [PlaneSummary.of(g) for g in self.data.get(sid, ())]
 
-    def save(self, sid: str, groups: Sequence[Group], *, delete: Iterable[int] = ()) -> None:
+    def save(self, sid: str, groups: Sequence[PlaneRegion], *, delete: Iterable[int] = ()) -> None:
         self.n_saves += 1
         gone = {int(i) for i in delete} | {g.id for g in groups}
         kept = [g for g in self.data.get(sid, ()) if g.id not in gone]

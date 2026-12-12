@@ -33,7 +33,7 @@ def test_os_junk_names(name):
     assert is_os_junk(Path("some") / "folder" / name)
 
 
-@pytest.mark.parametrize("name", ["scan_5.ply", "group_001.json", ".groups-new", ".groups-old", "_x.ply",
+@pytest.mark.parametrize("name", ["scan_5.ply", "plane_001.json", ".groups-new", ".groups-old", "_x.ply",
                                   "a._b.ply", "index.json"])
 def test_cloudet_names_are_not_junk(name):
     assert not is_os_junk(name)
@@ -70,79 +70,80 @@ def test_adding_scans_from_a_folder_skips_appledouble_clouds(tmp_path):
 
 
 def _group_doc(gid: int) -> dict:
-    return {"group_id": gid, "fit": {"planes": []}}
+    return {"plane_id": gid, "files": 2, "fit": {"plane": None}}
 
 
 def test_group_readers_ignore_junk(tmp_path):
-    from cloudet.data.group.files import scan_group_docs
+    from cloudet.data.mark_planes.files import scan_plane_docs
 
-    g = tmp_path / "groups"
+    g = tmp_path / "planes"
     g.mkdir()
-    (g / "group_001.json").write_text(json.dumps(_group_doc(1)))
-    np.save(g / "group_001_indices.npy", np.arange(3))
-    _junk(g, "group_001.json", "group_001_indices.npy")
-    docs, bad = scan_group_docs(tmp_path, editable=True)
-    assert [d["group_id"] for d in docs] == [1] and bad == {}
+    name = "plane_001_s1_indices.npy"
+    (g / "plane_001.json").write_text(json.dumps({**_group_doc(1), "indices_file": name}))
+    np.save(g / name, np.arange(3))
+    _junk(g, "plane_001.json", name)
+    docs, bad = scan_plane_docs(tmp_path, editable=True)
+    assert [d["plane_id"] for d in docs] == [1] and bad == {}
 
 
 @pytest.fixture
 def group_files_with_junk(tmp_path):
-    from support import save_group
+    from support import save_plane
 
     points = np.zeros((4, 3))
-    save_group(tmp_path, 1, "G1", points=points, indices=np.arange(4), coarse_plane=None, clicked=None)
-    group_dir = tmp_path / "groups"
+    save_plane(tmp_path, 1, "p1", points=points, indices=np.arange(4), coarse_plane=None, clicked=None)
+    group_dir = tmp_path / "planes"
     names = [path.name for path in group_dir.iterdir()]
     _junk(group_dir, *names)
     return group_dir, names, points
 
 
 def test_group_names_reject_appledouble_entries(group_files_with_junk):
-    from cloudet.data.group.files import parse_name
+    from cloudet.data.mark_planes.files import parse_name
 
     _, names, _ = group_files_with_junk
     assert all(parse_name(f"._{name}") is None for name in names)
 
 
 def test_saving_a_group_ignores_os_junk(tmp_path, group_files_with_junk):
-    from cloudet.data.group.storage import load_group_indices
-    from support import save_group
+    from cloudet.data.mark_planes.storage import load_plane_indices
+    from support import save_plane
 
     group_dir, _, points = group_files_with_junk
     junk = {path.name: path.read_bytes() for path in group_dir.iterdir() if is_os_junk(path)}
-    save_group(tmp_path, 1, "G1", points=points[:2], indices=np.arange(2), coarse_plane=None, clicked=None)
-    np.testing.assert_array_equal(load_group_indices(tmp_path, 1), np.arange(2))
+    save_plane(tmp_path, 1, "p1", points=points[:2], indices=np.arange(2), coarse_plane=None, clicked=None)
+    np.testing.assert_array_equal(load_plane_indices(tmp_path, 1), np.arange(2))
     for name, data in junk.items():
         assert (group_dir / name).read_bytes() == data, name
 
 
 def test_store_listings_ignore_junk(tmp_path):
-    from cloudet.data.group.files import scan_group_files
+    from cloudet.data.mark_planes.files import scan_plane_files
 
-    g = tmp_path / "groups"
+    g = tmp_path / "planes"
     g.mkdir()
     for gid in (1, 2):
-        (g / f"group_{gid:03d}.json").write_text(json.dumps(_group_doc(gid)))
-    _junk(g, "group_001.json", "group_002.json")
-    groups, bad = scan_group_files(tmp_path)
-    assert sorted(x.gid for x in groups) == [1, 2] and not bad
+        (g / f"plane_{gid:03d}.json").write_text(json.dumps(_group_doc(gid)))
+    _junk(g, "plane_001.json", "plane_002.json")
+    groups, bad = scan_plane_files(tmp_path)
+    assert sorted(x.plane_id for x in groups) == [1, 2] and not bad
 
 
 def test_importing_a_single_scan_project_does_not_copy_junk(tmp_path):
     from cloudet.data.scan_projects import import_single_project
 
     src = tmp_path / "single"
-    (src / "groups").mkdir(parents=True)
-    (src / "groups" / "group_001.json").write_text(json.dumps(_group_doc(1)))
+    (src / "planes").mkdir(parents=True)
+    (src / "planes" / "plane_001.json").write_text(json.dumps(_group_doc(1)))
     (src / "cache" / "display").mkdir(parents=True)
     (src / "cache" / "display" / "meta.json").write_text("{}")
-    _junk(src / "groups", "group_001.json")
+    _junk(src / "planes", "plane_001.json")
     _junk(src / "cache", "display")
     _junk(src / "cache" / "display", "meta.json")
     dest = import_single_project(tmp_path / "multi", "scan_1", src)
     copied = [p for p in dest.rglob("*") if is_os_junk(p)]
     assert copied == []
-    assert (dest / "groups" / "group_001.json").is_file() and (dest / "cache" / "display" / "meta.json").is_file()
+    assert (dest / "planes" / "plane_001.json").is_file() and (dest / "cache" / "display" / "meta.json").is_file()
 
 
 def test_display_cache_save_preserves_other_files(tmp_path):

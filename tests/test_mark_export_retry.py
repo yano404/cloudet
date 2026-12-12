@@ -13,7 +13,7 @@ pytestmark = pytest.mark.rendering
 def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_from):
     from PySide6.QtWidgets import QMessageBox
 
-    from support import load_group_doc
+    from support import load_plane_doc
     from cloudet.data.markers import load_markers
     from cloudet.mark import sticker_export
 
@@ -21,7 +21,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     host = window.mark_page
     recording = host.sticker_recording
     gid = save_sticker(window)
-    host.browser.groups.delete_circles([(gid, 0)])
+    host.browser.plane_tree.delete_circles([(gid, 0)])
     export = sticker_export.export_markers
     prompts = []
 
@@ -37,9 +37,9 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     monkeypatch.setattr(window.dialogs, "run", save)
     window.actions.raise_errors = False
     window.ws_buttons["register"].click()
-    assert window.workspace == "mark" and recording.export_pending and not host.scans.has_dirty_groups()
+    assert window.workspace == "mark" and recording.export_pending and not host.scans.has_dirty_planes()
     assert "Sticker export still pending" in window.actions.errors[-1]
-    assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
+    assert not load_plane_doc(host.state.project_dir, gid)["fit"].get("circles")
     assert any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
     for box in window.findChildren(QMessageBox):
         box.close()
@@ -67,29 +67,29 @@ def assert_sticker_removed(window):
 def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_window, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
-    from support import load_group_doc
+    from support import load_plane_doc
     from cloudet.data.markers import load_markers
 
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
-    broken_id = host.window().project_state.mark.add_group([3, 4, 5], name="unreadable group", fit={"planes": []})
+    broken_id = host.window().project_state.mark.add_plane([3, 4, 5], name="unreadable group", fit={"plane": None})
     host.stickers.save_all_scans()
-    broken_indices = host.state.project_dir / "groups" / load_group_doc(host.state.project_dir, broken_id)["indices_file"]
+    broken_indices = host.state.project_dir / "planes" / load_plane_doc(host.state.project_dir, broken_id)["indices_file"]
     original = broken_indices.read_bytes()
     damaged = b"not a NumPy indices file"
     broken_indices.write_bytes(damaged)
-    # Group loading schedules its own modal integrity warning for the next Qt event.
+    # PlaneRegion loading schedules its own modal integrity warning for the next Qt event.
     monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: QMessageBox.Ok)
     host.window().project_state.mark.discard("scan_1")
     assert broken_id in host.window().project_state.mark.doc("scan_1").unreadable
-    host.browser.groups.delete_circles([(gid, 0)])
+    host.browser.plane_tree.delete_circles([(gid, 0)])
     monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QMessageBox.Save)
 
     window.actions.raise_errors = False
     window.ws_buttons["register"].click()
     assert window.workspace == "mark"
-    assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
+    assert not load_plane_doc(host.state.project_dir, gid)["fit"].get("circles")
     assert broken_indices.read_bytes() == damaged
     assert any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
 
@@ -112,7 +112,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
 
     from cloudet.gui.common.job_queue import JobQueue
     from cloudet.gui.window import ProjectWindow
-    from support import load_group_doc
+    from support import load_plane_doc
     from cloudet.data.markers import load_markers
     from cloudet.mark import sticker_export
     from cloudet.gui.common.errors import UserError
@@ -120,7 +120,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
-    host.browser.groups.delete_circles([(gid, 0)])
+    host.browser.plane_tree.delete_circles([(gid, 0)])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
@@ -129,7 +129,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
         failure.setattr(sticker_export, "export_markers", fail_export)
         with pytest.raises(UserError, match="Sticker export still pending"):
             host.stickers.save_all_scans()
-        assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
+        assert not load_plane_doc(host.state.project_dir, gid)["fit"].get("circles")
         assert any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
         close_without_retry(window)
 
@@ -162,7 +162,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
 
 
 def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_export_window, monkeypatch):
-    from support import load_group_doc
+    from support import load_plane_doc
     from cloudet.data.markers import load_markers
     from cloudet.mark import sticker_export
     from cloudet.gui.common.errors import UserError
@@ -170,8 +170,8 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
-    assert len(host.edits.groups) == 1
-    host.browser.groups.delete_groups([gid])
+    assert len(host.edits.planes) == 1
+    host.browser.plane_tree.delete_planes([gid])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
@@ -181,8 +181,8 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
         with pytest.raises(UserError, match="Sticker export still pending"):
             host.stickers.save_all_scans()
 
-    assert not host.edits.groups and not host.scans.has_dirty_groups()
-    assert load_group_doc(host.state.project_dir, gid) is None
+    assert not host.edits.planes and not host.scans.has_dirty_planes()
+    assert load_plane_doc(host.state.project_dir, gid) is None
     assert any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
     assert host.browser.save_all_btn.isEnabled()
     host.browser.save_all_btn.click()
@@ -197,11 +197,11 @@ def closing_with_a_deleted_sticker(mark_window, monkeypatch):
 
     window = mark_window
     page = window.mark_page
-    group_id = save_sticker(window)
-    page.browser.groups.delete_circles([(group_id, 0)])
+    plane_id = save_sticker(window)
+    page.browser.plane_tree.delete_circles([(plane_id, 0)])
     decisions = iter((QMessageBox.Cancel, QMessageBox.Save))
     monkeypatch.setattr(window.dialogs, "run", lambda box: next(decisions))
-    return window, group_id
+    return window, plane_id
 
 
 def test_cancel_keeps_the_window_open(closing_with_a_deleted_sticker):
@@ -212,20 +212,20 @@ def test_cancel_keeps_the_window_open(closing_with_a_deleted_sticker):
 
 @pytest.fixture
 def closed_after_saving(closing_with_a_deleted_sticker):
-    window, group_id = closing_with_a_deleted_sticker
+    window, plane_id = closing_with_a_deleted_sticker
     window.close()
     assert window.close()
     assert window.closed
-    return window, group_id
+    return window, plane_id
 
 
 def test_save_on_close_records_the_group_edit(closed_after_saving):
-    from support import load_group_doc
+    from support import load_plane_doc
 
-    window, group_id = closed_after_saving
+    window, plane_id = closed_after_saving
     page = window.mark_page
-    assert not page.scans.has_dirty_groups()
-    assert not load_group_doc(page.state.project_dir, group_id)["fit"].get("circles")
+    assert not page.scans.has_dirty_planes()
+    assert not load_plane_doc(page.state.project_dir, plane_id)["fit"].get("circles")
 
 
 def test_save_on_close_exports_the_updated_observations(closed_after_saving):

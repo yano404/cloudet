@@ -37,5 +37,5 @@ def edited_mark(windows, tmp_path, qtbot):
     window.set_workspace("mark")
     mark = window.mark_page
     qtbot.waitUntil(lambda: mark.state.open_scan == "one" and not mark.window().job_queue.sequence.busy)
-    group = mark.window().project_state.mark.add_group(np.arange(len(points)))
+    group = mark.window().project_state.mark.add_plane(np.arange(len(points)))
     return window, group

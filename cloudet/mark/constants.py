@@ -15,5 +15,5 @@ SAME_POINT_MM = 1e-6
 # Minimum sticker dot points before reporting sparse evidence.
 FEW_DOT_POINTS = 30
 
-# Maximum number of group points prepared synchronously for display.
+# Maximum number of plane points prepared synchronously for display.
 SYNC_GROUP_DISPLAY_POINTS = 250_000

@@ -19,7 +19,7 @@ class RegionFitRefusal(CalculationRefused):
 
 @dataclass(frozen=True)
 class MapMarkerFit:
-    """A fitted circle, its contribution to the group, and quality information."""
+    """A fitted circle, its contribution to the plane, and quality information."""
 
     result: object
     entry: dict
@@ -35,7 +35,7 @@ MAX_REGION_COMPONENT_POINTS = 1_000
 REGION_RANSAC_TRIALS = 800
 
 
-def fit_region_plane(points, indices, support, next_index, settings):
+def fit_region_plane(points, indices, support, settings):
     """Fit connected points in the selected region and retain the indices of its inliers."""
     subset = points[indices]
     selected_count = len(indices)
@@ -52,7 +52,6 @@ def fit_region_plane(points, indices, support, next_index, settings):
     mad = float(result.fit.stats_inliers["mad_sigma"])
     bimodal = bool(bimodality_flag(result.plane.signed_distances(subset[result.main_mask]), mad))
     return {
-        "plane_index": next_index,
         "compute_backend": settings.compute_backend,
         **plane_to_json(result.plane),
         "n_points": int(result.n_main),
@@ -61,13 +60,12 @@ def fit_region_plane(points, indices, support, next_index, settings):
         "bimodal": bimodal,
         "mad_sigma_mm": mad,
         "threshold_mm": float(result.fit.threshold),
-        "source_plane_index": int(support["plane_index"]),
         "n_selected": selected_count,
         "inlier_local": np.asarray(indices, dtype=np.int64)[result.main_mask],
     }
 
 
-def fit_region_marker(points, local, group_indices, support, diameter, features):
+def fit_region_marker(points, local, plane_indices, support, diameter, features):
     """Fit a rim from the selected points and refine it on a narrow band."""
     plane = plane_from_json(support)
     result = robust_fit_circle(
@@ -81,8 +79,8 @@ def fit_region_marker(points, local, group_indices, support, diameter, features)
     except ValueError as error:
         raise RegionFitRefusal(f"no rim around the selection's circle: {error}") from error
     entry = rim_circle_entry(
-        result, points, band, plane_index=int(support.get("plane_index", 0)), how="uv_selection",
-        group_indices=group_indices, features=features, warnings=(),
+        result, points, band, how="uv_selection",
+        plane_indices=plane_indices, features=features, warnings=(),
     )
     return MapMarkerFit(result, entry, len(band), "marker on selection")
 
@@ -91,8 +89,6 @@ def precise_circle_near(circles, support, xyz, radius):
     """Return a rim-fit marker on this plane within the in-plane distance."""
     plane = plane_from_json(support)
     for circle in circles:
-        if int(circle.get("support_plane_index", -1)) != int(support.get("plane_index", 0)):
-            continue
         if "circular_feature" not in (circle.get("reasons") or []):
             continue
         offset = np.asarray(circle["center"], dtype=np.float64) - xyz
@@ -101,7 +97,7 @@ def precise_circle_near(circles, support, xyz, radius):
     return None
 
 
-def fit_clicked_marker(points, local, group_indices, support, click, diameter, features):
+def fit_clicked_marker(points, local, plane_indices, support, click, diameter, features):
     """Fit on rings recentered from the click and report a distant solution."""
     plane = plane_from_json(support)
     try:
@@ -116,7 +112,7 @@ def fit_clicked_marker(points, local, group_indices, support, click, diameter, f
     )
     indices = local[inliers]
     entry = rim_circle_entry(
-        result, points, indices, plane_index=int(support.get("plane_index", 0)), how="rim_click",
-        group_indices=group_indices, features=features, warnings=warnings,
+        result, points, indices, how="rim_click",
+        plane_indices=plane_indices, features=features, warnings=warnings,
     )
     return MapMarkerFit(result, entry, len(indices), f"marker from a click, moved {moved:.1f} mm", warnings)

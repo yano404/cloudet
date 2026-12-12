@@ -8,6 +8,30 @@ import sys
 from pathlib import Path
 
 
+def build_convert_project_parser() -> argparse.ArgumentParser:
+    """Set up the one-time conversion of saved Mark planes."""
+    parser = argparse.ArgumentParser(
+        prog="cloudet convert-project",
+        description="Convert saved Mark groups to individual planes and retain the original files.",
+    )
+    parser.add_argument("project", help="Project to convert while its window is closed")
+    return parser
+
+
+def run_convert_project(args) -> int:
+    """Convert the project and print its old-to-new plane table."""
+    from cloudet.data.mark_plane_conversion import convert_mark_planes
+
+    converted = convert_mark_planes(args.project)
+    if not converted:
+        print("No Mark groups need conversion.")
+        return 0
+    print("scan\tgroup\tfit\tplane")
+    for row in converted:
+        print(f"{row['scan']}\t{row['group']}\t{row['fit']}\t{row['plane']}")
+    return 0
+
+
 def build_migrate_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cloudet migrate",

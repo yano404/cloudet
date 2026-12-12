@@ -126,7 +126,7 @@ def test_cancel_keeps_the_current_mark_edits(windows, edited_mark, tmp_path, mon
     assert windows.current is window
     assert window.project_state.view.root == tmp_path / "working"
     mark = window.mark_page
-    assert mark.edits.get_group(group) is not None and mark.scans.has_dirty_groups()
+    assert mark.edits.get_plane(group) is not None and mark.scans.has_dirty_planes()
 
 
 def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edited_mark, tmp_path, monkeypatch):
@@ -148,7 +148,7 @@ def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edite
     assert decisions == ["Save Mark changes before closing?"]
     assert windows.current is window
     assert window.isVisible() and not window.closed
-    assert window.mark_page.edits.get_group(group) is not None and window.mark_page.scans.has_dirty_groups()
+    assert window.mark_page.edits.get_plane(group) is not None and window.mark_page.scans.has_dirty_planes()
     assert window.actions.errors
     assert not list(target.glob(".cloudet-open-*.json"))
 

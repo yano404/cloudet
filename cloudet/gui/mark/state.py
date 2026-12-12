@@ -95,7 +95,7 @@ class MarkState:
         self._n_displayed = count
 
     def set_work_dir(self, path: Path) -> None:
-        """Folder the open scan's groups, logs and recipe live in."""
+        """Folder the open scan's planes, logs and recipe live in."""
         self.project_dir = Path(path)
         self.vtk_log_path = route_vtk_messages_to_file(self.project_dir / "vtk.log")
         self.fit_log_path = self.project_dir / "fit.log"
@@ -126,24 +126,24 @@ class MarkState:
 
     def _cloud_misfit(self, n_points: int) -> str | None:
         """Why a cloud of ``n_points`` cannot be the open scan's (its manifest names another size,
-        or its groups' point indices exceed it); None when it fits."""
+        or its planes' point indices exceed it); None when it fits."""
         if n_points == 0 or self.project.mark is None:
             return None
-        groups = self.project.mark.groups()
-        if not groups:
+        planes = self.project.mark.planes()
+        if not planes:
             return None
         src_n = ((load_manifest(self.project_dir) or {}).get("source") or {}).get("n_points") \
             if self.project_dir is not None else None
         if src_n is not None and int(src_n) != int(n_points):
             return f"source cloud mismatch: saved={int(src_n):,}, current={int(n_points):,}"
-        for g in groups:
+        for g in planes:
             if len(g.indices) and int(g.indices.max()) >= n_points:
                 return f"{g.name}: indices exceed current cloud"
         return None
 
     def replace_cloud(self, points=None, *, path: str = "", display=None, display_key=None, grid=None) -> None:
         """Replace the open cloud (``points=None``: no cloud). ``display`` needs the
-        ``display_key`` it was made with. A cloud the open scan's groups do not fit is
+        ``display_key`` it was made with. A cloud the open scan's planes do not fit is
         refused (:class:`~cloudet.gui.common.errors.UserError`) and nothing changes."""
         if points is None:
             self._cloud = _EMPTY_CLOUD

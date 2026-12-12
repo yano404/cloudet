@@ -1,4 +1,4 @@
-"""Save Mark groups and publish their sticker observations."""
+"""Save Mark planes and publish their sticker observations."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,10 +7,10 @@ from uuid import uuid4
 
 from cloudet.data.files import project_writer
 from cloudet.data.formats import EXPORT_PENDING, load_payload, store_payload
-from cloudet.data.group.files import scan_group_docs
+from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import STICKER_CLASS, manual_digest, markers_path
-from cloudet.mark.group_model import ProjectModel
+from cloudet.mark.plane_model import ProjectModel
 from cloudet.mark.sticker_table import StickerRow, export_markers, sticker_table
 from cloudet.mark.stickers import StickerMerge
 
@@ -30,9 +30,9 @@ class StickerExportOptions:
 
 @dataclass(frozen=True)
 class ExportInputs:
-    """Saved group generations and marker contents used for a preview."""
+    """Saved plane generations and marker contents used for a preview."""
 
-    groups: dict[str, str]
+    planes: dict[str, str]
     markers: bytes | None
 
 
@@ -46,14 +46,14 @@ class StickerExport:
 
 
 class StickerRecording:
-    """Manage group saves and subsequent sticker publication for a project."""
+    """Manage plane saves and subsequent sticker publication for a project."""
 
     def __init__(self, root: Path):
         self.root = root
         self.export_pending = bool(pending_export_message(root))
 
-    def save_groups(self, model: ProjectModel) -> list[str]:
-        """Record which scans need export before saving their groups."""
+    def save_planes(self, model: ProjectModel) -> list[str]:
+        """Record which scans need export before saving their planes."""
         dirty_scans = model.dirty_sids()
         saved_scans = []
         if dirty_scans:
@@ -69,13 +69,13 @@ class StickerRecording:
         return saved_scans
 
     def preview(self, scan_ids: Sequence[str], options: StickerExportOptions) -> StickerExport:
-        """Build an export from the saved groups, including any repairs."""
+        """Build an export from the saved planes, including any repairs."""
         with project_writer(self.root):
             inputs = self._inputs()
-            groups = {scan_id: scan_group_docs(scan_dir(self.root, scan_id), editable=True) for scan_id in scan_ids}
+            planes = {scan_id: scan_plane_docs(scan_dir(self.root, scan_id), editable=True) for scan_id in scan_ids}
             rows, merged = sticker_table(
-                self.root, scan_ids, {scan_id: docs for scan_id, (docs, _) in groups.items()},
-                unreadable={scan_id: bad for scan_id, (_, bad) in groups.items()},
+                self.root, scan_ids, {scan_id: docs for scan_id, (docs, _) in planes.items()},
+                unreadable={scan_id: bad for scan_id, (_, bad) in planes.items()},
                 diameter_mm=options.diameter_mm,
                 include_warned=options.include_warned,
                 sigma_mm=options.sigma_mm,
@@ -88,14 +88,14 @@ class StickerRecording:
             inputs = self._inputs()
             if inputs != preview.inputs:
                 raise ExportPreviewChanged(
-                    "Mark groups or markers changed while preparing the sticker export. Retry the export."
+                    "Mark planes or markers changed while preparing the sticker export. Retry the export."
                 )
             merged = preview.merged
             manual = [obs for obs in merged.markers.observations if obs.kind != STICKER_CLASS]
             path = export_markers(self.root, merged, based_on=manual_digest(manual))
-            remaining = {scan_id: generation for scan_id, generation in inputs.groups.items()
+            remaining = {scan_id: generation for scan_id, generation in inputs.planes.items()
                          if scan_id not in merged.replaced_scans}
-            if remaining != inputs.groups:
+            if remaining != inputs.planes:
                 save_pending_scans(self.root, remaining)
             self.export_pending = bool(remaining)
         return path

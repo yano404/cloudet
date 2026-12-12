@@ -10,9 +10,10 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from cloudet.core.plane import mad_sigma
+from cloudet.data.schema import plane_from_json
 from cloudet.gui.common.errors import UserError
-from cloudet.mark.plane_fitting import fit_group_planes
-from cloudet.mark.plane_picking import DepthLayer, pick_depth_layers, pick_group_plane
+from cloudet.mark.plane_fitting import fit_plane, separate_planes
+from cloudet.mark.plane_picking import DepthLayer, pick_depth_layers, pick_mark_plane
 
 
 # A weak seed is a routine refusal. Other fitting errors need a traceback.
@@ -31,11 +32,13 @@ def pick_refusal():
 
 
 def _fit_detail(fit: dict) -> str:
-    """The status line's summary of a group's fit: the planes (and circles)."""
-    planes = fit.get("planes") or []
-    detail = f"{len(planes)} plane(s): " + " | ".join(
-        f"p{p['plane_index']} {p['mad_sigma_mm'] * 1e3:.0f}um {p['status']}" + (" BIMODAL" if p.get("bimodal") else "")
-        for p in planes)
+    """The status line's summary of a plane's fit: the planes (and circles)."""
+    geometry = fit.get("plane")
+    detail = "not fitted"
+    if geometry is not None:
+        detail = f"{geometry['mad_sigma_mm'] * 1e3:.0f} µm {geometry['status']}"
+        if geometry.get("bimodal"):
+            detail += " BIMODAL"
     n_cir = len(fit.get("circles") or [])
     return detail + (f" · {n_cir} circle(s)" if n_cir else "")
 
@@ -45,7 +48,7 @@ class _PickRay:
     raw_hit: np.ndarray
     layers: tuple[DepthLayer, ...]
     selected_index: int = 0
-    replacement_group: int | None = None
+    replacement_plane: int | None = None
 
 
 class PlaneActions:
@@ -138,9 +141,9 @@ class PlaneActions:
         if len(ray.layers) > 1:
             depth_tag += " (> farther / < nearer)"
 
-        # Depth cycling replaces the group this Pick made, without consuming an ID.
-        reuse_gid = ray.replacement_group if replacing else None
-        if reuse_gid is not None and self.page.edits.get_group(reuse_gid) is None:
+        # Depth cycling replaces the plane this Pick made, without consuming an ID.
+        reuse_gid = ray.replacement_plane if replacing else None
+        if reuse_gid is not None and self.page.edits.get_plane(reuse_gid) is None:
             reuse_gid = None
 
         t_pick0 = time.perf_counter()
@@ -154,7 +157,7 @@ class PlaneActions:
         self.page.window().status(f"picking ({depth_tag}): local plane + refine ...", workspace="mark")
         compute = detection.compute_backend
         with pick_refusal():
-            indices, plane, pick_detail = yield lambda: pick_group_plane(
+            indices, plane, pick_detail = yield lambda: pick_mark_plane(
                 points, world, grid, detection, compute, grid_seconds,
             )
         pick_s = time.perf_counter() - t_pick0
@@ -164,18 +167,21 @@ class PlaneActions:
         yield from self._after_pick(gid, plane, action=action, depth_tag=depth_tag, pick_s=pick_s, depth_s=depth_s,
                          pick_detail=pick_detail, flow_t0=flow_t0)
 
-    def _after_pick(self, group_id: int, plane, *, action: str, depth_tag: str, pick_s: float, depth_s,
+    def _after_pick(self, plane_id: int, coarse_plane, *, action: str, depth_tag: str, pick_s: float, depth_s,
                     pick_detail: dict, flow_t0: float) -> None:
-        """After a pick stored group ``gid``: its coarse spread in the status line, then the fit
+        """After a pick stored plane ``gid``: its coarse spread in the status line, then the fit
         (Auto-fit on) or the pick alone in fit.log, and what came out in the status line."""
-        group = self.page.edits.get_group(group_id)
-        coarse_mad = float(mad_sigma(plane.signed_distances(self.page.state.full_points[group["indices"]])))
+        plane = self.page.edits.get_plane(plane_id)
+        coarse_mad = float(mad_sigma(coarse_plane.signed_distances(self.page.state.full_points[plane["indices"]])))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
         self.page.window().status(coarse_msg, workspace="mark")
         compute = pick_detail["compute_backend"]
+        if self.view.multiplane_cb.isChecked() and not self.page.browser.append_cb.isChecked():
+            if (yield from self._separate_pick(plane)):
+                return
         if not self.view.autofit_cb.isChecked():
             timing = {
-                "group": group["name"], "n_pts": len(group["indices"]), "compute": compute,
+                "plane": plane["name"], "n_pts": len(plane["indices"]), "compute": compute,
                 "ransac_backend": pick_detail["ransac_backend"], "multi": False,
                 "fit_s": 0.0, "uv_s": 0.0, "total_s": 0.0, "pick_s": pick_s, "pick_detail": pick_detail,
                 "planes": [],
@@ -189,10 +195,10 @@ class PlaneActions:
                 + (f" + depth {depth_s:.2f}s" if depth_s is not None else "")
                 + f" = {timing['wall_s']:.2f}s  |  fit.log", workspace="mark")
             return
-        self.page.window().status(f"{coarse_msg} → fitting {len(group['indices']):,} pts ({compute}) ...", workspace="mark")
-        timing = yield from self._fit_group_steps(group, log=False)
+        self.page.window().status(f"{coarse_msg} → fitting {len(plane['indices']):,} pts ({compute}) ...", workspace="mark")
+        timing = yield from self._fit_plane_steps(plane, log=False)
         t_post0 = time.perf_counter()
-        group = self.page.edits.get_group(group_id)
+        plane = self.page.edits.get_plane(plane_id)
         timing["pick_s"] = pick_s
         if depth_s is not None:
             timing["depth_s"] = depth_s
@@ -200,96 +206,125 @@ class PlaneActions:
         timing["wall_s"] = time.perf_counter() - flow_t0
         timing["pick_detail"] = pick_detail
         self.page.feedback.log_fit_timing(timing, kind="pick+fit")
-        self.page.window().status(f"{group['name']}: {_fit_detail(group.get('fit') or {})} "
+        self.page.window().status(f"{plane['name']}: {_fit_detail(plane.get('fit') or {})} "
                         f"[{compute}, {self.page.feedback.fit_timing_status(timing)}]  | {depth_tag}  |  fit.log", workspace="mark")
 
     def _store_picked(self, indices, plane, world, *, replacing: bool, reuse_gid) -> tuple[int, str]:
-        """Store picked points: appended to the active group (Append), replacing the group a depth
-        step made, or as a new group. Returns (group id, what was done)."""
+        """Store picked points: appended to the active plane (Append), replacing the plane a depth
+        step made, or as a new plane. Returns (plane id, what was done)."""
         if (
             not replacing
             and self.page.browser.append_cb.isChecked()
-            and self.page.edits.active_group_id is not None
+            and self.page.edits.active_plane_id is not None
         ):
-            old = self.page.edits.active_group()
+            old = self.page.edits.active_plane()
             gid = old["id"]
             merged = np.union1d(old["indices"], indices)
-            self.page.window().project_state.mark.update_group(
+            self.page.window().project_state.mark.update_plane(
                 gid, indices=merged, clicked=world, coarse_plane=plane.as_array(), fit=None
             )
             action = (
                 f"appended {len(merged) - len(old['indices']):,} pts to {old['name']} "
                 f"(total {len(merged):,})"
             )
-            self._pick_ray = replace(self._pick_ray, replacement_group=None)
+            self._pick_ray = replace(self._pick_ray, replacement_plane=None)
         elif reuse_gid is not None:
             gid = reuse_gid
-            self.page.window().project_state.mark.update_group(
+            self.page.window().project_state.mark.update_plane(
                 gid, indices=indices, clicked=world, coarse_plane=plane.as_array(), fit=None
             )
             self.page.window().project_state.mark.select(gid)
-            action = f"replaced {self.page.edits.get_group(gid)['name']} with {len(indices):,} points"
+            action = f"replaced {self.page.edits.get_plane(gid)['name']} with {len(indices):,} points"
         else:
-            gid = self.page.window().project_state.mark.add_group(indices, clicked=world, coarse_plane=plane.as_array())
-            self._pick_ray = replace(self._pick_ray, replacement_group=gid)
-            action = f"added {self.page.edits.get_group(gid)['name']} with {len(indices):,} points"
+            gid = self.page.window().project_state.mark.add_plane(indices, clicked=world, coarse_plane=plane.as_array())
+            self._pick_ray = replace(self._pick_ray, replacement_plane=gid)
+            action = f"added {self.page.edits.get_plane(gid)['name']} with {len(indices):,} points"
         return gid, action
 
-    def _fit_group_steps(self, group, *, log: bool = True):
+    def _separate_pick(self, plane):
+        """Replace a picked region by separate fitted planes when several are found."""
+        model = self.page.window().project_state.mark
+        region = model.plane(plane["id"])
+        cloud = self.page.state.full_points
+        settings = self.page.detection_for_work(len(region.indices))
+        self.page.window().status("Separating nearby planes …", workspace="mark")
+        separated = yield lambda: separate_planes(
+            cloud, region, ransac_backend=settings.ransac_backend, compute_backend=settings.compute_backend,
+        )
+        if not separated:
+            return False
+        with model.transaction():
+            (indices, fit), *additional = separated
+            model.update_plane(region.id, indices=indices, fit=fit)
+            identifiers = [region.id]
+            for indices, fit in additional:
+                geometry = plane_from_json(fit["plane"])
+                identifiers.append(model.add_plane(indices, coarse_plane=geometry.as_array(), fit=fit))
+            model.select(region.id)
+        self.reset_pick_tools()
+        names = " and ".join(model.plane(identifier).name for identifier in identifiers)
+        summary = f"{len(separated)} planes"
+        if len(separated) == 2:
+            left, right = (plane_from_json(fit["plane"]) for _, fit in separated)
+            cosine = float(left.normal @ right.normal)
+            tolerance = self.page.state.settings.rules.step_parallel_deg
+            if abs(cosine) >= np.cos(np.deg2rad(tolerance)):
+                point = np.asarray(region.clicked, dtype=float)
+                difference = (left.normal @ point + left.d
+                              - np.copysign(1, cosine) * (right.normal @ point + right.d))
+                summary = f"2 parallel planes {abs(difference):.1f} mm apart"
+        self.page.window().status(f"P: {summary} → {names}", workspace="mark")
+        return True
+
+    def _fit_plane_steps(self, plane, *, log: bool = True):
         started = time.perf_counter()
         cloud = self.page.state.full_points
-        model_group = self.page.window().project_state.mark.group(group["id"])
-        count = len(model_group.indices)
+        model = self.page.window().project_state.mark
+        region = model.plane(plane["id"])
+        count = len(region.indices)
         detection = self.page.detection_for_work(count)
         compute = detection.compute_backend
-        multiple = self.view.multiplane_cb.isChecked()
-        fit = yield lambda: fit_group_planes(
-            cloud, model_group, multiple=multiple,
-            ransac_backend=detection.ransac_backend, compute_backend=compute,
+        fit = yield lambda: fit_plane(
+            cloud, region, ransac_backend=detection.ransac_backend, compute_backend=compute,
         )
         fitted = time.perf_counter()
-        for entry in fit["planes"]:
-            yield from self.page.face.cache.prepare(group, entry)
-        with self.page.window().project_state.mark.transaction():
-            model = self.page.window().project_state.mark
-            model.update_group(model_group.id, fit=fit)
-            if model_group.id == self.page.edits.active_group_id:
-                if model.view().focus == "plane" and fit["planes"]:
-                    model.select(model_group.id, "plane", int(fit["planes"][0]["plane_index"]))
-                else:
-                    model.select(model_group.id)
+        yield from self.page.face.cache.prepare(plane, fit["plane"])
+        with model.transaction():
+            model.update_plane(region.id, fit=fit)
+            if region.id == self.page.edits.active_plane_id:
+                model.select(region.id)
         finished = time.perf_counter()
         timing = {
-            "group": model_group.name,
+            "plane": region.name,
             "n_pts": count,
             "compute": compute,
             "ransac_backend": detection.ransac_backend,
-            "multi": multiple,
+            "multi": False,
             "fit_kind": "plane",
             "fit_s": fitted - started,
             "uv_s": finished - fitted,
             "total_s": finished - started,
-            "planes": fit["planes"],
+            "planes": [fit["plane"]],
         }
         if log:
             self.page.feedback.log_fit_timing(timing)
         return timing
 
-    def fit_active_group(self):
-        """Fit the group or named face currently selected."""
+    def fit_active_plane(self):
+        """Fit the plane or named face currently selected."""
         self.page.run_mark_operation(self._fit_active_steps())
 
     def _fit_active_steps(self):
-        g = self.page.edits.active_group()
+        g = self.page.edits.active_plane()
         if g is None:
-            raise UserError("no active group")
+            raise UserError("no active plane")
         n_pts = len(g["indices"])
         compute = self.page.compute_for_work(n_pts)
         wall_t0 = time.perf_counter()
         self.page.window().status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...", workspace="mark")
-        timing = yield from self._fit_group_steps(g, log=False)
+        timing = yield from self._fit_plane_steps(g, log=False)
         t_post0 = time.perf_counter()
-        g = self.page.edits.get_group(g["id"])
+        g = self.page.edits.get_plane(g["id"])
         timing["post_s"] = time.perf_counter() - t_post0
         timing["wall_s"] = time.perf_counter() - wall_t0
         self.page.feedback.log_fit_timing(timing)
@@ -306,29 +341,29 @@ class PlaneActions:
     def _fit_all_steps(self):
         totals: list[dict] = []
         all_t0 = time.perf_counter()
-        for g in self.page.edits.groups:
+        for g in self.page.edits.planes:
             n_pts = len(g["indices"])
             compute = self.page.compute_for_work(n_pts)
             self.page.window().status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...", workspace="mark")
             wall_t0 = time.perf_counter()
-            timing = yield from self._fit_group_steps(g, log=False)
+            timing = yield from self._fit_plane_steps(g, log=False)
             timing["wall_s"] = time.perf_counter() - wall_t0
             self.page.feedback.log_fit_timing(timing)
             totals.append(timing)
         total_s = sum(t["wall_s"] for t in totals)
         self.page.feedback.append_fit_log(
-            f"fit_all  groups={len(totals)}  wall={total_s:.3f}s  "
+            f"fit_all  planes={len(totals)}  wall={total_s:.3f}s  "
             f"session={time.perf_counter() - all_t0:.3f}s"
         )
         self.page.window().status(
-            f"fit all done ({len(totals)} groups, {total_s:.1f}s) — see fit.log", workspace="mark"
+            f"fit all done ({len(totals)} planes, {total_s:.1f}s) — see fit.log", workspace="mark"
         )
         self.page.browser.sync_action_states()
 
-    def save_all_groups(self):
-        """Write every scan with unsaved groups.
+    def save_all_planes(self):
+        """Write every scan with unsaved planes.
 
-        Fit groups in the open scan before saving if their points are available.
+        Fit planes in the open scan before saving if their points are available.
         """
         if self.save_pending_export is not None and self.save_pending_export():
             return
@@ -337,13 +372,13 @@ class PlaneActions:
         self.page.run_mark_operation(self._save_steps())
 
     def _save_steps(self):
-        yield from self._fit_unfitted_groups()
+        yield from self._fit_unfitted_planes()
         self.page.stickers.save_all_scans()
 
-    def _fit_unfitted_groups(self):
+    def _fit_unfitted_planes(self):
         if not len(self.page.state.full_points):
             return
-        for g in self.page.edits.groups:
+        for g in self.page.edits.planes:
             if g["fit"] is None:
                 self.page.window().status(f"fitting {g['name']} ...", workspace="mark")
-                yield from self._fit_group_steps(g)
+                yield from self._fit_plane_steps(g)

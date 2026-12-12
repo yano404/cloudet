@@ -54,14 +54,14 @@ class MarkFeedback:
 
     def _format_fit_log_line(self, timing: dict, *, kind: str = "fit") -> str:
         plane_bits = " | ".join(
-            f"p{p['plane_index']}:{p['status']} n={p['n_points']:,} "
+            f"{p['status']} n={p['n_points']:,} "
             f"mad={p['mad_sigma_mm'] * 1e3:.0f}um"
             + (" BIMODAL" if p.get("bimodal") else "")
             for p in timing.get("planes") or []
         )
         mode = "multi" if timing.get("multi") else "single"
         parts = [
-            f"{kind}  {timing['group']}  n_pts={timing['n_pts']:,}  "
+            f"{kind}  {timing['plane']}  n_pts={timing['n_pts']:,}  "
             f"compute={timing['compute']}  ransac={timing.get('ransac_backend', '?')}  "
             f"mode={mode}",
         ]

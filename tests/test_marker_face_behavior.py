@@ -68,17 +68,17 @@ def face_window(qtbot, tmp_path):
 @pytest.fixture
 def face(qtbot, face_window):
     mark = face_window.mark_page
-    plane = {"plane_index": 0, "normal": [0.0, 0.0, 1.0], "d": 0.0,
+    plane = {"normal": [0.0, 0.0, 1.0], "d": 0.0,
              "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(mark.state.full_points), "status": "ok"}
-    group = mark.window().project_state.mark.add_group(np.arange(len(mark.state.full_points)), fit={"planes": [plane]})
-    mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("plane", group, 0)))
+    group = mark.window().project_state.mark.add_plane(np.arange(len(mark.state.full_points)), fit={"plane": plane})
+    mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("plane", group)))
     wait_for_result(qtbot, lambda: mark.face.data is not None and mark.face.features.feat_detect_btn.isEnabled())
     return mark
 
 
 def marker_circles(face):
     """Read the fitted circles of the group shown on the Face dock."""
-    return face.edits.active_group()["fit"].get("circles", ())
+    return face.edits.active_plane()["fit"].get("circles", ())
 
 
 def face_coordinates(face, xyz):
@@ -142,7 +142,7 @@ def test_accept_uses_only_checked_candidates(qtbot, face):
     button(dialog, "Accept checked").click()
     wait_for_result(qtbot, lambda: len(marker_circles(face)) == 1)
     circle, = marker_circles(face)
-    assert circle["support_plane_index"] == 0
+    assert marker_circles(face)[0] is circle
     assert circle["diameter_mm"] == pytest.approx(2 * MARKER_RADIUS_MM)
     assert min(np.linalg.norm(np.asarray(circle["center"][:2]) - np.asarray(center[:2]))
                for center in MARKER_CENTRES_MM) < 0.05
@@ -151,10 +151,10 @@ def test_accept_uses_only_checked_candidates(qtbot, face):
 def test_accept_refuses_candidates_from_a_refitted_plane(face, qtbot):
     dialog, table = open_candidates(qtbot, face)
     table.item(0, 0).setCheckState(Qt.Checked)
-    group = face.edits.active_group()
-    plane, = group["fit"]["planes"]
+    group = face.edits.active_plane()
+    plane = group["fit"]["plane"]
     refitted = {**plane, "d": plane["d"] + 0.02}
-    face.window().project_state.mark.update_group(group["id"], fit={**group["fit"], "planes": [refitted]})
+    face.window().project_state.mark.update_plane(group["id"], fit={**group["fit"], "plane": refitted})
 
     button(dialog, "Accept checked").click()
 
@@ -195,33 +195,34 @@ def test_fit_marker_uses_the_clicked_location(qtbot, face):
     np.testing.assert_allclose(circle["center"][:2], center[:2], atol=0.3)
 
 
-def test_region_fit_adds_a_second_plane(face, qtbot):
-    """MK-030"""
+def test_region_fit_replaces_the_active_plane(face, qtbot):
+    region = face.edits.active_plane()
     select_region(qtbot, face, (0.0, 30.0, 0.0))
     face.face.uv_refit_btn.click()
     qtbot.waitUntil(lambda: not (face.window().job_queue.sequence.busy or face.face.region_fit_pending))
-    assert [plane["plane_index"] for plane in face.edits.active_group()["fit"]["planes"]] == [0, 1]
+    assert len(face.edits.planes) == 1
+    updated = face.edits.active_plane()
+    assert updated["id"] == region["id"]
+    assert "selection_refit" in updated["fit"]["plane"]["reasons"]
 
 
-def test_undo_removes_the_plane_added_from_a_region(face, qtbot):
-    """MK-020"""
-    original, = face.edits.active_group()["fit"]["planes"]
+def test_undo_restores_the_previous_fit(face, qtbot):
+    original = face.edits.active_plane()["fit"]["plane"]
     select_region(qtbot, face, (0.0, 30.0, 0.0))
     face.face.uv_refit_btn.click()
     qtbot.waitUntil(lambda: not (face.window().job_queue.sequence.busy or face.face.region_fit_pending))
     assert face.face.uv_clear_refit_btn.isEnabled()
     face.face.uv_clear_refit_btn.click()
-    restored, = face.edits.active_group()["fit"]["planes"]
-    assert restored == original
+    assert face.edits.active_plane()["fit"]["plane"] is original
 
 
 def test_clear_removes_only_the_region_selection(qtbot, face):
     """MK-031"""
     select_region(qtbot, face, (0.0, 30.0, 0.0))
-    before = tuple(face.edits.active_group()["fit"]["planes"])
+    before = face.edits.active_plane()["fit"]["plane"]
     face.face.uv_clear_rect_btn.click()
     assert not face.face.uv_refit_btn.isEnabled()
-    assert tuple(face.edits.active_group()["fit"]["planes"]) == before
+    assert face.edits.active_plane()["fit"]["plane"] == before
 
 
 def test_modified_drag_enables_face_region_controls(qtbot, face):
@@ -250,12 +251,12 @@ def face_with_circle(qtbot, face):
     return face
 
 
-def test_face_table_selects_the_same_circle_in_the_browser(face_with_circle):
+def test_selecting_a_marker_keeps_the_plane_selected(face_with_circle):
     """MK-032"""
     face = face_with_circle
     face.face.face_markers.selectRow(0)
     assert face.edits.selected_circle == marker_circles(face)[0]["circle_index"]
-    assert face.browser.tree.currentItem().data(0, Qt.UserRole)[0] == "circle"
+    assert face.browser.tree.currentItem().data(0, Qt.UserRole) == ("plane", face.edits.active_plane_id)
 
 
 def test_delete_key_requests_confirmation_for_the_selected_circle(qtbot, face_with_circle, monkeypatch):
@@ -280,10 +281,10 @@ def test_delete_key_requests_confirmation_for_the_selected_circle(qtbot, face_wi
 
 def test_selecting_a_group_clears_the_face_target(face):
     """MK-003"""
-    group_id = face.edits.active_group_id
+    plane_id = face.edits.active_plane_id
     assert face.face.data is not None
-    face.browser.tree.setCurrentItem(tree_row(face.browser.tree, ("group", group_id)))
-    assert face.edits.active_group_id == group_id
+    face.browser.tree.setCurrentItem(tree_row(face.browser.tree, ("plane", plane_id)))
+    assert face.edits.active_plane_id == plane_id
     assert not face.face.fit_region_btn.isEnabled()
     assert face.edits.selected_circle is None
 

@@ -8,7 +8,7 @@ import numpy as np
 
 
 from cloudet.core.plyio import read_ply_count, read_ply_xyz
-from cloudet.mark.group_model import DiskGroupRepository
+from cloudet.mark.plane_model import DiskPlaneRepository
 from cloudet.data.cloud_memory_cache import CloudRamCache, cloud_cache_key
 from cloudet.data.manifest import SourceInfo
 from cloudet.data.layout import scan_dir
@@ -43,7 +43,7 @@ class MarkScans:
         detection = lambda: self.page.state.settings.detection  # noqa: E731
         old_single = not (is_multiscan(path) or is_new_project(path))  # an older single-scan project: not read
         self.page.state.old_single_project = old_single
-        repo = DiskGroupRepository(
+        repo = DiskPlaneRepository(
             root=self.page.window().project_state.view.root,
             points_for=self._points_for_save,
             source_for=self._source_for_save,
@@ -51,20 +51,20 @@ class MarkScans:
         )
         self.page.edits.open(repo)
         self.page.scan_import.sync_actions()
-        self.page.browser.groups.refresh_tree()
+        self.page.browser.plane_tree.refresh_tree()
         n = len(self.project_scan_ids())
         if n:
             self._open_first_scan(n)
         elif old_single:
-            self.page.window().status("an older single-scan project: its groups are not read; add its cloud under "
-                            "Add scans in Mark (Import copies its groups into a scan)", workspace="mark")
+            self.page.window().status("single-scan project: add its cloud under "
+                            "Add scans in Mark (Import copies its planes into a scan)", workspace="mark")
         else:
             self.page.window().status("new project: add point clouds in Mark with Add scans (the top of its Browser)", workspace="mark")
         self.page.stickers.refresh_marker_rows(reload_disk=True)
 
     def _open_first_scan(self, n: int) -> None:
         """Open the project's first fixed scan (else its first) with its cloud, so the scan shown
-        as open is. Its cloud missing (a disk not mounted) or unreadable: its groups and markers
+        as open is. Its cloud missing (a disk not mounted) or unreadable: its planes and markers
         only, and the status says why (Open loads the cloud later)."""
         fixed = [s.id for s in self.page.window().project_state.view.scans.enabled() if s.fixed]
         sid = fixed[0] if fixed else self.project_scan_ids()[0]
@@ -80,13 +80,13 @@ class MarkScans:
             why = f"its cloud is not found ({cloud})"
         if why is not None:
             self.switch_scan(sid, load_cloud=False)
-            self.page.window().status(f"multi-scan project: {n} scans; {sid}: groups only, {why}", workspace="mark")
+            self.page.window().status(f"multi-scan project: {n} scans; {sid}: planes only, {why}", workspace="mark")
             return
         self.page.window().status(f"multi-scan project: {n} scans; {sid} open "
                          f"({len(self.page.state.full_points):,} points)", workspace="mark")
 
     def _points_for_save(self, sid: str) -> np.ndarray:
-        """Source cloud of ``sid`` for saving its groups (open scan, RAM cache, else the PLY)."""
+        """Source cloud of ``sid`` for saving its planes (open scan, RAM cache, else the PLY)."""
         if sid == self.page.state.open_scan and len(self.page.state.full_points):
             return self.page.state.full_points
         cloud = resolve_cloud_path(self.page.window().project_state.view.root, self.page.window().project_state.view.scans.get(sid))
@@ -94,7 +94,7 @@ class MarkScans:
         if slot is not None:
             return slot["points"]
         # runs inside ProjectModel.save: show progress without running the event loop
-        self.page.window().status_now(f"{sid}: reading {cloud.name} to save its groups ...", workspace="mark")
+        self.page.window().status_now(f"{sid}: reading {cloud.name} to save its planes ...", workspace="mark")
         return read_ply_xyz(cloud)
 
     def _source_for_save(self, sid: str) -> SourceInfo:
@@ -116,15 +116,15 @@ class MarkScans:
         return self.page.state.project_dir
 
     def dirty_scan_ids(self) -> list[str]:
-        """Scan IDs with groups that differ from disk."""
+        """Scan IDs with planes that differ from disk."""
         if self.page.window().project_state.mark is None:
             return []
         return self.page.window().project_state.mark.dirty_sids()
 
-    def has_dirty_groups(self) -> bool:
+    def has_dirty_planes(self) -> bool:
         return bool(self.dirty_scan_ids())
 
-    def discard_dirty_groups(self) -> None:
+    def discard_dirty_planes(self) -> None:
         """Drop the edits of every dirty scan (the open scan reloads)."""
         self.page.window().project_state.mark.discard_all()
 
@@ -301,24 +301,24 @@ class MarkScans:
         self.page.state.set_cloud_source(str(cloud))
         self.page.window().project_state.mark.open_scan(sid)
         if keep_cloud:
-            pass  # the same cloud: the groups follow the model's notification
+            pass  # the same cloud: the planes follow the model's notification
         elif load_cloud:
             if cached is not None:
                 self._restore_cached_cloud(cached, cloud)
             elif prepared is None:
                 # Defer pick-index build until first P — switching is for viewing
-                # groups/markers most of the time.
+                # planes/markers most of the time.
                 self.page.browser.cloud.load_cloud()
             else:
                 self.page.browser.cloud.load_cloud(prepared=prepared)
         self.page.stickers.refresh_marker_rows(reload_disk=False)
         if load_cloud:
             self.page.window().status(
-                f"{sid} (register): {len(self.page.state.full_points):,} points, {len(self.page.edits.groups)} groups", workspace="mark"
+                f"{sid} (register): {len(self.page.state.full_points):,} points, {len(self.page.edits.planes)} planes", workspace="mark"
             )
         else:
             self.page.window().status(
-                f"{sid} (register): {len(self.page.edits.groups)} groups (index only; "
+                f"{sid} (register): {len(self.page.edits.planes)} planes (index only; "
                 f"Open to load {cloud.name})", workspace="mark"
             )
 

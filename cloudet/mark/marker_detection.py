@@ -29,13 +29,13 @@ def detect_markers(points, plane, basis, existing_centers, diameter_mm, params):
     return candidates, side
 
 
-def refit_marker_candidates(points, indices, plane, plane_index, candidates, features, max_move_mm):
+def refit_marker_candidates(points, indices, plane, candidates, features, max_move_mm):
     """Refine reviewed detections with the same rim fit used for manual markers."""
     entries, missed = [], []
     for number, candidate in enumerate(candidates, start=1):
         refit = rim_fit_from_detect(
             points, plane, candidate.circle.center, float(candidate.circle.diameter_mm),
-            plane_index=plane_index, group_indices=indices, features=features,
+            plane_indices=indices, features=features,
             max_move_mm=max_move_mm, up_normal=candidate.up_normal,
         )
         if refit.entry is None:

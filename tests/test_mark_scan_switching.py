@@ -39,7 +39,7 @@ def test_reopening_the_first_scan_has_no_unsaved_edits(project_with_saved_sticke
     window, root = project_with_saved_sticker
     open_scan(window, "scan_5")
     assert window.state.project_dir == scan_dir(root, "scan_5") and len(window.state.full_points) == 100
-    assert window.edits.groups == () and not window.scans.has_dirty_groups()
+    assert window.edits.planes == () and not window.scans.has_dirty_planes()
 
 
 @pytest.fixture
@@ -47,8 +47,8 @@ def project_with_a_live_sticker(project_with_saved_sticker):
     window, root = project_with_saved_sticker
     open_scan(window, "scan_5")
     replace_groups(window, [{
-        "id": 0, "name": "G0", "indices": np.arange(10),
-        "fit": {"planes": [plane_fit_record()], "circles": [sticker_feature(0, (100.0, 0.0, 0.0))]},
+        "id": 0, "name": "p0", "indices": np.arange(10),
+        "fit": {"plane": plane_fit_record(), "circles": [sticker_feature(0, (100.0, 0.0, 0.0))]},
     }])
     return window, root
 
@@ -57,7 +57,7 @@ def project_with_a_live_sticker(project_with_saved_sticker):
 def test_marker_table_includes_an_unsaved_sticker(project_with_a_live_sticker):
     window, _ = project_with_a_live_sticker
     assert window.stickers.table.rowCount() == 2
-    assert window.scans.has_dirty_groups()
+    assert window.scans.has_dirty_planes()
 
 
 @pytest.fixture
@@ -70,14 +70,14 @@ def project_after_scan_switch(project_with_a_live_sticker):
 @pytest.mark.rendering
 def test_switching_scans_keeps_unsaved_groups_in_memory(project_after_scan_switch):
     window, root = project_after_scan_switch
-    assert window.state.open_scan == "scan_6" and len(window.edits.groups) == 1
+    assert window.state.open_scan == "scan_6" and len(window.edits.planes) == 1
     assert load_scan_docs(root, "scan_5") == []
-    assert window.scans.has_dirty_groups()
+    assert window.scans.has_dirty_planes()
     assert scan_rows(window)["scan_5"].text(1) == "1 markers · unsaved"
 
     open_scan(window, "scan_5")
-    assert window.state.open_scan == "scan_5" and len(window.edits.groups) == 1
-    assert window.edits.groups[0]["name"] == "G0"
+    assert window.state.open_scan == "scan_5" and len(window.edits.planes) == 1
+    assert window.edits.planes[0]["name"] == "p0"
 
 
 @pytest.mark.rendering
@@ -85,7 +85,7 @@ def test_save_all_persists_the_scan_edited_before_a_switch(project_after_scan_sw
     window, root = project_after_scan_switch
     open_scan(window, "scan_5")
     window.stickers.save_all_scans()
-    assert not window.scans.has_dirty_groups()
+    assert not window.scans.has_dirty_planes()
     assert len(load_scan_docs(root, "scan_5")) == 1
     assert scan_rows(window)["scan_5"].text(1) == "1 markers"
 
@@ -97,9 +97,9 @@ def test_save_all_persists_a_scan_cleared_after_a_switch(project_after_scan_swit
     window.stickers.save_all_scans()
     open_scan(window, "scan_6")
     replace_groups(window, [])
-    assert window.scans.has_dirty_groups()
+    assert window.scans.has_dirty_planes()
     window.stickers.save_all_scans()
-    assert not window.scans.has_dirty_groups()
+    assert not window.scans.has_dirty_planes()
     assert load_scan_docs(root, "scan_6") == []
 
 
@@ -110,29 +110,29 @@ def test_clear_all_stays_empty_across_switch(open_mark, tmp_path):
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
     window = open_mark(root)
     window.scans.switch_scan("scan_5", load_cloud=True)
-    assert len(window.edits.groups) == 1
+    assert len(window.edits.planes) == 1
     replace_groups(window, [])
     window.scans.switch_scan("scan_6", load_cloud=True)
     window.scans.switch_scan("scan_5", load_cloud=True)
-    assert window.edits.groups == ()
+    assert window.edits.planes == ()
     assert window.window().project_state.mark.is_dirty("scan_5")
 
 
 @pytest.mark.rendering
 def test_switch_restores_active_group_id(open_mark, tmp_path):
-    """Returning to a scan must reselect a group (Fit / UV need active_group_id)."""
+    """Returning to a scan must reselect a group (Fit / UV need active_plane_id)."""
     root = write_scan_project(tmp_path, ids=("scan_5", "scan_6"))
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
     window = open_mark(root)
     window.scans.switch_scan("scan_5", load_cloud=True)
-    window.window().project_state.mark.add_group(np.arange(5), name="extra")
+    window.window().project_state.mark.add_plane(np.arange(5), name="extra")
     window.window().project_state.mark.select(0, "circle", 0)
     window.scans.switch_scan("scan_6", load_cloud=True)
-    assert window.edits.active_group_id is None
+    assert window.edits.active_plane_id is None
     window.scans.switch_scan("scan_5", load_cloud=True)
-    assert len(window.edits.groups) == 2
-    assert window.edits.active_group_id == 0 and window.edits.focus_kind == "circle"
-    assert window.window().project_state.mark.doc().next_group_id == 2
+    assert len(window.edits.planes) == 2
+    assert window.edits.active_plane_id == 0 and window.edits.focus_kind == "circle"
+    assert window.window().project_state.mark.doc().next_plane_id == 2
 
 
 @pytest.mark.rendering
@@ -146,15 +146,15 @@ def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
     scans = window.window().project_state.view.scans
     docs = tuple(model.doc(scan.id) for scan in scans)
     window.scans.dirty_scan_ids()
-    window.scans.has_dirty_groups()
+    window.scans.has_dirty_planes()
     window.scan_markers.count("scan_6")
     window.stickers.refresh_marker_rows()
-    window.browser.groups.refresh_tree()
+    window.browser.plane_tree.refresh_tree()
     assert tuple(model.doc(scan.id) for scan in scans) == docs
     with pytest.raises(TypeError):
-        window.edits.groups[0]["name"] = "x"  # views are read-only
+        window.edits.planes[0]["name"] = "x"  # views are read-only
     with pytest.raises(AttributeError):
-        window.edits.active_group_id = 3
+        window.edits.active_plane_id = 3
 
 
 @pytest.mark.rendering

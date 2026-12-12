@@ -2,44 +2,42 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 import numpy as np
 from cloudet.core.plyio import read_ply_xyz
-from cloudet.data.group.files import scan_group_files, warn_unreadable
+from cloudet.data.mark_planes.files import scan_plane_files, warn_unreadable
 from cloudet.data.layout import scan_dir
 
 
 @dataclass(frozen=True)
 class FacePlane:
-    """A fitted plane of a group, in its scan's exported frame: inlier
+    """A fitted Mark plane, in its scan's exported frame: inlier
     centroid, normal, the four corners of its inlier extent (in-plane
     principal axes), point count and per-point noise."""
 
     scan: str
-    group: str
-    plane_index: int
+    plane: str
+    plane_id: int
     normal: np.ndarray
     center: np.ndarray
     corners: np.ndarray
     n_points: int
     sigma_point_mm: float
-    group_id: int | None = None
 
     @property
     def label(self) -> str:
-        return f"{self.scan}/{self.group}/p{self.plane_index}"
+        return f"{self.scan}/{self.plane}"
 
 
 def load_face_planes(root: str | Path) -> list[FacePlane]:
-    """Every fitted plane of the Mark groups of every enabled scan (read
-    only: group JSON, the group's point file and the plane's inlier indices)."""
+    """Read the fitted Mark planes of enabled scans."""
     return [p for p, _pts, _known in face_planes(root)]
 
 
 def face_planes(root: str | Path) -> list[tuple[FacePlane, np.ndarray, bool]]:
     """:func:`load_face_planes` with each plane's inlier points (scan frame)
-    and whether they are its inliers (otherwise the points are the whole group's)."""
+    and whether they are its inliers (otherwise the points are the whole picked region's)."""
     from cloudet.data.scans import load_scans
 
     root = Path(root)
@@ -47,31 +45,28 @@ def face_planes(root: str | Path) -> list[tuple[FacePlane, np.ndarray, bool]]:
     if scans is None:
         raise FileNotFoundError(f"no scans.json in {root}")
     out = []
-    for s in scans.enabled():
-        gdir = scan_dir(root, s.id) / "groups"
-        found, bad = scan_group_files(gdir.parent)
-        warn_unreadable(gdir.parent, bad)
-        for g in found:
-            doc = g.doc
-            planes = (doc.get("fit") or {}).get("planes") or []
-            if not planes or g.ply is None:
+    for scan in scans.enabled():
+        directory = scan_dir(root, scan.id)
+        planes, unreadable = scan_plane_files(directory)
+        warn_unreadable(directory, unreadable)
+        for saved in planes:
+            geometry = (saved.doc.get("fit") or {}).get("plane")
+            if geometry is None or saved.ply is None:
                 continue
-            pts = read_ply_xyz(g.ply)
-            gidx = np.load(g.indices) if g.indices is not None else None
-            for k, p in enumerate(planes):
-                ifile = g.inliers.get(("planes", int(p.get("plane_index", k))))
-                mask = np.isin(gidx, np.load(ifile)) if gidx is not None and ifile is not None else None
-                face, inl, known = entry_face_plane(s.id, str(doc.get("name", f"G{doc.get('group_id')}")), p, pts, mask)
-                out.append((replace(face, group_id=g.gid), inl, known))
+            points = read_ply_xyz(saved.ply)
+            inliers = saved.inliers.get(("plane", None))
+            mask = (
+                np.isin(np.load(saved.indices), np.load(inliers))
+                if saved.indices is not None and inliers is not None else None
+            )
+            name = str(saved.doc.get("name", f"p{saved.plane_id}"))
+            out.append(entry_face_plane(scan.id, name, saved.plane_id, geometry, points, mask))
     return out
 
 
-def entry_face_plane(scan: str, group: str, p: dict, pts: np.ndarray, mask: np.ndarray | None
+def entry_face_plane(scan: str, name: str, plane_id: int, p: dict, pts: np.ndarray, mask: np.ndarray | None
                      ) -> tuple[FacePlane, np.ndarray, bool]:
-    """A group's plane entry ``p`` (normal, d, plane_index, n_points, mad_sigma_mm) as a :class:`FacePlane`, with
-    its inlier points (``pts``, the group's points in the scan frame, where ``mask``) and whether they are its
-    inliers (False: no mask, or an empty one — the points are the whole group's). Also for planes not saved yet
-    (Measure's Fit before Save All)."""
+    """Summarize a fitted plane and return its inliers, or all points without a mask."""
     n = np.asarray(p["normal"], dtype=np.float64)
     n /= np.linalg.norm(n)
     inl, known = pts, False
@@ -90,7 +85,7 @@ def entry_face_plane(scan: str, group: str, p: dict, pts: np.ndarray, mask: np.n
     corners = np.array([c + s1 * a1 + s2 * a2 for s1, s2 in
                         ((e1.min(), e2.min()), (e1.max(), e2.min()), (e1.max(), e2.max()), (e1.min(), e2.max()))])
     return FacePlane(
-        scan=scan, group=group, plane_index=int(p.get("plane_index", 0)),
+        scan=scan, plane=name, plane_id=plane_id,
         normal=n, center=c, corners=corners, n_points=int(p.get("n_points") or len(inl)),
         sigma_point_mm=float(p.get("mad_sigma_mm") or 0.05),
     ), inl, known

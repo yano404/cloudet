@@ -32,7 +32,7 @@ def table_with_stickers_and_cones(tmp_path):
 
 def test_sticker_row_describes_its_point(table_with_stickers_and_cones):
     sticker = table_with_stickers_and_cones[("sticker", "scan_5", "S001")]
-    assert sticker.use and sticker.n_scans == 2 and sticker.sticker is not None and sticker.note == "G0/cir0"
+    assert sticker.use and sticker.n_scans == 2 and sticker.sticker is not None and sticker.note == "p0/cir0"
     assert sticker.xyz == pytest.approx((100.0, 0.0, 0.3))
 
 
@@ -59,17 +59,17 @@ def stickers_with_missing_dot(tmp_path):
 
 def test_non_marker_circle_is_omitted(stickers_with_missing_dot):
     rows, _ = stickers_with_missing_dot
-    assert [row.source for row in rows] == ["G0/cir0", "G0/cir2"]
+    assert [row.source for row in rows] == ["p0/cir0", "p0/cir2"]
 
 
 def test_missing_dot_does_not_use_circle_center(stickers_with_missing_dot):
     rows, merged = stickers_with_missing_dot
-    missing_dot = next(row for row in rows if row.source == "G0/cir2")
+    missing_dot = next(row for row in rows if row.source == "p0/cir2")
     assert missing_dot.center is None and not missing_dot.used
     assert any("no marker point" in warning for warning in missing_dot.warnings)
     by_source = {row.sticker.source: row for row in marker_rows(rows, merged)}
-    assert by_source["G0/cir2"].xyz is None
-    assert by_source["G0/cir0"].xyz == pytest.approx((100.0, 0.0, 0.3))
+    assert by_source["p0/cir2"].xyz is None
+    assert by_source["p0/cir0"].xyz == pytest.approx((100.0, 0.0, 0.3))
 
 
 def test_marker_rows_show_the_residuals_of_the_last_adjustment(tmp_path):
@@ -101,9 +101,9 @@ def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
     replace_groups(window, [
         {
             "id": 0,
-            "name": "G0",
+            "name": "p0",
             "indices": np.arange(10),
-            "fit": {"planes": [plane_fit_record()], "circles": [sticker_feature(0, (1, 0, 0))]},
+            "fit": {"plane": plane_fit_record(), "circles": [sticker_feature(0, (1, 0, 0))]},
         }
     ])
     window.scans.switch_scan("scan_6", load_cloud=True)

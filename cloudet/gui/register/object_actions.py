@@ -7,7 +7,7 @@ from cloudet.data import object_storage, photogrammetry
 from cloudet.data.objects import Objects
 from cloudet.register import mark_assignments, matching, object_edits, photo_matching
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_destination, ask_mark_faces, ask_new_face, ask_text, object_options
+from cloudet.gui.common.object_dialogs import ask_destination, ask_mark_planes, ask_new_face, ask_text, object_options
 from cloudet.gui.register.point_assignment import MovePhotoDialog
 
 from .match_dialog import ChangeMatchDialog
@@ -96,14 +96,14 @@ class ObjectActions:
                 return next((f.id for f in faces if f.name == name), None)
         return None
 
-    def mark_faces(self) -> None:
+    def mark_planes(self) -> None:
         self.window.files.require_editable()
 
         view = self.window.project_state.view
         self.window.status_now("Reading the Mark planes …", workspace="register")
         selection = mark_assignments.read_mark_choices(view.root, view.settings.rules)
         self.window.status(f"Read {len(selection.marks)} Mark planes", workspace="register")
-        choices = ask_mark_faces(self.window, selection)
+        choices = ask_mark_planes(self.window, selection)
         if choices is None:
             return
         try:

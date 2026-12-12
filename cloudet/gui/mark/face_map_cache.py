@@ -60,7 +60,7 @@ class FaceMapCache:
         self.page = page
         self._display = display
 
-    def key(self, group, entry):
+    def key(self, plane, entry):
         """Identify the point selection and options used by an existing map."""
         display = self._display()
         settings = self.page.state.settings
@@ -70,22 +70,22 @@ class FaceMapCache:
         except (TypeError, ValueError):
             threshold = 0.0
         band = max(display.range_mm, FIT_MAX_THRESHOLD_MM, 2.0 * configured_height + 0.1, threshold)
-        return (display, band, self.page.compute_for_work(len(group["indices"])),
-                _ArrayVersion(self.page.state.full_points), _ArrayVersion(group["indices"]))
+        return (display, band, self.page.compute_for_work(len(plane["indices"])),
+                _ArrayVersion(self.page.state.full_points), _ArrayVersion(plane["indices"]))
 
-    def lookup(self, group, entry):
+    def lookup(self, plane, entry):
         """Return the map slot for current inputs or None when it needs a calculation."""
         slot = self.page.edits.aux_peek(entry)
-        if slot.get("uv_key") != self.key(group, entry):
+        if slot.get("uv_key") != self.key(plane, entry):
             return None
         if slot.get("uv_none") or all(slot.get(name) is not None for name in ("uv", "residual_hist", "uv_local_idx")):
             return slot
         return None
 
-    def request(self, group, entry):
+    def request(self, plane, entry):
         """Capture everything the worker needs without letting it touch widgets."""
-        key = self.key(group, entry)
-        points, indices = self.page.state.full_points, group["indices"]
+        key = self.key(plane, entry)
+        points, indices = self.page.state.full_points, plane["indices"]
         if not len(points) or not len(indices):
             return FaceMapRequest(key, None)
         display, band, backend, *_ = key
@@ -114,12 +114,12 @@ class FaceMapCache:
         else:
             slot.update(data)
 
-    def prepare(self, group, entry):
+    def prepare(self, plane, entry):
         """Yield a computation when the map is needed by another Mark operation."""
-        slot = self.lookup(group, entry)
+        slot = self.lookup(plane, entry)
         if slot is not None:
             return slot.get("uv")
-        request = self.request(group, entry)
+        request = self.request(plane, entry)
         if request.compute is None:
             self.publish(entry, request, reason=NO_CLOUD)
             return None
@@ -134,16 +134,16 @@ class FaceMapCache:
         self.publish(entry, request, data)
         return data["uv"]
 
-    def region_request(self, group, entry, bounds, threshold):
+    def region_request(self, plane, entry, bounds, threshold):
         """Capture the input for sampling and counting a rectangle on a worker."""
-        slot = self.lookup(group, entry)
+        slot = self.lookup(plane, entry)
         if slot is None or not len(self.page.state.full_points):
             raise UserError("u–v samples missing; Fit the plane again first")
         local = slot.get("uv_local_idx")
         if local is None or not len(local):
             raise UserError("u–v samples missing; Fit the plane again first")
         cached = slot.get("uv_samples")
-        points, indices = self.page.state.full_points, group["indices"]
+        points, indices = self.page.state.full_points, plane["indices"]
         basis, options = slot.get("uv_basis"), dict(entry)
         display = self._display()
         backend = self.page.compute_for_work(len(indices))

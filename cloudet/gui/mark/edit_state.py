@@ -7,8 +7,8 @@ from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 
 import numpy as np
-from cloudet.mark.group_model import FrozenDict, ProjectModel, entity_indices, thaw
-from cloudet.gui.common.widgets import group_color
+from cloudet.mark.plane_model import FrozenDict, ProjectModel, entity_indices, thaw
+from cloudet.gui.common.widgets import plane_color
 
 # Keys of the GUI caches that used to be stored in fit entries.
 AUX_KEYS = frozenset(
@@ -71,7 +71,7 @@ class MarkEdits:
         self._changed = changed
         self._unreadable = unreadable
         self._model_unsub = None
-        self._group_views = (None, ())
+        self._plane_views = (None, ())
         self._entity_aux = EntityAux()
         self._unreadable_reported = set()
 
@@ -81,7 +81,7 @@ class MarkEdits:
         model = ProjectModel(repository)
         self.project.bind_mark(model)
         self._model_unsub = model.subscribe(self._on_model_changed)
-        self._group_views = (None, ())
+        self._plane_views = (None, ())
         self._entity_aux = EntityAux()
         self._unreadable_reported = set()
 
@@ -96,11 +96,11 @@ class MarkEdits:
     # ------------------------------------------------------------------
 
     @property
-    def groups(self) -> tuple[FrozenDict, ...]:
-        """Frozen dict views of the open scan's groups (with ``visible`` / ``color``)."""
+    def planes(self) -> tuple[FrozenDict, ...]:
+        """Frozen dict views of the open scan's planes (with ``visible`` / ``color``)."""
         model = self.project.mark
         doc = None if model is None else model.doc()
-        cached_doc, views = self._group_views
+        cached_doc, views = self._plane_views
         if doc is None:
             return ()
         if cached_doc is doc:
@@ -117,25 +117,21 @@ class MarkEdits:
                     "coarse_plane": g.coarse_plane,
                     "fit": g.fit,
                     "visible": g.id not in hidden,
-                    "color": group_color(g.id),
+                    "color": plane_color(g.id),
                 }
             )
-            for g in doc.groups
+            for g in doc.planes
         )
-        self._group_views = (doc, views)
+        self._plane_views = (doc, views)
         return views
 
     @property
-    def active_group_id(self) -> int | None:
-        return None if self.project.mark is None else self.project.mark.view().active_group_id
+    def active_plane_id(self) -> int | None:
+        return None if self.project.mark is None else self.project.mark.view().active_plane_id
 
     @property
     def focus_kind(self) -> str:
-        return "group" if self.project.mark is None else self.project.mark.view().focus
-
-    @property
-    def plane_index(self) -> int:
-        return 0 if self.project.mark is None else self.project.mark.view().plane_index
+        return "plane" if self.project.mark is None else self.project.mark.view().focus
 
     @property
     def circle_index(self) -> int:
@@ -147,27 +143,27 @@ class MarkEdits:
         return self.circle_index if self.focus_kind == "circle" else None
 
     def unsaved_scan_ids(self) -> list[str]:
-        """Scans whose groups differ from disk."""
+        """Scans whose planes differ from disk."""
         model = self.project.mark
         return [] if model is None else model.dirty_sids()
 
-    def get_group(self, gid):
-        for g in self.groups:
+    def get_plane(self, gid):
+        for g in self.planes:
             if g["id"] == gid:
                 return g
         return None
 
-    def active_group(self):
-        gid = self.active_group_id
-        return None if gid is None else self.get_group(gid)
+    def active_plane(self):
+        gid = self.active_plane_id
+        return None if gid is None else self.get_plane(gid)
 
     # ------------------------------------------------------------------
     # fit edits (each is one model command)
     # ------------------------------------------------------------------
 
-    def _group_fit(self, gid: int) -> dict:
-        """Shallow mutable copy of a group's fit (entity lists are new lists)."""
-        fit = dict(self.project.mark.group(gid).fit or {})
+    def _mutable_fit(self, gid: int) -> dict:
+        """Shallow mutable copy of a plane's fit (entity lists are new lists)."""
+        fit = dict(self.project.mark.plane(gid).fit or {})
         for k, v in list(fit.items()):
             if isinstance(v, list):
                 fit[k] = list(v)
@@ -175,7 +171,7 @@ class MarkEdits:
 
     def edit_entity(self, gid: int, kind: str, index: int, **changes) -> None:
         """Replace fields of one entity; ``None`` removes a field."""
-        fit = self._group_fit(gid)
+        fit = self._mutable_fit(gid)
         key = f"{kind}_index"
         ents = fit.get(f"{kind}s") or []
         for k, e in enumerate(ents):
@@ -189,28 +185,26 @@ class MarkEdits:
                 ents[k] = new
                 break
         else:
-            raise KeyError(f"group {gid} has no {kind} {index}")
-        self.project.mark.update_group(gid, fit=fit)
+            raise KeyError(f"plane {gid} has no {kind} {index}")
+        self.project.mark.update_plane(gid, fit=fit)
 
     def append_entity(self, gid: int, kind: str, entry: dict) -> int:
         """Add an entity with the next free ``<kind>_index``; returns that index."""
-        fit = self._group_fit(gid)
-        fit.setdefault("planes", [])
+        fit = self._mutable_fit(gid)
+        fit.setdefault("plane", None)
         ents = list(fit.get(f"{kind}s") or [])
         used = entity_indices(fit, kind)
         index = max(used) + 1 if used else 0
         ents.append({**entry, f"{kind}_index": index})
         fit[f"{kind}s"] = ents
-        self.project.mark.update_group(gid, fit=fit)
+        self.project.mark.update_plane(gid, fit=fit)
         return index
 
     def remove_entities(self, gid: int, kind: str, indices: Sequence[int]) -> list[Mapping]:
-        """Drop entities of ``kind``; removing planes also drops circles on them.
-
-        Removing the last plane clears the fit. Returns the removed entities.
+        """Drop selected markers and return the removed entries.
         """
         drop = {int(i) for i in indices}
-        fit = self._group_fit(gid)
+        fit = self._mutable_fit(gid)
         key = f"{kind}_index"
         ents = fit.get(f"{kind}s") or []
         gone = [e for k, e in enumerate(ents) if int(e.get(key, k)) in drop]
@@ -218,14 +212,7 @@ class MarkEdits:
             return []
         keep = [e for k, e in enumerate(ents) if int(e.get(key, k)) not in drop]
         fit[f"{kind}s"] = keep
-        if kind == "plane":
-            if not keep:
-                fit = None
-            elif fit.get("circles"):
-                fit["circles"] = [
-                    c for c in fit["circles"] if int(c.get("support_plane_index", 0)) not in drop
-                ]
-        self.project.mark.update_group(gid, fit=fit)
+        self.project.mark.update_plane(gid, fit=fit)
         return gone
 
     # ------------------------------------------------------------------
@@ -259,10 +246,10 @@ class MarkEdits:
         already committed and stays).
         """
         self._changed(change)
-        self._report_unreadable_groups()
+        self._report_unreadable_planes()
 
-    def _report_unreadable_groups(self) -> None:
-        """Tell the user once about groups on disk that could not be read.
+    def _report_unreadable_planes(self) -> None:
+        """Tell the user once about planes on disk that could not be read.
 
         They stay on disk untouched (saving never deletes them). The dialog
         opens after the current command, outside the change notification.
@@ -274,9 +261,9 @@ class MarkEdits:
         if key in self._unreadable_reported:
             return
         self._unreadable_reported.add(key)
-        lines = "\n".join(f"  G{gid}: {why}" for gid, why in sorted(doc.unreadable.items()))
+        lines = "\n".join(f"  p{gid}: {why}" for gid, why in sorted(doc.unreadable.items()))
         msg = (
-            f"{len(doc.unreadable)} group(s) of scan {self.project.mark.open_sid} could not be read "
+            f"{len(doc.unreadable)} plane(s) of scan {self.project.mark.open_sid} could not be read "
             f"and are not shown. Their files are kept as they are; saving does not "
             f"delete or reuse them.\n\n{lines}"
         )

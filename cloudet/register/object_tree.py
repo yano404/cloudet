@@ -23,7 +23,7 @@ __all__ = [
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 from cloudet.data.files import FileVersion, project_reader
-from cloudet.data.group.paths import parse_name
+from cloudet.data.mark_planes.paths import parse_name, planes_dir
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, load_markers, markers_path
 from cloudet.data.objects import Objects
@@ -35,8 +35,8 @@ from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_transforms, transforms_path
 from cloudet.data.scans import load_scans, scans_path
 from cloudet.data.settings import load_settings
-from cloudet.register.assign import assign_mark_faces, mark_sources
-from cloudet.register.object_inputs_view import assigned_mark_faces
+from cloudet.register.assign import assign_mark_planes, mark_sources
+from cloudet.register.object_inputs_view import assigned_mark_planes
 from cloudet.register.plane_levels import level_proposals
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
@@ -233,11 +233,11 @@ def _browser_versions(root, groups):
     if objects_file.is_file() and picks.is_dir():
         paths.extend(path for path in list_dir(picks) if path.suffix == ".npy")
     for scan, group_ids in sorted(groups.items()):
-        folder = scan_dir(root, scan) / "groups"
+        folder = planes_dir(scan_dir(root, scan))
         paths.append(folder)
         for path in list_dir(folder) if folder.is_dir() else ():
             name = parse_name(path.name)
-            if name is not None and name.gid in group_ids:
+            if name is not None and name.plane_id in group_ids:
                 paths.append(path)
     return tuple((path, _file_version(path)) for path in paths)
 
@@ -247,8 +247,8 @@ def _browser_groups(objects):
     for _, face in objects.faces():
         for source in face.sources:
             if source.mark_key is not None:
-                scan, group, _ = source.mark_key
-                groups.setdefault(scan, set()).add(group)
+                scan, plane_id = source.mark_key
+                groups.setdefault(scan, set()).add(plane_id)
     return groups
 
 
@@ -274,8 +274,8 @@ def _read_objects_browser(root, objects, groups, versions):
     settings = load_settings(root)
     scans = load_scans(root) if groups else None
     coordinates = {} if photo is None else {point.name: np.asarray(point.xyz, float) for point in photo.points}
-    marks = assigned_mark_faces(root, groups, scans, markers, matches, settings.rules)
-    assigned_sources = mark_sources(objects, marks, assign_mark_faces(objects, marks))
+    marks = assigned_mark_planes(root, groups, scans, markers, matches, settings.rules)
+    assigned_sources = mark_sources(objects, marks, assign_mark_planes(objects, marks))
     try:
         transforms = load_transforms(root)
     except (OSError, ValueError, KeyError):

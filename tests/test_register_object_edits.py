@@ -227,17 +227,17 @@ def test_a_point_can_be_moved_after_applying_name_rules(window, objects_from_rul
 def manually_assigned_mark_face(window, monkeypatch):
     from cloudet.register.object_edits import edit_objects
     from cloudet.register import mark_assignments, object_inputs_view
-    from cloudet.register.assign import MarkFace, assign_mark_faces
+    from cloudet.register.assign import MarkPlane, assign_mark_planes
 
     root = window.project_state.view.root
     edit_objects(root, "new object", "rail", "Rail")
     edit_objects(root, "new face", "rail", "Rail bracket")
     edit_objects(root, "move photo", ("ZBOXL12",), "Rail_bracket")
-    marks = [MarkFace("scan_1", 4, 0, "side", 1, ("S12",), ("ZBOXL12",)),
-             MarkFace("scan_2", 3, 1, "corner", 1, ("S12",), ("ZBOXL12",))]
+    marks = [MarkPlane("scan_1", 4, "side", 1, ("S12",), ("ZBOXL12",)),
+             MarkPlane("scan_2", 3, "corner", 1, ("S12",), ("ZBOXL12",))]
     for owner in (mark_assignments, object_inputs_view):
-        monkeypatch.setattr(owner, "mark_faces", lambda _, **kwargs: marks)
-    assert assign_mark_faces(load_objects(root), marks).given == {}
+        monkeypatch.setattr(owner, "mark_planes", lambda _, **kwargs: marks)
+    assert assign_mark_planes(load_objects(root), marks).given == {}
 
     def choose(dialog):
         assert dialog.table.item(0, 1).text() == "S12"
@@ -246,26 +246,26 @@ def manually_assigned_mark_face(window, monkeypatch):
         return 1
 
     window.dialogs.run = choose
-    window.register_panes.objects_tab.mark_faces()
+    window.register_panes.objects_tab.mark_planes()
     return root, marks
 
 
 @pytest.mark.rendering
 def test_selecting_a_mark_face_persists_the_assignment(manually_assigned_mark_face):
     from cloudet.data.objects import Objects
-    from cloudet.register.assign import assign_mark_faces
+    from cloudet.register.assign import assign_mark_planes
     from cloudet.register.object_inputs_view import object_report_inputs
 
     root, marks = manually_assigned_mark_face
     saved = load_objects(root) or Objects()
-    assert assign_mark_faces(saved, marks).given == {marks[0].key: "Rail_bracket"}
+    assert assign_mark_planes(saved, marks).given == {marks[0].key: "Rail_bracket"}
     view = object_report_inputs(root)
     assert [source.mark_key for source in view.mark_sources["Rail_bracket"]] == [marks[0].key]
 
 
 @pytest.mark.rendering
 def test_clearing_a_saved_mark_face_removes_its_assignment(window, manually_assigned_mark_face):
-    from cloudet.register.assign import assign_mark_faces
+    from cloudet.register.assign import assign_mark_planes
 
     root, marks = manually_assigned_mark_face
 
@@ -276,8 +276,8 @@ def test_clearing_a_saved_mark_face_removes_its_assignment(window, manually_assi
         return 1
 
     window.dialogs.run = clear
-    window.register_panes.objects_tab.mark_faces()
-    assert assign_mark_faces(load_objects(root), marks).given == {}
+    window.register_panes.objects_tab.mark_planes()
+    assert assign_mark_planes(load_objects(root), marks).given == {}
 
 
 @pytest.fixture

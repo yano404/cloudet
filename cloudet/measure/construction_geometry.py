@@ -22,8 +22,7 @@ class ConstructionGeometry:
 
     def bind_face(self, identity, face_id, plane, anchor):
         """Bind a fitted object face at its measured reference point."""
-        record = {**plane_to_json(plane), "provenance": "scanned", "group_id": 0,
-                  "group_name": face_id, "plane_index": 0, "quality": {}}
+        record = {**plane_to_json(plane), "provenance": "scanned", "quality": {}}
         self.entities[identity] = GeometryEntity("plane", plane, record)
         self.anchors[identity] = np.asarray(anchor, dtype=np.float64).reshape(3)
 

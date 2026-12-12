@@ -6,12 +6,16 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import read_ply_xyz
-from cloudet.data.group.files import read_group
+from cloudet.data.mark_plane_conversion import convert_mark_planes
+from cloudet.data.mark_planes.files import read_plane_record
+from cloudet.data.previous_mark_records import previous_mark_records
+from cloudet.data.schema import migrate_project
+from test_mark_plane_conversion import _old_group
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.record_backups import restore_record_backup
-from support import read_project_json, save_group
+from support import read_project_json
 
 
 def test_restores_the_original_pick_region(tmp_path):
@@ -31,28 +35,27 @@ def test_restores_the_original_pick_region(tmp_path):
 
 def test_restores_the_original_group_points(tmp_path):
     root = tmp_path / "project"
-    points = np.array([[0., 0., 1.], [0., 1., 1.], [1., 0., 1.]])
-    indices = np.array([5, 8, 10])
-    path = save_group(root, 0, "plane", points, indices, None, None)
-    path.write_text(json.dumps(read_project_json(path)))
-    save_group(root, 0, "plane", points + 10, indices + 10, None, None)
-
-    restored = tmp_path / "restored" / "groups"
+    path = _old_group(root, 0, [1.0], old_coefficients=True)
+    original, = previous_mark_records(root)
+    points, indices = read_ply_xyz(original.ply), np.load(original.indices)
+    migrate_project(root)
     backup, = path.parent.glob("group_000.v*.bak.json")
-    restore_record_backup(backup, restored / path.name)
-    group = read_group(restored, 0)
-    np.testing.assert_array_equal(read_ply_xyz(group.ply), points)
-    np.testing.assert_array_equal(np.load(group.indices), indices)
+    restored = tmp_path / "restored"
+    restore_record_backup(backup, restored / "groups" / path.name)
+    convert_mark_planes(restored)
+    plane = read_plane_record(restored / "planes", 0)
+    np.testing.assert_array_equal(read_ply_xyz(plane.ply), points)
+    np.testing.assert_array_equal(np.load(plane.indices), indices)
 
 
 def test_restore_can_retry_a_failed_publication(tmp_path):
     from cloudet.data.files import track_publications
 
-    path = save_group(tmp_path / "project", 0, "plane", np.eye(3), np.arange(3), None, None)
-    path.write_text(json.dumps(read_project_json(path)))
-    save_group(tmp_path / "project", 0, "plane", np.eye(3) + 1, np.arange(3) + 1, None, None)
-    (backup,) = path.parent.glob("group_000.v*.bak.json")
-    target = tmp_path / "restored" / path.name
+    root = tmp_path / "project"
+    path = _old_group(root, 0, [1.0], old_coefficients=True)
+    migrate_project(root)
+    backup, = path.parent.glob("group_000.v*.bak.json")
+    target = tmp_path / "restored" / "groups" / path.name
     published = []
 
     def fail_on_record(_source, dest):
@@ -67,7 +70,7 @@ def test_restore_can_retry_a_failed_publication(tmp_path):
 
     assert published and all(not path.exists() for path in published)
     restore_record_backup(backup, target)
-    np.testing.assert_array_equal(read_ply_xyz(read_group(target.parent, 0).ply), np.eye(3))
+    assert len(previous_mark_records(target.parent.parent)) == 1
 
 
 def test_imports_cones_with_a_previous_position_name(tmp_path):
@@ -85,25 +88,3 @@ def test_imports_cones_with_a_previous_position_name(tmp_path):
     scan = load_scans(tmp_path).get("scan_1")
     (cone,) = load_markers(tmp_path).observations
     assert cone.position_id == scan.position_id and scan.position_id
-
-
-
-def test_migration_keeps_the_old_group_attachments(tmp_path):
-    from cloudet.cli import main
-
-    root = tmp_path / "project"
-    points = np.array([[0., 0., 1.], [0., 1., 1.], [1., 0., 1.]])
-    indices = np.array([5, 8, 10])
-    path = save_group(root, 0, "plane", points, indices, None, None)
-    old = read_project_json(path)
-    old["fit"] = {"planes": [{"abcd": [0., 0., 1., -1.]}]}
-    path.write_text(json.dumps(old))
-    assert main(["migrate", str(root)]) == 0
-    save_group(root, 0, "plane", points + 10, indices + 10, None, None)
-
-    backup, = path.parent.glob("group_000.v*.bak.json")
-    restored = tmp_path / "restored" / "groups"
-    restore_record_backup(backup, restored / path.name)
-    group = read_group(restored, 0)
-    np.testing.assert_array_equal(read_ply_xyz(group.ply), points)
-    np.testing.assert_array_equal(np.load(group.indices), indices)

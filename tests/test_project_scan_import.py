@@ -104,9 +104,9 @@ def test_project_open_opens_the_fixed_scan_with_its_cloud(open_mark, tmp_path):
     window = open_mark(root)
     assert window.state.open_scan == "scan_5"
     assert len(window.state.full_points) == 100
-    assert len(window.edits.groups) == 1 and window.edits.groups[0]["fit"]["circles"]
+    assert len(window.edits.planes) == 1 and window.edits.planes[0]["fit"]["circles"]
     open_scan(window, "scan_5")  # Open again: the same cloud, kept
-    assert len(window.state.full_points) == 100 and len(window.edits.groups) == 1
+    assert len(window.state.full_points) == 100 and len(window.edits.planes) == 1
 
 
 @pytest.fixture
@@ -121,12 +121,12 @@ def window_without_its_cloud(open_mark, tmp_path):
 def test_opening_without_the_cloud_loads_its_groups(window_without_its_cloud):
     window = window_without_its_cloud
     assert window.state.open_scan == "scan_5"
-    assert len(window.state.full_points) == 0 and len(window.edits.groups) == 1
+    assert len(window.state.full_points) == 0 and len(window.edits.planes) == 1
 
 
 @pytest.mark.rendering
 def test_opening_without_the_cloud_explains_the_missing_points(window_without_its_cloud):
-    assert any("groups only, its cloud is not found" in message
+    assert any("planes only, its cloud is not found" in message
                for message in window_without_its_cloud.status_messages)
 
 
@@ -157,15 +157,14 @@ def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
 
 
 @pytest.mark.rendering
-def test_an_older_single_scan_folder_opens_as_a_project_without_scans(open_mark, tmp_path):
-    """Every project is a multi-scan project (decisions D57): an older single-scan folder (groups/ at
-    its root, no scans.json) opens with no scan, says its groups are not read, and writes nothing."""
+def test_a_converted_single_scan_folder_opens_as_a_project_without_scans(open_mark, tmp_path):
+    """Every project is a multi-scan project (decisions D57): a single-scan folder opens without a scan until its cloud is added."""
     d = tmp_path / "single"
     write_saved_features(d, [])
     before = {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()}
     window = open_mark(d)
     assert window.window().project_state.view.root == d and window.scans.project_scan_ids() == []
-    assert not window.scans.has_dirty_groups()
-    assert any("older single-scan project" in m for m in window.status_messages)
+    assert not window.scans.has_dirty_planes()
+    assert any("single-scan project" in m for m in window.status_messages)
     assert window.window().close()
     assert {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()} == before

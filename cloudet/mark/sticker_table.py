@@ -9,7 +9,7 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from cloudet.data.files import project_writer
-from cloudet.data.group.files import scan_group_docs
+from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import (
     STICKER_CLASS, ChangedMeanwhile, MarkerSet, load_markers, manual_digest_now, save_markers,
@@ -26,7 +26,7 @@ class StickerRow:
     """One saved circle of one scan, as listed in the Markers panel."""
 
     scan: str
-    source: str  # "<group name>/cir<index>"
+    source: str  # "<plane name>/cir<index>"
     name: str | None
     name_auto: bool
     center: tuple[float, float, float] | None  # marker point (top of the silver dot); None: not measured
@@ -42,14 +42,14 @@ class StickerRow:
     dot_height_mm: float | None = None  # h_dot: the silver dot above the local face
     dot_n: int | None = None
     selected: bool = False  # passes the export selection (Φ, status)
-    group_id: int | None = None  # where the circle is (the Markers panel opens it)
+    plane_id: int | None = None  # where the circle is (the Markers panel opens it)
     circle_index: int | None = None
 
 
 def _circles_of(docs: list[dict]):
-    """(group name/cir<index>, circle json) of every circle in ``docs``."""
+    """(plane name/cir<index>, circle json) of every circle in ``docs``."""
     for doc in docs:
-        gname = str(doc.get("name", f"G{doc.get('group_id')}"))
+        gname = str(doc.get("name", f"p{doc.get('plane_id')}"))
         for c in (doc.get("fit") or {}).get("circles") or []:
             yield f"{gname}/cir{int(c.get('circle_index', 0))}", c
 
@@ -62,7 +62,7 @@ def _exported(c: dict, select) -> bool:
 
 def _rows_of(scan: str, docs: list[dict], select, centre_warning_mm: float) -> list[StickerRow]:
     rows = []
-    gid_of = {id(c): doc.get("group_id") for doc in docs for c in (doc.get("fit") or {}).get("circles") or []}
+    gid_of = {id(c): doc.get("plane_id") for doc in docs for c in (doc.get("fit") or {}).get("circles") or []}
     for source, c in _circles_of(docs):
         if not is_marker_circle(c):  # other circles of the scan are not markers
             continue
@@ -87,7 +87,7 @@ def _rows_of(scan: str, docs: list[dict], select, centre_warning_mm: float) -> l
                 [RIM_FINISH_FAILED_WARNING.format(why=finish_failed)] if finish_failed else []),
             used=_exported(c, select),
             selected=bool(select(c)),
-            group_id=None if gid_of.get(id(c)) is None else int(gid_of[id(c)]),
+            plane_id=None if gid_of.get(id(c)) is None else int(gid_of[id(c)]),
             circle_index=int(c.get("circle_index", 0)),
         ))
     return rows
@@ -106,8 +106,8 @@ def sticker_table(
 ) -> tuple[list[StickerRow], StickerMerge]:
     """Circles of all scans, and the markers :func:`export_markers` would write.
 
-    A scan with an unreadable group keeps all its previously exported stickers.
-    Supply ``docs`` and ``unreadable`` to preview unsaved groups, and ``manual``
+    A scan with an unreadable plane keeps all its previously exported stickers.
+    Supply ``docs`` and ``unreadable`` to preview unsaved planes, and ``manual``
     to preview unsaved reference points.
     """
     select = select_features(diameter_mm, include_warned=include_warned)
@@ -115,23 +115,23 @@ def sticker_table(
     rows: list[StickerRow] = []
     circles = []
     skipped: list[str] = []
-    held: list[str] = []  # scans with a group that cannot be read: their stickers in markers.json kept as they are
+    held: list[str] = []  # scans with a plane that cannot be read: their stickers in markers.json kept as they are
     centre_warning_mm = load_settings(root).markers.centre_warning_mm
     for sid in scan_ids:
         if sid in docs:
             d, bad = docs[sid], dict((unreadable or {}).get(sid) or {})
         else:
-            d, bad = scan_group_docs(scan_dir(root, sid))
+            d, bad = scan_plane_docs(scan_dir(root, sid))
         if bad:
             held.append(sid)
-            skipped += [f"{sid}: group {gid} cannot be read ({why}); none of {sid}'s circles are written and its "
+            skipped += [f"{sid}: plane {gid} cannot be read ({why}); none of {sid}'s circles are written and its "
                         "stickers in markers.json are kept as they are" for gid, why in sorted(bad.items())]
         scan_rows = _rows_of(sid, d, select, centre_warning_mm)
         if sid in held:
             for r in scan_rows:
                 if r.used:
                     r.used = False
-                    r.warnings.append(f"not exported: a group of {sid} cannot be read (its stickers in markers.json "
+                    r.warnings.append(f"not exported: a plane of {sid} cannot be read (its stickers in markers.json "
                                       "are kept as they are)")
         else:
             circles += circles_from_docs(d, sid, select=lambda c: _exported(c, select))

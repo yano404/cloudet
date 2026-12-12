@@ -43,12 +43,12 @@ def crossed_marker_views(mark_window, qapp, qtbot, monkeypatch):
         assert release[index].wait(5)
         return {0: ((index + 1,) * 24, (0,) * 24)}
 
-    def put_marker(group_id, name):
+    def put_marker(plane_id, name):
         circle = {"circle_index": 0, "name": name, "center": [1000, 40, 60], "normal": [1, 0, 0],
-                  "diameter_mm": 20.32, "reasons": ["circular_feature"], "support_plane_index": 0}
-        fit = dict(model.group(group_id).fit)
+                  "diameter_mm": 20.32, "reasons": ["circular_feature"]}
+        fit = dict(model.plane(plane_id).fit)
         fit["circles"] = [circle]
-        model.update_group(group_id, fit=fit)
+        model.update_plane(plane_id, fit=fit)
 
     monkeypatch.setattr(face_markers, "_compute_views", compute)
     try:
@@ -100,8 +100,7 @@ def test_marker_views_reuse_the_geometry_after_renaming(crossed_marker_views):
 def saved_marker_face(qtbot, mark_window):
     page = mark_window.mark_page
     circles = [{"circle_index": index, "name": f"S{index}", "center": [1000, 40 + 15 * index, 60],
-                "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
-                "support_plane_index": 0, "reasons": ["circular_feature"]} for index in range(4)]
+                "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100, "reasons": ["circular_feature"]} for index in range(4)]
     group = fitted_face(qtbot, page, circles)
     mark_window.project_state.mark.save_all()
     table = page.face.face_markers
@@ -164,15 +163,15 @@ def deleted_marker_batch(qtbot, qapp, marker_delete_prompts):
 def test_delete_from_the_context_menu_removes_the_selected_batch(deleted_marker_batch):
     page, group, prompts = deleted_marker_batch
     assert len(prompts) == 3 and prompts[-1].startswith("Delete 2 markers?")
-    assert [circle["name"] for circle in page.edits.get_group(group)["fit"]["circles"]] == ["S3"]
-    assert {row.name for row in page.stickers.marker_rows if row.scan == "scan_1" and row.group_id == group} == {"S3"}
+    assert [circle["name"] for circle in page.edits.get_plane(group)["fit"]["circles"]] == ["S3"]
+    assert {row.name for row in page.stickers.marker_rows if row.scan == "scan_1" and row.plane_id == group} == {"S3"}
 
 
 @pytest.mark.rendering
 def test_switching_scans_keeps_the_unsaved_marker_deletion(deleted_marker_batch):
     page, group, _ = deleted_marker_batch
-    assert page.scans.has_dirty_groups()
+    assert page.scans.has_dirty_planes()
     page.scans.open_cloud_now("scan_2")
     page.scans.open_cloud_now("scan_1")
-    assert [circle["name"] for circle in page.edits.get_group(group)["fit"]["circles"]] == ["S3"]
-    assert page.scans.has_dirty_groups()
+    assert [circle["name"] for circle in page.edits.get_plane(group)["fit"]["circles"]] == ["S3"]
+    assert page.scans.has_dirty_planes()

@@ -3,16 +3,16 @@ from __future__ import annotations
 import random
 import numpy as np
 import pytest
-from cloudet.mark.group_model import ProjectModel, fingerprint
+from cloudet.mark.plane_model import ProjectModel, fingerprint
 from support import InMemoryRepository
-from mark_model_testbed import fit_record, group, group_model
+from mark_model_testbed import fit_record, group, plane_model
 
 
 @pytest.fixture
 def saved_edit():
-    model, repository = group_model(a=[group(0)])
+    model, repository = plane_model(a=[group(0)])
     model.open_scan("a")
-    model.update_group(0, name="x")
+    model.update_plane(0, name="x")
     assert model.save() is True
     return model, repository
 
@@ -35,26 +35,26 @@ def test_save_failure_leaves_state_dirty():
 
     m = ProjectModel(Failing({"a": (group(0),)}))
     m.open_scan("a")
-    m.update_group(0, name="x")
+    m.update_plane(0, name="x")
     with pytest.raises(OSError):
         m.save()
-    assert m.is_dirty() and m.group(0).name == "x"
+    assert m.is_dirty() and m.plane(0).name == "x"
 
 
 def test_one_notification_per_command_after_commit():
-    m, _ = group_model(a=[group(0)])
+    m, _ = plane_model(a=[group(0)])
     seen = []
-    m.subscribe(lambda c: seen.append((c, m.groups())))
+    m.subscribe(lambda c: seen.append((c, m.planes())))
     m.open_scan("a")
-    m.add_group(np.arange(2))
+    m.add_plane(np.arange(2))
     assert len(seen) == 2
     change, groups_at_notify = seen[-1]
-    assert change.kinds == {"groups"} and change.sids == {"a"}
+    assert change.kinds == {"planes"} and change.sids == {"a"}
     assert len(groups_at_notify) == 2  # state already committed
 
 
 def test_command_from_notification_raises():
-    m, _ = group_model(a=[group(0)])
+    m, _ = plane_model(a=[group(0)])
     errors = []
 
     def listener(_c):
@@ -69,18 +69,18 @@ def test_command_from_notification_raises():
 
 
 def test_failed_command_does_not_notify():
-    m, _ = group_model(a=[group(0)])
+    m, _ = plane_model(a=[group(0)])
     m.open_scan("a")
     seen = []
     m.subscribe(seen.append)
     with pytest.raises(KeyError):
-        m.delete_groups([7])
+        m.delete_planes([7])
     assert seen == []
 
 
 @pytest.fixture
 def transaction_model():
-    model, _ = group_model(a=[group(0), group(1)])
+    model, _ = plane_model(a=[group(0), group(1)])
     model.open_scan("a")
     return model
 
@@ -90,8 +90,8 @@ def test_a_transaction_publishes_one_change(transaction_model):
     changes = []
     model.subscribe(changes.append)
     with model.transaction():
-        merged = model.add_group(np.arange(6))
-        model.delete_groups([0, 1])
+        merged = model.add_plane(np.arange(6))
+        model.delete_planes([0, 1])
     assert len(changes) == 1
     assert model.doc().ids == (merged,)
 
@@ -103,8 +103,8 @@ def test_a_failed_transaction_rolls_back_without_publishing(transaction_model):
     before = model.doc()
     with pytest.raises(KeyError):
         with model.transaction():
-            model.add_group(np.arange(2))
-            model.delete_groups([99])
+            model.add_plane(np.arange(2))
+            model.delete_planes([99])
     assert model.doc() is before
     assert not changes
 
@@ -124,25 +124,24 @@ def _check_invariants(m: ProjectModel, repo: InMemoryRepository) -> None:
             continue
         ids = d.ids
         assert len(set(ids)) == len(ids)
-        assert all(i < d.next_group_id for i in ids)
-        assert (d.view.active_group_id is None) == (not ids)
-        assert d.view.active_group_id is None or d.view.active_group_id in ids
+        assert all(i < d.next_plane_id for i in ids)
+        assert (d.view.active_plane_id is None) == (not ids)
+        assert d.view.active_plane_id is None or d.view.active_plane_id in ids
         assert d.view.hidden <= set(ids)
-        if d.view.active_group_id is not None:
-            g = d.group(d.view.active_group_id)
-            for kind in ("plane", "circle"):
-                if g.entities(kind):
-                    assert g.entity(kind, d.view.index(kind)) is not None
-            if d.view.focus != "group":
-                assert g.entities(d.view.focus)
-        assert d.dirty == (fingerprint(d.groups) != d.disk_fp)
+        if d.view.active_plane_id is not None:
+            g = d.plane(d.view.active_plane_id)
+            if g.entities("circle"):
+                assert g.entity("circle", d.view.circle_index) is not None
+            if d.view.focus == "circle":
+                assert g.entities("circle")
+        assert d.dirty == (fingerprint(d.planes) != d.disk_fp)
         if not d.dirty:
             assert fingerprint(repo.data.get(sid, ())) == d.disk_fp
 
 
 def _queries(m: ProjectModel) -> tuple:
     return (
-        m.open_sid, tuple(m.dirty_sids()), m.active_group_id,
+        m.open_sid, tuple(m.dirty_sids()), m.active_plane_id,
         tuple((sid, tuple((x.id, x.name, x.n_points) for x in m.summaries(sid))) for sid in "abc"),
         tuple(m.is_dirty(sid) for sid in "abc"),
     )
@@ -174,19 +173,19 @@ def test_random_sequences_keep_invariants(seed):
         if op == "open":
             m.open_scan(rng.choice("abc"))
         elif op == "add":
-            m.add_group(np.arange(rng.randint(1, 5)), fit=fit_record(rng.randint(0, 2)))
+            m.add_plane(np.arange(rng.randint(1, 5)), fit=fit_record(rng.randint(0, 2)))
         elif op == "rename" and gid is not None:
-            m.update_group(gid, name=rng.choice(["x", "y", f"G{gid}"]))
+            m.update_plane(gid, name=rng.choice(["x", "y", f"p{gid}"]))
         elif op == "fit" and gid is not None:
-            m.update_group(gid, fit=fit_record(rng.randint(0, 3), rng.randint(0, 2)))
+            m.update_plane(gid, fit=fit_record(rng.randint(0, 3), rng.randint(0, 2)))
         elif op == "delete" and gid is not None:
-            m.delete_groups([gid])
+            m.delete_planes([gid])
         elif op == "active" and gid is not None:
             m.set_active(gid)
         elif op == "focus" and gid is not None:
-            kind = rng.choice(["group", "plane", "circle"])
-            idx = [int(e[f"{kind}_index"]) for e in m.group(gid).entities(kind)] if kind != "group" else []
-            if kind == "group":
+            kind = rng.choice(["plane", "circle"])
+            idx = [int(e[f"{kind}_index"]) for e in m.plane(gid).entities(kind)] if kind == "circle" else []
+            if kind == "plane":
                 m.select(gid)
             elif idx:
                 m.select(gid, kind, rng.choice(idx))
@@ -201,9 +200,9 @@ def test_random_sequences_keep_invariants(seed):
         elif op == "merge" and len(m.doc().ids) >= 2:
             a, b = m.doc().ids[:2]
             with m.transaction():
-                idx = np.union1d(m.group(a).indices, m.group(b).indices)
-                m.delete_groups([a, b])
-                m.add_group(idx)
+                idx = np.union1d(m.plane(a).indices, m.plane(b).indices)
+                m.delete_planes([a, b])
+                m.add_plane(idx)
 
         _check_invariants(m, repo)
 
@@ -215,18 +214,18 @@ def test_command_issued_while_saving_is_refused():
     class Slow(InMemoryRepository):
         def save(self, sid, groups, *, delete=()):
             try:  # what an event loop pumped here would do
-                m.update_group(0, name="clicked meanwhile", sid="a")
+                m.update_plane(0, name="clicked meanwhile", sid="a")
             except RuntimeError as e:
                 refused.append(str(e))
             super().save(sid, groups, delete=delete)
 
     m = ProjectModel(Slow({"a": (group(0),), "b": (group(0),)}))
     m.open_scan("a")
-    m.update_group(0, name="edited")
+    m.update_plane(0, name="edited")
     m.open_scan("b")
     assert m.save("a") is True
     assert refused and "another command" in refused[0]
-    assert m.group(0, sid="a").name == "edited" and not m.is_dirty("a")
+    assert m.plane(0, sid="a").name == "edited" and not m.is_dirty("a")
 
 
 def test_command_issued_while_loading_is_refused():
@@ -234,7 +233,7 @@ def test_command_issued_while_loading_is_refused():
         def load(self, sid):
             if sid == "b":
                 with pytest.raises(RuntimeError, match="another command"):
-                    m.add_group(np.arange(3), sid="a")
+                    m.add_plane(np.arange(3), sid="a")
             return super().load(sid)
 
     m = ProjectModel(Reentrant({"a": (group(0),), "b": ()}))
@@ -244,10 +243,10 @@ def test_command_issued_while_loading_is_refused():
 
 
 def test_transaction_still_nests_commands():
-    m, _ = group_model(a=[group(0)])
+    m, _ = plane_model(a=[group(0)])
     m.open_scan("a")
     with m.transaction():
-        m.update_group(0, name="x")
-        gid = m.add_group(np.arange(4))
+        m.update_plane(0, name="x")
+        gid = m.add_plane(np.arange(4))
         m.select(gid)
-    assert [g.name for g in m.groups()] == ["x", f"G{gid}"]
+    assert [g.name for g in m.planes()] == ["x", f"p{gid}"]

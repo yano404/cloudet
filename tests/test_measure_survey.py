@@ -56,7 +56,7 @@ def test_pick_provenance_is_the_selected_rows(tmp_path):
 def test_an_old_pick_needs_to_be_made_again(tmp_path):
     picked_project(tmp_path)
     objects = load_objects(tmp_path)
-    objects.unassigned[0].sources = [Source("pick", "scan", refs=(("register", "g", 0, ""),))]
+    objects.unassigned[0].sources = [Source("pick", "scan", refs=(("register", "p0", ""),))]
     save_objects(tmp_path, objects)
     face, = measure_survey(tmp_path).faces
     assert any("Pick the face again" in warning for warning in face.warnings)

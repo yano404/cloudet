@@ -1,4 +1,4 @@
-"""Select the fitted geometry and diagnostics written with a group."""
+"""Select the fitted geometry and diagnostics written with a Mark plane."""
 
 from cloudet.data.schema import (
     circle_from_json,
@@ -9,7 +9,6 @@ from cloudet.data.schema import (
 
 
 _PLANE_FIELDS = (
-    "plane_index",
     "compute_backend",
     "normal",
     "d",
@@ -20,7 +19,6 @@ _PLANE_FIELDS = (
     "bimodal",
     "mad_sigma_mm",
     "threshold_mm",
-    "source_plane_index",
     "n_selected",
     "name",
     "inlier_indices_file",
@@ -42,7 +40,6 @@ _CIRCLE_FIELDS = (
     "threshold_mm",
     "name",
     "name_auto",
-    "support_plane_index",
     "n_selected",
     "inlier_indices_file",
     "inlier_n",
@@ -71,18 +68,14 @@ def _geometry_row(row, fields, read, write):
 
 
 def fit_summary_record(summary: dict | None) -> dict | None:
-    """Keep fit geometry and diagnostics that belong in the saved group."""
+    """Keep the fitted plane and circle fields used by a saved Mark record."""
     if not summary:
         return summary
     output = {}
-    planes = summary.get("planes")
-    if isinstance(planes, list):
-        output["planes"] = []
-        for plane in planes:
-            entry = _geometry_row(plane, _PLANE_FIELDS, plane_from_json, plane_to_json)
-            if entry is not None:
-                entry.pop("abcd", None)
-                output["planes"].append(entry)
+    plane = _geometry_row(summary.get("plane"), _PLANE_FIELDS, plane_from_json, plane_to_json)
+    if plane is not None:
+        plane.pop("abcd", None)
+    output["plane"] = plane
 
     circles = summary.get("circles")
     if isinstance(circles, list):
@@ -92,6 +85,4 @@ def fit_summary_record(summary: dict | None) -> dict | None:
             if entry is not None:
                 output["circles"].append(entry)
 
-    if not output:
-        return {key: value for key, value in summary.items() if key != "cylinders"} or None
     return output

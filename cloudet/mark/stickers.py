@@ -1,12 +1,12 @@
 """Photogrammetry stickers fitted in Cloudet as marker observations.
 
-Each scan has its own Cloudet project (one point cloud, ``groups/*.json``);
-sticker circles are fitted there as circular features (plane group → u–v
+Each scan has its own Cloudet project (one point cloud, ``planes/*.json``);
+sticker circles are fitted there as circular features (plane plane → u–v
 map → Fit marker on a rim selection or from a click (rim fits), or Detect on face;
 Φ = sticker diameter). A circle's name is the marker label: the same sticker
 should get the same name in every scan.
 
-:func:`circles_from_docs` reads the circles of one scan's group documents into
+:func:`circles_from_docs` reads the circles of one scan's plane documents into
 plain :class:`StickerCircle` records (no project paths);
 :func:`merge_stickers` puts the records of several scans into a
 :class:`MarkerSet` (class ``sticker``), naming unnamed circles by position.
@@ -124,11 +124,13 @@ class StickerCircle:
     normal: tuple[float, float, float]
     offset_mm: float | None  # h_dot
     fit_sigma_mm: float | None
-    source: str  # "<group name>/cir<index>"
+    source: str  # "<plane name>/cir<index>"
     face_xyz: tuple[float, float, float] | None = None
     offset_n: int | None = None
     offset_sigma_mm: float | None = None
     center_detect: tuple[float, float, float] | None = None  # the marker point with Detect's centre
+    plane_id: int | None = None
+    circle_index: int | None = None
 
 
 @dataclass
@@ -155,18 +157,19 @@ def circles_from_docs(
     *,
     select: Callable[[dict], bool] | None = None,
 ) -> list[StickerCircle]:
-    """The circles of a scan's group documents, as sticker circles of ``scan``.
+    """The circles of a scan's plane documents, as sticker circles of ``scan``.
 
     ``select(circle_json)`` keeps only the circles used for registration
     (default: all); see :func:`select_features`. Names given automatically in
     Cloudet (``name_auto``, e.g. S001 from feature detection) are per project,
-    so they are dropped here and matched by position instead. ``docs`` need ``name`` (or ``group_id``) and ``fit.circles`` as saved in
-    ``groups/group_*.json``. ``center`` is the :func:`marker_point`; circles
+    so they are dropped here and matched by position instead. ``docs`` need ``name`` (or ``plane_id``) and ``fit.circles`` as saved in
+    ``planes/plane_*.json``. ``center`` is the :func:`marker_point`; circles
     without one are left out.
     """
     out = []
     for doc in docs:
-        gname = str(doc.get("name", f"G{doc['group_id']}"))
+        plane_id = int(doc["plane_id"])
+        plane_name = str(doc.get("name", f"p{plane_id}"))
         for c in (doc.get("fit") or {}).get("circles") or []:
             if select is not None and not select(c):
                 continue
@@ -176,7 +179,7 @@ def circles_from_docs(
             name = c.get("name")
             name = name.strip() if isinstance(name, str) and name.strip() else None
             ci = int(c.get("circle_index", 0))
-            label = f"{gname}/cir{ci}"
+            label = f"{plane_name}/cir{ci}"
             if c.get("name_auto"):
                 name = None
             dot = c["dot"]
@@ -193,6 +196,8 @@ def circles_from_docs(
                     offset_n=int(dot["n_dot"]),
                     offset_sigma_mm=_opt_float(dot.get("height_sigma_mm")),
                     center_detect=detect_marker_point(c),
+                    plane_id=plane_id,
+                    circle_index=ci,
                 )
             )
     return out
@@ -341,9 +346,9 @@ def _name_new_stickers(circles, names, auto, P, used_names, warnings, *, match_m
         if named:
             names[i] = named[0]
             continue
-        group = [j for j in near if names[j] is not None]
-        if group:
-            names[i] = names[group[0]]
+        plane = [j for j in near if names[j] is not None]
+        if plane:
+            names[i] = names[plane[0]]
             continue
         k = 1
         while f"{prefix}{k:03d}" in used_names:
@@ -409,6 +414,8 @@ def _sticker_observation_list(circles, names, unused, sigma_mm, warnings):
                 offset_n=c.offset_n,
                 offset_sigma_mm=c.offset_sigma_mm,
                 xyz_detect=c.center_detect,
+                plane_id=c.plane_id,
+                circle_index=c.circle_index,
             )
         )
     return new, by_name, still_unused

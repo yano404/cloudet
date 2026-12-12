@@ -62,9 +62,9 @@ class MarkPage(QWidget):
         self.feedback = MarkFeedback(self.state, lambda: window.preferences.compute_backend)
         self.closed = False
         self._input_widgets = ()
-        self._group_warnings = deque()
+        self._plane_warnings = deque()
         self._work = ExitStack()
-        self._work.callback(self._group_warnings.clear)
+        self._work.callback(self._plane_warnings.clear)
         self._work.callback(self.edits.close)
         self._work.callback(self.state.set_view_listener, prepare=None, sync=None)
 
@@ -101,13 +101,13 @@ class MarkPage(QWidget):
         layout.addWidget(plot_header)
 
         self._build_point_sizes(plot_header)
-        self.browser.groups.refresh_tree()
+        self.browser.plane_tree.refresh_tree()
         self._bind_widget_input()
         writes = (self.browser.save_all_btn, self.stickers.export_button, self.settings_panel.apply_btn)
         for pane in (self, self.browser.dock, self.face.dock, self.stickers.dock):
             follow_button_colours(pane, writes=writes)
         self._bind_keys(window.keys)
-        window.view_sessions.attach_controls(window.mark_view.presentation, self, self.browser.planes.pick_point)
+        window.view_sessions.attach_controls(window.mark_view.presentation, self, self.browser.plane_actions.pick_point)
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
         window.project_state.subscribe(self._project_changed)
 
@@ -157,15 +157,15 @@ class MarkPage(QWidget):
 
     def _bind_keys(self, keys):
         keys.add("mark", {
-            "Ctrl+S": lambda: self.window().guard(self.browser.planes.save_all_groups, workspace="mark"),
-            "F": lambda: self.window().guard(self.browser.planes.fit_active_group, workspace="mark"),
-            "Backspace": lambda: self.window().guard(self.browser.groups.delete_active_selection, workspace="mark"),
+            "Ctrl+S": lambda: self.window().guard(self.browser.plane_actions.save_all_planes, workspace="mark"),
+            "F": lambda: self.window().guard(self.browser.plane_actions.fit_active_plane, workspace="mark"),
+            "Backspace": lambda: self.window().guard(self.browser.plane_tree.delete_active_selection, workspace="mark"),
             "M": self.browser.append_cb.toggle,
             "V": self.browser.solo_cb.toggle,
         })
         # The VTK interactor handles depth keys even while its canvas has focus.
         keys.add_view_keys("mark", self.window().view3d.plotter, {
-            key: lambda delta=delta: self.window().guard(lambda: self.browser.planes.cycle_pick_depth(delta), workspace="mark")
+            key: lambda delta=delta: self.window().guard(lambda: self.browser.plane_actions.cycle_pick_depth(delta), workspace="mark")
             for key, delta in (("greater", 1), (">", 1), ("less", -1), ("<", -1))
         })
 
@@ -203,7 +203,7 @@ class MarkPage(QWidget):
 
     def _edit_changed(self, change):
         with self.window().view3d.rendering_held():
-            self.browser.groups.refresh_tree()
+            self.browser.plane_tree.refresh_tree()
             self.face.show_uv_for_selection()
             self.state.view_inputs_changed()
             self.browser.sync_action_states()
@@ -211,18 +211,18 @@ class MarkPage(QWidget):
 
     def _warn_unreadable(self, count, message):
         window = self.window()
-        window.status(f"{count} unreadable group(s) kept on disk", workspace="mark")
-        self._group_warnings.append(message)
-        self.show_group_warnings()
+        window.status(f"{count} unreadable plane(s) kept on disk", workspace="mark")
+        self._plane_warnings.append(message)
+        self.show_plane_warnings()
 
-    def show_group_warnings(self):
+    def show_plane_warnings(self):
         """Deliver pending warnings outside the edit, when Mark can show them."""
-        if self._group_warnings:
-            self.window().lifetime.defer(self._deliver_group_warnings)
+        if self._plane_warnings:
+            self.window().lifetime.defer(self._deliver_plane_warnings)
 
-    def _deliver_group_warnings(self):
-        while self._group_warnings and not self.closed and self.window().workspace == "mark":
-            QMessageBox.warning(self, "Unreadable groups", self._group_warnings.popleft())
+    def _deliver_plane_warnings(self):
+        while self._plane_warnings and not self.closed and self.window().workspace == "mark":
+            QMessageBox.warning(self, "Unreadable planes", self._plane_warnings.popleft())
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if self.closed:
@@ -254,7 +254,7 @@ class MarkPage(QWidget):
 
     def _prepare_save(self, action):
         stickers = self.stickers
-        if not (self.scans.has_dirty_groups() or self.sticker_recording.export_pending):
+        if not (self.scans.has_dirty_planes() or self.sticker_recording.export_pending):
             return lambda: None
         message = f"Save Mark changes before {action}?"
         buttons = QMessageBox.Save | QMessageBox.Cancel
@@ -274,9 +274,9 @@ class MarkPage(QWidget):
 
     def _save_pending_sticker_export(self):
         stickers = self.stickers
-        if not self.sticker_recording.export_pending or self.scans.has_dirty_groups():
+        if not self.sticker_recording.export_pending or self.scans.has_dirty_planes():
             return False
-        # A retry uses the groups already committed to disk.
+        # A retry uses the planes already committed to disk.
         stickers.save_all_scans()
         return True
 

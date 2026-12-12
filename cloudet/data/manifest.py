@@ -1,4 +1,4 @@
-"""Read and write the source cloud and group count for a scan project."""
+"""Read and write the source cloud and plane count for a scan project."""
 
 from __future__ import annotations
 
@@ -24,9 +24,9 @@ def save_manifest(
     project_dir: str | Path,
     source: SourceInfo,
     detection: PickParams,
-    n_groups: int,
+    n_planes: int,
 ) -> Path:
-    """Record the source point file, detection settings and number of groups."""
+    """Record the source point file, detection settings and number of planes."""
     path = Path(project_dir) / "manifest.json"
     kind = MANIFEST
     doc = {
@@ -34,7 +34,7 @@ def save_manifest(
         "units": "mm",
         "source": asdict(source),
         "detection": asdict(detection),
-        "n_groups": n_groups,
+        "n_planes": n_planes,
         "software": {"cloudet": cloudet.__version__},
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

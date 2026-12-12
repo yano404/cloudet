@@ -104,12 +104,12 @@ def test_opening_a_marker_row_focuses_its_circle(mark_window):
     page.scans.open_cloud_now("scan_2")
     circle = {"circle_index": 0, "name": "Test sticker", "center": [20, 20, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "reasons": ["circular_feature"]}
-    group_id = mark_window.project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
+    plane_id = mark_window.project_state.mark.add_plane([0, 1, 2], fit={"circles": [circle]})
     table = page.stickers.table
     row = next(row for row in range(table.rowCount()) if table.item(row, 2).text() == "Test sticker")
     assert not table.isRowHidden(row)
     table.cellDoubleClicked.emit(row, 2)
-    assert (page.edits.active_group_id, page.edits.focus_kind, page.edits.circle_index) == (group_id, "circle", 0)
+    assert (page.edits.active_plane_id, page.edits.focus_kind, page.edits.circle_index) == (plane_id, "circle", 0)
 
 
 @pytest.mark.parametrize("binary", [True, False])
@@ -139,7 +139,7 @@ def test_save_shortcut_follows_mark_workspace(mark_window, qtbot, monkeypatch):
     window = mark_window
     host = window.mark_page
     calls = []
-    monkeypatch.setattr(host.browser.planes, "save_all_groups", lambda: calls.append("save"))
+    monkeypatch.setattr(host.browser.plane_actions, "save_all_planes", lambda: calls.append("save"))
     window.activateWindow()
     for count, widget in enumerate((host.window().view3d.plotter, host.browser.tree), 1):
         widget.setFocus()
@@ -178,7 +178,7 @@ def test_mark_view_menu_reopens_the_markers_dock(mark_window):
     window = mark_window
     assert [action.text() for action in window.view_controls.menu.actions()
             if action.isEnabled() and not action.isSeparator()] == [
-        "Hide Browser Pane", "Hide Face Pane", "Hide Markers of this scan Pane", "Reset Workspace Layout",
+        "Hide Browser Pane", "Hide Plane Pane", "Hide Markers of this scan Pane", "Reset Workspace Layout",
     ]
     action = window.view_controls.actions["mark_markers"]
     assert action.text() == "Hide Markers of this scan Pane"
@@ -283,7 +283,7 @@ def cancelled_mark_exit(mark_window, monkeypatch):
     monkeypatch.setattr(window.dialogs, "run", reply)
     window.set_workspace("register")
     window.set_workspace("mark")
-    window.project_state.mark.add_group([0, 1, 2], name="to discard")
+    window.project_state.mark.add_plane([0, 1, 2], name="to discard")
     window.ws_buttons["register"].click()
     return window, prompts
 
@@ -292,7 +292,7 @@ def test_cancelling_the_prompt_leaves_mark_active(cancelled_mark_exit):
     window, prompts = cancelled_mark_exit
     assert prompts == ["Save Mark changes before leaving?"]
     assert window.workspace == "mark" and window.ws_buttons["mark"].isChecked()
-    assert window.mark_page.scans.has_dirty_groups()
+    assert window.mark_page.scans.has_dirty_planes()
 
 
 @pytest.fixture
@@ -304,8 +304,8 @@ def discarded_mark_exit(cancelled_mark_exit):
 
 def test_discarding_the_mark_edits_allows_register(discarded_mark_exit):
     window, _ = discarded_mark_exit
-    assert window.workspace == "register" and not window.mark_page.scans.has_dirty_groups()
-    assert not window.mark_page.edits.groups
+    assert window.workspace == "register" and not window.mark_page.scans.has_dirty_planes()
+    assert not window.mark_page.edits.planes
 
 
 @pytest.fixture
@@ -315,7 +315,7 @@ def sticker_saved_on_leaving_mark(discarded_mark_exit):
     circle = {"circle_index": 0, "name": "SAVED_MARK", "center": [20, 20, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "status": "ok", "reasons": ["circular_feature"],
               "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
-    window.project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
+    window.project_state.mark.add_plane([0, 1, 2], fit={"circles": [circle]})
     window.set_workspace("register")
     assert prompts == ["Save Mark changes before leaving?"] * 3
     return window
@@ -325,7 +325,7 @@ def test_register_reads_the_sticker_saved_on_exit(sticker_saved_on_leaving_mark)
     from cloudet.data.markers import load_markers
 
     window = sticker_saved_on_leaving_mark
-    assert not window.mark_page.scans.has_dirty_groups()
+    assert not window.mark_page.scans.has_dirty_planes()
     markers = load_markers(window.project_state.view.root)
     assert any(row.marker == "SAVED_MARK" and row.kind == "sticker" for row in markers.observations)
     observations = window.register_panes.table

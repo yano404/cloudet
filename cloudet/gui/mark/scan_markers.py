@@ -103,7 +103,7 @@ class ScanMarkers:
         return [o for o in ms.observations if o.scan == sid and o.kind == "cone"]
 
     def count(self, sid: str) -> int:
-        """Register: stickers in groups + cones in markers.json. Measure: groups."""
+        """Register: stickers in planes + cones in markers.json. Measure: planes."""
         summaries = self.page.window().project_state.mark.summaries(sid)
         n_stickers = sum(len(g.entities("circle")) for g in summaries)
         return n_stickers + len(self._cone_observations(sid))

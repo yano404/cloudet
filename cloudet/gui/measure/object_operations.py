@@ -4,7 +4,7 @@ from functools import partial
 
 from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_destination, ask_mark_faces, ask_new_face, ask_text, face_options
+from cloudet.gui.common.object_dialogs import ask_destination, ask_mark_planes, ask_new_face, ask_text, face_options
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.mark_assignments import apply_mark_choices, read_mark_choices
 from cloudet.register.object_edits import edit_objects
@@ -19,7 +19,7 @@ class ObjectOperations:
         self.window = page.window
         self.selection = None
         for button, action in ((page.browser.new_object, self.new_object), (page.next_pick.new_face, self.new_face),
-                               (page.browser.move, self.move), (page.next_pick.mark_faces, self.mark_faces)):
+                               (page.browser.move, self.move), (page.next_pick.mark_planes, self.mark_planes)):
             button.clicked.connect(lambda _checked=False, command=action: self.window.guard(command, workspace="measure"))
 
     def select(self, selection):
@@ -28,7 +28,7 @@ class ObjectOperations:
         editable = not self.window.files.read_only
         self.page.browser.new_object.setEnabled(editable)
         self.page.next_pick.new_face.setEnabled(editable)
-        self.page.next_pick.mark_faces.setEnabled(editable)
+        self.page.next_pick.mark_planes.setEnabled(editable)
         self.page.browser.move.setEnabled(editable and bool(selection) and selection[0] in
                                           ("face", "source", "photogrammetry"))
 
@@ -78,8 +78,8 @@ class ObjectOperations:
         self.page.run_edit("Moving the sources …", self._edit_steps(
             root, edit, f"Sources moved to {destination.label}.", selected=target, refit=True))
 
-    def mark_faces(self):
-        """Open the same Mark face choices as Register and measure the accepted assignment."""
+    def mark_planes(self):
+        """Open the same Mark plane choices as Register and measure the accepted assignment."""
         view = self.window.project_state.view
         self.page.run_edit("Reading the Mark planes …", self._mark_steps(view.root, view.settings.rules))
 
@@ -93,16 +93,16 @@ class ObjectOperations:
 
     def _mark_steps(self, root, rules):
         selection = yield partial(read_mark_choices, root, rules)
-        choices = ask_mark_faces(self.window, selection)
+        choices = ask_mark_planes(self.window, selection)
         if choices is None:
-            self.window.status("Mark face choices kept.", workspace="measure")
+            self.window.status("Mark plane choices kept.", workspace="measure")
             return
         changed = sum(choice != selection.previous.get(key) for key, choice in choices.items())
         if not changed:
-            self.window.status("Mark face choices unchanged.", workspace="measure")
+            self.window.status("Mark plane choices unchanged.", workspace="measure")
             return
         edit = partial(apply_mark_choices, root, rules, selection, choices)
-        yield from self._edit_steps(root, edit, f"Changed {changed} Mark face assignments.", refit=True)
+        yield from self._edit_steps(root, edit, f"Changed {changed} Mark plane assignments.", refit=True)
 
     def _edit_steps(self, root, edit, message, *, selected=None, route_to=None, refit=False):
         try:

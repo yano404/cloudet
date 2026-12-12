@@ -197,7 +197,7 @@ def test_migration_reads_groups_from_the_scan_folder(tmp_path):
         {"id": "a", "cloud": "a.ply", "fixed": True}]}))
     paths = [tmp_path / folder / "a" / "groups" / "group_000.json" for folder in ("scans", "measure")]
     old = json.dumps({"group_id": 0, "fit": {"planes": [
-        {"plane_index": 0, "abcd": [0.0, 0.0, 1.0, -2.0]}]}})
+        {"abcd": [0.0, 0.0, 1.0, -2.0]}]}})
     for path in paths:
         path.parent.mkdir(parents=True)
         path.write_text(old)
@@ -218,7 +218,7 @@ def project_with_unreadable_group(tmp_path):
     readable.parent.mkdir(parents=True)
     unreadable.parent.mkdir(parents=True)
     readable.write_text(json.dumps({"group_id": 0, "fit": {"planes": [
-        {"plane_index": 0, "abcd": [0.0, 0.0, 1.0, -2.0]}]}}))
+        {"abcd": [0.0, 0.0, 1.0, -2.0]}]}}))
     unreadable.write_text("{\n broken")
     markers = markers_path(tmp_path)
     markers.parent.mkdir()

@@ -7,11 +7,11 @@ import pytest
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.picking import PickParams, pick_plane_region
-from cloudet.data.group.files import scan_group_files
-from cloudet.data.group.storage import load_group_indices
+from cloudet.data.mark_planes.files import scan_plane_files
+from cloudet.data.mark_planes.storage import load_plane_indices
 from cloudet.data.manifest import SourceInfo, load_manifest, save_manifest
 from cloudet.data.settings import CloudetSettings, load_settings, save_settings
-from support import load_inlier_indices, save_group
+from support import load_inlier_indices, save_plane
 from support import read_project_json
 
 SIGMA = 0.03
@@ -245,21 +245,21 @@ def test_project_roundtrip(tmp_path):
     indices = rng.choice(100_000, size=5_000, replace=False).astype(np.int64)
     params = PickParams(accumulate_threshold_mm=2.5)
 
-    save_group(
+    save_plane(
         tmp_path, 0, "TopFace", pts, indices,
         coarse_plane=[0, 0, 1, -5], clicked=[1, 2, 3],
         color=[0.9, 0.25, 0.25], detection=params,
-        fit_summary={"status": "ok", "mad_sigma_mm": 0.031},
+        fit_summary={"plane": {"normal": [0, 0, 1], "d": 0, "status": "ok", "mad_sigma_mm": 0.031}},
     )
     save_manifest(
         tmp_path, SourceInfo(path="/data/scan.ply", n_points=100_000), params, n_groups=1
     )
 
-    (g,), bad = scan_group_files(tmp_path)
+    (g,), bad = scan_plane_files(tmp_path)
     assert not bad and g.doc["name"] == "TopFace"
     assert np.array_equal(read_ply_xyz(g.ply), pts)
 
-    idx = load_group_indices(tmp_path, 0)
+    idx = load_plane_indices(tmp_path, 0)
     assert np.array_equal(idx, indices)
 
     m = load_manifest(tmp_path)
@@ -268,116 +268,38 @@ def test_project_roundtrip(tmp_path):
     assert m["detection"]["accumulate_threshold_mm"] == 2.5
 
     # detection params are baked into the group json too
-    doc = read_project_json(tmp_path / "groups" / "group_000.json")
+    doc = read_project_json(tmp_path / "planes" / "plane_000.json")
     assert doc["detection"]["accumulate_threshold_mm"] == 2.5
-    assert doc["fit"]["status"] == "ok"
+    assert doc["fit"]["plane"]["status"] == "ok"
 
 
 def test_plane_inlier_indices_roundtrip(tmp_path):
-    rng = np.random.default_rng(4)
-    pts = rng.uniform(-10, 10, size=(200, 3))
-    group_idx = np.arange(1000, 1200, dtype=np.int64)
-    local0 = np.array([3, 7, 11, 19], dtype=np.int64)
-    local1 = np.array([20, 21, 22], dtype=np.int64)
-    params = PickParams()
-    save_group(
-        tmp_path,
-        2,
-        "Face",
-        pts,
-        group_idx,
-        coarse_plane=[0, 0, 1, 0],
-        clicked=[0, 0, 0],
-        detection=params,
-        fit_summary={
-            "planes": [
-                {
-                    "plane_index": 0,
-                    "abcd": [0.0, 0.0, 1.0, 0.0],
-                    "n_points": 4,
-                    "status": "ok",
-                    "reasons": [],
-                    "bimodal": False,
-                    "mad_sigma_mm": 0.03,
-                    "threshold_mm": 0.15,
-                    "inlier_local": local0,
-                },
-                {
-                    "plane_index": 1,
-                    "abcd": [1.0, 0.0, 0.0, -1.0],
-                    "n_points": 3,
-                    "status": "ok",
-                    "reasons": ["selection_refit"],
-                    "source_plane_index": 0,
-                    "n_selected": 8,
-                    "inlier_local": local1,
-                },
-            ]
-        },
-    )
-    src0 = load_inlier_indices(tmp_path, 2, "planes", 0)
-    src1 = load_inlier_indices(tmp_path, 2, "planes", 1)
-    assert src0 is not None and src1 is not None
-    assert np.array_equal(src0, group_idx[local0])
-    assert np.array_equal(src1, group_idx[local1])
-    doc = read_project_json(tmp_path / "groups" / "group_002.json")
-    p0, p1 = doc["fit"]["planes"]
-    assert p0["inlier_indices_file"] == "group_002_s1_p0_indices.npy"
-    assert p1["inlier_indices_file"] == "group_002_s1_p1_indices.npy"
-    assert p0["inlier_n"] == 4
-    assert p1["inlier_n"] == 3
-    assert "inlier_local" not in p0
-    assert "inlier_source" not in p0
+    points = np.random.default_rng(4).uniform(-10, 10, size=(200, 3))
+    source = np.arange(1000, 1200, dtype=np.int64)
+    local = np.array([3, 7, 11, 19], dtype=np.int64)
+    geometry = {"normal": [0, 0, 1], "d": 0, "inlier_local": local}
+    first = save_plane(tmp_path, 2, "face", points, source, None, None, fit_summary={"plane": geometry})
+    np.testing.assert_array_equal(load_inlier_indices(tmp_path, 2, "plane", 0), source[local])
+    entry = read_project_json(first)["fit"]["plane"]
+    assert entry["inlier_n"] == len(local)
+    assert "inlier_local" not in entry
 
-    # Drop p1 and re-save: leftover p1 npy is removed.
-    save_group(
-        tmp_path,
-        2,
-        "Face",
-        pts,
-        group_idx,
-        coarse_plane=[0, 0, 1, 0],
-        clicked=[0, 0, 0],
-        detection=params,
-        fit_summary={"planes": [doc["fit"]["planes"][0] | {"inlier_source": src0}]},
-    )
-    doc2 = read_project_json(tmp_path / "groups" / "group_002.json")
-    assert len(doc2["fit"]["planes"]) == 1
-    assert doc2["fit"]["planes"][0]["inlier_indices_file"] == "group_002_s2_p0_indices.npy"
-    left = sorted(p.name for p in (tmp_path / "groups").glob("group_002_*p*_indices.npy"))
-    assert left == ["group_002_s2_p0_indices.npy"]
+
+def test_saving_replaced_plane_cleans_previous_inliers(tmp_path):
+    points = np.random.default_rng(4).uniform(-10, 10, size=(200, 3))
+    source = np.arange(len(points))
+    geometry = {"normal": [0, 0, 1], "d": 0, "inlier_local": np.arange(5)}
+    path = save_plane(tmp_path, 2, "face", points, source, None, None, fit_summary={"plane": geometry})
+    attachment = path.parent / read_project_json(path)["fit"]["plane"]["inlier_indices_file"]
+    save_plane(tmp_path, 2, "face", points, source, None, None, fit_summary={"plane": {**geometry, "d": 1}})
+    assert not attachment.exists()
+    assert read_project_json(path)["fit"]["plane"]["d"] == 1
 
 
 def test_plane_name_roundtrip(tmp_path):
-    rng = np.random.default_rng(5)
-    pts = rng.uniform(-1, 1, size=(20, 3))
-    idx = np.arange(20, dtype=np.int64)
-    save_group(
-        tmp_path,
-        0,
-        "G0",
-        pts,
-        idx,
-        coarse_plane=[0, 0, 1, 0],
-        clicked=[0, 0, 0],
-        detection=PickParams(),
-        fit_summary={
-            "planes": [{
-                "plane_index": 1,
-                "name": "front",
-                "abcd": [0.0, 0.0, 1.0, 0.0],
-                "n_points": 20,
-                "status": "ok",
-                "reasons": [],
-                "bimodal": False,
-                "mad_sigma_mm": 0.02,
-                "threshold_mm": 0.1,
-            }]
-        },
-    )
-    doc = read_project_json(tmp_path / "groups" / "group_000.json")
-    assert doc["fit"]["planes"][0]["name"] == "front"
-    assert doc["fit"]["planes"][0]["plane_index"] == 1
+    points = np.random.default_rng(5).uniform(-1, 1, size=(20, 3))
+    path = save_plane(tmp_path, 0, "front", points, np.arange(len(points)), None, None)
+    assert read_project_json(path)["name"] == "front"
 
 
 @pytest.fixture

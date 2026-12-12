@@ -7,7 +7,7 @@ import pytest
 
 from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import RaySurface, collect_pick, find_ray_surfaces
-from support import save_group
+from support import save_plane
 from survey_testbed import fixed_adjustment, placed_scan_project
 
 
@@ -94,10 +94,10 @@ def test_a_pick_over_a_marked_face_does_not_duplicate_it(two_scans):
     project, display = two_scans
     picked = _pick(project, display)
     rows = picked.face.index
-    plane = {"plane_index": 0, "normal": [0., 0., 1.], "d": 0., "n_points": len(rows),
+    plane = {"normal": [0., 0., 1.], "d": 0., "n_points": len(rows),
              "inlier_local": np.arange(len(rows))}
-    save_group(project / "scans" / "first", 1, "Panel", display["first"][rows], rows,
-               None, None, fit_summary={"planes": [plane]})
+    save_plane(project / "scans" / "first", 1, "Panel", display["first"][rows], rows,
+               None, None, fit_summary={"plane": plane})
 
     assignment = save_pick(project, picked)
 

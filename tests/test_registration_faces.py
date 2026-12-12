@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from cloudet.data.settings import RegistrationParams
-from support import save_group
+from support import save_plane
 from support import read_project_json
 from cloudet.register.fitted_face_inputs import load_face_planes
 from cloudet.register.saved_plane_review import evaluate_faces
@@ -28,7 +28,7 @@ def _face(rng, centre, u, v, size=(200.0, 100.0), n=4000, noise=0.03):
     nrm = np.cross(u, v)
     a = rng.uniform(-0.5, 0.5, (n, 2)) * size
     pts = np.asarray(centre) + a[:, :1] * u + a[:, 1:] * v + rng.normal(0, noise, (n, 1)) * nrm
-    return pts, {"plane_index": 0, "normal": nrm.tolist(), "d": float(-nrm @ np.asarray(centre)),
+    return pts, {"normal": nrm.tolist(), "d": float(-nrm @ np.asarray(centre)),
                  "n_points": n, "status": "ok", "mad_sigma_mm": noise, "threshold_mm": 0.1,
                  "inlier_local": np.arange(n)}
 
@@ -50,16 +50,16 @@ def _project(tmp_path, *, photo=False):
     for sid, items in faces.items():
         for gid, (c, u, v) in enumerate(items):
             pts, plane = _face(rng, c, u, v)
-            save_group(scan_dir(root, sid), gid, f"F_{sid}{gid + 1}", points=pts, indices=np.arange(len(pts)) + 10 * gid,
-                       coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
+            save_plane(scan_dir(root, sid), gid, f"F_{sid}{gid + 1}", points=pts, indices=np.arange(len(pts)) + 10 * gid,
+                       coarse_plane=None, clicked=None, fit_summary={"plane": plane})
     return root
 
 
 def test_face_planes_are_read_from_saved_scan_groups(tmp_path):
     root = _project(tmp_path)
     planes = load_face_planes(root)
-    assert sorted(p.label for p in planes) == ["a/F_a1/p0", "a/F_a2/p0", "b/F_b1/p0", "c/F_c1/p0"]
-    p = next(p for p in planes if p.label == "a/F_a1/p0")
+    assert sorted(p.label for p in planes) == ["a/F_a1", "a/F_a2", "b/F_b1", "c/F_c1"]
+    p = next(p for p in planes if p.label == "a/F_a1")
     np.testing.assert_allclose(p.center, [300.0, 1000.0, 700.0], atol=3.0)
     assert p.corners.shape == (4, 3) and p.n_points == 4000 and p.sigma_point_mm == pytest.approx(0.03)
     assert np.ptp(p.corners[:, 0]) == pytest.approx(200.0, rel=0.1)
@@ -70,7 +70,7 @@ def test_a_pair_in_one_scan_has_no_scan_connection_term_but_keeps_the_surface_er
     however many points they have."""
     root = _project(tmp_path)
     res = evaluate_faces(root, params=PARAMS)
-    pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1/p0", "a/F_a2/p0"})
+    pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1", "a/F_a2"})
     assert pair.same_scan and pair.pose_um == pytest.approx(0.0, abs=1e-6)
     delta = PARAMS.face_sigma_mm
     assert pair.fit_um >= np.sqrt(2) * delta * 1e3 * 0.999          # two faces, surface error each, not reduced by N
@@ -81,12 +81,12 @@ def test_a_pair_in_one_scan_has_no_scan_connection_term_but_keeps_the_surface_er
 def test_a_pair_across_scans_has_a_scan_connection_term_evaluated_at_the_worst_corner(tmp_path):
     root = _project(tmp_path)
     res = evaluate_faces(root, params=PARAMS)
-    pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1/p0", "c/F_c1/p0"})
+    pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1", "c/F_c1"})
     assert not pair.same_scan and pair.pose_um > 0
     assert pair.sigma_um == pytest.approx(np.hypot(pair.pose_um, pair.fit_um), rel=1e-6)
     assert pair.worst_point in ("centre", "corner 1", "corner 2", "corner 3", "corner 4")
     centre_only = evaluate_faces(root, params=PARAMS, corners=False)
-    same = next(r for r in centre_only.pairs if {r.a, r.b} == {"a/F_a1/p0", "c/F_c1/p0"})
+    same = next(r for r in centre_only.pairs if {r.a, r.b} == {"a/F_a1", "c/F_c1"})
     assert pair.pose_um >= same.pose_um - 1e-9
 
 
@@ -105,7 +105,7 @@ def test_the_photogrammetry_share_of_the_scan_connection(tmp_path):
     connection (the difference from a perfect photogrammetry) is split out."""
     root = _project(tmp_path, photo=True)
     res = evaluate_faces(root, params=PARAMS)
-    pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1/p0", "c/F_c1/p0"})
+    pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1", "c/F_c1"})
     assert pair.photo_um is not None and 0 < pair.photo_um <= pair.pose_um + 1e-9
     no_photo = evaluate_faces(root, params=replace(PARAMS, use_photogrammetry=False))
     assert all(r.photo_um is None for r in no_photo.pairs)
@@ -129,7 +129,7 @@ def test_cli_evaluates_the_faces(tmp_path, capsys):
     out = tmp_path / "faces.json"
     assert main(["evaluate-faces", str(root), "--limit-um", "1", "--json", str(out)]) == 0
     text = capsys.readouterr().out
-    assert "4 faces" in text and "6 pairs" in text and "a/F_a1/p0" in text
+    assert "4 faces" in text and "6 pairs" in text and "a/F_a1" in text
     exported = json.loads(out.read_text())
     assert exported["format"] == "cloudet.export.face_evaluation"
     doc = exported["body"]
@@ -218,10 +218,10 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
         c = pts.mean(axis=0)
         _, _, vt = np.linalg.svd(pts - c, full_matrices=False)
         n = vt[2]
-        plane = {"plane_index": 0, "normal": n.tolist(), "d": float(-n @ c), "n_points": len(pts), "status": "ok",
+        plane = {"normal": n.tolist(), "d": float(-n @ c), "n_points": len(pts), "status": "ok",
                  "mad_sigma_mm": 0.03, "threshold_mm": 0.1, "inlier_local": np.arange(len(pts))}
-        save_group(scan_dir(root, sid), gid[sid], name, points=pts, indices=np.arange(len(pts)),
-                   coarse_plane=None, clicked=None, fit_summary={"planes": [plane]})
+        save_plane(scan_dir(root, sid), gid[sid], name, points=pts, indices=np.arange(len(pts)),
+                   coarse_plane=None, clicked=None, fit_summary={"plane": plane})
         gid[sid] += 1
 
     def frame(rng):
@@ -238,7 +238,7 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
             save(sid, (lp - [100.0, 50.0, 0.0]) @ R.T + t, f"F{k}")
     for k in range(20):
         R, t = frame(rng)
-        save("a", (_bumpy_face(rng, delta_regions) - [100.0, 50.0, 0.0]) @ R.T + t, f"G{k}")
+        save("a", (_bumpy_face(rng, delta_regions) - [100.0, 50.0, 0.0]) @ R.T + t, f"p{k}")
     return root
 
 
@@ -262,7 +262,7 @@ def test_delta_from_regions_in_one_scan(surface_error_estimate):
     estimate = surface_error_estimate
     single = [region for region in estimate.regions if region.single_scan]
     assert len(single) == 20
-    assert all(region.face.split("/")[1].startswith("G") for region in single)
+    assert all(region.face.split("/")[1].startswith("p") for region in single)
     assert estimate.single_delta_um == pytest.approx(80.0, rel=0.12)  # K − 3 dof
 
 
@@ -298,7 +298,7 @@ def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypa
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.0, n_faces=6)  # 6 faces: the edge's 6 dof
     params = replace(PARAMS, icp_shared_sigma_mm=0.0, use_edges=True)
     T = load_transforms(root)
-    planes = {(p.scan, p.group): p for p in load_face_planes(root)}
+    planes = {(p.scan, p.plane): p for p in load_face_planes(root)}
     T0 = np.linalg.inv(T["b"]) @ T["a"]                    # a's frame -> b's frame
     rows, rhs = [], []
     for (sid, g), pa in planes.items():
@@ -335,9 +335,9 @@ def estimate_missing_face_inliers(tmp_path):
     from cloudet.register.surface_error import estimate_delta
 
     root = _delta_project(tmp_path, delta_faces=0.0, delta_regions=0.05, n_faces=2)
-    face_file = next((scan_dir(root, "a") / "groups").glob("group_*.json"))
+    face_file = next((scan_dir(root, "a") / "planes").glob("plane_*.json"))
     document = read_project_json(face_file)
-    for plane in document["fit"]["planes"]:
+    for plane in (document["fit"]["plane"],):
         plane.pop("inlier_indices_file", None)
     face_file.write_text(json.dumps(document))
     return estimate_delta(root, max_gap_mm=3.0)

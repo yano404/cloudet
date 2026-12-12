@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 WORKSPACES = ("mark", "register", "measure")
 PANE_TITLES = {
-    "mark": {"mark_browser": "Browser", "mark_face": "Face", "mark_markers": "Markers of this scan"},
+    "mark": {"mark_browser": "Browser", "mark_face": "Plane", "mark_markers": "Markers of this scan"},
     "register": {"browser": "Browser", "observations": "Observations", "review": "Review",
                  "precheck": "Pre-check", "compare": "Compare", "registration": "Registration"},
     "measure": {"measure_browser": "Browser", "measure_card": "Measure", "measure_residuals": "Residuals",

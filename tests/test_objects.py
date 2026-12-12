@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.register.assign import MarkFace
+from cloudet.register.assign import MarkPlane
 from cloudet.measure.pick_routing import PickInfo, add_pick, route_pick
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
@@ -202,13 +202,13 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     from cloudet.cli import main
     from cloudet.data.layout import scan_dir
     from cloudet.data.scans import Scan, ScanSet, save_scans
-    from support import save_group
+    from support import save_plane
 
     root = tmp_path
     save_scans(root, ScanSet([Scan("a", "scan.ply", fixed=True)]))
     points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
-    save_group(scan_dir(root, "a"), 0, "floor", points, None, None, None,
-               fit_summary={"planes": [{"plane_index": 0, "normal": [0, 0, 1], "d": 0, "status": "ok"}]})
+    save_plane(scan_dir(root, "a"), 0, "floor", points, None, None, None,
+               fit_summary={"plane": {"normal": [0, 0, 1], "d": 0, "status": "ok"}})
     csv = tmp_path / "photo.csv"
     csv.write_text("name,x,y,z,sx,sy,sz\n" + "".join(f"{n},{x:.3f},{y:.3f},{z:.3f},0.1,0.1,0.1\n"
                                                     for n, (x, y, z) in named_photo_points().items()))
@@ -221,7 +221,7 @@ def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "== Objects › faces › sources" in out and "Objects: none saved" in out
     assert "Block One  [BL1]" not in out
-    assert "== Mark faces:" in out and "== Solutions" in out and "no solution record" in out
+    assert "== Mark planes:" in out and "== Solutions" in out and "no solution record" in out
     assert state() == before  # no file written, changed or touched
 
 

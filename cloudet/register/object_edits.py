@@ -59,12 +59,12 @@ def apply_marker_rows(root, rows, *, at=None):
 
 def save_mark_assignments(root, marks, before, assignments, *, at=None):
     """Save changes to the Mark sources of these planes, preserving all other sources."""
-    from cloudet.register.assign import assign_mark_faces
+    from cloudet.register.assign import assign_mark_planes
 
     with project_writer(root):
         objs = load_objects(root) or Objects()
-        if assign_mark_faces(objs, marks).given != before:
-            raise ValueError("Mark face assignments changed while the table was open. Open Mark faces… again.")
+        if assign_mark_planes(objs, marks).given != before:
+            raise ValueError("Mark plane assignments changed while the table was open. Open Mark planes… again.")
         by_key = {mark.key: mark for mark in marks}
         changes = {key: face for key, face in assignments.items() if face != before.get(key)}
         for key, fid in changes.items():
@@ -73,9 +73,9 @@ def save_mark_assignments(root, marks, before, assignments, *, at=None):
                 source_face = objs.face(before[key])
                 source_face.sources = [s for s in source_face.sources if s.mark_key != key]
             if fid is not None:
-                objs.face(fid).sources.append(Source("mark", mark.scan, mark.group_id, mark.plane_index,
-                                                    group=mark.group or None, fingerprint=mark.fingerprint))
-            objs.edits.append({"at": at or edit_timestamp(), "op": "assign Mark face", "target": list(key),
+                objs.face(fid).sources.append(Source("mark", mark.scan, mark.plane_id,
+                                                    plane=mark.plane or None, fingerprint=mark.fingerprint))
+            objs.edits.append({"at": at or edit_timestamp(), "op": "assign Mark plane", "target": list(key),
                                "before": before.get(key), "after": fid})
         if changes:
             save_objects(root, objs)

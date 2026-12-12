@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -11,7 +10,7 @@ import numpy as np
 
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.files import capture_reads, content_digest
-from cloudet.register.assign import MarkFace, assign_mark_faces, mark_sources
+from cloudet.register.assign import MarkPlane, assign_mark_planes, mark_sources
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects
 from cloudet.data.references import load_references
@@ -19,11 +18,10 @@ from cloudet.data.reference_tables import import_table
 from cloudet.data.input_versions import INPUTS, input_versions
 from cloudet.data.solutions import check_solution, load_solutions
 
-__all__ = ["ObjectReportInputs", "object_report_inputs", "register_groups"]
+__all__ = ["ObjectReportInputs", "object_report_inputs", "register_planes"]
 
 from cloudet.data.rules import RuleValues
 from cloudet.data.formats import TRANSFORMS, load_payload
-_NOTE = re.compile(r"^(?P<group>.+)/cir(?P<k>\d+)$")
 
 
 @dataclass
@@ -36,7 +34,7 @@ class ObjectReportInputs:
     objects: Objects
     made_now: bool  # True when objects.json has not been created
     notes: list = field(default_factory=list)  # making the objects
-    marks: list = field(default_factory=list)  # MarkFace
+    marks: list = field(default_factory=list)  # MarkPlane
     assignment: object = None
     mark_sources: dict = field(default_factory=dict)
     references: object = None
@@ -61,77 +59,73 @@ def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
         "registration/photogrammetry.json"
 
 
-def register_groups(root: Path, *, group_ids=None, scans=None):
-    """Read the enabled scans' Register groups without recovering or saving files."""
-    from cloudet.data.group.files import scan_groups_folder
+def register_planes(root: Path, *, plane_ids=None, scans=None):
+    """Read the fitted planes of the enabled scans without recovering files."""
     from cloudet.data.layout import scan_dir
+    from cloudet.data.mark_planes.files import scan_planes_folder
+    from cloudet.data.mark_planes.paths import planes_dir
     from cloudet.data.scans import load_scans
 
     scans = load_scans(root) if scans is None else scans
     for scan in scans.enabled() if scans is not None else ():
-        if group_ids is not None and scan.id not in group_ids:
+        if plane_ids is not None and scan.id not in plane_ids:
             continue
-        requested = None if group_ids is None else group_ids[scan.id]
-        found, _bad = scan_groups_folder(scan_dir(root, scan.id) / "groups", group_ids=requested)
-        yield from ((scan.id, group) for group in found)
+        requested = None if plane_ids is None else plane_ids[scan.id]
+        found, _bad = scan_planes_folder(planes_dir(scan_dir(root, scan.id)), plane_ids=requested)
+        yield from ((scan.id, plane) for plane in found)
 
 
-def mark_faces(root: Path, *, values=None) -> list[MarkFace]:
-    """Each Register group's plane with its stickers: the group's circles on that plane (within 3 mm and 10°;
-    a circle on none of its planes is left out), the sticker names markers.json gives them (scan, "group/cirK"),
-    and the photogrammetry names matched to those stickers."""
+def mark_planes(root: Path, *, values=None) -> list[MarkPlane]:
+    """List the marked planes and their named markers and photogrammetry points."""
     from cloudet.data.markers import load_markers
     from cloudet.data.photo_matches import load_matches
 
-    return _faces_in_register_groups(register_groups(root), load_markers(root), load_matches(root),
-                                     values or RuleValues())
+    return _planes_with_markers(register_planes(root), load_markers(root), load_matches(root),
+                                values or RuleValues())
 
 
-def assigned_mark_faces(root, groups_by_scan, scans, markers, matches, values):
-    """Resolve the groups referred to by saved object faces."""
-    if not groups_by_scan:
+def assigned_mark_planes(root, planes_by_scan, scans, markers, matches, values):
+    """Resolve only the marked planes referred to by saved object faces."""
+    if not planes_by_scan:
         return []
-    groups = register_groups(root, group_ids=groups_by_scan, scans=scans)
-    return _faces_in_register_groups(groups, markers, matches, values)
+    planes = register_planes(root, plane_ids=planes_by_scan, scans=scans)
+    return _planes_with_markers(planes, markers, matches, values)
 
 
-def _faces_in_register_groups(groups, markers, matches, rules):
-    marker_of = {}
-    for o in markers.observations if markers is not None else ():
-        m = _NOTE.match(o.note or "")
-        if o.kind == "sticker" and m:
-            marker_of[(o.scan, m.group("group"), int(m.group("k")))] = o.marker
-    photo_of = {} if matches is None else {p.marker: p.photo for p in matches.used_pairs()}
+def _planes_with_markers(planes, markers, matches, rules):
+    marker_of = {(row.scan, row.plane_id, row.circle_index): row.marker
+                 for row in (markers.observations if markers is not None else ())
+                 if row.kind == "sticker" and row.plane_id is not None and row.circle_index is not None}
+    photo_of = {} if matches is None else {pair.marker: pair.photo for pair in matches.used_pairs()}
+    with capture_reads() as records:
+        saved = list(planes)
     out = []
-    with capture_reads() as group_records:
-        saved_groups = list(groups)
-    for sid, g in saved_groups:
-        doc = g.doc
-        gname = str(doc.get("name", f"G{doc.get('group_id')}"))
-        planes = (doc.get("fit") or {}).get("planes") or []
-        circles = (doc.get("fit") or {}).get("circles") or []
-        on = {int(p.get("plane_index", i)): [] for i, p in enumerate(planes)}
-        for c in circles:
-            if c.get("center") is None:
-                continue
-            x = np.asarray(c["center"], float)
-            nc = np.asarray(c.get("normal") or [0, 0, 1], float)
-            best = None
-            for i, p in enumerate(planes):
-                n = np.asarray(p["normal"], float)
-                n = n / np.linalg.norm(n)
-                d = abs(float(n @ x + float(p["d"])))
-                a = float(np.degrees(np.arccos(min(1.0, abs(float(n @ nc) / np.linalg.norm(nc))))))
-                if d <= rules.circle_plane_mm and a <= rules.circle_plane_deg and (best is None or d < best[0]):
-                    best = (d, int(p.get("plane_index", i)))
-            if best is not None:
-                on[best[1]].append(int(c.get("circle_index", 0)))
-        fingerprint = content_digest(group_records[g.source.resolve()]) if on else ""
-        for k, cis in sorted(on.items()):
-            mk = tuple(sorted({marker_of[(sid, gname, ci)] for ci in cis if (sid, gname, ci) in marker_of}))
-            ph = tuple(sorted({photo_of[m] for m in mk if m in photo_of}))
-            out.append(MarkFace(sid, int(doc.get("group_id")), k, gname, len(cis), mk, ph, tuple(sorted(cis)), fingerprint))
+    for scan, record in saved:
+        fit = record.doc.get("fit") or {}
+        geometry = fit.get("plane")
+        if geometry is None:
+            continue
+        circle_ids = tuple(sorted(int(circle.get("circle_index", 0)) for circle in fit.get("circles", ())
+                                  if _on_plane(circle, geometry, rules)))
+        names = tuple(sorted({marker_of[scan, record.plane_id, index] for index in circle_ids
+                              if (scan, record.plane_id, index) in marker_of}))
+        photos = tuple(sorted({photo_of[name] for name in names if name in photo_of}))
+        fingerprint = content_digest(records[record.source.resolve()])
+        label = str(record.doc.get("name", f"p{record.plane_id}"))
+        out.append(MarkPlane(scan, record.plane_id, label, len(circle_ids), names, photos, circle_ids, fingerprint))
     return out
+
+
+def _on_plane(circle, plane, rules):
+    if circle.get("center") is None:
+        return False
+    centre = np.asarray(circle["center"], float)
+    circle_normal = np.asarray(circle.get("normal") or [0, 0, 1], float)
+    normal = np.asarray(plane["normal"], float)
+    normal /= np.linalg.norm(normal)
+    distance = abs(float(normal @ centre + float(plane["d"])))
+    angle = float(np.degrees(np.arccos(min(1.0, abs(float(normal @ circle_normal) / np.linalg.norm(circle_normal))))))
+    return distance <= rules.circle_plane_mm and angle <= rules.circle_plane_deg
 
 
 def photogrammetry_similarity(root: Path):
@@ -201,8 +195,8 @@ def object_report_inputs(root: str | Path, *, photo_csv: str | Path | None = Non
 
     view = _read_object_report_inputs(root, photo_csv=photo_csv)
     view.problems = view.objects.problems()
-    view.marks = mark_faces(view.root, values=load_settings(view.root).rules)
-    view.assignment = assign_mark_faces(view.objects, view.marks)
+    view.marks = mark_planes(view.root, values=load_settings(view.root).rules)
+    view.assignment = assign_mark_planes(view.objects, view.marks)
     view.mark_sources = mark_sources(view.objects, view.marks, view.assignment)
     return view
 

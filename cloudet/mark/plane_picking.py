@@ -1,4 +1,4 @@
-"""Find screen-ray candidates and select the points of a planar group."""
+"""Find screen-ray candidates and select the points of a planar plane."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def depth_search_radius(pick_radius_mm):
     return max(pick_radius_mm * DEPTH_RADIUS_FRACTION, MIN_DEPTH_RADIUS_MM) * max(DEPTH_RADIUS_FACTORS)
 
 
-def pick_group_plane(points, seed, grid, detection, compute, grid_build_seconds):
+def pick_mark_plane(points, seed, grid, detection, compute, grid_build_seconds):
     """Extract a plane from the full point cloud and return its Pick timings."""
     started = perf_counter()
     radius = float(detection.local_radius_mm)

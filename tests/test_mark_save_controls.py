@@ -10,17 +10,17 @@ pytestmark = pytest.mark.rendering
 
 
 def test_save_all_saves_the_deletion_of_the_last_group(mark_export_window):
-    from support import load_group_doc
+    from support import load_plane_doc
 
     window = mark_export_window
-    group_id = save_sticker(window)
+    plane_id = save_sticker(window)
     browser = window.mark_page.browser
     browser.tree.setCurrentItem(browser.tree.topLevelItem(0).child(0))
     browser.delete_btn.click()
 
     assert browser.save_all_btn.isEnabled()
     browser.save_all_btn.click()
-    assert load_group_doc(window.mark_page.state.project_dir, group_id) is None
+    assert load_plane_doc(window.mark_page.state.project_dir, plane_id) is None
     assert not browser.save_all_btn.isEnabled()
 
 
@@ -48,9 +48,9 @@ def picked_in_first_scan(qapp, qtbot, tmp_path):
             mark.settings_panel.s_radius.setValue(22)
             mark.settings_panel.apply_btn.click()
             browser.snap_front_cb.setChecked(False)
-            browser.planes.pick_point((1000, 100, 100))
+            browser.plane_actions.pick_point((1000, 100, 100))
             qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
-            assert len(mark.edits.groups) == 1
+            assert len(mark.edits.planes) == 1
 
             second_scan = browser.tree.topLevelItem(1)
             browser.tree.itemDoubleClicked.emit(second_scan, 0)

@@ -6,7 +6,8 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.data.files import content_digest, read_bytes
-from cloudet.data.group.files import read_group
+from cloudet.data.mark_planes.files import read_plane_record
+from cloudet.data.mark_planes.paths import planes_dir
 from cloudet.data.layout import scan_dir
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
@@ -32,20 +33,20 @@ def points_digest(points):
 
 
 def _mark_points(root, source, records):
-    folder = scan_dir(root, source.scan) / "groups"
-    group = read_group(folder, source.group_id)
-    digest = content_digest(records[group.source.resolve()])
+    folder = planes_dir(scan_dir(root, source.scan))
+    plane = read_plane_record(folder, source.plane_id)
+    digest = content_digest(records[plane.source.resolve()])
     if source.fingerprint and source.fingerprint != digest:
-        raise InvalidMeasurement("Mark face changed after assignment. Check the assignment in Mark.")
-    inliers_path = group.inliers.get(("planes", source.plane_index))
-    if group.ply is None or group.indices is None or inliers_path is None:
-        raise InvalidMeasurement("Mark face has no saved inlier points")
+        raise InvalidMeasurement("Mark plane changed after assignment. Check the assignment in Mark.")
+    inliers_path = plane.inliers.get(("plane", None))
+    if plane.ply is None or plane.indices is None or inliers_path is None:
+        raise InvalidMeasurement("Mark plane has no saved inlier points")
     try:
         inliers = np.load(BytesIO(read_bytes(inliers_path)), allow_pickle=False)
-        indices = np.load(BytesIO(read_bytes(group.indices)), allow_pickle=False)
+        indices = np.load(BytesIO(read_bytes(plane.indices)), allow_pickle=False)
     except (ValueError, EOFError) as error:
         raise InvalidMeasurement(str(error)) from error
     rows = np.flatnonzero(np.isin(indices, inliers))
     if len(rows) != len(np.unique(inliers)):
-        raise InvalidMeasurement("Mark face inliers do not match the group point indices")
-    return read_ply_xyz_rows(group.ply, rows)
+        raise InvalidMeasurement("Mark plane inliers do not match its point indices")
+    return read_ply_xyz_rows(plane.ply, rows)

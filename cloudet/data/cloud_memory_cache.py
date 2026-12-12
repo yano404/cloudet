@@ -1,6 +1,6 @@
 """RAM cache of recently opened PLY clouds (path / size / mtime keyed, point-budget capped).
 
-Scan edit state lives in :mod:`cloudet.mark.group_model`.
+Scan edit state lives in :mod:`cloudet.mark.plane_model`.
 """
 
 from __future__ import annotations

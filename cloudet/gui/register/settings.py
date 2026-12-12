@@ -270,7 +270,7 @@ def settings_effects(root, scans, doc, before, after):
             "on Match to stickers, {n} photogrammetry points pair with a different sticker (Objects)"),
         "photo_near_mm": lambda: count(samples["flags"], "{n} pairs change their ⚠ (Objects)"),
         "circle_plane_mm": lambda: count(samples["planes"],
-            "on opening Mark faces…, {n} Mark planes change which stickers lie on them (Objects)"),
+            "on opening Mark planes…, {n} Mark planes change which stickers lie on them (Objects)"),
         "step_gap_mm": lambda: count(samples["splits"], "{n} faces change whether they can be split into levels (Objects)", bool),
         "step_plane_mm": lambda: count(samples["splits"], "{n} faces change whether they can be split into levels (Objects)", bool),
         "step_parallel_deg": lambda: count(samples["splits"], "{n} faces change whether their levels are parallel (Objects)",
@@ -317,7 +317,7 @@ def _effect_readers(root, scans, doc):
                 for p in matches.used_pairs()} if matches is not None else {}
 
     def planes(reg, rules):
-        return {f.key: f.circle_indices for f in object_inputs_view.mark_faces(root, values=rules)}
+        return {f.key: f.circle_indices for f in object_inputs_view.mark_planes(root, values=rules)}
 
     def splits(reg, rules):
         objects = object_storage.load_objects(root)

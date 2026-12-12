@@ -23,7 +23,7 @@ def project(tmp_path):
     root.mkdir()
     basic_project(root)
     face = Face("top", "Top", photo=("P1", "P2", "P3"),
-                sources=[Source("pick", "a", region=np.arange(6)), Source("mark", "b", group_id=1)])
+                sources=[Source("pick", "a", region=np.arange(6)), Source("mark", "b", plane_id=1)])
     save_objects(root, Objects([Obj("fixture", "Fixture", faces=[face])],
                                unassigned=[Face("side", "Side"), Face("base", "Base")]))
     return root
@@ -43,7 +43,7 @@ def test_browser_lists_the_recorded_face_sources(measuring):
 
     assert face.text(0) == "Top"
     assert [face.child(index).text(0) for index in range(face.childCount())] == [
-        "a: P (6 points)", "b: Mark group 1", "photogrammetry · 3 points",
+        "a: P (6 points)", "b: Mark plane p1", "photogrammetry · 3 points",
     ]
 
 
@@ -113,7 +113,7 @@ def test_sources_keep_catalogue_order_after_a_round_trip(project, qtbot):
         face = browser.items[("face", "top")]
 
         assert [face.child(index).text(0) for index in range(face.childCount())] == [
-            "a: P (6 points)", "b: Mark group 1", "photogrammetry · 3 points",
+            "a: P (6 points)", "b: Mark plane p1", "photogrammetry · 3 points",
         ]
 
 

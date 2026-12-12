@@ -197,8 +197,8 @@ class ProjectWindow(QMainWindow):
         self.project_menu.addSeparator()
         self.add_ply_files_action = self.project_menu.addAction("Add PLY files…", self._add_ply_files)
         self.add_ply_folder_action = self.project_menu.addAction("Add all PLY files in a folder…", self._add_ply_folder)
-        self.import_mark_groups_action = self.project_menu.addAction(
-            "Import single-scan project into a scan…", self._import_mark_groups,
+        self.import_mark_planes_action = self.project_menu.addAction(
+            "Import single-scan project into a scan…", self._import_mark_planes,
         )
         self.project_menu.setToolTipsVisible(True)
         self.view_controls = ViewMenu(self, self.dockset, lambda: self.guard(self.reset_layout))
@@ -211,8 +211,8 @@ class ProjectWindow(QMainWindow):
     def _add_ply_folder(self):
         self.guard(self.mark_page.scan_import.add_folder, workspace="mark")
 
-    def _import_mark_groups(self):
-        self.guard(self.mark_page.scan_import.import_groups, workspace="mark")
+    def _import_mark_planes(self):
+        self.guard(self.mark_page.scan_import.import_planes, workspace="mark")
 
     def _preferences_changed(self, changed):
         if self.closed:
@@ -279,7 +279,7 @@ class ProjectWindow(QMainWindow):
         self.rules_action.setEnabled(workspace == "register" and editable)
         self.rules_action.setToolTip("Available in the Register workspace." if workspace != "register" else "")
         mark_active = workspace == "mark" and editable and self.mark_page is not None
-        for action in (self.add_ply_files_action, self.add_ply_folder_action, self.import_mark_groups_action):
+        for action in (self.add_ply_files_action, self.add_ply_folder_action, self.import_mark_planes_action):
             action.setEnabled(mark_active)
             action.setToolTip("" if mark_active else "Available in the Mark workspace.")
         if mark_active:
@@ -313,7 +313,7 @@ class ProjectWindow(QMainWindow):
             page.start_project()
         else:
             page.stickers.refresh_marker_rows(reload_disk=True)
-        page.show_group_warnings()
+        page.show_plane_warnings()
         self._show_mark_path()
         self.frame_label.setText("frame: the scan's own (as exported)")
         self.mark_path.show()

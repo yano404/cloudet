@@ -67,8 +67,8 @@ def test_failed_mark_preparation_preserves_the_original_edits(windows, edited_ma
     choose(windows, target, monkeypatch, "Open Project…")
 
     assert windows.current is original
-    assert original.mark_page.edits.get_group(group) is not None
-    assert original.mark_page.scans.has_dirty_groups()
+    assert original.mark_page.edits.get_plane(group) is not None
+    assert original.mark_page.scans.has_dirty_planes()
     assert not list(target.glob(".cloudet-open-*.json"))
 
 

@@ -11,7 +11,7 @@ import numpy as np
 from cloudet.data.input_versions import input_versions
 from cloudet.data.scans import ScanSet
 from cloudet.data.settings import CloudetSettings
-from cloudet.mark.group_model import ProjectModel
+from cloudet.mark.plane_model import ProjectModel
 from cloudet.register.results import RegistrationResult
 
 

@@ -12,9 +12,9 @@ from sticker_testbed import STICKER_RADIUS_MM, sticker_circle, dot_record, _line
 
 
 def write_sticker_project(path, circles):
-    (path / "groups").mkdir(parents=True)
-    doc = {"group_id": 0, "name": "face", "fit": {"planes": [], "circles": circles}}
-    (path / "groups" / "group_000.json").write_text(json.dumps(doc))
+    (path / "planes").mkdir(parents=True)
+    doc = {"plane_id": 0, "files": 2, "name": "face", "fit": {"plane": None, "circles": circles}}
+    (path / "planes" / "plane_000.json").write_text(json.dumps(doc))
     return path
 
 

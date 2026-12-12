@@ -13,8 +13,7 @@ if TYPE_CHECKING:
 
 def _source_text(source) -> str:
     if source.kind == "mark":
-        group = source.group or f"group {source.group_id}"
-        return f"Mark {group}" + (f" p{source.plane_index}" if source.plane_index else "")
+        return f"Mark plane {source.plane or f'p{source.plane_id}'}"
     return f"P = {len(source.region):,} points" if source.region is not None else "P (saved source)"
 
 
@@ -109,11 +108,11 @@ def _add_reference_lines(report, append):
 
 def _add_assignment_lines(report, append):
     assignment = report.assignment
-    append(f"== Mark faces: {len(report.marks)} Register planes; assigned to a face: {len(assignment.given)}; "
+    append(f"== Mark planes: {len(report.marks)} Register planes; assigned to a face: {len(assignment.given)}; "
       f"not given: {len(assignment.not_given)}")
-    for m, why in sorted(assignment.not_given, key=lambda x: (x[1].split(' ')[0], x[0].scan, x[0].group_id)):
+    for m, why in sorted(assignment.not_given, key=lambda x: (x[1].split(' ')[0], x[0].scan, x[0].plane_id)):
         if m.circles:
-            append(f"  {m.scan} {m.group} p{m.plane_index}: {why}")
+            append(f"  {m.scan} {m.plane}: {why}")
     without_stickers = Counter(m.scan for m, why in assignment.not_given if not m.circles)
     if without_stickers:
         append(f"  no stickers found on it: {sum(without_stickers.values())} planes ("

@@ -1,6 +1,6 @@
-"""Sequential multi-plane extraction from a single group.
+"""Sequential multi-plane extraction from a single pick.
 
-Rough picker groups can contain several planes, including parallel
+Rough picked regions can contain several planes, including parallel
 surfaces only ~0.5 mm apart (visually inseparable when picking).
 ``extract_planes`` peels them off one at a time:
 
@@ -69,10 +69,10 @@ def extract_planes(
     clicked: np.ndarray | None = None,
     coarse_plane: np.ndarray | None = None,
 ) -> list[dict]:
-    """Extract all planes from a group, dominant first.
+    """Extract all planes from a pick, dominant first.
 
     Returns a list of dicts, one per plane, each with keys:
-    ``plane_index``, ``result`` (MainPlaneResult), ``mask`` (bool mask on
+    ``result`` (MainPlaneResult), ``mask`` (bool mask on
     the input points), ``n_points``, ``bimodal``.
     The picker click is only used to anchor the first plane.
     """
@@ -84,7 +84,7 @@ def extract_planes(
     if plane_params.min_points > params.min_plane_points:
         plane_params = replace(plane_params, min_points=params.min_plane_points)
 
-    for plane_index in range(params.max_planes):
+    for _ in range(params.max_planes):
         remaining_count = int(np.count_nonzero(remaining))
         if remaining_count < max(params.min_plane_points, 3):
             break
@@ -94,15 +94,15 @@ def extract_planes(
             result = extract_main_plane(
                 points[remaining],
                 params=plane_params,
-                clicked=clicked if not plane_index else None,
-                coarse_plane=coarse_plane if not plane_index else None,
+                clicked=clicked if not planes else None,
+                coarse_plane=coarse_plane if not planes else None,
             )
         except ValueError:
             break
 
         if result.n_main < params.min_plane_points or (result.status == "fail" and planes):
             break
-        plane = _plane_record(points, remaining, plane_index, result)
+        plane = _plane_record(points, remaining, result)
         planes.append(plane)
         if result.status == "fail":
             break
@@ -111,14 +111,13 @@ def extract_planes(
     return planes
 
 
-def _plane_record(points, remaining, plane_index, result: MainPlaneResult) -> dict:
+def _plane_record(points, remaining, result: MainPlaneResult) -> dict:
     """Map the fitted plane's mask back to the original points."""
     mask = np.zeros(len(points), dtype=bool)
     mask[np.flatnonzero(remaining)] = result.main_mask
     residuals = result.plane.signed_distances(points[mask])
     bimodal = bimodality_flag(residuals, result.fit.stats_inliers["mad_sigma"])
     return {
-        "plane_index": plane_index,
         "result": result,
         "mask": mask,
         "n_points": int(np.count_nonzero(mask)),

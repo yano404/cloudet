@@ -13,32 +13,32 @@ from window_actions import wait_for_result
 
 
 def test_a_deleted_group_id_is_not_reused_after_reopening(tmp_path):
-    from cloudet.mark.group_model import DiskGroupRepository, ProjectModel
+    from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
 
     points = np.eye(3)
-    repo = DiskGroupRepository(root=tmp_path, points_for=lambda _scan: points)
+    repo = DiskPlaneRepository(root=tmp_path, points_for=lambda _scan: points)
     model = ProjectModel(repo)
     model.open_scan("s")
-    first = model.add_group(np.arange(3))
+    first = model.add_plane(np.arange(3))
     model.save("s")
-    model.delete_groups([first])
+    model.delete_planes([first])
     model.save("s")
 
     reopened = ProjectModel(repo)
     reopened.open_scan("s")
-    assert reopened.add_group(np.arange(3)) > first
+    assert reopened.add_plane(np.arange(3)) > first
 
 
 def test_two_pending_group_allocations_have_different_ids(tmp_path):
-    from cloudet.mark.group_model import DiskGroupRepository, ProjectModel
+    from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
 
     barrier = Barrier(2)
 
     def allocate():
-        model = ProjectModel(DiskGroupRepository(root=tmp_path))
+        model = ProjectModel(DiskPlaneRepository(root=tmp_path))
         model.open_scan("s")
         barrier.wait(timeout=10)
-        return model.add_group(np.arange(3))
+        return model.add_plane(np.arange(3))
 
     with ThreadPoolExecutor(2) as executor:
         ids = list(executor.map(lambda _: allocate(), range(2)))

@@ -1,4 +1,4 @@
-"""Group state."""
+"""PlaneRegion state."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from functools import cached_property
 from typing import Any
 import numpy as np
 from cloudet.data.files import json_bytes
-from cloudet.data.group.fit_records import fit_summary_record
+from cloudet.data.mark_planes.fit_records import fit_summary_record
 
 
 log = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 ENTITY_KINDS = ("plane", "circle")
 
 
-FOCUS_KINDS = ("group", *ENTITY_KINDS)
+FOCUS_KINDS = ("plane", "circle")
 
 
 def _frozen(self, *_a, **_k):
@@ -117,7 +117,10 @@ def entity_list(fit: Mapping | None, kind: str) -> Sequence[Mapping]:
     """Entities of ``kind`` (``plane`` or ``circle``) in a fit, or ()."""
     if not fit:
         return ()
-    return fit.get(f"{kind}s") or ()
+    if kind == "plane":
+        plane = fit.get("plane")
+        return () if plane is None else (plane,)
+    return fit.get("circles") or ()
 
 
 def entity_indices(fit: Mapping | None, kind: str) -> list[int]:
@@ -126,15 +129,15 @@ def entity_indices(fit: Mapping | None, kind: str) -> list[int]:
     return [int(e.get(key, k)) for k, e in enumerate(entity_list(fit, kind))]
 
 
-_GROUP_FIELDS = ("id", "name", "indices", "clicked", "coarse_plane", "fit")
+_PLANE_FIELDS = ("id", "name", "indices", "clicked", "coarse_plane", "fit")
 
 
 _VIEW_KEYS = ("visible", "color")
 
 
 @dataclass(frozen=True, eq=False)
-class Group:
-    """One picked group. ``extras`` holds GUI-only values that are never saved."""
+class PlaneRegion:
+    """One picked plane. ``extras`` holds GUI-only values that are never saved."""
 
     id: int
     name: str
@@ -155,12 +158,12 @@ class Group:
         set_(self, "extras", freeze(dict(self.extras or {})))
 
     @classmethod
-    def from_dict(cls, g: Mapping) -> Group:
-        """From a GUI group dict; unknown keys go to ``extras``, view keys are dropped."""
-        extras = {k: v for k, v in g.items() if k not in _GROUP_FIELDS and k not in _VIEW_KEYS}
+    def from_dict(cls, g: Mapping) -> PlaneRegion:
+        """From a GUI plane dict; unknown keys go to ``extras``, view keys are dropped."""
+        extras = {k: v for k, v in g.items() if k not in _PLANE_FIELDS and k not in _VIEW_KEYS}
         return cls(
             id=g["id"],
-            name=g.get("name", f"G{g['id']}"),
+            name=g.get("name", f"p{g['id']}"),
             indices=g.get("indices", np.zeros(0, dtype=np.int64)),
             clicked=g.get("clicked"),
             coarse_plane=g.get("coarse_plane"),
@@ -205,8 +208,8 @@ class Group:
 
 
 @dataclass(frozen=True)
-class GroupSummary:
-    """What previews need of a group (no point indices)."""
+class PlaneSummary:
+    """What previews need of a plane (no point indices)."""
 
     id: int
     name: str
@@ -214,15 +217,15 @@ class GroupSummary:
     fit: Mapping | None
 
     @classmethod
-    def of(cls, g: Group) -> GroupSummary:
+    def of(cls, g: PlaneRegion) -> PlaneSummary:
         return cls(g.id, g.name, int(len(g.indices)), g.fit)
 
     @classmethod
-    def from_doc(cls, d: Mapping) -> GroupSummary:
+    def from_doc(cls, d: Mapping) -> PlaneSummary:
         fit = d.get("fit")
         return cls(
-            int(d["group_id"]),
-            str(d.get("name") or f"G{d['group_id']}"),
+            int(d["plane_id"]),
+            str(d.get("name") or f"p{d['plane_id']}"),
             int(d.get("num_points") or 0),
             freeze(fit) if isinstance(fit, Mapping) and fit else None,
         )
@@ -231,14 +234,14 @@ class GroupSummary:
         return entity_list(self.fit, kind)
 
     def doc(self) -> dict:
-        """Group-document form (``group_id`` / ``name`` / ``fit``), as saved files read."""
-        return {"group_id": self.id, "name": self.name, "fit": thaw(self.fit) if self.fit else None}
+        """PlaneRegion-document form (``plane_id`` / ``name`` / ``fit``), as saved files read."""
+        return {"plane_id": self.id, "name": self.name, "fit": thaw(self.fit) if self.fit else None}
 
 
-def fingerprint(groups: Sequence[Group]) -> str:
-    """Order-independent digest of a group set."""
+def fingerprint(planes: Sequence[PlaneRegion]) -> str:
+    """Order-independent digest of a plane set."""
     h = hashlib.sha1()
-    for g in sorted(groups, key=lambda g: g.id):
+    for g in sorted(planes, key=lambda g: g.id):
         h.update(g.digest.encode())
     return h.hexdigest()
 
@@ -247,44 +250,30 @@ def fingerprint(groups: Sequence[Group]) -> str:
 class ScanView:
     """Per-scan UI state that must survive a scan switch.
 
-    ``focus`` is the tree row kind; ``<kind>_index`` is the current entity of
-    that kind in the active group (the ``<kind>_index`` value, not a position).
+    The active plane remains selected while its markers are inspected.
     """
 
-    active_group_id: int | None = None
-    focus: str = "group"
-    plane_index: int = 0
+    active_plane_id: int | None = None
+    focus: str = "plane"
     circle_index: int = 0
     hidden: frozenset[int] = frozenset()
 
-    def index(self, kind: str) -> int:
-        return int(getattr(self, f"{kind}_index"))
-
-
-def _normalize_view(view: ScanView, groups: Sequence[Group]) -> ScanView:
-    ids = [g.id for g in groups]
-    active = view.active_group_id
+def _normalize_view(view: ScanView, planes: Sequence[PlaneRegion]) -> ScanView:
+    ids = [g.id for g in planes]
+    active = view.active_plane_id
     if active not in ids:
         active = ids[0] if ids else None
-    g = next((x for x in groups if x.id == active), None)
+    g = next((x for x in planes if x.id == active), None)
     fit = None if g is None else g.fit
-    idx = {}
-    for kind in ENTITY_KINDS:
-        valid = entity_indices(fit, kind)
-        cur = view.index(kind)
-        idx[kind] = cur if cur in valid else (valid[0] if valid else 0)
-    focus = view.focus if view.focus in FOCUS_KINDS else "group"
-    if g is None:
-        focus = "group"
-    elif focus == "circle" and not entity_indices(fit, "circle"):
-        focus = "plane" if entity_indices(fit, "plane") else "group"
-    elif focus == "plane" and not entity_indices(fit, focus):
-        focus = "group"
+    circles = entity_indices(fit, "circle")
+    circle = view.circle_index if view.circle_index in circles else (circles[0] if circles else 0)
+    focus = view.focus if view.focus in FOCUS_KINDS else "plane"
+    if focus == "circle" and not circles:
+        focus = "plane"
     return ScanView(
-        active_group_id=active,
+        active_plane_id=active,
         focus=focus,
-        plane_index=idx["plane"],
-        circle_index=idx["circle"],
+        circle_index=circle,
         hidden=frozenset(view.hidden) & set(ids),
     )
 
@@ -293,54 +282,54 @@ def _normalize_view(view: ScanView, groups: Sequence[Group]) -> ScanView:
 class ScanDoc:
     """Edit state of one scan. Build with :meth:`make` (normalizes)."""
 
-    groups: tuple[Group, ...]
-    next_group_id: int
+    planes: tuple[PlaneRegion, ...]
+    next_plane_id: int
     view: ScanView
-    # the readable groups the repository holds: id -> digest. Saving writes
-    # the groups whose digest differs and deletes the ids no longer in
-    # ``groups`` (deleted in this session); unchanged groups are not touched.
+    # the readable planes the repository holds: id -> digest. Saving writes
+    # the planes whose digest differs and deletes the ids no longer in
+    # ``planes`` (deleted in this session); unchanged planes are not touched.
     disk: Mapping[int, str] = field(default_factory=FrozenDict)
-    # groups the repository has but could not read: id -> reason. They are
+    # planes the repository has but could not read: id -> reason. They are
     # never deleted or overwritten, and their ids are never reused.
     unreadable: Mapping[int, str] = field(default_factory=FrozenDict)
 
     @classmethod
     def make(
         cls,
-        groups: Sequence[Group],
+        planes: Sequence[PlaneRegion],
         *,
         disk: Mapping[int, str],
         view: ScanView = ScanView(),
-        next_group_id: int = 0,
+        next_plane_id: int = 0,
         unreadable: Mapping[int, str] | None = None,
     ) -> ScanDoc:
-        groups = tuple(sorted(groups, key=lambda g: g.id))
-        ids = [g.id for g in groups]
+        planes = tuple(sorted(planes, key=lambda g: g.id))
+        ids = [g.id for g in planes]
         if len(set(ids)) != len(ids):
-            raise ValueError(f"duplicate group ids: {ids}")
+            raise ValueError(f"duplicate plane ids: {ids}")
         unreadable = FrozenDict({int(k): str(v) for k, v in (unreadable or {}).items()})
         clash = set(ids) & set(unreadable)
         if clash:
-            raise ValueError(f"group ids {sorted(clash)} belong to unreadable groups on disk")
-        next_id = max([int(next_group_id), *(i + 1 for i in ids), *(i + 1 for i in unreadable)])
+            raise ValueError(f"plane ids {sorted(clash)} belong to unreadable planes on disk")
+        next_id = max([int(next_plane_id), *(i + 1 for i in ids), *(i + 1 for i in unreadable)])
         return cls(
-            groups=groups,
-            next_group_id=next_id,
-            view=_normalize_view(view, groups),
+            planes=planes,
+            next_plane_id=next_id,
+            view=_normalize_view(view, planes),
             disk=FrozenDict({int(k): str(v) for k, v in disk.items()}),
             unreadable=unreadable,
         )
 
     @classmethod
-    def loaded(cls, scan: LoadedScan | Sequence[Group]) -> ScanDoc:
+    def loaded(cls, scan: LoadedScan | Sequence[PlaneRegion]) -> ScanDoc:
         """A doc that matches disk."""
         if not isinstance(scan, LoadedScan):
             scan = LoadedScan(tuple(scan))
-        return cls.make(scan.groups, disk={g.id: g.digest for g in scan.groups}, unreadable=scan.unreadable)
+        return cls.make(scan.planes, disk={g.id: g.digest for g in scan.planes}, unreadable=scan.unreadable)
 
     @cached_property
     def fingerprint(self) -> str:
-        return fingerprint(self.groups)
+        return fingerprint(self.planes)
 
     @cached_property
     def disk_fp(self) -> str:
@@ -350,9 +339,9 @@ class ScanDoc:
             h.update(self.disk[gid].encode())
         return h.hexdigest()
 
-    def changed_groups(self) -> tuple[Group, ...]:
+    def changed_planes(self) -> tuple[PlaneRegion, ...]:
         """Groups whose content differs from the repository (new or edited)."""
-        return tuple(g for g in self.groups if self.disk.get(g.id) != g.digest)
+        return tuple(g for g in self.planes if self.disk.get(g.id) != g.digest)
 
     def deleted_ids(self) -> tuple[int, ...]:
         """Ids the repository holds that this session deleted."""
@@ -364,20 +353,20 @@ class ScanDoc:
 
     @property
     def ids(self) -> tuple[int, ...]:
-        return tuple(g.id for g in self.groups)
+        return tuple(g.id for g in self.planes)
 
-    def group(self, gid: int) -> Group:
-        for g in self.groups:
+    def plane(self, gid: int) -> PlaneRegion:
+        for g in self.planes:
             if g.id == gid:
                 return g
-        raise KeyError(f"no group {gid}")
+        raise KeyError(f"no plane {gid}")
 
-    def evolve(self, *, groups: Sequence[Group] | None = None, view: ScanView | None = None) -> ScanDoc:
+    def evolve(self, *, planes: Sequence[PlaneRegion] | None = None, view: ScanView | None = None) -> ScanDoc:
         return ScanDoc.make(
-            self.groups if groups is None else groups,
+            self.planes if planes is None else planes,
             disk=self.disk,
             view=self.view if view is None else view,
-            next_group_id=self.next_group_id,
+            next_plane_id=self.next_plane_id,
             unreadable=self.unreadable,
         )
 
@@ -386,5 +375,5 @@ class ScanDoc:
 class LoadedScan:
     """What a repository read for one scan."""
 
-    groups: tuple[Group, ...] = ()
+    planes: tuple[PlaneRegion, ...] = ()
     unreadable: Mapping[int, str] = field(default_factory=dict)  # id -> reason

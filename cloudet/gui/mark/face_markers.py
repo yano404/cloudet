@@ -1,6 +1,6 @@
 """The markers of the plane shown on the Mark map."""
 
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from hashlib import blake2b
 from itertools import count
@@ -177,46 +177,29 @@ class FaceMarkers(QTableWidget):
         self.updateGeometry()
 
     def _face_row_capacity(self):
-        # Reserve the source face's table space while a region refit is shown.
-        # The rows shown still belong to the active plane.
-        target = self.panel.current_target()
-        if isinstance(target, str):
-            return 0
-        group, plane = target
-        plane_index = int(plane.get("plane_index", 0))
-        planes = {plane_index}
-        while "selection_refit" in (plane.get("reasons") or ()):
-            source_index = int(plane.get("source_plane_index", 0))
-            if source_index in planes:
-                break
-            plane = self.panel.find_plane(group, source_index)
-            if plane is None:
-                break
-            planes.add(source_index)
-
-        counts = Counter(int(circle.get("support_plane_index", -1))
-                         for circle in group["fit"].get("circles") or () if is_marker_circle(circle))
-        return max(counts[index] for index in planes)
+        region = self.page.edits.active_plane()
+        circles = () if region is None else (region.get("fit") or {}).get("circles") or ()
+        return sum(is_marker_circle(circle) for circle in circles)
 
     def _current_markers(self):
         page = self.page
         view = self.panel.data
         if view is None or view.get("kind") != "plane" or not self.panel.has_current_map:
             return None, ()
-        group = page.edits.active_group()
-        plane = self.panel.active_plane_entry()
-        if group is None or plane is None:
+        region = page.edits.active_plane()
+        geometry = self.panel.active_plane_entry()
+        if region is None or geometry is None:
             return None, ()
-        basis = page.edits.aux_peek(plane).get("uv_basis")
+        basis = page.edits.aux_peek(geometry).get("uv_basis")
         if basis is None:
             return None, ()
-        gid, pi = group["id"], int(plane.get("plane_index", 0))
-        face = page.state.open_scan, gid, pi
+        plane_id = region["id"]
+        face = page.state.open_scan, plane_id
         scan_rows = page.stickers.marker_rows
-        by_circle = {r.circle_index: r for r in scan_rows if r.scan == face[0] and r.group_id == gid}
+        by_circle = {row.circle_index: row for row in scan_rows if row.scan == face[0] and row.plane_id == plane_id}
         result = []
-        for circle in group["fit"].get("circles") or ():
-            if int(circle.get("support_plane_index", -1)) != pi or not is_marker_circle(circle):
+        for circle in region["fit"].get("circles") or ():
+            if not is_marker_circle(circle):
                 continue
             index = int(circle.get("circle_index", 0))
             delta = np.asarray(circle["center"]) - basis["center"]
@@ -316,13 +299,13 @@ class FaceMarkers(QTableWidget):
         if cloud_ref is None or cloud_ref() is not points:
             version = next(self._next_cloud_version)
             self._cloud_versions[face[0]] = (ref(points), version)
-        indices = self.page.edits.active_group()["indices"]
-        group_key = face[:2]
-        index_ref, digest = self._index_versions.get(group_key, (None, None))
+        indices = self.page.edits.active_plane()["indices"]
+        plane_key = face[:2]
+        index_ref, digest = self._index_versions.get(plane_key, (None, None))
         if index_ref is None or index_ref() is not indices:
             digest = blake2b(np.ascontiguousarray(indices), digest_size=16).digest()
-            self._index_versions[group_key] = (ref(indices), digest)
-        self._index_versions.move_to_end(group_key)
+            self._index_versions[plane_key] = (ref(indices), digest)
+        self._index_versions.move_to_end(plane_key)
         if len(self._index_versions) > 64:
             self._index_versions.popitem(last=False)
         key = (face, version, digest, tuple(plane.as_array()), tuple(center), tuple(basis["u"]), tuple(basis["v"]),
@@ -436,7 +419,7 @@ class FaceMarkers(QTableWidget):
         box.deleteLater()
         if reply == QMessageBox.Yes and self.face == face and not self.page.closed:
             targets = [(face[1], marker.index) for marker in markers]
-            self.page.window().guard(lambda: self.page.browser.groups.delete_circles(targets), workspace="mark")
+            self.page.window().guard(lambda: self.page.browser.plane_tree.delete_circles(targets), workspace="mark")
 
     def _select_circle(self, index):
         if self.face is None:
@@ -463,4 +446,4 @@ class FaceMarkers(QTableWidget):
     @Slot(object, int, str)
     def _rename_current(self, face, index, text):
         if self.face == face and face is not None and not self.page.closed:
-            self.page.window().guard(lambda: self.page.browser.groups.rename_circle(text, face[1], index), workspace="mark")
+            self.page.window().guard(lambda: self.page.browser.plane_tree.rename_circle(text, face[1], index), workspace="mark")

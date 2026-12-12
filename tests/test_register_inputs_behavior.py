@@ -12,7 +12,7 @@ from cloudet.data.markers import load_markers, save_markers
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.register import mark_assignments
-from cloudet.register.assign import MarkFace, assign_mark_faces
+from cloudet.register.assign import MarkPlane, assign_mark_planes
 from cloudet.register.overlaps import edge_key, load_edges, read_index
 from register_testbed import objects_root, objects_window, open_window, register, root
 from test_mark_behavior import tree_row
@@ -112,9 +112,9 @@ def test_moves_points_selected_in_the_viewport(qtbot, objects_window, monkeypatc
 def test_mark_plane_assignment_is_explicit(objects_window, monkeypatch):
     """RG-014: The Mark faces table persists only the assignment the user chooses."""
     window = objects_window
-    marks = [MarkFace("a", 4, 0, "side", 1, ("S12",), ("P1",)),
-             MarkFace("b", 3, 1, "corner", 1, ("S12",), ("P1",))]
-    monkeypatch.setattr(mark_assignments, "mark_faces", lambda _, **options: marks)
+    marks = [MarkPlane("a", 4, "side", 1, ("S12",), ("P1",)),
+             MarkPlane("b", 3, "corner", 1, ("S12",), ("P1",))]
+    monkeypatch.setattr(mark_assignments, "mark_planes", lambda _, **options: marks)
 
     def choose_face(dialog):
         assert dialog.table.item(0, 1).text() == "S12"
@@ -124,8 +124,8 @@ def test_mark_plane_assignment_is_explicit(objects_window, monkeypatch):
         return QDialog.Accepted
 
     monkeypatch.setattr(window.dialogs, "run", choose_face)
-    button(tab(window.register_panes.tabs, "Objects"), "Mark faces…").click()
-    assert assign_mark_faces(load_objects(window.project_state.view.root), marks).given == {marks[0].key: "front"}
+    button(tab(window.register_panes.tabs, "Objects"), "Mark planes…").click()
+    assert assign_mark_planes(load_objects(window.project_state.view.root), marks).given == {marks[0].key: "front"}
 
 
 def test_position_selection_filters_cones_for_fixed_scan(register):

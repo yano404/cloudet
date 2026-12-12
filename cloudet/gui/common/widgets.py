@@ -264,7 +264,7 @@ def make_collapsible_card(
     return card, card.body_layout
 
 
-def group_color(gid: int) -> np.ndarray:
+def plane_color(gid: int) -> np.ndarray:
     return np.asarray(GROUP_COLORS[gid % len(GROUP_COLORS)], dtype=np.float64)
 
 

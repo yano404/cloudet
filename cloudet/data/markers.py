@@ -125,6 +125,10 @@ def _obs_to_json(o: Observation) -> dict:
         d["position"] = o.position
     if o.source:
         d["source"] = o.source
+    if o.plane_id is not None:
+        d["plane_id"] = o.plane_id
+    if o.circle_index is not None:
+        d["circle_index"] = o.circle_index
     if o.kind != DEFAULT_CLASS:
         d["class"] = o.kind
     if o.normal is not None:
@@ -188,6 +192,8 @@ def _obs_from_json(d: dict, index: int) -> Observation:
             position=d.get("position", ""),
             position_id=d.get("position_id", ""),
             source=d.get("source", ""),
+            plane_id=d.get("plane_id"),
+            circle_index=d.get("circle_index"),
         )
     except (TypeError, ValueError) as e:
         raise ValueError(f"observations[{index}]: {e}") from e

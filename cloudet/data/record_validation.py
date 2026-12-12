@@ -126,6 +126,11 @@ def validate_record_payload(kind: str, document: dict) -> None:
         for row, where in _rows(document.get(key, []), key):
             _boolean_fields(row, ("use",), where)
             _point_fields(row, where)
+            if kind == "cloudet.markers":
+                for identity in ("plane_id", "circle_index"):
+                    value = row.get(identity)
+                    if value is not None and (type(value) is not int or value < 0):
+                        raise CalculationRefused(f"{where}.{identity}: expected a nonnegative integer")
     elif kind == "cloudet.reference_points":
         for point, where in _rows(document.get("points", []), "points"):
             for row, location in _rows(point.get("observations", []), f"{where}.observations"):

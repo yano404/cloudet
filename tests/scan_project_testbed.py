@@ -10,7 +10,7 @@ pytest.importorskip("PySide6")
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.manifest import SourceInfo, save_manifest
-from support import save_group
+from support import save_plane
 from cloudet.core.picking import PickParams
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.data.scans import save_scans
@@ -47,15 +47,15 @@ def dot_measurement_record(face_xyz, h, n_dot=500, **extra):
 
 
 def plane_fit_record():
-    return {"plane_index": 0, "normal": [0.0, 0.0, 1.0], "d": 0.0, "n_points": 10,
+    return {"normal": [0.0, 0.0, 1.0], "d": 0.0, "n_points": 10,
             "status": "ok", "mad_sigma_mm": 0.01, "threshold_mm": 0.5}
 
 
 def write_saved_features(d: Path, circles, *, gid=0, n_points=100):
     pts = np.zeros((10, 3))
-    save_group(d, gid, f"G{gid}", points=pts, indices=np.arange(10), coarse_plane=None,
-               clicked=None, fit_summary={"planes": [plane_fit_record()], "circles": circles})
-    save_manifest(d, SourceInfo(path="x.ply", n_points=n_points), PickParams(), n_groups=1)
+    save_plane(d, gid, f"p{gid}", points=pts, indices=np.arange(10), coarse_plane=None,
+               clicked=None, fit_summary={"plane": plane_fit_record(), "circles": circles})
+    save_manifest(d, SourceInfo(path="x.ply", n_points=n_points), PickParams(), n_planes=1)
 
 
 def write_scan_project(tmp_path, ids=("scan_5", "scan_6"), n_points=100):
@@ -95,9 +95,9 @@ def open_mark(qapp):
 def replace_groups(window, dicts):
     """Replace the open scan's groups (as the GUI would, through commands)."""
     with window.window().project_state.mark.transaction():
-        window.window().project_state.mark.delete_groups(window.window().project_state.mark.doc().ids)
+        window.window().project_state.mark.delete_planes(window.window().project_state.mark.doc().ids)
         for d in dicts:
-            window.window().project_state.mark.add_group(d["indices"], name=d["name"], fit=d["fit"])
+            window.window().project_state.mark.add_plane(d["indices"], name=d["name"], fit=d["fit"])
 
 
 def open_scan(window, sid):

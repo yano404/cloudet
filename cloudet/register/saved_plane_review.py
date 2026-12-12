@@ -107,7 +107,7 @@ def evaluate_faces(
     corners: bool = True,
     face_sigma_mm: float | None = None,
 ) -> FaceReport:
-    """Every pair of Mark faces with the 1σ of their relative position
+    """Every pair of Mark planes with the 1σ of their relative position
     along the normal and its breakdown (see the module docstring), from the
     project's saved registration. ``params``: RegistrationParams (default:
     the project's settings); ``face_sigma_mm`` defaults to its ``face_sigma_mm``."""

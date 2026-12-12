@@ -13,7 +13,7 @@ def save_sticker(window):
     circle = {"circle_index": 0, "name": "SAVED_MARK", "center": [20, 20, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "status": "ok", "reasons": ["circular_feature"],
               "dot": {"face_xyz": [20, 20, 0], "normal": [0, 0, 1], "height_mm": 0.2, "n_dot": 12}}
-    gid = host.window().project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
+    gid = host.window().project_state.mark.add_plane([0, 1, 2], fit={"circles": [circle]})
     host.stickers.save_all_scans()
     assert any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
     return gid

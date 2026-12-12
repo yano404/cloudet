@@ -9,10 +9,10 @@ import pytest
 from cloudet.core.circle import Circle, robust_fit_circle
 from cloudet.core.cylinder import Cylinder, distances_to_axis, refine_cylinder_geometric
 from cloudet.core.picking import PickParams
-from cloudet.data.group.fits import load_group_fit
+from cloudet.data.mark_planes.fits import load_plane_fit
 from cloudet.data.manifest import SourceInfo, save_manifest
 from cloudet.data.schema import circle_from_json, circle_to_json
-from support import save_group
+from support import save_plane
 from support import read_project_json
 
 
@@ -150,7 +150,7 @@ def test_circle_json_roundtrip(tmp_path):
     pts = _circle_cloud(n=100, seed=0)
     params = PickParams()
     fit = {
-        "planes": [],
+        "plane": None,
         "circles": [
             {
                 "circle_index": 0,
@@ -163,7 +163,7 @@ def test_circle_json_roundtrip(tmp_path):
             }
         ],
     }
-    save_group(
+    save_plane(
         tmp_path,
         0,
         "bore",
@@ -174,11 +174,11 @@ def test_circle_json_roundtrip(tmp_path):
         detection=params,
         fit_summary=fit,
     )
-    save_manifest(tmp_path, SourceInfo(path="s.ply", n_points=100), params, n_groups=1)
-    doc = read_project_json(tmp_path / "groups" / "group_000.json")
+    save_manifest(tmp_path, SourceInfo(path="s.ply", n_points=100), params, n_planes=1)
+    doc = read_project_json(tmp_path / "planes" / "plane_000.json")
     assert "circles" in doc["fit"]
 
-    restored = load_group_fit(tmp_path, 0)
+    restored = load_plane_fit(tmp_path, 0)
     assert restored is not None
     assert len(restored.get("circles") or []) == 1
     assert restored["circles"][0]["diameter_mm"] == pytest.approx(50.0)
@@ -188,7 +188,7 @@ def test_saved_circles_keep_their_indices(tmp_path):
     from cloudet.core.circle import Circle
     from cloudet.data.schema import circle_to_json
     from cloudet.data.manifest import save_manifest
-    from support import save_group
+    from support import save_plane
     from cloudet.data.manifest import SourceInfo
     from cloudet.core.picking import PickParams
 
@@ -197,24 +197,24 @@ def test_saved_circles_keep_their_indices(tmp_path):
     cir0 = Circle(center=[0.0, 0.0, 0.0], normal=[0.0, 0.0, 1.0], diameter_mm=40.0)
     cir1 = Circle(center=[100.0, 0.0, 0.0], normal=[0.0, 0.0, 1.0], diameter_mm=55.0)
     fit = {
-        "planes": [],
+        "plane": None,
         "circles": [
             {"circle_index": 0, **circle_to_json(cir0), "n_points": 10, "status": "ok"},
             {"circle_index": 1, **circle_to_json(cir1), "n_points": 12, "status": "ok"},
         ],
     }
-    save_group(
+    save_plane(
         tmp_path, 0, "face", pts, None, None, None,
         detection=PickParams(), fit_summary=fit,
     )
-    save_manifest(tmp_path, SourceInfo(path="s.ply", n_points=30), PickParams(), n_groups=1)
-    circles = load_group_fit(tmp_path, 0)["circles"]
+    save_manifest(tmp_path, SourceInfo(path="s.ply", n_points=30), PickParams(), n_planes=1)
+    circles = load_plane_fit(tmp_path, 0)["circles"]
     assert {circle["circle_index"]: circle["diameter_mm"] for circle in circles} == {0: 40.0, 1: 55.0}
 
 
 def test_circle_inlier_indices_roundtrip(tmp_path):
     """Circle inliers persist like plane ``*_p*_indices.npy``."""
-    from cloudet.data.group.fits import load_group_fit
+    from cloudet.data.mark_planes.fits import load_plane_fit
     from support import load_inlier_indices
 
     pts = _circle_cloud(n=120, seed=9)
@@ -227,7 +227,7 @@ def test_circle_inlier_indices_roundtrip(tmp_path):
         diameter_fixed=True,
     )
     params = PickParams()
-    save_group(
+    save_plane(
         tmp_path,
         3,
         "mixed",
@@ -237,14 +237,13 @@ def test_circle_inlier_indices_roundtrip(tmp_path):
         None,
         detection=params,
         fit_summary={
-            "planes": [],
+            "plane": None,
             "circles": [
                 {
                     "circle_index": 0,
                     **circle_to_json(cir),
                     "n_points": 3,
                     "status": "ok",
-                    "support_plane_index": 0,
                     "inlier_local": local_cir,
                 }
             ],
@@ -253,13 +252,13 @@ def test_circle_inlier_indices_roundtrip(tmp_path):
     src_cir = load_inlier_indices(tmp_path, 3, "circles", 0)
     assert np.array_equal(src_cir, group_idx[local_cir])
 
-    doc = read_project_json(tmp_path / "groups" / "group_003.json")
-    assert doc["fit"]["circles"][0]["inlier_indices_file"] == "group_003_s1_cir0_indices.npy"
+    doc = read_project_json(tmp_path / "planes" / "plane_003.json")
+    assert doc["fit"]["circles"][0]["inlier_indices_file"] == "plane_003_s1_cir0_indices.npy"
 
-    restored = load_group_fit(tmp_path, 3, group_idx)
+    restored = load_plane_fit(tmp_path, 3, group_idx)
     assert restored is not None
     assert np.array_equal(restored["circles"][0]["inlier_local"], local_cir)
-    save_group(
+    save_plane(
         tmp_path,
         3,
         "mixed",
@@ -269,10 +268,10 @@ def test_circle_inlier_indices_roundtrip(tmp_path):
         None,
         detection=params,
         fit_summary={
-            "planes": [],
+            "plane": None,
         },
     )
-    doc2 = read_project_json(tmp_path / "groups" / "group_003.json")
+    doc2 = read_project_json(tmp_path / "planes" / "plane_003.json")
     assert "circles" not in doc2["fit"] or not doc2["fit"]["circles"]
-    left = sorted(p.name for p in (tmp_path / "groups").glob("group_003_*_indices.npy"))
-    assert left == ["group_003_s2_indices.npy"]
+    left = sorted(p.name for p in (tmp_path / "planes").glob("plane_003_*_indices.npy"))
+    assert left == ["plane_003_s2_indices.npy"]

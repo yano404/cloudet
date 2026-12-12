@@ -88,14 +88,14 @@ def wait_for_mark(qtbot, mark):
 
 def pick_back(mark, qtbot):
     """Send a hit on the rear surface through the public Pick callback."""
-    mark.browser.planes.pick_point((0.0, 0.0, BACK_Z))
+    mark.browser.plane_actions.pick_point((0.0, 0.0, BACK_Z))
     wait_for_mark(qtbot, mark)
-    return mark.edits.active_group()
+    return mark.edits.active_plane()
 
 
 def add_surface_group(mark, indices):
     """Prepare a selected point group without fitting it."""
-    return mark.window().project_state.mark.add_group(indices, clicked=(0.0, 0.0, FRONT_Z), coarse_plane=(0, 0, 1, -FRONT_Z))
+    return mark.window().project_state.mark.add_plane(indices, clicked=(0.0, 0.0, FRONT_Z), coarse_plane=(0, 0, 1, -FRONT_Z))
 
 
 def front_indices(cloud):
@@ -111,7 +111,7 @@ def put_sticker(mark, cloud, *, name="TEST_STICKER", x=0.0, status="ok", measure
               "diameter_mm": 20.32, "status": status, "reasons": ["circular_feature"]}
     if measured:
         circle["dot"] = {"face_xyz": center, "normal": normal, "height_mm": 0.2, "n_dot": 12}
-    return mark.window().project_state.mark.add_group(front_indices(cloud), fit={"circles": [circle]})
+    return mark.window().project_state.mark.add_plane(front_indices(cloud), fit={"circles": [circle]})
 
 
 def test_reopening_workspace_keeps_the_mark_session(window):
@@ -155,11 +155,11 @@ def test_depth_buttons_replace_the_pick_in_place(mark, project, qtbot):
     tools.depth_next_btn.click()
     wait_for_mark(qtbot, mark)
     assert tools.depth_label.text() == "2 / 2"
-    assert mark.edits.active_group()["id"] == group["id"]
-    np.testing.assert_allclose(project[1][mark.edits.active_group()["indices"], 2], BACK_Z, atol=0.04)
+    assert mark.edits.active_plane()["id"] == group["id"]
+    np.testing.assert_allclose(project[1][mark.edits.active_plane()["indices"], 2], BACK_Z, atol=0.04)
     tools.depth_prev_btn.click()
     wait_for_mark(qtbot, mark)
-    np.testing.assert_allclose(project[1][mark.edits.active_group()["indices"], 2], FRONT_Z, atol=0.04)
+    np.testing.assert_allclose(project[1][mark.edits.active_plane()["indices"], 2], FRONT_Z, atol=0.04)
 
 
 @pytest.mark.parametrize("snap, expected_z", [(True, FRONT_Z), (False, BACK_Z)])
@@ -183,30 +183,40 @@ def test_fit_all_fits_each_group(mark, project, qtbot):
     add_surface_group(mark, front[1::2])
     mark.browser.fit_all_btn.click()
     wait_for_mark(qtbot, mark)
-    assert len(mark.edits.groups) == 2
-    assert all(group["fit"].get("planes") for group in mark.edits.groups)
+    assert len(mark.edits.planes) == 2
+    assert all(group["fit"].get("plane") for group in mark.edits.planes)
 
 
-def test_multi_plane_fit_preserves_both_surface_levels(mark, project, qtbot):
-    """MK-011"""
-    group_id = add_surface_group(mark, np.arange(len(project[1])))
-    mark.window().project_state.mark.select(group_id)
+def test_separating_a_pick_creates_one_coloured_row_per_plane(mark, project, qtbot, monkeypatch):
+    from cloudet.core.plane_geometry import Plane
+    from cloudet.gui.mark import plane_actions
+
+    points = project[1]
+    geometry = Plane((0.0, 0.0, 1.0), -FRONT_Z)
+
+    def combined_pick(*args):
+        return np.arange(len(points)), geometry, {"compute_backend": "numpy", "ransac_backend": "seeded_cpu"}
+
+    monkeypatch.setattr(plane_actions, "pick_mark_plane", combined_pick)
     mark.browser.multiplane_cb.click()
-    mark.browser.fit_btn.click()
+    mark.browser.plane_actions.pick_point((0.0, 0.0, FRONT_Z))
     wait_for_mark(qtbot, mark)
-    planes = mark.edits.active_group()["fit"]["planes"]
-    assert len(planes) == 2
+    first, second = mark.edits.planes
+    assert not np.array_equal(first["color"], second["color"])
+    rows = [tree_row(mark.browser.tree, ("plane", plane["id"])) for plane in (first, second)]
+    assert all(row.childCount() == 0 for row in rows)
+    planes = [row["fit"]["plane"] for row in (first, second)]
     np.testing.assert_allclose(sorted(-plane["d"] / plane["normal"][2] for plane in planes),
                                [BACK_Z, FRONT_Z], atol=0.002)
 
 
 def test_group_visibility_is_changed_from_the_browser(qtbot, mark, project):
     """MK-004"""
-    group_id = add_surface_group(mark, front_indices(project[1]))
-    row = tree_row(mark.browser.tree, ("group", group_id))
+    plane_id = add_surface_group(mark, front_indices(project[1]))
+    row = tree_row(mark.browser.tree, ("plane", plane_id))
     assert row.checkState(0) == Qt.Checked
     row.setCheckState(0, Qt.Unchecked)
-    wait_for_result(qtbot, lambda: not mark.edits.get_group(group_id)["visible"])
+    wait_for_result(qtbot, lambda: not mark.edits.get_plane(plane_id)["visible"])
 
 
 def test_merge_uses_the_union_of_the_selected_points(mark, project):
@@ -214,11 +224,11 @@ def test_merge_uses_the_union_of_the_selected_points(mark, project):
     front = front_indices(project[1])
     first = add_surface_group(mark, front[::2])
     second = add_surface_group(mark, front[1::2])
-    for group_id in (first, second):
-        tree_row(mark.browser.tree, ("group", group_id)).setSelected(True)
+    for plane_id in (first, second):
+        tree_row(mark.browser.tree, ("plane", plane_id)).setSelected(True)
     mark.browser.merge_btn.click()
-    assert len(mark.edits.groups) == 1
-    np.testing.assert_array_equal(mark.edits.active_group()["indices"], front)
+    assert len(mark.edits.planes) == 1
+    np.testing.assert_array_equal(mark.edits.active_plane()["indices"], front)
 
 
 @pytest.fixture
@@ -284,9 +294,9 @@ def test_warning_dialog_names_the_overlapping_circles(duplicate_stickers, monkey
 
 def test_measure_marker_points_updates_the_selected_scan(mark, project, qtbot):
     """MK-044"""
-    group_id = put_sticker(mark, project[1], measured=False)
+    plane_id = put_sticker(mark, project[1], measured=False)
     mark.stickers.measure_button.click()
     wait_for_mark(qtbot, mark)
-    circle = mark.edits.get_group(group_id)["fit"]["circles"][0]
+    circle = mark.edits.get_plane(plane_id)["fit"]["circles"][0]
     assert circle["dot"]["n_dot"] > 0
-    assert mark.scans.has_dirty_groups()
+    assert mark.scans.has_dirty_planes()

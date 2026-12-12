@@ -81,23 +81,27 @@ def face_with_named_markers(mark_window, qapp, qtbot):
     host = mark_window.mark_page
     face = host.face
 
-    def circle(index, name, location, sigma, *, plane=0):
+    def circle(index, name, location, sigma):
         return {
             "circle_index": index, "name": name, "center": [1000, *location], "normal": [1, 0, 0],
-            "diameter_mm": 20.32, "status": "ok", "n_points": 100, "support_plane_index": plane,
+            "diameter_mm": 20.32, "status": "ok", "n_points": 100,
             "reasons": ["circular_feature"], "feature_quality": {"center_sigma_mm": sigma},
         }
 
-    group_id = fitted_face(qtbot, host, [
+    plane_id = fitted_face(qtbot, host, [
         circle(0, "Low", (40, 45), .004),
         circle(1, "High", (85, 80), .105),
         circle(2, "Missing", (120, 100), None),
-        circle(3, "Other face", (80, 40), .2, plane=1),
     ])
+    model = host.window().project_state.mark
+    first = model.plane(plane_id)
+    model.add_plane(first.indices, fit={"plane": dict(first.fit["plane"]),
+                                       "circles": [circle(3, "Other plane", (80, 40), .2)]})
+    model.select(plane_id)
     table = face.face_markers
     wait_for_result(qtbot, lambda: table.item(0, 0) is not None and table.item(0, 0).data(Qt.UserRole) is not None,
                     timeout=30_000)
-    return host, group_id
+    return host, plane_id
 
 
 def _marker_row(table, name):
@@ -164,10 +168,10 @@ def test_click_in_fit_mode_fits_once(qtbot, monkeypatch, face_with_named_markers
 
 @pytest.fixture
 def marker_with_an_export_name(face_with_named_markers):
-    host, group_id = face_with_named_markers
+    host, plane_id = face_with_named_markers
     table = host.face.face_markers
     _click_marker(host.face, 0)
-    scan_row = next(row for row in host.stickers.marker_rows if row.group_id == group_id and row.circle_index == 0)
+    scan_row = next(row for row in host.stickers.marker_rows if row.plane_id == plane_id and row.circle_index == 0)
     scan_row.export_name = "Saved name"
     host.face.refresh_markers()
     return table
@@ -192,9 +196,9 @@ def test_editing_a_marker_changes_its_own_name(qtbot, marker_with_an_export_name
 
 @pytest.mark.rendering
 def test_removing_a_circle_updates_the_face_table(face_with_named_markers):
-    host, group_id = face_with_named_markers
+    host, plane_id = face_with_named_markers
     table = host.face.face_markers
-    host.browser.groups.delete_circles([(group_id, 0)])
+    host.browser.plane_tree.delete_circles([(plane_id, 0)])
     assert {table.item(row, 1).text() for row in range(table.rowCount())} == {"High", "Missing"}
 
 
@@ -207,8 +211,7 @@ def face_with_refittable_region(mark_window, qapp, qtbot):
     page.browser.cloud.cancel_grid_build()
     page.state.replace_cloud(points, path=page.state.cloud_path)
     circles = [{"circle_index": index, "name": f"S{index}", "center": [1000, 40 + index * 15, 60],
-                "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
-                "support_plane_index": 0, "reasons": ["circular_feature"]} for index in range(4)]
+                "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100, "reasons": ["circular_feature"]} for index in range(4)]
     fitted_face(qtbot, page, circles)
     qtbot.waitUntil(lambda: page.face.face_markers.rowCount() == 4)
     return page.face
@@ -251,10 +254,10 @@ def face_after_region_refit(qtbot, mark_window, face_with_selected_region):
 
 
 @pytest.mark.rendering
-def test_refitting_a_region_selects_the_added_plane(face_after_region_refit):
+def test_refitting_a_region_preserves_the_plane_markers(face_after_region_refit):
     face = face_after_region_refit
-    assert host_plane_indices(face) == [0, 1]
-    assert face.face_markers.rowCount() == 0
+    assert "selection_refit" in face.active_plane_entry()["reasons"]
+    assert face.face_markers.rowCount() == 4
 
 
 @pytest.mark.rendering
@@ -271,14 +274,10 @@ def test_undo_restores_the_original_face(qtbot, face_after_region_refit):
     face.uv_clear_rect_btn.click()
     undo = face.uv_clear_refit_btn
     undo.click()
-    assert host_plane_indices(face) == [0]
+    assert "selection_refit" not in face.active_plane_entry().get("reasons", ())
     qtbot.waitUntil(lambda: face.has_current_map)
     assert face.face_markers.rowCount() == 4
     assert face.region_bounds is None and undo.isVisible() and not undo.isEnabled()
-
-
-def host_plane_indices(face):
-    return [p["plane_index"] for p in face.page.edits.active_group()["fit"]["planes"]]
 
 
 @pytest.mark.rendering

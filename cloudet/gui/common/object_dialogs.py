@@ -89,28 +89,28 @@ def ask_new_face(window, objects):
     return (target.identity, name.strip()) if name and name.strip() else None
 
 
-def ask_mark_faces(window, selection):
+def ask_mark_planes(window, selection):
     """Return the chosen face IDs for the saved planes, or None on cancellation."""
-    dialog = _MarkFacesDialog(window, selection.marks, selection.objects.faces(), selection.previous)
+    dialog = _MarkPlanesDialog(window, selection.marks, selection.objects.faces(), selection.previous)
     return dialog.assignments() if window.dialogs.run(dialog) == QDialog.Accepted else None
 
 
-class _MarkFacesDialog(QDialog):
+class _MarkPlanesDialog(QDialog):
     def __init__(self, parent, marks, faces, assignments):
         super().__init__(parent)
-        self.setWindowTitle("Mark faces")
+        self.setWindowTitle("Mark planes")
         self.resize(790, 500)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Choose the object face for each Mark plane. Leave it at — to leave the plane unused."))
         self.table = QTableWidget(len(marks), 3)
-        self.table.setHorizontalHeaderLabels(["Mark face", "Stickers on the plane", "Object face"])
+        self.table.setHorizontalHeaderLabels(["Mark plane", "Stickers on the plane", "Object face"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.choices = {}
         faces = tuple(faces)
         options = face_options(faces)
         assigned = {face.id for owner, face in faces if owner is not None}
         for row, mark in enumerate(marks):
-            label = f"{mark.scan} › {mark.group or mark.group_id} › plane {mark.plane_index}"
+            label = f"{mark.scan} › {mark.plane or f'p{mark.plane_id}'}"
             for col, value in enumerate((label, ", ".join(mark.markers) or "—")):
                 item = QTableWidgetItem(value)
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)

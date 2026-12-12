@@ -33,14 +33,18 @@ _PRIMITIVE_FIELDS = {"normal": "normal_xyz", "d": "offset_mm", "point": "point_x
                      "center": "centre_xyz_mm", "xyz": "xyz_mm", "direction": "direction_xyz"}
 
 
-def _group_geometry(doc, reverse):
+def _mark_geometry(doc, reverse):
     result = _named_fields(doc, {"coarse_plane": "coarse_plane_normal_xyz_offset_mm", "clicked": "picked_xyz_mm"},
                            reverse)
-    if isinstance(result.get("fit"), dict):
-        result["fit"] = {key: [_named_fields(row, _PRIMITIVE_FIELDS, reverse) if isinstance(row, dict) else row
-                               for row in entries]
-                         if key in ("planes", "circles") and isinstance(entries, list) else entries
-                         for key, entries in result["fit"].items()}
+    fit = result.get("fit")
+    if isinstance(fit, dict):
+        result["fit"] = dict(fit)
+        for name in ("planes", "circles"):
+            if isinstance(fit.get(name), list):
+                result["fit"][name] = [_named_fields(row, _PRIMITIVE_FIELDS, reverse)
+                                       if isinstance(row, dict) else row for row in fit[name]]
+        if isinstance(fit.get("plane"), dict):
+            result["fit"]["plane"] = _named_fields(fit["plane"], _PRIMITIVE_FIELDS, reverse)
     return result
 
 
@@ -58,6 +62,7 @@ def _geometry_coordinates(doc, reverse):
 _AXES = {
     "cloudet.markers": "scan_export_xyz",
     "cloudet.mark_group": "scan_export_xyz_planes_normal_xyz_offset_mm",
+    "cloudet.mark_plane": "scan_export_xyz_plane_normal_xyz_offset_mm",
     "cloudet.geometry": "survey_xyz_and_aligned_xyz_in_aligned_section",
     "cloudet.overlap_index": "scan_export_xyz",
     "cloudet.photogrammetry_matches": "photogrammetry_xyz_and_registration_xyz",
@@ -69,8 +74,8 @@ _AXES = {
 
 def _coordinates(doc, name, *, reverse=False):
     result = dict(doc)
-    if name == "cloudet.mark_group":
-        result = _group_geometry(result, reverse)
+    if name in ("cloudet.mark_group", "cloudet.mark_plane"):
+        result = _mark_geometry(result, reverse)
     elif name == "cloudet.geometry":
         result = _geometry_coordinates(result, reverse)
     if reverse:
@@ -111,6 +116,8 @@ SETTINGS = _schema("settings", 1)
 MANIFEST = _schema("scan_manifest", 1)
 SCANS = _schema("scans", 1)
 GROUP = _schema("mark_group", 2, (1, 2))
+MARK_PLANE = _schema("mark_plane", 1)
+MARK_PLANE_CONVERSION = _schema("mark_plane_conversion", 1)
 MARKERS = _schema("markers", 3, (1, 2, 3),
                   body=lambda doc: {**_as_body(doc), "observation_version": doc.get("version", 1)})
 PHOTOGRAMMETRY = _schema("photogrammetry", 1)

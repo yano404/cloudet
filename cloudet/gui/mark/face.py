@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QDockWidget, QLabel
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.gui.mark.edit_state import entity_signature
-from cloudet.gui.mark.entity_labels import plane_label
 from cloudet.gui.mark.face_controls import FaceControls, MapDisplay
 from cloudet.gui.mark.face_edits import FaceEdits
 from cloudet.gui.mark.face_layout import FacePane
@@ -71,7 +70,7 @@ class Face(QObject):
 
     def _build_dock(self):
         """Build the Face plots and cards inside one dock."""
-        dock = QDockWidget("Face", self.page.window())
+        dock = QDockWidget("Plane", self.page.window())
         dock.setObjectName("dockFace")
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         dock.setStyleSheet(UI_STYLE)
@@ -121,8 +120,8 @@ class Face(QObject):
         target = self.current_target()
         if self.data is None or isinstance(target, str):
             return False
-        group, plane = target
-        slot = self.cache.lookup(group, plane)
+        region, geometry = target
+        slot = self.cache.lookup(region, geometry)
         return slot is not None and slot.get("uv") is self.data["uv"]
 
     @property
@@ -136,29 +135,13 @@ class Face(QObject):
         return self.display.settings()
 
     def current_target(self):
-        """Return the group and plane to show, or the message for an empty map."""
-        group = self.page.edits.active_group()
-        if group is None or group.get("fit") is None:
-            return "Fit a plane to see residuals."
-        plane = self._active_plane(group)
-        return "No planes in fit." if plane is None else (group, plane)
-
-    @staticmethod
-    def find_plane(group, plane_index):
-        """Find the requested fitted plane in a group."""
-        if group is None or not group.get("fit"):
-            return None
-        return next((plane for plane in group["fit"].get("planes") or ()
-                     if int(plane.get("plane_index", 0)) == int(plane_index)), None)
-
-    def _active_plane(self, group):
-        planes = group["fit"].get("planes") or ()
-        if not planes:
-            return None
-        return self.find_plane(group, self.page.window().project_state.mark.view().plane_index) or planes[0]
+        """Return the selected region and fitted geometry, or the empty-map message."""
+        region = self.page.edits.active_plane()
+        geometry = None if region is None else (region.get("fit") or {}).get("plane")
+        return "Fit a plane to see residuals." if geometry is None else (region, geometry)
 
     def active_plane_entry(self):
-        """Return the active plane, falling back to the first in its group."""
+        """Return the active plane's fitted geometry."""
         target = self.current_target()
         return None if isinstance(target, str) else target[1]
 
@@ -169,15 +152,15 @@ class Face(QObject):
             self._map_jobs.cancel()
             self._clear_plots(target)
             return
-        group, plane = target
-        slot = self.cache.lookup(group, plane)
-        title = f"{group['name']} / {plane_label(plane)}"
-        selection = self._selection(group, plane)
+        region, geometry = target
+        slot = self.cache.lookup(region, geometry)
+        title = region["name"]
+        selection = self._selection(region, geometry)
         if slot is None:
             self._clear_plots(f"computing the residual map of {title} ...", keep_zoom=selection == self._last_drawn)
-            request = self.cache.request(group, plane)
+            request = self.cache.request(region, geometry)
             if request.compute is None:
-                self.cache.publish(plane, request, reason=NO_CLOUD)
+                self.cache.publish(geometry, request, reason=NO_CLOUD)
                 self._clear_plots(NO_CLOUD)
             else:
                 self._map_jobs.request(_MapWork(selection, request))
@@ -188,17 +171,17 @@ class Face(QObject):
             return
         uv = slot["uv"]
         uv["vlim_mm"] = self.display_values().range_mm
-        mad = float(plane["mad_sigma_mm"]) * 1e3
+        mad = float(geometry["mad_sigma_mm"]) * 1e3
         previous = self.data
         keep_zoom = selection == self._last_drawn or self.region_bounds is not None
         self._last_drawn = selection
         if previous is None or previous["uv"] is not uv or previous["title"] != title:
             self.data = {"uv": uv, "hist": slot["residual_hist"], "title": title, "mad_um": mad,
-                         "status": str(plane.get("status", "")), "plane_entry": plane, "kind": "plane"}
+                         "status": str(geometry.get("status", "")), "plane_entry": geometry, "kind": "plane"}
             self.plots.draw_map(uv, title, keep_zoom=keep_zoom)
             self.regions.sync(self.region_bounds)
         else:
-            previous["plane_entry"] = plane
+            previous["plane_entry"] = geometry
             if previous.get("displayed_region") != self.region_bounds:
                 self.regions.sync(self.region_bounds)
         self._update_histogram()
@@ -210,9 +193,9 @@ class Face(QObject):
         """Request a refresh; the worker's completion publishes the map."""
         self.show_uv_for_selection()
 
-    def _selection(self, group, plane):
+    def _selection(self, region, geometry):
         # This is the geometry identity used by the model's derived data cache.
-        return self.page.state.open_scan, group["id"], entity_signature(plane)
+        return self.page.state.open_scan, region["id"], entity_signature(geometry)
 
     def _map_began(self, work):
         self.page.window().status(_READING_MAP, workspace="mark", owner=work)
@@ -224,9 +207,9 @@ class Face(QObject):
         target = self.current_target()
         if isinstance(target, str):
             return False
-        group, plane = target
-        return (self._selection(group, plane) == work.selection and self.cache.key(group, plane) == work.request.key
-                and self.cache.lookup(group, plane) is None)
+        region, geometry = target
+        return (self._selection(region, geometry) == work.selection and self.cache.key(region, geometry) == work.request.key
+                and self.cache.lookup(region, geometry) is None)
 
     def _apply_map(self, work, worker):
         _, plane = self.current_target()
@@ -260,9 +243,7 @@ class Face(QObject):
         self.page.state.view_inputs_changed()
 
     def _sync_controls(self):
-        group = self.page.edits.active_group()
-        planes = () if not group or not group.get("fit") else group["fit"].get("planes") or ()
-        undo = any("selection_refit" in (plane.get("reasons") or ()) for plane in planes)
+        undo = self.edits.can_undo_region_plane()
         view = self.data or {}
         histogram = view.get("hist")
         count = histogram["n_used"] if histogram is not None else None
@@ -275,7 +256,7 @@ class Face(QObject):
         if view is None:
             self._sync_controls()
             return
-        group, plane = self.current_target()
+        region, geometry = self.current_target()
         bounds = self.region_bounds
         if "displayed_region" in view and view["displayed_region"] == bounds:
             self._sync_controls()
@@ -283,10 +264,10 @@ class Face(QObject):
         threshold = view["uv"]["vlim_mm"]
         if bounds is None:
             self._region_jobs.cancel()
-            self._publish_histogram(self.page.edits.aux_peek(plane)["residual_hist"], bounds, threshold)
+            self._publish_histogram(self.page.edits.aux_peek(geometry)["residual_hist"], bounds, threshold)
             return
-        request = _RegionWork(self._selection(group, plane), self.cache.key(group, plane), bounds, threshold,
-                              self.cache.region_request(group, plane, bounds, threshold))
+        request = _RegionWork(self._selection(region, geometry), self.cache.key(region, geometry), bounds, threshold,
+                              self.cache.region_request(region, geometry, bounds, threshold))
         if self._region_jobs.wanted != request:
             view.pop("displayed_region", None)
             view.pop("selected_region_indices", None)
@@ -300,8 +281,8 @@ class Face(QObject):
         target = self.current_target()
         if self.data is None or isinstance(target, str) or self.region_bounds != request.bounds:
             return False
-        group, plane = target
-        return self._selection(group, plane) == request.selection and self.cache.key(group, plane) == request.cache_key
+        region, geometry = target
+        return self._selection(region, geometry) == request.selection and self.cache.key(region, geometry) == request.cache_key
 
     def _apply_region(self, request, worker):
         _, plane = self.current_target()
@@ -371,14 +352,14 @@ class Face(QObject):
             self.page.window().guard(lambda: self.execute_steps(self._rebuild_display()), workspace="mark")
 
     def _rebuild_display(self):
-        group, plane = self.current_target()
+        region, geometry = self.current_target()
         display = self.display_values()
         self.page.window().status(f"rebuilding residual display ({display.bin_mm:g} mm, ±{display.range_mm * 1e3:.0f} µm) ...", workspace="mark")
-        self.page.edits.aux(plane).pop("uv_key", None)
-        uv = yield from self.cache.prepare(group, plane)
+        self.page.edits.aux(geometry).pop("uv_key", None)
+        uv = yield from self.cache.prepare(region, geometry)
         self.show_uv_for_selection()
         if uv is None:
-            self.page.window().status(str(self.page.edits.aux_peek(plane).get("uv_none") or "no residual map"), workspace="mark")
+            self.page.window().status(str(self.page.edits.aux_peek(geometry).get("uv_none") or "no residual map"), workspace="mark")
             return
         bins_u, bins_v = uv["bins_uv"]
         self.page.window().status(f"display updated: {display.bin_mm:g} mm (~{bins_u}×{bins_v}), ±{display.range_mm * 1e3:.0f} µm", workspace="mark")
@@ -397,15 +378,10 @@ class Face(QObject):
         self._update_histogram()
 
     def clear_region(self):
-        """Forget this face's selected region and the matching source region."""
-        plane = self.active_plane_entry()
-        if plane is not None:
-            current = self.region_bounds
-            if "selection_refit" in (plane.get("reasons") or ()):
-                source = self.find_plane(self.page.edits.active_group(), plane.get("source_plane_index", 0))
-                if source is not None and self.page.edits.aux_peek(source).get("uv_rect") == current:
-                    self.page.edits.aux(source)["uv_rect"] = None
-            self.page.edits.aux(plane)["uv_rect"] = None
+        """Forget this plane's selected region."""
+        geometry = self.active_plane_entry()
+        if geometry is not None:
+            self.page.edits.aux(geometry)["uv_rect"] = None
         self.regions.sync(None)
         self._update_histogram()
 

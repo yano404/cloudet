@@ -1,4 +1,4 @@
-"""Add clouds to the project and import saved groups."""
+"""Add clouds to the project and import saved planes."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -18,20 +18,20 @@ class ScanImport:
     def __init__(self, page):
         self.page = page
         self.scans = page.scans
-        self.import_action = page.window().import_mark_groups_action
+        self.import_action = page.window().import_mark_planes_action
 
     def sync_actions(self) -> None:
-        """Enable group import when the Mark page has a destination scan."""
+        """Enable plane import when the Mark page has a destination scan."""
         window = self.page.window()
         if window.workspace == "mark":
             available = bool(self.scans.project_scan_ids()) and not window.files.read_only
             self.import_action.setEnabled(available)
             self.import_action.setToolTip(
-                "Copy the groups of a single-scan Cloudet project." if available else "Add a scan before importing groups."
+                "Copy the planes of a single-scan Cloudet project." if available else "Add a scan before importing planes."
             )
 
-    def import_groups(self) -> None:
-        """Choose and import groups into an existing scan."""
+    def import_planes(self) -> None:
+        """Choose and import planes into an existing scan."""
         ids = self.scans.project_scan_ids()
         start = ids.index(self.page.state.open_scan) if self.page.state.open_scan in ids else 0
         sid, ok = QInputDialog.getItem(self.page, "Import project", "into scan:", ids, start, False)
@@ -47,11 +47,11 @@ class ScanImport:
             n = len(self.page.state.full_points)
         else:
             n = read_ply_count(resolve_cloud_path(self.page.window().project_state.view.root, self.page.window().project_state.view.scans.get(sid)))
-        if self.page.window().project_state.mark.groups(sid) or self.page.window().project_state.mark.is_dirty(sid):
-            raise FileExistsError(f"{sid} already has groups open; import into a scan without groups")
+        if self.page.window().project_state.mark.planes(sid) or self.page.window().project_state.mark.is_dirty(sid):
+            raise FileExistsError(f"{sid} already has planes open; import into a scan without planes")
         dest = import_single_project(self.page.window().project_state.view.root, sid, src, expected_n_points=n)
         if self.page.window().project_state.mark.is_loaded(sid):
-            self.page.window().project_state.mark.discard(sid)  # read the imported groups
+            self.page.window().project_state.mark.discard(sid)  # read the imported planes
         self.page.stickers.refresh_marker_rows(reload_disk=True)
         self.page.window().status(f"imported {src} into {dest}", workspace="mark")
 
@@ -101,7 +101,7 @@ class ScanImport:
         if self.page.state.open_scan is None:
             self.scans.switch_scan(ids[0])
         else:
-            self.page.browser.groups.refresh_tree()
+            self.page.browser.plane_tree.refresh_tree()
         return ids
 
     def _edit_scans(self, proposed):
@@ -111,7 +111,7 @@ class ScanImport:
         lay = QVBoxLayout(dlg)
         note = QLabel(
             ("This folder is an older single-scan project: adding scans makes it a multi-scan project "
-             "(its groups/ stay where they are and are not read; Import copies them into a scan).\n"
+             "(its planes/ stay where they are and are not read; Import copies them into a scan).\n"
              if self.page.state.old_single_project else "")
             + "The clouds are referenced where they are (paths relative to the project folder "
             "are written to scans.json). Edit an id by double-clicking it."

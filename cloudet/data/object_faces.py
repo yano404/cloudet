@@ -28,22 +28,22 @@ class Source:
 
     kind: str
     scan: str
-    group_id: int | None = None
-    plane_index: int = 0
+    plane_id: int | None = None
     region: np.ndarray | None = field(default=None, compare=False, repr=False)
-    refs: tuple = ()  # ((phase, group, plane_index, fingerprint), …)
-    group: str | None = None  # a Mark face's group name when it was found (shown; the id is what is kept)
+    refs: tuple = ()  # ((phase, plane, fingerprint), …)
+    plane: str | None = None
     fingerprint: str = ""  # the saved Mark plane fingerprint
     attachment: PickAttachment | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self):
         if self.kind not in ("mark", "pick"):
-            raise ValueError(f"a source is a Mark face or a pick, not {self.kind!r}")
-        if self.kind == "mark" and self.group_id is None:
-            raise ValueError(f"{self.scan}: a Mark face needs its group id")
+            raise ValueError(f"a source is a Mark plane or a pick, not {self.kind!r}")
+        if self.kind == "mark" and self.plane_id is None:
+            raise ValueError(f"{self.scan}: a Mark plane needs its ID")
         if self.kind == "pick" and self.region is None and self.attachment is None and not self.refs:
             raise ValueError(f"{self.scan}: a pick needs its region (vertex numbers) or a saved group it refers to")
-        object.__setattr__(self, "refs", tuple((str(a), str(b), int(c), str(d)) for a, b, c, d in self.refs))
+        object.__setattr__(self, "refs", tuple((str(phase), str(plane), str(digest))
+                                               for phase, plane, digest in self.refs))
         if self.region is not None:
             points = np.asarray(self.region)
             validate_pick_indices(self.scan, points)
@@ -51,7 +51,7 @@ class Source:
 
     @property
     def mark_key(self) -> tuple | None:
-        return (self.scan, self.group_id, self.plane_index) if self.kind == "mark" else None
+        return (self.scan, self.plane_id) if self.kind == "mark" else None
 
     @property
     def point_count(self) -> int | None:
@@ -62,11 +62,10 @@ class Source:
 
     def label(self) -> str:
         if self.kind == "mark":
-            g = self.group or f"group {self.group_id}"
-            return f"{self.scan}: Mark {g}" + (f" p{self.plane_index}" if self.plane_index else "")
+            return f"{self.scan}: Mark plane {self.plane or f'p{self.plane_id}'}"
         count = self.point_count
         parts = [f"{count:,} points"] if count is not None else []
-        parts += [f"{ph} {g} p{k}" for ph, g, k, _fp in self.refs]
+        parts += [f"{phase} {plane}" for phase, plane, _digest in self.refs]
         return f"{self.scan}: P (" + " + ".join(parts) + ")"
 
 
@@ -78,7 +77,7 @@ class Face:
     name: str
     direction: str | None = None
     photo: tuple = ()  # the photogrammetry points' names on it
-    sources: list = field(default_factory=list)  # saved picks and explicitly assigned Mark faces
+    sources: list = field(default_factory=list)  # saved picks and explicitly assigned Mark planes
     made: dict = field(default_factory=dict)  # provenance for the face
     assumed_error_mm: float | None = None
     excluded_photo: tuple[str, ...] = ()

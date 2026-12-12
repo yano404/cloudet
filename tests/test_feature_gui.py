@@ -121,11 +121,11 @@ def test_diameter_edit_removes_outdated_candidate_marks(make_face):
 def test_detect_reads_a_sticker_below_the_plane(make_face, saved_side):
     trial = make_face(sticker_face([(10., -5., -0.31), (-20., 15., -0.31)]))
     if saved_side is not None:
-        trial.mark.edits.edit_entity(trial.group_id, "plane", 0, feature_side=saved_side)
+        trial.window.project_state.mark.update_plane(trial.plane_id, fit={"plane": {**trial.geometry, "feature_side": saved_side}})
     dialog, table = trial.detect()
     trial.accept(dialog, table, checked={0, 1})
 
-    assert trial.planes[0].get("feature_side") == saved_side
+    assert trial.geometry.get("feature_side") == saved_side
     assert sorted(round(circle["center"][0]) for circle in trial.circles) == [-20, 10]
     assert all(np.dot(circle["feature_normal"], [0, 0, -1]) > 0.99 for circle in trial.circles)
 
@@ -134,18 +134,18 @@ def test_detect_reads_a_sticker_below_the_plane(make_face, saved_side):
 def test_changing_the_selection_preserves_the_candidate_support(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
-    second = trial.mark.edits.append_entity(trial.group_id, "plane", dict(trial.planes[0]))
+    second = trial.add_plane({**trial.geometry, "d": 0.02})
     trial.choose_plane(second)
     trial.accept(dialog, table, checked={0, 1})
     assert len(trial.circles) == 2
-    assert {circle["support_plane_index"] for circle in trial.circles} == {0}
+    assert not trial.mark.edits.get_plane(second)["fit"].get("circles")
 
 
 @pytest.mark.rendering
 def test_accept_rejects_a_removed_support(make_face):
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
-    trial.mark.edits.remove_entities(trial.group_id, "plane", [0])
+    trial.window.project_state.mark.update_plane(trial.plane_id, fit=None)
     trial.accept(dialog, table, checked={0})
     assert not trial.circles
     assert any("detect again" in message for message in trial.messages)
@@ -280,7 +280,7 @@ def test_duplicate_region_fit_obeys_the_replacement_choice(make_face, monkeypatc
     trial.select_region(center)
     trial.fit_region_marker()
     original, = trial.circles
-    trial.mark.edits.edit_entity(trial.group_id, "circle", original["circle_index"], name="M7", name_auto=False)
+    trial.mark.edits.edit_entity(trial.plane_id, "circle", original["circle_index"], name="M7", name_auto=False)
     answers = []
 
     def answer(box):

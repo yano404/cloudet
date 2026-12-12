@@ -126,10 +126,10 @@ class Objects:
             for s in f.sources:
                 if s.kind == "mark":
                     if s.mark_key in marks and marks[s.mark_key] != f.id:
-                        out.append(f"{s.scan} Mark {s.group or s.group_id} p{s.plane_index} in two faces: "
+                        out.append(f"{s.label()} in two faces: "
                                    f"{marks[s.mark_key]}, {f.id}")
                     elif s.mark_key in marks:
-                        out.append(f"{f.id}: {s.scan} Mark {s.group or s.group_id} p{s.plane_index} twice")
+                        out.append(f"{f.id}: {s.label()} twice")
                     marks.setdefault(s.mark_key, f.id)
         return out
 

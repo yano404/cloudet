@@ -371,9 +371,9 @@ def _migrate_file(path: Path, kind, migrate, dry_run: bool, changed: list[str], 
         if not dry_run:
             if kind is GROUP:
                 # Group layouts use the schema to read their records.
-                from cloudet.data.group.files import group_record_attachments
+                from cloudet.data.previous_mark_records import previous_mark_attachments
 
-                store_payload(path, kind, new, attachments=lambda: group_record_attachments(path))
+                store_payload(path, kind, new, attachments=lambda: previous_mark_attachments(path))
             else:
                 store_payload(path, kind, new)
         changed.append(str(path))
@@ -409,11 +409,10 @@ def _migrate_into(root: Path, recipe_path, geometry_path, dry_run: bool, changed
 
     groups_dir = root / "groups"
     if groups_dir.is_dir():
-        from cloudet.data.group.files import parse_name
+        from cloudet.data.previous_mark_records import is_previous_mark_record
 
         for path in sorted(glob_files(groups_dir, "group_*.json")):
-            n = parse_name(path.name)
-            if n is None or n.role != "json":
+            if not is_previous_mark_record(path):
                 continue  # not a group's json (group_001_s7.json is somebody else's)
             _migrate_file(path, GROUP, _group_doc_migrated, dry_run, changed, errors)
 

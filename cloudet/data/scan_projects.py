@@ -67,7 +67,7 @@ def is_new_project(root: str | Path) -> bool:
     return not (
         scans_path(root).is_file()
         or (root / "manifest.json").is_file()
-        or any(glob_files(root / "groups", "group_*.json"))
+        or any(glob_files(root / "planes", "plane_*.json"))
     )
 
 
@@ -243,15 +243,15 @@ def import_single_project(
     *,
     expected_n_points: int | None = None,
 ) -> Path:
-    """Copy a single-scan project (manifest, groups, recipe, cache) to ``scans/<scan_id>``.
+    """Copy a single-scan project (manifest, planes, recipe, cache) to ``scans/<scan_id>``.
 
-    Refuses when the target already has groups, and when the project was
-    made on a cloud of a different size than ``expected_n_points`` (group
+    Refuses when the target already has planes, and when the project was
+    made on a cloud of a different size than ``expected_n_points`` (plane
     point indices would not match the scan).
     """
     src = Path(source)
-    if not any(glob_files(src / "groups", "group_*.json")):
-        raise ValueError(f"{src}: no groups/group_*.json (not a Cloudet project?)")
+    if not any(glob_files(src / "planes", "plane_*.json")):
+        raise ValueError(f"{src}: no saved planes. Run cloudet convert-project on older projects before importing.")
     manifest = load_manifest(src) or {}
     n_src = (manifest.get("source") or {}).get("n_points")
     if expected_n_points is not None and n_src is not None and int(n_src) != int(expected_n_points):
@@ -259,12 +259,12 @@ def import_single_project(
             f"{src}: made on a cloud of {int(n_src):,} points, scan {scan_id} has {int(expected_n_points):,}"
         )
     dest = scan_dir(root, scan_id)
-    if any(glob_files(dest / "groups", "group_*.json")):
-        raise FileExistsError(f"scan {scan_id} already has groups in {dest}")
+    if any(glob_files(dest / "planes", "plane_*.json")):
+        raise FileExistsError(f"scan {scan_id} already has planes in {dest}")
     if dest.resolve() == src.resolve():
         raise ValueError("source and target are the same folder")
     dest.mkdir(parents=True, exist_ok=True)
-    copy_tree(src / "groups", dest / "groups", dirs_exist_ok=True)
+    copy_tree(src / "planes", dest / "planes", dirs_exist_ok=True)
     for name in ("manifest.json", "recipe.json"):
         if (src / name).is_file():
             shutil.copy2(src / name, dest / name)

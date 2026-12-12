@@ -60,17 +60,17 @@ def centre_differences(markers) -> dict:
 
 
 def _not_exported(root: Path, scans) -> list[dict]:
-    from cloudet.data.group.files import scan_group_docs
+    from cloudet.data.mark_planes.files import scan_plane_docs
     from cloudet.data.layout import scan_dir
     from cloudet.mark.sticker_table import sticker_table
 
-    ids = [s.id for s in scans.enabled() if (scan_dir(root, s.id) / "groups").is_dir()]
+    ids = [s.id for s in scans.enabled() if (scan_dir(root, s.id) / "planes").is_dir()]
     if not ids:
         return []
     rows, _merged = sticker_table(root, ids, diameter_mm=20.32, sigma_mm=0.1)
     circles = {}
     for sid in ids:
-        docs, _bad = scan_group_docs(scan_dir(root, sid))
+        docs, _bad = scan_plane_docs(scan_dir(root, sid))
         for d in docs:
             for c in (d.get("fit") or {}).get("circles") or []:
                 circles[(sid, f"{d.get('name')}/cir{c.get('circle_index', 0)}")] = c

@@ -71,6 +71,7 @@ PROJECT_COMMANDS = {
     "photogrammetry": (cli_photogrammetry.build_photogrammetry_parser, cli_photogrammetry.run_photogrammetry),
     "face-gap": (cli_review.build_face_gap_parser, cli_review.run_face_gap),
     "migrate": (cli_storage.build_migrate_parser, cli_storage.run_migrate),
+    "convert-project": (cli_storage.build_convert_project_parser, cli_storage.run_convert_project),
     "convert": (cli_storage.build_convert_parser, cli_storage.run_convert),
     "cache": (cli_storage.build_cache_parser, cli_storage.run_cache),
 }

@@ -3,12 +3,12 @@
 import numpy as np
 import pytest
 
-from cloudet.data.group import files as group_files
+from cloudet.data.mark_planes import files as group_files
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import save_objects
 from cloudet.data.scans import Scan, ScanSet, save_scans
-from cloudet.mark.group_model import DiskGroupRepository, ProjectModel
+from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
 from cloudet.register.object_tree import load_objects_browser
 
 
@@ -16,11 +16,11 @@ from cloudet.register.object_tree import load_objects_browser
 def saved_groups(tmp_path):
     save_scans(tmp_path, ScanSet([Scan("side", "side.ply", fixed=True)]))
     coordinates = np.array([[0., 0., 0.], [10., 0., 0.], [0., 10., 0.]])
-    model = ProjectModel(DiskGroupRepository(root=tmp_path, points_for=lambda _: coordinates))
+    model = ProjectModel(DiskPlaneRepository(root=tmp_path, points_for=lambda _: coordinates))
     model.open_scan("side")
-    plane = {"plane_index": 0, "normal": [0., 0., 1.], "d": 0.}
-    assigned = model.add_group([0, 1, 2], name="plate", fit={"planes": [plane]})
-    model.add_group([0, 1, 2], name="unused", fit={"planes": [plane]})
+    plane = {"normal": [0., 0., 1.], "d": 0.}
+    assigned = model.add_plane([0, 1, 2], name="plate", fit={"plane": plane})
+    model.add_plane([0, 1, 2], name="unused", fit={"plane": plane})
     model.save("side")
     return tmp_path, model, assigned
 
@@ -36,21 +36,21 @@ def test_without_assignments_no_groups_are_read(saved_groups, monkeypatch):
     def unexpected(*_args, **_kwargs):
         pytest.fail("a Mark group was read without an assignment")
 
-    monkeypatch.setattr(group_files, "read_group", unexpected)
+    monkeypatch.setattr(group_files, "read_plane_record", unexpected)
     load_objects_browser(root)
 
 
 def test_only_the_assigned_group_is_read(saved_groups, monkeypatch):
     root, _, assigned = saved_groups
     assign_plate(root, assigned)
-    read_group = group_files.read_group
+    read_plane_record = group_files.read_plane_record
     group_ids = []
 
     def record(folder, group, *args, **kwargs):
         group_ids.append(group)
-        return read_group(folder, group, *args, **kwargs)
+        return read_plane_record(folder, group, *args, **kwargs)
 
-    monkeypatch.setattr(group_files, "read_group", record)
+    monkeypatch.setattr(group_files, "read_plane_record", record)
     load_objects_browser(root)
 
     assert group_ids == [assigned]
@@ -70,7 +70,7 @@ def test_deleting_the_assigned_group_removes_the_mark_source(saved_groups):
     first = load_objects_browser(root)
     assert first.tree[0].children[0].info == "Mark: side"
 
-    model.delete_groups([assigned])
+    model.delete_planes([assigned])
     model.save("side")
 
     assert load_objects_browser(root, first).tree[0].children[0].info == ""

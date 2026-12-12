@@ -231,8 +231,7 @@ def test_detect_refit_stays_on_sticker(rim_with_nearby_decoy):
     from cloudet.mark.stickers import rim_fit_from_detect
 
     points, plane, seed = rim_with_nearby_decoy
-    refit = rim_fit_from_detect(points, plane, seed, 2 * STICKER_RADIUS_MM, plane_index=0,
-                                group_indices=np.arange(len(points)))
+    refit = rim_fit_from_detect(points, plane, seed, 2 * STICKER_RADIUS_MM, plane_indices=np.arange(len(points)))
     assert refit.entry is not None and refit.moved_mm < 0.5
     assert np.linalg.norm(np.asarray(refit.entry["center"])[:2]) < 0.1
 
@@ -252,8 +251,7 @@ def test_detect_rejects_nonfinite_rim_fit(invalid_rim_fit, rim_with_nearby_decoy
     from cloudet.mark.stickers import rim_fit_from_detect
 
     points, plane, center = rim_with_nearby_decoy
-    refit = rim_fit_from_detect(points, plane, center, 2 * STICKER_RADIUS_MM, plane_index=0,
-                               group_indices=np.arange(len(points)))
+    refit = rim_fit_from_detect(points, plane, center, 2 * STICKER_RADIUS_MM, plane_indices=np.arange(len(points)))
     assert (refit.entry, refit.moved_mm, refit.failed) == (
         None, None, "the fitted rim centre displacement is not finite",
     )
@@ -269,7 +267,7 @@ def test_saved_rim_records_nonfinite_fit_as_failure(invalid_rim_fit):
                             diameter_mm=2 * STICKER_RADIUS_MM)
     entities = {"circle": [circle], "plane": [{"normal": [0, 0, 1], "d": 0}]}
     group = SimpleNamespace(id=0, name="Face", indices=np.arange(len(points)),
-                            entities=entities.__getitem__)
+                            entities=entities.__getitem__, fit={"plane": entities["plane"][0]})
     edits, _ = measure_scan_markers([group], points)
     assert edits[0][2]["rim_finish"] == {
         "failed": "the fitted rim centre displacement is not finite",

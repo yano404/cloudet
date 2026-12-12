@@ -39,8 +39,7 @@ def test_unchanged_face_reuses_the_map(make_face, monkeypatch):
     monkeypatch.setattr(face_map_cache, "plane_uv_data", observe)
     trial = make_face(sticker_face([]))
     original = trial.mark.face.data["uv"]
-    trial.choose_group()
-    trial.choose_plane(0)
+    trial.choose_plane()
     trial.wait_for_map()
     assert trial.mark.face.data["uv"] is original
     assert calls == [True]
@@ -57,8 +56,7 @@ def test_a_failed_map_is_reported_once_for_the_same_inputs(make_face, qtbot, mon
     trial = make_face(sticker_face([]), wait=False)
     qtbot.waitUntil(lambda: "Residual map failed" in trial.view.uv_meta_label.text())
     assert str(ui_errors.expect("residual map", ValueError)) == "test map failure"
-    trial.choose_group()
-    trial.choose_plane(0)
+    trial.choose_plane()
     assert "Residual map failed" in trial.view.uv_meta_label.text()
     assert calls == [True]
 
@@ -162,8 +160,7 @@ def test_map_waiting_for_new_inputs_rejects_clicks(make_face):
 def test_without_points_the_map_asks_to_open_the_scan(make_face, qtbot):
     trial = make_face(sticker_face([]))
     trial.mark.state.replace_cloud()
-    trial.choose_group()
-    trial.choose_plane(0)
+    trial.choose_plane()
     qtbot.waitUntil(lambda: "Open the scan's cloud" in trial.view.uv_meta_label.text())
     assert not trial.view.has_current_map
 
@@ -209,8 +206,8 @@ def test_retry_of_a_failed_map_keeps_the_refit_axes(make_face, qtbot, monkeypatc
 @pytest.mark.parametrize("input_name", ["bin", "range", "band", "backend", "cloud", "indices"])
 def test_map_key_changes_with_each_input(make_face, input_name, monkeypatch):
     trial = make_face(sticker_face([]))
-    group = trial.group
-    plane = trial.planes[0]
+    group = trial.region
+    plane = trial.geometry
     cache = trial.view.cache
     key = cache.key(group, plane)
     mark = trial.mark
@@ -247,8 +244,7 @@ def test_reselecting_a_face_does_not_start_a_second_pending_map(make_face, qtbot
     trial = make_face(sticker_face([]), wait=False)
     try:
         qtbot.waitUntil(entered.is_set)
-        trial.choose_group()
-        trial.choose_plane(0)
+        trial.choose_plane()
     finally:
         release.set()
     trial.wait_for_map()
@@ -268,16 +264,16 @@ def test_closing_drops_the_waiting_map_request(make_face, qtbot, monkeypatch):
 
     monkeypatch.setattr(face_map_cache, "plane_uv_data", block_first_request)
     def save_faces(trial):
-        plane = {**trial.planes[0], "d": 0.02}
-        trial.mark.edits.append_entity(trial.group_id, "plane", plane)
+        plane = {**trial.geometry, "d": 0.02}
+        trial.add_plane(plane)
         trial.mark.stickers.save_all_scans()
-        trial.choose_plane(0)
+        trial.choose_plane()
 
     trial = make_face(sticker_face([]), wait=False, configure=save_faces)
     try:
         qtbot.waitUntil(entered.is_set)
         trial.choose_plane(1)
-        assert not trial.mark.scans.has_dirty_groups()
+        assert not trial.mark.scans.has_dirty_planes()
     finally:
         release.set()
     assert trial.window.close()

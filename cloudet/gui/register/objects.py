@@ -77,7 +77,7 @@ class ObjectsTab(ObjectActions):
         self.create_btn.clicked.connect(lambda: self.window.guard(self.create))
         actions.addWidget(self.create_btn, 0, 0)
         buttons = (
-            ("Mark faces…", self.mark_faces, "Choose which object face uses each Mark plane"),
+            ("Mark planes…", self.mark_planes, "Choose which object face uses each Mark plane"),
             ("New object…", self.new_object, "Add an object"),
             ("New face…", self.new_face, "Create a face on one object or under Unassigned"),
             ("Move to face…", self.move_selected_photo, "Move the selected photogrammetry points"),
