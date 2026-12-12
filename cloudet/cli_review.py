@@ -71,25 +71,25 @@ def run_check_overlap(args) -> int:
 
 
 def _display_points(root: Path, scans) -> dict:
-    """The scans' display points as the GUI holds them (registered; capped as overlays), from their caches."""
+    """Sample scans with fixed display limits for command-line face screening."""
     import numpy as np
 
-    from cloudet.data.settings import load_settings
+    from cloudet.data.settings import CLI_DISPLAY_SETTINGS
     from cloudet.data.scan_projects import scan_display_xyz
     from cloudet.data.pose_files import load_pose_covariance
     from cloudet.data.scans import load_scans
 
-    v = load_settings(root).view
+    view = CLI_DISPLAY_SETTINGS
     T = load_pose_covariance(root).transforms
     by_id = {s.id: s for s in load_scans(root).scans}
     out = {}
     for sid in scans:
         if sid not in T or sid not in by_id:
             continue
-        xyz = scan_display_xyz(root, by_id[sid], voxel_size=v.display_voxel_size_mm, max_points=v.display_max_points,
-                               backend=v.display_downsample_backend, cache=False)
-        if len(xyz) > v.overlay_max_points:
-            xyz = xyz[np.sort(np.random.default_rng(0).choice(len(xyz), size=v.overlay_max_points, replace=False))]
+        xyz = scan_display_xyz(root, by_id[sid], voxel_size=view.display_voxel_size_mm, max_points=view.display_max_points,
+                               backend=view.display_downsample_backend, cache=False)
+        if len(xyz) > view.overlay_max_points:
+            xyz = xyz[np.sort(np.random.default_rng(0).choice(len(xyz), size=view.overlay_max_points, replace=False))]
         out[sid] = transform_rows(T[sid], xyz)
     return out
 

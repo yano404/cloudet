@@ -158,5 +158,7 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
             target, counts[scan] = add_pick(objects, route, PickInfo(scan, indices))
             route = Routing(target.id, route.rule, route.why, route.notices)
         if any(counts.values()):
+            if picked.compute_backend is not None:
+                objects.record_pick_device(route.face, counts, picked.compute_backend)
             save_objects(project, objects)
         return PickAssignment(objects, route.face, route.why, counts, tuple(route.notices))

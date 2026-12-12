@@ -2,13 +2,13 @@
 
 ## Open a project and add scans
 
-Run `cloudet`, then choose **New Project** or **Open Project**. You can change projects from the **Project** menu. A project can hold one scan or many.
+Run `cloudet`, then choose **New Project** or **Open Project**. You can change projects from the **File** menu. A project can hold one scan or many.
 
-1. In **Mark**, choose **Add scans** in the **Browser**. Select **PLY files…** or **All PLY files in a folder…**.
+1. In **Mark**, choose **Add scans** in the **Browser**. Select **Add PLY files…** or **Add all PLY files in a folder…**.
 2. Review the scan IDs and confirm. The first scan is fixed by default. Cloudet references the PLY files where they are, so keep those files accessible.
 3. Double-click a scan in the **Browser** to open it. If its cloud is unavailable, saved groups can still be listed. Picking requires the cloud.
 
-Use **Project › Import single-scan project into a scan…** to bring saved groups from an earlier single-scan project into a scan of an existing project. The destination scan must refer to the same cloud and have no groups.
+Use **File › Import single-scan project into a scan…** to bring saved groups from an earlier single-scan project into a scan of an existing project. The destination scan must refer to the same cloud and have no groups.
 
 ## Mark surfaces and stickers
 
@@ -35,6 +35,10 @@ See [Registration inputs](registration.md) for observation files and the referen
 2. Add another scan region with **P** if needed. Set **goes to** in **NEXT PICK** to choose where the Pick is saved. See the [Measure guide](measure.md) for automatic routing and source exclusions.
 3. From **Build**, use **Measure faces**, **Construct**, or **Measure** as needed. Read the values and uncertainty in **Dimensions** and use **Export…** to write the quantities you select.
 
+## Display and performance
+
+Open **Cloudet › Settings…** (⌘,) to change the display sampling, point sizes, memory budget or compute device for this Mac. Changes apply immediately. The gear in Mark's 3D view changes point sizes for the current scan. Mark's workspace **Settings** saves the project's detection conditions, including the default step height. The **Step height** beside **Detect on face** applies only to the next detection.
+
 ## Project files
 
 | Location | Contents |
@@ -45,4 +49,4 @@ See [Registration inputs](registration.md) for observation files and the referen
 | `registration/` | Observations and matching, overlap results in `edges/`, current transforms and covariance |
 | `objects/` | Object and face assignments, saved solutions, Measure recipe and results |
 
-Group records name their point files. Copy an entire project with its referenced clouds when moving work to another machine. Keep the clouds available at their recorded paths or preserve their relative layout. **Project** and workspace commands operate on the current project; check its name before saving.
+Group records name their point files. Copy an entire project with its referenced clouds when moving work to another machine. Keep the clouds available at their recorded paths or preserve their relative layout. **File** and workspace commands operate on the current project; check its name before saving.

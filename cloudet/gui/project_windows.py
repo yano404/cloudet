@@ -3,12 +3,15 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QFileDialog, QMainWindow
 
 from cloudet.gui.project_state import ProjectState
 from cloudet.data.scan_projects import create_empty_project, project_folder
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.messages import WindowActions, show_status
+from cloudet.gui.common.preferences import MacPreferences
+from cloudet.gui.common.preferences_dialog import PreferencesDialog
 from cloudet.gui.common.recent_projects import RecentProjects, populate_recent_menu
 from cloudet.gui.welcome import WelcomePanel
 
@@ -17,7 +20,7 @@ _WELCOME_SIZE = (900, 440)
 
 
 def add_project_actions(menu, projects):
-    """Give a Project menu the commands used by the opening buttons."""
+    """Give the File menu the same actions used by the opening buttons."""
     create = menu.addAction("New Project…")
     open_existing = menu.addAction("Open Project…")
     create.triggered.connect(lambda: projects.choose(create=True))
@@ -25,7 +28,30 @@ def add_project_actions(menu, projects):
     recent = menu.addMenu("Open Recent")
     recent.setToolTipsVisible(True)
     recent.aboutToShow.connect(lambda: populate_recent_menu(recent, projects.recent, projects.open_recent))
+    menu.addSeparator()
+    close = menu.addAction("Close")
+    close.setShortcut(QKeySequence.Close)
+    close.triggered.connect(lambda: projects.current.close())
     return create, open_existing
+
+
+def add_application_menu(window, projects):
+    """Install the system Settings shortcut and macOS window commands."""
+    menu = window.menuBar().addMenu("Cloudet")
+    action = menu.addAction("Settings…")
+    action.setMenuRole(QAction.PreferencesRole)
+    action.setShortcut(QKeySequence("Ctrl+,"))
+    action.triggered.connect(projects.show_settings)
+    return action
+
+
+def add_window_menu(window):
+    """Provide standard window management actions."""
+    menu = window.menuBar().addMenu("Window")
+    minimize = menu.addAction("Minimize")
+    minimize.setShortcut(QKeySequence("Ctrl+M"))
+    minimize.triggered.connect(window.showMinimized)
+    menu.addAction("Zoom", lambda: window.showNormal() if window.isMaximized() else window.showMaximized())
 
 
 class _WelcomeWindow(QMainWindow):
@@ -35,8 +61,10 @@ class _WelcomeWindow(QMainWindow):
         self.actions = WindowActions(self, lambda *_: None, lambda: False)
         self.setWindowTitle("Cloudet")
         self.resize(*_WELCOME_SIZE)
-        self.project_menu = self.menuBar().addMenu("Project")
+        self.settings_action = add_application_menu(self, projects)
+        self.project_menu = self.menuBar().addMenu("File")
         self.project_actions = add_project_actions(self.project_menu, projects)
+        add_window_menu(self)
         self.setCentralWidget(WelcomePanel(self.project_actions, projects.recent, projects.open_recent))
 
 
@@ -47,7 +75,23 @@ class ProjectWindows:
         self._window_type = window_type
         self.current = current
         self.recent = RecentProjects()
+        self.preferences = MacPreferences()
+        self._settings_dialog = None
         self._startup_cloud = None
+
+    def show_settings(self):
+        """Keep one live Settings dialog for the active window."""
+        if self._settings_dialog is None:
+            dialog = PreferencesDialog(self.preferences, self.current)
+            dialog.setAttribute(Qt.WA_DeleteOnClose)
+            dialog.finished.connect(self._settings_closed)
+            self._settings_dialog = dialog
+        self._settings_dialog.show()
+        self._settings_dialog.raise_()
+        self._settings_dialog.activateWindow()
+
+    def _settings_closed(self, _result):
+        self._settings_dialog = None
 
     def start(self, folder, *, cloud_path=None):
         """Open the explicit project or the welcome window."""
@@ -141,6 +185,8 @@ class ProjectWindows:
         self._open_startup_cloud()
 
     def _set_current(self, window):
+        if self._settings_dialog is not None:
+            self._settings_dialog.close()
         self.current = window
         root = window.project_state.view.root
         if root is not None:

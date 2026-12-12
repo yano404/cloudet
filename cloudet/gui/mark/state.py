@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from cloudet.data.settings import ViewSettings
 from cloudet.data.spatial_cache import display_key
 from cloudet.gui.common.qt_helpers import route_vtk_messages_to_file
 
@@ -34,8 +35,29 @@ _EMPTY_CLOUD = LoadedCloud(points=_no_points())
 class MarkState:
     """Own the Mark scan's cloud, local settings and view notifications."""
 
-    def __init__(self, project):
+    def __init__(self, project, *, view_preferences=ViewSettings):
         self.project = project
+        self._view_preferences = view_preferences
+        self._point_sizes = {}
+
+    @property
+    def view_settings(self) -> ViewSettings:
+        """Combine the Mac's settings with the point sizes of the current view."""
+        return replace(self._view_preferences(), **self._point_sizes)
+
+    def set_point_sizes(self, **values):
+        """Restyle the current display without persisting its point sizes."""
+        self._point_sizes.update(values)
+        self.view_inputs_changed()
+
+    def reset_point_sizes(self, names=()):
+        """Use the current defaults for the changed sizes, or for the next scan."""
+        if names:
+            for name in names:
+                self._point_sizes.pop(name, None)
+        else:
+            self._point_sizes.clear()
+
 
     def set_view_listener(self, *, prepare, sync):
         """Connect the scan's display preparation and scene publication."""
@@ -96,7 +118,7 @@ class MarkState:
     def base_display_xyz(self) -> np.ndarray | None:
         """Display points of the open cloud made with the current display settings (else None)."""
         c = self._cloud
-        if c.display is None or self.settings is None or c.display_key != display_key(self.settings.view):
+        if c.display is None or c.display_key != display_key(self.view_settings):
             return None
         return c.display
 

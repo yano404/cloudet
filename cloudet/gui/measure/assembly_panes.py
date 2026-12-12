@@ -96,7 +96,7 @@ class BuildPane(QWidget):
         self.fit.clicked.connect(self.measure_faces)
         self.centre = QPushButton("Centre and size…")
         self.centre.clicked.connect(self.centre_and_size)
-        self.frame = QPushButton("Display frame…")
+        self.frame = QPushButton("Define assembly axes…")
         self.frame.clicked.connect(self.configure_frame)
         self.axes = QPushButton("Use display axes")
         self.axes.setCheckable(True)

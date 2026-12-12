@@ -14,19 +14,20 @@ from cloudet.core.array_backend import (
 class MarkFeedback:
     """Format diagnostics from the open scan and its compute settings."""
 
-    def __init__(self, state):
+    def __init__(self, state, compute_preference):
         self.state = state
+        self.compute_preference = compute_preference
 
     def _compute_status_suffix(self) -> str:
         try:
-            resolved = resolve_compute_backend(self.state.settings.detection.compute_backend)
+            resolved = resolve_compute_backend(self.compute_preference())
         except ImportError as e:
             return f"compute: error ({e})"
         if resolved == "cupy":
             name = device_name() or "CUDA"
             return f"compute: cupy ({name})"
         reason = cupy_unavailable_reason()
-        if reason and self.state.settings.detection.compute_backend in ("auto", "cupy"):
+        if reason and self.compute_preference() in ("auto", "cupy"):
             short = reason.splitlines()[0]
             if len(short) > 80:
                 short = short[:77] + "..."

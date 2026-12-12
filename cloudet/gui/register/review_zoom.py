@@ -115,7 +115,7 @@ class ReviewZoom:
             q = thin(len(pts), SHOWN_POINTS, g.scan)
             P = np.c_[pts[q, 0], pts[q, 1], pts[q, 2] * k]
             faint = self.data.focus is not None and g.scan != self.data.focus
-            z.add_points(P, color=self.colour(g.scan), name=f"p_{g.scan}", point_size=3.0 if g.scan == self.data.focus else 2.0,
+            z.add_points(P, color=self.colour(g.scan), name=f"p_{g.scan}", point_size=self._scan_point_size(g.scan),
                          opacity=0.12 if faint else 1.0, render_points_as_spheres=False, lighting=False, render=False)
             counts.append(f"{g.scan}: {len(q):,}" + (f" of {len(pts):,}" if len(q) < len(pts) else "")
                           + (" pick points" if what == "pick" else " band points"))
@@ -148,6 +148,21 @@ class ReviewZoom:
             self._fit_zoom((lo_u, hi_u, lo_v, hi_v, min(lo_h * k, 0.0), max(hi_h * k, 0.0)))
             self._zoom_refit = False
         z.render()
+
+    def _scan_point_size(self, scan):
+        return self.point_size() + (2.0 if scan == self.data.focus else 1.0)
+
+    def refresh_point_sizes(self, *, render):
+        """Restyle already uploaded points, including those in hidden Review panes."""
+        if self.zoom is None or self._zoom_drawn is None:
+            return
+        for gap in self.data.zoom_gaps():
+            actor = self.zoom.actors.get(f"p_{gap.scan}")
+            if actor is not None:
+                actor.GetProperty().SetPointSize(self._scan_point_size(gap.scan))
+        self._zoom_drawn = (*self._zoom_drawn[:-1], self.point_size())
+        if render:
+            self.zoom.render()
 
     def update_sections(self):
         """Move the height-zero cross without re-uploading the displayed scan points."""

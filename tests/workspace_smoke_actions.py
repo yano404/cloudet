@@ -276,12 +276,11 @@ def apply_workspace_settings(qtbot, w, root):
     assert host.settings_panel.settings_dirty_label.text() == "1 changed, not applied"
     settings_path = root / "settings.json"
     before_mark = read_project_json(settings_path)
-    mark.s_voxel.setValue(mark.s_voxel.value() + 0.1)
     host.settings_panel.apply_btn.click()
     settle_window(qtbot, w)
     after_mark = read_project_json(settings_path)
-    assert {k: v for k, v in after_mark.items() if k not in ("detection", "view")} == {
-        k: v for k, v in before_mark.items() if k not in ("detection", "view")}
+    assert {k: v for k, v in after_mark.items() if k != "detection"} == {
+        k: v for k, v in before_mark.items() if k != "detection"}
     assert load_settings(root).detection.local_radius_mm == wanted_radius
     assert load_settings(root).rules.suspect_p == 0.02
     assert load_settings(root).name_rules.configured
@@ -384,7 +383,7 @@ def switch_solution_and_docks(qtbot, w, pressed):
             b.click()
             settle_window(qtbot, w)
     # every dock closed and opened again from the View menu, then Reset layout
-    for act in [a for a in w.view_menu.actions() if a.isCheckable()]:
+    for act in [a for a in w.view_menu.actions() if a.isCheckable() and a.isEnabled()]:
         for _twice in range(2):
             pressed.append("view menu")
             act.trigger()

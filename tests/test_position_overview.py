@@ -76,7 +76,7 @@ def test_overview_clouds_are_opaque(overview):
         assert actor.GetProperty().GetOpacity() == 1.0
 
 
-def test_overview_reloads_points_after_mark_changes_the_limit(overview_root, qtbot):
+def test_reloads_display_points_when_the_local_limit_changes(overview_root, qtbot):
     limit = 10_000
     indices = np.arange(limit + 500)
     write_ply_xyz(overview_root / "a.ply", np.column_stack((indices % 110, indices // 110, np.zeros_like(indices))))
@@ -84,13 +84,8 @@ def test_overview_reloads_points_after_mark_changes_the_limit(overview_root, qtb
         select_overview(window, qtbot)
         assert len(window.placed_view.points["a"]) > limit
 
-        window.set_workspace("mark")
-        form = window.mark_page.settings_panel
-        form.display.maximum_overlay.setValue(limit)
-        form.apply_btn.click()
-        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
-        window.set_workspace("register")
-        select_overview(window, qtbot)
+        window.preferences.update(overlay_max_points=limit)
+        qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
 
         actor, = window.view3d.scene.actors_for("scan", "a")
         assert actor.GetMapper().GetInput().GetNumberOfPoints() == limit

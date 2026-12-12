@@ -9,6 +9,7 @@ from cloudet.core.se3 import make_transform
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_object_listing, objects_version, validate_object_attachments
 from cloudet.data.pose_files import lone_scan
+from cloudet.gui.common.frame import PANE_TITLES
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.scene_content import (
@@ -25,14 +26,6 @@ from cloudet.gui.measure.pick_settings import PickSettings
 from cloudet.measure.frame import RigidFrame
 
 
-PANE_TITLES = {
-    "measure_browser": "Browser",
-    "measure_card": "Measure",
-    "measure_residuals": "Residuals",
-    "measure_review": "Review",
-    "measure_build": "Build",
-    "measure_dimensions": "Dimensions",
-}
 REVIEW_POINT_SIZE = 4  # Show coverage without obscuring the surrounding scan.
 REVIEW_CONTEXT_COLOUR = "#dedfe4"  # Keep the unselected cloud as context for the measured region.
 
@@ -108,10 +101,10 @@ class MeasurePage(QWidget):
             "measure_dimensions": self.assembly.dimensions,
         }
         for key, widget in panes.items():
-            docks.add(key, PANE_TITLES[key], widget,
+            docks.add(key, PANE_TITLES["measure"][key], widget,
                       scroll=key == "measure_card",
                       workspace="measure")
-            self.window.view_controls.add_dock(key, PANE_TITLES[key])
+            self.window.view_controls.add_dock(key)
 
     def enter(self):
         """Read saved assignments and show the solution's scans without caching to disk."""

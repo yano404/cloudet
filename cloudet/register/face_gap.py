@@ -26,7 +26,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
                      cube_mm: float = CUBE_MM, face: Face | None = None,
                      display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None,
                      max_cube_mm: float = MAX_CUBE_MM, transforms: dict | None = None, same_face=None,
-                     band_mm: float = BAND_MM, snapshot: PoseSnapshot | None = None):
+                     band_mm: float = BAND_MM, snapshot: PoseSnapshot | None = None, compute_backend=None):
     """:func:`_face_gap_once`; a new face whose pick reaches the cube's faces (``beyond``) is read again in a
     cube twice as large (up to ``max_cube_mm``): a face over 1.5 m is taken whole up to that size.
     ``info["cube_mm"]``: the cube used. ``transforms``: scans placed otherwise than the registration in use
@@ -38,7 +38,7 @@ def face_gap_project(root: str | Path, scan: str, x_reg, view_dir, view_up, scan
     while True:
         out = _face_gap_once(root, scan, x_reg, view_dir, view_up, scans, cache=cache, cube_mm=cube_mm, face=face,
                              display=display, screen_min=screen_min, progress=progress,
-                             transforms=transforms, same_face=same_face, band_mm=band_mm, snapshot=snapshot)
+                             transforms=transforms, same_face=same_face, band_mm=band_mm, snapshot=snapshot, compute_backend=compute_backend)
         new, _gaps, info = out
         info["cube_mm"] = cube_mm
         if face is not None or not new.beyond or cube_mm * 2 > max_cube_mm + 1e-9:
@@ -52,7 +52,7 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
                    cube_mm: float = CUBE_MM, face: Face | None = None,
                    display: dict | None = None, screen_min: int = SCREEN_MIN, progress=None,
                    transforms: dict | None = None, same_face=None, band_mm: float = BAND_MM,
-                   snapshot: PoseSnapshot | None = None):
+                   snapshot: PoseSnapshot | None = None, compute_backend=None):
     """The face at x and every shown scan alike on it (read only).
 
     The scan the pick landed on (``scan``) gives only the seed: Mark's pick on its points (P, u, v
@@ -68,7 +68,8 @@ def _face_gap_once(root: str | Path, scan: str, x_reg, view_dir, view_up, scans,
     "crop_bytes", "skipped", "screen", "read", "regions", "refused", "seconds"})."""
     root = Path(root)
     settings = load_settings(root)
-    det, reg = settings.detection, settings.registration
+    det = settings.detection if compute_backend is None else settings.detection.on_device(compute_backend)
+    reg = settings.registration
     pose = project_pose(root) if snapshot is None else snapshot.pose
     T = pose.transforms if not transforms else {**pose.transforms, **transforms}
     if scan not in T:

@@ -109,7 +109,7 @@ def test_inactive_display_read_cannot_replace_the_active_scene(make_photo_window
         presentation = ViewPresentation(show_caption=True)
         other = sessions.bind_placed(
             presentation, window.project_state, window.job_queue, workspace="another",
-            can_cache=lambda: False, status=window.status, status_now=window.status_now,
+            preferences=window.preferences, can_cache=lambda: False, status=window.status, status_now=window.status_now,
         )
         sessions.select(presentation)
         other.show_focus(SceneContent(label="Current scene"))
@@ -120,11 +120,16 @@ def test_inactive_display_read_cannot_replace_the_active_scene(make_photo_window
 
 
 @pytest.mark.rendering
-def test_returning_to_mark_restores_the_pick_callback(mark_window, monkeypatch):
-    window = mark_window
-    view = window.view3d
+def test_returning_to_mark_restores_the_pick_callback(make_photo_window, qtbot, monkeypatch):
+    from cloudet.gui.mark.plane_actions import PlaneActions
+
     hits = []
-    monkeypatch.setattr(window.mark_page.groups_panel.planes, "pick_point", lambda point, _picker: hits.append(point))
+    monkeypatch.setattr(PlaneActions, "pick_point", lambda self, point, _picker: hits.append(point))
+    window = make_photo_window()
+    window.show()
+    window.set_workspace("mark")
+    qtbot.waitUntil(window.mark_page.isVisible)
+    view = window.view3d
     window.set_workspace("register")
     window.set_workspace("mark")
     renderer = view.plotter.renderer

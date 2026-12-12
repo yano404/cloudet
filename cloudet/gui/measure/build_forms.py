@@ -83,7 +83,7 @@ class DisplayFrameDialog(QDialog):
 
     def __init__(self, parent, choices, existing=None):
         super().__init__(parent)
-        self.setWindowTitle("Display frame")
+        self.setWindowTitle("Define assembly axes")
         form, self.apply = _dialog_layout(self, "Apply")
         existing = existing or {}
         choices = tuple(choice for choice in choices if not is_aligned_id(choice.identity))

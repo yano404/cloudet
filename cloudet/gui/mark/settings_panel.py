@@ -5,21 +5,16 @@ from dataclasses import fields, replace
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from cloudet.core.array_backend import set_default_backend
-from cloudet.core.neighbors import resolve_display_backend
-from cloudet.data.display_points import prepare_display_points
-from cloudet.data.spatial_cache import display_key
+from math import isclose
+
 from cloudet.data.settings import CloudetSettings
-from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.gui.common.settings_draft import SettingsDraft
 from cloudet.gui.mark.detection_form import DetectionForm
-from cloudet.gui.mark.display_form import DisplayForm
 from cloudet.gui.mark.settings_widgets import decimal_spin_box, settings_label
-from cloudet.mark.settings_apply import classify_settings_apply
 
 
 _SETTINGS_HELP = """
@@ -28,8 +23,7 @@ _SETTINGS_HELP = """
 <p>
 1. Press <b>P</b> to test a pick with the current values.<br>
 2. Change Detection only when face extraction needs adjustment.<br>
-3. Change Display to improve view density or interaction speed.<br>
-4. Press <b>Apply</b> to use and save the changes in this project.
+3. Press <b>Apply</b> to use and save the changes in this project.
 </p>
 <span style='color: #777;'>Hover a setting for what it controls.</span>
 </div>
@@ -37,7 +31,7 @@ _SETTINGS_HELP = """
 
 
 class MarkSettings:
-    """Settings form and 3D display controls for the Mark workspace."""
+    """Edit the project settings used for Mark calculations."""
 
     def __init__(self, host):
         self.host = host
@@ -61,13 +55,9 @@ class MarkSettings:
 
         settings = self.host.state.settings
         self.detection = DetectionForm(settings.detection)
-        self.display = DisplayForm(settings.view)
         self.s_radius = self.detection.search_radius
-        self.s_ptsize = self.display.source_point_size
-        self.s_voxel = self.display.voxel_size
-        self._add_centre_warning()
+        self._add_marker_settings()
         form_layout.addWidget(self.detection.card)
-        form_layout.addWidget(self.display.card)
         form_layout.addStretch()
         self._build_help(layout)
         self._build_actions(layout)
@@ -75,7 +65,15 @@ class MarkSettings:
         self.draft.record(replace(settings), self._form())
         return page
 
-    def _add_centre_warning(self):
+    def _add_marker_settings(self):
+        height_tip = f"Default: {CloudetSettings().features.height_mm:g} mm"
+        self.feature_height = decimal_spin_box(
+            self.host.state.settings.features.height_mm, lo=-50.0, hi=50.0, step=0.05, tip_text=height_tip,
+        )
+        self.feature_height.setSuffix(" mm")
+        label = settings_label("Default step height for Detect on face", height_tip)
+        label.setWordWrap(True)
+        self.detection.layout.addRow(label, self.feature_height)
         tip = f"Default: {CloudetSettings().markers.centre_warning_mm:g} mm"
         value = self.host.state.settings.markers.centre_warning_mm
         self.sticker_centre_warning = decimal_spin_box(value, dec=2, tip_text=tip)
@@ -118,7 +116,7 @@ class MarkSettings:
         layout.addLayout(row)
 
     def _observe_controls(self):
-        self.controls = (*self.detection.controls, *self.display.controls, self.sticker_centre_warning)
+        self.controls = (*self.detection.controls, self.feature_height, self.sticker_centre_warning)
         for control in self.controls:
             if isinstance(control, QCheckBox):
                 changed = control.toggled
@@ -132,13 +130,10 @@ class MarkSettings:
     def _form(self):
         current = self.host.state.settings
         markers = replace(current.markers, centre_warning_mm=self.sticker_centre_warning.value())
-        sections = {"detection": self.detection.read(current.detection), "view": self.read_view_form(), "markers": markers}
+        features = replace(current.features, height_mm=self.feature_height.value())
+        sections = {"detection": self.detection.read(current.detection), "features": features, "markers": markers}
         return {name: {field.name: getattr(values, field.name) for field in fields(values)}
                 for name, values in sections.items()}
-
-    def read_view_form(self):
-        """Read the display editors, retaining view options outside Settings."""
-        return self.display.read(self.host.state.settings.view)
 
     def changed(self, *_):
         """Show how many draft edits would be saved by Apply."""
@@ -154,9 +149,8 @@ class MarkSettings:
             for control in self.controls:
                 blockers.enter_context(QSignalBlocker(control))
             self.detection.write(settings.detection)
-            self.display.write(settings.view)
+            self.feature_height.setValue(settings.features.height_mm)
             self.sticker_centre_warning.setValue(settings.markers.centre_warning_mm)
-        self.host.uv_panel.features.sync_feature_controls()
 
     def write_form(self):
         """Replace the draft and record the new settings it was read from."""
@@ -171,9 +165,6 @@ class MarkSettings:
 
     def apply(self):
         """Save only this form's edited fields and update the necessary views."""
-        self.host.run_mark_operation(self._apply_steps())
-
-    def _apply_steps(self):
         host = self.host
         host.window().status_now("Applying Mark settings …", workspace="mark")
         patch = self.draft.changes(self._form())
@@ -182,8 +173,13 @@ class MarkSettings:
             current, patch, warn=lambda message: host.window().status(message, workspace="mark"),
         )
         host.window().files.publish_settings(saved)
-        summary = yield from self._apply_display_effects(saved)
+        summary = self._apply_detection(saved)
         host.state.settings.markers = saved.markers
+        host.state.settings.features = saved.features
+        if "features" in patch.sections:
+            host.uv_panel.features.sync_feature_controls()
+            height_message = f"default step height {saved.features.height_mm:g} mm"
+            summary = height_message if summary == "unchanged" else f"{summary} · {height_message}"
         if patch.sections.get("markers"):
             host.stickers.refresh_marker_rows(reload_disk=False)
             old = current.markers.centre_warning_mm
@@ -194,61 +190,11 @@ class MarkSettings:
         host.window().status(f"settings applied and saved (settings.json) · {summary}", workspace="mark")
         return summary
 
-    def _apply_display_effects(self, saved):
+    def _apply_detection(self, saved):
         host = self.host
-        effects = classify_settings_apply(host.state.settings.detection, saved.detection, host.state.settings.view, saved.view)
+        previous = host.state.settings.detection
         host.state.settings.detection = saved.detection
-        host.state.settings.view = saved.view
-        set_default_backend(saved.detection.compute_backend)
-        if effects.invalidate_grid:
+        if not isclose(previous.local_radius_mm, saved.detection.local_radius_mm, rel_tol=1e-9, abs_tol=1e-9):
             host.state.attach_to_cloud(host.state.full_points, grid=None)
-        if effects.refresh_display:
-            host.window().status_now("Refreshing the display — please wait …", workspace="mark")
-            backend = resolve_display_backend(saved.view.display_downsample_backend)
-            if len(host.state.full_points) and host.state.base_display_xyz is None:
-                points, source = host.state.full_points, host.groups_panel.cloud.source_cloud_path()
-                cache = host.scans_panel.scan_cache_dir()
-                configuration = display_key(saved.view)
-                display = yield lambda: prepare_display_points(cache, source, len(points), lambda: points, configuration).points
-                host.state.attach_to_cloud(points, display=display, display_key=configuration)
-            else:
-                host.state.view_inputs_changed()
-            summary = f"display refreshed via {backend}; showing {host.state.display_point_count:,} pts"
-        elif effects.update_point_sizes:
-            host.state.view_inputs_changed()
-            summary = "point sizes updated"
-        elif effects.detection_changed:
-            summary = "detection, grid rebuild on next pick" if effects.invalidate_grid else "detection"
-        elif effects.view_changed:
-            summary = "view (no redraw)"
-        else:
-            summary = "unchanged"
-        host.window().status(f"settings applied ({summary})", workspace="mark")
-        self._show_pending("")
-        return summary
-
-    def move_point_sizes(self, header):
-        """Place the existing point-size editors in the gear above the 3D view."""
-        self.point_sizes = self.display.point_sizes
-        form = QFormLayout()
-        original = self.s_ptsize.parentWidget().findChild(QFormLayout)
-        for label, control in zip(("Source cloud", "Active group", "Other groups"), self.point_sizes.values()):
-            old_label = original.takeRow(control).labelItem.widget()
-            old_label.hide()
-            old_label.deleteLater()
-            form.addRow(label, control)
-            control.valueChanged.connect(self._apply_point_sizes)
-        self.plot_settings = PlotSettings(header, "3D point sizes", form, overlay=False)
-        layout = QHBoxLayout(header)
-        layout.setContentsMargins(0, 0, 4, 0)
-        hint = QLabel("P : Pick")
-        hint.setContentsMargins(6, 0, 0, 0)
-        layout.addWidget(hint)
-        layout.addStretch()
-        layout.addWidget(self.plot_settings)
-
-    def _apply_point_sizes(self):
-        # Staged detection and downsampling controls still take effect only on Apply.
-        values = {name: control.value() for name, control in self.point_sizes.items()}
-        self.host.state.settings.view = replace(self.host.state.settings.view, **values)
-        self.host.state.view_inputs_changed()
+            return "detection, grid rebuild on next pick"
+        return "detection" if previous != saved.detection else "unchanged"

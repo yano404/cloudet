@@ -27,15 +27,9 @@ from cloudet.data.rules import RuleValues
 from cloudet.data.formats import SETTINGS, load_payload, store_payload
 
 
-@dataclass
+@dataclass(frozen=True)
 class ViewSettings:
-    """GUI preferences (units mm where applicable).
-
-    Display downsampling only affects rendering; picking, fitting and
-    saving always use the full-resolution cloud. Large clouds crash the
-    renderer if sent unfiltered, so ``display_max_points`` is a hard
-    cap enforced by random subsampling after the optional voxel filter.
-    """
+    """Defaults for display sampling, point sizes and the cloud memory budget."""
 
     base_point_size: float = 1.0
     active_point_size: float = 6.0
@@ -47,10 +41,12 @@ class ViewSettings:
     overlay_max_points: int = 1_000_000
     # Display-only decimation: "auto" is CuPy when available, else numpy.
     display_downsample_backend: str = "auto"  # auto | numpy | open3d | cupy
-    axis_size_mm: float = 100.0
-    axis_margin_mm: float = 20.0
     # Multi-scan RAM cloud cache (besides the open scan): max points kept.
     cloud_cache_max_points: int = 20_000_000
+
+
+# Command-line face screening uses repeatable CPU sampling.
+CLI_DISPLAY_SETTINGS = ViewSettings(display_downsample_backend="numpy")
 
 
 @dataclass(frozen=True)
@@ -184,16 +180,11 @@ class MarkerSettings:
 @dataclass
 class CloudetSettings:
     detection: PickParams = PickParams()
-    view: ViewSettings = None  # type: ignore[assignment]
     features: CircularFeatureParams = CircularFeatureParams()
     registration: RegistrationParams = RegistrationParams()
     markers: MarkerSettings = MarkerSettings()
     name_rules: NameRules = field(default_factory=NameRules)
     rules: RuleValues = RuleValues()
-
-    def __post_init__(self):
-        if self.view is None:
-            self.view = ViewSettings()
 
 
 def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
@@ -201,8 +192,8 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
     doc = {
         "version": 1,
         "units": "mm",
-        "detection": asdict(settings.detection),
-        "view": asdict(settings.view),
+        "detection": {name: value for name, value in asdict(settings.detection).items()
+                      if name != "compute_backend"},
         "features": asdict(settings.features),
         "registration": asdict(settings.registration),
         "markers": asdict(settings.markers),
@@ -220,7 +211,7 @@ def _write_settings_document(path, doc):
     return store_payload(path, kind, doc)
 
 
-SETTINGS_SECTIONS = ("detection", "view", "features", "registration", "markers", "name_rules", "rules")
+SETTINGS_SECTIONS = ("detection", "features", "registration", "markers", "name_rules", "rules")
 
 # A former single switch supplies both defaults until either independent value is written.
 _STICKER_HOLD_FIELDS = frozenset({"hold_sticker_normal", "hold_sticker_tangent"})
@@ -299,14 +290,10 @@ def settings_from_document(doc: dict, *, root=None, warn=print) -> CloudetSettin
         return cls(**known)
 
     det_raw = dict(doc.get("detection", {}))
-    view_raw = dict(doc.get("view", {}))
     # Settings written before Mark was restricted to planar fits.
     det_raw.pop("cylinder_shell_half_width_mm", None)
     det_raw.pop("cylinder_axial_half_length_mm", None)
-    # Legacy: compute_backend lived under view; prefer detection if both exist.
-    legacy_compute = view_raw.pop("compute_backend", None)
-    if "compute_backend" not in det_raw and legacy_compute is not None:
-        det_raw["compute_backend"] = legacy_compute
+    det_raw.pop("compute_backend", None)
 
     detection = build(PickParams, "detection", det_raw)
     if detection.ransac_backend == "numpy":
@@ -326,7 +313,6 @@ def settings_from_document(doc: dict, *, root=None, warn=print) -> CloudetSettin
 
     return CloudetSettings(
         detection=detection,
-        view=build(ViewSettings, "view", view_raw),
         features=build(CircularFeatureParams, "features"),
         registration=build(PositionRegistrationParams if "cone_position_shifts" in reg_raw else RegistrationParams,
                            "registration", reg_raw),

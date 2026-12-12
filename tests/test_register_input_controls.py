@@ -367,12 +367,36 @@ def test_register_settings_save_the_selected_object_id(window, monkeypatch):
         return QDialog.Accepted
 
     monkeypatch.setattr(window, "run_dialog", choose)
-    settings.photo_exclusions.choose.click()
-    assert settings.photo_exclusions.selected.text() == "Left out: Fixture"
+    exclusions = settings.photo_exclusions
+    exclusions.add.click()
+    assert exclusions.table.item(0, 0).text() == "Fixture"
+    assert exclusions.table.item(0, 1).text() == "1"
     assert load_settings(project).registration.photogrammetry_exclude == ()
     settings.apply_btn.click()
 
     assert load_settings(project).registration.photogrammetry_exclude == ("fixture",)
+
+
+@pytest.mark.rendering
+def test_removing_an_excluded_object_remains_a_draft_until_apply(window):
+    from dataclasses import replace
+
+    from cloudet.data.settings import load_settings, save_settings
+
+    project = window.project_state.view.root
+    saved = load_settings(project)
+    save_settings(project, replace(saved, registration=replace(saved.registration, photogrammetry_exclude=("fixture",))))
+    settings = window.register_panes.register_settings
+    settings.load(load_settings(project))
+
+    exclusions = settings.photo_exclusions
+    exclusions.table.selectRow(0)
+    exclusions.remove.click()
+
+    assert "None left out" in exclusions.table.item(0, 0).text()
+    assert load_settings(project).registration.photogrammetry_exclude == ("fixture",)
+    settings.apply_btn.click()
+    assert load_settings(project).registration.photogrammetry_exclude == ()
 
 
 @pytest.mark.rendering

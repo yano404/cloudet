@@ -18,29 +18,20 @@ class ScanImport:
     def __init__(self, window):
         self.page = window
         self.scans = window.scans_panel
-        self.import_action = None
-
-    def add_project_actions(self, menu):
-        """Attach the scan commands to the project window's menu."""
-        self.add_files_action = menu.addAction("Add scans (PLY files)…", lambda: self.page.window().guard(self.add_files, workspace="mark"))
-        self.add_folder_action = menu.addAction(
-            "Add scans (all PLY files in a folder)…", lambda: self.page.window().guard(self.add_folder, workspace="mark")
-        )
-        separator = menu.addSeparator()
-        self.import_action = menu.addAction(
-            "Import single-scan project into a scan…", lambda: self.page.window().guard(self._import_groups, workspace="mark")
-        )
-        self.import_action.setToolTip(
-            "Copy the groups of an older single-scan Cloudet project into a scan of this project."
-        )
-        self.sync_actions()
-        return self.add_files_action, self.add_folder_action, separator, self.import_action
+        self.import_action = window.window().import_mark_groups_action
 
     def sync_actions(self) -> None:
-        if self.import_action is not None:
-            self.import_action.setEnabled(bool(self.scans.project_scan_ids()))
+        """Enable group import when the Mark page has a destination scan."""
+        window = self.page.window()
+        if window.workspace == "mark":
+            available = bool(self.scans.project_scan_ids()) and not window.files.read_only
+            self.import_action.setEnabled(available)
+            self.import_action.setToolTip(
+                "Copy the groups of a single-scan Cloudet project." if available else "Add a scan before importing groups."
+            )
 
-    def _import_groups(self) -> None:
+    def import_groups(self) -> None:
+        """Choose and import groups into an existing scan."""
         ids = self.scans.project_scan_ids()
         start = ids.index(self.page.state.open_scan) if self.page.state.open_scan in ids else 0
         sid, ok = QInputDialog.getItem(self.page, "Import project", "into scan:", ids, start, False)

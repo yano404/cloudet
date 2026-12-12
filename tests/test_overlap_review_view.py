@@ -185,6 +185,7 @@ def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjus
     from cloudet.register import overlap_review
     from cloudet.data.settings import load_settings
     from cloudet.register.overlap_faces import FacesFound, OverlapFace
+    from cloudet.register.face_sampling import Face
 
     w = adjusted
     view = w.register_panes.face_review
@@ -193,7 +194,12 @@ def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjus
     view.look = look
     view.placement = "alone"
     seen_bands, completed = [], []
-    result = object()
+    origin = np.zeros(3)
+    normal, along_arc, along_axis = np.eye(3)
+    bins = np.array([0])
+    result = Face("b", origin, origin, normal, along_arc, along_axis, 5.0, 1, 0.0,
+                  False, bins, bins, np.zeros(1), origin[None, :], bins,
+                  surface="cylinder", radius_mm=120)
 
     def review_cylinder(_root, _look, face, _transforms, *, band_mm, **_kwargs):
         assert face is cylinder
@@ -201,7 +207,7 @@ def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjus
         return result, {}, None
 
     def show_review(look_now, index, placement, face, *_args, **_kwargs):
-        completed.append((look_now is look, index, placement, face))
+        completed.append((look_now is look, index, placement, face.surface, face.compute_backend))
 
     monkeypatch.setattr(overlap_review, "cylinder_review", review_cylinder)
     monkeypatch.setattr(view, "show_review", show_review)
@@ -211,7 +217,7 @@ def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjus
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert load_settings(w.project_state.view.root).rules.review_band_mm == 1.0
     assert seen_bands == [1.0]
-    assert completed == [(True, 0, "alone", result)]
+    assert completed == [(True, 0, "alone", "cylinder", "numpy")]
 
 
 @pytest.mark.rendering

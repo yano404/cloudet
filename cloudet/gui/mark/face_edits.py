@@ -5,7 +5,6 @@ from time import perf_counter
 
 import numpy as np
 
-from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.mark.entity_labels import plane_id_token, plane_label
 from cloudet.mark.face_fitting import (
@@ -111,7 +110,7 @@ class FaceEdits:
         detection = host.state.settings.detection
         host.feedback.log_fit_timing({
             "group": f"{target.group['name']}/{name}", "n_pts": fit.n_points,
-            "compute": resolve_compute_backend(detection.compute_backend, n_points=fit.n_points),
+            "compute": "numpy",
             "ransac_backend": detection.ransac_backend, "multi": False, "fit_kind": "circle",
             "fit_s": seconds, "uv_s": 0.0, "total_s": seconds, "wall_s": seconds, "circles": [circle],
         }, kind="uv_circle")
@@ -141,8 +140,8 @@ class FaceEdits:
         planes = target.group["fit"]["planes"]
         next_index = max(int(plane.get("plane_index", 0)) for plane in planes) + 1
         host = self.host
-        detection = host.state.settings.detection
-        compute = resolve_compute_backend(detection.compute_backend, n_points=count)
+        detection = host.detection_for_work(count)
+        compute = detection.compute_backend
         name = target.group["name"]
         source_index = int(target.plane["plane_index"])
         host.window().status(f"refitting {name}/p{source_index} on {count:,} selected pts ({compute}) ...", workspace="mark")

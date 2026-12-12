@@ -53,6 +53,7 @@ def fit_region_plane(points, indices, support, next_index, settings):
     bimodal = bool(bimodality_flag(result.plane.signed_distances(subset[result.main_mask]), mad))
     return {
         "plane_index": next_index,
+        "compute_backend": settings.compute_backend,
         **plane_to_json(result.plane),
         "n_points": int(result.n_main),
         "status": result.status,

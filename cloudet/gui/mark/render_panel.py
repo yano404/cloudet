@@ -109,7 +109,7 @@ class RenderPanel:
         display = self.page.state.base_display_xyz
         if display is None:
             return
-        size = float(self.page.state.settings.view.base_point_size)
+        size = float(self.page.state.view_settings.base_point_size)
         key = (_ref(points), _ref(display))
         old = self._base_key
         if old is not None and old[0]() is points and old[1]() is display:
@@ -213,7 +213,7 @@ class RenderPanel:
         marks = {}
         missing = []
         self._prune_group_xyz()
-        view = self.page.state.settings.view
+        view = self.page.state.view_settings
         settings = self._group_display_settings()
         for group in self.page.edits.groups:
             group_id = group["id"]
@@ -266,7 +266,7 @@ class RenderPanel:
         return g is not None and g["indices"] is indices
 
     def _group_display_settings(self) -> tuple:
-        v = self.page.state.settings.view
+        v = self.page.state.view_settings
         return (float(v.display_voxel_size_mm), int(v.display_max_points), str(v.display_downsample_backend))
 
     def _cached_group_xyz(self, g):

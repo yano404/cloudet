@@ -18,14 +18,12 @@ __all__ = [
     "device_name",
     "get_context",
     "resolve_compute_backend",
-    "set_default_backend",
 ]
 
 COMPUTE_BACKENDS = ("auto", "numpy", "cupy")
 DISPLAY_BACKENDS = ("auto", "numpy", "open3d", "cupy")
 GPU_MIN_POINTS = 10_000  # auto skips GPU below this (transfer overhead)
 
-_default_backend: str | None = None
 _cupy_probe_ok: bool | None = None
 _cupy_probe_reason: str | None = None
 
@@ -110,15 +108,7 @@ def _resolve_name(name: str, *, n_points: int | None, required: str) -> str:
 
 def resolve_compute_backend(name: str = "auto", *, n_points: int | None = None) -> str:
     """Return ``'numpy'`` or ``'cupy'``."""
-    if name == "auto" and _default_backend is not None:
-        name = _default_backend
     return _resolve_name(name, n_points=n_points, required="compute")
-
-
-def set_default_backend(name: str | None) -> None:
-    """Set session default for ``compute_backend='auto'`` (GUI startup)."""
-    global _default_backend
-    _default_backend = name
 
 
 @dataclass(frozen=True)

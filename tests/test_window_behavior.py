@@ -318,7 +318,10 @@ def assert_dock_checks(window):
     for name, dock in window.dockset.docks.items():
         action = window.menu_actions[name]
         belongs_here = window.dockset.workspace_of[name] == window.workspace
-        assert action.isVisible() == belongs_here, name
+        assert action.isVisible(), name
+        assert action.isEnabled() == belongs_here, name
+        if not belongs_here:
+            assert 'workspace' in action.toolTip(), name
         if belongs_here:
             assert action.isCheckable(), name
             assert action.isChecked() == (not dock.isHidden()), name

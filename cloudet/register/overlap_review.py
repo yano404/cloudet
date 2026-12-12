@@ -72,7 +72,7 @@ def review_start_message(root, look, face_index, placement, *, surface="plane"):
 
 
 def face_review(root: str | Path, look: OverlapLook, face_index: int, placement: str, snapshot,
-                progress=None, *, values=None, prepare_blocks=None, cancelled=None):
+                progress=None, *, values=None, prepare_blocks=None, cancelled=None, compute_backend=None):
     """The Review of face ``face_index`` (of the faces shown) of the overlap: (Face, {scan: Gap}, to_world) —
     ``to_world(u, v)`` a point of the face in the registered frame. A plane: face_gap_project, the target scan the seed and the source compared with it. A cylinder: its two scans' radial
     differences on the cylinder unrolled (:func:`cylinder_review`). ``placement``: "joint" (both scans as the
@@ -101,5 +101,5 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     same_face = None if values is None else (values.same_plane_mm, values.same_plane_deg)
     face, gaps, _info = face_gap_project(root, look.target, x, -n, up, [look.source], cache=cache,
                                          transforms=transforms if placement == "alone" else None, progress=progress,
-                                         same_face=same_face, band_mm=band_mm, snapshot=snapshot)
+                                         same_face=same_face, band_mm=band_mm, snapshot=snapshot, compute_backend=compute_backend)
     return face, gaps, lambda u, v: face.to_world(u, v)

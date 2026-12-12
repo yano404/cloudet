@@ -174,7 +174,7 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
     """
     from cloudet.core.neighbors import VoxelHashGrid
     from cloudet.data.spatial_cache import save_voxel_grid, voxel_grid_cache_fresh
-    from cloudet.data.settings import load_settings
+    from cloudet.data.settings import ViewSettings, load_settings
 
     settings = settings if settings is not None else load_settings(root, warn=lambda *_: None)
     cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)
@@ -190,7 +190,7 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
             full = read_ply_xyz(cloud)
         return full
 
-    display = prepare_display_points(d, cloud, n, load_full, display_key(settings.view), force=force)
+    display = prepare_display_points(d, cloud, n, load_full, display_key(ViewSettings()), force=force)
     if not display.cached:
         if display.saved is None:
             raise OSError(f"{scan.id}: could not write the display points under {d}")

@@ -65,6 +65,8 @@ def pick_group_plane(points, seed, grid, detection, compute, grid_build_seconds)
         "n_neighbors": len(neighbors),
         "seed_radius_mm": radius,
         "fit_kind": "plane",
+        "compute_backend": compute,
+        "ransac_backend": detection.ransac_backend,
     }
     indices, plane = pick_plane_region(points, seed, neighbors, detection, compute_backend=compute, timings=timings)
     return indices, plane, timings

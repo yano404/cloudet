@@ -30,12 +30,12 @@ class ViewportSessions:
         self._default = initial.camera
         self._display_cache = {}
 
-    def bind_placed(self, presentation, project, queue, *, workspace, can_cache, status, status_now):
+    def bind_placed(self, presentation, project, queue, *, preferences, workspace, can_cache, status, status_now):
         """Share display arrays while each placed scene owns its requests and selection."""
         return PlacedScans(
             self.viewport, project, queue, display_cache=self._display_cache, workspace=workspace,
             is_visible=lambda: presentation is self.active, can_cache=can_cache,
-            status=status, status_now=status_now,
+            preferences=preferences, status=status, status_now=status_now,
         )
 
     def attach_controls(self, presentation, widget, point_picker):

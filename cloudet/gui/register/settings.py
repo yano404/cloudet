@@ -41,7 +41,7 @@ GROUPS = (
     ("REVIEW: SAME FACE IN TWO SCANS WHEN", (
         ("Distance within", "v.same_plane_mm", "mm"),
         ("Angle within", "v.same_plane_deg", "°"),
-        ("Take points within this distance of the face", "v.review_band_mm", "mm"),
+        ("Review calculation band", "v.review_band_mm", "mm"),
         ("Mark a face suspect when its points spread more than", "v.review_suspect_mad_um", "µm"),
     )),
 )
@@ -76,6 +76,8 @@ class RegisterSettings:
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget()
+        body.setStyleSheet("QWidget#registerSettingsCard { background: #fff; border: 1px solid #ddd; "
+                           "border-radius: 4px; }")
         content = QVBoxLayout(body)
         self.photo_exclusions = PhotoExclusions(window)
         self.photo_exclusions.changed.connect(self.changed)
@@ -83,8 +85,6 @@ class RegisterSettings:
         for title, lines in GROUPS:
             card = QWidget()
             card.setObjectName("registerSettingsCard")
-            card.setStyleSheet("QWidget#registerSettingsCard { background: #fff; border: 1px solid #ddd; "
-                               "border-radius: 4px; }")
             group = QGridLayout(card)
             group.setContentsMargins(6, 4, 6, 4)
             group.setHorizontalSpacing(5)

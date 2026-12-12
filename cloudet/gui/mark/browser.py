@@ -98,11 +98,8 @@ class Browser:
             "Add point clouds (PLY) as scans. Files are referenced, not copied."
         )
         menu = QMenu(add_scans_button)
-        menu.addAction("PLY files…", lambda: self.page.window().guard(self.page.scan_import.add_files, workspace="mark"))
-        menu.addAction(
-            "All PLY files in a folder…",
-            lambda: self.page.window().guard(self.page.scan_import.add_folder, workspace="mark"),
-        )
+        window = self.page.window()
+        menu.addActions((window.add_ply_files_action, window.add_ply_folder_action))
         add_scans_button.setMenu(menu)
         bar_lay.addWidget(add_scans_button)
 

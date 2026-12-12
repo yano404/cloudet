@@ -135,6 +135,7 @@ class Face:
     # A cylinder is unrolled with u along its circumference, v along its axis, and h positive outward.
     surface: str = "plane"
     radius_mm: float = 0.0
+    compute_backend: str | None = None
 
     def bin_of(self, u_mm: float, v_mm: float) -> tuple[int, int]:
         return int(np.floor(u_mm / self.bin_mm)), int(np.floor(v_mm / self.bin_mm))
@@ -204,7 +205,7 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
         raise ValueError(f"could not extract a face ({len(nb)} points near the pick, fewer than "
                          f"{int(det.min_neighbor_points)})")
     try:
-        idx, plane = pick_plane_region(P, seed, nb, det)
+        idx, plane = pick_plane_region(P, seed, nb, det, compute_backend=det.compute_backend)
     except (ValueError, RuntimeError) as e:
         raise ValueError(f"could not extract a face ({e})") from e
     idx = np.asarray(idx, dtype=np.int64)
@@ -279,7 +280,7 @@ def scan_region(face: Face, points_reg: np.ndarray, index: np.ndarray, x, detect
     if len(nb) < int(detection.min_neighbor_points):
         raise RegionRefused(f"too few points at the pick ({len(nb)}, fewer than {int(detection.min_neighbor_points)})")
     try:
-        idx, plane = pick_plane_region(P, seed, nb, detection)
+        idx, plane = pick_plane_region(P, seed, nb, detection, compute_backend=detection.compute_backend)
     except (ValueError, RuntimeError) as e:
         raise RegionRefused(f"the pick failed ({e})") from e
     idx = np.asarray(idx, dtype=np.int64)

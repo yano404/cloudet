@@ -103,7 +103,7 @@ def test_add_scans_refuses_a_truncated_cloud(mark_window, tmp_path, monkeypatch,
     before = catalog.read_bytes()
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_: ([str(path)], ""))
 
-    mark_window.mark_page.scan_import.add_files_action.trigger()
+    mark_window.add_ply_files_action.trigger()
 
     assert "PLY truncated" in mark_window.statusBar().currentMessage()
     assert catalog.read_bytes() == before
@@ -153,11 +153,11 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     assert host.window().view3d.plotter.width() >= window.width() / 4
     assert window.mark_path.text() == "Mark · scans/scan_1/ · registration/markers.json"
     assert window.frame_label.text() == "frame: the scan's own (as exported)"
-    assert [a.text() for a in window.view_menu.actions() if a.isVisible() and not a.isSeparator()] == [
-        "Browser", "Face", "Markers of this scan", "Reset layout",
+    assert [a.text() for a in window.view_menu.actions() if a.isEnabled() and not a.isSeparator()] == [
+        "Hide Browser Pane", "Hide Face Pane", "Hide Markers of this scan Pane", "Reset Workspace Layout",
     ]
     action = window.menu_actions["mark_markers"]
-    assert action.text() == "Markers of this scan"
+    assert action.text() == "Hide Markers of this scan Pane"
     assert host.stickers.dock.close()
     action.trigger()
     assert host.stickers.dock.isVisible()

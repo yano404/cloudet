@@ -9,7 +9,6 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.core.plane import mad_sigma
 from cloudet.gui.common.errors import UserError
 from cloudet.mark.plane_fitting import fit_group_planes
@@ -146,13 +145,14 @@ class PlaneActions:
 
         t_pick0 = time.perf_counter()
         depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
-        points, detection = self.page.state.full_points, self.page.state.settings.detection
+        points = self.page.state.full_points
+        detection = self.page.detection_for_work(len(points))
         had_grid = self.cloud.has_pick_index()
         grid_started = time.perf_counter()
         grid = yield from self.cloud.grid_steps()
         grid_seconds = 0.0 if had_grid else time.perf_counter() - grid_started
         self.page.window().status(f"picking ({depth_tag}): local plane + refine ...", workspace="mark")
-        compute = resolve_compute_backend(detection.compute_backend, n_points=len(points))
+        compute = detection.compute_backend
         with pick_refusal():
             indices, plane, pick_detail = yield lambda: pick_group_plane(
                 points, world, grid, detection, compute, grid_seconds,
@@ -172,11 +172,11 @@ class PlaneActions:
         coarse_mad = float(mad_sigma(plane.signed_distances(self.page.state.full_points[group["indices"]])))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
         self.page.window().status(coarse_msg, workspace="mark")
-        compute = resolve_compute_backend(self.page.state.settings.detection.compute_backend, n_points=len(group["indices"]))
+        compute = pick_detail["compute_backend"]
         if not self.view.autofit_cb.isChecked():
             timing = {
                 "group": group["name"], "n_pts": len(group["indices"]), "compute": compute,
-                "ransac_backend": self.page.state.settings.detection.ransac_backend, "multi": False,
+                "ransac_backend": pick_detail["ransac_backend"], "multi": False,
                 "fit_s": 0.0, "uv_s": 0.0, "total_s": 0.0, "pick_s": pick_s, "pick_detail": pick_detail,
                 "planes": [],
             }
@@ -240,8 +240,8 @@ class PlaneActions:
         cloud = self.page.state.full_points
         model_group = self.page.window().project_state.mark.group(group["id"])
         count = len(model_group.indices)
-        detection = self.page.state.settings.detection
-        compute = resolve_compute_backend(detection.compute_backend, n_points=count)
+        detection = self.page.detection_for_work(count)
+        compute = detection.compute_backend
         multiple = self.view.multiplane_cb.isChecked()
         fit = yield lambda: fit_group_planes(
             cloud, model_group, multiple=multiple,
@@ -284,9 +284,7 @@ class PlaneActions:
         if g is None:
             raise UserError("no active group")
         n_pts = len(g["indices"])
-        compute = resolve_compute_backend(
-            self.page.state.settings.detection.compute_backend, n_points=n_pts
-        )
+        compute = self.page.compute_for_work(n_pts)
         wall_t0 = time.perf_counter()
         self.page.window().status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...", workspace="mark")
         timing = yield from self._fit_group_steps(g, log=False)
@@ -310,9 +308,7 @@ class PlaneActions:
         all_t0 = time.perf_counter()
         for g in self.page.edits.groups:
             n_pts = len(g["indices"])
-            compute = resolve_compute_backend(
-                self.page.state.settings.detection.compute_backend, n_points=n_pts
-            )
+            compute = self.page.compute_for_work(n_pts)
             self.page.window().status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...", workspace="mark")
             wall_t0 = time.perf_counter()
             timing = yield from self._fit_group_steps(g, log=False)

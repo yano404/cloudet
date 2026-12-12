@@ -10,6 +10,7 @@ from cloudet.data.schema import (
 
 _PLANE_FIELDS = (
     "plane_index",
+    "compute_backend",
     "normal",
     "d",
     "abcd",  # accepted on input; rewritten below

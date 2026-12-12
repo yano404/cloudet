@@ -23,7 +23,7 @@ class DetectionForm:
         """Controls whose changes should mark this form as edited."""
         return (self.search_radius, self.local_distance, self.ransac_trials, self.minimum_neighbors, self.minimum_inliers,
                 self.face_distance, self.connected_only, self.connectivity_cell, self.radius_step, self.maximum_steps,
-                self.maximum_face_radius, self.ransac_backend, self.compute_backend)
+                self.maximum_face_radius, self.ransac_backend)
 
     def _make_initial_plane_controls(self, detection) -> None:
         """DETECTION, stage 1: the controls of the initial plane near the click (PickParams)."""
@@ -168,9 +168,9 @@ class DetectionForm:
         self.maximum_face_radius.setSuffix(" mm")
 
     def _make_backend_controls(self, detection) -> None:
-        """DETECTION: the RANSAC and compute backends."""
+        """Choose the algorithm used to seed a plane fit."""
         self.ransac_backend = QComboBox()
-        self.ransac_backend.addItem("built-in (GPU)", "seeded")
+        self.ransac_backend.addItem("built-in (auto)", "seeded")
         self.ransac_backend.addItem("built-in (CPU)", "seeded_cpu")
         self.ransac_backend.addItem("open3d (CPU)", "open3d")
         ransac_raw = detection.ransac_backend
@@ -181,26 +181,10 @@ class DetectionForm:
         self.ransac_backend.setToolTip(
             setting_tip(
                 "RANSAC backend",
-                "Built-in (GPU) uses cloudet's reproducible RANSAC and scores on "
-                "the GPU when CuPy is available (falls back to CPU otherwise). "
-                "Built-in (CPU) forces NumPy. Open3D uses segment_plane on CPU only. "
-                "Independent of Compute backend (robust Fit / Pick distances / UV).",
+                "Built-in uses the reproducible sampler; Compute on in Settings "
+                "can restrict it to the CPU. Built-in (CPU) and Open3D use the CPU.",
                 "Initial RANSAC near the click (and Fit seed when RANSAC runs)",
                 "ransac_backend",
-            )
-        )
-        self.compute_backend = QComboBox()
-        self.compute_backend.addItems(["auto", "cupy", "numpy"])
-        self.compute_backend.setCurrentText(detection.compute_backend)
-        self.compute_backend.setToolTip(
-            setting_tip(
-                "Compute backend",
-                "Chooses CPU (NumPy) or GPU (CuPy) for Fit, Pick distances, and "
-                "residual u–v maps. auto uses CuPy when CUDA is available; cupy "
-                "forces GPU even on small groups. RANSAC device is chosen "
-                "separately under RANSAC backend.",
-                "Fit, Pick, and residual QC (not RANSAC)",
-                "compute_backend",
             )
         )
 
@@ -243,10 +227,6 @@ class DetectionForm:
         det_form.addRow(
             settings_label("RANSAC backend", self.ransac_backend.toolTip()),
             self.ransac_backend,
-        )
-        det_form.addRow(
-            settings_label("Compute backend", self.compute_backend.toolTip()),
-            self.compute_backend,
         )
 
         face_stage = QLabel(
@@ -298,7 +278,6 @@ class DetectionForm:
             connect=self.connected_only.isChecked(),
             cell_size_mm=self.connectivity_cell.value(),
             ransac_backend=self.ransac_backend.currentData() or PickParams().ransac_backend,
-            compute_backend=self.compute_backend.currentText(),
             expand_step_mm=self.radius_step.value(),
             max_expand_rounds=self.maximum_steps.value(),
             max_inplane_radius_mm=None if max_in <= 0 else max_in,
@@ -323,4 +302,3 @@ class DetectionForm:
             ransac_raw = "seeded"
         idx = self.ransac_backend.findData(ransac_raw)
         self.ransac_backend.setCurrentIndex(idx if idx >= 0 else 0)
-        self.compute_backend.setCurrentText(detection.compute_backend)

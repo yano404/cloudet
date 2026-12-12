@@ -245,18 +245,19 @@ def test_mark_3d_gear_applies_only_point_sizes(qtbot, mark_window, qapp):
     host = mark_window.mark_page
     settings = host.settings_panel
     old_detection = host.state.settings.detection
-    old_size = settings.s_ptsize.value()
+    editor = host.point_sizes.editors["base_point_size"]
+    old_size = editor.value()
     settings.s_radius.setValue(settings.s_radius.value() + 1.)
-    settings.plot_settings.click()
-    assert settings.plot_settings.popup.isVisible()
-    assert settings.plot_settings.popup.isAncestorOf(settings.s_ptsize)
+    host.plot_settings.click()
+    assert host.plot_settings.popup.isVisible()
+    assert host.plot_settings.popup.isAncestorOf(editor)
     assert host.groups_panel.dock.isAncestorOf(settings.s_radius)
-    settings.s_ptsize.setValue(old_size + .5)
+    editor.setValue(old_size + .5)
     qtbot.waitUntil(lambda: not host.window().job_queue.sequence.busy)
     assert host.state.settings.detection == old_detection
-    assert host.state.settings.view.base_point_size == settings.read_view_form().base_point_size == old_size + .5
+    assert host.state.view_settings.base_point_size == old_size + .5
     mark_window.set_workspace("register")
-    assert not settings.plot_settings.popup.isVisible()
+    assert not host.plot_settings.popup.isVisible()
 
 
 def test_view_sectors_keep_the_map_directions():

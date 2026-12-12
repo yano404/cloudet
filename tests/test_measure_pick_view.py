@@ -18,6 +18,7 @@ def test_one_viewport_pick_publishes_a_fit(tmp_path, qtbot, monkeypatch):
     project.mkdir()
     placed_scan_project(project)
     with open_window(qtbot, project) as window:
+        window.preferences.update(compute_backend="numpy")
         origin, direction, up = np.array([0., 0., 20.]), np.array([0., 0., -1.]), np.array([0., 1., 0.])
         monkeypatch.setattr(window.view3d, "pointer_ray", lambda: PointerRay(origin, direction, up))
         window.set_workspace("measure")
@@ -29,6 +30,9 @@ def test_one_viewport_pick_publishes_a_fit(tmp_path, qtbot, monkeypatch):
 
         result = load_active_survey(project)
         assert {source["scan"] for source in result.body["faces"]["u1"]["sources"]} == {"first", "second"}
+        provenance = load_objects(project).edits[-1]
+        assert provenance["op"] == "pick region"
+        assert provenance["after"]["compute_backend"] == "numpy"
 
 
 

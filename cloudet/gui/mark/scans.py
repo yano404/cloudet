@@ -129,7 +129,12 @@ class MarkScans:
         self.page.window().project_state.mark.discard_all()
 
     def _cloud_cache_budget(self) -> int:
-        return int(self.page.state.settings.view.cloud_cache_max_points)
+        return int(self.page.state.view_settings.cloud_cache_max_points)
+
+    def refresh_cache_budget(self):
+        """Apply the new memory budget before the next scan switch."""
+        if self._cloud_cache is not None:
+            self._cloud_cache.set_point_budget(self._cloud_cache_budget())
 
     def _remember_open_cloud(self, sid: str | None) -> None:
         """Remember the open cloud so switching back skips the PLY read."""
@@ -157,7 +162,7 @@ class MarkScans:
             {
                 "points": self.page.state.full_points,
                 "display": self.page.state.base_display_xyz,
-                "display_key": display_key(self.page.state.settings.view),
+                "display_key": display_key(self.page.state.view_settings),
                 "grid": self.page.state.grid,
                 "path": path,
                 "n_points": len(self.page.state.full_points),
@@ -216,7 +221,7 @@ class MarkScans:
         host = self.page
         host.window().status(f"Opening {scan_id} …", workspace="mark")
         cache = scan_dir(host.window().project_state.view.root, scan_id)
-        configuration = display_key(host.state.settings.view)
+        configuration = display_key(host.state.view_settings)
         radius = host.state.settings.detection.local_radius_mm
         try:
             prepared = yield lambda: read_cloud_for_browser(source, cache, configuration, radius)
@@ -283,6 +288,8 @@ class MarkScans:
             self.page.groups_panel.cloud.cancel_grid_build()
             self.page.state.replace_cloud(None)
         self.page.groups_panel.reset_scan_view()
+        if prev != sid:
+            host.reset_point_sizes()
         d = scan_dir(self.page.window().project_state.view.root, sid)
         d.mkdir(parents=True, exist_ok=True)
         self.page.state.set_work_dir(d)

@@ -70,7 +70,7 @@ class FaceMapCache:
         except (TypeError, ValueError):
             threshold = 0.0
         band = max(display.range_mm, FIT_MAX_THRESHOLD_MM, 2.0 * configured_height + 0.1, threshold)
-        return (display, band, settings.detection.compute_backend,
+        return (display, band, self.host.compute_for_work(len(group["indices"])),
                 _ArrayVersion(self.host.state.full_points), _ArrayVersion(group["indices"]))
 
     def lookup(self, group, entry):
@@ -146,7 +146,7 @@ class FaceMapCache:
         points, indices = self.host.state.full_points, group["indices"]
         basis, options = slot.get("uv_basis"), dict(entry)
         display = self._display()
-        backend = self.host.state.settings.detection.compute_backend
+        backend = self.host.compute_for_work(len(indices))
 
         def calculate():
             samples = cached if cached is not None else face_samples(

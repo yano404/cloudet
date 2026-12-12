@@ -82,10 +82,8 @@ class MarkerTools:
         self.feat_height_spin.setDecimals(3)
         self.feat_height_spin.setSingleStep(0.05)
         self.feat_height_spin.setToolTip(
-            "Signed height threshold relative to the local datum ring "
-            "(settings.json [features] height_mm)."
+            "Signed height relative to the local datum ring for the next Detect on face."
         )
-        self.feat_height_spin.valueChanged.connect(self._on_feature_height_changed)
         self.feat_detect_btn = QPushButton("Detect on face")
         self.feat_detect_btn.setObjectName("secondaryBtn")
         self.feat_detect_btn.setToolTip(
@@ -105,12 +103,6 @@ class MarkerTools:
         self.feat_height_spin.setValue(float(self.page.state.settings.features.height_mm))
         self.feat_height_spin.blockSignals(False)
         self.sync_feature_buttons()
-        self.detection_inputs_changed()
-
-    def _on_feature_height_changed(self, value: float) -> None:
-        self.page.state.settings.features = replace(self.page.state.settings.features, height_mm=float(value))
-        self.page.settings_panel.changed()
-        self.face.refresh_markers()
         self.detection_inputs_changed()
 
     def detection_inputs_changed(self, *_):
@@ -154,7 +146,8 @@ class MarkerTools:
 
     def _detection_steps(self):
         g, p = self._feature_target()
-        params = self._feature_params()
+        params = replace(self._feature_params(), height_mm=float(self.feat_height_spin.value()))
+        self.sync_feature_controls()
         diam = self._feature_diameter()
         self._clear_feature_candidates()
         self.page.window().status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']}/{plane_label(p)} ...", workspace="mark")
@@ -234,7 +227,8 @@ class MarkerTools:
         plane = self.face.find_plane(group, source.plane)
         if (plane is None or entity_signature(plane) != source.geometry
                 or self.page.state.full_points is not source.points or group["indices"] is not source.indices
-                or self._feature_params() != source.params or self._feature_diameter() != source.diameter):
+                or replace(self._feature_params(), height_mm=source.params.height_mm) != source.params
+                or self._feature_diameter() != source.diameter):
             return None
         return group, plane
 
@@ -250,7 +244,7 @@ class MarkerTools:
         group, support = target
         cloud, indices = self.page.state.full_points, group["indices"]
         plane, plane_index = plane_from_json(support), int(support.get("plane_index", 0))
-        features = self.page.state.settings.features
+        features = self._feat_target.params
         max_move = float(self.page.state.settings.markers.rim_max_move_mm)
         entries, missed = yield lambda: refit_marker_candidates(
             cloud[indices], indices, plane, plane_index, fits, features, max_move,

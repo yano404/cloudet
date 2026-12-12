@@ -29,7 +29,7 @@ class FaceReviewView(QWidget):
         self.head.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row.addWidget(self.head, 1)
         self.place = {}
-        for key, text, tip in (("joint", "Solution", "Both scans placed by the solution (its name in the line)"),
+        for key, text, tip in (("joint", "Joint solution", "Both scans placed by the solution (its name in the line)"),
                                ("alone", "ICP only", "The source placed onto the target by this overlap's ICP: one transform from all "
                                             "the points the ICP used (not fitted to this face alone)")):
             b = QPushButton(text)
@@ -41,7 +41,7 @@ class FaceReviewView(QWidget):
         lay.addLayout(row)
         self._heading_row = row
         self.review = ReviewView(window.guard, window.placed_view.colour,
-                                 lambda: window.project_state.view.settings.view.base_point_size, self.draw_sections)
+                                 lambda: window.preferences.view.base_point_size, self.draw_sections)
         lay.addWidget(self.review.widget, 1)
         self.face_index = 0
         self.placement = "joint"
@@ -114,6 +114,11 @@ class FaceReviewView(QWidget):
             self._calculation = None
             self._select_displayed_placement()
             self._update_heading()
+
+    def refresh_point_sizes(self):
+        """Apply the local point-size preference to the displayed surface."""
+        if self.review.face is not None:
+            self.review.zoom_view.refresh_point_sizes(render=self.window.workspace == "register" and self.isVisible())
 
     def refresh_spread_warning(self):
         """Update the heading if the spread threshold has changed."""

@@ -87,18 +87,18 @@ def test_opening_measure_leaves_project_files_untouched(qtbot, project):
 def test_view_menu_follows_the_workspace(measuring):
     window = measuring
 
-    def visible():
-        return {name for name, action in window.menu_actions.items() if action.isVisible()}
+    def enabled():
+        return {name for name, action in window.menu_actions.items() if action.isEnabled()}
 
     measure_panes = {"measure_browser", "measure_card", "measure_residuals", "measure_review",
                      "measure_build", "measure_dimensions"}
-    assert visible() == measure_panes
+    assert enabled() == measure_panes
     window.set_workspace("mark")
-    assert visible() == {"mark_browser", "mark_face", "mark_markers"}
+    assert enabled() == {"mark_browser", "mark_face", "mark_markers"}
     window.set_workspace("register")
-    assert "registration" in visible()
+    assert "registration" in enabled()
     window.set_workspace("measure")
-    assert visible() == measure_panes
+    assert enabled() == measure_panes
     assert window.menu_actions["measure_browser"].isChecked()
 
 

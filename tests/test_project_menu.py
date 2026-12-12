@@ -344,16 +344,15 @@ def test_mark_browser_shows_the_project_location(windows, tmp_path, qtbot):
     assert location.isReadOnly()
 
 
-def test_project_menu_puts_folder_commands_before_name_rules(windows, tmp_path):
+def test_file_menu_puts_project_commands_first(windows, tmp_path):
     folder = tmp_path / "saved"
     save_scans(folder, ScanSet())
     windows.start(folder)
 
     actions = windows.current.project_menu.actions()
-    assert [actions[index].text() for index in (0, 1, 2, 4)] == [
-        "New Project…", "Open Project…", "Open Recent", "Name rules…",
+    assert [action.text() for action in actions if not action.isSeparator()][:5] == [
+        "New Project…", "Open Project…", "Open Recent", "Close", "Name rules…",
     ]
-    assert actions[3].isSeparator()
 
 
 def test_recent_menu_opens_a_saved_project(windows, tmp_path):
@@ -394,7 +393,7 @@ def test_workspaces_share_the_project_window_menu(windows, tmp_path, monkeypatch
         window.set_workspace(workspace)
         assert window.findChildren(QMenuBar) == [bar]
         assert bar.isVisible()
-        assert [action.text() for action in bar.actions() if action.isVisible()] == ["Project", "View"]
+        assert [action.text() for action in bar.actions() if action.isVisible()] == ["Cloudet", "File", "View", "Window"]
 
 
 def test_opening_reports_corrupt_pose_covariance_once(windows, tmp_path, qtbot):

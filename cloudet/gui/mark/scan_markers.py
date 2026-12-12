@@ -116,7 +116,7 @@ class ScanMarkers:
     def scene_geometry(self):
         """Return the rims, contact marks and labels in the scan's current frame."""
         scan = self.page.state.open_scan
-        signature = scan, self.page.state.settings.view.active_point_size
+        signature = scan, self.page.state.view_settings.active_point_size
         if self._marker_view_inputs != signature:
             self._geometry = self._scan_geometry(scan) if scan is not None else ((), (), ())
             self._marker_view_inputs = signature
@@ -124,7 +124,7 @@ class ScanMarkers:
 
     def _scan_geometry(self, scan):
         colour = OPEN_SCAN_COLOUR
-        style = self.page.state.settings.view
+        style = self.page.state.view_settings
         clouds, meshes = [], []
         anchors, names = [], []
 

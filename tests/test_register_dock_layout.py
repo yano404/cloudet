@@ -25,22 +25,23 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot,
         assert d.features() & QDockWidget.DockWidgetClosable
         assert d.features() & QDockWidget.DockWidgetFloatable
     assert "QMainWindow::separator { width: 7px" in w.styleSheet() and "separator:hover" in w.styleSheet()
-    acts = {a.text(): a for a in w.view_menu.actions()}
-    assert {"Review", "Pre-check", "Compare", "Observations", "Registration", "Reset layout"} <= set(acts)
+    acts = w.menu_actions
+    assert all(acts[name].isEnabled() for name in ds.docks)
+    assert w.reset_layout_action.text() == "Reset Workspace Layout"
     ds.raise_("review")
     assert ds.docks["review"].close()
-    assert not acts["Review"].isChecked()
-    acts["Review"].trigger()
+    assert not acts["review"].isChecked()
+    acts["review"].trigger()
     qtbot.waitUntil(lambda: ds.docks["review"].isVisibleTo(w))
     assert ds.docks["review"].isVisibleTo(w)
     ds.docks["compare"].close()
-    acts["Compare"].trigger()
+    acts["compare"].trigger()
     qtbot.waitUntil(lambda: ds.docks["compare"].isVisibleTo(w))
     assert ds.docks["compare"].isVisibleTo(w)
     w.removeDockWidget(ds.docks["registration"])  # Move the dock before resetting the layout.
     w.addDockWidget(Qt.LeftDockWidgetArea, ds.docks["registration"])
     ds.docks["registration"].show()
-    acts["Reset layout"].trigger()
+    w.reset_layout_action.trigger()
     qtbot.waitUntil(lambda: w.dockWidgetArea(ds.docks["registration"]) == Qt.RightDockWidgetArea)
     assert w.dockWidgetArea(ds.docks["registration"]) == Qt.RightDockWidgetArea
     assert w.dockWidgetArea(ds.docks["browser"]) == Qt.LeftDockWidgetArea and w.centralWidget() is w.pages

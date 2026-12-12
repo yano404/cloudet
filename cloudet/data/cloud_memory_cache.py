@@ -55,6 +55,11 @@ class CloudRamCache:
         self._order.clear()
         self._slots.clear()
 
+    def set_point_budget(self, points: int) -> None:
+        """Discard cached clouds that do not fit the changed point budget."""
+        self.max_points = points
+        self._evict()
+
     def total_points(self) -> int:
         return sum(int(s.get("n_points", 0)) for s in self._slots.values())
 

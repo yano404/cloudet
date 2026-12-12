@@ -26,12 +26,13 @@ class _CloudRead:
 class PlacedScans:
     """Keep the selected scene, its display clouds and the initial fit request."""
 
-    def __init__(self, viewport, state, queue, *, display_cache, workspace, is_visible, can_cache, status, status_now):
+    def __init__(self, viewport, state, queue, *, display_cache, workspace, is_visible, can_cache, preferences, status, status_now):
         self.viewport = viewport
         self.state = state
         self.queue = queue
         self.is_visible = is_visible
         self.can_cache = can_cache
+        self.preferences = preferences
         self.status = status
         self.status_now = status_now
         self.content = None
@@ -55,7 +56,13 @@ class PlacedScans:
         return {scan: points for scan, (key, points) in self._display_cache.items() if key == configuration}
 
     def _configuration(self):
-        return placed_display_key(self.state.view.settings.view)
+        return placed_display_key(self.preferences.view)
+
+    def refresh_display(self):
+        """Request the current scene's clouds at the changed display resolution."""
+        if self.is_visible() and self.viewport.scene is not None:
+            self._request_clouds()
+            self.redraw()
 
     def _failed_clouds(self, configuration):
         return {scan: reason for (key, scan), reason in self._failures.items() if key == configuration}

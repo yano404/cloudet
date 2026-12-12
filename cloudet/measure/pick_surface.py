@@ -34,6 +34,7 @@ class PickedSurface:
 
     face: Face
     solution: SurveySolution
+    compute_backend: str | None = None
 
 
 def _points_near_ray(points, matrix, origin, direction, radius):
@@ -72,7 +73,7 @@ def _require_blocks(root, scan, path, *, cancelled):
     return blocks
 
 
-def collect_pick(project, surface, visible, display, direction, up, *, cancelled):
+def collect_pick(project, surface, visible, display, direction, up, *, cancelled, compute_backend=None):
     """Gather the whole connected face using nearby blocks of each visible scan."""
     with project_reader(project), capture_reads() as reads:
         snapshot = read_project_pose_snapshot(project)
@@ -82,6 +83,7 @@ def collect_pick(project, surface, visible, display, direction, up, *, cancelled
         raise InvalidMeasurement("The selected scan has no saved placement.")
     settings = load_settings(project)
     rules = settings.rules
+    detection = settings.detection if compute_backend is None else settings.detection.on_device(compute_backend)
     tolerance = rules.pick_same_face_mm, degrees(rules.pick_angle_mrad * 1e-3)
     shown = {scan: transform_rows(transforms[scan], points)
              for scan, points in display.items() if scan in transforms}
@@ -95,11 +97,11 @@ def collect_pick(project, surface, visible, display, direction, up, *, cancelled
         try:
             collected = collect_face_regions(
                 project, surface.scan, surface.seed, direction, up, visible, transforms=transforms,
-                detection=settings.detection, cache=crops, cube_mm=size, face=None, display=shown,
+                detection=detection, cache=crops, cube_mm=size, face=None, display=shown,
                 screen_min=GAP_SCREEN_MIN, band_mm=rules.pick_same_face_mm, same_face=tolerance, progress=lambda _: None,
             )
         except RegionRefused as error:
             raise InvalidMeasurement(str(error)) from error
         if not collected.face.beyond or size * 2 > GAP_MAX_CUBE_MM:
-            return PickedSurface(collected.face, solution)
+            return PickedSurface(collected.face, solution, compute_backend)
         size *= 2

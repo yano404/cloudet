@@ -63,7 +63,7 @@ class ObjectsTab(ObjectActions):
         actions = QGridLayout()
         self.create_btn = QPushButton("Create from names…")
         self.set_rules_btn = QPushButton("Name rules…")
-        self.set_rules_btn.clicked.connect(lambda: self.window.guard(self.window.name_rules.edit))
+        self.set_rules_btn.clicked.connect(lambda: self.window.rules_action.trigger())
         actions.addWidget(self.set_rules_btn, 0, 1)
         self.update_create_button()
         self.create_btn.clicked.connect(lambda: self.window.guard(self.create))

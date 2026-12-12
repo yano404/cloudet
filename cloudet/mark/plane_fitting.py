@@ -29,7 +29,7 @@ def fit_group_planes(
         extracted = [_fit_one_plane(points, group, ransac_backend, compute_backend)]
 
     fit = thaw(group.fit) if group.fit else {}
-    fit["planes"] = [_plane_record(plane) for plane in extracted]
+    fit["planes"] = [_plane_record(plane, compute_backend) for plane in extracted]
     fit.setdefault("circles", [])
     return fit
 
@@ -50,10 +50,11 @@ def _fit_one_plane(points: np.ndarray, group: Group, ransac_backend: str, comput
     }
 
 
-def _plane_record(plane: dict) -> dict:
+def _plane_record(plane: dict, compute_backend: str) -> dict:
     result = plane["result"]
     return {
         "plane_index": plane["plane_index"],
+        "compute_backend": compute_backend,
         **plane_to_json(result.plane),
         "n_points": plane["n_points"],
         "status": result.status,

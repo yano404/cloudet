@@ -1,8 +1,9 @@
 """Request a Review for a selected face or refresh the result on screen."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.data.files import FileVersion
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.rules import RuleValues
@@ -27,6 +28,7 @@ class ReviewRequest:
     solution: str
     rules: RuleValues
     writable: bool
+    compute_backend: str
 
     @property
     def selection(self):
@@ -41,8 +43,11 @@ class ReviewRequest:
             raise UserError("The solution changed while opening Review. Choose the face again.")
         blocks = ReviewBlocks(self.writable, cancelled)
         try:
-            face = overlap_review.face_review(self.root, self.look, self.index, self.placement, snapshot,
-                                              values=self.rules, prepare_blocks=blocks.prepare, cancelled=cancelled)
+            surface, gaps, coordinates = overlap_review.face_review(
+                self.root, self.look, self.index, self.placement, snapshot, values=self.rules,
+                prepare_blocks=blocks.prepare, cancelled=cancelled, compute_backend=self.compute_backend,
+            )
+            face = replace(surface, compute_backend=self.compute_backend), gaps, coordinates
         except InterruptedError:
             if cancelled():
                 return None
@@ -96,8 +101,9 @@ class ReviewOperations:
         missing = [scan for scan in (look.source, look.target) if scan not in view.transforms]
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
-        return ReviewRequest(root, look, index, placement, view.registration, self._versions(look),
-                             window.files.active_solution_name(), view.settings.rules, not window.files.read_only)
+        compute = self._compute_backend(look, index)
+        return ReviewRequest(root, look, index, placement, view.registration, self._versions(look, index),
+                             window.files.active_solution_name(), view.settings.rules, not window.files.read_only, compute)
 
     def _start(self, request, show, is_current):
         window = self.window
@@ -111,14 +117,20 @@ class ReviewOperations:
         view.begin_calculation(request, request.placement)
         window.job_queue.submit("review", request.calculate, done, inputs=inputs,
                          on_finished=lambda: view.end_calculation(request),
-                         versions=lambda: self._versions(request.look), current=lambda: is_current(request), reuse=True)
+                         versions=lambda: self._versions(request.look, request.index), current=lambda: is_current(request), reuse=True)
 
-    def _versions(self, look):
+    def _compute_backend(self, look, index):
+        if self._face(look, index).kind == "cylinder":
+            return "numpy"
+        return resolve_compute_backend(self.window.preferences.compute_backend, n_points=look.found.n_overlap)
+
+    def _versions(self, look, index):
         view = self.window.project_state.view
         paths = [view.root / "settings.json"]
         paths.extend(resolve_cloud_path(view.root, scan) for name in (look.source, look.target)
                      if (scan := view.scans.get(name)) is not None)
         return (view.adjustment_id, view.settings.rules, look.icp.tobytes(), look.found.version,
+                self._compute_backend(look, index),
                 tuple((path, _file_version(path)) for path in paths))
 
     def _present(self, request, result, transforms, look, current):

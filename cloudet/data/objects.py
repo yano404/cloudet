@@ -138,6 +138,10 @@ class Objects:
     def _edit(self, op: str, target: str, before, after, at: str | None) -> None:
         self.edits.append({"at": at or edit_timestamp(), "op": op, "target": target, "before": before, "after": after})
 
+    def record_pick_device(self, face_id: str, scan_counts: dict[str, int], backend: str) -> None:
+        """Record which device supplied new point indices for one saved Pick."""
+        self._edit("pick region", face_id, None, {"scans": scan_counts, "compute_backend": backend}, None)
+
     def rename_object(self, oid: str, name: str, *, at: str | None = None) -> None:
         o = self.object(oid)
         name = _object_name(name)

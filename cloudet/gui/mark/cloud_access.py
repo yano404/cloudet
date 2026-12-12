@@ -27,6 +27,19 @@ class OpenCloud:
     grid: VoxelHashGrid | None
 
 
+@dataclass(frozen=True, eq=False)
+class _DisplayJob:
+    points: np.ndarray
+    configuration: tuple
+    source: str
+    cache: Path
+
+    def compute(self):
+        return prepare_display_points(
+            self.cache, self.source, len(self.points), lambda: self.points, self.configuration,
+        ).points
+
+
 def read_cloud_for_browser(source: Path, cache: Path, configuration: tuple, pick_radius: float) -> OpenCloud:
     """Read the cloud, its display and its cached index before showing the scan."""
     points = read_ply_xyz(source)
@@ -88,6 +101,30 @@ class CloudAccess(QObject):
             current=lambda job: job == self._grid_job(), discarded=self._discard_grid, report_as="spatial index",
         )
         self._grid_results: dict[_GridJob, Future] = {}
+        self._display_jobs = page.window().job_queue.latest(
+            JobPurpose.DISPLAY_POINTS, lambda job: lambda _cancelled: job.compute(), self._display_ready,
+            current=self._display_current, report_as="Mark display points",
+        )
+
+    def refresh_display(self):
+        """Prepare display points off-thread after a local preference changes."""
+        state = self.page.state
+        if len(state.full_points) and state.base_display_xyz is None:
+            request = _DisplayJob(state.full_points, display_key(state.view_settings),
+                                  self.source_cloud_path(), self.page.scans_panel.scan_cache_dir())
+            self._display_jobs.request(request)
+        else:
+            state.view_inputs_changed()
+
+    def _display_current(self, request):
+        state = self.page.state
+        return request.points is state.full_points and request.configuration == display_key(state.view_settings)
+
+    def _display_ready(self, request, worker):
+        if worker.error is not None:
+            self.page.window().status(str(worker.error), workspace="mark")
+            return
+        self.page.state.attach_to_cloud(request.points, display=worker.result, display_key=request.configuration)
 
     def has_pick_index(self) -> bool:
         """Whether the open scan has a spatial index at the current Pick radius."""
@@ -108,7 +145,7 @@ class CloudAccess(QObject):
             self.page.state.replace_cloud(prepared.points, path=path, display=prepared.display,
                                    display_key=prepared.display_key, grid=prepared.grid)
         backend = resolve_display_backend(
-            self.page.state.settings.view.display_downsample_backend
+            self.page.state.view_settings.display_downsample_backend
         )
         self.page.uv_panel.show_uv_for_selection()
 
@@ -130,6 +167,7 @@ class CloudAccess(QObject):
 
     def finish_background(self) -> None:
         """Release index requests when the project is closing."""
+        self._display_jobs.cancel()
         self.cancel_grid_build()
         for outcome in self._grid_results.values():
             outcome.cancel()
@@ -209,10 +247,10 @@ class CloudAccess(QObject):
             return self.page.state.base_display_xyz
         state = self.page.state
         points = state.full_points
-        configuration = display_key(state.settings.view)
+        configuration = display_key(state.view_settings)
 
         def report_decimation(count):
-            backend = resolve_display_backend(state.settings.view.display_downsample_backend)
+            backend = resolve_display_backend(state.view_settings.display_downsample_backend)
             self.page.window().status(f"decimating {count:,} points for display ({backend}) ...", workspace="mark")
 
         def publish(displayed):

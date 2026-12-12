@@ -11,7 +11,7 @@ Measure uses the solution selected in **Register › Solutions**. A face can com
 ## Construct, measure and export
 
 1. In **Build**, use **Measure faces** to fit the assigned faces. A face without usable sources cannot supply geometry.
-2. Use **Construct** for derived planes, lines or points. **Centre and size…** sets up a construction from paired faces. **Display frame…** and **Use display axes** control how geometry is viewed. Survey coordinates are preserved in the data.
+2. Use **Construct** for derived planes, lines or points. **Centre and size…** sets up a construction from paired faces. **Define assembly axes…** and **Use display axes** control how geometry is viewed. Survey coordinates are preserved in the data.
 3. Use **Measure** in **Build** for distances and angles. **Dimensions** lists the measured values and standard uncertainties. Use **Export…**, select the rows to include, and choose a JSON destination.
 4. To compare two adjustments, select each saved solution for Measure and record its results. The same face assignments and recipe can be evaluated with each solution. Compare recorded results for matching quantities.
 

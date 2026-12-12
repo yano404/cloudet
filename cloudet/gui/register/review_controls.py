@@ -75,7 +75,7 @@ class ReviewControls:
                                          "length along the line")
         self.smooth_spin.valueChanged.connect(lambda value: guard(lambda: view.set_median_length(value)))
         sections = QFormLayout()
-        sections.addRow("Band ±", self.band_spin)
+        sections.addRow("Section sampling width ±", self.band_spin)
         sections.addRow("Median length", self.smooth_spin)
         self.section_settings = PlotSettings(plots.section_plot, "Section display (u and v)", sections)
         for spin in (self.band_spin, self.smooth_spin):

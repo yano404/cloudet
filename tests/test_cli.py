@@ -51,7 +51,7 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
     from cloudet.core.neighbors import VoxelHashGrid
     from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
     from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid
-    from cloudet.data.settings import load_settings
+    from cloudet.data.settings import ViewSettings, load_settings
     from cloudet.data.scans import Scan, ScanSet
     from cloudet.data.scans import resolve_cloud_path
     from cloudet.data.layout import scan_dir
@@ -65,7 +65,7 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
     assert main(["cache", str(tmp_path)]) == 0
     assert "a: display built, pick index built" in capsys.readouterr().out
     settings = load_settings(tmp_path, warn=lambda *_: None)
-    v = settings.view
+    v = ViewSettings()
     cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)
     for sid in ("a", "b"):
         cloud = resolve_cloud_path(tmp_path, Scan(sid, f"ply/{sid}.ply"))

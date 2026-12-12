@@ -100,9 +100,8 @@ def test_selected_warning_has_a_contrasting_rim(make_face, monkeypatch):
     assert selected.isVisible() and selected.opts["pen"].color().name() == "#c0187a"
 
 
-@pytest.mark.parametrize("setting", ["diameter", "height"])
 @pytest.mark.rendering
-def test_detection_edit_removes_outdated_candidate_marks(make_face, setting):
+def test_diameter_edit_removes_outdated_candidate_marks(make_face):
     trial = make_face(sticker_face())
     review, _ = trial.detect()
 
@@ -111,8 +110,7 @@ def test_detection_edit_removes_outdated_candidate_marks(make_face, setting):
                 if isinstance(item, TextItem) and item.textItem.toPlainText().startswith("#")]
 
     assert candidate_labels()
-    editor = (trial.mark.uv_panel.controls.diameter if setting == "diameter"
-              else trial.mark.uv_panel.features.feat_height_spin)
+    editor = trial.mark.uv_panel.controls.diameter
     editor.setValue(editor.value() + editor.singleStep())
     assert not candidate_labels()
     assert "Run Detect on face again" in review.notice.text()
@@ -171,10 +169,26 @@ def test_accept_without_checked_rows_adds_no_circle(make_face):
 
 
 @pytest.mark.rendering
-def test_step_height_editor_changes_detection_settings(make_face):
-    trial = make_face(sticker_face([]))
-    trial.mark.uv_panel.features.feat_height_spin.setValue(-0.2)
-    assert trial.mark.state.settings.features.height_mm == pytest.approx(-0.2)
+def test_step_height_is_used_for_one_detection(make_face, monkeypatch):
+    from cloudet.gui.mark import marker_tools
+
+    trial = make_face(sticker_face())
+    editor = trial.mark.uv_panel.features.feat_height_spin
+    default = trial.mark.state.settings.features.height_mm
+    editor.setValue(0.2)
+    received = []
+    detect = marker_tools.detect_markers
+
+    def capture(points, plane, basis, centers, diameter, params):
+        received.append(params.height_mm)
+        return detect(points, plane, basis, centers, diameter, params)
+
+    monkeypatch.setattr(marker_tools, "detect_markers", capture)
+    trial.detect()
+
+    assert received == [0.2]
+    assert editor.value() == default
+    assert trial.mark.state.settings.features.height_mm == default
 
 
 def test_sigma_below_the_lattice_step_is_an_upper_bound():

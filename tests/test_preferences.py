@@ -1,0 +1,70 @@
+"""Keep machine preferences separate from stored project measurements."""
+
+import numpy as np
+import pytest
+
+from cloudet.data.settings import ViewSettings
+from cloudet.gui.common.preferences import MacPreferences
+from cloudet.gui.common.preferences_dialog import PreferencesDialog
+from cloudet.gui.project_windows import ProjectWindows
+from cloudet.gui.window import ProjectWindow
+from cloudet.register.results import adjust_project
+
+from register_testbed import open_window, root  # noqa: F401
+
+
+def test_welcome_opens_settings_without_a_project(qtbot):
+    projects = ProjectWindows(ProjectWindow)
+    projects.start(None)
+    try:
+        projects.current.settings_action.trigger()
+        dialog, = [child for child in projects.current.findChildren(PreferencesDialog) if child.isVisible()]
+        projects.current.settings_action.trigger()
+        assert [child for child in projects.current.findChildren(PreferencesDialog) if child.isVisible()] == [dialog]
+        assert projects.current.project_state.view.root is None
+    finally:
+        projects.current.close()
+
+
+def test_edits_apply_immediately_and_reopen_from_local_settings(qtbot):
+    preferences = MacPreferences()
+    dialog = PreferencesDialog(preferences, None)
+    qtbot.addWidget(dialog)
+    dialog.voxel_size.setValue(1.25)
+    dialog.compute.setCurrentIndex(dialog.compute.findData("numpy"))
+
+    assert preferences.view.display_voxel_size_mm == 1.25
+    assert MacPreferences().view.display_voxel_size_mm == 1.25
+    assert MacPreferences().compute_backend == "numpy"
+
+
+def test_restore_defaults_changes_only_its_page(qtbot):
+    from PySide6.QtWidgets import QPushButton
+
+    preferences = MacPreferences()
+    preferences.update(display_voxel_size_mm=2.0, compute_backend="numpy")
+    dialog = PreferencesDialog(preferences, None)
+    qtbot.addWidget(dialog)
+    restore, = [button for button in dialog.pages.currentWidget().findChildren(QPushButton)
+                if button.text() == "Restore defaults"]
+    restore.click()
+
+    assert preferences.view == ViewSettings()
+    assert preferences.compute_backend == "numpy"
+
+
+@pytest.mark.rendering
+def test_local_display_preferences_leave_adjustment_unchanged(qtbot, root):
+    path = root / "settings.json"
+    settings_bytes = path.read_bytes()
+    with open_window(qtbot, root) as window:
+        registration = window.project_state.view.settings.registration
+        original = adjust_project(root, registration, save=False).adjustment
+        window.preferences.update(display_voxel_size_mm=1.5, overlay_max_points=20_000)
+        revised = adjust_project(root, window.project_state.view.settings.registration, save=False).adjustment
+
+    assert path.read_bytes() == settings_bytes
+    assert tuple(original.transforms) == tuple(revised.transforms)
+    for scan in original.transforms:
+        np.testing.assert_array_equal(original.transforms[scan], revised.transforms[scan])
+    assert revised.classes == original.classes

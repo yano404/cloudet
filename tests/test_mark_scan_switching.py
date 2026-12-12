@@ -129,7 +129,7 @@ def test_scan_switch_reuses_cloud_from_ram_cache(open_mark, tmp_path):
         from cloudet.gui.mark.state import display_key
 
         window.state.replace_cloud(np.zeros((50, 3)), path=window.state.cloud_edit_path, display=np.zeros((10, 3)),
-                       display_key=display_key(window.state.settings.view), grid=object())  # grid: stand-in
+                       display_key=display_key(window.state.view_settings), grid=object())  # grid: stand-in
 
     window.groups_panel.cloud.load_cloud = counting_load
 

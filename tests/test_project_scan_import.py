@@ -111,7 +111,7 @@ def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
     root.mkdir()
     window = open_mark(root)
     assert not scan_rows(window)
-    assert not window.scan_import.import_action.isEnabled() and window.scan_import.add_files_action.isEnabled()
+    assert not window.scan_import.import_action.isEnabled() and window.window().add_ply_files_action.isEnabled()
 
     data = tmp_path / "data"
     data.mkdir()

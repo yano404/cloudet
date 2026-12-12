@@ -13,6 +13,13 @@ from PySide6.QtWidgets import (
 )
 
 WORKSPACES = ("mark", "register", "measure")
+PANE_TITLES = {
+    "mark": {"mark_browser": "Browser", "mark_face": "Face", "mark_markers": "Markers of this scan"},
+    "register": {"browser": "Browser", "observations": "Observations", "review": "Review",
+                 "precheck": "Pre-check", "compare": "Compare", "registration": "Registration"},
+    "measure": {"measure_browser": "Browser", "measure_card": "Measure", "measure_residuals": "Residuals",
+                "measure_review": "Review", "measure_build": "Build", "measure_dimensions": "Dimensions"},
+}
 
 CARD_STYLE = (
     "QLabel#card, QFrame#card { background: #fafafa; border: 1px solid #ddd; border-radius: 4px; }"
@@ -78,31 +85,51 @@ class WindowToolbar:
 class ViewMenu:
     """Offer dock visibility and a reset for the workspace on display."""
 
-    def __init__(self, window, docks, titles, reset_layout):
+    def __init__(self, window, docks, reset_layout):
         self.menu = window.menuBar().addMenu("View")
+        self.menu.setToolTipsVisible(True)
         self.docks = docks
         self.actions = {}
+        for workspace, panes in PANE_TITLES.items():
+            self.menu.addSection(workspace.title())
+            for name, title in panes.items():
+                action = self.menu.addAction(f"Show {title} Pane")
+                action.setEnabled(False)
+                action.setToolTip(f"Available in the {workspace.title()} workspace.")
+                self.actions[name] = action
         self.separator = self.menu.addSeparator()
-        self.reset_action = self.menu.addAction("Reset layout")
+        self.reset_action = self.menu.addAction("Reset Workspace Layout")
         self.reset_action.setToolTip("Restore the panes to the default layout (this workspace's layout forgotten)")
         self.reset_action.triggered.connect(reset_layout)
-        for name, title in titles.items():
-            self.add_dock(name, title)
+        for name in self.docks.docks:
+            self.add_dock(name)
 
-    def add_dock(self, name, title):
-        """Expose a newly added pane through the sole View menu."""
-        action = self.docks.docks[name].toggleViewAction()
-        action.setText(title)
-        self.menu.insertAction(self.separator, action)
+    def add_dock(self, name):
+        """Connect a pane's native visibility action when its workspace is built."""
+        workspace = self.docks.workspace_of[name]
+        title = PANE_TITLES[workspace][name]
+        old_action = self.actions[name]
+        dock = self.docks.docks[name]
+        action = dock.toggleViewAction()
+        action.toggled.connect(lambda checked: self._label(action, title, checked))
+        self._label(action, title, action.isChecked())
+        self.menu.insertAction(old_action, action)
+        self.menu.removeAction(old_action)
+        old_action.deleteLater()
         self.actions[name] = action
 
+    @staticmethod
+    def _label(action, title, visible):
+        verb = "Hide" if visible else "Show"
+        action.setText(f"{verb} {title} Pane")
+
     def select(self, workspace):
-        """Offer only panes that belong to the active workspace."""
+        """Show all pane actions and enable those that belong to the current workspace."""
         for name, action in self.actions.items():
-            active = self.docks.workspace_of[name] == workspace
-            action.setVisible(active)
+            owner = next(owner for owner, panes in PANE_TITLES.items() if name in panes)
+            active = owner == workspace and name in self.docks.docks
             action.setEnabled(active)
-        self.menu.setEnabled(bool(self.docks.names_of(workspace)))
+            action.setToolTip("" if active else f"Available in the {owner.title()} workspace.")
 
 
 class WorkspaceKeys:

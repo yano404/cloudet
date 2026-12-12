@@ -11,7 +11,7 @@ from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.markers import load_markers, markers_path
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
-from cloudet.data.settings import CloudetSettings, RegistrationParams, ViewSettings, save_settings
+from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
 from window_actions import wait_for_result
 
 
@@ -53,7 +53,6 @@ def project(tmp_path):
     defaults = CloudetSettings()
     save_settings(tmp_path, CloudetSettings(
         detection=replace(defaults.detection, compute_backend="numpy"),
-        view=ViewSettings(display_voxel_size_mm=2.0),
         registration=RegistrationParams(use_edges=False, use_photogrammetry=False),
     ))
     return tmp_path, cloud
@@ -62,6 +61,7 @@ def project(tmp_path):
 @pytest.fixture
 def window(qtbot, project):
     window = ProjectWindow(project[0])
+    window.preferences.update(display_voxel_size_mm=2.0)
     window.raise_errors = True
     window.show()
     qtbot.waitUntil(lambda: window.windowHandle().isExposed())
@@ -134,7 +134,7 @@ def test_add_scan_registers_the_selected_file(mark, project, monkeypatch):
     monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.Accepted)
     browser = mark.window().dockset.docks["mark_browser"]
     button = next(button for button in browser.findChildren(QPushButton) if button.text() == "Add scans")
-    action = next(action for action in button.menu().actions() if action.text().startswith("PLY files"))
+    action = next(action for action in button.menu().actions() if action is mark.window().add_ply_files_action)
     action.trigger()
     assert [scan.cloud for scan in load_scans(root)] == ["sample.ply", "second.ply"]
 

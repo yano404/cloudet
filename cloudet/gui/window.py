@@ -21,6 +21,7 @@ from cloudet.gui.common.frame import (
 )
 from cloudet.gui.common.messages import WindowActions, WindowStatus
 from cloudet.gui.common.position_visibility import PositionVisibility
+from cloudet.gui.common.preferences import DISPLAY_FIELDS, POINT_SIZE_FIELDS
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessions
 from cloudet.gui.common.work_indicator import WorkIndicator
@@ -28,7 +29,7 @@ from cloudet.gui.common.workspace_layout import WorkspaceLayout
 from cloudet.gui.mark.scene import MarkScene
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.project_files import ProjectFiles
-from cloudet.gui.project_windows import ProjectWindows, add_project_actions
+from cloudet.gui.project_windows import ProjectWindows, add_application_menu, add_project_actions, add_window_menu
 from cloudet.gui.register.commands import RegistrationCommands
 from cloudet.gui.register.name_rules import NameRules
 from cloudet.gui.register.panes import RegisterPanes
@@ -47,6 +48,7 @@ class ProjectWindow(QMainWindow):
         self.closed = False
         self.status_line = WindowStatus(self.statusBar())
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
+        self.preferences = self.projects.preferences
         self.dockset = DockSet(self)
         self.dock_layout = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS, initial="register")
         self.mark_page = None
@@ -89,6 +91,7 @@ class ProjectWindow(QMainWindow):
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
         )
         self._build_view_menu()
+        self.preferences.changed.connect(self._preferences_changed)
         self.status_line.show("Ready")
         try:
             self._open_project(project_dir)
@@ -129,6 +132,7 @@ class ProjectWindow(QMainWindow):
     def _bind_placed(self, workspace, *, cache=True):
         return self.view_sessions.bind_placed(
             self._presentations[workspace], self.project_state, self.job_queue, workspace=workspace,
+            preferences=self.preferences,
             can_cache=lambda: cache and not self.files.read_only,
             status=partial(self.status, workspace=workspace), status_now=partial(self.status_now, workspace=workspace),
         )
@@ -157,19 +161,46 @@ class ProjectWindow(QMainWindow):
         },
     }
 
-    MENU_TITLES = {"browser": "Browser", "observations": "Observations", "review": "Review",
-                   "precheck": "Pre-check", "compare": "Compare", "registration": "Registration"}
-
     def _build_view_menu(self) -> None:
-        self.project_menu = self.menuBar().addMenu("Project")
+        self.settings_action = add_application_menu(self, self.projects)
+        self.project_menu = self.menuBar().addMenu("File")
         self.project_actions = add_project_actions(self.project_menu, self.projects)
         self.project_menu.addSeparator()
         self.rules_action = self.project_menu.addAction("Name rules…")
         self.rules_action.triggered.connect(lambda: self.guard(self.name_rules.edit))
-        self.mark_project_actions = ()
-        self.view_controls = ViewMenu(self, self.dockset, self.MENU_TITLES, lambda: self.guard(self.reset_layout))
+        self.project_menu.addSeparator()
+        self.add_ply_files_action = self.project_menu.addAction("Add PLY files…", self._add_ply_files)
+        self.add_ply_folder_action = self.project_menu.addAction("Add all PLY files in a folder…", self._add_ply_folder)
+        self.import_mark_groups_action = self.project_menu.addAction(
+            "Import single-scan project into a scan…", self._import_mark_groups,
+        )
+        self.project_menu.setToolTipsVisible(True)
+        self.view_controls = ViewMenu(self, self.dockset, lambda: self.guard(self.reset_layout))
         self.view_menu, self.menu_actions = self.view_controls.menu, self.view_controls.actions
         self.reset_layout_action = self.view_controls.reset_action
+        add_window_menu(self)
+        self._update_workspace_menu(self.workspace)
+
+    def _add_ply_files(self):
+        self.guard(self.mark_page.scan_import.add_files, workspace="mark")
+
+    def _add_ply_folder(self):
+        self.guard(self.mark_page.scan_import.add_folder, workspace="mark")
+
+    def _import_mark_groups(self):
+        self.guard(self.mark_page.scan_import.import_groups, workspace="mark")
+
+    def _preferences_changed(self, changed):
+        if self.closed:
+            return
+        if self.mark_page is not None:
+            self.mark_page.preferences_changed(changed)
+        if changed.intersection(DISPLAY_FIELDS):
+            self.placed_view.refresh_display()
+            if self.measure_page is not None:
+                self.measure_page.placed.refresh_display()
+        if changed.intersection(POINT_SIZE_FIELDS):
+            self.register_panes.face_review.refresh_point_sizes()
 
     def reset_layout(self) -> None:
         """Restore the active workspace’s default dock arrangement."""
@@ -223,8 +254,15 @@ class ProjectWindow(QMainWindow):
 
     def _update_workspace_menu(self, workspace):
         self.view_controls.select(workspace)
-        for action in self.mark_project_actions:
-            action.setVisible(workspace == "mark")
+        editable = self.project_state.view.root is not None and not self.files.read_only
+        self.rules_action.setEnabled(workspace == "register" and editable)
+        self.rules_action.setToolTip("Available in the Register workspace." if workspace != "register" else "")
+        mark_active = workspace == "mark" and editable and self.mark_page is not None
+        for action in (self.add_ply_files_action, self.add_ply_folder_action, self.import_mark_groups_action):
+            action.setEnabled(mark_active)
+            action.setToolTip("" if mark_active else "Available in the Mark workspace.")
+        if mark_active:
+            self.mark_page.scan_import.sync_actions()
 
     def _prepare_mark(self):
         self.files.refresh_from_disk(precheck=False)
@@ -269,8 +307,7 @@ class ProjectWindow(QMainWindow):
         for name, dock in (("mark_browser", page.groups_panel.dock), ("mark_face", page.uv_panel.dock),
                            ("mark_markers", page.stickers.dock)):
             self.dockset.attach(name, dock, workspace="mark", required=True)
-            self.view_controls.add_dock(name, dock.windowTitle())
-        self.mark_project_actions = page.scan_import.add_project_actions(self.project_menu)
+            self.view_controls.add_dock(name)
         self.mark_page = page
 
     def _show_mark_path(self) -> None:

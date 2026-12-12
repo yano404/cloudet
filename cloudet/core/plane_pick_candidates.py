@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import numpy as np
 from cloudet.core.array_backend import DevicePoints, get_context
 from cloudet.core.mainplane import label_components
@@ -34,6 +34,11 @@ class PickParams:
     # Full-resolution accumulate <-> refit passes (corrects a tilted seed)
     final_refit_rounds: int = 3
     final_refit_tolerance: float = 0.01  # stop when the region changes < 1%
+
+    def on_device(self, backend: str) -> PickParams:
+        """Apply a resolved device to the built-in sampler and plane fit."""
+        sampler = "seeded_cpu" if backend == "numpy" and self.ransac_backend == "seeded" else self.ransac_backend
+        return replace(self, compute_backend=backend, ransac_backend=sampler)
 
 
 def _plane_distances(

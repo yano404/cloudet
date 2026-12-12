@@ -6,14 +6,17 @@ from copy import deepcopy
 from typing import Callable
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtWidgets import QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
 
 from cloudet.gui.common.button_colours import follow_button_colours
+from cloudet.gui.common.plot_settings import PlotSettings
+from cloudet.gui.common.point_sizes import PointSizes
+from cloudet.gui.common.preferences import CACHE_FIELD, COMPUTE_FIELD, DISPLAY_FIELDS, POINT_SIZE_FIELDS
 from cloudet.gui.mark.settings_panel import MarkSettings
 from cloudet.gui.mark.face import Face
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.mark.job_inputs import MarkInputs
-from cloudet.core.array_backend import set_default_backend
+from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.data.manifest import load_manifest
 from cloudet.data.spatial_cache import display_key
 from cloudet.gui.mark.feedback import MarkFeedback
@@ -38,7 +41,8 @@ class MarkPage(QWidget):
         model = self.window().project_state.mark
         parameters = (
             self.state.settings.detection, self.state.settings.features, self.state.settings.markers,
-            display_key(self.state.settings.view), self.uv_panel.controls.diameter.value(),
+            self.window().preferences.compute_backend,
+            display_key(self.state.view_settings), self.uv_panel.controls.diameter.value(),
             self.uv_panel.display_values(), self.uv_panel.region_bounds,
             self.groups_panel.autofit_cb.isChecked(), self.groups_panel.snap_front_cb.isChecked(),
             self.groups_panel.multiplane_cb.isChecked(), self.groups_panel.append_cb.isChecked(),
@@ -51,9 +55,9 @@ class MarkPage(QWidget):
 
     def __init__(self, window):
         super().__init__(window.pages)
-        self.state = MarkState(window.project_state)
+        self.state = MarkState(window.project_state, view_preferences=lambda: window.preferences.view)
         self.edits = MarkEdits(window.project_state, changed=self._edit_changed, unreadable=self._warn_unreadable)
-        self.feedback = MarkFeedback(self.state)
+        self.feedback = MarkFeedback(self.state, lambda: window.preferences.compute_backend)
         self.closed = False
         self._input_widgets = ()
 
@@ -63,7 +67,6 @@ class MarkPage(QWidget):
         window = self.window()
         self.state.set_work_dir(window.project_state.view.root)
         self.state.settings = deepcopy(window.project_state.view.settings)
-        set_default_backend(self.state.settings.detection.compute_backend)
 
         self.settings_panel = MarkSettings(self)
         self.render_panel = RenderPanel(self)
@@ -84,7 +87,7 @@ class MarkPage(QWidget):
         plot_header = QWidget()
         layout.addWidget(plot_header)
 
-        self.settings_panel.move_point_sizes(plot_header)
+        self._build_point_sizes(plot_header)
         self.groups_panel.groups.refresh_tree()
         self._bind_widget_input()
         writes = (self.groups_panel.save_all_btn, self.stickers.export_button, self.settings_panel.apply_btn)
@@ -94,6 +97,45 @@ class MarkPage(QWidget):
         window.view_sessions.attach_controls(window.mark_view.presentation, self, self.groups_panel.planes.pick_point)
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
         self._unsubscribe_project = window.project_state.subscribe(self._project_changed)
+
+    def _build_point_sizes(self, header):
+        self.point_sizes = PointSizes(self.state.view_settings, self.state.set_point_sizes)
+        self.plot_settings = PlotSettings(header, "3D point sizes", self.point_sizes.form, overlay=False)
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(0, 0, 4, 0)
+        hint = QLabel("P : Pick")
+        hint.setContentsMargins(6, 0, 0, 0)
+        layout.addWidget(hint)
+        layout.addStretch()
+        layout.addWidget(self.plot_settings)
+
+    def reset_point_sizes(self):
+        """Use local default point sizes when opening another scan."""
+        self.state.reset_point_sizes()
+        self.point_sizes.show_values(self.state.view_settings)
+
+    def preferences_changed(self, changed):
+        """Update the current view and its memory limit from the shared preferences."""
+        sizes = changed.intersection(POINT_SIZE_FIELDS)
+        if sizes:
+            self.state.reset_point_sizes(sizes)
+            self.point_sizes.show_values(self.state.view_settings)
+        if changed.intersection(DISPLAY_FIELDS):
+            self.groups_panel.cloud.refresh_display()
+        elif sizes:
+            self.state.view_inputs_changed()
+        if CACHE_FIELD in changed:
+            self.scans_panel.refresh_cache_budget()
+        if COMPUTE_FIELD in changed and self.window().workspace == "mark":
+            self.uv_panel.show_uv_for_selection()
+
+    def detection_for_work(self, count):
+        """Capture plane detection parameters and resolve the device for this job."""
+        return self.state.settings.detection.on_device(self.compute_for_work(count))
+
+    def compute_for_work(self, count):
+        """Resolve the shared preference for an operation that supports GPU execution."""
+        return resolve_compute_backend(self.window().preferences.compute_backend, n_points=count)
 
     def _project_changed(self, fields):
         if self.window().workspace == "mark" and "registration" in fields:
