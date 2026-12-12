@@ -13,13 +13,14 @@ from .review_zoom import ReviewZoom
 class ReviewView:
     """Coordinate local display choices and publish the registered sections."""
 
-    def __init__(self, guard, colour, point_size, sections_changed):
+    def __init__(self, guard, colour, point_size, sections_changed, *, own_canvas):
         self.data = ReviewData()
         self.sections_changed = sections_changed
         self.plots = ReviewPlots(self.data, colour,
                                  lambda u, v: guard(lambda: self.select_at(u, v)),
                                  lambda scan: guard(lambda: self.choose(scan)))
         self.zoom_view = ReviewZoom(self.data, colour, point_size)
+        own_canvas(self.close)
         self.controls = ReviewControls(self, self.plots, self.data, guard)
         self.controls.zoom_settings.setEnabled(self.zoom is not None)
         self._build_widget(self.zoom_view.widget)

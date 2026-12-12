@@ -15,7 +15,7 @@ __all__ = ["FaceReviewView"]
 
 class FaceReviewView(QWidget):
     def __init__(self, window):
-        super().__init__()
+        super().__init__(window)
         self.window = window
         self.review = None
         self._dock = None
@@ -43,7 +43,8 @@ class FaceReviewView(QWidget):
         lay.addLayout(row)
         self._heading_row = row
         self.review = ReviewView(window.guard, window.placed_view.colour,
-                                 lambda: window.preferences.view.base_point_size, self.draw_sections)
+                                 lambda: window.preferences.view.base_point_size, self.draw_sections,
+                                 own_canvas=window.lifetime.views.callback)
         lay.addWidget(self.review.widget, 1)
         self.face_index = 0
         self.placement = "joint"

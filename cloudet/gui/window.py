@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtCore import QCoreApplication, QObject, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 
@@ -28,6 +28,7 @@ from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessions
 from cloudet.gui.common.work_indicator import WorkIndicator
 from cloudet.gui.common.window_dialogs import WindowDialogs
+from cloudet.gui.common.window_lifetime import WindowLifetime
 from cloudet.gui.common.workspace_layout import WorkspaceLayout
 from cloudet.gui.mark.scene import MarkScene
 from cloudet.gui.common.job_queue import JobQueue
@@ -44,26 +45,46 @@ class ProjectWindow(QMainWindow):
     # Side length in Qt pixels of the placed view's orientation marker.
     SCAN_AXES_SIZE = 120
 
-    def __init__(self, project_dir: str | Path, *, projects=None, register_layout=None, dialogs=None):
+    def __init__(self, project_dir: str | Path, *, projects=None, workspace_layout=None, dialogs=None):
         if QGuiApplication.platformName() in ("offscreen", "minimal"):
             # Offscreen Qt cannot reparent native siblings when a dock floats.
             QCoreApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
         super().__init__()
-        self.closed = False
+        self.lifetime = WindowLifetime(self)
+        try:
+            self._build_window(projects, workspace_layout, dialogs)
+            self._open_project(project_dir)
+            self.dock_layout.restore()
+            self.set_workspace(self.workspace)
+        except BaseException:
+            self.finish_project_close(keep_layout=False)
+            raise
+
+    @property
+    def closed(self):
+        """Whether the window has begun releasing its resources."""
+        return self.lifetime.closed
+
+    def _build_window(self, projects, workspace_layout, dialogs):
         self.status_line = WindowStatus(self.statusBar())
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.preferences = self.projects.preferences
         self.dockset = DockSet(self)
-        self.dock_layout = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS, initial="register")
+        self.lifetime.detach.callback(self.dockset.close_floating)
+        self.dock_layout = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS, initial="register",
+                                           captured=workspace_layout)
         self.mark_page = None
         self.measure_page = None
         self._workspace_entries = {}
         self.actions = WindowActions(self, partial(self.status, workspace="register"), lambda: self.job_queue.sequence.busy)
         self.project_state = ProjectState()
+        self.lifetime.detach.callback(self.project_state.close)
         self.project_state.subscribe(self._project_changed)
         self.dialogs = WindowDialogs(self, self._project_root) if dialogs is None else dialogs
         self.files = ProjectFiles(self)
+        self.lifetime.files.callback(self.files.presence.close)
         self.name_rules = NameRules(self)
+        self.lifetime.detach.callback(self.name_rules.close)
         self.registration = RegistrationCommands(self)
         self.register_panes = RegisterPanes(self)
         self.job_queue = JobQueue(
@@ -71,6 +92,7 @@ class ProjectWindow(QMainWindow):
             closed=lambda: self.closed, changed=lambda: self.register_panes.summary.sync_buttons(),
             on_input_blocked=self._show_busy, status=self.status_line.snapshot,
         )
+        self.lifetime.jobs.callback(self.job_queue.close)
         self.work_indicator = WorkIndicator(self.statusBar(), self.job_queue.activity)
         self.setWindowTitle("cloudet")
         self.resize(1240, 700)
@@ -81,6 +103,7 @@ class ProjectWindow(QMainWindow):
         self.mark_path, self.solution_label, self.frame_label = toolbar.mark_path, toolbar.solution, toolbar.frame
         self._assemble_viewport()
         self.keys = WorkspaceKeys(self)
+        self.lifetime.detach.callback(self.keys.select, None)
         self.pages = WorkspacePages()
         self.pages.addWidget(self.view3d)
         self.setCentralWidget(self.pages)
@@ -98,15 +121,9 @@ class ProjectWindow(QMainWindow):
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
         )
         self._build_view_menu()
-        self.preferences.changed.connect(self._preferences_changed)
+        preference_changes = self.preferences.changed.connect(self._preferences_changed)
+        self.lifetime.detach.callback(QObject.disconnect, preference_changes)
         self.status_line.show("Ready")
-        try:
-            self._open_project(project_dir)
-            self.dock_layout.restore(captured=register_layout)
-            self.set_workspace(self.workspace)
-        except Exception:
-            self.finish_project_close(keep_layout=False)
-            raise
 
     @property
     def workspace(self):
@@ -131,6 +148,7 @@ class ProjectWindow(QMainWindow):
                                   axes_size=self.SCAN_AXES_SIZE, receive_mark=self._receive_mark)
         self.view3d = View3D(axes_options=placed.axes_options, axes_size=placed.axes_size,
                              receive_mark=placed.receive_mark)
+        self.lifetime.views.callback(self.view3d.close_canvas)
         self.view_sessions = ViewportSessions(self.view3d, placed)
         self.mark_view = MarkScene(self.view3d, self.view_sessions)
         self._presentations = {"register": placed, "mark": self.mark_view.presentation, "measure": replace(placed)}
@@ -303,6 +321,7 @@ class ProjectWindow(QMainWindow):
         from cloudet.gui.mark.page import MarkPage
 
         page = MarkPage(self)
+        self.lifetime.jobs.callback(page.finish_background)
         page.build()
         for name, dock in (("mark_browser", page.browser.dock), ("mark_face", page.face.dock),
                            ("mark_markers", page.stickers.dock)):
@@ -395,21 +414,7 @@ class ProjectWindow(QMainWindow):
 
     def finish_project_close(self, *, keep_layout: bool = True) -> None:
         """Stop all workers, close the views, and release the open project."""
-        if self.closed:
-            return
-        self.closed = True
-        if keep_layout:
-            self.dock_layout.save()
-        self.keys.select(None)
-        self.dockset.close_floating()
-        self.hide()
-        self.name_rules.close()
-        if self.mark_page is not None:
-            self.mark_page.finish_background()
-        self.job_queue.close()
-        self.register_panes.face_review.review.close()
-        self.view3d.close_canvas()
-        self.files.presence.close()
+        self.lifetime.close(self.dock_layout.save if keep_layout else None)
 
 
 def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
@@ -422,4 +427,4 @@ def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
         return app.exec()
     finally:
         if projects.current.project_state.view.root is not None:
-            projects.current.files.presence.close()
+            projects.current.finish_project_close()

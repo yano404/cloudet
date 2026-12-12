@@ -26,3 +26,15 @@ def test_notification_sees_the_published_view():
     state.subscribe(lambda fields: events.append((fields, state.view.solution)))
     state.update(solution="s0002")
     assert events == [(frozenset({"solution"}), "s0002")]
+
+
+def test_closing_detaches_project_subscribers():
+    state = ProjectState()
+    changes = []
+    unsubscribe = state.subscribe(changes.append)
+    state.close()
+
+    state.update(solution="later")
+    unsubscribe()
+
+    assert changes == []

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from copy import deepcopy
 from typing import Callable
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
 
 from cloudet.gui.common.button_colours import follow_button_colours
@@ -60,6 +61,9 @@ class MarkPage(QWidget):
         self.feedback = MarkFeedback(self.state, lambda: window.preferences.compute_backend)
         self.closed = False
         self._input_widgets = ()
+        self._work = ExitStack()
+        self._work.callback(self.edits.close)
+        self._work.callback(self.state.set_view_listener, prepare=None, sync=None)
 
     def build(self) -> None:
         # The stack has already allocated this page's geometry. In particular,
@@ -70,7 +74,10 @@ class MarkPage(QWidget):
 
         self.settings_panel = MarkSettings(self)
         self.render_panel = RenderPanel(self)
+        self._work.callback(self.render_panel.finish_background)
         self.face = Face(self, self.run_mark_operation)
+        self._work.callback(self.face.stop_background)
+        self._work.callback(self.face.features.close_review)
         self.scan_markers = ScanMarkers(self)
         self.scans = MarkScans(self)
         self.scan_import = ScanImport(self)
@@ -81,6 +88,8 @@ class MarkPage(QWidget):
             on_grid_cache_read=lambda: window.status_now("Checking for a cached spatial index …", workspace="mark"),
             save_pending_export=self._save_pending_sticker_export,
         )
+        self._work.callback(self.browser.cloud.finish_background)
+        self._work.callback(self._unbind_widget_input)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -96,7 +105,7 @@ class MarkPage(QWidget):
         self._bind_keys(window.keys)
         window.view_sessions.attach_controls(window.mark_view.presentation, self, self.browser.planes.pick_point)
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
-        self._unsubscribe_project = window.project_state.subscribe(self._project_changed)
+        window.project_state.subscribe(self._project_changed)
 
     def _build_point_sizes(self, header):
         self.point_sizes = PointSizes(self.state.view_settings, self.state.set_point_sizes)
@@ -164,6 +173,10 @@ class MarkPage(QWidget):
         for widget in self._input_widgets:
             widget.installEventFilter(self)
 
+    def _unbind_widget_input(self):
+        for widget in self._input_widgets:
+            widget.removeEventFilter(self)
+
     def start_project(self) -> None:
         self.window().status(self.feedback.ready_text(), workspace="mark")
         manifest = load_manifest(self.state.project_dir) or {}
@@ -193,8 +206,14 @@ class MarkPage(QWidget):
             self.stickers.edit_changed(change)
 
     def _warn_unreadable(self, count, message):
-        self.window().status(f"{count} unreadable group(s) kept on disk", workspace="mark")
-        QTimer.singleShot(0, self, lambda: QMessageBox.warning(self, "Unreadable groups", message))
+        window = self.window()
+        window.status(f"{count} unreadable group(s) kept on disk", workspace="mark")
+
+        def show_warning():
+            if window.workspace == "mark":
+                QMessageBox.warning(self, "Unreadable groups", message)
+
+        window.lifetime.defer(show_warning)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if self.closed:
@@ -253,12 +272,6 @@ class MarkPage(QWidget):
         return True
 
     def finish_background(self) -> None:
+        """Disconnect the Mark page and release its requested work."""
         self.closed = True
-        self._unsubscribe_project()
-        # A dock and its handlers now live on different branches of the window.
-        for widget in self._input_widgets:
-            widget.removeEventFilter(self)
-        self.face.features.close_review()
-        self.face.stop_background()
-        self.browser.cloud.finish_background()
-        self.render_panel.finish_background()
+        self._work.close()

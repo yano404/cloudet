@@ -2,39 +2,20 @@
 
 from threading import Event
 
-import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QTreeWidget, QWidget
 
 from cloudet.gui.common.jobs import JobName
 from cloudet.cli import main
-from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.data.scans import ScanSet, load_scans, save_scans
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.common.workers import ComputeWorker
 from cloudet.gui import window as window_module
-from cloudet.gui.project_windows import ProjectWindows
-from cloudet.gui.window import ProjectWindow
+from project_menu_testbed import choose, edited_mark, windows
 
 
 pytestmark = pytest.mark.rendering
-
-
-@pytest.fixture
-def windows(qtbot):
-    projects = ProjectWindows(ProjectWindow)
-    yield projects
-    if (window := projects.current) is not None:
-        if getattr(window, "mark_page", None) is not None:
-            window.mark_page.window().project_state.mark.discard_all()
-        window.close()
-
-
-def choose(windows, folder, monkeypatch, label):
-    monkeypatch.setattr(windows, "choose_directory", lambda title: str(folder))
-    menu = windows.current.project_menu
-    next(action for action in menu.actions() if action.text() == label).trigger()
 
 
 def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
@@ -128,22 +109,6 @@ def test_refuses_a_directory_without_a_scan_catalog(windows, tmp_path, monkeypat
     assert not list(folder.iterdir())
 
 
-@pytest.fixture
-def edited_mark(windows, tmp_path, qtbot):
-    root = tmp_path / "working"
-    root.mkdir()
-    points = np.array([[0., 0., 0.], [2., 0., 0.], [0., 2., 0.]])
-    write_ply_xyz(root / "scan.ply", points)
-    save_scans(root, ScanSet([Scan("one", "scan.ply", fixed=True)]))
-    windows.start(root)
-    window = windows.current
-    window.set_workspace("mark")
-    mark = window.mark_page
-    qtbot.waitUntil(lambda: mark.state.open_scan == "one" and not mark.window().job_queue.sequence.busy)
-    group = mark.window().project_state.mark.add_group(np.arange(len(points)))
-    return window, group
-
-
 def test_cancel_keeps_the_current_mark_edits(windows, edited_mark, tmp_path, monkeypatch):
     window, group = edited_mark
     target = tmp_path / "target"
@@ -188,19 +153,23 @@ def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edite
     assert not list(target.glob(".cloudet-open-*.json"))
 
 
-def test_the_successor_keeps_the_active_register_layout(windows, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("workspace", "pane"), [
+    ("register", "browser"), ("mark", "mark_browser"), ("measure", "measure_browser"),
+])
+def test_the_successor_keeps_the_active_layout(windows, tmp_path, monkeypatch, workspace, pane):
     first = tmp_path / "first"
     target = tmp_path / "target"
     save_scans(first, ScanSet())
     save_scans(target, ScanSet())
     windows.start(first)
     previous = windows.current
-    previous.addDockWidget(Qt.RightDockWidgetArea, previous.dockset.docks["browser"])
+    previous.set_workspace(workspace)
+    previous.addDockWidget(Qt.RightDockWidgetArea, previous.dockset.docks[pane])
 
     choose(windows, target, monkeypatch, "Open Project…")
 
     successor = windows.current
-    assert successor.dockWidgetArea(successor.dockset.docks["browser"]) == Qt.RightDockWidgetArea
+    assert successor.dockWidgetArea(successor.dockset.docks[pane]) == Qt.RightDockWidgetArea
 
 
 @pytest.mark.parametrize(("workspace", "pane"), [

@@ -1,20 +1,18 @@
 """Own dock arrangements as the project window changes workspace."""
 
-from PySide6.QtCore import QTimer
-
 from cloudet.gui.common.docks import LAYOUT_VERSION
 
 
 class WorkspaceLayout:
     """Restore one workspace's docks and save only the composed arrangement."""
 
-    def __init__(self, window, docks, defaults, *, initial):
+    def __init__(self, window, docks, defaults, *, initial, captured=None):
         self.window = window
         self.docks = docks
         self.defaults = defaults
         self.workspace = initial
         self._arranged = False
-        self.saved = {}
+        self.saved = {} if captured is None else dict((captured,))
         self._size_after_show = None
 
     def select(self, workspace):
@@ -23,11 +21,11 @@ class WorkspaceLayout:
         self._arranged = False
         self.docks.hide_other_workspaces(workspace)
 
-    def restore(self, *, captured=None):
+    def restore(self):
         """Put the active workspace in its saved arrangement or its default arrangement."""
         if not self.docks.names_of(self.workspace):
             return
-        saved = captured if captured is not None else self.saved.get(self.workspace)
+        saved = self.saved.get(self.workspace)
         if saved is None:
             saved = self.docks.settings().value(self._key)
         if saved is None or not self.window.restoreState(saved, LAYOUT_VERSION):
@@ -62,10 +60,10 @@ class WorkspaceLayout:
             preferences.setValue(self._key, state)
             preferences.sync()
 
-    def capture(self, workspace):
-        """Capture the requested arrangement only if it is on display."""
-        if self._arranged and self.workspace == workspace:
-            return self.window.saveState(LAYOUT_VERSION)
+    def capture(self):
+        """Capture the active workspace and its layout for the replacement window."""
+        if self._arranged:
+            return self.workspace, self.window.saveState(LAYOUT_VERSION)
         return None
 
     def reset(self):
@@ -87,7 +85,7 @@ class WorkspaceLayout:
             self.window.layout().activate()
             self.docks.apply_sizes(layout)
         # The native window system can move a floating dock after Show.
-        QTimer.singleShot(0, self.window, self._check_floating_bounds)
+        self.window.lifetime.defer(self._check_floating_bounds)
 
     def _check_floating_bounds(self):
         if self.window.isVisible():

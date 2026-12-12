@@ -151,7 +151,7 @@ class ProjectWindows:
                 complete = current.prepare_project_close()
                 if complete is None:
                     return
-                layout = current.dock_layout.capture("register")
+                layout = current.dock_layout.capture()
             if create:
                 create_empty_project(root)
             successor = self._prepare(root, current, layout)
@@ -166,21 +166,19 @@ class ProjectWindows:
         self._replace(current, successor)
 
     def _prepare(self, root, current, layout):
-        successor = self._window_type(root, projects=self, register_layout=layout)
-        if successor.project_state.view.root is None:
-            reason = successor.statusBar().currentMessage()
-            self._dispose_prepared(successor)
-            raise UserError(reason or "The project could not be opened.")
-        if current is not None and current.project_state.view.root is not None:
-            successor.setGeometry(current.geometry())
-            if current.isMaximized():
-                successor.setWindowState(successor.windowState() | Qt.WindowMaximized)
-            if current.workspace != successor.workspace:
-                try:
+        successor = self._window_type(root, projects=self, workspace_layout=layout)
+        try:
+            if successor.project_state.view.root is None:
+                raise UserError(successor.statusBar().currentMessage() or "The project could not be opened.")
+            if current is not None and current.project_state.view.root is not None:
+                successor.setGeometry(current.geometry())
+                if current.isMaximized():
+                    successor.setWindowState(successor.windowState() | Qt.WindowMaximized)
+                if current.workspace != successor.workspace:
                     successor.set_workspace(current.workspace)
-                except Exception:
-                    self._dispose_prepared(successor)
-                    raise
+        except Exception:
+            self._dispose_prepared(successor)
+            raise
         return successor
 
     @staticmethod

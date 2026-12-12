@@ -74,7 +74,14 @@ class ProjectState:
     def subscribe(self, listen: Callable[[frozenset[str]], None]) -> Callable[[], None]:
         """Listen for the names of the changed parts of the project."""
         self._listeners.append(listen)
-        return lambda: self._listeners.remove(listen)
+        return lambda: self._listeners.remove(listen) if listen in self._listeners else None
+
+    def close(self) -> None:
+        """Disconnect project subscribers and retire outstanding requests."""
+        self._listeners.clear()
+        self._connect_mark(None)
+        self._requests.clear()
+        self.selections.clear()
 
     def open(self, root: Path | None) -> None:
         """Replace the view and invalidate requests from the previous project."""
@@ -133,4 +140,5 @@ class ProjectState:
     def _notify(self, *parts: str) -> None:
         changed = frozenset(parts)
         for listener in tuple(self._listeners):
-            listener(changed)
+            if listener in self._listeners:
+                listener(changed)

@@ -77,15 +77,19 @@ class MarkEdits:
 
     def open(self, repository) -> None:
         """Start a fresh model (new project). Old edits are gone."""
-        unsub = self._model_unsub
-        if unsub is not None:
-            unsub()
+        self.close()
         model = ProjectModel(repository)
         self.project.bind_mark(model)
         self._model_unsub = model.subscribe(self._on_model_changed)
         self._group_views = (None, ())
         self._entity_aux = EntityAux()
         self._unreadable_reported = set()
+
+    def close(self) -> None:
+        """Stop forwarding notifications from the open scan's editing model."""
+        unsubscribe, self._model_unsub = self._model_unsub, None
+        if unsubscribe is not None:
+            unsubscribe()
 
     # ------------------------------------------------------------------
     # read-only views
