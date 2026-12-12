@@ -4,6 +4,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHeaderView, QHBoxLayout,
                                QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
+from cloudet.gui.common.object_dialogs import face_options
+
 
 class MovePhotoDialog(QDialog):
     def __init__(self, parent, photo, objects, selected, new_face):
@@ -51,8 +53,8 @@ class MovePhotoDialog(QDialog):
 
     def fill_faces(self, objects, chosen=None):
         self.faces.clear()
-        for obj, face in objects.faces():
-            self.faces.addItem(f"{obj.name if obj else 'Unassigned'} › {face.name}", face.id)
+        for identity, name in face_options(objects.faces()):
+            self.faces.addItem(name, identity)
         if chosen:
             self.faces.setCurrentIndex(self.faces.findData(chosen))
         self.update_button()

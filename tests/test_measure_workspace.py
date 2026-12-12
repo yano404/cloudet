@@ -5,11 +5,13 @@ from threading import Event
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QComboBox, QDialog
 
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
 from register_testbed import basic_project, open_window
+from window_actions import wait_for_result
 
 
 pytestmark = pytest.mark.rendering
@@ -50,6 +52,53 @@ def test_next_pick_lists_an_unassigned_face_with_its_owner(measuring):
     destination.setCurrentIndex(destination.findData("base"))
 
     assert destination.currentText() == "Unassigned › Base"
+
+
+@pytest.fixture
+def colliding_face_names(project):
+    objects = load_objects(project)
+    objects.objects.append(Obj("rail", "Unassigned › rail", faces=[Face("rail_end", "end")]))
+    objects.unassigned.append(Face("loose_end", "rail › end"))
+    save_objects(project, objects)
+    return project
+
+
+def test_next_pick_distinguishes_faces_with_the_same_display_name(qtbot, colliding_face_names):
+    with open_window(qtbot, colliding_face_names) as window:
+        window.set_workspace("measure")
+        measure = window.measure_page
+        wait_for_result(qtbot, lambda: ("face", "loose_end") in measure.browser.items)
+        destination = measure.next_pick.destination
+
+        owned = destination.findData("rail_end")
+        unassigned = destination.findData("loose_end")
+        assert owned >= 0 and unassigned >= 0
+        assert destination.itemText(owned) != destination.itemText(unassigned)
+
+
+@pytest.mark.parametrize("face_id,other_id", [("rail_end", "loose_end"), ("loose_end", "rail_end")])
+def test_move_uses_the_selected_face_id(qtbot, colliding_face_names, monkeypatch, face_id, other_id):
+    project = colliding_face_names
+    with open_window(qtbot, project) as window:
+        window.set_workspace("measure")
+        measure = window.measure_page
+        wait_for_result(qtbot, lambda: ("face", "loose_end") in measure.browser.items
+                        and measure.object_reads.worker is None)
+        measure.browser.tree.setCurrentItem(measure.browser.items["photogrammetry", "top"])
+
+        def choose_face(dialog):
+            choices = dialog.findChild(QComboBox)
+            index = choices.findData(face_id)
+            assert index >= 0
+            assert choices.findData(other_id) >= 0
+            choices.setCurrentIndex(index)
+            return QDialog.Accepted
+
+        monkeypatch.setattr(window, "run_dialog", choose_face)
+        measure.browser.move.click()
+        wait_for_result(qtbot, lambda: load_objects(project).face(face_id).photo == ("P1", "P2", "P3"))
+        assert load_objects(project).face(other_id).photo == ()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
 
 
 def test_sources_keep_catalogue_order_after_moving_away_and_back(project, qtbot):
@@ -207,10 +256,10 @@ def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtb
         return read_objects(root)
 
     def select_base(*args):
-        return "Unassigned › Base"
+        return "base"
 
     monkeypatch.setattr(measure_page, "load_object_listing", paused_read)
-    monkeypatch.setattr(object_operations, "ask_item", select_base)
+    monkeypatch.setattr(object_operations, "ask_face", select_base)
     try:
         window.set_workspace("measure")
         qtbot.waitUntil(started.is_set)

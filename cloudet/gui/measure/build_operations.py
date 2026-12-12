@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QDialog
 
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.object_dialogs import face_options
 from cloudet.gui.measure.assembly_panes import BuildPane, DimensionsPane
 from cloudet.gui.measure.build_forms import DisplayFrameDialog, OperationDialog
 from cloudet.gui.measure.centre_size_dialog import CentreSizeDialog
@@ -124,7 +125,7 @@ class BuildOperations:
         self.page.show_display_axes(enabled)
 
     def _geometry(self):
-        names = dict(self.page.face_choices())
+        names = dict(face_options(self.page.objects.faces()))
         return available_geometry(self.record, names)
 
     def _present(self):

@@ -4,7 +4,7 @@ from functools import partial
 
 from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_item, ask_mark_faces, ask_new_face, ask_text
+from cloudet.gui.common.object_dialogs import ask_face, ask_mark_faces, ask_new_face, ask_text, face_options
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.mark_assignments import apply_mark_choices, read_mark_choices
 from cloudet.register.object_edits import edit_objects
@@ -60,13 +60,14 @@ class ObjectOperations:
         root = self.window.project_state.view.root
         kind, origin, *selection = self.selection
         face = self.page.objects.face(origin)
-        candidates = {label: identity for identity, label in self.page.face_choices() if identity != origin}
+        candidates = [(identity, title) for identity, title in face_options(self.page.objects.faces())
+                      if identity != origin]
         if not candidates:
             raise UserError("Make a destination face first.")
-        destination = ask_item(self.window, "Move to face", "Move the selected points to:", candidates)
-        if destination is None:
+        target = ask_face(self.window, "Move to face", "Move the selected points to:", candidates)
+        if target is None:
             return
-        target = candidates[destination]
+        destination = dict(candidates)[target]
         if kind == "photogrammetry":
             edit = partial(edit_objects, root, "move photo", face.photo, target, from_face=origin,
                            expected_version=version)

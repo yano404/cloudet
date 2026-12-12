@@ -12,6 +12,7 @@ from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.frame import PANE_TITLES
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.object_dialogs import face_options
 from cloudet.gui.common.scene_content import (
     CameraFit, CloudMark, LabelledPoint, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR, SceneContent,
 )
@@ -335,7 +336,7 @@ class MeasurePage(QWidget):
     def _show_objects(self, objects):
         self.objects = objects
         self.browser.fill(objects)
-        self.next_pick.set_destinations(self.face_choices())
+        self.next_pick.set_destinations(face_options(objects.faces()))
         self.show_fit_usage(self.faces.record)
 
     def show_fit_usage(self, record):
@@ -351,11 +352,6 @@ class MeasurePage(QWidget):
         """Describe the face in its object's scope."""
         face, owner = self.objects.face(identity), self.objects.owner(identity)
         return f"{owner.name} › {face.name}" if owner is not None else face.name
-
-    def face_choices(self):
-        """List each face using its stable identity and displayed name."""
-        return [(face.id, f"{owner.name if owner is not None else 'Unassigned'} › {face.name}")
-                for owner, face in self.objects.faces()]
 
     def source_order(self, scan, label):
         """Put scan sources in catalogue order and photogrammetry last."""

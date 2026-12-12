@@ -1,5 +1,7 @@
 """Collect project object and face names with the shared dialog entry point."""
 
+from collections import Counter
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QHeaderView, QInputDialog, QLabel,
@@ -24,6 +26,42 @@ def ask_item(window, title, label, items):
     dialog.setComboBoxItems(list(items))
     dialog.setComboBoxEditable(False)
     return dialog.textValue() if window.run_dialog(dialog) == QDialog.Accepted else None
+
+
+def face_options(faces):
+    """Pair display labels with face IDs, spelling out scope for ambiguous names."""
+    faces = tuple(faces)
+    labels = [f"{owner.name if owner is not None else 'Unassigned'} › {face.name}"
+              for owner, face in faces]
+    counts = Counter(labels)
+    reserved_labels = set(labels)
+    options = []
+    for (owner, face), label in zip(faces, labels):
+        if counts[label] > 1:
+            scope = f"Object: {owner.name}" if owner is not None else "Unassigned"
+            label = f"{scope} · Face: {face.name} [{face.id}]"
+            while label in reserved_labels:
+                label = f"Face {face.id}: {label}"
+            reserved_labels.add(label)
+        options.append((face.id, label))
+    return options
+
+
+def ask_face(window, title, label, options):
+    """Return the face ID stored on the selected row."""
+    dialog = QDialog(window)
+    dialog.setWindowTitle(title)
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel(label))
+    choices = QComboBox(dialog)
+    for identity, name in options:
+        choices.addItem(name, identity)
+    layout.addWidget(choices)
+    buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    return choices.currentData() if window.run_dialog(dialog) == QDialog.Accepted else None
 
 
 def ask_new_face(window, objects):
@@ -54,6 +92,9 @@ class _MarkFacesDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["Mark face", "Stickers on the plane", "Object face"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.choices = {}
+        faces = tuple(faces)
+        options = face_options(faces)
+        assigned = {face.id for owner, face in faces if owner is not None}
         for row, mark in enumerate(marks):
             label = f"{mark.scan} › {mark.group or mark.group_id} › plane {mark.plane_index}"
             for col, value in enumerate((label, ", ".join(mark.markers) or "—")):
@@ -64,9 +105,9 @@ class _MarkFacesDialog(QDialog):
             combo = QComboBox()
             combo.addItem("—", None)
             current = assignments.get(mark.key)
-            for obj, face in faces:
-                if obj is not None or current == face.id:
-                    combo.addItem(f"{obj.name if obj else 'Unassigned'} › {face.name}", face.id)
+            for identity, name in options:
+                if identity in assigned or current == identity:
+                    combo.addItem(name, identity)
             combo.setCurrentIndex(max(0, combo.findData(current)))
             self.choices[mark.key] = combo
             self.table.setCellWidget(row, 2, combo)
