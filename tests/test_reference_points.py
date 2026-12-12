@@ -220,11 +220,17 @@ def listed_reference_matches():
     pairs = [MatchPair("ZBOXL11", "S1", tuple(pts["ZBOXL11"]), 0.3), MatchPair("ZBOXL12", "S2", tuple(pts["ZBOXL12"]), 1.6),
              MatchPair("ZBL1D11", "S3", tuple(pts["ZBL1D11"]), 0.5, excluded=True)]
     matches = MatchResult(I, pairs, 2.0, unmatched_photo=["ZBOXL13", "ZBOXL14"])
-    obs = [Observation(sid, m, tuple(pts[p] + 0.1), kind="sticker", normal=(1.0, 0.0, 0.0), face_xyz=tuple(pts[p]),
-                       offset_mm=0.1)
-           for sid, m, p in (("scan_5", "S1", "ZBOXL11"), ("scan_6", "S1", "ZBOXL11"), ("scan_5", "S2", "ZBOXL12"))]
-    return objects_tree(objs, pts, matches=matches, markers=MarkerSet(obs),
-                        transforms={"scan_5": np.eye(4), "scan_6": np.eye(4)})
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet
+    from cloudet.register.match_layout import match_layout
+
+    positions = {"S1": pts["ZBOXL11"] + (0.3, 0., 0.), "S2": pts["ZBOXL12"] + (1.6, 0., 0.)}
+    markers = MarkerSet([Observation(scan, name, tuple(positions[name]), kind="sticker", normal=(1., 0., 0.),
+                                    face_xyz=tuple(pts[point]), offset_mm=positions[name][0] - pts[point][0])
+                         for scan, name, point in (("scan_5", "S1", "ZBOXL11"), ("scan_6", "S1", "ZBOXL11"),
+                                                   ("scan_5", "S2", "ZBOXL12"))])
+    photo = PhotoSet([PhotoPoint(name, tuple(point)) for name, point in pts.items()])
+    pairing = match_layout(photo, markers, matches, {"scan_5": np.eye(4), "scan_6": np.eye(4)}, None)
+    return objects_tree(objs, pts, matches=matches, markers=markers, pairing=pairing)
 
 
 def test_paired_stickers_list_the_scans_that_observe_them(listed_reference_matches):

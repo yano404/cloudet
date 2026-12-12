@@ -70,28 +70,6 @@ class TreeSummary:
                 "proposed")
 
 
-def _nearest(photo, matches, markers, transforms) -> dict:
-    """Unmatched photogrammetry point -> (sticker, mm): the registration's stickers, the point moved by the
-    matching's similarity. Empty without a registration or a matching."""
-    from cloudet.register.photo_matching import llp_sticker_points
-
-    if matches is None or markers is None or not transforms:
-        return {}
-    llp = llp_sticker_points(markers, transforms)
-    if not llp:
-        return {}
-    names = sorted(llp)
-    coordinates = np.array([llp[name] for name in names])
-    nearest = {}
-    for name in matches.unmatched_photo:
-        if name in photo:
-            placed = matches.similarity.apply(np.asarray(photo[name], float)[None])[0]
-            distances = np.linalg.norm(coordinates - placed, axis=1)
-            index = int(np.argmin(distances))
-            nearest[name] = (names[index], float(distances[index]))
-    return nearest
-
-
 def proposal_words(pr: dict) -> tuple[str, str]:
     offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
     sep = max(offs) - min(offs) if offs else 0.0
@@ -112,7 +90,8 @@ class _PhotoRows:
     used: dict[str, MatchPair]
     excluded: dict[str, MatchPair]
     seen: dict[str, list[str]]
-    nearest: dict[str, tuple[str, float]]
+    layout: MatchLayout | None
+    unmatched: frozenset[str]
     near_mm: float
     match_mm: float
     summary: TreeSummary
@@ -123,7 +102,8 @@ class _PhotoRows:
             p = self.used[name]
             self.summary.matched += 1
             scans = sorted(set(self.seen.get(p.marker, [])), key=lambda x: (len(x), x))
-            d = p.distance_mm
+            segment = self.layout.segments.get(name) if self.layout is not None else None
+            d = None if segment is None else segment.distance_mm
             near = d is not None and d > self.near_mm
             self.summary.near_limit += near
             node = Node(f"{name} ↔ {p.marker}", ", ".join(scans) or "no scan", "near limit" if near else "",
@@ -140,13 +120,13 @@ class _PhotoRows:
             return Node(f"{name} — excluded", f"sticker {p.marker}", "excluded",
                         f"the pair {name}–{p.marker} is excluded in photogrammetry_matches.json", ("photo", name, None))
         self.summary.unmatched += 1
-        hit = self.nearest.get(name)
+        hit = self.layout.nearest(name) if self.layout is not None and name in self.unmatched else None
         info = f"nearest {hit[1]:.0f} mm ({hit[0]})" if hit else "nearest: — (no registration or matching)"
         return Node(f"{name} — no marked sticker", info, "no sticker",
                     "no marked sticker within the match limit in any scan; information only", ("photo", name, None))
 
 
-def objects_tree(objects, photos, *, assigned_sources=None, matches=None, markers=None, transforms=None,
+def objects_tree(objects, photos, *, assigned_sources=None, matches=None, markers=None, pairing=None,
                  show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM,
                  proposals=None) -> tuple[list[Node], TreeSummary]:
     """Build the objects and photogrammetry rows from their current inputs."""
@@ -155,7 +135,6 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
     seen: dict[str, list[str]] = {}
     for o in markers.used() if markers is not None else ():
         seen.setdefault(o.marker, []).append(o.scan)
-    nearest = _nearest(photos, matches, markers, transforms)
     proposed = proposals if proposals is not None else {
         p["face"]: p for p in objects.proposals if p.get("status") == "proposed"
     }
@@ -163,7 +142,8 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
     for fid, srcs in (assigned_sources or {}).items():
         mark_by_face[fid] = sorted({s.scan for s in srcs}, key=lambda x: (len(x), x))
     summary = TreeSummary(proposed=len(proposed))
-    photo_rows = _PhotoRows(used, excluded, seen, nearest, near_mm, match_mm, summary)
+    unmatched = frozenset(matches.unmatched_photo) if matches is not None else frozenset()
+    photo_rows = _PhotoRows(used, excluded, seen, pairing, unmatched, near_mm, match_mm, summary)
 
     def face_node(f) -> Node:
         n = Node(f.name, "", data=("face", f.id))
@@ -321,10 +301,11 @@ def _read_objects_browser(root, objects, catalog, scans, versions, previous):
         references = None
         reference_error = f"Reference points cannot be read: {error}"
     proposals = level_proposals(objects, coordinates, settings.rules, name_rules=settings.name_rules)
+    pairing = match_layout(photo, markers, matches, transforms, similarity)
     tree, summary = objects_tree(objects, coordinates, matches=matches,
-                                 markers=markers, transforms=transforms, show_unassigned_photo=True,
+                                 markers=markers, pairing=pairing, show_unassigned_photo=True,
                                  near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
                                  proposals=proposals)
     return ObjectsBrowser(root, tree, summary, objects, photo, markers, matches, references,
                           reference_error, scans, versions, surfaces, guides, links, placed_photo,
-                          match_layout(photo, markers, matches, transforms, similarity))
+                          pairing)

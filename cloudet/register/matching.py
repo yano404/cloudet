@@ -181,7 +181,7 @@ def _change_saved_pair(root, operation, photo, marker, reason, required, matches
 
 def _measure_link(root, matches, pair, *, require_placement=False):
     # Layout uses the matching calculation to place stickers; defer the geometry dependencies.
-    from cloudet.register.match_layout import photo_in_alignment
+    from cloudet.register.match_layout import pair_distance, photo_in_alignment
     from cloudet.register.object_inputs_view import photogrammetry_similarity
     from cloudet.register.photo_matching import llp_sticker_points
 
@@ -201,7 +201,7 @@ def _measure_link(root, matches, pair, *, require_placement=False):
             raise ValueError(f"{pair.marker} is not a registered sticker")
         return point.xyz, None
     position = photo_in_alignment(np.asarray(point.xyz), matches, photogrammetry_similarity(Path(root)))
-    distance = float(np.linalg.norm(position - placed[pair.marker]))
+    distance = float(pair_distance(position, placed[pair.marker]))
     if not np.isfinite(distance):
         raise ValueError(f"Cannot measure the distance between {pair.photo} and {pair.marker}.")
     return point.xyz, distance

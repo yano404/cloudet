@@ -24,7 +24,7 @@ class PairSegment:
     @property
     def distance_mm(self):
         """Length in mm between the two measured points."""
-        return float(np.linalg.norm(self.second - self.first))
+        return float(pair_distance(self.first, self.second))
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,16 @@ class MatchLayout:
         paired = self.segments.get(photo)
         return (paired is None or sticker != paired.sticker) and not self.pair_owners.get(sticker, set()) - {photo}
 
+    def nearest(self, name):
+        """Find the nearest placed sticker to a point with no current pair."""
+        if name not in self.photo or not self.stickers:
+            return None
+        labels = sorted(self.stickers)
+        positions = np.asarray([self.stickers[label] for label in labels])
+        distances = pair_distance(self.photo[name], positions)
+        index = int(np.argmin(distances))
+        return labels[index], float(distances[index])
+
     def summary(self, names):
         """Return number, longest distance and red segments in the given scope."""
         distances = [self.segments[name].distance_mm for name in names if name in self.segments]
@@ -60,6 +70,11 @@ class PairSummary:
     count: int
     maximum_mm: float
     long_count: int
+
+
+def pair_distance(photo, stickers):
+    """Measure one or more sticker distances in the same alignment frame."""
+    return np.linalg.norm(np.asarray(stickers) - photo, axis=-1)
 
 
 def photo_in_alignment(xyz, matches, frame):

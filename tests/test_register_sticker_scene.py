@@ -37,7 +37,7 @@ def pairing_project(objects_root):
     document["photogrammetry"] = {"similarity": {"rotation": np.eye(3).tolist(), "translation": [0., 0., 0.]}}
     store_payload(registration, TRANSFORMS, document, root=project)
     preceding_frame = Similarity(np.eye(3), np.array([200., 0., 0.]))
-    save_matches(project, MatchResult(preceding_frame, [MatchPair("P1", "S1", photo.xyz, 2.84)], 3.,
+    save_matches(project, MatchResult(preceding_frame, [MatchPair("P1", "S1", photo.xyz, 0.2)], 3.,
                                       unmatched_markers=["S2", "S3"]))
     return project
 
@@ -159,3 +159,12 @@ def test_excluding_a_pair_asks_for_a_reason(face_view, monkeypatch):
     assert "Leave this sticker pair out of Adjust" in labels
     assert "Why?" in labels
     assert "Enter a reason" in labels
+
+
+
+def test_the_tree_reports_the_distance_drawn_in_the_active_frame(face_view):
+    window, browser = face_view
+    photo = browser.items["photo", "P1", "S1"]
+    drawn = np.linalg.norm(np.diff(link_stroke(window).points, axis=0))
+
+    assert f"{drawn:.2f} mm" in photo.toolTip(0)
