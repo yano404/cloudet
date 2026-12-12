@@ -25,11 +25,11 @@ pytestmark = pytest.mark.rendering
 
 def test_append_adds_a_second_surface_to_the_active_group(mark, qtbot):
     """MK-008"""
-    mark.groups_panel.autofit_cb.click()
+    mark.browser.autofit_cb.click()
     group = pick_back(mark, qtbot)
-    mark.groups_panel.mode_append_rb.click()
-    mark.groups_panel.snap_front_cb.setChecked(False)
-    mark.groups_panel.planes.pick_point((0.0, 0.0, BACK_Z))
+    mark.browser.mode_append_rb.click()
+    mark.browser.snap_front_cb.setChecked(False)
+    mark.browser.planes.pick_point((0.0, 0.0, BACK_Z))
     wait_for_mark(qtbot, mark)
     assert [item["id"] for item in mark.edits.groups] == [group["id"]]
     assert len(mark.edits.active_group()["indices"]) > len(group["indices"])
@@ -43,7 +43,7 @@ def test_solo_hides_the_other_groups(qtbot, mark, project):
     other = f"group_{first:03d}"
     active = f"group_{second:03d}"
     wait_for_result(qtbot, lambda: {other, active} <= set(mark.window().view3d.plotter.actors))
-    mark.groups_panel.solo_cb.click()
+    mark.browser.solo_cb.click()
     wait_for_result(qtbot, lambda: other not in mark.window().view3d.plotter.actors
                     or not mark.window().view3d.plotter.actors[other].GetVisibility())
     assert mark.window().view3d.plotter.actors[active].GetVisibility()
@@ -53,7 +53,7 @@ def test_fit_sets_a_plane_on_the_active_group(mark, project, qtbot):
     """MK-014"""
     group = add_surface_group(mark, front_indices(project[1]))
     mark.window().project_state.mark.select(group)
-    mark.groups_panel.fit_btn.click()
+    mark.browser.fit_btn.click()
     wait_for_mark(qtbot, mark)
     plane, = mark.edits.active_group()["fit"]["planes"]
     assert -plane["d"] / plane["normal"][2] == pytest.approx(FRONT_Z, abs=0.001)
@@ -64,8 +64,8 @@ def test_delete_removes_the_selected_group(mark, project, monkeypatch):
     first = add_surface_group(mark, front_indices(project[1])[::2])
     chosen = add_surface_group(mark, front_indices(project[1])[1::2])
     monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: QMessageBox.Yes)
-    mark.groups_panel.tree.setCurrentItem(tree_row(mark.groups_panel.tree, ("group", chosen)))
-    mark.groups_panel.delete_btn.click()
+    mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("group", chosen)))
+    mark.browser.delete_btn.click()
     assert [group["id"] for group in mark.edits.groups] == [first]
 
 
@@ -75,19 +75,19 @@ def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
 
     root, points = project
     group = put_sticker(mark, points, name="RETRY_ME")
-    mark.groups_panel.save_all_btn.click()
+    mark.browser.save_all_btn.click()
     assert [entry.marker for entry in load_markers(root).observations] == ["RETRY_ME"]
-    mark.groups_panel.groups.delete_circles([(group, 0)])
+    mark.browser.groups.delete_circles([(group, 0)])
 
     def reject_export(*args, **kwargs):
         raise PermissionError("destination is not writable")
 
     with monkeypatch.context() as failure:
         failure.setattr(sticker_export, "export_markers", reject_export)
-        mark.groups_panel.save_all_btn.click()
+        mark.browser.save_all_btn.click()
     assert pending_export_message(root)
     assert [entry.marker for entry in load_markers(root).observations] == ["RETRY_ME"]
-    mark.groups_panel.save_all_btn.click()
+    mark.browser.save_all_btn.click()
     assert not pending_export_message(root)
     assert not load_markers(root).observations
 
@@ -105,8 +105,8 @@ def add_second_scan(qtbot, window, project):
 
 def open_scan(qtbot, mark, scan_id):
     """Activate a scan with the Browser's double-click action."""
-    row = tree_row(mark.groups_panel.tree, ("scan", scan_id))
-    mark.groups_panel.tree.itemDoubleClicked.emit(row, 0)
+    row = tree_row(mark.browser.tree, ("scan", scan_id))
+    mark.browser.tree.itemDoubleClicked.emit(row, 0)
     wait_for_result(qtbot, lambda: mark.state.open_scan == scan_id and mark.state.base_display_xyz is not None)
 
 
@@ -142,7 +142,7 @@ def test_scan_switch_renders_once(qtbot, window, project, monkeypatch):
         original()
 
     monkeypatch.setattr(plotter, "render", render)
-    host.scans_panel.switch_scan("second")
+    host.scans.switch_scan("second")
 
     assert rendered == [window.view3d.camera_state()]
 
@@ -150,9 +150,9 @@ def test_scan_switch_renders_once(qtbot, window, project, monkeypatch):
 def test_opening_a_scan_after_an_unreadable_cloud(qtbot, window, project):
     host = add_second_scan(qtbot, window, project)
     with pytest.raises(ValueError, match="unreadable point cloud"):
-        host.scans_panel.open_prepared_scan("second", ValueError("unreadable point cloud"))
+        host.scans.open_prepared_scan("second", ValueError("unreadable point cloud"))
 
-    host.scans_panel.switch_scan("sample")
+    host.scans.switch_scan("sample")
 
     assert window.view3d.plotter.actors["base"].GetMapper().GetInput().GetNumberOfPoints() > 0
 
@@ -211,8 +211,8 @@ def test_export_previews_changes_before_writing_stickers(mark, project, monkeypa
     root, points = project
     save_markers(root, MarkerSet([Observation("sample", "A1", (1.0, 2.0, 3.0), kind="cone")]))
     group = put_sticker(mark, points, name="Before")
-    mark.groups_panel.save_all_btn.click()
-    mark.groups_panel.groups.rename_circle("After", group, 0)
+    mark.browser.save_all_btn.click()
+    mark.browser.groups.rename_circle("After", group, 0)
     previews = []
 
     def confirm(dialog):

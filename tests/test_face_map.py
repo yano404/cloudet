@@ -38,11 +38,11 @@ def test_unchanged_face_reuses_the_map(make_face, monkeypatch):
 
     monkeypatch.setattr(face_map_cache, "plane_uv_data", observe)
     trial = make_face(sticker_face([]))
-    original = trial.mark.uv_panel.data["uv"]
+    original = trial.mark.face.data["uv"]
     trial.choose_group()
     trial.choose_plane(0)
     trial.wait_for_map()
-    assert trial.mark.uv_panel.data["uv"] is original
+    assert trial.mark.face.data["uv"] is original
     assert calls == [True]
 
 
@@ -65,7 +65,7 @@ def test_a_failed_map_is_reported_once_for_the_same_inputs(make_face, qtbot, mon
 
 def test_map_band_includes_points_above_the_plane_inliers(make_face):
     trial = make_face(sticker_face([(-25., -20., 0.31)]))
-    data = trial.mark.uv_panel.data["uv"]
+    data = trial.mark.face.data["uv"]
     assert data["map_band_mm"] >= 0.31
     assert float(np.nanmax(np.abs(data["mean"]))) == pytest.approx(0.31, abs=0.08)
 
@@ -99,7 +99,7 @@ def test_region_shows_calculation_until_points_arrive(make_face, qtbot, hold_reg
         trial.view.apply_map_region(-10., 10., -10., 10.)
         qtbot.waitUntil(started.is_set)
         assert "counting points" in trial.view.controls.region_hint.text()
-        assert trial.mark.uv_panel.data["hist"] is None
+        assert trial.mark.face.data["hist"] is None
     finally:
         release.set()
     qtbot.waitUntil(lambda: trial.view.region_indices() is not None)
@@ -125,8 +125,8 @@ def test_display_range_changes_the_histogram_threshold(make_face, qtbot):
     trial = make_face(sticker_face([]))
     trial.view.display.range_um.setValue(200.)
     qtbot.waitUntil(lambda: trial.view.has_current_map
-                    and trial.mark.uv_panel.data["hist"]["threshold_mm"] == pytest.approx(0.2))
-    assert trial.mark.uv_panel.data["uv"]["vlim_mm"] == pytest.approx(0.2)
+                    and trial.mark.face.data["hist"]["threshold_mm"] == pytest.approx(0.2))
+    assert trial.mark.face.data["uv"]["vlim_mm"] == pytest.approx(0.2)
 
 
 def test_map_ignores_region_input_while_the_new_map_is_pending(make_face, qtbot, monkeypatch):
@@ -173,7 +173,7 @@ def _refit_off_center(trial):
     trial.view.uv_refit_btn.click()
     trial.ready()
     trial.wait_for_map()
-    plane = trial.mark.uv_panel.data["plane_entry"]
+    plane = trial.mark.face.data["plane_entry"]
     assert "selection_refit" in plane["reasons"]
     return plane
 
@@ -277,7 +277,7 @@ def test_closing_drops_the_waiting_map_request(make_face, qtbot, monkeypatch):
     try:
         qtbot.waitUntil(entered.is_set)
         trial.choose_plane(1)
-        assert not trial.mark.scans_panel.has_dirty_groups()
+        assert not trial.mark.scans.has_dirty_groups()
     finally:
         release.set()
     assert trial.window.close()

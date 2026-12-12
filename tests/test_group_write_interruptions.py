@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import numpy as np
 import pytest
-from cloudet.data import group_files
+from cloudet.data.group import files as group_files
 from cloudet.mark.group_model import DiskGroupRepository
 from group_storage_testbed import (
     Crash,
@@ -20,7 +20,7 @@ from group_storage_testbed import (
 
 
 def test_an_exception_while_writing_changes_nothing(tmp_path, monkeypatch):
-    import cloudet.data.group_storage as store
+    import cloudet.data.group.storage as store
 
     gdir = write_group_records(tmp_path)
     before = file_snapshot(gdir)
@@ -111,7 +111,7 @@ def test_after_a_partial_commit_the_model_knows_what_reached_the_disk(tmp_path, 
 
 
 def test_a_crash_while_writing_reads_as_before_and_the_next_save_clears_it(tmp_path, monkeypatch):
-    import cloudet.data.group_storage as store
+    import cloudet.data.group.storage as store
 
     gdir = write_group_records(tmp_path)
     before = file_snapshot(gdir)

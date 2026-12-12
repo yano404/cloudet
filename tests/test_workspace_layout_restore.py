@@ -39,8 +39,8 @@ def test_mark_restores_the_default_panes_from_a_previous_layout(qtbot, make_phot
 
     host = window.mark_page
     assert host.state.open_scan == "scan_1"
-    assert all(pane.isVisible() for pane in (host.groups_panel.dock, host.uv_panel.dock, host.stickers.dock))
-    assert window.dockWidgetArea(host.uv_panel.dock) == Qt.RightDockWidgetArea
+    assert all(pane.isVisible() for pane in (host.browser.dock, host.face.dock, host.stickers.dock))
+    assert window.dockWidgetArea(host.face.dock) == Qt.RightDockWidgetArea
     assert window.dockWidgetArea(host.stickers.dock) == Qt.BottomDockWidgetArea
 
 

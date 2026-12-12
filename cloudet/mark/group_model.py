@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 
-from cloudet.data.group_files import PartialCommit
+from cloudet.data.group.files import PartialCommit
 
 __all__ = [
     "Change",

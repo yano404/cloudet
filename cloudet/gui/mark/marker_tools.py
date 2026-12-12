@@ -27,8 +27,8 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
-from cloudet.core.circular_feature import (
-    CircularFeatureFit,
+from cloudet.core.circle_feature import (
+    CircleFeatureFit,
 )
 from cloudet.data.schema import plane_from_json
 from cloudet.gui.mark.edit_state import entity_signature
@@ -68,7 +68,7 @@ class MarkerTools:
         self.execute_steps = execute_steps
         self.face = face
         self.page = page  # the main window: shared state and services
-        self._feat_candidates: list[CircularFeatureFit] = []
+        self._feat_candidates: list[CircleFeatureFit] = []
         self._feat_highlight: int | None = None
         self._feat_overlay_items = []
         self._feat_review: MarkerReview | None = None

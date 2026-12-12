@@ -126,7 +126,7 @@ class RenderPanel:
         points = self.page.state.full_points
         key = None
         if g is not None and len(points) and len(g.get("indices", [])):
-            p = self.page.uv_panel.active_plane_entry()
+            p = self.page.face.active_plane_entry()
             basis = None if p is None else self.page.edits.aux_peek(p).get("uv_basis")
             selection = self.page.window().project_state.mark.view()
             key = (g["id"], _ref(g["indices"]), _ref(g.get("fit")), _ref(basis), _ref(points),
@@ -155,7 +155,7 @@ class RenderPanel:
             active = int(entry.get("circle_index", 0)) == self.page.window().project_state.mark.view().circle_index
             if (outline := self._circle_outline(entry, active=active)) is not None:
                 outlines.append(outline)
-        plane = self.page.uv_panel.active_plane_entry()
+        plane = self.page.face.active_plane_entry()
         if plane is not None and (box := self._plane_box(plane)) is not None:
             outlines.append(box)
         return tuple(outlines)
@@ -299,7 +299,7 @@ class RenderPanel:
         self.page.state.view_inputs_changed()  # draws them, and starts whatever is still missing
 
     def _group_visible(self, group):
-        solo = self.page.groups_panel.solo_cb.isChecked()
+        solo = self.page.browser.solo_cb.isChecked()
         return bool(len(self.page.state.full_points) and group["visible"]
                     and not (solo and group["id"] != self.page.edits.active_group_id))
 

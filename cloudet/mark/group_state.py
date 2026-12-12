@@ -10,7 +10,7 @@ from functools import cached_property
 from typing import Any
 import numpy as np
 from cloudet.data.files import json_bytes
-from cloudet.data.group_fit_records import fit_summary_record
+from cloudet.data.group.fit_records import fit_summary_record
 
 
 log = logging.getLogger(__name__)

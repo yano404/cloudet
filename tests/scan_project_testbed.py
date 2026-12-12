@@ -100,10 +100,10 @@ def replace_groups(window, dicts):
 
 
 def open_scan(window, sid):
-    window.scans_panel.open_cloud_now(sid)
+    window.scans.open_cloud_now(sid)
 
 
 def scan_rows(window):
-    tree = window.groups_panel.tree
+    tree = window.browser.tree
     return {row.data(0, Qt.UserRole)[1]: row
             for index in range(tree.topLevelItemCount()) if (row := tree.topLevelItem(index)).data(0, Qt.UserRole)}

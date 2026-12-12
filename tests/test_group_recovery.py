@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import numpy as np
 import pytest
-from cloudet.data import group_files
+from cloudet.data.group import files as group_files
 from support import read_project_json
 from group_storage_testbed import (
     Crash,
@@ -93,7 +93,7 @@ def test_a_json_beside_a_tombstone_means_the_group_is_still_there(tmp_path):
 
 def test_a_new_groups_tmp_left_by_a_failed_save_never_becomes_the_group(tmp_path, monkeypatch):
     """A: a new group's whole tmp is written, a later group fails, the tmp cannot be removed (Windows)."""
-    from cloudet.data.group_storage import stage_group
+    from cloudet.data.group.storage import stage_group
 
     gdir = write_group_records(tmp_path, n_groups=2)
     real = Path.unlink

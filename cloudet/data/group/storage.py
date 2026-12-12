@@ -9,8 +9,8 @@ import numpy as np
 import cloudet
 from cloudet.core.picking import PickParams
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.group_fit_records import fit_summary_record
-from cloudet.data.group_files import GroupFiles, GroupWriter, scan_group_files
+from cloudet.data.group.fit_records import fit_summary_record
+from cloudet.data.group.files import GroupFiles, GroupWriter, scan_group_files
 
 
 def stage_group(
@@ -26,7 +26,7 @@ def stage_group(
     fit_summary: dict | None = None,
 ) -> None:
     """Write one group's files through ``writer`` (its generation), the json last as
-    ``.json.tmp``: :func:`cloudet.data.group_files.commit_groups` commits it.
+    ``.json.tmp``: :func:`cloudet.data.group.files.commit_groups` commits it.
 
     When ``fit_summary`` planes and circles carry ``inlier_local``
     (indices into ``indices``) or ``inlier_source`` (indices into the source

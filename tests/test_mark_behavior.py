@@ -88,7 +88,7 @@ def wait_for_mark(qtbot, mark):
 
 def pick_back(mark, qtbot):
     """Send a hit on the rear surface through the public Pick callback."""
-    mark.groups_panel.planes.pick_point((0.0, 0.0, BACK_Z))
+    mark.browser.planes.pick_point((0.0, 0.0, BACK_Z))
     wait_for_mark(qtbot, mark)
     return mark.edits.active_group()
 
@@ -150,7 +150,7 @@ def test_pick_keeps_original_points_missing_from_the_display(mark, project, qtbo
 def test_depth_buttons_replace_the_pick_in_place(mark, project, qtbot):
     """MK-006"""
     group = pick_back(mark, qtbot)
-    tools = mark.groups_panel
+    tools = mark.browser
     assert tools.depth_label.text() == "1 / 2"
     tools.depth_next_btn.click()
     wait_for_mark(qtbot, mark)
@@ -165,14 +165,14 @@ def test_depth_buttons_replace_the_pick_in_place(mark, project, qtbot):
 @pytest.mark.parametrize("snap, expected_z", [(True, FRONT_Z), (False, BACK_Z)])
 def test_nearer_surface_option_controls_the_pick_start(mark, project, snap, expected_z, qtbot):
     """MK-007"""
-    mark.groups_panel.snap_front_cb.setChecked(snap)
+    mark.browser.snap_front_cb.setChecked(snap)
     group = pick_back(mark, qtbot)
     np.testing.assert_allclose(project[1][group["indices"], 2], expected_z, atol=0.04)
 
 
 def test_pick_can_leave_a_group_unfitted(mark, qtbot):
     """MK-010"""
-    mark.groups_panel.autofit_cb.click()
+    mark.browser.autofit_cb.click()
     assert pick_back(mark, qtbot)["fit"] is None
 
 
@@ -181,7 +181,7 @@ def test_fit_all_fits_each_group(mark, project, qtbot):
     front = front_indices(project[1])
     add_surface_group(mark, front[::2])
     add_surface_group(mark, front[1::2])
-    mark.groups_panel.fit_all_btn.click()
+    mark.browser.fit_all_btn.click()
     wait_for_mark(qtbot, mark)
     assert len(mark.edits.groups) == 2
     assert all(group["fit"].get("planes") for group in mark.edits.groups)
@@ -191,8 +191,8 @@ def test_multi_plane_fit_preserves_both_surface_levels(mark, project, qtbot):
     """MK-011"""
     group_id = add_surface_group(mark, np.arange(len(project[1])))
     mark.window().project_state.mark.select(group_id)
-    mark.groups_panel.multiplane_cb.click()
-    mark.groups_panel.fit_btn.click()
+    mark.browser.multiplane_cb.click()
+    mark.browser.fit_btn.click()
     wait_for_mark(qtbot, mark)
     planes = mark.edits.active_group()["fit"]["planes"]
     assert len(planes) == 2
@@ -203,7 +203,7 @@ def test_multi_plane_fit_preserves_both_surface_levels(mark, project, qtbot):
 def test_group_visibility_is_changed_from_the_browser(qtbot, mark, project):
     """MK-004"""
     group_id = add_surface_group(mark, front_indices(project[1]))
-    row = tree_row(mark.groups_panel.tree, ("group", group_id))
+    row = tree_row(mark.browser.tree, ("group", group_id))
     assert row.checkState(0) == Qt.Checked
     row.setCheckState(0, Qt.Unchecked)
     wait_for_result(qtbot, lambda: not mark.edits.get_group(group_id)["visible"])
@@ -215,8 +215,8 @@ def test_merge_uses_the_union_of_the_selected_points(mark, project):
     first = add_surface_group(mark, front[::2])
     second = add_surface_group(mark, front[1::2])
     for group_id in (first, second):
-        tree_row(mark.groups_panel.tree, ("group", group_id)).setSelected(True)
-    mark.groups_panel.merge_btn.click()
+        tree_row(mark.browser.tree, ("group", group_id)).setSelected(True)
+    mark.browser.merge_btn.click()
     assert len(mark.edits.groups) == 1
     np.testing.assert_array_equal(mark.edits.active_group()["indices"], front)
 
@@ -225,7 +225,7 @@ def test_merge_uses_the_union_of_the_selected_points(mark, project):
 def duplicate_stickers(mark, project):
     put_sticker(mark, project[1], name="FIRST")
     put_sticker(mark, project[1], name="SECOND", x=0.5)
-    mark.groups_panel.save_all_btn.click()
+    mark.browser.save_all_btn.click()
     return mark.stickers
 
 
@@ -250,7 +250,7 @@ def test_export_options_control_warned_circles_and_observation_sigma(mark, proje
     """MK-041"""
     root, cloud = project
     put_sticker(mark, cloud, status="warn")
-    mark.groups_panel.save_all_btn.click()
+    mark.browser.save_all_btn.click()
     stickers = mark.stickers
     stickers.include_warned.click()
     stickers.sigma.setValue(0.23)
@@ -282,4 +282,4 @@ def test_measure_marker_points_updates_the_selected_scan(mark, project, qtbot):
     wait_for_mark(qtbot, mark)
     circle = mark.edits.get_group(group_id)["fit"]["circles"][0]
     assert circle["dot"]["n_dot"] > 0
-    assert mark.scans_panel.has_dirty_groups()
+    assert mark.scans.has_dirty_groups()

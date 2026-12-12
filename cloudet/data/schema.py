@@ -371,7 +371,7 @@ def _migrate_file(path: Path, kind, migrate, dry_run: bool, changed: list[str], 
         if not dry_run:
             if kind is GROUP:
                 # Group layouts use the schema to read their records.
-                from cloudet.data.group_files import group_record_attachments
+                from cloudet.data.group.files import group_record_attachments
 
                 store_payload(path, kind, new, attachments=lambda: group_record_attachments(path))
             else:
@@ -409,7 +409,7 @@ def _migrate_into(root: Path, recipe_path, geometry_path, dry_run: bool, changed
 
     groups_dir = root / "groups"
     if groups_dir.is_dir():
-        from cloudet.data.group_files import parse_name
+        from cloudet.data.group.files import parse_name
 
         for path in sorted(glob_files(groups_dir, "group_*.json")):
             n = parse_name(path.name)

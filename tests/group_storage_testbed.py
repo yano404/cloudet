@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import numpy as np
-from cloudet.data import group_files
+from cloudet.data.group import files as group_files
 from cloudet.mark.group_model import DiskGroupRepository, ProjectModel
 from support import read_project_json
 

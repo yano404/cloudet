@@ -35,15 +35,15 @@ def show_measured_face(qtbot, measured_input, trial):
         window.ws_buttons["mark"].click()
         mark = window.mark_page
         scan = measured_input["scan"]
-        item = tree_row(mark.groups_panel.tree, ("scan", scan))
-        mark.groups_panel.tree.setCurrentItem(item)
+        item = tree_row(mark.browser.tree, ("scan", scan))
+        mark.browser.tree.setCurrentItem(item)
         if mark.state.open_scan != scan:
-            mark.groups_panel.tree.itemDoubleClicked.emit(item, 0)
+            mark.browser.tree.itemDoubleClicked.emit(item, 0)
         elif not len(mark.state.full_points):
-            mark.scans_panel.open_cloud_now(scan)
+            mark.scans.open_cloud_now(scan)
         wait_for_result(qtbot, lambda: mark.state.open_scan == scan and mark.state.base_display_xyz is not None, timeout=120_000)
-        mark.groups_panel.tree.setCurrentItem(tree_row(mark.groups_panel.tree, ("plane", measured_input["group"], measured_input["plane"])))
-        wait_for_result(qtbot, lambda: mark.uv_panel.data is not None and mark.uv_panel.features.feat_detect_btn.isEnabled(),
+        mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("plane", measured_input["group"], measured_input["plane"])))
+        wait_for_result(qtbot, lambda: mark.face.data is not None and mark.face.features.feat_detect_btn.isEnabled(),
                         timeout=120_000)
         yield mark
 
@@ -78,7 +78,7 @@ def test_region_fit_matches_measured_marker(qtbot, measured_input):
     with show_measured_face(qtbot, measured_input, "fit") as face:
         count = len(marker_circles(face))
         select_region(qtbot, face, measured_input["region_seed"])
-        face.uv_panel.fit_region_btn.click()
+        face.face.fit_region_btn.click()
         wait_for_result(qtbot, lambda: len(marker_circles(face)) == count + 1)
         circle = marker_circles(face)[-1]
         np.testing.assert_allclose(circle["center"], expected["center"], rtol=0, atol=1e-8)

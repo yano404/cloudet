@@ -12,7 +12,7 @@ SIGMA_FLOOR_MM = 0.01
 
 
 @dataclass(frozen=True)
-class CircularFeatureParams:
+class CircleFeatureParams:
     """Shape and classification settings (radii are ratios of R = Φ/2)."""
 
     height_mm: float = 0.15
@@ -58,8 +58,8 @@ class FeatureFrame:
 
 
 @dataclass
-class CircularFeatureFit:
-    """Result of :func:`fit_circular_feature`.
+class CircleFeatureFit:
+    """Result of :func:`fit_circle_feature`.
 
     ``circle.center`` lies on the local datum plane (the surrounding face);
     ``feature_height_mm`` is the signed height of the disc along
@@ -201,7 +201,7 @@ def _plateau_search(u, v, feat, c0, R, half, step):
     return c, best, on_edge
 
 
-def _classify(uvh, center, R, p: CircularFeatureParams):
+def _classify(uvh, center, R, p: CircleFeatureParams):
     rp = fit_ring_plane(uvh, center, p.ring_inner_ratio * R, p.ring_outer_ratio * R)
     if rp is None:
         return None
@@ -218,7 +218,7 @@ def _point_key(uvh: np.ndarray) -> np.ndarray:
     return x - np.floor(x)
 
 
-def _thin(uvh: np.ndarray, pool_r: float, R: float, p: CircularFeatureParams) -> np.ndarray:
+def _thin(uvh: np.ndarray, pool_r: float, R: float, p: CircleFeatureParams) -> np.ndarray:
     """Thin the pool so the rim band holds at most ~``max_band_points``.
 
     The kept fraction is a power of two and the choice is fixed by point
@@ -238,7 +238,7 @@ def _band(uvh, feat, center, R, p):
     return uvh[b, 0], uvh[b, 1], feat[b]
 
 
-def _seed_from_click(uvh, click, R, p: CircularFeatureParams):
+def _seed_from_click(uvh, click, R, p: CircleFeatureParams):
     """Coarse centre: centroid of feature points near the click."""
     d = np.hypot(uvh[:, 0] - click[0], uvh[:, 1] - click[1])
     near = uvh[d <= p.ring_outer_ratio * R]
@@ -260,22 +260,22 @@ def _seed_from_click(uvh, click, R, p: CircularFeatureParams):
     return np.array([near[f, 0].mean(), near[f, 1].mean()])
 
 
-def fit_circular_feature(
+def fit_circle_feature(
     points: np.ndarray | FaceCloud,
     frame: FeatureFrame | None,
     seed_uv,
     diameter_mm: float,
-    params: CircularFeatureParams | None = None,
+    params: CircleFeatureParams | None = None,
     *,
     from_click: bool = True,
-) -> CircularFeatureFit | None:
+) -> CircleFeatureFit | None:
     """Fit one circular feature near ``seed_uv`` (u–v mm in ``frame``).
 
     ``from_click`` allows the seed to be several mm off (it is first moved to
     the centroid of nearby feature points). Returns ``None`` when there is no
     feature of the requested sign near the seed or not enough datum points.
     """
-    p = params or CircularFeatureParams()
+    p = params or CircleFeatureParams()
     R = 0.5 * float(diameter_mm)
     if R <= 0:
         raise ValueError("diameter_mm must be > 0")
@@ -386,7 +386,7 @@ def _describe_feature(fr, uvh, center, R, p, rp, h, feat, f, best, sigma):
     nrm = fr.normal - co[0] * fr.u - co[1] * fr.v
     nrm = nrm / np.linalg.norm(nrm)
     circle = Circle(center=c3, normal=nrm, diameter_mm=2.0 * R, diameter_fixed=True)
-    return CircularFeatureFit(
+    return CircleFeatureFit(
         circle=circle,
         center_uv=center,
         up_normal=nrm,

@@ -6,7 +6,7 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.data.files import content_digest, read_bytes
-from cloudet.data.group_files import read_group
+from cloudet.data.group.files import read_group
 from cloudet.data.layout import scan_dir
 from cloudet.measure.measurement_errors import InvalidMeasurement
 

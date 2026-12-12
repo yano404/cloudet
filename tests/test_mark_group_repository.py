@@ -117,7 +117,7 @@ def test_failed_save_leaves_the_files_as_they_were(tmp_path, monkeypatch):
         m.update_group(gid, indices=np.arange(gid, gid + 20))
     m.delete_groups([2])
 
-    import cloudet.data.group_storage as store
+    import cloudet.data.group.storage as store
 
     real = store.write_ply_xyz
     n = {"calls": 0}
@@ -265,7 +265,7 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
 
 def test_inlier_positions_match_the_reference_lookup(tmp_path):
     """load_group_fit maps saved inliers to group positions exactly as the dict lookup did."""
-    from cloudet.data.group_fits import load_group_fit
+    from cloudet.data.group.fits import load_group_fit
     from support import save_group
 
     rng = np.random.default_rng(4)

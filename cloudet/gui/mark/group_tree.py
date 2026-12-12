@@ -166,7 +166,7 @@ class GroupTree(QObject):
         open_parent = None
         if self.page.window().project_state.mark is not None:
             # Use cached disk docs (invalidated on save / explicit Refresh).
-            for scan_id in self.page.scans_panel.project_scan_ids():
+            for scan_id in self.page.scans.project_scan_ids():
                 opened = scan_id == self.page.state.open_scan
                 detail = self._scan_summary(scan_id)
                 scan_item = QTreeWidgetItem(
@@ -235,7 +235,7 @@ class GroupTree(QObject):
         )
         if "selection_refit" in (entry.get("reasons") or []):
             source_index = entry.get("source_plane_index")
-            source_plane = self.page.uv_panel.find_plane(group, source_index) if source_index is not None else None
+            source_plane = self.page.face.find_plane(group, source_index) if source_index is not None else None
             source_label = plane_label(source_plane) if source_plane is not None else (
                 f"p{source_index}" if source_index is not None else "selection"
             )
@@ -369,7 +369,7 @@ class GroupTree(QObject):
         """Pass the selected tree item to the edit model."""
         if current is None:
             self.update_actions()
-            self.page.uv_panel.show_uv_for_selection()
+            self.page.face.show_uv_for_selection()
             return
         data = current.data(0, Qt.UserRole)
         if data and data[0] in ("group", "plane", "circle"):
@@ -414,7 +414,7 @@ class GroupTree(QObject):
 
     def _rename_plane(self, text: str, group_id, plane_index: int):
         group = self.page.edits.get_group(group_id)
-        plane = self.page.uv_panel.find_plane(group, plane_index)
+        plane = self.page.face.find_plane(group, plane_index)
         if group is None or plane is None:
             return
         default = f"p{int(plane.get('plane_index', 0))}"

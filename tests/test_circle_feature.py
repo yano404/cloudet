@@ -1,11 +1,11 @@
 import numpy as np
 import pytest
 
-from cloudet.core.circular_feature import (
-    CircularFeatureParams,
+from cloudet.core.circle_feature import (
+    CircleFeatureParams,
     FeatureFrame,
-    detect_circular_features,
-    fit_circular_feature,
+    detect_circle_features,
+    fit_circle_feature,
 )
 
 R = 10.16
@@ -40,7 +40,7 @@ def _face(features, *, size=120.0, density=20.0, noise=0.015, seed=1):
 def test_click_fit_recovers_centre_and_height():
     truth = (12.345, -7.89)
     pts = _face([(*truth, 0.31)])
-    fit = fit_circular_feature(pts, _frame(), (truth[0] + 4.0, truth[1] - 3.0), 2 * R)
+    fit = fit_circle_feature(pts, _frame(), (truth[0] + 4.0, truth[1] - 3.0), 2 * R)
     assert fit is not None
     assert np.hypot(*(fit.center_uv - truth)) < 0.02
     assert fit.feature_height_mm == pytest.approx(0.31, abs=0.02)
@@ -56,7 +56,7 @@ def test_click_fit_is_repeatable_for_shifted_clicks():
     frame = _frame()
     clicks = [(0, 0), (3, 0), (-2, 4), (0, -5), (5, 5)]
     centres = np.array([
-        fit_circular_feature(pts, frame, (truth[0] + a, truth[1] + b), 2 * R).center_uv
+        fit_circle_feature(pts, frame, (truth[0] + a, truth[1] + b), 2 * R).center_uv
         for a, b in clicks
     ])
     spread = np.hypot(*(centres - centres.mean(axis=0)).T).max()
@@ -67,9 +67,9 @@ def test_recess_requires_negative_threshold():
     truth = (0.0, 0.0)
     pts = _face([(*truth, -0.4)], seed=5)
     frame = _frame()
-    assert fit_circular_feature(pts, frame, truth, 2 * R) is None
-    fit = fit_circular_feature(
-        pts, frame, truth, 2 * R, CircularFeatureParams(height_mm=-0.15)
+    assert fit_circle_feature(pts, frame, truth, 2 * R) is None
+    fit = fit_circle_feature(
+        pts, frame, truth, 2 * R, CircleFeatureParams(height_mm=-0.15)
     )
     assert fit is not None
     assert np.hypot(*fit.center_uv) < 0.03
@@ -78,7 +78,7 @@ def test_recess_requires_negative_threshold():
 
 def test_near_edge_is_warned():
     pts = _face([(52.0, 0.0, 0.31)], seed=7)
-    fit = fit_circular_feature(pts, _frame(), (52.0, 0.0), 2 * R)
+    fit = fit_circle_feature(pts, _frame(), (52.0, 0.0), 2 * R)
     assert fit is not None
     assert any("datum ring" in w for w in fit.warnings)
 
@@ -87,15 +87,15 @@ def test_detect_finds_protrusions_only_and_skips_existing():
     feats = [(-30.0, -25.0, 0.31), (25.0, 20.0, 0.3), (25.0, -25.0, -0.4)]
     pts = _face(feats, seed=11)
     frame = _frame()
-    found = detect_circular_features(pts, frame, 2 * R)
+    found = detect_circle_features(pts, frame, 2 * R)
     got = sorted((round(f.center_uv[0]), round(f.center_uv[1])) for f in found)
     assert got == [(-30, -25), (25, 20)]
     for f in found:
         truth = next(np.array(t[:2]) for t in feats if np.hypot(*(np.array(t[:2]) - f.center_uv)) < 1)
         assert np.hypot(*(f.center_uv - truth)) < 0.03
-    again = detect_circular_features(
+    again = detect_circle_features(
         pts, frame, 2 * R, exclude_uv=np.array([[-30.0, -25.0]])
     )
     assert len(again) == 1
-    rec = detect_circular_features(pts, frame, 2 * R, CircularFeatureParams(height_mm=-0.15))
+    rec = detect_circle_features(pts, frame, 2 * R, CircleFeatureParams(height_mm=-0.15))
     assert [(round(f.center_uv[0]), round(f.center_uv[1])) for f in rec] == [(25, -25)]

@@ -17,7 +17,7 @@ class ScanImport:
 
     def __init__(self, window):
         self.page = window
-        self.scans = window.scans_panel
+        self.scans = window.scans
         self.import_action = window.window().import_mark_groups_action
 
     def sync_actions(self) -> None:
@@ -101,7 +101,7 @@ class ScanImport:
         if self.page.state.open_scan is None:
             self.scans.switch_scan(ids[0])
         else:
-            self.page.groups_panel.groups.refresh_tree()
+            self.page.browser.groups.refresh_tree()
         return ids
 
     def _edit_scans(self, proposed):

@@ -21,7 +21,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     host = window.mark_page
     recording = host.sticker_recording
     gid = save_sticker(window)
-    host.groups_panel.groups.delete_circles([(gid, 0)])
+    host.browser.groups.delete_circles([(gid, 0)])
     export = sticker_export.export_markers
     prompts = []
 
@@ -37,7 +37,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     monkeypatch.setattr(window, "run_dialog", save)
     window.raise_errors = False
     window.ws_buttons["register"].click()
-    assert window.workspace == "mark" and recording.export_pending and not host.scans_panel.has_dirty_groups()
+    assert window.workspace == "mark" and recording.export_pending and not host.scans.has_dirty_groups()
     assert "Sticker export still pending" in window.errors[-1]
     assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
     assert any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
@@ -45,7 +45,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
         box.close()
 
     if retry_from == "save_all":
-        host.groups_panel.save_all_btn.click()
+        host.browser.save_all_btn.click()
     window.ws_buttons["register"].click()
     assert window.workspace == "register" and not recording.export_pending
     assert len(prompts) == (2 if retry_from == "workspace" else 1)
@@ -83,7 +83,7 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: QMessageBox.Ok)
     host.window().project_state.mark.discard("scan_1")
     assert broken_id in host.window().project_state.mark.doc("scan_1").unreadable
-    host.groups_panel.groups.delete_circles([(gid, 0)])
+    host.browser.groups.delete_circles([(gid, 0)])
     monkeypatch.setattr(window, "run_dialog", lambda _dialog: QMessageBox.Save)
 
     window.raise_errors = False
@@ -100,8 +100,8 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     host.window().project_state.mark.discard("scan_1")
     assert not host.window().project_state.mark.doc("scan_1").unreadable
     window.raise_errors = True
-    assert host.groups_panel.save_all_btn.isEnabled()
-    host.groups_panel.save_all_btn.click()
+    assert host.browser.save_all_btn.isEnabled()
+    host.browser.save_all_btn.click()
     window.ws_buttons["register"].click()
     assert window.workspace == "register"
     assert_sticker_removed(window)
@@ -120,7 +120,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
-    host.groups_panel.groups.delete_circles([(gid, 0)])
+    host.browser.groups.delete_circles([(gid, 0)])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
@@ -149,8 +149,8 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
 
         reopened.set_workspace("mark")
         reopened.raise_errors = True
-        assert reopened.mark_page.groups_panel.save_all_btn.isEnabled()
-        reopened.mark_page.groups_panel.save_all_btn.click()
+        assert reopened.mark_page.browser.save_all_btn.isEnabled()
+        reopened.mark_page.browser.save_all_btn.click()
         reopened.set_workspace("register")
         assert reopened.workspace == "register"
         assert_sticker_removed(reopened)
@@ -171,7 +171,7 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
     host = window.mark_page
     gid = save_sticker(window)
     assert len(host.edits.groups) == 1
-    host.groups_panel.groups.delete_groups([gid])
+    host.browser.groups.delete_groups([gid])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
@@ -181,11 +181,11 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
         with pytest.raises(UserError, match="Sticker export still pending"):
             host.stickers.save_all_scans()
 
-    assert not host.edits.groups and not host.scans_panel.has_dirty_groups()
+    assert not host.edits.groups and not host.scans.has_dirty_groups()
     assert load_group_doc(host.state.project_dir, gid) is None
     assert any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
-    assert host.groups_panel.save_all_btn.isEnabled()
-    host.groups_panel.save_all_btn.click()
+    assert host.browser.save_all_btn.isEnabled()
+    host.browser.save_all_btn.click()
     window.set_workspace("register")
     assert window.workspace == "register"
     assert_sticker_removed(window)
@@ -200,12 +200,12 @@ def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch
     window = mark_window
     host = window.mark_page
     gid = save_sticker(window)
-    host.groups_panel.groups.delete_circles([(gid, 0)])
+    host.browser.groups.delete_circles([(gid, 0)])
     decisions = iter((QMessageBox.Cancel, QMessageBox.Save))
     monkeypatch.setattr(window, "run_dialog", lambda box: next(decisions))
     assert not window.close()
     assert not window.closed
     assert window.close()
-    assert window.closed and not host.scans_panel.has_dirty_groups()
+    assert window.closed and not host.scans.has_dirty_groups()
     assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
     assert not any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)

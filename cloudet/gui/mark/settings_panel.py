@@ -177,7 +177,7 @@ class MarkSettings:
         host.state.settings.markers = saved.markers
         host.state.settings.features = saved.features
         if "features" in patch.sections:
-            host.uv_panel.features.sync_feature_controls()
+            host.face.features.sync_feature_controls()
             height_message = f"default step height {saved.features.height_mm:g} mm"
             summary = height_message if summary == "unchanged" else f"{summary} · {height_message}"
         if patch.sections.get("markers"):

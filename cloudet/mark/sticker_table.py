@@ -9,7 +9,7 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from cloudet.data.files import project_writer
-from cloudet.data.group_files import scan_group_docs
+from cloudet.data.group.files import scan_group_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import (
     STICKER_CLASS, ChangedMeanwhile, MarkerSet, load_markers, manual_digest_now, save_markers,

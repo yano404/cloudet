@@ -55,7 +55,7 @@ class FaceTrial:
 
     @property
     def view(self):
-        return self.mark.uv_panel
+        return self.mark.face
 
     @property
     def group(self):
@@ -76,11 +76,11 @@ class FaceTrial:
 
     def choose_plane(self, index):
         """Choose a plane via the Browser."""
-        self.mark.groups_panel.tree.setCurrentItem(tree_row(self.mark.groups_panel.tree, ("plane", self.group_id, index)))
+        self.mark.browser.tree.setCurrentItem(tree_row(self.mark.browser.tree, ("plane", self.group_id, index)))
 
     def choose_group(self):
         """Choose the enclosing group via the Browser."""
-        self.mark.groups_panel.tree.setCurrentItem(tree_row(self.mark.groups_panel.tree, ("group", self.group_id)))
+        self.mark.browser.tree.setCurrentItem(tree_row(self.mark.browser.tree, ("group", self.group_id)))
 
     def wait_for_map(self):
         """Wait for the selected face's map to be available."""
@@ -88,7 +88,7 @@ class FaceTrial:
 
     def coordinates(self, xyz):
         """Project a scan point onto the currently displayed axes."""
-        basis = self.mark.edits.aux_peek(self.mark.uv_panel.data["plane_entry"])["uv_basis"]
+        basis = self.mark.edits.aux_peek(self.mark.face.data["plane_entry"])["uv_basis"]
         relative = np.asarray(xyz, dtype=float) - basis["center"]
         return float(relative @ basis["u"]), float(relative @ basis["v"])
 
@@ -114,7 +114,7 @@ class FaceTrial:
 
     def detect(self):
         """Run Detect and return the dialog and table if there are candidates."""
-        self.mark.uv_panel.features.feat_detect_btn.click()
+        self.mark.face.features.feat_detect_btn.click()
         self.ready()
         for dialog in self.mark.findChildren(QDialog):
             if dialog.isVisible() and dialog.windowTitle() == "Circular feature candidates":

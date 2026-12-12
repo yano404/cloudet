@@ -14,9 +14,9 @@ from typing import Iterable, Sequence
 import numpy as np
 
 from cloudet.core.picking import PickParams
-from cloudet.data.group_files import commit_groups, recover, scan_group_docs, scan_group_files, warn_unreadable
+from cloudet.data.group.files import commit_groups, recover, scan_group_docs, scan_group_files, warn_unreadable
 from cloudet.mark.group_model import Group, GroupSummary, LoadedScan
-from cloudet.data.group_storage import group_files_for_id, stage_group
+from cloudet.data.group.storage import group_files_for_id, stage_group
 from cloudet.register.adjust import Adjustment, PairEdge
 from cloudet.data.layout import scan_dir
 from cloudet.register.adjustment_observations import EdgeObservation

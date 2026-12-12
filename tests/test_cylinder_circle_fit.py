@@ -9,7 +9,7 @@ import pytest
 from cloudet.core.circle import Circle, robust_fit_circle
 from cloudet.core.cylinder import Cylinder, distances_to_axis, refine_cylinder_geometric
 from cloudet.core.picking import PickParams
-from cloudet.data.group_fits import load_group_fit
+from cloudet.data.group.fits import load_group_fit
 from cloudet.data.manifest import SourceInfo, save_manifest
 from cloudet.data.schema import circle_from_json, circle_to_json
 from support import save_group
@@ -213,7 +213,7 @@ def test_saved_circles_keep_their_indices(tmp_path):
 
 def test_circle_inlier_indices_roundtrip(tmp_path):
     """Circle inliers persist like plane ``*_p*_indices.npy``."""
-    from cloudet.data.group_fits import load_group_fit
+    from cloudet.data.group.fits import load_group_fit
     from support import load_inlier_indices
 
     pts = _circle_cloud(n=120, seed=9)

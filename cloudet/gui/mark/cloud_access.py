@@ -111,7 +111,7 @@ class CloudAccess(QObject):
         state = self.page.state
         if len(state.full_points) and state.base_display_xyz is None:
             request = _DisplayJob(state.full_points, display_key(state.view_settings),
-                                  self.source_cloud_path(), self.page.scans_panel.scan_cache_dir())
+                                  self.source_cloud_path(), self.page.scans.scan_cache_dir())
             self._display_jobs.request(request)
         else:
             state.view_inputs_changed()
@@ -147,7 +147,7 @@ class CloudAccess(QObject):
         backend = resolve_display_backend(
             self.page.state.view_settings.display_downsample_backend
         )
-        self.page.uv_panel.show_uv_for_selection()
+        self.page.face.show_uv_for_selection()
 
         def loaded() -> None:
             self.page.window().status(
@@ -158,7 +158,7 @@ class CloudAccess(QObject):
                 self.page.window().status("spatial index ready (cached)", workspace="mark")
 
         self.page.state.after_view_sync(loaded)
-        self.page.groups_panel.sync_action_states()
+        self.page.browser.sync_action_states()
 
     def source_cloud_path(self) -> str:
         return str(
@@ -188,7 +188,7 @@ class CloudAccess(QObject):
 
     def _grid_job(self) -> _GridJob:
         cell = VoxelHashGrid.cell_size_for_radius(self.page.state.settings.detection.local_radius_mm)
-        return _GridJob(self.page.state.full_points, cell, self.source_cloud_path(), self.page.scans_panel.scan_cache_dir())
+        return _GridJob(self.page.state.full_points, cell, self.source_cloud_path(), self.page.scans.scan_cache_dir())
 
     def _grid_ready(self, job: _GridJob) -> bool:
         return self.page.state.grid is not None and self.page.state.grid.cell_size == job.cell
@@ -257,7 +257,7 @@ class CloudAccess(QObject):
             state.attach_to_cloud(points, display=displayed, display_key=configuration)
 
         result = prepare_display_points(
-            self.page.scans_panel.scan_cache_dir(), self.source_cloud_path(), len(points), lambda: points,
+            self.page.scans.scan_cache_dir(), self.source_cloud_path(), len(points), lambda: points,
             configuration, on_decimate=report_decimation, on_computed=publish,
         )
         if result.cached:

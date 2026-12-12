@@ -110,7 +110,7 @@ def test_diameter_edit_removes_outdated_candidate_marks(make_face):
                 if isinstance(item, TextItem) and item.textItem.toPlainText().startswith("#")]
 
     assert candidate_labels()
-    editor = trial.mark.uv_panel.controls.diameter
+    editor = trial.mark.face.controls.diameter
     editor.setValue(editor.value() + editor.singleStep())
     assert not candidate_labels()
     assert "Run Detect on face again" in review.notice.text()
@@ -173,7 +173,7 @@ def test_step_height_is_used_for_one_detection(make_face, monkeypatch):
     from cloudet.gui.mark import marker_tools
 
     trial = make_face(sticker_face())
-    editor = trial.mark.uv_panel.features.feat_height_spin
+    editor = trial.mark.face.features.feat_height_spin
     default = trial.mark.state.settings.features.height_mm
     editor.setValue(0.2)
     received = []

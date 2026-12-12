@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from cloudet.core.circular_feature import FaceCloud, FeatureFrame, detect_circular_features
+from cloudet.core.circle_feature import FaceCloud, FeatureFrame, detect_circle_features
 from cloudet.mark.stickers import rim_fit_from_detect
 
 
@@ -18,7 +18,7 @@ def detect_markers(points, plane, basis, existing_centers, diameter_mm, params):
         frame = FeatureFrame.from_axes(origin, basis["u"], basis["v"], side * plane.normal)
         cloud = FaceCloud(points, frame, float(params.slab_mm))
         exclude = np.array([(offset @ frame.u, offset @ frame.v) for offset in offsets]).reshape(-1, 2)
-        candidates = detect_circular_features(cloud, None, diameter_mm, params, exclude_uv=exclude)
+        candidates = detect_circle_features(cloud, None, diameter_mm, params, exclude_uv=exclude)
         if candidates:
             rank = (-sum(fit.ok for fit in candidates), -len(candidates),
                     float(np.mean([fit.mismatch for fit in candidates])))

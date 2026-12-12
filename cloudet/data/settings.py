@@ -21,7 +21,7 @@ from cloudet.data.constants import (
     STICKER_CENTRE_WARNING_MM,
 )
 from cloudet.core.picking import PickParams
-from cloudet.core.circular_feature import CircularFeatureParams
+from cloudet.core.circle_feature import CircleFeatureParams
 from cloudet.data.name_rules import NameRules
 from cloudet.data.rules import RuleValues
 from cloudet.data.formats import SETTINGS, load_payload, store_payload
@@ -180,7 +180,7 @@ class MarkerSettings:
 @dataclass
 class CloudetSettings:
     detection: PickParams = PickParams()
-    features: CircularFeatureParams = CircularFeatureParams()
+    features: CircleFeatureParams = CircleFeatureParams()
     registration: RegistrationParams = RegistrationParams()
     markers: MarkerSettings = MarkerSettings()
     name_rules: NameRules = field(default_factory=NameRules)
@@ -313,7 +313,7 @@ def settings_from_document(doc: dict, *, root=None, warn=print) -> CloudetSettin
 
     return CloudetSettings(
         detection=detection,
-        features=build(CircularFeatureParams, "features"),
+        features=build(CircleFeatureParams, "features"),
         registration=build(PositionRegistrationParams if "cone_position_shifts" in reg_raw else RegistrationParams,
                            "registration", reg_raw),
         markers=build(MarkerSettings, "markers"),

@@ -97,9 +97,9 @@ def test_an_operation_can_wait_for_the_pick_index(qtbot):
 def test_double_click_keeps_the_open_cloud(qtbot, window, project):
     host = add_second_scan(qtbot, window, project)
     opened_points = host.state.full_points
-    row = tree_row(host.groups_panel.tree, ("scan", host.state.open_scan))
+    row = tree_row(host.browser.tree, ("scan", host.state.open_scan))
 
-    host.groups_panel.tree.itemDoubleClicked.emit(row, 0)
+    host.browser.tree.itemDoubleClicked.emit(row, 0)
 
     assert host.state.full_points is opened_points
     assert not host.window().job_queue.sequence.busy
@@ -119,7 +119,7 @@ def test_spatial_index_cache_is_written_off_the_ui_thread(window, project, qtbot
         return save_index(*args, **kwargs)
 
     monkeypatch.setattr(cloud_access, "save_voxel_grid", observe_write)
-    host.groups_panel.tree.itemDoubleClicked.emit(tree_row(host.groups_panel.tree, ("scan", "second")), 0)
+    host.browser.tree.itemDoubleClicked.emit(tree_row(host.browser.tree, ("scan", "second")), 0)
     qtbot.waitUntil(lambda: host.state.open_scan == "second" and host.state.grid is not None, timeout=15_000)
 
     assert writes

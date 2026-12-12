@@ -1,1 +1,1 @@
-::: cloudet.data.group_files
+::: cloudet.data.group.files

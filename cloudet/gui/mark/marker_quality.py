@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from cloudet.core.circular_feature import SIGMA_FLOOR_MM
+from cloudet.core.circle_feature import SIGMA_FLOOR_MM
 
 
 def sigma_text(sigma_mm: float | None) -> str:

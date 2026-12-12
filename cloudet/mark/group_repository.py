@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any, Protocol
 import numpy as np
 from cloudet.data.files import reserve_number
-from cloudet.data.group_files import commit_groups, scan_group_files, warn_unreadable
-from cloudet.data.group_fits import load_group_fit
-from cloudet.data.group_storage import load_group_indices, stage_group
+from cloudet.data.group.files import commit_groups, scan_group_files, warn_unreadable
+from cloudet.data.group.fits import load_group_fit
+from cloudet.data.group.storage import load_group_indices, stage_group
 from cloudet.data.manifest import SourceInfo, save_manifest
 from cloudet.data.layout import scan_dir
 from cloudet.data.osfiles import glob_files
@@ -45,7 +45,7 @@ class DiskGroupRepository:
     group's PLY); with ``source_for(sid)`` it also writes ``manifest.json``.
 
     Which groups are readable, and how a save replaces ``groups/`` all at
-    once, is :mod:`cloudet.data.group_files`. Saving writes only the groups
+    once, is :mod:`cloudet.data.group.files`. Saving writes only the groups
     it is given; groups that could not be read and files cloudet does not
     own are never touched.
     """

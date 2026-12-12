@@ -14,7 +14,7 @@ def test_save_all_saves_the_deletion_of_the_last_group(mark_export_window):
 
     window = mark_export_window
     group_id = save_sticker(window)
-    browser = window.mark_page.groups_panel
+    browser = window.mark_page.browser
     browser.tree.setCurrentItem(browser.tree.topLevelItem(0).child(0))
     browser.delete_btn.click()
 
@@ -44,7 +44,7 @@ def picked_in_first_scan(qapp, qtbot, tmp_path):
         mark = window.mark_page
         try:
             qtbot.waitUntil(mark.isVisible)
-            browser = mark.groups_panel
+            browser = mark.browser
             mark.settings_panel.s_radius.setValue(22)
             mark.settings_panel.apply_btn.click()
             browser.snap_front_cb.setChecked(False)
@@ -61,14 +61,14 @@ def picked_in_first_scan(qapp, qtbot, tmp_path):
 
 
 def test_save_all_is_available_when_another_scan_has_edits(picked_in_first_scan):
-    browser = picked_in_first_scan.groups_panel
+    browser = picked_in_first_scan.browser
     assert browser.save_all_btn.isEnabled()
     browser.save_all_btn.click()
     assert not browser.save_all_btn.isEnabled()
 
 
 def test_unsaved_badge_stays_with_the_edited_scan(picked_in_first_scan):
-    tree = picked_in_first_scan.groups_panel.tree
+    tree = picked_in_first_scan.browser.tree
     badges = {tree.topLevelItem(row).text(0).split()[0] for row in range(tree.topLevelItemCount())
               if "unsaved" in tree.topLevelItem(row).text(1)}
     assert badges == {"scan_1"}

@@ -60,7 +60,7 @@ def centre_differences(markers) -> dict:
 
 
 def _not_exported(root: Path, scans) -> list[dict]:
-    from cloudet.data.group_files import scan_group_docs
+    from cloudet.data.group.files import scan_group_docs
     from cloudet.data.layout import scan_dir
     from cloudet.mark.sticker_table import sticker_table
 

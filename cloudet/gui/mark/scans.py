@@ -51,7 +51,7 @@ class MarkScans:
         )
         self.page.edits.open(repo)
         self.page.scan_import.sync_actions()
-        self.page.groups_panel.groups.refresh_tree()
+        self.page.browser.groups.refresh_tree()
         n = len(self.project_scan_ids())
         if n:
             self._open_first_scan(n)
@@ -187,8 +187,8 @@ class MarkScans:
             grid=slot.get("grid"),
         )
         self.page.state.set_cloud_source(str(cloud))
-        self.page.uv_panel.show_uv_for_selection()
-        self.page.groups_panel.sync_action_states()
+        self.page.face.show_uv_for_selection()
+        self.page.browser.sync_action_states()
         n = len(self.page.state.full_points)
         cached = " + index" if self.page.state.grid is not None else ""
         self.page.window().status(f"restored {n:,} points from memory{cached}", workspace="mark")
@@ -261,7 +261,7 @@ class MarkScans:
             self._switch_now(sid, load_cloud=load_cloud, prepared=prepared)
             camera = self._camera_for_open_scan()
         if load_cloud and self.page.state.grid is None and len(self.page.state.full_points):
-            self.page.groups_panel.cloud.schedule_grid_build()
+            self.page.browser.cloud.schedule_grid_build()
 
     def _switch_now(self, sid: str, *, load_cloud: bool, prepared=None) -> None:
         host = self.page
@@ -285,9 +285,9 @@ class MarkScans:
             if prev is not None and prev != sid and len(self.page.state.full_points):
                 self._remember_open_cloud(prev)
         if not keep_cloud:
-            self.page.groups_panel.cloud.cancel_grid_build()
+            self.page.browser.cloud.cancel_grid_build()
             self.page.state.replace_cloud(None)
-        self.page.groups_panel.reset_scan_view()
+        self.page.browser.reset_scan_view()
         if prev != sid:
             host.reset_point_sizes()
         d = scan_dir(self.page.window().project_state.view.root, sid)
@@ -303,9 +303,9 @@ class MarkScans:
             elif prepared is None:
                 # Defer pick-index build until first P — switching is for viewing
                 # groups/markers most of the time.
-                self.page.groups_panel.cloud.load_cloud()
+                self.page.browser.cloud.load_cloud()
             else:
-                self.page.groups_panel.cloud.load_cloud(prepared=prepared)
+                self.page.browser.cloud.load_cloud(prepared=prepared)
         self.page.stickers.refresh_marker_rows(reload_disk=False)
         if load_cloud:
             self.page.window().status(

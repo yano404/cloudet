@@ -25,25 +25,25 @@ from __future__ import annotations
 
 __all__ = [
     "SIGMA_FLOOR_MM",
-    "CircularFeatureFit",
-    "CircularFeatureParams",
+    "CircleFeatureFit",
+    "CircleFeatureParams",
     "FaceCloud",
     "FeatureFrame",
-    "detect_circular_features",
-    "fit_circular_feature",
+    "detect_circle_features",
+    "fit_circle_feature",
 ]
 
 
 #: Finest centre lattice step; ``center_sigma_mm`` below it is not resolved.
 
 
-from cloudet.core.circular_detection import detect_circular_features
-from cloudet.core.circular_fitting import (
-    CircularFeatureFit,
-    CircularFeatureParams,
+from cloudet.core.circle_detection import detect_circle_features
+from cloudet.core.circle_fitting import (
+    CircleFeatureFit,
+    CircleFeatureParams,
     FaceCloud,
     FeatureFrame,
     SIGMA_FLOOR_MM,
-    fit_circular_feature,
+    fit_circle_feature,
     fit_ring_plane,
 )

@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from cloudet.data import group_files
+from cloudet.data.group import files as group_files
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import save_objects

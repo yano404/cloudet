@@ -42,10 +42,10 @@ class MarkPage(QWidget):
         parameters = (
             self.state.settings.detection, self.state.settings.features, self.state.settings.markers,
             self.window().preferences.compute_backend,
-            display_key(self.state.view_settings), self.uv_panel.controls.diameter.value(),
-            self.uv_panel.display_values(), self.uv_panel.region_bounds,
-            self.groups_panel.autofit_cb.isChecked(), self.groups_panel.snap_front_cb.isChecked(),
-            self.groups_panel.multiplane_cb.isChecked(), self.groups_panel.append_cb.isChecked(),
+            display_key(self.state.view_settings), self.face.controls.diameter.value(),
+            self.face.display_values(), self.face.region_bounds,
+            self.browser.autofit_cb.isChecked(), self.browser.snap_front_cb.isChecked(),
+            self.browser.multiplane_cb.isChecked(), self.browser.append_cb.isChecked(),
         )
         return MarkInputs(self.state.open_scan, self.state.full_points, model.doc() if model else None, parameters)
 
@@ -70,13 +70,13 @@ class MarkPage(QWidget):
 
         self.settings_panel = MarkSettings(self)
         self.render_panel = RenderPanel(self)
-        self.uv_panel = Face(self, self.run_mark_operation)
+        self.face = Face(self, self.run_mark_operation)
         self.scan_markers = ScanMarkers(self)
-        self.scans_panel = MarkScans(self)
+        self.scans = MarkScans(self)
         self.scan_import = ScanImport(self)
         self.sticker_recording = StickerRecording(window.project_state.view.root)
         self.stickers = StickerPanel(self)
-        self.groups_panel = Browser(
+        self.browser = Browser(
             self, self.settings_panel.widget,
             on_grid_cache_read=lambda: window.status_now("Checking for a cached spatial index …", workspace="mark"),
             save_pending_export=self._save_pending_sticker_export,
@@ -88,13 +88,13 @@ class MarkPage(QWidget):
         layout.addWidget(plot_header)
 
         self._build_point_sizes(plot_header)
-        self.groups_panel.groups.refresh_tree()
+        self.browser.groups.refresh_tree()
         self._bind_widget_input()
-        writes = (self.groups_panel.save_all_btn, self.stickers.export_button, self.settings_panel.apply_btn)
-        for pane in (self, self.groups_panel.dock, self.uv_panel.dock, self.stickers.dock):
+        writes = (self.browser.save_all_btn, self.stickers.export_button, self.settings_panel.apply_btn)
+        for pane in (self, self.browser.dock, self.face.dock, self.stickers.dock):
             follow_button_colours(pane, writes=writes)
         self._bind_keys(window.keys)
-        window.view_sessions.attach_controls(window.mark_view.presentation, self, self.groups_panel.planes.pick_point)
+        window.view_sessions.attach_controls(window.mark_view.presentation, self, self.browser.planes.pick_point)
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
         self._unsubscribe_project = window.project_state.subscribe(self._project_changed)
 
@@ -121,13 +121,13 @@ class MarkPage(QWidget):
             self.state.reset_point_sizes(sizes)
             self.point_sizes.show_values(self.state.view_settings)
         if changed.intersection(DISPLAY_FIELDS):
-            self.groups_panel.cloud.refresh_display()
+            self.browser.cloud.refresh_display()
         elif sizes:
             self.state.view_inputs_changed()
         if CACHE_FIELD in changed:
-            self.scans_panel.refresh_cache_budget()
+            self.scans.refresh_cache_budget()
         if COMPUTE_FIELD in changed and self.window().workspace == "mark":
-            self.uv_panel.show_uv_for_selection()
+            self.face.show_uv_for_selection()
 
     def detection_for_work(self, count):
         """Capture plane detection parameters and resolve the device for this job."""
@@ -144,23 +144,23 @@ class MarkPage(QWidget):
 
     def _bind_keys(self, keys):
         keys.add("mark", {
-            "Ctrl+S": lambda: self.window().guard(self.groups_panel.planes.save_all_groups, workspace="mark"),
-            "F": lambda: self.window().guard(self.groups_panel.planes.fit_active_group, workspace="mark"),
-            "Backspace": lambda: self.window().guard(self.groups_panel.groups.delete_active_selection, workspace="mark"),
-            "M": self.groups_panel.append_cb.toggle,
-            "V": self.groups_panel.solo_cb.toggle,
+            "Ctrl+S": lambda: self.window().guard(self.browser.planes.save_all_groups, workspace="mark"),
+            "F": lambda: self.window().guard(self.browser.planes.fit_active_group, workspace="mark"),
+            "Backspace": lambda: self.window().guard(self.browser.groups.delete_active_selection, workspace="mark"),
+            "M": self.browser.append_cb.toggle,
+            "V": self.browser.solo_cb.toggle,
         })
         # The VTK interactor handles depth keys even while its canvas has focus.
         keys.add_view_keys("mark", self.window().view3d.plotter, {
-            key: lambda delta=delta: self.window().guard(lambda: self.groups_panel.planes.cycle_pick_depth(delta), workspace="mark")
+            key: lambda delta=delta: self.window().guard(lambda: self.browser.planes.cycle_pick_depth(delta), workspace="mark")
             for key, delta in (("greater", 1), (">", 1), ("less", -1), ("<", -1))
         })
 
     def _bind_widget_input(self):
-        plot = self.uv_panel.plot_widget
-        bin_editor = self.uv_panel.uv_bin_mm_spin
+        plot = self.face.plot_widget
+        bin_editor = self.face.uv_bin_mm_spin
         self._face_key_targets = (plot, plot.viewport())
-        self._input_widgets = (*self._face_key_targets, bin_editor, bin_editor.lineEdit(), self.groups_panel.tree.viewport())
+        self._input_widgets = (*self._face_key_targets, bin_editor, bin_editor.lineEdit(), self.browser.tree.viewport())
         for widget in self._input_widgets:
             widget.installEventFilter(self)
 
@@ -168,11 +168,11 @@ class MarkPage(QWidget):
         self.window().status(self.feedback.ready_text(), workspace="mark")
         manifest = load_manifest(self.state.project_dir) or {}
         self.state.set_cloud_source(manifest.get("source", {}).get("path", ""))
-        self.scans_panel.start_project(self.state.project_dir)
+        self.scans.start_project(self.state.project_dir)
 
     def _prepare_view_inputs(self) -> None:
         if not self.closed and len(self.state.full_points) and self.state.base_display_xyz is None:
-            self.groups_panel.cloud.prepare_display_points()
+            self.browser.cloud.prepare_display_points()
 
     def publish_view(self, camera=None) -> None:
         """Publish the prepared Mark geometry and optional scan viewpoint together."""
@@ -186,10 +186,10 @@ class MarkPage(QWidget):
 
     def _edit_changed(self, change):
         with self.window().view3d.rendering_held():
-            self.groups_panel.groups.refresh_tree()
-            self.uv_panel.show_uv_for_selection()
+            self.browser.groups.refresh_tree()
+            self.face.show_uv_for_selection()
             self.state.view_inputs_changed()
-            self.groups_panel.sync_action_states()
+            self.browser.sync_action_states()
             self.stickers.edit_changed(change)
 
     def _warn_unreadable(self, count, message):
@@ -199,15 +199,15 @@ class MarkPage(QWidget):
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if self.closed:
             return False
-        if self.groups_panel.tooltip_event(watched, event) or self.uv_panel.display_key(watched, event):
+        if self.browser.tooltip_event(watched, event) or self.face.display_key(watched, event):
             return True
         if (watched in getattr(self, "_face_key_targets", ()) and self.window().workspace == "mark"
-                and self.uv_panel.uv_fit_circle_btn.isChecked()
+                and self.face.uv_fit_circle_btn.isChecked()
                 and event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress) and event.key() == Qt.Key_Escape):
             # A graphics view inside a nested dock may accept the shortcut
             # override before Qt invokes the dock's own shortcut.
             if event.type() == QEvent.KeyPress:
-                self.uv_panel.uv_fit_circle_btn.setChecked(False)
+                self.face.uv_fit_circle_btn.setChecked(False)
             event.accept()
             return True
         return super().eventFilter(watched, event)
@@ -226,7 +226,7 @@ class MarkPage(QWidget):
 
     def _prepare_save(self, action):
         stickers = self.stickers
-        if not (self.scans_panel.has_dirty_groups() or self.sticker_recording.export_pending):
+        if not (self.scans.has_dirty_groups() or self.sticker_recording.export_pending):
             return lambda: None
         message = f"Save Mark changes before {action}?"
         buttons = QMessageBox.Save | QMessageBox.Cancel
@@ -246,7 +246,7 @@ class MarkPage(QWidget):
 
     def _save_pending_sticker_export(self):
         stickers = self.stickers
-        if not self.sticker_recording.export_pending or self.scans_panel.has_dirty_groups():
+        if not self.sticker_recording.export_pending or self.scans.has_dirty_groups():
             return False
         # A retry uses the groups already committed to disk.
         stickers.save_all_scans()
@@ -258,7 +258,7 @@ class MarkPage(QWidget):
         # A dock and its handlers now live on different branches of the window.
         for widget in self._input_widgets:
             widget.removeEventFilter(self)
-        self.uv_panel.features.close_review()
-        self.uv_panel.stop_background()
-        self.groups_panel.cloud.finish_background()
+        self.face.features.close_review()
+        self.face.stop_background()
+        self.browser.cloud.finish_background()
         self.render_panel.finish_background()

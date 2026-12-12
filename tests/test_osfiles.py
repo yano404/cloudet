@@ -66,7 +66,7 @@ def _group_doc(gid: int) -> dict:
 
 
 def test_group_readers_ignore_junk(tmp_path):
-    from cloudet.data.group_files import scan_group_docs
+    from cloudet.data.group.files import scan_group_docs
 
     g = tmp_path / "groups"
     g.mkdir()
@@ -78,8 +78,8 @@ def test_group_readers_ignore_junk(tmp_path):
 
 
 def test_saving_groups_takes_junk_for_no_group_file_and_leaves_it(tmp_path):
-    from cloudet.data.group_files import parse_name
-    from cloudet.data.group_storage import load_group_indices
+    from cloudet.data.group.files import parse_name
+    from cloudet.data.group.storage import load_group_indices
     from support import save_group
 
     pts = np.zeros((4, 3))
@@ -96,7 +96,7 @@ def test_saving_groups_takes_junk_for_no_group_file_and_leaves_it(tmp_path):
 
 
 def test_store_listings_ignore_junk(tmp_path):
-    from cloudet.data.group_files import scan_group_files
+    from cloudet.data.group.files import scan_group_files
 
     g = tmp_path / "groups"
     g.mkdir()

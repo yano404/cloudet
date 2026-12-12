@@ -14,7 +14,7 @@ from cloudet.core.circle import (
     rim_fit_finish,
     scan_line_coverage,
 )
-from cloudet.core.circular_feature import CircularFeatureParams, FeatureFrame, fit_circular_feature
+from cloudet.core.circle_feature import CircleFeatureParams, FeatureFrame, fit_circle_feature
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM as RIM_THRESHOLD_MM
 from cloudet.data.schema import circle_from_json, circle_to_json, plane_from_json
 
@@ -133,7 +133,7 @@ def rim_check(c: Mapping, group_points: np.ndarray, group_order: np.ndarray, fea
     ``group_order``: the points' indices in the cloud file (scan lines).
     Scan-line coverage (:func:`cloudet.core.circle.scan_line_coverage`) and an
     independent centre: Detect's step classification
-    (:func:`cloudet.core.circular_feature.fit_circular_feature`, settings
+    (:func:`cloudet.core.circle_feature.fit_circle_feature`, settings
     ``features``) started at the rim centre, on either side of the face;
     ``detect_center`` is its centre, ``detect_offset_mm`` its in-face
     distance from the rim centre and ``detect`` its metrics (mismatch,
@@ -141,12 +141,12 @@ def rim_check(c: Mapping, group_points: np.ndarray, group_order: np.ndarray, fea
     """
     circle = circle_from_json(dict(c))
     out = scan_line_coverage(group_points, group_order, circle)
-    p = features or CircularFeatureParams()
+    p = features or CircleFeatureParams()
     u, v = plane_uv_basis(circle.normal)
     best = None
     for side in (1.0, -1.0):
         frame = FeatureFrame.from_axes(circle.center, u, side * v, side * circle.normal)
-        fit = fit_circular_feature(group_points, frame, (0.0, 0.0), circle.diameter_mm, p, from_click=False)
+        fit = fit_circle_feature(group_points, frame, (0.0, 0.0), circle.diameter_mm, p, from_click=False)
         if fit is not None and (best is None or len(fit.warnings) < len(best.warnings)):
             best = fit
     out["detect"] = None if best is None else best.metrics()

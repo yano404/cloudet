@@ -35,8 +35,8 @@ class Browser:
         """
         self.page.state.view_inputs_changed()
         self.planes.reset_pick_tools()
-        self.page.uv_panel.features.reset_cloud_candidates()
-        self.page.uv_panel.uv_fit_circle_btn.setChecked(False)
+        self.page.face.features.reset_cloud_candidates()
+        self.page.face.uv_fit_circle_btn.setChecked(False)
         self.page.render_panel.reset_plane_box()
 
     def _build_dock(self, settings_widget):
@@ -69,7 +69,7 @@ class Browser:
         self.fit_all_btn.setEnabled(bool(group_count) and has_cloud)
         self.merge_btn.setEnabled(selected >= 2 and has_cloud)
         self.delete_btn.setEnabled(active)
-        can_save = self.page.scans_panel.has_dirty_groups() or self.page.sticker_recording.export_pending
+        can_save = self.page.scans.has_dirty_groups() or self.page.sticker_recording.export_pending
         self.save_all_btn.setEnabled(can_save and not self.page.window().files.read_only)
 
     def _build_groups_tab(self) -> QWidget:
@@ -137,7 +137,7 @@ class Browser:
         data = item.data(0, Qt.UserRole)
         if not data or data[0] != "scan":
             return
-        self.page.window().guard(lambda: self.page.scans_panel.open_scan(data[1]), workspace="mark")
+        self.page.window().guard(lambda: self.page.scans.open_scan(data[1]), workspace="mark")
 
     def _build_pick_card(self, layout: QVBoxLayout) -> None:
         """PICK: pick mode and plane fit controls."""

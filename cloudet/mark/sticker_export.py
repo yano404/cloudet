@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from cloudet.data.files import project_writer
 from cloudet.data.formats import EXPORT_PENDING, load_payload, store_payload
-from cloudet.data.group_files import scan_group_docs
+from cloudet.data.group.files import scan_group_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import STICKER_CLASS, manual_digest, markers_path
 from cloudet.mark.group_model import ProjectModel

@@ -7,8 +7,8 @@ import pytest
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.picking import PickParams, pick_plane_region
-from cloudet.data.group_files import scan_group_files
-from cloudet.data.group_storage import load_group_indices
+from cloudet.data.group.files import scan_group_files
+from cloudet.data.group.storage import load_group_indices
 from cloudet.data.manifest import SourceInfo, load_manifest, save_manifest
 from cloudet.data.settings import CloudetSettings, load_settings, save_settings
 from support import load_inlier_indices, save_group

@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 import numpy as np
 from cloudet.core.plyio import read_ply_xyz
-from cloudet.data.group_files import scan_group_files, warn_unreadable
+from cloudet.data.group.files import scan_group_files, warn_unreadable
 from cloudet.data.layout import scan_dir
 
 

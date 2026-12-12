@@ -23,7 +23,7 @@ __all__ = [
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 from cloudet.data.files import FileVersion, project_reader
-from cloudet.data.group_file_names import parse_name
+from cloudet.data.group.paths import parse_name
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, load_markers, markers_path
 from cloudet.data.objects import Objects

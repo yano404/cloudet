@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.button_colours import follow_button_colours
-from cloudet.core.circular_feature import FeatureFrame
+from cloudet.core.circle_feature import FeatureFrame
 from cloudet.data.schema import plane_from_json
 from cloudet.mark.stickers import is_marker_circle
 from cloudet.gui.mark.marker_quality import sigma_text
@@ -437,7 +437,7 @@ class FaceMarkers(QTableWidget):
         box.deleteLater()
         if reply == QMessageBox.Yes and self.face == face and not self.host.closed:
             targets = [(face[1], marker.index) for marker in markers]
-            self.host.window().guard(lambda: self.host.groups_panel.groups.delete_circles(targets), workspace="mark")
+            self.host.window().guard(lambda: self.host.browser.groups.delete_circles(targets), workspace="mark")
 
     def _select_circle(self, index):
         if self.face is None:
@@ -464,4 +464,4 @@ class FaceMarkers(QTableWidget):
     @Slot(object, int, str)
     def _rename_current(self, face, index, text):
         if self.face == face and face is not None and not self.host.closed:
-            self.host.window().guard(lambda: self.host.groups_panel.groups.rename_circle(text, face[1], index), workspace="mark")
+            self.host.window().guard(lambda: self.host.browser.groups.rename_circle(text, face[1], index), workspace="mark")

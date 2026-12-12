@@ -5,9 +5,9 @@ import shutil
 from pathlib import Path
 import numpy as np
 import pytest
-from cloudet.data import group_files
-from cloudet.data.group_fits import load_group_fit
-from cloudet.data.group_storage import load_group_indices
+from cloudet.data.group import files as group_files
+from cloudet.data.group.fits import load_group_fit
+from cloudet.data.group.storage import load_group_indices
 from support import save_group
 from group_storage_testbed import (
     GROUP_POINTS,
@@ -282,7 +282,7 @@ def test_a_taken_generation_fails_the_save_and_changes_nothing(tmp_path, monkeyp
 
 
 def test_fit_record_skips_incomplete_circular_entries():
-    from cloudet.data.group_fit_records import fit_summary_record
+    from cloudet.data.group.fit_records import fit_summary_record
 
     circle = {"circle_index": 0, "center": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0],
               "diameter_mm": 20.32}

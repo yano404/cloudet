@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.core.circular_fitting import FaceCloud, FeatureFrame, fit_ring_plane, occupied_annulus_cells
+from cloudet.core.circle_fitting import FaceCloud, FeatureFrame, fit_ring_plane, occupied_annulus_cells
 from cloudet.core.constants import ANNULUS_SECTORS
 
 

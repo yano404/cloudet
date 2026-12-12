@@ -9,8 +9,8 @@ from cloudet.data.schema import (
     circle_to_json,
     plane_from_json,
 )
-from cloudet.data.group_files import GroupFiles
-from cloudet.data.group_storage import group_files_for_id
+from cloudet.data.group.files import GroupFiles
+from cloudet.data.group.storage import group_files_for_id
 
 
 def load_group_fit(

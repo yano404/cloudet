@@ -12,7 +12,7 @@ from cloudet.data.schema import (
     plane_from_json,
 )
 from cloudet.data.formats import GROUP, load_payload
-from cloudet.data.group_file_names import (group_json_name, file_name, parse_name)
+from cloudet.data.group.paths import (group_json_name, file_name, parse_name)
 
 
 FILES_VERSION = 2

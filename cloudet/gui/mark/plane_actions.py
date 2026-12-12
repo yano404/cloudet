@@ -208,7 +208,7 @@ class PlaneActions:
         step made, or as a new group. Returns (group id, what was done)."""
         if (
             not replacing
-            and self.page.groups_panel.append_cb.isChecked()
+            and self.page.browser.append_cb.isChecked()
             and self.page.edits.active_group_id is not None
         ):
             old = self.page.edits.active_group()
@@ -249,7 +249,7 @@ class PlaneActions:
         )
         fitted = time.perf_counter()
         for entry in fit["planes"]:
-            yield from self.page.uv_panel.cache.prepare(group, entry)
+            yield from self.page.face.cache.prepare(group, entry)
         with self.page.window().project_state.mark.transaction():
             model = self.page.window().project_state.mark
             model.update_group(model_group.id, fit=fit)
@@ -298,7 +298,7 @@ class PlaneActions:
             f"{g['name']}: {detail} [{compute}, "
             f"{self.page.feedback.fit_timing_status(timing)}]  |  fit.log", workspace="mark"
         )
-        self.page.groups_panel.sync_action_states()
+        self.page.browser.sync_action_states()
 
     def fit_all(self):
         self.page.run_mark_operation(self._fit_all_steps())
@@ -323,7 +323,7 @@ class PlaneActions:
         self.page.window().status(
             f"fit all done ({len(totals)} groups, {total_s:.1f}s) — see fit.log", workspace="mark"
         )
-        self.page.groups_panel.sync_action_states()
+        self.page.browser.sync_action_states()
 
     def save_all_groups(self):
         """Write every scan with unsaved groups.

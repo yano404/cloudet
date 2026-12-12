@@ -29,18 +29,18 @@ def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
 
     open_scan(window, "scan_5")
     assert window.state.project_dir == scan_dir(root, "scan_5") and len(window.state.full_points) == 100
-    assert window.edits.groups == () and not window.scans_panel.has_dirty_groups()
+    assert window.edits.groups == () and not window.scans.has_dirty_groups()
 
     replace_groups(window, [{"id": 0, "name": "G0", "indices": np.arange(10),
                        "fit": {"planes": [plane_fit_record()], "circles": [sticker_feature(0, (100.0, 0.0, 0.0))]}}])
     assert window.stickers.table.rowCount() == 2  # one live in scan_5, one saved in scan_6
-    assert window.scans_panel.has_dirty_groups()
+    assert window.scans.has_dirty_groups()
 
     # Switching keeps scan_5 edits in the session (no prompt).
     open_scan(window, "scan_6")
     assert window.state.open_scan == "scan_6" and len(window.edits.groups) == 1
     assert load_scan_docs(root, "scan_5") == []  # not on disk yet
-    assert window.scans_panel.has_dirty_groups()  # scan_5 still dirty in session
+    assert window.scans.has_dirty_groups()  # scan_5 still dirty in session
     assert scan_rows(window)["scan_5"].text(1) == "1 markers · unsaved"
 
     # Back to scan_5 restores the session edit.
@@ -50,16 +50,16 @@ def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
 
     # Save All writes every dirty scan (here scan_5).
     window.stickers.save_all_scans()
-    assert not window.scans_panel.has_dirty_groups()
+    assert not window.scans.has_dirty_groups()
     assert len(load_scan_docs(root, "scan_5")) == 1
     assert scan_rows(window)["scan_5"].text(1) == "1 markers"
 
     # Empty scan_6 in session, then Save All clears it on disk.
     open_scan(window, "scan_6")
     replace_groups(window, [])
-    assert window.scans_panel.has_dirty_groups()
+    assert window.scans.has_dirty_groups()
     window.stickers.save_all_scans()
-    assert not window.scans_panel.has_dirty_groups()
+    assert not window.scans.has_dirty_groups()
     assert load_scan_docs(root, "scan_6") == []
 
 
@@ -69,11 +69,11 @@ def test_clear_all_stays_empty_across_switch(open_mark, tmp_path):
     root = write_scan_project(tmp_path, ids=("scan_5", "scan_6"))
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
     window = open_mark(root)
-    window.scans_panel.switch_scan("scan_5", load_cloud=True)
+    window.scans.switch_scan("scan_5", load_cloud=True)
     assert len(window.edits.groups) == 1
     replace_groups(window, [])
-    window.scans_panel.switch_scan("scan_6", load_cloud=True)
-    window.scans_panel.switch_scan("scan_5", load_cloud=True)
+    window.scans.switch_scan("scan_6", load_cloud=True)
+    window.scans.switch_scan("scan_5", load_cloud=True)
     assert window.edits.groups == ()
     assert window.window().project_state.mark.is_dirty("scan_5")
 
@@ -84,12 +84,12 @@ def test_switch_restores_active_group_id(open_mark, tmp_path):
     root = write_scan_project(tmp_path, ids=("scan_5", "scan_6"))
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
     window = open_mark(root)
-    window.scans_panel.switch_scan("scan_5", load_cloud=True)
+    window.scans.switch_scan("scan_5", load_cloud=True)
     window.window().project_state.mark.add_group(np.arange(5), name="extra")
     window.window().project_state.mark.select(0, "circle", 0)
-    window.scans_panel.switch_scan("scan_6", load_cloud=True)
+    window.scans.switch_scan("scan_6", load_cloud=True)
     assert window.edits.active_group_id is None
-    window.scans_panel.switch_scan("scan_5", load_cloud=True)
+    window.scans.switch_scan("scan_5", load_cloud=True)
     assert len(window.edits.groups) == 2
     assert window.edits.active_group_id == 0 and window.edits.focus_kind == "circle"
     assert window.window().project_state.mark.doc().next_group_id == 2
@@ -101,15 +101,15 @@ def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
     root = write_scan_project(tmp_path, ids=("scan_5", "scan_6"))
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
     window = open_mark(root)
-    window.scans_panel.switch_scan("scan_5", load_cloud=True)
+    window.scans.switch_scan("scan_5", load_cloud=True)
     model = window.window().project_state.mark
     scans = window.window().project_state.view.scans
     docs = tuple(model.doc(scan.id) for scan in scans)
-    window.scans_panel.dirty_scan_ids()
-    window.scans_panel.has_dirty_groups()
+    window.scans.dirty_scan_ids()
+    window.scans.has_dirty_groups()
     window.scan_markers.count("scan_6")
     window.stickers.refresh_marker_rows()
-    window.groups_panel.groups.refresh_tree()
+    window.browser.groups.refresh_tree()
     assert tuple(model.doc(scan.id) for scan in scans) == docs
     with pytest.raises(TypeError):
         window.edits.groups[0]["name"] = "x"  # views are read-only
@@ -131,13 +131,13 @@ def test_scan_switch_reuses_cloud_from_ram_cache(open_mark, tmp_path):
         window.state.replace_cloud(np.zeros((50, 3)), path=window.state.cloud_edit_path, display=np.zeros((10, 3)),
                        display_key=display_key(window.state.view_settings), grid=object())  # grid: stand-in
 
-    window.groups_panel.cloud.load_cloud = counting_load
+    window.browser.cloud.load_cloud = counting_load
 
     assert len(window.state.full_points) == 50  # scan_5, opened with the project
-    window.scans_panel.switch_scan("scan_6", load_cloud=True)
+    window.scans.switch_scan("scan_6", load_cloud=True)
     assert loads["n"] == 1
-    window.scans_panel.switch_scan("scan_5", load_cloud=True)
-    window.scans_panel.switch_scan("scan_6", load_cloud=True)
+    window.scans.switch_scan("scan_5", load_cloud=True)
+    window.scans.switch_scan("scan_6", load_cloud=True)
     assert loads["n"] == 1  # both restored from RAM
     assert len(window.state.full_points) == 50
     assert window.state.grid is not None

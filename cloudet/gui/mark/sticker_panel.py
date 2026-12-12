@@ -19,7 +19,7 @@ class StickerPanel:
 
     def __init__(self, window):
         self.page = window
-        self.scans = window.scans_panel
+        self.scans = window.scans
         self.overlays = window.scan_markers
         self._rows = None
         self._warnings = ()
@@ -87,7 +87,7 @@ class StickerPanel:
 
     def refresh_marker_rows(self, *, reload_disk=False):
         self._refresh(reload_disk=reload_disk)
-        self.page.uv_panel.refresh_markers()
+        self.page.face.refresh_markers()
 
     @property
     def marker_rows(self):
@@ -215,7 +215,7 @@ class StickerPanel:
         except ChangedMeanwhile as error:
             self.refresh_marker_rows(reload_disk=True)
             raise UserError(f"{error}; the table shows markers.json as it is now.") from error
-        self.page.groups_panel.sync_action_states()
+        self.page.browser.sync_action_states()
         return path
 
     def _confirm_export(self, rows, merged) -> bool:
@@ -260,7 +260,7 @@ class StickerPanel:
         try:
             return self.page.sticker_recording.save_groups(self.page.window().project_state.mark)
         finally:
-            self.page.groups_panel.sync_action_states()
+            self.page.browser.sync_action_states()
 
     def _show_saved_groups(self, saved):
         message = f"saved scans: {', '.join(saved)}" if saved else "nothing to save"

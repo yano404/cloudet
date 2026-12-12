@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import read_ply_xyz
-from cloudet.data.group_files import read_group
+from cloudet.data.group.files import read_group
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, objects_path, save_objects

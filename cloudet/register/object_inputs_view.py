@@ -63,7 +63,7 @@ def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
 
 def register_groups(root: Path, *, group_ids=None, scans=None):
     """Read the enabled scans' Register groups without recovering or saving files."""
-    from cloudet.data.group_files import scan_groups_folder
+    from cloudet.data.group.files import scan_groups_folder
     from cloudet.data.layout import scan_dir
     from cloudet.data.scans import load_scans
 

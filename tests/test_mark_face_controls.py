@@ -14,8 +14,8 @@ def fitted_face(qtbot, host, circles=()):
              "threshold_mm": 0.5, "status": "ok", "n_points": 1600}
     gid = host.window().project_state.mark.add_group(np.arange(1600), fit={"planes": [plane], "circles": list(circles)})
     host.window().project_state.mark.select(gid, "plane", 0)
-    host.uv_panel.run_pending_uv()
-    wait_for_result(qtbot, lambda: host.uv_panel.has_current_map, timeout=30_000)
+    host.face.run_pending_uv()
+    wait_for_result(qtbot, lambda: host.face.has_current_map, timeout=30_000)
     return gid
 
 
@@ -26,7 +26,7 @@ def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
 
     host = mark_window.mark_page
     fitted_face(qtbot, host)
-    face = host.uv_panel
+    face = host.face
     gear = face.display_settings
     sizes = []
     def observe(message):
@@ -41,7 +41,7 @@ def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
     face.uv_range_spin.setValue(800)
     qtbot.waitUntil(lambda: len(sizes) == 1)
     assert sizes == [(0.5, 800)]
-    assert host.uv_panel.data["uv"]["vlim_mm"] == 0.8
+    assert host.face.data["uv"]["vlim_mm"] == 0.8
     QTest.keyClick(face.uv_bin_mm_spin.lineEdit(), Qt.Key_Return)
     qtbot.waitUntil(lambda: len(sizes) == 2)
     assert sizes[-1] == (2.0, 800) and len(sizes) == 2
@@ -88,7 +88,7 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, mon
     from PySide6.QtWidgets import QLineEdit
 
     host = mark_window.mark_page
-    face = host.uv_panel
+    face = host.face
 
     def circle(i, name, location, sigma, *, plane=0):
         return {"circle_index": i, "name": name, "center": [1000, *location], "normal": [1, 0, 0],
@@ -134,7 +134,7 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, mon
     edit.setText("Renamed")
     QTest.keyClick(edit, Qt.Key_Return)
     wait_for_result(qtbot, lambda: table.item(table.currentRow(), 1).text() == "Renamed", timeout=30_000)
-    host.groups_panel.groups.delete_circles([(gid, 0)])
+    host.browser.groups.delete_circles([(gid, 0)])
     assert {table.item(i, 1).text() for i in range(table.rowCount())} == {"High", "Missing"}
 
 
@@ -144,9 +144,9 @@ def test_region_controls_stay_visible_and_follow_the_selection(mark_window, qapp
     # A perfectly flat lattice collapses the legacy fitter's adaptive threshold.
     points = host.state.full_points.copy()
     points[:1600, 0] += np.random.default_rng(0).normal(0, 0.02, 1600)
-    host.groups_panel.cloud.cancel_grid_build()
+    host.browser.cloud.cancel_grid_build()
     host.state.replace_cloud(points, path=host.state.cloud_path)
-    face = host.uv_panel
+    face = host.face
     circles = [{"circle_index": i, "name": f"S{i}", "center": [1000, 40 + i * 15, 60],
                 "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
                 "support_plane_index": 0, "reasons": ["circular_feature"]} for i in range(4)]
@@ -251,7 +251,7 @@ def test_mark_3d_gear_applies_only_point_sizes(qtbot, mark_window, qapp):
     host.plot_settings.click()
     assert host.plot_settings.popup.isVisible()
     assert host.plot_settings.popup.isAncestorOf(editor)
-    assert host.groups_panel.dock.isAncestorOf(settings.s_radius)
+    assert host.browser.dock.isAncestorOf(settings.s_radius)
     editor.setValue(old_size + .5)
     qtbot.waitUntil(lambda: not host.window().job_queue.sequence.busy)
     assert host.state.settings.detection == old_detection
@@ -279,7 +279,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
     from cloudet.gui.mark import face_markers
 
     host = mark_window.mark_page
-    table = host.uv_panel.face_markers
+    table = host.face.face_markers
     first, second = fitted_face(qtbot, host), fitted_face(qtbot, host)
     messages = []
     host.window().statusBar().messageChanged.connect(messages.append)
@@ -309,7 +309,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
         assert "Calculating marker views …" in messages
         host.window().project_state.mark.select(second, "plane", 0)
         put_marker(second, "SECOND")
-        qtbot.waitUntil(lambda: host.uv_panel.has_current_map and table.rowCount() == 1)
+        qtbot.waitUntil(lambda: host.face.has_current_map and table.rowCount() == 1)
         assert table.item(0, 1).text() == "SECOND"
         assert table.item(0, 0).data(Qt.UserRole) is None
         release[0].set()
@@ -320,7 +320,7 @@ def test_marker_views_drop_the_previous_face_and_reuse_the_current_result(mark_w
         assert "Marker views ready" in messages
         assert table.item(0, 0).data(Qt.UserRole)[0] == (2,) * 24
         # A new basis dictionary with equal contents and a new name reuse the same calculation.
-        slot = host.edits.aux(host.uv_panel.active_plane_entry())
+        slot = host.edits.aux(host.face.active_plane_entry())
         slot["uv_basis"] = dict(slot["uv_basis"])
         put_marker(second, "RENAMED")
         assert table.item(0, 0).data(Qt.UserRole)[0] == (2,) * 24
@@ -338,7 +338,7 @@ def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(qtbot, mark
     from PySide6.QtWidgets import QMessageBox, QMenu
 
     host = mark_window.mark_page
-    face = host.uv_panel
+    face = host.face
     circles = [{"circle_index": i, "name": f"S{i}", "center": [1000, 40 + 15 * i, 60],
                 "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100,
                 "support_plane_index": 0, "reasons": ["circular_feature"]} for i in range(4)]
@@ -377,8 +377,8 @@ def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(qtbot, mark
     assert [c["name"] for c in host.edits.get_group(gid)["fit"]["circles"]] == ["S3"]
     scan_rows = host.stickers.marker_rows
     assert {row.name for row in scan_rows if row.scan == "scan_1" and row.group_id == gid} == {"S3"}
-    assert host.scans_panel.has_dirty_groups()
-    host.scans_panel.open_cloud_now("scan_2")
-    host.scans_panel.open_cloud_now("scan_1")
+    assert host.scans.has_dirty_groups()
+    host.scans.open_cloud_now("scan_2")
+    host.scans.open_cloud_now("scan_1")
     assert [c["name"] for c in host.edits.get_group(gid)["fit"]["circles"]] == ["S3"]
-    assert host.scans_panel.has_dirty_groups()
+    assert host.scans.has_dirty_groups()

@@ -34,8 +34,8 @@ __all__ = [
 ]
 
 
-from cloudet.data.group_file_names import Name, group_json_name, file_name, parse_name
-from cloudet.data.group_record_reader import FILES_VERSION, GroupFiles, read_group
+from cloudet.data.group.paths import Name, group_json_name, file_name, parse_name
+from cloudet.data.group.reader import FILES_VERSION, GroupFiles, read_group
 
 log = logging.getLogger(__name__)
 
@@ -430,7 +430,7 @@ def commit_groups(d: Path, stage: Callable[[Stager], None], replaced: Iterable[i
     """Replace the files of groups ``replaced`` in ``d/groups``, one group at a time.
 
     ``stage(stager)`` writes the new files of the groups that stay, each
-    through ``stager.group(gid)`` (as :func:`cloudet.data.group_storage.stage_group`
+    through ``stager.group(gid)`` (as :func:`cloudet.data.group.storage.stage_group`
     does). Groups in ``replaced`` that ``stage`` does not write are deleted.
     Every other file in ``groups/`` is kept. See the module docstring.
     """
