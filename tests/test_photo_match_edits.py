@@ -5,64 +5,99 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
+from cloudet.register.matching import change_match
+from cloudet.register.photo_matching import match_auto, match_from_pairs
 
 def matched_photo_points():
-    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
-
     S = Similarity(np.eye(3), np.zeros(3), 1.0)
     return MatchResult(S, [MatchPair("P1", "S1", (0, 0, 0), 0.1), MatchPair("P2", "S2", (1, 0, 0), 0.2),
                            MatchPair("P3", "S3", (2, 0, 0), 1.6)], 2.0, unmatched_photo=["P4"],
                        unmatched_markers=["S4"])
 
 
-def test_hand_changes_to_the_matches_need_a_reason_and_keep_one_point_one_sticker():
-    from cloudet.register.matching import change_match
-
-    res = matched_photo_points()
+def test_manual_exclusion_requires_a_reason():
     with pytest.raises(ValueError, match="reason"):
-        change_match(res, "exclude", "P3", reason=" ")
-    r1 = change_match(res, "exclude", "P3", reason="near the 2 mm limit")
-    p3 = next(p for p in r1.pairs if p.photo == "P3")
-    assert p3.excluded and p3.note.endswith("exclude: near the 2 mm limit")
-    r2 = change_match(r1, "link", "P4", marker="S2", reason="seen in the photos", photo_xyz=(3, 0, 0), distance_mm=0.4)
-    assert {(p.photo, p.marker, p.fixed) for p in r2.used_pairs()} == {("P1", "S1", False), ("P4", "S2", True)}
-    assert "P2" in r2.unmatched_photo and "P4" not in r2.unmatched_photo and "S4" in r2.unmatched_markers
+        change_match(matched_photo_points(), "exclude", "P3", reason=" ")
+
+
+@pytest.fixture
+def excluded_pair():
+    return change_match(matched_photo_points(), "exclude", "P3", reason="near the 2 mm limit")
+
+
+def test_excluded_pair_keeps_its_reason(excluded_pair):
+    point = next(point for point in excluded_pair.pairs if point.photo == "P3")
+    assert point.excluded and point.note.endswith("exclude: near the 2 mm limit")
+
+
+def test_reincluding_a_pair_makes_it_available_again(excluded_pair):
+    result = change_match(excluded_pair, "include", "P3", reason="checked")
+    assert not next(point for point in result.pairs if point.photo == "P3").excluded
+
+
+@pytest.fixture
+def changed_pair(excluded_pair):
+    return change_match(excluded_pair, "link", "P4", marker="S2", reason="seen in the photos",
+                        photo_xyz=(3, 0, 0), distance_mm=0.4)
+
+
+def test_manual_link_replaces_the_stickers_previous_pair(changed_pair):
+    used = {(point.photo, point.marker, point.fixed) for point in changed_pair.used_pairs()}
+    assert used == {("P1", "S1", False), ("P4", "S2", True)}
+    assert "P2" in changed_pair.unmatched_photo
+    assert "P4" not in changed_pair.unmatched_photo and "S4" in changed_pair.unmatched_markers
+
+
+def test_manual_link_cannot_take_a_sticker_from_an_excluded_pair(changed_pair):
     with pytest.raises(ValueError, match="excluded pair"):
-        change_match(r2, "link", "P2", marker="S3", reason="x")  # S3 is held by P3's exclusion
+        change_match(changed_pair, "link", "P2", marker="S3", reason="x")
+
+
+def test_automatic_pairs_must_be_excluded_instead_of_unlinked(changed_pair):
     with pytest.raises(ValueError, match="exclude it instead"):
-        change_match(r2, "unlink", "P1", reason="x")  # an automatic pair would come back
-    r3 = change_match(r2, "unlink", "P4", reason="wrong")
-    assert all(p.photo != "P4" for p in r3.pairs) and "P4" in r3.unmatched_photo
-    r4 = change_match(r1, "include", "P3", reason="checked")
-    assert not next(p for p in r4.pairs if p.photo == "P3").excluded
+        change_match(changed_pair, "unlink", "P1", reason="x")
 
 
-def test_matching_again_keeps_the_pairs_made_by_hand_and_their_notes(tmp_path):
-    from cloudet.register.matching import change_match
-    from cloudet.data.photo_matches import load_matches, save_matches
-    from cloudet.register.photo_matching import match_auto
+def test_unlinking_a_manual_pair_returns_the_point_to_unmatched(changed_pair):
+    result = change_match(changed_pair, "unlink", "P4", reason="wrong")
+    assert all(point.photo != "P4" for point in result.pairs) and "P4" in result.unmatched_photo
 
+
+@pytest.fixture
+def edited_pairs(tmp_path):
     rng = np.random.default_rng(3)
-    llp = {f"S{k}": rng.uniform(0, 1000, 3) for k in range(12)}
-    photo = {f"P{k}": llp[f"S{k}"] + rng.normal(scale=0.05, size=3) for k in range(12)}
-    res = match_auto(llp, photo)
-    res = change_match(res, "exclude", "P3", reason="mirror face")
-    res = change_match(res, "link", "P5", marker="S5", reason="by hand", photo_xyz=photo["P5"], distance_mm=0.1)
-    save_matches(tmp_path, res)
-    back = load_matches(tmp_path)  # the note is written and read back
-    assert next(p for p in back.pairs if p.photo == "P3").note.endswith("exclude: mirror face")
-    again = match_auto(llp, photo, previous=back)
-    p3 = next(p for p in again.pairs if p.photo == "P3")
-    p5 = next(p for p in again.pairs if p.photo == "P5")
-    assert p3.excluded and p3.note.endswith("mirror face")
-    assert p5.fixed and p5.note.endswith("link: by hand")
+    stickers = {f"S{index}": rng.uniform(0, 1000, 3) for index in range(12)}
+    photo = {f"P{index}": stickers[f"S{index}"] + rng.normal(scale=0.05, size=3) for index in range(12)}
+    result = match_auto(stickers, photo)
+    result = change_match(result, "exclude", "P3", reason="mirror face")
+    result = change_match(result, "link", "P5", marker="S5", reason="by hand", photo_xyz=photo["P5"], distance_mm=0.1)
+    save_matches(tmp_path, result)
+    return stickers, photo, load_matches(tmp_path)
+
+
+def test_reloading_matches_keeps_the_exclusion_note(edited_pairs):
+    _, _, loaded = edited_pairs
+    assert next(point for point in loaded.pairs if point.photo == "P3").note.endswith("exclude: mirror face")
+
+
+@pytest.fixture
+def rematched_pairs(edited_pairs):
+    stickers, photo, loaded = edited_pairs
+    return {point.photo: point for point in match_auto(stickers, photo, previous=loaded).pairs}
+
+
+def test_matching_again_keeps_an_exclusion(rematched_pairs):
+    point = rematched_pairs["P3"]
+    assert point.excluded and point.note.endswith("mirror face")
+
+
+def test_matching_again_keeps_a_manual_link(rematched_pairs):
+    point = rematched_pairs["P5"]
+    assert point.fixed and point.note.endswith("link: by hand")
 
 
 def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
-    from cloudet.register.matching import change_match
-    from cloudet.data.photo_matches import load_matches, save_matches
-    from cloudet.register.photo_matching import match_from_pairs
 
     res = change_match(matched_photo_points(), "exclude", "P3", reason="mirror face")
     res = change_match(res, "include", "P3", reason="checked again")

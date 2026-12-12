@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from cloudet.gui.common.jobs import JobName
 import os
 import shutil
 
@@ -11,6 +10,15 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.overlap_exclusions import load_edge_exclusions
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.data.references import load_references
+from cloudet.gui.common.jobs import JobName
+from cloudet.gui.window import ProjectWindow
+from cloudet.register.precheck import changes
 from adjustment_window_testbed import qapp, walls  # noqa: E402,F401 - fixtures
 from window_actions import wait_for_result
 
@@ -20,10 +28,6 @@ pytestmark = pytest.mark.rendering
 
 @pytest.fixture
 def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
-    from cloudet.gui.window import ProjectWindow
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
-    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
-    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 
     root = tmp_path / "p"
     shutil.copytree(walls, root)
@@ -44,7 +48,6 @@ def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
 
 
 def _row(w, key):
-    from PySide6.QtCore import Qt
 
     t = w.register_panes.table.table
     for i in range(t.rowCount()):
@@ -54,38 +57,61 @@ def _row(w, key):
 
 
 def _tick(w, key, on: bool):
-    from PySide6.QtCore import Qt
 
     w.register_panes.table.table.item(_row(w, key), 0).setCheckState(Qt.Checked if on else Qt.Unchecked)
 
 
-def test_unticking_an_overlap_records_it_without_a_reason_and_runs_the_precheck_again(qtbot, window, qapp):
-    from cloudet.data.overlap_exclusions import load_edge_exclusions
-
-    w = window
-    w.register_panes.table.set_kind("ICP overlap")
+@pytest.fixture
+def unchecked_overlap(window):
+    observations = window.register_panes.table
+    observations.set_kind("ICP overlap")
     key = ("overlap", "a", "b")
-    _tick(w, key, False)  # no note typed: no reason
-    got = load_edge_exclusions(w.project_state.view.root)
-    assert [(e.scans, e.reason) for e in got] == [(("a", "b"), "")] and got[0].date  # the date kept
-    assert w.register_panes.precheck.stale() or JobName.PRECHECK in w.job_queue.active  # runs again
-    wait_for_result(qtbot, lambda: not w.job_queue.active and not w.register_panes.precheck.stale(), timeout=60_000)
-    assert all((o.source, o.target) != ("a", "b") for o in w.register_panes.precheck.result.overlaps)  # left out of the next
-    from cloudet.register.precheck import changes
+    _tick(window, key, False)
+    return window, key
 
-    moved = changes(w.register_panes.precheck.previous, w.register_panes.precheck.result)
-    assert moved and all("→" in v for v in moved.values())  # what unticking did, per scan
-    from PySide6.QtCore import Qt
 
-    t = w.register_panes.table.table
-    assert t.item(_row(w, key), 0).checkState() == Qt.Unchecked
-    assert "left out" in t.item(_row(w, key), w.register_panes.table.STATUS).text()
-    _tick(w, key, True)
-    assert load_edge_exclusions(w.project_state.view.root) == []
+def test_unticking_an_overlap_saves_the_exclusion_without_a_note(unchecked_overlap):
+    window, _ = unchecked_overlap
+    exclusions = load_edge_exclusions(window.project_state.view.root)
+    assert [(entry.scans, entry.reason) for entry in exclusions] == [(("a", "b"), "")]
+    assert exclusions[0].date
+
+
+@pytest.fixture
+def precheck_excluding_overlap(qtbot, unchecked_overlap):
+    window, key = unchecked_overlap
+    precheck = window.register_panes.precheck
+    assert precheck.stale() or JobName.PRECHECK in window.job_queue.active
+    wait_for_result(qtbot, lambda: not window.job_queue.active and not precheck.stale(), timeout=60_000)
+    return window, key, precheck
+
+
+def test_precheck_leaves_out_an_unticked_overlap(precheck_excluding_overlap):
+    _, _, precheck = precheck_excluding_overlap
+    assert all((overlap.source, overlap.target) != ("a", "b") for overlap in precheck.result.overlaps)
+
+
+def test_precheck_reports_what_moved_after_exclusion(precheck_excluding_overlap):
+    _, _, precheck = precheck_excluding_overlap
+    moved = changes(precheck.previous, precheck.result)
+    assert moved and all("→" in move for move in moved.values())
+
+
+def test_table_marks_an_excluded_overlap_as_left_out(precheck_excluding_overlap):
+    window, key, _ = precheck_excluding_overlap
+    observations = window.register_panes.table
+    row = _row(window, key)
+    assert observations.table.item(row, 0).checkState() == Qt.Unchecked
+    assert "left out" in observations.table.item(row, observations.STATUS).text()
+
+
+def test_checking_an_overlap_again_removes_its_exclusion(precheck_excluding_overlap):
+    window, key, _ = precheck_excluding_overlap
+    _tick(window, key, True)
+    assert load_edge_exclusions(window.project_state.view.root) == []
 
 
 def test_a_note_typed_first_is_the_reason_when_unticked(window):
-    from cloudet.data.overlap_exclusions import load_edge_exclusions
 
     w = window
     w.register_panes.table.set_kind("ICP overlap")
@@ -95,34 +121,35 @@ def test_a_note_typed_first_is_the_reason_when_unticked(window):
     assert [e.reason for e in load_edge_exclusions(w.project_state.view.root)] == ["mirror faces"]
 
 
-def test_a_cone_and_a_sticker_are_switched_in_markers_json(window):
-    from cloudet.data.references import load_references
-    from cloudet.data.markers import load_markers
+@pytest.mark.parametrize("kind, marker", [("cone", "T1"), ("sticker", "S2")])
+def test_a_marker_use_flag_roundtrips_in_the_record(window, kind, marker):
+    root = window.project_state.view.root
+    window.register_panes.table.set_kind(kind)
+    for used in (False, True):
+        _tick(window, (kind, "a", marker), used)
+        observations = {(row.scan, row.marker): row.use for row in load_markers(root).observations}
+        assert observations["a", marker] is used
+        if kind == "cone":
+            assert observations["b", marker] is True
 
-    w = window
-    w.register_panes.table.set_kind("cone")
-    _tick(w, ("cone", "a", "T1"), False)
-    obs = {(o.scan, o.marker): o for o in load_markers(w.project_state.view.root).observations}
-    assert obs[("a", "T1")].use is False and obs[("b", "T1")].use is True
-    e = load_references(w.project_state.view.root).edits[-1]  # when and the value before (use true: not written)
-    assert e["at"] and "use" not in e["before"] and e["after"]["use"] is False
-    _tick(w, ("cone", "a", "T1"), True)
-    assert {(o.scan, o.marker): o.use for o in load_markers(w.project_state.view.root).observations}[("a", "T1")] is True
-    w.register_panes.table.set_kind("sticker")
-    _tick(w, ("sticker", "a", "S2"), False)  # a sticker with its silver-dot point: switched
-    assert {(o.scan, o.marker): o.use for o in load_markers(w.project_state.view.root).observations}[("a", "S2")] is False
-    _tick(w, ("sticker", "a", "S2"), True)
-    assert {(o.scan, o.marker): o.use for o in load_markers(w.project_state.view.root).observations}[("a", "S2")] is True
-    from PySide6.QtCore import Qt
 
-    i = _row(w, ("sticker", "a", "S1"))  # without its silver-dot point: read as not used whatever is written
-    assert not (w.register_panes.table.table.item(i, 0).flags() & Qt.ItemIsUserCheckable)
-    assert "silver-dot" in w.register_panes.table.table.item(i, w.register_panes.table.STATUS).text()
+def test_cone_use_change_records_the_previous_value(window):
+    window.register_panes.table.set_kind("cone")
+    _tick(window, ("cone", "a", "T1"), False)
+    edit = load_references(window.project_state.view.root).edits[-1]
+    assert edit["at"] and "use" not in edit["before"] and edit["after"]["use"] is False
+
+
+def test_a_sticker_without_a_silver_dot_cannot_be_ticked(window):
+    observations = window.register_panes.table
+    observations.set_kind("sticker")
+    row = _row(window, ("sticker", "a", "S1"))
+    assert not (observations.table.item(row, 0).flags() & Qt.ItemIsUserCheckable)
+    assert "silver-dot" in observations.table.item(row, observations.STATUS).text()
 
 
 def test_a_used_sticker_s_note_is_not_written_where_mark_would_drop_it(window):
     from cloudet.register.use_switch import set_note, set_use
-    from cloudet.data.markers import load_markers
 
     w = window
     with pytest.raises(ValueError, match="untick it"):
@@ -135,7 +162,6 @@ def test_a_used_sticker_s_note_is_not_written_where_mark_would_drop_it(window):
 
 
 def test_a_photogrammetry_point_is_switched_through_its_pair(window):
-    from PySide6.QtCore import Qt
 
     from cloudet.data.photo_matches import load_matches
 
@@ -153,7 +179,6 @@ def test_a_photogrammetry_point_is_switched_through_its_pair(window):
 def test_an_overlap_left_out_by_the_rule_cannot_be_switched(window):
     from dataclasses import replace
 
-    from PySide6.QtCore import Qt
 
     from cloudet.data.settings import load_settings, save_settings
 
