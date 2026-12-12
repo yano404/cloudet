@@ -51,6 +51,15 @@ class InspectionPanel(QWidget):
         self.issues.setCurrentItem(chosen)
         return None if chosen is None else chosen.data(Qt.UserRole)
 
+    def select_issue(self, key):
+        """Reflect a selected face without requesting another change of face."""
+        matching = next((self.issues.item(index) for index in range(self.issues.count())
+                         if self.issues.item(index).data(Qt.UserRole).key == key), None)
+        with QSignalBlocker(self.issues):
+            self.issues.setCurrentItem(matching)
+            if matching is not None:
+                self.issues.scrollToItem(matching)
+
     def show_details(self, text, enabled):
         """Show the selected finding and the actions that make sense for it."""
         self.details.setText(text)

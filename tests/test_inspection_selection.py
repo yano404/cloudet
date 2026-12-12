@@ -1,0 +1,63 @@
+"""Apply inspection operations only to the face and fit shown in the issue."""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+
+from cloudet.data.object_storage import load_objects
+from cloudet.gui.measure import inspection_operations
+from cloudet.gui.measure.stages import MeasureStage
+from cloudet.measure.inspection import FacePatch, InspectionIssue, InspectionResult, IssueKind
+from cloudet.measure.survey_workflow import run_survey
+from register_testbed import open_window
+from survey_testbed import opposing_faces_project
+
+
+pytestmark = pytest.mark.rendering
+
+
+@pytest.fixture
+def findings(tmp_path, qtbot, monkeypatch):
+    opposing_faces_project(tmp_path)
+    run_survey(tmp_path)
+    edges = np.array([-200., 200.])
+    patch = FacePatch(np.ones((1, 1), dtype=bool), edges, edges, .2, .5, tilt_mrad=.3, separation_mm=.2)
+    issues = (
+        InspectionIssue(IssueKind.SCAN, ("left",), "scan", .25, .001),
+        InspectionIssue(IssueKind.SPLIT, ("left",), patch=patch),
+        InspectionIssue(IssueKind.PATCH, ("right",), patch=patch),
+    )
+    monkeypatch.setattr(inspection_operations, "inspect_faces", lambda *_, **__: InspectionResult(issues))
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        page.choose_stage(MeasureStage.INSPECT)
+        qtbot.waitUntil(lambda: page.inspection.ready and page.inspection.panel.issues.count() == 3)
+        yield page, tmp_path
+
+
+def test_clicking_another_face_changes_the_exclusion_target(findings):
+    page, root = findings
+    operations = page.inspection
+    operations.panel.issues.setCurrentRow(0)
+    assert operations.panel.buttons["exclude"].isEnabled()
+
+    page.choose_scene_item("right")
+    operations.panel.buttons["exclude"].click()
+
+    assert operations.panel.issues.currentItem().data(Qt.UserRole).faces == ("right",)
+    assert not load_objects(root).face("right").decisions.excluded_scans
+
+
+def test_a_part_does_not_remain_selected_when_the_face_changes(findings):
+    page, root = findings
+    operations = page.inspection
+    operations.panel.issues.setCurrentRow(1)
+    page.choose_scene_item(("inspect part", "left"))
+    assert operations.panel.buttons["split"].isEnabled()
+
+    page.choose_scene_item("right")
+    operations.panel.buttons["split"].click()
+
+    assert not operations.panel.buttons["split"].isEnabled()
+    assert len(load_objects(root).faces()) == 2

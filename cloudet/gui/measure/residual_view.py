@@ -54,6 +54,8 @@ class ResidualView(QWidget):
         self.headline.setText(message)
         self.plots.clear()
         self.highlight.clear()
+        self._editable = False
+        self.undo.setEnabled(False)
         self.reset_region()
 
     def present(self, title, residuals, *, can_edit=True, undo_available=False):

@@ -480,7 +480,7 @@ class MeasurePage(QWidget):
             names = ", ".join(acquisition.sticker_names)
             self.window.status(f"{title}: Mark plane linked by paired stickers ({names}).", workspace="measure")
         self.next_pick.show_destination(title)
-        self.inspection.show_actions()
+        self.inspection.select_face(self.selected_face)
         self.faces.select(face, title)
         self.faces.card.setVisible(self.stage is MeasureStage.INSPECT and face is not None)
         self.refresh_face_guides()

@@ -49,10 +49,21 @@ def exclude_mark(root, identity, mark, *, expected_version):
     return change_inspection(root, identity, change, expected_version=expected_version)
 
 
-def _require_fit(root, objects, identity, record):
+def _require_current_survey(root, record):
     actual = load_active_survey(root)
     if actual is None or not actual.is_current or actual != record:
         raise InvalidMeasurement("The measured inputs have changed. Select the face again.")
+
+
+def apply_inspection_edit(root, record, action):
+    """Check the result used by a decision in the same lock as its write."""
+    with project_writer(root):
+        _require_current_survey(root, record)
+        return action()
+
+
+def _require_fit(root, objects, identity, record):
+    _require_current_survey(root, record)
     return next(face for _, face in measured_faces(root, record.solution.identity, objects) if face.id == identity)
 
 
@@ -114,14 +125,17 @@ def separate_face(root, identity, record, contains, *, expected_version):
         while f"{current.name} ({number})".casefold() in names:
             number += 1
         title = f"{current.name} ({number})"
+        split_marks = tuple(source.mark_key for source in effective.sources if source.kind == "mark")
         sibling = Face(title, title, direction=current.direction, sources=list(selected.sources),
-                       decisions=FaceDecisions(split_from=identity))
+                       decisions=FaceDecisions(scope=selected.sources, scope_photo=selected.photogrammetry,
+                                               excluded_marks=split_marks, split_from=identity))
         sibling = objects.add_face(sibling, None if owner is None else owner.id)
         for name in selected.photogrammetry:
             objects.move_photo(name, sibling.id)
-        reason = FaceExclusion(f"Moved to {title}")
-        removed = (*previous.excluded_regions, *((source, reason) for source in selected.sources))
-        current.decisions = replace(previous, excluded_regions=removed, approved=None)
+        current.sources = list(remaining.sources)
+        current.decisions = replace(previous, scope=remaining.sources, scope_photo=remaining.photogrammetry,
+                                    excluded_marks=tuple(dict.fromkeys((*previous.excluded_marks, *split_marks))),
+                                    approved=None)
         save_objects(root, objects)
         return InspectionEdit(objects, previous, sibling.id)
 

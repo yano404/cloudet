@@ -9,7 +9,7 @@ from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.measure.face_guides import assign_mark_guide
-from cloudet.measure.inspection_edits import move_measured_face_points
+from cloudet.measure.inspection_edits import apply_inspection_edit, move_measured_face_points
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.object_edits import edit_objects
 from cloudet.register.object_source_edits import move_scan_sources
@@ -186,11 +186,12 @@ class ObjectOperations:
         self.page.run_edit("Adding the Mark plane …", self._edit_steps(
             root, edit, f"Added the Mark plane to {self.page.face_name(face)}.", selected=face, refit=True))
 
-    def set_photo_use(self, face_id, point, use):
+    def set_photo_use(self, face_id, point, use, *, expected_record):
         """Refit after retaining or excluding one of this face's photo points."""
         version = self.page.require_object_listing()
         root = self.window.project_state.view.root
         edit = partial(edit_objects, root, "use photo point in face", face_id, (point, use), expected_version=version)
+        edit = partial(apply_inspection_edit, root, expected_record, edit)
         result = f"{point} included in the face fit." if use else f"{point} excluded from the face fit."
         self.page.run_edit("Saving photo point use and recalculating …", self._edit_steps(root, edit, result, refit=True))
 

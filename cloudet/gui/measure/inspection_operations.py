@@ -1,6 +1,7 @@
 """Route inspection choices to the saved face and refit only after a deliberate edit."""
 
 from collections import defaultdict
+from dataclasses import dataclass, replace
 from functools import partial
 
 import numpy as np
@@ -12,15 +13,26 @@ from cloudet.gui.common.scene_content import PickTarget, Stroke
 from cloudet.gui.measure.inspection_panel import InspectionPanel, issue_detail
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.face_point_rows import rectangle_contains
-from cloudet.measure.inspection import InspectionResult, IssueKind, inspect_faces
+from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind, inspect_faces
 from cloudet.measure.inspection_edits import (
-    accept_face, change_inspection, exclude_mark, exclude_part, exclude_scan, fit_in_region, separate_face,
+    accept_face, apply_inspection_edit, change_inspection, exclude_mark, exclude_part, exclude_scan, fit_in_region, separate_face,
 )
+from cloudet.measure.measure_records import RecordedSurvey
 from cloudet.measure.survey_workflow import refit_after_edit
 
 
 PART_COLOUR = "#a84d12"  # The part identified separately from the rest of a face.
 PART_OUTLINE_WIDTH = 3  # Screen pixels.
+
+
+@dataclass(frozen=True)
+class InspectionTarget:
+    """A face, its fitted result and the finding or part the operator chose."""
+
+    face: str | None
+    record: RecordedSurvey | None
+    issue: InspectionIssue | None = None
+    part_selected: bool = False
 
 
 class InspectionOperations:
@@ -29,11 +41,10 @@ class InspectionOperations:
     def __init__(self, page):
         self.page = page
         self.window = page.window
-        self.issue = None
+        self.target = InspectionTarget(None, None)
         self.issues = ()
         self.approved = frozenset()
         self.ready = False
-        self.part = None
         self.history = defaultdict(list)
         self.record = None
         self.panel = InspectionPanel(self.choose, (
@@ -56,6 +67,7 @@ class InspectionOperations:
     def refresh(self, record):
         """Review a current result or clear obsolete issues while its fit is being read."""
         self.record = record
+        self.target = InspectionTarget(self.page.selected_face, record)
         self.ready = False
         if record is None or not record.is_current:
             self.reads.cancel(stop_running=True)
@@ -86,7 +98,7 @@ class InspectionOperations:
         if self.page.stage is MeasureStage.INSPECT:
             chosen = self.panel.show_issues(self.issues, self.page.face_name)
             if chosen is None:
-                self.choose(None)
+                self.select_face(self.page.selected_face)
             return
         self.page.refresh_face_guides()
 
@@ -96,16 +108,36 @@ class InspectionOperations:
         self.show_actions()
 
     def choose(self, issue):
-        """Open one issue and synchronise its face with the residual panes."""
-        self.issue, self.part = issue, None
-        if issue is not None and issue.kind is not IssueKind.REPEATED:
-            self.page.browser.choose_face(issue.faces[0])
+        """Open a finding and synchronise its face with the residual panes."""
+        face = self.page.selected_face if issue is None or issue.kind is IssueKind.REPEATED else issue.faces[0]
+        self.target = InspectionTarget(face, self.record, issue)
+        if face is not None and face != self.page.selected_face:
+            self.page.browser.choose_face(face)
         self.show_actions()
         self.page.refresh_face_guides()
 
+    def select_face(self, face):
+        """Use the finding belonging to the newly selected face, if there is one."""
+        current = self.target
+        if current.face == face and current.record is self.record and current.issue is not None:
+            self.show_actions()
+            return
+        issue = next((item for item in self.issues if item.faces == (face,)), None)
+        self.target = InspectionTarget(face, self.record, issue)
+        self.panel.select_issue(issue.key if issue is not None else None)
+        self.show_actions()
+
+    def _require_target(self, target):
+        if (target is None or (target.issue is not None and target is not self.target)
+                or target.record != self.record or target.record is None
+                or not target.record.is_current or target.face is None or target.face != self.page.selected_face
+                or (target.issue is not None and target.face not in target.issue.faces)):
+            raise UserError("The inspected face or its measured result has changed. Choose it again.")
+        return target
+
     def show_actions(self):
         """Keep the actions available only for the chosen type of issue."""
-        issue = self.issue
+        issue = self.target.issue
         record = self.record
         if issue is None or record is None or not record.is_current:
             if record is None or not record.is_current:
@@ -118,7 +150,7 @@ class InspectionOperations:
                 remaining = self.page.unfound_faces()
                 text = f"{remaining} faces still not found." if remaining else "No faces to inspect."
                 enabled = {"build"}
-            if self.page.selected_face in self.history:
+            if self.history.get(self.target.face):
                 enabled.add("undo")
         else:
             text = issue_detail(issue, self.page.face_name)
@@ -127,11 +159,11 @@ class InspectionOperations:
                 enabled.update(("exclude", "register"))
             if issue.patch is not None:
                 text += " Click the outlined part in 3D to work on it."
-                if self.part is issue.patch:
+                if self.target.part_selected:
                     enabled.add("part")
                     if issue.kind is IssueKind.SPLIT:
                         enabled.add("split")
-            if self.history.get(self.page.selected_face):
+            if self.history.get(self.target.face):
                 enabled.add("undo")
         if self.window.files.read_only or not self.ready:
             enabled &= {"register", "build"}
@@ -139,7 +171,7 @@ class InspectionOperations:
 
     def patch_marks(self, to_display):
         """Outline the affected part of the current face for a deliberate click."""
-        issue = self.issue
+        issue = self.target.issue
         if self.page.stage is not MeasureStage.INSPECT or issue is None or issue.patch is None or self.record is None:
             return (), ()
         patch = issue.patch
@@ -157,51 +189,56 @@ class InspectionOperations:
 
     def choose_part(self, face):
         """Enable the part action only after its surface was indicated in 3D."""
-        if self.issue is not None and self.issue.faces == (face,):
-            self.part = self.issue.patch
+        issue = self.target.issue
+        if issue is not None and self.target.face == face and issue.faces == (face,) and issue.patch is not None:
+            self.target = replace(self.target, part_selected=True)
             self.show_actions()
 
-    def source_actions(self, selection):
+    def source_actions(self, target, selection):
         """Build the legend's context menu for its actual source."""
         actions = []
-        if not self.window.files.read_only:
-            actions.append(("Exclude from this face", self._guard(partial(self.exclude_source, selection))))
+        if target is not None and not self.window.files.read_only:
+            actions.append(("Exclude from this face", self._guard(partial(self.exclude_source, target, selection))))
         if selection.source is not None and selection.source.scan is not None:
             actions.append(("Open in Register", self._guard(partial(self.page.open_scan_review, selection.source.scan))))
         return actions
 
-    def exclude_source(self, selection):
+    def exclude_source(self, target, selection):
         """Exclude the pointed scan contribution or one photo point."""
+        target = self._require_target(target)
         if selection.point is not None:
-            return self.page.edits.set_photo_use(self.page.selected_face, selection.point, False)
+            return self.page.edits.set_photo_use(target.face, selection.point, False, expected_record=target.record)
         source = selection.source
         if source is not None and source.scan is not None:
             value = source.comparison
             reason = FaceExclusion("Excluded in Review", value.difference_mm, value.position_p)
-            face = self.page.objects.face(self.page.selected_face)
+            face = self.page.objects.face(target.face)
             found = self.page.face_search.result(face.id)
             available = (*face.sources, *(found.sources if found is not None else ()))
             mark = next((candidate.mark_key for candidate in available
                          if candidate.kind == "mark" and candidate.label() == value.label), None)
             if mark is not None:
-                return self._run(exclude_mark, (mark,), "Mark plane excluded.")
-            return self._run(exclude_scan, (source.scan, reason), "Scan excluded from this face.")
+                return self._run(exclude_mark, (mark,), "Mark plane excluded.", target=target)
+            return self._run(exclude_scan, (source.scan, reason), "Scan excluded from this face.", target=target)
 
     def open_scan(self):
         """Ask Register to open the overlap relevant to the scan in the chosen issue."""
-        if self.issue is not None and self.issue.scan is not None:
-            self.page.open_scan_review(self.issue.scan)
+        issue = self.target.issue
+        if issue is not None and issue.scan is not None:
+            self.page.open_scan_review(issue.scan)
 
     def exclude_selected_scan(self):
         """Keep the reason and measured difference when rejecting a scan."""
-        issue = self.issue
+        issue = self.target.issue
         if issue is not None and issue.kind is IssueKind.SCAN:
             reason = FaceExclusion(issue.kind.value, issue.difference_mm, issue.p)
             self._run(exclude_scan, (issue.scan, reason), "Scan excluded from this face.")
 
-    def fit_region(self, bounds):
+    def fit_region(self, target, bounds):
         """Replace the fit using the shared residual rectangle."""
-        self._run(fit_in_region, (self.record, rectangle_contains(bounds)), "Fit replaced using the region.", scope=True)
+        target = self._require_target(target)
+        self._run(fit_in_region, (target.record, rectangle_contains(bounds)), "Fit replaced using the region.", scope=True,
+                  target=target)
 
     def accept(self):
         """Approve this face only for the currently measured inputs."""
@@ -209,42 +246,45 @@ class InspectionOperations:
 
     def split(self):
         """Create a sibling from the part clicked in the scene."""
-        if self.part is not None:
-            self._run(separate_face, (self.record, self.part.contains), "Separate face made.", remember=False)
+        target = self.target
+        if target.part_selected:
+            self._run(separate_face, (target.record, target.issue.patch.contains), "Separate face made.", remember=False,
+                      target=target)
 
     def exclude_selected_part(self):
         """Record the part rejected using the residual patch."""
-        if self.part is not None:
-            reason = FaceExclusion(self.issue.kind.value, self.part.height_mm)
-            self._run(exclude_part, (self.record, self.part.contains, reason), "Part excluded.")
+        target = self.target
+        if target.part_selected:
+            patch = target.issue.patch
+            reason = FaceExclusion(target.issue.kind.value, patch.height_mm)
+            self._run(exclude_part, (target.record, patch.contains, reason), "Part excluded.", target=target)
 
     def can_undo_region(self, identity):
         """Whether this window has an earlier supported fit scope for the face."""
         history = self.history.get(identity, ())
         return bool(history and history[-1][0])
 
-    def undo_region(self):
+    def undo_region(self, target):
         """Restore the preceding fit scope for the current face."""
-        if self.can_undo_region(self.page.selected_face):
-            self.undo()
+        if target is not None and self.can_undo_region(target.face):
+            self.undo(target)
 
-    def undo(self):
+    def undo(self, target=None):
         """Restore the last inspection choice made for this face in this window."""
-        identity = self.page.selected_face
-        history = self.history.get(identity)
+        target = self._require_target(self.target if target is None else target)
+        history = self.history.get(target.face)
         if history:
             _, previous, refit = history[-1]
             self._run(change_inspection, (lambda _old: previous,), "Inspection choice undone.",
-                      refit=refit, remember=False, undone=True)
+                      refit=refit, remember=False, undone=True, target=target)
 
-    def _run(self, action, args, message, *, refit=True, remember=True, undone=False, scope=False):
-        identity = self.page.selected_face
-        if identity is None:
-            raise UserError("Choose a face to inspect.")
+    def _run(self, action, args, message, *, target=None, refit=True, remember=True, undone=False, scope=False):
+        target = self._require_target(self.target if target is None else target)
         version = self.page.require_object_listing()
         root = self.window.project_state.view.root
-        edit = partial(action, root, identity, *args, expected_version=version)
-        self.page.run_edit(message, self._steps(root, identity, edit, message, refit, remember, undone, scope))
+        action = partial(action, root, target.face, *args, expected_version=version)
+        edit = partial(apply_inspection_edit, root, target.record, action)
+        self.page.run_edit(message, self._steps(root, target.face, edit, message, refit, remember, undone, scope))
 
     def _steps(self, root, identity, edit, message, refit, remember, undone, scope):
         result = yield edit

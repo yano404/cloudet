@@ -10,6 +10,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.measure.face_card import FaceCard
 from cloudet.gui.measure.face_review import FaceReview
+from cloudet.gui.measure.inspection_operations import InspectionTarget
 from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_history import assembly_names
@@ -30,19 +31,19 @@ class FaceDetails:
         self.project = window.project_state
         self.card = FaceCard()
         self.residuals = ResidualView()
-        self.review = FaceReview(window, lambda choice: self.page.inspection.source_actions(choice))
+        self.review = FaceReview(window, lambda choice: self.page.inspection.source_actions(self.map_target, choice))
         self.record = None
         self.selection = None
-        self.map = None
+        self.map = self.map_target = None
         self._last_adjustment = None
         self._switch_from = None
         self.card.review.clicked.connect(lambda: window.guard(self.open_review, workspace="measure"))
         self.card.assume.clicked.connect(lambda: window.guard(self.assume_error, workspace="measure"))
         self.review.selection_changed.connect(self._highlight_review)
         self.residuals.fit_requested.connect(
-            lambda bounds: window.guard(lambda: self.page.inspection.fit_region(bounds), workspace="measure"))
+            lambda bounds: window.guard(lambda: self.page.inspection.fit_region(self.map_target, bounds), workspace="measure"))
         self.residuals.undo_requested.connect(
-            lambda: window.guard(self.page.inspection.undo_region, workspace="measure"))
+            lambda: window.guard(lambda: self.page.inspection.undo_region(self.map_target), workspace="measure"))
         queue = window.job_queue
         self.record_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _cancelled: load_active_survey(request.selection[0]),
@@ -87,7 +88,7 @@ class FaceDetails:
         """Show the selected face without fitting or editing project records."""
         self.selection = (face, title) if face is not None else None
         self.map_reads.cancel()
-        self.map = None
+        self.map = self.map_target = None
         sources = () if face is None else tuple(sorted(
             review_sources(self.record, face.id),
             key=lambda source: self.page.source_order(source.scan, source.comparison.label),
@@ -186,13 +187,17 @@ class FaceDetails:
         if self.selection is not None:
             self.select(*self.selection)
 
-    def _map_done(self, _request, worker):
+    def _map_done(self, request, worker):
+        _, record, identity = request.selection
+        if record is not self.record or self.selection is None or identity != self.selection[0].id:
+            return
         if worker.error is not None:
             self.residuals.clear(str(worker.error))
         elif worker.result is None:
             self.residuals.clear("No scan residuals for this face.")
         else:
             self.map = worker.result
+            self.map_target = InspectionTarget(identity, record)
             face, title = self.selection
             self.residuals.present(title, self.map, can_edit=not self.window.files.read_only,
                                    undo_available=self.page.inspection.can_undo_region(face.id))
