@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.photo_matches import MatchPair, MatchResult
+from cloudet.data.files import project_writer
+from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, save_matches
 
 __all__ = ["OPS", "candidates", "change_match", "change_project_match"]
 
@@ -88,39 +89,68 @@ def _recorded(res: MatchResult, op: str, photo: str, marker, mine, reason: str) 
     return replace(res, edits=[*res.edits, entry])
 
 
-def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, marker: str | None = None,
-                         reason_required: bool = True):
-    """:func:`change_match` on the project's matches, saved. A link is measured: the point where it is and its
-    distance to the sticker (registered, the matching's similarity)."""
+@dataclass(frozen=True)
+class StickerMatchEdit:
+    """The matching records immediately before and after an edit."""
+
+    before: MatchResult
+    after: MatchResult
+    photo: str
+
+    def undo(self, root):
+        """Restore the previous pairing, keeping the history of actions."""
+        with project_writer(root):
+            current = load_matches(root)
+            if current is None or replace(current, edits=[]) != replace(self.after, edits=[]):
+                raise ValueError("The sticker matching changed after this edit.")
+            history = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "op": "undo",
+                       "photo": self.photo, "reason": "Undid a manual sticker match edit"}
+            save_matches(root, replace(self.before, edits=[*current.edits, history]))
+
+
+def edit_project_match(root, op, photo, *, reason, marker=None, reason_required=True) -> StickerMatchEdit:
+    """Write a hand edit in one lock, with the records needed to undo it."""
+    with project_writer(root):
+        before = load_matches(root)
+        if before is None:
+            raise ValueError("no matches yet (Match to stickers first)")
+        xyz, distance = _link_geometry(root, before, photo, marker) if op == "link" else (None, None)
+        after = change_match(before, op, photo, reason=reason, marker=marker,
+                             photo_xyz=xyz, distance_mm=distance, reason_required=reason_required)
+        save_matches(root, after)
+    return StickerMatchEdit(before, after, photo)
+
+
+def _link_geometry(root, matches, photo, sticker):
     from cloudet.data.markers import load_markers
-    from cloudet.register.photo_matching import llp_sticker_points
-    from cloudet.data.photo_matches import load_matches, save_matches
     from cloudet.data.photogrammetry import load_photogrammetry
     from cloudet.data.registration_files import load_transforms
+    from cloudet.register.match_layout import photo_in_alignment
+    from cloudet.register.object_inputs_view import photogrammetry_similarity
+    from cloudet.register.photo_matching import llp_sticker_points
 
-    res = load_matches(root)
-    if res is None:
-        raise ValueError("no matches yet (Match to stickers first)")
-    xyz = dist = None
-    if op == "link":
-        pts = load_photogrammetry(root)
-        pt = None if pts is None else pts.get(photo)
-        if pt is None:
-            raise ValueError(f"no photogrammetry point {photo!r}")
-        xyz = np.asarray(pt.xyz, float)
-        markers = load_markers(root)
-        try:
-            T = load_transforms(root)
-        except (OSError, ValueError, KeyError):
-            T = None
-        llp = llp_sticker_points(markers, T) if markers is not None and T else {}
-        if marker not in llp:
-            raise ValueError(f"{marker} is not a registered sticker")
-        dist = float(np.linalg.norm(res.similarity.apply(xyz[None])[0] - np.asarray(llp[marker])))
-    new = change_match(res, op, photo, reason=reason, marker=marker, photo_xyz=xyz, distance_mm=dist,
-                       reason_required=reason_required)
-    save_matches(root, new)
-    return new
+    points = load_photogrammetry(root)
+    point = None if points is None else points.get(photo)
+    if point is None:
+        raise ValueError(f"no photogrammetry point {photo!r}")
+    xyz = np.asarray(point.xyz, float)
+    markers = load_markers(root)
+    try:
+        transforms = load_transforms(root)
+    except (OSError, ValueError, KeyError):
+        transforms = None
+    placed = llp_sticker_points(markers, transforms) if markers is not None and transforms else {}
+    if sticker not in placed:
+        raise ValueError(f"{sticker} is not a registered sticker")
+    position = photo_in_alignment(xyz, matches, photogrammetry_similarity(Path(root)))
+    distance = float(np.linalg.norm(position - placed[sticker]))
+    return xyz, distance
+
+
+def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, marker: str | None = None,
+                         reason_required: bool = True):
+    """Save a hand change, measuring new links in the current alignment frame."""
+    return edit_project_match(root, op, photo, reason=reason, marker=marker, reason_required=reason_required).after
 
 
 def candidates(root: str | Path, photo: str, k: int = 8) -> list[tuple[str, float]]:

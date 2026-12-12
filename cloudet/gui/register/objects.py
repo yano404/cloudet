@@ -34,8 +34,10 @@ from cloudet.gui.common.tree_updates import (
 from cloudet.gui.register.objects_ops import proposal_flag, proposal_text
 from cloudet.gui.register.object_scene import link_counts
 from cloudet.gui.register.object_scene_actions import ObjectSceneActions
+from cloudet.gui.register.sticker_pair_scene import LONG_LINK_COLOUR, pair_description
 from cloudet.gui.register.observation_rows import photo_sigma
 from cloudet.register import reference_points
+from cloudet.register.match_layout import LONG_PAIR_MM
 from cloudet.register.object_tree import proposal_words
 from cloudet.register.object_tree import load_objects_browser
 
@@ -61,7 +63,7 @@ class ObjectsTab(ObjectActions):
         lay.setContentsMargins(0, 4, 0, 0)
         t = QTreeWidget()
         t.setHeaderLabels(["object › face › sticker › observation", "flag"])
-        t.setColumnWidth(0, 200)
+        t.setColumnWidth(0, 158)
         t.setSelectionMode(QAbstractItemView.ExtendedSelection)
         t.currentItemChanged.connect(self._selection_changed)
         lay.addWidget(t, 1)
@@ -185,26 +187,35 @@ class ObjectsTab(ObjectActions):
                 self.levels[node.proposal['face']] = node.proposal
                 old = proposal_words(node.proposal)[0]
                 info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
-            few_points = False
+            few_points, pairing = False, None
             if node.data and node.data[0] == "face" and node.label != "(no photogrammetry)":
                 face = self.objs.face(node.data[1])
                 count = counts.get(face.id, 0)
                 info = f"Mark planes in {count} {'scan' if count == 1 else 'scans'}" if count else "No Mark plane · click one in 3D"
                 few_points = len(face.photo) < 3
+                if self._loaded.pairing is not None and face.photo:
+                    pairing = self._loaded.pairing.summary(face.photo)
                 if few_points:
                     info = f"{len(face.photo)} photo points · {info}"
-            item = append_tree_row(t, [node.label, info], node.data, parent=parent)
+            display = info if pairing is None else pair_description(pairing)
+            item = append_tree_row(t, [node.label, display], node.data, parent=parent)
             set_scan_dot(item, node.scan, self.window.placed_view.colour)
             item.setToolTip(0, node.tip or node.label)
-            item.setToolTip(1, node.tip or info)
+            if pairing is None:
+                item.setToolTip(1, node.tip or info)
+            else:
+                long_pairs = f" · {pairing.long_count} longer than {LONG_PAIR_MM:g} mm" if pairing.long_count else ""
+                item.setToolTip(1, f"{display}{long_pairs}\n{info}")
             colour = {"near limit": ORANGE, "no sticker": GREY, "excluded": GREY, "proposed": PURPLE}.get(node.flag)
             if colour is not None:
                 for c in (0, 1):
                     item.setForeground(c, QBrush(colour))
             if few_points:
                 item.setForeground(0, QBrush(QColor("#a52626")))
-            if few_points or info.startswith("No Mark plane"):
+            if pairing is None and (few_points or info.startswith("No Mark plane")):
                 item.setForeground(1, QBrush(QColor("#a52626")))
+            if pairing is not None and pairing.long_count:
+                item.setForeground(1, QBrush(QColor(LONG_LINK_COLOUR)))
             if node.data is not None:
                 self.items.setdefault(tuple(node.data), item)
             for ch in node.children:
@@ -345,7 +356,8 @@ class ObjectsTab(ObjectActions):
                 self.window.register_panes.set_card("the reference points are being read again …")
             return
         if not data or data[0] in ("face", "object", "unassigned photo"):
-            self.scene_actions.show(data[1] if data and data[0] == "face" else None)
+            self.scene_actions.show(data[1] if data and data[0] == "face" else None,
+                                    unassigned=bool(data and data[0] == "unassigned photo"))
         if not data or self.objs is None:
             return
         try:
@@ -421,6 +433,8 @@ class ObjectsTab(ObjectActions):
 
     def _focus_photo(self, name, pair):
         """Show the registered positions of the paired sticker."""
+        if self.scene_actions.show_pair(name):
+            return
         if pair is None:
             self.window.placed_view.show_focus(None)
             return

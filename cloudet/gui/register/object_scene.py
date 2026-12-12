@@ -22,11 +22,12 @@ class ObjectTargetKind(Enum):
     FACE = auto()
     MARK = auto()
     PHOTO = auto()
+    STICKER = auto()
 
 
 @dataclass(frozen=True)
 class ObjectTarget:
-    """A face, one Mark plane, or one photo point."""
+    """A face, Mark plane, photo point or sticker."""
 
     kind: ObjectTargetKind
     identity: object

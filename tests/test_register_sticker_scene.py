@@ -1,0 +1,122 @@
+"""Review and correct the correspondence between indicated measurements."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+
+from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
+from cloudet.data.markers import Observation, load_markers, save_markers
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
+from cloudet.data.photogrammetry import load_photogrammetry
+from cloudet.data.registration_files import transforms_path
+from cloudet.gui.register.object_scene import ObjectTarget, ObjectTargetKind
+from cloudet.gui.register.sticker_pair_scene import LINK_COLOUR, LONG_LINK_COLOUR
+from register_testbed import objects_root, open_window, root
+from window_actions import screen_point, tab, wait_for_result
+
+
+pytestmark = pytest.mark.rendering
+
+
+@pytest.fixture
+def pairing_project(objects_root):
+    project = objects_root
+    photo = load_photogrammetry(project).get("P1")
+    first, second = photo.xyz + np.array([(2.84, 0., 0.), (0.12, 0., 0.)])
+    original = load_markers(project)
+    measures = [Observation("a", name, tuple(dot), kind="sticker", normal=(0., 0., 1.), offset_mm=0., face_xyz=dot)
+                for name, dot in (("S1", first), ("S2", second))]
+    save_markers(project, replace(original, observations=[*original.observations, *measures]))
+
+    registration = transforms_path(project)
+    document = load_payload(registration, TRANSFORMS)
+    document["photogrammetry"] = {"similarity": {"rotation": np.eye(3).tolist(), "translation": [0., 0., 0.]}}
+    store_payload(registration, TRANSFORMS, document, root=project)
+    preceding_frame = Similarity(np.eye(3), np.array([200., 0., 0.]))
+    save_matches(project, MatchResult(preceding_frame, [MatchPair("P1", "S1", photo.xyz, 2.84)], 3.,
+                                      unmatched_markers=["S2"]))
+    return project
+
+
+@pytest.fixture
+def face_view(qtbot, pairing_project):
+    with open_window(qtbot, pairing_project) as window:
+        tab(window.register_panes.tabs, "Objects")
+        browser = window.register_panes.objects_tab
+        wait_for_result(qtbot, lambda: browser.reads.wanted is None and browser.scene_actions.browser is not None)
+        browser.tree.setCurrentItem(browser.items["face", "front"])
+        wait_for_result(qtbot, lambda: window.placed_view.reads.wanted is None)
+        xyz = (110., 120., 30.)
+        plotter = window.view3d.plotter
+        plotter.camera_position = [(110., 120., 44.), xyz, (0., 1., 0.)]
+        plotter.reset_camera_clipping_range()
+        yield window, browser
+
+
+def link_stroke(window):
+    return next(line for line in window.placed_view.content.strokes if line.key == ("pair", "P1"))
+
+
+def test_long_line_is_drawn_in_the_saved_alignment(face_view):
+    window, browser = face_view
+
+    assert link_stroke(window).colour == LONG_LINK_COLOUR
+    assert np.linalg.norm(np.diff(link_stroke(window).points, axis=0)) == pytest.approx(2.84)
+    assert browser.items["face", "front"].text(1) == "1 pair · max 2.84 mm"
+
+
+def click(window, kind, name):
+    key = ObjectTarget(kind, name)
+    scene = window.placed_view.content
+    target = next(target for target in scene.targets if target.key == key)
+    plotter = window.view3d.plotter
+    QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, target.points[0]))
+
+
+@pytest.fixture
+def corrected_pair(qtbot, face_view):
+    window, browser = face_view
+    click(window, ObjectTargetKind.PHOTO, "P1")
+    wait_for_result(qtbot, lambda: any(target.key == ObjectTarget(ObjectTargetKind.STICKER, "S2")
+                                      for target in window.placed_view.content.targets))
+    click(window, ObjectTargetKind.STICKER, "S2")
+    wait_for_result(qtbot, lambda: browser.scene_actions.browser.pairing.segments["P1"].sticker == "S2")
+    wait_for_result(qtbot, lambda: not window.job_queue.active)
+    return window, browser
+
+
+def test_clicking_the_hollow_sticker_records_a_manual_pair(corrected_pair, pairing_project):
+    matches = load_matches(pairing_project)
+
+    pair, = matches.used_pairs()
+    assert (pair.marker, pair.fixed, pair.distance_mm) == ("S2", True, pytest.approx(0.12))
+    assert matches.unmatched_markers == ["S1"]
+
+
+def test_the_repaired_line_reports_the_distance_change(corrected_pair):
+    window, _ = corrected_pair
+
+    assert link_stroke(window).colour == LINK_COLOUR
+    assert "0.12 mm away (was 2.84 mm) · Undo" in window.statusBar().currentMessage()
+
+
+def test_undo_restores_the_automatic_pair(qtbot, corrected_pair, pairing_project):
+    window, browser = corrected_pair
+
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: browser.scene_actions.browser.pairing.segments["P1"].sticker == "S1")
+
+    restored, = load_matches(pairing_project).used_pairs()
+    assert (restored.marker, restored.fixed) == ("S1", False)
+    assert link_stroke(window).colour == LONG_LINK_COLOUR
+
+
+def test_selecting_the_photo_row_only_focuses_its_pair(face_view):
+    window, browser = face_view
+
+    browser.tree.setCurrentItem(browser.items["photo", "P1", "S1"])
+
+    assert not any(target.key.kind is ObjectTargetKind.STICKER for target in window.placed_view.content.targets)

@@ -26,8 +26,8 @@ class PrecheckControl:
         self.window.files.refresh_from_disk(precheck=False)
         self.after_reload()
 
-    def after_reload(self) -> None:
-        """Prepare a check of the shared settings and input versions."""
+    def after_reload(self, *, announce=True) -> None:
+        """Check the shared inputs, optionally leaving another action's status visible."""
         root = self.window.project_state.view.root
         if root is None:
             return
@@ -42,14 +42,15 @@ class PrecheckControl:
         if JobName.PRECHECK in self.window.job_queue.active and self._submitted_versions == key:
             return
         self._submitted_versions = key
-        self.window.status_now("Pre-check: running …", workspace="register")
+        if announce:
+            self.window.status_now("Pre-check: running …", workspace="register")
         if self.window.workspace == "register":
             self.window.register_panes.summary.set_blocker()
             if self.result is not None:
                 self.window.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.window.register_panes.overlap_faces
         self.window.job_queue.submit(JobName.PRECHECK, lambda job: precheck(root, params, face_cache=cache, cancelled=job.cancelled),
-                       lambda result: self._publish(result, key),
+                       lambda result: self._publish(result, key, announce=announce),
                        inputs=self.window.project_state.request(JobName.PRECHECK, versions=key),
                        on_error=lambda error: self._show_failure(error, key),
                        versions=self.window.project_state.registration_versions, on_outdated=self.run)
@@ -67,12 +68,12 @@ class PrecheckControl:
 
         self.window.register_panes.present_result(JobName.PRECHECK, show, current=current)
 
-    def _publish(self, result, key) -> None:
+    def _publish(self, result, key, *, announce) -> None:
         if self.result is not None and key != self.versions:
             self.previous = self.result  # what the change column compares with
         self.result, self.versions = result, key
         self.window.register_panes.present_result(
-            JobName.PRECHECK, self._present,
+            JobName.PRECHECK, lambda foreground: self._present(foreground and announce),
             current=lambda: self.result is result and key == self.window.project_state.registration_versions(),
         )
 

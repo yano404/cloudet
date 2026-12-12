@@ -12,7 +12,12 @@ from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.tree_updates import reveal_tree_key
-from cloudet.gui.register.object_scene import ObjectTargetKind, catalogue_scene, face_title
+from cloudet.gui.register.object_scene import (
+    ObjectTargetKind, catalogue_scene, face_title,
+)
+from cloudet.gui.register.sticker_pair_edits import StickerPairEdits
+from cloudet.gui.register.sticker_pair_scene import pair_scene, pair_view_bounds
+from cloudet.register.constants import FOCUS_HALF_MM
 from cloudet.register.mark_guides import assign_mark_guide, remove_mark_guide
 from cloudet.register.object_edits import edit_objects, photo_owners
 from cloudet.register.object_tree import require_browser_inputs
@@ -30,6 +35,9 @@ class ObjectSceneActions:
         self.face = None
         self.photos = set()
         self.photo_frame = False
+        self.show_unassigned_pairs = False
+        self.pair_photo = None
+        self.pair_edits = StickerPairEdits(tab)
         self.moving_face = None
 
     def bind_keys(self):
@@ -38,19 +46,24 @@ class ObjectSceneActions:
 
     def load(self, browser):
         """Use the scene and edit versions of one consistent Objects read."""
+        if browser is not self.browser:
+            self.pair_photo = None
         if self.browser is not None and self.browser.root != browser.root:
             self.photos.clear()
             self.moving_face = None
             self.photo_frame = False
+            self.show_unassigned_pairs = False
         self.browser = browser
         points = browser.photo.points if browser.photo is not None else ()
         self.photos.intersection_update(point.name for point in points)
 
-    def show(self, face=None):
+    def show(self, face=None, *, unassigned=False):
         """Display placed evidence for the selected catalogue face."""
         if self.browser is None:
             return
+        changed_face = self.face != face
         self.face = face
+        self.show_unassigned_pairs = unassigned
         state = self.window.project_state.view
         scans = tuple(scan.id for scan in state.scans.enabled()
                       if not self.photo_frame and scan.id in state.transforms
@@ -60,20 +73,63 @@ class ObjectSceneActions:
         scene = catalogue_scene(self.browser, scans, face, self.photos, on_pick=self.pick,
                                 on_context=self.context, on_region=self.select_photos, photo_frame=self.photo_frame,
                                 fit=CameraFit.KEEP if same_scene and view.content.scans == scans else CameraFit.SCENE)
+        layout = self.browser.pairing
+        names = self._visible_pair_names()
+        if layout is not None and names is not None:
+            if self.pair_photo not in names or self.window.files.read_only:
+                self.pair_photo = None
+            scene = pair_scene(scene, layout, names, self.photos, self.pair_photo)
+        else:
+            self.pair_photo = None
         if same_scene and view.content.scans == scans:
             view.restyle(scene)
         else:
             view.show_focus(scene)
+        if changed_face and face is not None and layout is not None:
+            bounds = pair_view_bounds(layout, self.browser.objects.face(face).photo, minimum_half_mm=FOCUS_HALF_MM)
+            self._focus_pair_view(bounds)
+
+    def _focus_pair_view(self, bounds):
+        if bounds is not None:
+            centre, half_extent = bounds
+            self.window.view3d.focus_at(centre, half_extent=half_extent)
+
+    def _visible_pair_names(self):
+        if self.photo_frame or self.browser.pairing is None:
+            return None
+        if self.face is not None:
+            return tuple(self.browser.objects.face(self.face).photo)
+        if self.show_unassigned_pairs:
+            return tuple(name for name in self.browser.pairing.photo
+                         if self.browser.objects.face_of_photo(name) is None)
+        return None
+
+    def show_pair(self, name):
+        """Bring the chosen photo measurement and its sticker into view."""
+        layout = self.browser.pairing if self.browser is not None else None
+        if layout is None or name not in layout.photo:
+            return False
+        self.photo_frame = False
+        self.pair_photo = None
+        face = self.browser.objects.face_of_photo(name)
+        self.photos = {name}
+        self.show(face.id if face is not None else None, unassigned=face is None)
+        self._focus_pair_view(pair_view_bounds(layout, (name,)))
+        return True
 
     def pick(self, target):
         """Select the exact indicated plane's face or one photogrammetry point."""
+        if target.kind is ObjectTargetKind.STICKER:
+            if self.moving_face is None and self.pair_photo is not None:
+                self.pair_edits.link(self.browser, self.pair_photo, target.identity)
+            return
         face = self._target_face(target)
         if self.moving_face is not None:
             if face is not None:
                 self._move_face_to(face)
             return
         if target.kind is ObjectTargetKind.PHOTO:
-            self._set_photos(self.photos ^ {target.identity})
+            self._set_photos(self.photos ^ {target.identity}, clicked=target.identity)
         elif face is not None:
             self._select_face(face)
 
@@ -88,19 +144,29 @@ class ObjectSceneActions:
             return
         self.photo_frame = not self.browser.placed_photo
         if name is None:
-            self.show(self.face)
-        else:
+            self.show(self.face, unassigned=self.show_unassigned_pairs)
+        elif not self.show_pair(name):
             self._set_photos({name}, select_face=False)
 
-    def _set_photos(self, names, *, select_face=True):
+    def _set_photos(self, names, *, select_face=True, clicked=None):
         self.photos = names
+        available = self._visible_pair_names()
+        if clicked is not None and available is not None and clicked in available:
+            self.pair_photo = clicked
+            self.photos = {clicked}
+        else:
+            self.pair_photo = None
         source = self._photo_source()
         if source is not None and select_face:
             self._select_face(source)
         else:
-            self.show(self.face)
-        message = (f"{len(names)} photogrammetry points selected · right-click a face to move them there"
-                   if names else "Click or drag with the selection modifier to select photogrammetry points.")
+            self.show(self.face, unassigned=self.show_unassigned_pairs)
+        if self.pair_photo is not None:
+            message = "Click a hollow sticker to pair it, or right-click a face to move the photo point there."
+        elif names:
+            message = f"{len(names)} photogrammetry points selected · right-click a face to move them there"
+        else:
+            message = "Click or drag with the selection modifier to select photogrammetry points."
         self.window.status(message, workspace="register")
 
     def _photo_source(self):
@@ -114,6 +180,8 @@ class ObjectSceneActions:
             return target.identity
         if target.kind is ObjectTargetKind.MARK:
             return self.browser.mark_links.get(target.identity)
+        if target.kind is not ObjectTargetKind.PHOTO:
+            return None
         face = self.browser.objects.face_of_photo(target.identity)
         return face.id if face is not None else None
 
@@ -129,6 +197,8 @@ class ObjectSceneActions:
         elif face is not None:
             commands.append(("Move this face to the object I click next", self._guard(partial(self._start_move, face))
                              if not self.window.files.read_only else None))
+        if target.kind is ObjectTargetKind.PHOTO:
+            commands.extend(self.pair_edits.commands(self.browser, target.identity))
         if target.kind is ObjectTargetKind.MARK:
             guide = next((guide for guide in self.browser.guides if guide.key == target.identity), None)
             if guide is not None:
@@ -227,6 +297,10 @@ class ObjectSceneActions:
         if self.moving_face is not None:
             self.moving_face = None
             self.window.status("Face move cancelled.", workspace="register")
+        elif self.pair_photo is not None:
+            self.pair_photo = None
+            self.show(self.face, unassigned=self.show_unassigned_pairs)
+            self.window.status("Sticker pairing cancelled.", workspace="register")
 
     def _move_face_to(self, destination):
         browser, face = self.moving_face

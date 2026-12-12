@@ -54,7 +54,7 @@ def catalogue(qtbot, objects_root):
 def test_paired_stickers_show_a_link_without_saving(catalogue):
     window, objects = catalogue
 
-    assert "Mark planes in 1 scan" in objects.items["face", "front"].text(1)
+    assert "Mark planes in 1 scan" in objects.items["face", "front"].toolTip(1)
     assert not load_objects(window.project_state.view.root).face("front").sources
 
 
@@ -86,7 +86,7 @@ def test_removing_an_automatic_link_survives_a_catalogue_reload(qtbot, catalogue
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Remove from Frame › Front")
     wait_for_result(qtbot, lambda: objects.reads.worker is None)
 
-    assert "No Mark plane · click one in 3D" in objects.items["face", "front"].text(1)
+    assert "No Mark plane · click one in 3D" in objects.items["face", "front"].toolTip(1)
 
 
 def test_undo_restores_an_automatic_link(qtbot, catalogue):
@@ -97,7 +97,7 @@ def test_undo_restores_an_automatic_link(qtbot, catalogue):
     window.edit_history.action.trigger()
     wait_for_result(qtbot, lambda: objects.reads.worker is None)
 
-    assert "Mark planes in 1 scan" in objects.items["face", "front"].text(1)
+    assert "Mark planes in 1 scan" in objects.items["face", "front"].toolTip(1)
 
 
 @pytest.fixture

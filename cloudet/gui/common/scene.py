@@ -339,10 +339,10 @@ class Scene:
             high = np.maximum(high, bounds[:, 1])
         self.plotter.reset_camera(bounds=tuple(np.column_stack((low, high)).ravel()), render=False)
 
-    def focus_at(self, point):
+    def focus_at(self, point, half_extent=FOCUS_HALF_MM):
         """Fit the camera around a point without replacing any actors."""
         point = np.asarray(point, float)
-        low, high = point - FOCUS_HALF_MM, point + FOCUS_HALF_MM
+        low, high = point - half_extent, point + half_extent
         bounds = tuple(np.column_stack((low, high)).ravel())
         self.plotter.reset_camera(bounds=bounds, render=False)
         self.foreground.reset_clipping()

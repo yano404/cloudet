@@ -37,6 +37,7 @@ from cloudet.data.scans import load_scans, scans_path
 from cloudet.data.settings import load_settings
 from cloudet.register.assign import assign_mark_planes, mark_links
 from cloudet.register.mark_guides import read_mark_guides
+from cloudet.register.match_layout import MatchLayout, match_layout
 from cloudet.register.object_inputs_view import photogrammetry_similarity, read_mark_surfaces
 from cloudet.register.plane_levels import level_proposals
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
@@ -218,6 +219,7 @@ class ObjectsBrowser:
     guides: tuple
     mark_links: dict
     placed_photo: dict
+    pairing: MatchLayout | None
 
 
 def _file_version(path: Path) -> FileVersion | None:
@@ -324,4 +326,5 @@ def _read_objects_browser(root, objects, catalog, scans, versions, previous):
                                  near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
                                  proposals=proposals)
     return ObjectsBrowser(root, tree, summary, objects, photo, markers, matches, references,
-                          reference_error, scans, versions, surfaces, guides, links, placed_photo)
+                          reference_error, scans, versions, surfaces, guides, links, placed_photo,
+                          match_layout(photo, markers, matches, transforms, similarity))
