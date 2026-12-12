@@ -117,7 +117,7 @@ class MeasurePage(QWidget):
         }
         for key, widget in panes.items():
             docks.add(key, PANE_TITLES["measure"][key], widget,
-                      scroll=key in {"measure_card", "measure_review"},
+                      scroll=key in {"measure_card", "measure_residuals", "measure_review"},
                       workspace="measure")
             self.window.view_controls.add_dock(key)
 
@@ -337,6 +337,7 @@ class MeasurePage(QWidget):
             self.window.dockset.docks[name].setVisible(name in names)
         self.window.view_controls.select("measure", available=names)
         if stage is MeasureStage.INSPECT:
+            self.window.dock_layout.expand_visible_splits()
             self.inspection.enter()
         if self.faces.selection is not None:
             self.faces.select(*self.faces.selection)

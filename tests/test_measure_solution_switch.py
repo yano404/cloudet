@@ -12,7 +12,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.register.solution_store import rename_solution, use_in_measure
 from register_testbed import open_window
-from survey_testbed import opposing_scans_project
+from survey_testbed import fixed_adjustment, opposing_scans_project
 
 
 pytestmark = pytest.mark.rendering
@@ -24,6 +24,8 @@ def measured(tmp_path, qtbot):
     use_in_measure(tmp_path, "s0001")
     rename_solution(tmp_path, "s0001", "Reference")
     rename_solution(tmp_path, "s0002", "Revised")
+    fixed_adjustment(tmp_path, "third", name="s0003", translations={"scan": (0, 0, 0), "other": (2, 0, 0)})
+    rename_solution(tmp_path, "s0003", "Third")
     run_survey(tmp_path)
     record = load_active_survey(tmp_path)
     choices = {choice.identity: choice for choice in available_geometry(record, {})}
@@ -38,12 +40,16 @@ def measured(tmp_path, qtbot):
         yield window, tmp_path, saved
 
 
-def _select(window, qtbot, solution, identity):
+def _choose(window, solution):
     window.set_workspace("register")
     solutions = window.register_panes.solutions_tab
     window.register_panes.tabs.setCurrentWidget(solutions.page)
     solutions.radios[solution].click()
     window.set_workspace("measure")
+
+
+def _select(window, qtbot, solution, identity):
+    _choose(window, solution)
     page = window.measure_page
     qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == identity,
                     timeout=15_000)
@@ -157,3 +163,31 @@ def test_new_findings_open_inspect_for_the_selected_solution(measured, qtbot, mo
 
     qtbot.waitUntil(lambda: page.stage is MeasureStage.INSPECT)
     assert page.inspection.target.issue == issue
+
+
+def test_a_second_switch_uses_the_last_displayed_result(measured, qtbot, monkeypatch):
+    window, _, _ = measured
+    page = window.measure_page
+    started, release = Event(), Event()
+    refit = face_details.refit_after_switch
+
+    def hold_second(project, identity, previous, **arguments):
+        if identity == "second":
+            started.set()
+            assert release.wait(10)
+            return None
+        return refit(project, identity, previous, **arguments)
+
+    monkeypatch.setattr(face_details, "refit_after_switch", hold_second)
+    try:
+        _choose(window, "s0002")
+        qtbot.waitUntil(started.is_set)
+        _choose(window, "s0003")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "third")
+    page.choose_stage(MeasureStage.BUILD)
+    comparison = page.assembly.build.comparison
+    qtbot.waitUntil(lambda: comparison.table.rowCount() > 1)
+
+    assert comparison.table.item(1, 3).text() == "+2000.0 µm"

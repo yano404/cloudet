@@ -43,12 +43,14 @@ def _assembly_recipe(location, *, optional):
         raise
 
 
-def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_face=None) -> SurveyRun:
+def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_face=None, cancelled=None) -> SurveyRun | None:
     """Measure one adjustment and publish the result under the caller's editing rights."""
     root = Path(project).resolve(strict=True)
     if not root.is_dir():
         raise InvalidMeasurement(f"project directory does not exist: {root}")
     with project_writer(root), capture_reads(include_missing=True) as records:
+        if cancelled is not None and cancelled():
+            return None
         selected = root / SURVEY_RECIPE if recipe_path is None else Path(recipe_path)
         location = RecipeLocation.capture(selected)
         recipe = _assembly_recipe(location, optional=recipe_path is None)
@@ -58,12 +60,16 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
             if objects is None:
                 raise InvalidMeasurement("Create objects and faces before loading this recipe.")
             recipe = scoped_face_recipe(recipe, objects)
-        measured = measure_survey(root, solution=solution)
+        measured = measure_survey(root, solution=solution, cancelled=cancelled)
+        if measured is None or (cancelled is not None and cancelled()):
+            return None
         comparisons = compare_survey(measured)
         if required_face is not None and not any(face.face_id == required_face for face, _ in comparisons):
             raise InvalidMeasurement(f"no face {required_face!r}")
         assembly = build_survey(measured, recipe)
         reads = SurveyReadSet(root, records, location)
+        if cancelled is not None and cancelled():
+            return None
         saved = save_measure_results(root, measured, comparisons, assembly, reads)
     return SurveyRun(measured, comparisons, assembly, saved, reads)
 
@@ -100,7 +106,8 @@ def refit_after_switch(project, solution, previous=None, *, cancelled=lambda: Fa
         return None
     with project_writer(project):
         _require_active_adjustment(project, solution)
-        run_survey(project, recipe_path=recipe_path)
+        if run_survey(project, recipe_path=recipe_path, cancelled=cancelled) is None:
+            return None
         return load_active_survey(project)
 
 

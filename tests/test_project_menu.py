@@ -209,6 +209,9 @@ def test_reopens_a_pane_after_switching_projects(windows, tmp_path, monkeypatch,
 
     successor = windows.current
     assert successor.workspace == workspace
+    if workspace == "measure":
+        from cloudet.gui.measure.stages import MeasureStage
+        successor.measure_page.choose_stage(MeasureStage.INSPECT)
     successor.dockset.raise_(pane)
     dock = successor.dockset.docks[pane]
     assert dock.close()

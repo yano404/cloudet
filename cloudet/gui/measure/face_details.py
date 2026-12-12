@@ -36,7 +36,7 @@ class FaceDetails:
         self.retained = None
         self.selection = None
         self.map = self.map_target = None
-        self._last_adjustment = None
+        self._requested_adjustment = None
         self._switch_from = None
         self.card.review.clicked.connect(lambda: window.guard(self.open_review, workspace="measure"))
         self.card.assume.clicked.connect(lambda: window.guard(self.assume_error, workspace="measure"))
@@ -64,10 +64,12 @@ class FaceDetails:
         """Keep the old values while the newly chosen adjustment is being read."""
         view = self.project.view
         identity = view.adjustment_id
-        if identity != self._last_adjustment:
-            self._switch_from = (self._last_adjustment or view.previous_adjustment_id) if identity is not None else None
-            self._last_adjustment = identity
-            self.retained = self.record if self._switch_from is not None else None
+        if identity != self._requested_adjustment:
+            shown = self.record or self.retained
+            previous = shown.solution.identity if shown is not None else view.previous_adjustment_id
+            self._requested_adjustment = identity
+            self._switch_from = previous if identity is not None and identity != previous else None
+            self.retained = shown if self._switch_from is not None else None
             if self._switch_from is not None:
                 self.page.inspection.watch_solution_change()
             else:

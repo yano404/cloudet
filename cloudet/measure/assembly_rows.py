@@ -8,6 +8,7 @@ from cloudet.core.constants import (
     MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE, MICRORADIANS_PER_RADIAN,
 )
 from cloudet.measure.editable_recipe import operation_identity
+from cloudet.measure.frame import ALIGNED_LABELS
 from cloudet.measure.ops import CONSTRUCTION_BY_OP, RECIPE_OPERAND_KEYS
 
 
@@ -95,24 +96,36 @@ def _measurement_row(result, *, name=None, sources=None, nominal=False):
 
 def _centre_geometry_labels(shortcut):
     names = {}
-    suffixes = {"near": "near point", "far": "far point", "axis": "axis", "nominal": "nominal face", "midplane": "mid-plane"}
+    suffixes = {"near": "near point", "far": "far point", "axis": "axis",
+                "nominal": "nominal face", "midplane": "mid-plane", "centre": "centre", "size": "width"}
     for axis in shortcut["axes"]:
-        label = f"{shortcut['object']} {axis['axis']}"
+        letter = axis["axis"]
+        label = f"{shortcut['object']} {letter}"
         for identity in axis.get("operations", ()):
             suffix = identity.rsplit(":", 1)[-1]
             if suffix in suffixes:
                 names[identity] = f"{label} {suffixes[suffix]}"
+        if axis.get("center"):
+            names[axis["center"]] = f"{shortcut['object']} centre {letter}"
+        if axis.get("size"):
+            names[axis["size"]] = f"{shortcut['object']} width {letter}"
+    for identity in shortcut.get("operations", ()):
+        if identity.endswith(":midplane"):
+            axis = identity.rsplit(":", 2)[-2]
+            names[identity] = f"{shortcut['object']} {axis} mid-plane"
+    if "center" in shortcut:
+        names[shortcut["center"]] = f"{shortcut['object']} centre"
     return names
 
 
-def _centre_rows(shortcut, points, measures, frame):
+def _centre_rows(shortcut, points, measures, frame, names):
     hidden = set(shortcut.get("operations", ())) - {shortcut.get("center")}
     rows = []
     has_centre = shortcut.get("center") in points
     for axis in shortcut["axes"]:
         letter = axis["axis"]
         quantity = f"{shortcut['object']} centre {letter}"
-        origin = tuple(axis["from"])
+        origin = tuple(names.get(identity, label) for identity, label in zip(axis["faces"], axis["from"]))
         point = points.get(axis.get("center"))
         nominal = "nominal_offset_mm" in axis
         if not has_centre and point is None:
@@ -132,6 +145,21 @@ def _centre_rows(shortcut, points, measures, frame):
     return rows, hidden
 
 
+def _quantity_names(body, recipe):
+    names = dict(ALIGNED_LABELS)
+    for identity, face in body["faces"].items():
+        owner = face.get("object")
+        names[identity] = f"{owner[1]} › {face['name']}" if owner else face["name"]
+    names.update((alias, names[spec["face_id"]]) for alias, spec in recipe.get("faces", {}).items()
+                 if spec.get("face_id") in names)
+    for step in (*recipe.get("construct", ()), *recipe.get("measures", ())):
+        if step.get("label"):
+            names[step["id"]] = step["label"]
+    for shortcut in recipe.get("centre_sizes", {}).values():
+        names.update(_centre_geometry_labels(shortcut))
+    return names
+
+
 def assembly_rows(record, *, include_helpers=False, solution_label=None):
     """Present the saved assembly without re-evaluating a construction or a covariance."""
     if record is None or not record.is_current:
@@ -142,17 +170,9 @@ def assembly_rows(record, *, include_helpers=False, solution_label=None):
     estimates = {row["id"]: row for row in assembly["measurements"]}
     rows = []
     hidden = set()
-    names = {}
-    for alias, spec in recipe.get("faces", {}).items():
-        face = record.body["faces"].get(spec.get("face_id"))
-        if face is not None:
-            owner = face.get("object")
-            names[alias] = f"{owner[1]} › {face['name']}" if owner else face["name"]
+    names = _quantity_names(record.body, recipe)
     for shortcut in recipe.get("centre_sizes", {}).values():
-        names.update(_centre_geometry_labels(shortcut))
-        if "center" in shortcut:
-            names[shortcut["center"]] = f"{shortcut['object']} centre"
-        centres, used = _centre_rows(shortcut, assembly["points"], estimates, frame)
+        centres, used = _centre_rows(shortcut, assembly["points"], estimates, frame, names)
         rows.extend(centres)
         hidden.update(used)
         names.update((row.identity, row.name) for row in centres if row.kind == "centre" and row.values)

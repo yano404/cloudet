@@ -14,7 +14,8 @@ from cloudet.measure.survey_workflow import run_survey
 class FaceSearch(QObject):
     """Use the window's work lanes to find faces and update their scene."""
 
-    found = Signal(object, str, object)
+    found = Signal(object, str, object, object)
+    fitting = Signal(object)
 
     def __init__(self, page):
         super().__init__(page)
@@ -24,6 +25,7 @@ class FaceSearch(QObject):
         self.previews = {}
         self.adjustment = None
         self.found.connect(self._preview, Qt.QueuedConnection)
+        self.fitting.connect(self._show_fitting, Qt.QueuedConnection)
         queue = self.window.job_queue
         self.reads = queue.latest(
             JobPurpose.REQUEST, lambda inputs: lambda _cancelled: read_face_guides(inputs.selection[0]),
@@ -32,7 +34,7 @@ class FaceSearch(QObject):
         self.work = queue.latest(
             JobPurpose.REQUEST, self._search, self._done,
             current=lambda inputs: self.window.project_state.accepts(inputs),
-            finished=lambda _inputs: self.page.update_face_stage(), label=lambda _inputs: "Finding faces",
+            finished=self._finished, label=lambda _inputs: "Finding faces",
             reports_progress=lambda _inputs: True,
         )
 
@@ -69,7 +71,7 @@ class FaceSearch(QObject):
         """Stop after the current read or face, keeping the saved acquisition."""
         self.work.cancel(stop_running=True)
         self.previews.clear()
-        self.window.status("Stopping the face search …", workspace="measure")
+        self.window.status("Stopping … any saved scan regions are kept.", workspace="measure")
         self.page.refresh_face_guides()
 
     def _search(self, request):
@@ -77,13 +79,23 @@ class FaceSearch(QObject):
             root = request.selection[0]
             acquisition = find_faces(root, cancelled=cancelled, progress=progress, found=partial(self.found.emit, request))
             if acquisition is not None and not cancelled():
-                run_survey(root)
+                self.fitting.emit(request)
+                run_survey(root, cancelled=cancelled)
             return acquisition
         return calculate
 
-    def _preview(self, request, identity, result):
+    def _show_fitting(self, request):
         if self.work.wanted is request and self.window.project_state.accepts(request):
-            self.previews[identity] = result
+            self.window.status("Scan regions saved. Fitting faces …", workspace="measure")
+
+    def _finished(self, request):
+        if self.work.wanted is None and self.window.project_state.accepts(request):
+            self.refresh()
+        self.page.update_face_stage()
+
+    def _preview(self, request, identity, result, outlines):
+        if self.work.wanted is request and self.window.project_state.accepts(request):
+            self.previews[identity] = result, outlines
             self.page.refresh_face_guides()
 
     def _done(self, _request, worker):
@@ -115,5 +127,14 @@ class FaceSearch(QObject):
     def result(self, identity):
         """Return the latest available found information for one object face."""
         if identity in self.previews:
-            return self.previews[identity]
+            return self.previews[identity][0]
         return self.guides.acquired.faces.get(identity) if self.guides.acquired is not None else None
+
+    def outlines(self, identity, shown):
+        """Return the completed regions while the final fits are still running."""
+        result, outlines = self.previews.get(identity, (None, {}))
+        if result is None:
+            return ()
+        marks = {source.mark_key for source in result.sources if source.kind == "mark"}
+        return (*[points for scan, points in outlines.items() if scan in shown],
+                *[guide.outline for guide in self.guides.marks if guide.scan in shown and guide.key in marks])

@@ -139,3 +139,13 @@ def test_changing_a_search_rule_invalidates_the_cached_fit(tmp_path):
     save_settings(tmp_path, replace(settings, rules=replace(settings.rules, pick_same_face_mm=4.)))
 
     assert load_active_survey(tmp_path).outdated_inputs == ("settings.json",)
+
+
+def test_preview_covers_acquired_points_outside_photo_extent(tmp_path):
+    photogrammetry_search_project(tmp_path)
+    outlines = {}
+    find_faces(tmp_path, cancelled=lambda: False, progress=lambda *_: None,
+               found=lambda _, _face, regions: outlines.update(regions))
+
+    assert outlines.keys() == {"first", "second"}
+    assert all(np.ptp(points[:, 0]) > 90 for points in outlines.values())

@@ -35,6 +35,7 @@ class FaceReview(QWidget):
             window.guard, self._colour, lambda: window.preferences.view.base_point_size, lambda: None,
             own_canvas=window.lifetime.views.callback, actions=self.commands, focus_changed=self.choose,
         )
+        self.view.arrange(side=True)
         self.view.controls.map_combo.setItemText(0, "sources")
         self.view.controls.map_combo.setToolTip("Show where the sources are, or their heights relative to the fitted face.")
         self.contents.addWidget(self.view.widget, 1)

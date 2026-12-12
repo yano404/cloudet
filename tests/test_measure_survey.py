@@ -371,3 +371,15 @@ def test_refitting_a_survey_uses_its_selected_recipe(linked_recipe):
 
     assert after.body["assembly"]["recipe"] == before.body["assembly"]["recipe"]
     assert after.is_current
+
+
+def test_cancelling_between_faces_keeps_the_previous_result(tmp_path):
+    from survey_testbed import opposing_faces_project
+
+    opposing_faces_project(tmp_path)
+    saved = run_survey(tmp_path).saved
+    previous = saved.read_bytes()
+    requests = iter((False, False, True))
+
+    assert run_survey(tmp_path, cancelled=lambda: next(requests)) is None
+    assert saved.read_bytes() == previous

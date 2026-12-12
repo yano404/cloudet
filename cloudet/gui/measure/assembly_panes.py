@@ -21,6 +21,21 @@ def _standard_error(values, units):
     return " / ".join(f"{value:.1f} {unit}" for value, unit in zip(values, units)) if values else "—"
 
 
+def _requirement_note(requirement):
+    scope = requirement.get("scope")
+    limit = requirement.get("limit_um")
+    basis = {
+        "one_scan": "within one scan",
+        "across_scans": "across scans",
+        "scan_and_photogrammetry": "scan and photogrammetry",
+    }
+    if limit is not None:
+        return f"Limit: {limit:g} µm ({basis[scope]})."
+    if scope == "photogrammetry_only":
+        return "No scan limit: this dimension uses photogrammetry only."
+    return ""
+
+
 class AssemblyTable(QTableWidget):
     """Show a table of read-only values in their measured coordinate frame."""
 
@@ -39,7 +54,7 @@ class AssemblyTable(QTableWidget):
         self.cellClicked.connect(self._toggle_export)
         self.rows = ()
 
-    def fill(self, rows, assumed_visible, marked=(), approved=(), *, retained=False):
+    def fill(self, rows, assumed_visible, marked, requirements, *, retained=False):
         """Show values and standard errors already expressed in physical units."""
         selected = self.rows[self.currentRow()].identity if 0 <= self.currentRow() < len(self.rows) else None
         self.rows = tuple(rows)
@@ -48,7 +63,7 @@ class AssemblyTable(QTableWidget):
         self.setRowCount(len(self.rows))
         self.setCurrentCell(-1, -1)
         for index, row in enumerate(self.rows):
-            self._write_row(row, index, row.identity in marked, row.identity in approved, retained)
+            self._write_row(row, index, row.identity in marked, requirements.get(row.identity, {}), retained)
             if row.identity == selected:
                 self.setCurrentCell(index, 0)
         self.blockSignals(False)
@@ -56,18 +71,19 @@ class AssemblyTable(QTableWidget):
         self.setToolTip("Hover a 1σ value for all retained components, including assumed error."
                         if assumed_visible else "")
 
-    def _write_row(self, row, index, marked, approved, retained):
+    def _write_row(self, row, index, marked, requirement, retained):
         value = f"{_values(row.values)} {row.unit}" if row.values else row.warning or "Cannot compute"
         if row.nominal:
             value += " · nominal"
         components = ("combined", "connection", "fit", "photogrammetry")
         errors = [_standard_error(row.uncertainty.get(name), row.sigma_units) for name in components]
-        if approved:
+        if requirement.get("status") == "meets":
             value += " ✓"
         export = ("☑" if marked else "☐") if row.values else ""
         values = (export, row.name, ", ".join(row.sources), value, *errors, row.relative_to)
-        tip = "\n".join(f"{name.replace('_', ' ')}: {_standard_error(part, row.sigma_units)}"
-                        for name, part in row.uncertainty.items())
+        components_tip = (f"{name.replace('_', ' ')}: {_standard_error(part, row.sigma_units)}"
+                          for name, part in row.uncertainty.items())
+        tip = "\n".join(line for line in (*components_tip, _requirement_note(requirement)) if line)
         for column, text in enumerate(values):
             item = QTableWidgetItem(text)
             item.setTextAlignment(Qt.AlignVCenter | (Qt.AlignRight if 3 <= column <= 7 else Qt.AlignLeft))
@@ -123,7 +139,7 @@ class BuildPane(QWidget):
         self.warning.setWordWrap(True)
         layout.addWidget(self.warning)
 
-    def present(self, record, rows, *, editable, marked, approved, retained=False):
+    def present(self, record, rows, *, editable, marked, requirements, retained=False):
         """Present the measures and constructions of the adopted result."""
         current = record is not None and record.is_current
         self.fit.setVisible(not current and not retained)
@@ -139,7 +155,7 @@ class BuildPane(QWidget):
         if warnings:
             self.warning.setText(warnings[0] if len(warnings) == 1 else f"{len(warnings)} assembly warnings (hover for details)")
             self.warning.setToolTip("\n".join(warnings))
-        self.table.fill(rows, any("assumed_error" in row.uncertainty for row in rows), marked, approved, retained=retained)
+        self.table.fill(rows, any("assumed_error" in row.uncertainty for row in rows), marked, requirements, retained=retained)
 
     def show_comparison(self, active):
         """Show the chosen saved result alongside the active one."""
@@ -167,11 +183,11 @@ class DimensionsPane(QWidget):
         self.table = AssemblyTable()
         layout.addWidget(self.table, 1)
 
-    def present(self, record, rows, marked=(), approved=(), *, retained=False):
+    def present(self, record, rows, marked, requirements, *, retained=False):
         """Show only the measured distances and angles."""
         dimensions = [row for row in rows if row.measurement]
         self.table.fill(dimensions, any("assumed_error" in row.uncertainty for row in dimensions),
-                        marked, approved, retained=retained)
+                        marked, requirements, retained=retained)
         self.heading.setText("Measured distances and angles" if dimensions else "Choose a measurement in Build.")
         self.export.setEnabled(bool(marked) and record is not None and record.is_current)
         aligned = bool(record is not None and record.body["assembly"].get("aligned"))

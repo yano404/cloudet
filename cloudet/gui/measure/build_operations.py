@@ -3,6 +3,8 @@
 from dataclasses import replace
 from functools import partial
 
+import numpy as np
+
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QDialog, QMenu, QMessageBox
 
@@ -52,8 +54,8 @@ class BuildOperations:
         self.shapes = {}
         self.marked, self.hidden = set(), set()
         self.focus = None
-        self.approved = set()
-        self.width_axes = {}
+        self.requirements = {}
+        self.width_labels = {}
         self.actions.begin.connect(lambda command: self._guard(partial(self.begin, command)))
         self.actions.apply.connect(lambda: self._guard(self.apply))
         self.actions.cancel.connect(self.cancel)
@@ -97,10 +99,8 @@ class BuildOperations:
         self.rows = assembly_rows(record or retained, solution_label=name)
         recipe = recipe_from_result(record)
         self.shapes = built_shapes(record, recipe, [row.identity for row in self.rows])
-        self.width_axes = {axis["size"]: index for shortcut in recipe.get("centre_sizes", {}).values()
-                           for index, axis in enumerate(shortcut["axes"]) if axis.get("size")}
-        requirements = measure_requirements(record, self.rows)
-        self.approved = {name for name, value in requirements.items() if value["status"] == "meets"}
+        self.width_labels = self._width_positions(recipe)
+        self.requirements = measure_requirements(record, self.rows)
         if record is not None and record.is_current:
             identities = set(self.shapes)
             self.marked.intersection_update(identities)
@@ -171,9 +171,9 @@ class BuildOperations:
         choices = self._geometry()
         editable = not self.window.files.read_only
         self.actions.set_available(choices, editable=editable, can_align={"point", "line"} <= {item.kind for item in choices})
-        self.build.present(self.record, self.rows, editable=editable, marked=self.marked, approved=self.approved,
+        self.build.present(self.record, self.rows, editable=editable, marked=self.marked, requirements=self.requirements,
                            retained=self.retained)
-        self.dimensions.present(self.record, self.rows, self.marked, self.approved, retained=self.retained)
+        self.dimensions.present(self.record, self.rows, self.marked, self.requirements, retained=self.retained)
 
     def _object_choices(self, geometry):
         if self.owner is None:
@@ -306,6 +306,16 @@ class BuildOperations:
         if self.window.dialogs.run(dialog) == QDialog.Accepted:
             self._save(add_centre_sizes(recipe, owner.id, owner.name, dialog.pairs()))
 
+    def _width_positions(self, recipe):
+        positions = {}
+        for shortcut in recipe.get("centre_sizes", {}).values():
+            axes = {axis["size"]: index for index, axis in enumerate(shortcut["axes"])
+                    if axis.get("size") in self.shapes}
+            if axes:
+                anchor = np.mean([self.shapes[identity].anchor for identity in axes], axis=0)
+                positions.update((identity, (index, anchor)) for identity, index in axes.items())
+        return positions
+
     def scene(self, display):
         """Add built geometry, its export marks and the current preview to 3D."""
         scene = BuildScene(display)
@@ -317,8 +327,9 @@ class BuildOperations:
                 errors = row.uncertainty.get("combined")
                 sigma = (errors[0], row.sigma_units[0]) if errors else None
                 scene.shape(identity, row.name, self.shapes[identity], selected=identity == self.focus,
-                            marked=identity in self.marked, sigma=sigma, approved=identity in self.approved,
-                            width_axis=self.width_axes.get(identity),
+                            marked=identity in self.marked, sigma=sigma,
+                            approved=self.requirements.get(identity, {}).get("status") == "meets",
+                            width_label=self.width_labels.get(identity),
                             selectable=self.draft is None or (
                                 self.draft.command != "centre" and self.shapes[identity].kind in self.draft.possible_kinds()),
                             exportable=self.draft is None)

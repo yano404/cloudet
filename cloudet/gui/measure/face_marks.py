@@ -67,8 +67,9 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
         polygons = [source["outline_xyz_mm"] for source in sources if "outline_xyz_mm" in source]
         chart = value.get("chart") if sources else None
         photo = {name: photos[name] for name in face.photo if name in photos and name not in face.excluded_photo}
-        drawn = search.result(identity)
-        fitted = bool(polygons) or (drawn is not None and bool(drawn.sources))
+        if preview := search.outlines(identity, shown):
+            polygons = preview
+        fitted = bool(polygons)
         if not polygons and len(photo) > 1:
             polygons = [outline(np.array(list(photo.values())))]
         stroke, fill, clicks = _add_face_region(identity, title, polygons, colour, active, to_display, fitted=fitted)

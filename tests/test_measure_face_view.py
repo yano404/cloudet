@@ -339,3 +339,19 @@ def test_undo_restores_the_fit_scope(inspected_region, qtbot):
     qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
 
     assert load_objects(root).face("front").decisions.scope is None
+
+
+def test_saved_build_tabs_do_not_hide_the_inspection_plots(fitted, qtbot):
+    window, _, _ = fitted
+    page = window.measure_page
+    docks = window.dockset.docks
+    residuals, review = docks["measure_residuals"], docks["measure_review"]
+    window.tabifyDockWidget(residuals, review)
+    window.dockset.settings().setValue("layout/measure", window.saveState(3))
+    window.dock_layout.restore()
+
+    page.choose_stage(MeasureStage.INSPECT)
+    qtbot.waitUntil(lambda: page.faces.map is not None)
+
+    assert review not in window.tabifiedDockWidgets(residuals)
+    assert residuals.isVisible() and review.isVisible()

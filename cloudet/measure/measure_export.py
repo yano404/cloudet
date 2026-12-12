@@ -4,7 +4,7 @@ from pathlib import Path
 
 import cloudet
 from cloudet.data.registration_files import ACTIVE_SOLUTION
-from cloudet.data.exports import check_export_destination, write_export
+from cloudet.data.exports import write_export_set
 from cloudet.data.files import project_reader
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
@@ -19,7 +19,7 @@ from cloudet.register.solution_store import solution_label, solution_names
 
 
 ONE_SCAN_LIMIT_UM = 100.  # Maximum uncertainty of a distance measured within one scan.
-ACROSS_SCAN_LIMIT_UM = 200.  # Maximum uncertainty of a distance spanning scans in the photo frame.
+BETWEEN_SOURCES_LIMIT_UM = 200.  # Maximum uncertainty across scans or between a scan and photogrammetry.
 
 
 def _solution(project, record):
@@ -70,21 +70,18 @@ class _MeasurementCoverage:
             elif name in self.operations:
                 step = self.operations[name]
                 pending.extend(step[key] for key in RECIPE_OPERAND_KEYS if key in step)
-        if len(scans) == 1 and not photo:
-            return "one_scan"
-        if len(scans) > 1:
-            return "across_scans"
-        if scans and photo:
+        if not scans:
+            return "photogrammetry_only" if photo else "unknown"
+        if photo:
             return "scan_and_photogrammetry"
-        return "photogrammetry_only" if photo else "unknown"
+        return "one_scan" if len(scans) == 1 else "across_scans"
 
 
-def _requirement(row, scope, measured_frame):
+def _requirement(row, scope):
     if row.kind != "distance":
         return {"status": "not_applicable"}
-    limit = ONE_SCAN_LIMIT_UM if scope == "one_scan" else (
-        ACROSS_SCAN_LIMIT_UM if scope == "across_scans" and measured_frame == "photogrammetry" else None
-    )
+    limit = {"one_scan": ONE_SCAN_LIMIT_UM, "across_scans": BETWEEN_SOURCES_LIMIT_UM,
+             "scan_and_photogrammetry": BETWEEN_SOURCES_LIMIT_UM}.get(scope)
     if limit is None:
         return {"scope": scope, "status": "not_evaluated"}
     sigma = row.uncertainty.get("combined")
@@ -127,7 +124,7 @@ def measure_requirements(record, rows):
     if record is None or not record.is_current:
         return {}
     coverage = _MeasurementCoverage(record.body)
-    return {row.identity: _requirement(row, coverage.scope(row.identity), record.body["frame"])
+    return {row.identity: _requirement(row, coverage.scope(row.identity))
             for row in rows if row.measurement}
 
 
@@ -201,13 +198,9 @@ def export_measure(project, destination, *, solution=ACTIVE_SOLUTION, chosen=Non
         if not record.is_current or (expected is not None and expected != record):
             raise InvalidMeasurement("The measured inputs changed. Measure the current faces and export again.")
         protected = tuple(root / entry["path"] for entry in record.inputs)
-        summary = geometry_summary_path(destination)
-        complete_target = check_export_destination(destination, "measure", root, protected)
-        summary_target = check_export_destination(summary, "geometry_summary", root, protected)
-        if summary_target == complete_target:
-            raise InvalidMeasurement("Choose different paths for the geometry and its summary.")
         rows = _selected_rows(record, chosen)
         body = _geometry_body(root, record, rows, aligned=aligned)
-        write_export(destination, "measure", body, project=root, protected=protected)
-        write_export(summary, "geometry_summary", _summary(body), project=root, protected=protected)
-        return Path(destination)
+    summary = geometry_summary_path(destination)
+    write_export_set(((destination, "measure", body), (summary, "geometry_summary", _summary(body))),
+                     project=root, protected=protected)
+    return Path(destination)

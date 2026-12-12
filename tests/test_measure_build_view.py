@@ -155,3 +155,22 @@ def test_dimensions_cannot_replace_reference_points(assembly, qtbot, monkeypatch
 
     assert target.read_bytes() == original
     assert "outside the project records" in window.status_message(workspace="measure")
+
+
+def test_tables_use_qualified_face_names(assembly, qtbot):
+    window, _ = assembly
+    _build(window, qtbot)
+    build = window.measure_page.assembly
+
+    for table in (build.build.table, build.dimensions.table):
+        origins = [table.item(row, 2).text() for row in range(table.rowCount())]
+        assert "Housing › Left, Housing › Right" in origins
+        assert all("centre:" not in label and "face:" not in label for label in origins)
+
+
+def test_the_width_tooltip_explains_the_scan_limit(assembly, qtbot):
+    window, _ = assembly
+    _build(window, qtbot)
+    table = window.measure_page.assembly.dimensions.table
+
+    assert "Limit: 100 µm (within one scan)." in table.item(0, 4).toolTip()

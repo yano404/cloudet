@@ -45,7 +45,10 @@ class Foreground:
             self.plotter.remove_actor(name, render=False)
 
     def labelled_mark(self, name, point, colour, label, symbol, radius, offset=None):
-        """Draw a fixed-size glyph with a label offset from its world position."""
+        """Draw a label and its optional fixed-size glyph."""
+        if symbol == "label":
+            self.label(f"{name}-label", point, label, offset or (0, 0))
+            return
         # Geometry bindings are only needed once a view draws these marks.
         from pyvista import Color, PolyData, lines_from_points
 

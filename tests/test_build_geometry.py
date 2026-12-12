@@ -10,6 +10,7 @@ from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.objects import Objects
+from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.build_geometry import construction_preview, match_measurement
 from cloudet.measure.centre_size_recipe import add_centre_sizes, opposite_face_pairs
 from cloudet.measure.editable_recipe import (
@@ -135,3 +136,18 @@ def test_aligned_export_keeps_the_survey_point(fitted):
 
     assert body["points"][name]["xyz"] != body["aligned"]["points"][name]["xyz"]
     assert body["solution"]["adjustment_id"] == record.solution.identity
+
+
+def test_centre_operands_show_their_purpose_in_each_table(tmp_path):
+    faces = _measured_box(tmp_path)
+    run_survey(tmp_path)
+    record = load_active_survey(tmp_path)
+    choices = available_geometry(record, {})
+    recipe = add_centre_sizes(recipe_from_result(record), "box", "Box", opposite_face_pairs(record, faces, choices))
+    save_survey_recipe(tmp_path, record, recipe)
+    run_survey(tmp_path)
+
+    record = load_active_survey(tmp_path)
+    for include_helpers in (False, True):
+        rows = {row.identity: row for row in assembly_rows(record, include_helpers=include_helpers)}
+        assert rows["centre:box:point"].sources == ("Box x mid-plane", "Box y mid-plane", "Box z mid-plane")

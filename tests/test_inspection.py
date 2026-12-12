@@ -140,3 +140,48 @@ def test_moving_the_measured_points_keeps_the_original_scan_rows(fitted_project)
     faces = {face.id: face for _, face in measured_faces(root, record.solution.identity, load_objects(root))}
     assert not faces["front"].sources
     np.testing.assert_array_equal(faces["other"].picks()[0].region, np.arange(2500))
+
+
+def test_pick_after_a_split_adds_vertices_to_the_fit(fitted_project):
+    from cloudet.data.object_faces import Source
+    from cloudet.data.object_storage import save_objects
+    from cloudet.register.object_source_edits import append_scan_source
+
+    root = fitted_project
+    extra = np.arange(2497, 2500)
+    objects = load_objects(root)
+    objects.face("front").sources = [Source("pick", "scan", region=np.arange(extra[0]))]
+    save_objects(root, objects)
+    run_survey(root)
+    original = load_active_survey(root)
+    separate_face(root, "front", original, rectangle_contains((-200., 0., -200., 200.)),
+                  expected_version=objects_version(root))
+
+    objects = load_objects(root)
+    append_scan_source(objects.face("front"), Source("pick", "scan", region=extra))
+    save_objects(root, objects)
+    effective = measured_faces(root, original.solution.identity, load_objects(root))[0][1]
+
+    assert np.isin(extra, effective.picks()[0].region).all()
+
+
+def test_same_acquisition_cannot_reclaim_points_moved_to_a_sibling(tmp_path):
+    from cloudet.measure.find_faces import find_faces
+    from survey_testbed import photogrammetry_search_project
+
+    root = tmp_path
+    photogrammetry_search_project(root)
+    find_faces(root, cancelled=lambda: False, progress=lambda *_: None)
+    run_survey(root)
+    before = load_active_survey(root)
+    edit = separate_face(root, "top", before, lambda uv: uv[:, 0] > 80,
+                         expected_version=objects_version(root))
+    objects = load_objects(root)
+    original = objects.face("top")
+    extra = objects.face(edit.created)
+    assert len(original.photo) == 4 and not extra.photo
+    measured = {face.id: face for _, face in measured_faces(root, before.solution.identity, objects)}
+
+    for part in extra.sources:
+        retained = measured["top"].picks(part.scan)[0].region
+        assert not np.intersect1d(retained, part.region).size

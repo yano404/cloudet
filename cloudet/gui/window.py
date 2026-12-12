@@ -182,9 +182,12 @@ class ProjectWindow(QMainWindow):
             "sizes": {"mark_browser": (380, None), "mark_face": (390, None), "mark_markers": (None, 0.30)},
         },
         "measure": {
+            "version": 4,
             "areas": {"left": ["measure_browser"], "right": ["measure_card"],
                       "bottom": ["measure_residuals", "measure_review", "measure_build", "measure_dimensions"]},
             "splits": (("measure_residuals", "measure_review", Qt.Horizontal),),
+            "tabs": (("measure_build", "measure_dimensions"),),
+            "width_groups": ({"measure_residuals": 260, "measure_review": 280},),
             "sizes": {"measure_browser": (300, None), "measure_card": (300, None), "measure_residuals": (None, 220)},
         },
     }

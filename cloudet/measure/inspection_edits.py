@@ -127,13 +127,12 @@ def separate_face(root, identity, record, contains, *, expected_version):
         title = f"{current.name} ({number})"
         split_marks = tuple(source.mark_key for source in effective.sources if source.kind == "mark")
         sibling = Face(title, title, direction=current.direction, sources=list(selected.sources),
-                       decisions=FaceDecisions(scope=selected.sources, scope_photo=selected.photogrammetry,
-                                               excluded_marks=split_marks, split_from=identity))
+                       decisions=FaceDecisions(excluded_marks=split_marks, split_from=identity))
         sibling = objects.add_face(sibling, None if owner is None else owner.id)
         for name in selected.photogrammetry:
             objects.move_photo(name, sibling.id)
         current.sources = list(remaining.sources)
-        current.decisions = replace(previous, scope=remaining.sources, scope_photo=remaining.photogrammetry,
+        current.decisions = replace(previous,
                                     excluded_marks=tuple(dict.fromkeys((*previous.excluded_marks, *split_marks))),
                                     approved=None)
         save_objects(root, objects)

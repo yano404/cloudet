@@ -9,6 +9,7 @@ from cloudet.data.files import json_digest
 from cloudet.data.object_faces import Source
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
+from cloudet.measure.face_point_claims import FacePointClaims
 from cloudet.measure.face_scope import restricted_face
 
 
@@ -28,11 +29,15 @@ def measured_faces(root, solution, objects, *, only=None, snapshot=None):
     if acquisition is None:
         return [(owner, restricted_face(root, face)) for owner, face in pairs]
     manual_marks = {source.mark_key for _, face in all_faces for source in face.sources if source.kind == "mark"}
-    return [(owner, restricted_face(root, _with_found_sources(face, acquisition.faces.get(face.id), manual_marks)))
+    claims = FacePointClaims()
+    for _, face in all_faces:
+        for source in face.picks():
+            claims.add(face.id, source.scan, source.region)
+    return [(owner, restricted_face(root, _with_found_sources(face, acquisition.faces.get(face.id), manual_marks, claims)))
             for owner, face in pairs]
 
 
-def _with_found_sources(face, result, manual_marks):
+def _with_found_sources(face, result, manual_marks, claims):
     if result is None or not result.sources:
         return face
     sources = list(face.sources)
@@ -46,12 +51,15 @@ def _with_found_sources(face, result, manual_marks):
             if source.mark_key not in manual_marks and scan not in picked:
                 sources.append(source)
         elif scan not in marked and scan not in found_marks:
+            available = claims.available(face.id, scan, source.region)
+            if not len(available):
+                continue
             if scan not in picked:
-                sources.append(source)
+                sources.append(replace(source, region=available))
             else:
                 index = picked[scan]
                 manual = sources[index]
                 if manual.region is not None:
-                    joined = np.union1d(manual.region, source.region)
+                    joined = np.union1d(manual.region, available)
                     sources[index] = Source("pick", scan, region=joined, refs=manual.refs)
     return replace(face, sources=sources)

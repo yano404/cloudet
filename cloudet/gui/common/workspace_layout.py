@@ -28,7 +28,7 @@ class WorkspaceLayout:
         saved = self.saved.get(self.workspace)
         if saved is None:
             saved = self.docks.settings().value(self._key)
-        if saved is None or not self.window.restoreState(saved, LAYOUT_VERSION):
+        if saved is None or not self.window.restoreState(saved, self._version):
             self._default()
         else:
             self._size_after_show = None
@@ -39,12 +39,22 @@ class WorkspaceLayout:
     def _key(self):
         return f"layout/{self.workspace}"
 
+    @property
+    def _version(self):
+        return self.defaults[self.workspace].get("version", LAYOUT_VERSION)
+
     def _default(self):
         size = self.window.size()
         layout = self.defaults[self.workspace]
         self.docks.arrange(layout)
         self.window.resize(size)
         self._size_after_show = None if self.window.isVisible() else layout
+
+    def expand_visible_splits(self):
+        """Size split panes only after the active stage reveals them."""
+        groups = self.defaults[self.workspace].get("width_groups")
+        if groups:
+            self.docks.expand_visible_splits(groups)
 
     def _finish_arrangement(self):
         self.docks.hide_other_workspaces(self.workspace)
@@ -55,7 +65,7 @@ class WorkspaceLayout:
         """Store the panes currently displayed, once they have been arranged."""
         if self._arranged:
             preferences = self.docks.settings()
-            state = self.window.saveState(LAYOUT_VERSION)
+            state = self.window.saveState(self._version)
             self.saved[self.workspace] = state
             preferences.setValue(self._key, state)
             preferences.sync()
@@ -63,7 +73,7 @@ class WorkspaceLayout:
     def capture(self):
         """Capture the active workspace and its layout for the replacement window."""
         if self._arranged:
-            return self.workspace, self.window.saveState(LAYOUT_VERSION)
+            return self.workspace, self.window.saveState(self._version)
         return None
 
     def reset(self):

@@ -16,7 +16,8 @@ ANGLE_RADIUS_MM = 50.  # Radius of the illustrated angle in the survey frame.
 ANGLE_SAMPLES = 28  # Keep the illustrated curve smooth during rotation.
 WIDTH_LABEL_OFFSET = 0.35  # Move a width dimension away from the centre, relative to its observation.
 EXPORT_MARK_OFFSET = np.array([.10, .10, .0]) * MARK_SCALE_MM  # Separate export marks from their geometry anchors.
-WIDTH_LABEL_ROWS = (-28, 9, 39)  # Stagger the three dimensions in screen pixels.
+WIDTH_LABEL_ROWS = (-40, -21, 20)  # Separate width labels around their common anchor.
+WIDTH_LABEL_RIGHT = 35  # Move the width labels past the centre marker in screen pixels.
 MARK_WIDTH = 2  # Outline width in screen pixels.
 ACTIVE_WIDTH = 4  # Make the chosen quantity distinct without moving the view.
 
@@ -41,13 +42,14 @@ class BuildScene:
             return vertices
         return None
 
-    def shape(self, identity, name, shape, *, selected=False, preview=False, marked=False, sigma=None, approved=False, width_axis=None,
-              selectable=True, exportable=True):
+    def shape(self, identity, name, shape, *, selected=False, preview=False, marked=False, sigma=None, approved=False,
+              width_label=None, selectable=True, exportable=True):
         """Add one construction and the click targets of its visible geometry."""
         colour = PREVIEW_COLOUR if preview else SELECTED_COLOUR if selected else GEOMETRY_COLOUR
         width = ACTIVE_WIDTH if selected or preview else MARK_WIDTH
         key = None if preview else ("quantity", identity)
         kind, centre = shape.kind, shape.anchor
+        width_axis = width_label[0] if width_label is not None else None
         if kind == "plane":
             vertices = plane_patch_corners(shape.value, center=centre, size_mm=MARK_SCALE_MM)
             target = self._draw_path(key, vertices, colour, width, closed=True)
@@ -66,9 +68,13 @@ class BuildScene:
             label += f" · {shape.amount:.3f} {shape.unit}{error}"
         if approved:
             label += " ✓"
-        offset = (11, WIDTH_LABEL_ROWS[width_axis]) if width_axis is not None else None
-        self.points.append(LabelledPoint(key, self.display(centre), colour, label, size=7, symbol="circle",
-                                         front=True, label_offset=offset))
+        if width_label is not None:
+            _, anchor = width_label
+            offset = (WIDTH_LABEL_RIGHT, WIDTH_LABEL_ROWS[width_axis])
+            self.points.append(LabelledPoint(("width value", identity), self.display(anchor), colour, label,
+                                             symbol="label", front=True, label_offset=offset))
+            label = ""
+        self.points.append(LabelledPoint(key, self.display(centre), colour, label, size=7, symbol="circle", front=True))
         if key is not None and selectable:
             self.targets.append(PickTarget(key, target, connected=kind != "point", filled=kind == "plane",
                                            priority={"point": 0, "plane": 2}.get(kind, 1), tooltip=name))

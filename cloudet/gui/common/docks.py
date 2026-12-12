@@ -96,18 +96,23 @@ class DockSet:
                  "bottom": Qt.BottomDockWidgetArea}
         splits = layout.get("splits", ())
         split_names = {second for _, second, _ in splits}
+        tab_groups = layout.get("tabs")
         for area, names in layout["areas"].items():
             docks = [self.docks[n] for n in names]
             for k, d in enumerate(docks):
                 d.setFloating(False)
                 self.window.addDockWidget(areas[area], d)
                 d.setVisible(True)
-                if k and names[k] not in split_names:
+                if tab_groups is None and k and names[k] not in split_names:
                     self.window.tabifyDockWidget(docks[0], d)
             if docks:
                 docks[0].raise_()
         for first, second, direction in splits:
             self.window.splitDockWidget(self.docks[first], self.docks[second], direction)
+        for first, *others in tab_groups or ():
+            for other in others:
+                self.window.tabifyDockWidget(self.docks[first], self.docks[other])
+            self.docks[first].raise_()
         self.apply_sizes(layout)
 
     def apply_sizes(self, layout: dict) -> None:
@@ -122,6 +127,20 @@ class DockSet:
                     height = bottom - top if bottom > top else self.window.contentsRect().height()
                     h = round(h * height)
                 self.window.resizeDocks([self.docks[name]], [h], Qt.Vertical)
+
+    def expand_visible_splits(self, groups):
+        """Give a newly exposed horizontal split room if Qt has collapsed one pane."""
+        self.window.layout().activate()
+        for group in groups:
+            docks = [self.docks[name] for name in group]
+            if not all(dock.isVisible() and not dock.isFloating()
+                       and self.window.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
+                       and not self.window.tabifiedDockWidgets(dock) for dock in docks):
+                continue
+            side_by_side = len({dock.geometry().x() for dock in docks}) == len(docks)
+            collapsed = any(dock.width() <= dock.minimumSizeHint().width() for dock in docks)
+            if side_by_side and collapsed:
+                self.window.resizeDocks(docks, list(group.values()), Qt.Horizontal)
 
     def names_of(self, workspace: str) -> list[str]:
         return [n for n in self.docks if self.workspace_of.get(n, "register") == workspace]

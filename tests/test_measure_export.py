@@ -1,15 +1,19 @@
 """Export recorded values with their uncertainty components and physical units."""
 
+from copy import deepcopy
+from dataclasses import replace
 import json
 
 import numpy as np
 import pytest
 
+from cloudet.data import exports
+
 from cloudet.cli import main
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
-from cloudet.measure.measure_export import export_measure
+from cloudet.measure.measure_export import export_choices, export_measure, measure_requirements
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from survey_testbed import opposing_faces_project
@@ -128,3 +132,70 @@ def test_geometry_summary_has_only_the_marked_dimensions(dimensions):
     summary = json.loads(destination.with_name("dimensions_summary.json").read_bytes())["body"]
     assert [value["name"] for value in summary["measures"]] == ["Housing width x"]
     assert not summary["points"]
+
+
+def test_a_failed_summary_leaves_the_export_pair_at_its_previous_version(dimensions, monkeypatch):
+    project, _, destination = dimensions
+    export_measure(project, destination)
+    summary = destination.with_name("dimensions_summary.json")
+    original = (destination.read_bytes(), summary.read_bytes())
+    write = exports.write_json_atomic
+
+    def fail_summary(path, body, **options):
+        if path.name == summary.name:
+            assert path.parent != summary.parent
+            assert destination.read_bytes() == original[0]
+            raise OSError("publication interrupted")
+        return write(path, body, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exports, "write_json_atomic", fail_summary)
+        with pytest.raises(OSError, match="publication interrupted"):
+            export_measure(project, destination, chosen=("raised",))
+
+    assert (destination.read_bytes(), summary.read_bytes()) == original
+    export_measure(project, destination, chosen=("raised",))
+    geometry, compact = (json.loads(path.read_bytes())["body"] for path in (destination, summary))
+    assert geometry["publication"] == compact["publication"]
+    assert set(compact["planes"]) == {"raised"}
+
+
+def test_replacing_the_second_export_restores_the_first_on_failure(dimensions, monkeypatch):
+    project, _, destination = dimensions
+    export_measure(project, destination)
+    summary = destination.with_name("dimensions_summary.json")
+    original = (destination.read_bytes(), summary.read_bytes())
+    publish = exports.publish_generation
+
+    def fail_second(staged):
+        first, second = staged
+        publish((first,))
+        assert destination.read_bytes() != original[0]
+        assert second[1] == summary
+        raise OSError("cannot replace summary")
+
+    monkeypatch.setattr(exports, "publish_generation", fail_second)
+    with pytest.raises(OSError, match="cannot replace summary"):
+        export_measure(project, destination, chosen=("raised",))
+
+    assert (destination.read_bytes(), summary.read_bytes()) == original
+
+
+@pytest.mark.parametrize(("source_scans", "scope", "limit"), [
+    (("scan",), "one_scan", 100),
+    (("scan", "other"), "across_scans", 200),
+    (("scan", None), "scan_and_photogrammetry", 200),
+    ((None,), "photogrammetry_only", None),
+])
+def test_the_distance_limit_depends_on_the_contributing_sources(dimensions, source_scans, scope, limit):
+    project, _, _ = dimensions
+    record = load_active_survey(project)
+    body = deepcopy(record.body)
+    for face in body["faces"].values():
+        face["sources"] = [{"scan": scan} for scan in source_scans]
+    record = replace(record, body=body)
+
+    requirement, = measure_requirements(record, export_choices(record)).values()
+
+    assert requirement["scope"] == scope
+    assert requirement.get("limit_um") == limit

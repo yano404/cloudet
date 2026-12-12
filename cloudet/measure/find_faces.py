@@ -14,6 +14,8 @@ from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
+from cloudet.measure.face_guides import MAX_OUTLINE_SAMPLES, outline
+from cloudet.measure.face_point_claims import FacePointClaims
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.photogrammetry_seed import MIN_ACQUIRED_POINTS, photogrammetry_seed
 from cloudet.measure.pick_surface import collect_connected_surface, surface_crops
@@ -73,24 +75,6 @@ def mark_links(objects, marks):
     return by_face, tuple(ambiguous)
 
 
-class _Claims:
-    """Prevent automatic searches from taking the same vertices for different faces."""
-
-    def __init__(self):
-        self.indices = defaultdict(dict)
-
-    def available(self, face, scan, rows):
-        occupied = [points for owner, points in self.indices[scan].items() if owner != face]
-        if not occupied:
-            return rows
-        return rows[~np.isin(rows, np.concatenate(occupied))]
-
-    def add(self, face, scan, rows):
-        if rows is not None:
-            current = self.indices[scan].get(face)
-            self.indices[scan][face] = rows if current is None else np.union1d(current, rows)
-
-
 def _mark_source(mark):
     return Source("mark", mark.scan, plane_id=mark.plane_id, plane=mark.plane, fingerprint=mark.fingerprint)
 
@@ -114,7 +98,7 @@ def _candidates(root, inputs, seed, crops):
             yield found
 
 
-def _find_points(root, inputs, seed, crops, excluded_scans, cancelled):
+def _find_points(root, inputs, seed, crops, excluded_scans, cancelled, preview):
     rules = inputs.settings.rules
     collected = {}
     for candidate in _candidates(root, inputs, seed, crops):
@@ -128,14 +112,22 @@ def _find_points(root, inputs, seed, crops, excluded_scans, cancelled):
             continue
         if not seed.agrees(grown, rules.pick_same_face_mm, rules.pick_angle_mrad):
             continue
-        regions = {grown.scan: grown.index, **{scan: region.index for scan, region in grown.regions.items()}}
-        for scan, rows in regions.items():
-            if scan not in excluded_scans and len(rows) >= MIN_ACQUIRED_POINTS:
-                collected[scan] = rows
+        regions = {grown.scan: grown, **grown.regions}
+        for scan, region in regions.items():
+            if scan in excluded_scans or len(region.index) < MIN_ACQUIRED_POINTS:
+                continue
+            collected[scan] = (region.index, (grown, region) if preview else None)
     return collected
 
 
-def _find_one(root, inputs, face, links, claims, crops, cancelled):
+def _preview_outline(region, available):
+    grown, scan_part = region
+    retained = np.flatnonzero(np.isin(scan_part.index, available))
+    samples = np.linspace(0, len(retained) - 1, min(len(retained), MAX_OUTLINE_SAMPLES), dtype=np.int64)
+    return outline(grown.to_world(*scan_part.uvh[retained[samples]].T))
+
+
+def _find_one(root, inputs, face, links, claims, crops, cancelled, preview):
     marks = tuple(_mark_source(link) for link in links)
     names = tuple(name for name in face.photo if name in inputs.acquisition.photos and name not in face.excluded_photo)
     stickers = tuple(sorted({name for mark in links for name in mark.photo if name in face.photo}))
@@ -143,16 +135,18 @@ def _find_one(root, inputs, face, links, claims, crops, cancelled):
         seed = photogrammetry_seed([inputs.acquisition.photos[name] for name in names])
     except InvalidMeasurement as error:
         reason = str(error) if not marks else ""
-        return AcquiredFace(marks, reason, stickers, names)
+        return AcquiredFace(marks, reason, stickers, names), {}
     marked_scans = {source.scan for source in (*face.sources, *marks) if source.kind == "mark"}
-    regions = _find_points(root, inputs, seed, crops, marked_scans, cancelled)
-    sources = []
-    for scan, rows in regions.items():
+    regions = _find_points(root, inputs, seed, crops, marked_scans, cancelled, preview)
+    sources, outlines = [], {}
+    for scan, (rows, region) in regions.items():
         available = claims.available(face.id, scan, rows)
         if len(available) >= MIN_ACQUIRED_POINTS:
             sources.append(Source("pick", scan, region=available))
+            if region is not None:
+                outlines[scan] = _preview_outline(region, available)
     reason = "" if marks or sources else ("taken by another face" if regions else "not found in any scan")
-    return AcquiredFace((*marks, *sources), reason, stickers, names)
+    return AcquiredFace((*marks, *sources), reason, stickers, names), outlines
 
 
 def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=False):
@@ -169,7 +163,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
                     face.stale for face in existing.faces.values()):
                 return existing
     links, notices = mark_links(inputs.objects, inputs.marks)
-    claims = _Claims()
+    claims = FacePointClaims()
     pairs = inputs.objects.faces()
     for _, face in pairs:
         sources = (*face.sources, *map(_mark_source, links[face.id]))
@@ -181,7 +175,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         if cancelled():
             return None
         try:
-            result = _find_one(root, inputs, face, links[face.id], claims, crops, cancelled)
+            result, outlines = _find_one(root, inputs, face, links[face.id], claims, crops, cancelled, found is not None)
             result = replace(result, inputs=inputs.acquisition.for_face(face))
         except InterruptedError:
             if cancelled():
@@ -190,7 +184,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         results[face.id] = result
         _claim_sources(claims, face.id, result.sources, inputs.mark_indices)
         if found is not None and not cancelled():
-            found(face.id, result)
+            found(face.id, result, outlines)
         progress(index, len(pairs))
     acquisition = FaceAcquisition(inputs.solution, results, notices)
     with project_writer(root):

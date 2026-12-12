@@ -252,7 +252,7 @@ def test_project_roundtrip(tmp_path):
         fit_summary={"plane": {"normal": [0, 0, 1], "d": 0, "status": "ok", "mad_sigma_mm": 0.031}},
     )
     save_manifest(
-        tmp_path, SourceInfo(path="/data/scan.ply", n_points=100_000), params, n_groups=1
+        tmp_path, SourceInfo(path="/data/scan.ply", n_points=100_000), params, n_planes=1
     )
 
     (g,), bad = scan_plane_files(tmp_path)
@@ -267,7 +267,6 @@ def test_project_roundtrip(tmp_path):
     assert m["source"]["n_points"] == 100_000
     assert m["detection"]["accumulate_threshold_mm"] == 2.5
 
-    # detection params are baked into the group json too
     doc = read_project_json(tmp_path / "planes" / "plane_000.json")
     assert doc["detection"]["accumulate_threshold_mm"] == 2.5
     assert doc["fit"]["plane"]["status"] == "ok"
