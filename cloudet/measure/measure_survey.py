@@ -78,8 +78,7 @@ def _scan_plane(inputs, source, label):
 def _scan_source(label, scan, fitted, chart, inputs):
     local = fitted.chart
     pose = inputs.pose
-    value, by_center, by_normal = chart.projection(local.origin, local.normal)
-    fit_map = np.column_stack((by_center @ local.normal, -by_normal @ local.axes))
+    value, fit_map, by_center, by_normal = chart.project_chart(local)
     fit = None if fitted.covariance is None else fit_map @ fitted.covariance @ fit_map.T
     jacobian = np.zeros((3, inputs.shared.size))
     column = inputs.shared.scan_columns.get(scan)

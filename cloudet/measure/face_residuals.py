@@ -16,6 +16,7 @@ from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogramme
 from cloudet.measure.face_block_fit import BLOCK_WIDTH_MM
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_source_points import points_digest, read_source_points
+from cloudet.measure.measure_records import RecordedFace
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.survey_solution import identify_adjustment
@@ -46,6 +47,35 @@ class FaceResiduals:
     photo_points: dict[str, ReviewPoints]
     has_scan_residuals: bool
     point_residuals_mm: np.ndarray
+
+
+@dataclass(frozen=True)
+class ResidualField:
+    """All face residuals and their bins, without a display sample."""
+
+    mean_mm: np.ndarray
+    u_edges_mm: np.ndarray
+    v_edges_mm: np.ndarray
+    point_residuals_mm: np.ndarray
+
+
+@dataclass(frozen=True)
+class FaceSamples:
+    """The verified full scan and photo inputs of one fitted face."""
+
+    fitted: RecordedFace
+    scans: dict[int, np.ndarray]
+    photos: dict[str, np.ndarray]
+
+    def residual_field(self):
+        """Bin signed distances in the same local coordinates as the saved fit."""
+        points = tuple((self.scans or self.photos).values())
+        chart = self.fitted.chart
+        grid = residual_uv_map(np.concatenate(points), self.fitted.plane,
+                               bin_size_mm=BLOCK_WIDTH_MM / RESIDUAL_CELLS_PER_BLOCK,
+                               u_axis=chart.axes[:, 0], v_axis=chart.axes[:, 1], center=chart.origin)
+        mean = grid["mean"] if self.scans else np.full_like(grid["mean"], np.nan)
+        return ResidualField(mean, grid["u_edges"], grid["v_edges"], grid["r"])
 
 
 def _source_requests(record, face_id, comparisons):
@@ -117,22 +147,25 @@ def _review_points(points, frame):
     return ReviewPoints(sample, frame.project(sample), len(points))
 
 
-def read_face_residuals(project, record, face_id) -> FaceResiduals | None:
-    """Read and project one fitted face without refitting or saving the survey."""
+def read_face_samples(project, record, face_id) -> FaceSamples | None:
+    """Read every verified point of a fitted face without changing the survey."""
     if not record.is_current:
         raise InvalidMeasurement("The recorded fit has earlier inputs.")
     face = record.face(face_id)
-    frame = face.selection_frame if face is not None else None
-    if frame is None:
+    if face is None or face.plane is None or face.chart is None:
         return None
     scans, photos = _saved_points(project, record, face_id)
-    points = tuple((scans or photos).values())
-    if not points:
+    return FaceSamples(face, scans, photos) if scans or photos else None
+
+
+def read_face_residuals(project, record, face_id) -> FaceResiduals | None:
+    """Build the full residual field and sample only the displayed point sets."""
+    samples = read_face_samples(project, record, face_id)
+    if samples is None:
         return None
-    chart = face.chart
-    grid = residual_uv_map(np.concatenate(points), face.plane, bin_size_mm=BLOCK_WIDTH_MM / RESIDUAL_CELLS_PER_BLOCK,
-                           u_axis=chart.axes[:, 0], v_axis=chart.axes[:, 1], center=chart.origin)
-    mean = grid["mean"] if scans else np.full_like(grid["mean"], np.nan)
-    return FaceResiduals(mean, grid["u_edges"], grid["v_edges"], BLOCK_WIDTH_MM,
-                         {index: _review_points(xyz, frame) for index, xyz in scans.items()},
-                         {name: _review_points(xyz, frame) for name, xyz in photos.items()}, bool(scans), grid['r'])
+    frame = samples.fitted.selection_frame
+    field = samples.residual_field()
+    return FaceResiduals(field.mean_mm, field.u_edges_mm, field.v_edges_mm, BLOCK_WIDTH_MM,
+                         {index: _review_points(xyz, frame) for index, xyz in samples.scans.items()},
+                         {name: _review_points(xyz, frame) for name, xyz in samples.photos.items()},
+                         bool(samples.scans), field.point_residuals_mm)

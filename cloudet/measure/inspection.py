@@ -1,17 +1,16 @@
 """Identify the saved faces that need an operator's attention."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import numpy as np
 from scipy.ndimage import label
 
 from cloudet.data.object_storage import load_objects
-from cloudet.measure.face_block_fit import fit_block_plane
 from cloudet.measure.face_inputs import measured_faces
-from cloudet.measure.face_residuals import read_face_residuals
+from cloudet.measure.face_residuals import read_face_samples
 from cloudet.measure.face_scope import face_point_digest
-from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.measure.inspection_planes import split_difference
 from cloudet.measure.review_sources import review_sources
 
 
@@ -112,37 +111,14 @@ def residual_patches(residuals, rules):
     return tuple(sorted(patches, key=lambda patch: (-patch.fraction, -abs(patch.height_mm))))
 
 
-def _split_values(patch, summaries, sigma):
-    in_patch, outside = [], []
-    for points in summaries.values():
-        mask = patch.contains(points.uv)
-        in_patch.append(points.xyz[mask])
-        outside.append(points.xyz[~mask])
-    try:
-        first, second = (fit_block_plane(np.concatenate(parts)) for parts in (in_patch, outside))
-    except (CalculationRefused, ValueError):
-        return None
-    if first.covariance is None or second.covariance is None:
-        return None
-    left, right = first.chart, second.chart
-    normal_product = abs(left.normal @ right.normal)
-    angle = np.arccos(np.clip(normal_product, 0., 1.))
-    normal = right.normal if left.normal @ right.normal > 0 else -right.normal
-    centre = (left.origin + right.origin) / 2
-    distance = abs((centre - left.origin) @ left.normal - (centre - right.origin) @ normal)
-    cov = first.covariance + second.covariance
-    if distance <= sigma * np.sqrt(cov[0, 0]) or angle <= sigma * np.sqrt(np.trace(cov[1:, 1:])):
-        return None
-    return float(distance), float(angle * 1e3)
-
-
-def _patch_issue(identity, residuals, rules):
-    patches = residual_patches(residuals, rules)
+def _patch_issue(identity, samples, rules):
+    patches = residual_patches(samples.residual_field(), rules)
+    frame = samples.fitted.selection_frame
     for patch in patches:
-        values = _split_values(patch, residuals.scan_points, rules.inspect_split_sigma)
+        values = split_difference(patch, samples.scans.values(), frame, rules.inspect_split_sigma)
         if values is not None:
             distance, angle = values
-            split = FacePatch(patch.cells, patch.u_edges, patch.v_edges, patch.height_mm, patch.fraction, angle, distance)
+            split = replace(patch, separation_mm=distance, tilt_mrad=angle)
             return InspectionIssue(IssueKind.SPLIT, (identity,), patch=split)
     return InspectionIssue(IssueKind.PATCH, (identity,), patch=patches[0]) if patches else None
 
@@ -177,9 +153,9 @@ def inspect_faces(root, record, rules, *, cancelled):
                 approved.add(identity)
                 continue
         issues.extend(scan_issues(record, identity, rules))
-        residuals = read_face_residuals(root, record, identity)
-        if residuals is not None and residuals.has_scan_residuals:
-            issue = _patch_issue(identity, residuals, rules)
+        samples = read_face_samples(root, record, identity)
+        if samples is not None and samples.scans:
+            issue = _patch_issue(identity, samples, rules)
             if issue is not None:
                 issues.append(issue)
     return InspectionResult(group_scan_issues(issues, rules.inspect_scan_faces), frozenset(approved))

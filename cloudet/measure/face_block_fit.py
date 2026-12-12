@@ -45,6 +45,12 @@ class FaceChart:
                                -self.axes.T - slopes[:, None] * self.normal)) / denominator
         return np.r_[height, slopes], by_center, by_normal
 
+    def project_chart(self, source):
+        """Express a fitted chart and its parameter derivatives in these axes."""
+        value, by_center, by_normal = self.projection(source.origin, source.normal)
+        by_parameters = np.column_stack((by_center @ source.normal, -by_normal @ source.axes))
+        return value, by_parameters, by_center, by_normal
+
 
 @dataclass(frozen=True)
 class BlockPlane:
