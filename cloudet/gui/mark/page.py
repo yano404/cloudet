@@ -80,6 +80,7 @@ class MarkPage(QWidget):
         self._work.callback(self.face.features.close_review)
         self.scan_markers = ScanMarkers(self)
         self.scans = MarkScans(self)
+        window.lifetime.views.callback(self.scans.release_clouds)
         self.scan_import = ScanImport(self)
         self.sticker_recording = StickerRecording(window.project_state.view.root)
         self.stickers = StickerPanel(self)

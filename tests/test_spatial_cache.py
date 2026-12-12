@@ -285,3 +285,48 @@ def test_a_record_made_within_the_time_resolution_of_the_files_mtime_is_not_trus
     write_ply_xyz(ply, pts[::-1].copy())
     os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns))
     assert ci.cloud_identity(ply, memo_dir=memo) != first
+
+
+def test_cancelling_after_display_decimation_does_not_publish_cache(tmp_path, monkeypatch):
+    from cloudet.data import display_points
+
+    points = np.random.default_rng(7).uniform(-10., 10., (2_000, 3))
+    cloud = _write_cloud(tmp_path, points)
+    project = tmp_path / "project"
+    stopped = False
+    decimate = display_points.display_xyz
+
+    def stop_after_decimation(*args, **kwargs):
+        nonlocal stopped
+        result = decimate(*args, **kwargs)
+        stopped = True
+        return result
+
+    monkeypatch.setattr(display_points, "display_xyz", stop_after_decimation)
+    result = display_points.prepare_display_points(
+        project, cloud, len(points), lambda: points, (1., 500, "numpy"), should_stop=lambda: stopped,
+    )
+
+    assert len(result.points) > 0
+    assert not project.exists()
+
+
+def test_cancelling_during_index_fingerprint_does_not_publish_cache(tmp_path, monkeypatch):
+    from cloudet.data import cloud_identity
+
+    points = np.random.default_rng(7).uniform(-10., 10., (2_000, 3))
+    cloud = _write_cloud(tmp_path, points)
+    project = tmp_path / "project"
+    stopped = False
+    digest = cloud_identity.file_digest
+
+    def stop_during_digest(path, **options):
+        nonlocal stopped
+        stopped = True
+        return digest(path, **options)
+
+    monkeypatch.setattr(cloud_identity, "file_digest", stop_during_digest)
+    result = save_voxel_grid(project, VoxelHashGrid(points, cell_size=8.0), cloud, should_stop=lambda: stopped)
+
+    assert result is None
+    assert not project.exists()

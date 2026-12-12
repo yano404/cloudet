@@ -150,6 +150,7 @@ class ProjectWindow(QMainWindow):
                              receive_mark=placed.receive_mark)
         self.lifetime.views.callback(self.view3d.close_canvas)
         self.view_sessions = ViewportSessions(self.view3d, placed)
+        self.lifetime.views.callback(self.view_sessions.close)
         self.mark_view = MarkScene(self.view3d, self.view_sessions)
         self._presentations = {"register": placed, "mark": self.mark_view.presentation, "measure": replace(placed)}
         self.placed_view = self._bind_placed("register")

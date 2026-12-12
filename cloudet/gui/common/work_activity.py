@@ -61,6 +61,8 @@ class WorkActivity(QObject):
         operation = self._running.get(token)
         if operation is None:
             return
+        if not operation.completed <= completed <= total or (operation.total is not None and total != operation.total):
+            return
         now = monotonic()
         began = operation.began_counting if operation.began_counting is not None else now
         remaining = (now - began) * (total - completed) / completed if completed else None

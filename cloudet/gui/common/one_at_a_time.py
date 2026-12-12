@@ -31,12 +31,18 @@ class OneAtATime:
         self.wanted: Any = None
 
     def request(self, job) -> None:
+        if self._start_fn is None:
+            return
         self.wanted = job
         if self.running is None:
             self._start(job)
 
     def cancel(self) -> None:
         self.wanted = None
+
+    def close(self) -> None:
+        """Forget both requests after the owner has stopped deliveries."""
+        self.running = self.wanted = self._start_fn = None
 
     def done(self, job) -> bool:
         """The running ``job`` ended. Returns whether its result is still wanted."""

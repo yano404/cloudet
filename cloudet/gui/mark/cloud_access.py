@@ -34,9 +34,9 @@ class _DisplayJob:
     source: str
     cache: Path
 
-    def compute(self):
+    def compute(self, cancelled):
         return prepare_display_points(
-            self.cache, self.source, len(self.points), lambda: self.points, self.configuration,
+            self.cache, self.source, len(self.points), lambda: self.points, self.configuration, should_stop=cancelled,
         ).points
 
 
@@ -71,20 +71,23 @@ class _GridJob:
         return f"_GridJob({len(self.points):,} pts, cell={self.cell:g})"
 
 
-def _build_index(job):
+def _build_index(job, cancelled):
     if job.source:
-        grid = load_voxel_grid(job.cache, job.points, job.source, job.cell)
+        grid = load_voxel_grid(job.cache, job.points, job.source, job.cell, should_stop=cancelled)
         if grid is not None:
             return grid, True
+    if cancelled():
+        raise InterruptedError("building the spatial index was stopped")
     grid = VoxelHashGrid(job.points, cell_size=job.cell)
-    _save_index(job, grid)
+    if not cancelled():
+        _save_index(job, grid, cancelled)
     return grid, False
 
 
-def _save_index(job, grid):
+def _save_index(job, grid, cancelled):
     if job.source:
         try:
-            save_voxel_grid(job.cache, grid, job.source)
+            save_voxel_grid(job.cache, grid, job.source, should_stop=cancelled)
         except Exception as error:
             report_exception(error, "saving the spatial index")
 
@@ -97,12 +100,12 @@ class CloudAccess(QObject):
         self.page = page
         self.on_grid_cache_read = on_grid_cache_read
         self._grid_jobs = page.window().job_queue.latest(
-            JobPurpose.PICK_INDEX, lambda job: lambda _cancelled: _build_index(job), self._on_grid_built,
+            JobPurpose.PICK_INDEX, lambda job: lambda cancelled: _build_index(job, cancelled), self._on_grid_built,
             current=lambda job: job == self._grid_job(), discarded=self._discard_grid, report_as="spatial index",
         )
         self._grid_results: dict[_GridJob, Future] = {}
         self._display_jobs = page.window().job_queue.latest(
-            JobPurpose.DISPLAY_POINTS, lambda job: lambda _cancelled: job.compute(), self._display_ready,
+            JobPurpose.DISPLAY_POINTS, lambda job: job.compute, self._display_ready,
             current=self._display_current, report_as="Mark display points",
         )
 

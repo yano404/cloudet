@@ -111,6 +111,8 @@ def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None, writ
                    should_stop=None) -> dict:
     """Return the cloud's size and SHA-1, reusing a valid memo when available."""
     prepared = prepare_cloud_identity(path, memo_dir=memo_dir, should_stop=should_stop)
+    if should_stop is not None and should_stop():
+        raise InterruptedError("reading the cloud identity was stopped")
     if write_memo:
         prepared.remember()
     return prepared.identity

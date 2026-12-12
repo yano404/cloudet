@@ -61,13 +61,14 @@ def source_fingerprint(
     *,
     memo_dir: str | Path | None = None,
     write_memo: bool = False,
+    should_stop=None,
     **extras,
 ) -> dict:
     out: dict = {
         "version": CACHE_VERSION,
         "n_points": int(n_points),
         # by content: the same wherever the cloud is; the hash remembered in memo_dir (cloud_identity)
-        **cloud_identity(source_path, memo_dir=memo_dir, write_memo=write_memo),
+        **cloud_identity(source_path, memo_dir=memo_dir, write_memo=write_memo, should_stop=should_stop),
     }
     if cell_size is not None:
         out["cell_size"] = float(cell_size)
@@ -133,12 +134,14 @@ def _display_fingerprint(
     seed: int,
     memo_dir: str | Path | None = None,
     write_memo: bool = False,
+    should_stop=None,
 ) -> dict:
     return source_fingerprint(
         source_path,
         n_points,
         memo_dir=memo_dir,
         write_memo=write_memo,
+        should_stop=should_stop,
         voxel_size=float(voxel_size),
         max_points=int(max_points),
         backend=str(backend).lower(),
@@ -165,13 +168,18 @@ def load_voxel_grid(
     points: np.ndarray,
     source_path: str | Path,
     cell_size: float,
+    *,
+    should_stop=None,
 ) -> VoxelHashGrid | None:
     """Return a cached grid if the fingerprint matches; otherwise ``None``."""
     try:
-        want = source_fingerprint(source_path, len(points), cell_size, memo_dir=_memo_dir(project_dir))
         directory = grid_cache_path(project_dir, cell_size)
         got = _read_meta(directory)
-        if got is None or not _fingerprint_matches(got, want, source_path):
+        if got is None:
+            return None
+        want = source_fingerprint(source_path, len(points), cell_size, memo_dir=_memo_dir(project_dir),
+                                  should_stop=should_stop)
+        if not _fingerprint_matches(got, want, source_path):
             return None
         origin = np.load(directory / "origin.npy")
         dims = np.load(directory / "dims.npy")
@@ -188,6 +196,10 @@ def load_voxel_grid(
             order=order,
             validate_range=False,
         )
+    except InterruptedError:
+        if should_stop is not None and should_stop():
+            raise
+        return None
     except Exception:
         return None
 
@@ -196,10 +208,13 @@ def save_voxel_grid(
     project_dir: str | Path,
     grid: VoxelHashGrid,
     source_path: str | Path,
+    *,
+    should_stop=None,
 ) -> Path | None:
     """Write ``grid`` next to the project. Returns the directory, or ``None`` on failure."""
     try:
-        fp = source_fingerprint(source_path, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir), write_memo=True)
+        fp = source_fingerprint(source_path, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir),
+                                write_memo=True, should_stop=should_stop)
         directory = grid_cache_path(project_dir, grid.cell_size)
         directory.mkdir(parents=True, exist_ok=True)
         arrays = grid.index_arrays()
@@ -220,18 +235,10 @@ def load_display_xyz(
     max_points: int,
     backend: str,
     seed: int = 0,
+    should_stop=None,
 ) -> np.ndarray | None:
     """Return cached display XYZ if the fingerprint matches; otherwise ``None``."""
     try:
-        want = _display_fingerprint(
-            source_path,
-            n_points,
-            voxel_size=voxel_size,
-            max_points=max_points,
-            backend=backend,
-            seed=seed,
-            memo_dir=_memo_dir(project_dir),
-        )
         directory = display_cache_path(
             project_dir,
             voxel_size=voxel_size,
@@ -240,13 +247,23 @@ def load_display_xyz(
             seed=seed,
         )
         got = _read_meta(directory)
-        if got is None or not _fingerprint_matches(got, want, source_path):
+        if got is None:
+            return None
+        want = _display_fingerprint(
+            source_path, n_points, voxel_size=voxel_size, max_points=max_points, backend=backend, seed=seed,
+            memo_dir=_memo_dir(project_dir), should_stop=should_stop,
+        )
+        if not _fingerprint_matches(got, want, source_path):
             return None
         xyz = np.load(directory / "xyz.npy")
         xyz = np.asarray(xyz, dtype=np.float64)
         if xyz.ndim != 2 or xyz.shape[1] != 3:
             return None
         return xyz
+    except InterruptedError:
+        if should_stop is not None and should_stop():
+            raise
+        return None
     except Exception:
         return None
 
@@ -261,6 +278,7 @@ def save_display_xyz(
     max_points: int,
     backend: str,
     seed: int = 0,
+    should_stop=None,
 ) -> Path | None:
     """Write display XYZ next to the project. Returns the directory, or ``None`` on failure."""
     try:
@@ -276,6 +294,7 @@ def save_display_xyz(
             seed=seed,
             memo_dir=_memo_dir(project_dir),
             write_memo=True,
+            should_stop=should_stop,
         )
         directory = display_cache_path(
             project_dir,

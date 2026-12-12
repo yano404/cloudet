@@ -87,8 +87,9 @@ def open_mark(qapp):
 
     yield open_project
     for window in windows:
-        window.mark_page.window().project_state.mark.discard_all()
-        window.close()
+        if not window.closed:
+            window.project_state.mark.discard_all()
+            window.close()
 
 
 def replace_groups(window, dicts):

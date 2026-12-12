@@ -16,7 +16,7 @@ from .jobs import Job, JobName, JobPurpose
 from .one_at_a_time import OneAtATime
 from .work_activity import WorkActivity, computing_title
 from .work_sequence import WorkSequence
-from .workers import Worker
+from .workers import ComputeWorker, Worker
 
 
 # An operation waits for its own steps and the pick index. Display points
@@ -113,6 +113,11 @@ class JobRequests:
             self._attempt = object()
             self.worker.stop()
 
+    def close(self):
+        """Release the lane's tickets and worker when deliveries have stopped."""
+        self._order.close()
+        self.worker = None
+
     def _discard_waiting(self, *, unless=None):
         waiting = self._order.wanted
         if waiting is not None and waiting != self._order.running and waiting != unless:
@@ -169,7 +174,8 @@ class JobQueue:
         self._parent = parent
         self._project = project
         self._deliver = deliver
-        self._closed = closed
+        self._window_closed = closed
+        self._retired = False
         self._changed = changed
         self._status = status
         self._named = {}
@@ -190,7 +196,10 @@ class JobQueue:
 
     def accepts(self, inputs, versions=None):
         """Check the current request and, when supplied, its freshly read input versions."""
-        return self._project.accepts(inputs) and (versions is None or inputs.versions == versions())
+        return not self._closed() and self._project.accepts(inputs) and (versions is None or inputs.versions == versions())
+
+    def _closed(self):
+        return self._retired or self._window_closed()
 
     def latest(self, purpose, calculate, adopt, *, current=None, began=None, discarded=None,
                remember=None, finished=None, report_as=None, label=None, retained=None, reports_progress=None):
@@ -215,6 +224,8 @@ class JobQueue:
                error_label=None, reject_if_running=False, versions=None, current=None, on_outdated=None, reuse=False,
                reports_progress=False):
         """Start a named command. Work that reports progress receives a second callback, ``report(done, total)``."""
+        if self._closed():
+            return
         rejection_label = _REJECTION_LABELS.get(name, name.value)
         lane = self._named.get(name)
         if lane is None:
@@ -329,7 +340,9 @@ class JobQueue:
 
     def close(self):
         """Stop the project's work and wait for it before releasing the window."""
-        self._saved.clear()
+        if self._retired:
+            return
+        self._retired = True
         for lane in self._requests:
             lane.cancel()
         workers = self._parent.findChildren(Worker)
@@ -339,4 +352,11 @@ class JobQueue:
         self.activity.clear()
         for worker in workers:
             worker.wait()
+            if isinstance(worker, ComputeWorker):
+                worker.release()
+        for lane in self._requests:
+            lane.close()
+        self._requests.clear()
+        self._named.clear()
+        self._saved.clear()
         self.flush()

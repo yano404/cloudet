@@ -136,6 +136,11 @@ class MarkScans:
         if self._cloud_cache is not None:
             self._cloud_cache.set_point_budget(self._cloud_cache_budget())
 
+    def release_clouds(self):
+        """Release the open scan and the cached cloud once their jobs have stopped."""
+        self._cloud_cache = None
+        self.page.state.replace_cloud()
+
     def _remember_open_cloud(self, sid: str | None) -> None:
         """Remember the open cloud so switching back skips the PLY read."""
         if sid is None or len(self.page.state.full_points) == 0:

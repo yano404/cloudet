@@ -281,3 +281,46 @@ def test_delivers_worker_progress_through_activity(work, qtbot):
     finally:
         release.set()
     qtbot.waitUntil(lambda: not queue.active)
+
+
+def test_closing_queue_releases_the_stopped_workers_result(work, qtbot, monkeypatch):
+    queue, _, _ = work
+    started, stopped = Event(), Event()
+    result = object()
+
+    def calculate(cancelled):
+        started.set()
+        assert stopped.wait(10)
+        assert cancelled()
+        return result
+
+    published = []
+    queue.submit(JobName.CHECK, calculate, published.append)
+    worker = queue.active[JobName.CHECK]
+    stop = worker.stop
+
+    def signal_stop():
+        stop()
+        stopped.set()
+
+    monkeypatch.setattr(worker, "stop", signal_stop)
+    try:
+        qtbot.waitUntil(started.is_set)
+        queue.close()
+    finally:
+        stopped.set()
+
+    assert not queue.active
+    assert worker.result is None
+    assert published == []
+
+
+def test_closed_lane_ignores_a_late_request(work):
+    queue, _, _ = work
+    calls = []
+    lane = queue.latest(JobPurpose.DISPLAY_POINTS, lambda request: calls.append(request), lambda *_: None)
+    queue.close()
+    lane.request("scan")
+
+    assert calls == []
+    assert lane.wanted is None

@@ -29,6 +29,10 @@ class ComputeWorker(Worker):
     def stop(self) -> None:
         """A computation is one call and cannot be stopped; the window waits for it."""
 
+    def release(self) -> None:
+        """Drop the callable, result and traceback after the thread has stopped."""
+        self._fn = self.result = self.error = None
+
     def run(self) -> None:
         try:
             self.result = self._fn()

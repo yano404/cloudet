@@ -79,3 +79,14 @@ def test_tooltip_estimates_remaining_time(indicator, monkeypatch):
     activity.report(job, 2, 10)
 
     assert "Check: about 24 s remaining" in display.toolTip()
+
+
+@pytest.mark.parametrize(("count", "total"), [(1, 10), (11, 10), (2, 9)])
+def test_progress_ignores_an_invalid_count(indicator, count, total):
+    activity, display = indicator
+    job = activity.begin("Check")
+    activity.report(job, 2, 10)
+
+    activity.report(job, count, total)
+
+    assert display.accessibleName() == "Computing Check… 2 / 10"

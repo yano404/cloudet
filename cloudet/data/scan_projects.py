@@ -122,6 +122,7 @@ def scan_display_xyz(
     backend: str,
     on_decimate=None,
     cache: bool = True,
+    should_stop=None,
 ) -> np.ndarray:
     """Display points of ``scan`` (the cache its own folder uses when it is open).
 
@@ -132,7 +133,8 @@ def scan_display_xyz(
     d = scan_dir(root, scan.id)
     n = scan.n_points if scan.n_points is not None else read_ply_count(cloud)
     result = prepare_display_points(d, cloud, n, lambda: read_ply_xyz(cloud),
-                                    (voxel_size, max_points, backend), cache=cache, on_decimate=on_decimate)
+                                    (voxel_size, max_points, backend), cache=cache, on_decimate=on_decimate,
+                                    should_stop=should_stop)
     return result.points
 
 
@@ -157,8 +159,12 @@ def read_display_clouds(root, scans, configuration, *, cache, cancelled=None) ->
         if cancelled is not None and cancelled():
             break
         try:
-            points = scan_display_xyz(root, scan, voxel_size=voxel, max_points=max_points, backend=backend, cache=cache)
+            # Keep the read-only scan that was already in flight on a workspace change.
+            points = scan_display_xyz(root, scan, voxel_size=voxel, max_points=max_points, backend=backend,
+                                      cache=cache, should_stop=cancelled if cache else None)
         except (OSError, CalculationRefused, MemoryError) as error:
+            if isinstance(error, InterruptedError) and cancelled is not None and cancelled():
+                break
             failures[scan.id] = str(error)
             continue
         if len(points) > limit:

@@ -354,18 +354,28 @@ def test_parallel_refits_preserve_results_in_input_order(checked_reference):
     assert json.dumps(after) == json.dumps(before)
 
 
-def test_cancelling_parallel_refits_leaves_no_record(checked_reference):
+@pytest.mark.parametrize("stop_at", ["launch", "first result", "last result"])
+def test_cancelling_parallel_refits_leaves_no_record(checked_reference, stop_at):
     from cloudet.register.loo import leave_one_out
 
-    counts = []
+    started, counts = [], []
 
     def completed(done, total):
         counts.append((done, total))
 
-    result = leave_one_out(checked_reference, HELD, kinds=("photogrammetry",), workers=2,
-                           completed=completed, cancelled=lambda: len(counts) >= 2)
+    def cancelled():
+        if stop_at == "launch":
+            return bool(started)
+        if not counts:
+            return False
+        done, total = counts[-1]
+        return done >= (1 if stop_at == "first result" else total)
 
-    assert [done for done, _ in counts] == [0, 1]
-    assert counts[-1][1] > 1
+    result = leave_one_out(checked_reference, HELD, kinds=("photogrammetry",), workers=2,
+                           completed=completed, cancelled=cancelled, progress=lambda message, _: started.append(message))
+
+    done, total = counts[-1]
+    assert total > 1
+    assert done == {"launch": 0, "first result": 1, "last result": total}[stop_at]
     assert result is None
     assert not list((checked_reference / "registration" / "checks").glob("*.json"))

@@ -221,6 +221,7 @@ class View3D(QWidget):
     def close_canvas(self):
         """Release the canvas after removing it from presentation commands."""
         plotter, self.plotter = self.plotter, None
+        self._displayed = self.scene = self.axes = self.selection = None
         if plotter is not None:
             plotter.close()
 
