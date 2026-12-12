@@ -59,7 +59,7 @@ class _WelcomeWindow(QMainWindow):
         super().__init__()
         self.status_line = WindowStatus(self.statusBar())
         self.project_state = ProjectState()
-        self.actions = WindowActions(self, lambda *_: None, lambda: False)
+        self.actions = WindowActions(self, self.status_line.show, lambda: False)
         self.setWindowTitle("Cloudet")
         self.resize(*_WELCOME_SIZE)
         self.settings_action = add_application_menu(self, projects)
@@ -103,6 +103,7 @@ class ProjectWindows:
     def start(self, folder, *, cloud_path=None):
         """Open the explicit project or the welcome window."""
         self._startup_cloud = cloud_path
+        problem = None
         if folder is None:
             window = _WelcomeWindow(self)
         else:
@@ -112,11 +113,13 @@ class ProjectWindows:
                 window = self._prepare(root, None, None)
             except UserError as error:
                 window = _WelcomeWindow(self)
-                window.status_line.show(str(error))
+                problem = error
         self._set_current(window)
         if folder is not None:
             self._open_startup_cloud()
         self.current.show()
+        if problem is not None:
+            window.actions.show_error(problem)
 
     def choose_directory(self, title):
         """Ask for a folder through the system directory chooser."""

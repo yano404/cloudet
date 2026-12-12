@@ -177,17 +177,26 @@ class Face(QObject):
         self._last_drawn = selection
         if previous is None or previous["uv"] is not uv or previous["title"] != title:
             self.data = {"uv": uv, "hist": slot["residual_hist"], "title": title, "mad_um": mad,
-                         "status": str(geometry.get("status", "")), "plane_entry": geometry, "kind": "plane"}
+                         "plane_entry": geometry, "kind": "plane"}
             self.plots.draw_map(uv, title, keep_zoom=keep_zoom)
             self.regions.sync(self.region_bounds)
         else:
             previous["plane_entry"] = geometry
             if previous.get("displayed_region") != self.region_bounds:
                 self.regions.sync(self.region_bounds)
+        self._show_fit_summary(geometry, uv)
         self._update_histogram()
         self.features.draw_feature_overlay()
         self.refresh_markers()
         self.page.state.view_inputs_changed()
+
+    def _show_fit_summary(self, geometry, uv):
+        count = geometry.get("n_points")
+        if count is None:
+            count = uv["n_used"]
+        fit = "region" if "selection_refit" in (geometry.get("reasons") or ()) else "base"
+        mad = float(geometry["mad_sigma_mm"]) * 1e3
+        self.uv_meta_label.setText(f"{count:,} pts · {fit} MAD {mad:.0f} µm · {geometry.get('status', '')}")
 
     def run_pending_uv(self):
         """Request a refresh; the worker's completion publishes the map."""
@@ -321,7 +330,6 @@ class Face(QObject):
         view["displayed_region"] = bounds
         self.plots.draw_histogram(histogram, vlim_um=threshold * 1e3, mad_um=view["mad_um"],
                                   scope="full face" if bounds is None else "selection")
-        self.uv_meta_label.setText(f"{view['uv']['n_used']:,} pts · base MAD {view['mad_um']:.0f} µm · {view['status']}")
         self._sync_controls()
 
     def refresh_markers(self):

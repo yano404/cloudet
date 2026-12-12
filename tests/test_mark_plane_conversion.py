@@ -10,13 +10,13 @@ import pytest
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.files import file_digest
-from cloudet.data.formats import MARKERS, OBJECTS, load_payload
+from cloudet.data.formats import MARKERS, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_plane_conversion import convert_mark_planes, unassigned_markers
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
 from cloudet.data.object_storage import objects_path
-from cloudet.data.previous_mark_records import old_mark_work
+from cloudet.data.previous_mark_records import MARK_CONVERSION_INDEX, old_mark_work
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from survey_testbed import fixed_adjustment, picked_project
 
@@ -203,3 +203,22 @@ conversion.convert_mark_planes(sys.argv[1])
     planes, unreadable = scan_plane_files(scan)
     assert len(planes) == 3 and not unreadable
     assert not old_mark_work(root)
+
+
+def test_copying_the_conversion_report_does_not_convert_saved_groups(previous_project):
+    root, scan = previous_project
+    store_payload(root / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION,
+                  {"converted": [{"scan": "a", "group": "G2", "fit": 0, "plane": "p0"}]})
+
+    assert old_mark_work(root, scan=scan)
+
+
+def test_replacing_objects_with_an_old_record_prompts_conversion(previous_project, capsys):
+    root, _ = previous_project
+    objects = objects_path(root)
+    previous = objects.read_bytes()
+    convert_mark_planes(root)
+    objects.write_bytes(previous)
+
+    assert main(["evaluate-faces", str(root)]) == 1
+    assert "cloudet convert-project" in capsys.readouterr().err

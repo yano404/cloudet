@@ -50,10 +50,13 @@ class FaceEdits:
         plane, entry = target
         return _Support(plane, entry, self.page.state.full_points, plane["indices"])
 
-    def _select_samples(self):
+    def _select_samples(self, minimum):
         selected = self.face.region_indices()
         if selected is None:
             raise UserError("The region points are not available. Select a region again.")
+        count = len(selected)
+        if count < minimum:
+            raise UserError(f"Too few points in the selected region within the residual band ({count:,}; need ≥ {minimum:,}).")
         return selected
 
     def fit_region_marker(self):
@@ -61,10 +64,8 @@ class FaceEdits:
         if self.face.region_bounds is None:
             raise UserError("select a u–v rectangle first")
         target = self._support()
-        selected = self._select_samples()
+        selected = self._select_samples(MIN_REGION_MARKER_POINTS)
         count = len(selected)
-        if count < MIN_REGION_MARKER_POINTS:
-            raise UserError(f"too few points in selection ({count}; need ≥ {MIN_REGION_MARKER_POINTS})")
         diameter = float(self.face.controls.diameter.value())
         self.page.window().status(
             f"fitting marker on {target.region['name']} "
@@ -161,10 +162,8 @@ class FaceEdits:
         if bounds is None:
             raise UserError("select a u–v rectangle first")
         target = self._support()
-        selected = self._select_samples()
+        selected = self._select_samples(MIN_REGION_PLANE_POINTS)
         count = len(selected)
-        if count < MIN_REGION_PLANE_POINTS:
-            raise UserError(f"too few points in selection ({count}; need ≥ {MIN_REGION_PLANE_POINTS})")
         page = self.page
         detection = page.detection_for_work(count)
         name = target.region["name"]

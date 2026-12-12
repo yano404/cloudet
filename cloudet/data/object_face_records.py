@@ -145,6 +145,14 @@ def face_from_record(record: dict, base: Path | None, *, regions=None, listing=F
                 decisions)
 
 
+def stored_object_faces(document):
+    """Yield the faces and their saved split history from an Objects record."""
+    for owner in document.get("objects", ()):
+        yield from owner.get("faces", ())
+    yield from document.get("unassigned", ())
+    yield from split_face_records(document.get("edits", ()))
+
+
 def face_source_records(record):
     """Yield both assigned sources and attachments used by saved decisions."""
     yield from record.get("sources") or ()

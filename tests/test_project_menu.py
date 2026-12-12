@@ -486,3 +486,24 @@ def test_opening_reports_the_unreadable_saved_solution(windows, tmp_path, qtbot)
                    for label in windows.current.statusBar().findChildren(QLabel))
 
     qtbot.waitUntil(shows_filename)
+
+
+@pytest.mark.parametrize("entry_point", ["startup", "menu"])
+def test_opening_unconverted_mark_shows_a_warning(windows, tmp_path, monkeypatch, entry_point):
+    from cloudet.data.layout import scan_dir
+    from cloudet.data.scans import Scan
+
+    save_scans(tmp_path, ScanSet([Scan("sample", "sample.ply")]))
+    groups = scan_dir(tmp_path, "sample") / "groups"
+    groups.mkdir(parents=True)
+    (groups / "group_000.json").write_text('{"group_id": 0}')
+
+    if entry_point == "startup":
+        windows.start(tmp_path)
+    else:
+        windows.start(None)
+        choose(windows, tmp_path, monkeypatch, "Open Project…")
+
+    warning = windows.current.findChild(QMessageBox)
+    assert warning.isVisible()
+    assert "Run cloudet convert-project" in warning.text()

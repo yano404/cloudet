@@ -276,6 +276,8 @@ def test_undo_restores_the_original_face(qtbot, face_after_region_refit):
     undo.click()
     assert "selection_refit" not in face.active_plane_entry().get("reasons", ())
     qtbot.waitUntil(lambda: face.has_current_map)
+    fit = face.active_plane_entry()
+    assert f"base MAD {fit['mad_sigma_mm'] * 1000:.0f} µm" in face.uv_meta_label.text()
     assert face.face_markers.rowCount() == 4
     assert face.region_bounds is None and undo.isVisible() and not undo.isEnabled()
 
@@ -358,3 +360,25 @@ def test_mark_3d_gear_applies_only_point_sizes(qtbot, mark_window, qapp):
     assert host.state.view_settings.base_point_size == old_size + .5
     mark_window.set_workspace("register")
     assert not host.plot_settings.popup.isVisible()
+
+
+@pytest.mark.rendering
+def test_the_summary_uses_the_regional_fit(face_after_region_refit, qtbot):
+    face = face_after_region_refit
+    qtbot.waitUntil(lambda: face.has_current_map)
+    fit = face.active_plane_entry()
+    count, mad = fit["n_points"], fit["mad_sigma_mm"] * 1000
+
+    assert f"{count:,} pts · region MAD {mad:.0f} µm" in face.uv_meta_label.text()
+
+
+@pytest.mark.rendering
+def test_the_small_region_warning_names_its_point_population(face_with_refittable_region, mark_window, qtbot):
+    face = face_with_refittable_region
+    face.show_region((-1., 1., -1., 1.))
+    qtbot.waitUntil(lambda: face.region_indices() is not None)
+    count = len(face.region_indices())
+
+    face.uv_refit_btn.click()
+
+    assert f"within the residual band ({count:,}; need ≥ 50)" in mark_window.statusBar().currentMessage()

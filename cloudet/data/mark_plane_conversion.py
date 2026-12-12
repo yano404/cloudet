@@ -15,7 +15,7 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.mark_planes.paths import file_name, plane_record_name, planes_dir
 from cloudet.data.marker_types import marker_point
 from cloudet.data.markers import markers_path
-from cloudet.data.object_face_records import split_face_records
+from cloudet.data.object_face_records import stored_object_faces
 from cloudet.data.object_storage import objects_path
 from cloudet.data.osfiles import glob_files
 from cloudet.data.previous_mark_records import MARK_CONVERSION_INDEX, old_mark_work, previous_mark_records
@@ -210,7 +210,7 @@ def _converted_references(root, sources):
     path = objects_path(root)
     if path.is_file():
         document = load_payload(path, OBJECTS)
-        for face in _object_faces(document):
+        for face in stored_object_faces(document):
             for source in face.get("sources", ()):
                 _move_source(source, ids, names)
         paths[path] = OBJECTS, document
@@ -256,13 +256,6 @@ def unassigned_markers(root):
     """Read the conversion report's markers whose source could not be identified."""
     report = load_payload(Path(root) / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION)
     return report.get("unassigned_markers", ())
-
-
-def _object_faces(document):
-    for owner in document.get("objects", ()):
-        yield from owner.get("faces", ())
-    yield from document.get("unassigned", ())
-    yield from split_face_records(document.get("edits", ()))
 
 
 def _move_source(source, ids, names):

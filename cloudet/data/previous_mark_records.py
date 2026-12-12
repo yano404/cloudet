@@ -4,8 +4,11 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-from cloudet.data.formats import GROUP, load_payload
+from cloudet.data.formats import GROUP, MARK_PLANE_CONVERSION, OBJECTS, load_payload
 from cloudet.data.layout import SCANS_SUBDIR
+from cloudet.data.mark_planes.paths import planes_dir
+from cloudet.data.object_face_records import face_source_records, stored_object_faces
+from cloudet.data.object_storage import objects_path
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.schema import migrate_group_doc
 
@@ -109,13 +112,38 @@ class MarkConversionRequired(ValueError):
 def old_mark_work(root, *, scan=None):
     """Detect unconverted Mark records in a whole project or in one scan."""
     root = Path(root)
-    if (root / MARK_CONVERSION_INDEX).is_file():
+    if scan is None and _has_previous_object_sources(root):
+        return True
+    if scan is None:
+        scan_folders = root / SCANS_SUBDIR
+        folders = (root, *list_dir(scan_folders)) if scan_folders.is_dir() else (root,)
+    else:
+        folders = (Path(scan),)
+    saved_groups = tuple(folder for folder in folders if has_previous_mark_records(folder))
+    if not saved_groups:
         return False
-    if scan is not None:
-        return has_previous_mark_records(Path(scan))
-    scans = root / SCANS_SUBDIR
-    folders = (root, *list_dir(scans)) if scans.is_dir() else (root,)
-    return any(has_previous_mark_records(folder) for folder in folders)
+    converted = _converted_scans(root)
+    return any(not planes_dir(folder).is_dir() or ("" if folder == root else folder.name) not in converted
+               for folder in saved_groups)
+
+
+def _has_previous_object_sources(root):
+    try:
+        document = load_payload(objects_path(root), OBJECTS)
+        return any((source.get("kind") == "mark" and "group_id" in source and "plane_id" not in source)
+                   or any("group" in reference and "plane" not in reference for reference in source.get("refs") or ())
+                   for face in stored_object_faces(document) for source in face_source_records(face))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        # The Objects reader reports unreadable data in its own view.
+        return False
+
+
+def _converted_scans(root):
+    try:
+        report = load_payload(root / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION)
+        return {entry["scan"] for entry in report["converted"] if "plane" in entry}
+    except (OSError, ValueError, TypeError, KeyError):
+        return set()
 
 
 def require_mark_planes(root, *, scan=None):

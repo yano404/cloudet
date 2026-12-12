@@ -131,10 +131,14 @@ class WindowActions:
                 return False
             if self.raise_errors:
                 raise
-            text = str(error) if isinstance(error, UserError) else f"{type(error).__name__}: {error}"
-            self.errors.append(text)
-            self.status(f"error: {text}")
-            box = QMessageBox(QMessageBox.Warning, "cloudet", text, QMessageBox.Ok, self.window)
-            box.setAttribute(Qt.WA_DeleteOnClose)
-            box.open()
+            self.show_error(error)
             return False
+
+    def show_error(self, error):
+        """Present a failed action in the current window, including at startup."""
+        text = str(error) if isinstance(error, UserError) else f"{type(error).__name__}: {error}"
+        self.errors.append(text)
+        self.status(f"error: {text}")
+        box = QMessageBox(QMessageBox.Warning, "cloudet", text, QMessageBox.Ok, self.window)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.open()
