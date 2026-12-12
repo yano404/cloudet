@@ -218,11 +218,11 @@ class MarkScans:
         self.page.run_mark_operation(self._open_scan_steps(scan_id, source, on_open))
 
     def _open_scan_steps(self, scan_id, source, on_open):
-        host = self.page
-        host.window().status(f"Opening {scan_id} …", workspace="mark")
-        cache = scan_dir(host.window().project_state.view.root, scan_id)
-        configuration = display_key(host.state.view_settings)
-        radius = host.state.settings.detection.local_radius_mm
+        page = self.page
+        page.window().status(f"Opening {scan_id} …", workspace="mark")
+        cache = scan_dir(page.window().project_state.view.root, scan_id)
+        configuration = display_key(page.state.view_settings)
+        radius = page.state.settings.detection.local_radius_mm
         try:
             prepared = yield lambda: read_cloud_for_browser(source, cache, configuration, radius)
         except (OSError, ValueError) as error:
@@ -264,17 +264,17 @@ class MarkScans:
             self.page.browser.cloud.schedule_grid_build()
 
     def _switch_now(self, sid: str, *, load_cloud: bool, prepared=None) -> None:
-        host = self.page
-        host.window().status_now(f"Opening {sid} …", workspace="mark")
-        previous = host.state.open_scan
-        if previous is not None and previous != sid and len(host.state.full_points):
-            camera = host.window().view3d.camera_state()
+        page = self.page
+        page.window().status_now(f"Opening {sid} …", workspace="mark")
+        previous = page.state.open_scan
+        if previous is not None and previous != sid and len(page.state.full_points):
+            camera = page.window().view3d.camera_state()
             if camera is not None:
                 self._scan_cameras[previous] = camera
         cloud = self.scan_cloud_path(sid)
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
-        host.window().dockset.show_required("mark")
+        page.window().dockset.show_required("mark")
         prev = self.page.state.open_scan
         keep_cloud = load_cloud and sid == prev and len(self.page.state.full_points) > 0
         cached = None
@@ -289,7 +289,7 @@ class MarkScans:
             self.page.state.replace_cloud(None)
         self.page.browser.reset_scan_view()
         if prev != sid:
-            host.reset_point_sizes()
+            page.reset_point_sizes()
         d = scan_dir(self.page.window().project_state.view.root, sid)
         d.mkdir(parents=True, exist_ok=True)
         self.page.state.set_work_dir(d)
@@ -318,12 +318,12 @@ class MarkScans:
             )
 
     def _camera_for_open_scan(self):
-        host = self.page
-        view = host.window().view3d
+        page = self.page
+        view = page.window().view3d
         camera = view.camera_state()
-        if not len(host.state.full_points) or camera is None:
+        if not len(page.state.full_points) or camera is None:
             return
         if self._default_view_angle is None:
             self._default_view_angle = camera.angle
-        saved = self._scan_cameras.get(host.state.open_scan)
+        saved = self._scan_cameras.get(page.state.open_scan)
         return saved if saved is not None else ActorCameraFit("base", self._default_view_angle)

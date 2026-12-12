@@ -39,9 +39,9 @@ def show_position_scene(window, content, omitted, *, preserve_scene=False):
     details = ", ".join(f"{count} {reason}" for reason, count in sorted(omitted.items()))
     message = f"{OMITTED_MARKERS}: {details}." if details else None
     if message:
-        window.status(message)
-    elif window.status_message().startswith(OMITTED_MARKERS):
-        window.status("")
+        window.status(message, workspace="register")
+    elif window.status_message(workspace="register").startswith(OMITTED_MARKERS):
+        window.status("", workspace="register")
     window.placed_view.show_focus(replace(content, display_result=message), preserve_scene=preserve_scene)
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -112,11 +112,13 @@ class ProjectState:
         self._notify(area)
 
     def registration_versions(self) -> tuple:
-        """Identify current registration inputs without loading pair payloads."""
-        versions = input_versions(self.view.root, index_only=True,
-                                  photo_objects=bool(self.view.settings.registration.photogrammetry_exclude))
-        return tuple(sorted((name, revision.get("sha256"), revision.get("error"))
-                            for name, revision in versions.items() if name != "settings"))
+        """Identify the settings and inputs used by the registration calculations."""
+        settings = self.view.settings.registration
+        fields = repr(sorted(asdict(settings).items()))
+        versions = input_versions(self.view.root, index_only=True, photo_objects=bool(settings.photogrammetry_exclude))
+        records = tuple(sorted((name, revision.get("sha256"), revision.get("error"))
+                               for name, revision in versions.items() if name != "settings"))
+        return fields, records
 
     def request(self, purpose: str, selection: tuple = (), versions: tuple = ()) -> WorkInputs:
         """Record a work request independent of a widget or a thread."""

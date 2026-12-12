@@ -37,7 +37,7 @@ def test_the_cones_are_the_last_section_of_the_objects_tree(qtbot, window, qapp)
     assert w.placed_view.content is not None and len(w.placed_view.content.points) == 2  # both scans' T1, registered
     assert sorted(w.register_panes.table.selected_keys()) == [("cone", "scan_1", "T1"), ("cone", "scan_2", "T1")]
     opened = []
-    w.run_dialog = lambda dlg: opened.append((dlg.tabs.currentIndex(), dlg.cones.table.currentRow())) or 0
+    w.dialogs.run = lambda dlg: opened.append((dlg.tabs.currentIndex(), dlg.cones.table.currentRow())) or 0
     w.register_panes.card_button["Edit in table…"].click()
     assert opened == [(2, 1)]  # Probe values per scan, the scan_2 row
 
@@ -56,7 +56,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     assert not tab.create_btn.isEnabled()
     assert "Name rules" in tab.create_btn.toolTip() and not tab.set_rules_btn.isHidden()
     wait_for_result(qtbot, lambda: tab.reads.worker is None and ("photo", "ZBOXL12", None) in tab.items, timeout=30_000)
-    w.run_dialog = accept_dialog(text="Rail")
+    w.dialogs.run = accept_dialog(text="Rail")
     tab.new_object()
     assert load_objects(w.project_state.view.root).object("Rail").name == "Rail"
 
@@ -70,7 +70,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     assert isinstance(dlg, NameRulesDialog) and not dlg.isModal()
     w.name_rules.edit()
     assert w.name_rules.dialog is dlg
-    w.run_dialog = answer_face
+    w.dialogs.run = answer_face
     tab.new_face()
     assert any(item.text(0) == "Rail" and item.child(0).text(0) == "Rail bracket"
                for item in (dlg.tree.topLevelItem(index) for index in range(dlg.tree.topLevelItemCount())))
@@ -78,7 +78,7 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     photos = ("ZBOXL12", "ZBOXL13")
     for name in photos:
         tab.items[("photo", name, None)].setSelected(True)
-    w.run_dialog = accept_dialog(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("Rail_bracket")))
+    w.dialogs.run = accept_dialog(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("Rail_bracket")))
     tab.move_selected_photo()
     assert load_objects(w.project_state.view.root).face("Rail_bracket").photo == photos
 
@@ -100,10 +100,10 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     assert {f.name for f in objs.object("BL1").faces} == {"downstream", "downstream flange"}
     assert objs.face_of_photo("ZBL1D21").name == "downstream flange"
     assert objs.face_of_photo("ZBL1D23").name == "downstream"
-    w.run_dialog = accept_dialog(text="BOX inside")
+    w.dialogs.run = accept_dialog(text="BOX inside")
     tab.ask_rename("face", "BOX_L", "left")
     assert load_objects(w.project_state.view.root).face("BOX_L").name == "BOX inside"
-    w.run_dialog = accept_dialog(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("BOX_U")))
+    w.dialogs.run = accept_dialog(fill=lambda dlg: dlg.faces.setCurrentIndex(dlg.faces.findData("BOX_U")))
     tab.ask_move_photo("ZBOXL11")
     assert "ZBOXL11" in load_objects(w.project_state.view.root).face("BOX_U").photo
 
@@ -131,7 +131,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
         dlg.choices[marks[0].key].setCurrentIndex(1)
         return 1
 
-    window.run_dialog = choose
+    window.dialogs.run = choose
     window.register_panes.objects_tab.mark_faces()
     saved = load_objects(root) or Objects()
     assert assign_mark_faces(saved, marks).given == {marks[0].key: "Rail_bracket"}
@@ -144,7 +144,7 @@ def test_mark_faces_are_selected_by_hand_and_reload(window, monkeypatch):
         dlg.choices[marks[0].key].setCurrentIndex(0)
         return 1
 
-    window.run_dialog = clear
+    window.dialogs.run = clear
     window.register_panes.objects_tab.mark_faces()
     assert assign_mark_faces(load_objects(root), marks).given == {}
 

@@ -33,8 +33,8 @@ _SETTINGS_HELP = """
 class MarkSettings:
     """Edit the project settings used for Mark calculations."""
 
-    def __init__(self, host):
-        self.host = host
+    def __init__(self, page):
+        self.page = page
         self.draft = SettingsDraft()
         self.widget = self._build_tab()
 
@@ -53,7 +53,7 @@ class MarkSettings:
         scroll.setWidget(body)
         layout.addWidget(scroll, stretch=1)
 
-        settings = self.host.state.settings
+        settings = self.page.state.settings
         self.detection = DetectionForm(settings.detection)
         self.s_radius = self.detection.search_radius
         self._add_marker_settings()
@@ -68,14 +68,14 @@ class MarkSettings:
     def _add_marker_settings(self):
         height_tip = f"Default: {CloudetSettings().features.height_mm:g} mm"
         self.feature_height = decimal_spin_box(
-            self.host.state.settings.features.height_mm, lo=-50.0, hi=50.0, step=0.05, tip_text=height_tip,
+            self.page.state.settings.features.height_mm, lo=-50.0, hi=50.0, step=0.05, tip_text=height_tip,
         )
         self.feature_height.setSuffix(" mm")
         label = settings_label("Default step height for Detect on face", height_tip)
         label.setWordWrap(True)
         self.detection.layout.addRow(label, self.feature_height)
         tip = f"Default: {CloudetSettings().markers.centre_warning_mm:g} mm"
-        value = self.host.state.settings.markers.centre_warning_mm
+        value = self.page.state.settings.markers.centre_warning_mm
         self.sticker_centre_warning = decimal_spin_box(value, dec=2, tip_text=tip)
         self.sticker_centre_warning.setSuffix(" mm")
         label = settings_label("Warn when the two sticker centres differ by more than", tip)
@@ -103,11 +103,11 @@ class MarkSettings:
     def _build_actions(self, layout):
         row = QHBoxLayout()
         self.restore_btn = QPushButton("Restore defaults")
-        self.restore_btn.clicked.connect(lambda: self.host.window().guard(self.restore, workspace="mark"))
+        self.restore_btn.clicked.connect(lambda: self.page.window().guard(self.restore, workspace="mark"))
         row.addWidget(self.restore_btn)
         self.apply_btn = QPushButton("Apply")
         self.apply_btn.setObjectName("primaryBtn")
-        self.apply_btn.clicked.connect(lambda: self.host.window().guard(self.apply, workspace="mark"))
+        self.apply_btn.clicked.connect(lambda: self.page.window().guard(self.apply, workspace="mark"))
         row.addWidget(self.apply_btn)
         self.settings_dirty_label = QLabel("")
         self.settings_dirty_label.setObjectName("muted")
@@ -128,7 +128,7 @@ class MarkSettings:
         self._show_pending("")
 
     def _form(self):
-        current = self.host.state.settings
+        current = self.page.state.settings
         markers = replace(current.markers, centre_warning_mm=self.sticker_centre_warning.value())
         features = replace(current.features, height_mm=self.feature_height.value())
         sections = {"detection": self.detection.read(current.detection), "features": features, "markers": markers}
@@ -154,8 +154,8 @@ class MarkSettings:
 
     def write_form(self):
         """Replace the draft and record the new settings it was read from."""
-        self._write_values(self.host.state.settings)
-        self.draft.record(replace(self.host.state.settings), self._form())
+        self._write_values(self.page.state.settings)
+        self.draft.record(replace(self.page.state.settings), self._form())
         self._show_pending("")
 
     def restore(self):
@@ -165,36 +165,36 @@ class MarkSettings:
 
     def apply(self):
         """Save only this form's edited fields and update the necessary views."""
-        host = self.host
-        host.window().status_now("Applying Mark settings …", workspace="mark")
+        page = self.page
+        page.window().status_now("Applying Mark settings …", workspace="mark")
         patch = self.draft.changes(self._form())
         current = self.draft.saved
-        saved = host.window().files.save_settings_patch(
-            current, patch, warn=lambda message: host.window().status(message, workspace="mark"),
+        saved = page.window().files.save_settings_patch(
+            current, patch, warn=lambda message: page.window().status(message, workspace="mark"),
         )
-        host.window().files.publish_settings(saved)
+        page.window().files.publish_settings(saved)
         summary = self._apply_detection(saved)
-        host.state.settings.markers = saved.markers
-        host.state.settings.features = saved.features
+        page.state.settings.markers = saved.markers
+        page.state.settings.features = saved.features
         if "features" in patch.sections:
-            host.face.features.sync_feature_controls()
+            page.face.features.sync_feature_controls()
             height_message = f"default step height {saved.features.height_mm:g} mm"
             summary = height_message if summary == "unchanged" else f"{summary} · {height_message}"
         if patch.sections.get("markers"):
-            host.stickers.refresh_marker_rows(reload_disk=False)
+            page.stickers.refresh_marker_rows(reload_disk=False)
             old = current.markers.centre_warning_mm
             new = saved.markers.centre_warning_mm
             message = f"sticker centre warning {old:g} → {new:g} mm: Markers updates the warnings"
             summary = message if summary == "unchanged" else f"{summary} · {message}"
         self.write_form()
-        host.window().status(f"settings applied and saved (settings.json) · {summary}", workspace="mark")
+        page.window().status(f"settings applied and saved (settings.json) · {summary}", workspace="mark")
         return summary
 
     def _apply_detection(self, saved):
-        host = self.host
-        previous = host.state.settings.detection
-        host.state.settings.detection = saved.detection
+        page = self.page
+        previous = page.state.settings.detection
+        page.state.settings.detection = saved.detection
         if not isclose(previous.local_radius_mm, saved.detection.local_radius_mm, rel_tol=1e-9, abs_tol=1e-9):
-            host.state.attach_to_cloud(host.state.full_points, grid=None)
+            page.state.attach_to_cloud(page.state.full_points, grid=None)
             return "detection, grid rebuild on next pick"
         return "detection" if previous != saved.detection else "unchanged"

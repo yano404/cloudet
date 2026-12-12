@@ -1,5 +1,7 @@
 """The shared viewport and its unavailable-renderer behavior."""
 
+from functools import partial
+
 from threading import Event
 
 import pytest
@@ -26,7 +28,7 @@ def test_mark_saves_when_3d_is_unavailable(qtbot, make_photo_window, monkeypatch
     assert review.proj_plot is not None
     assert any("3D view not available: render context unavailable" in label.text()
                for label in review.widget.findChildren(QLabel))
-    window.raise_errors = True
+    window.actions.raise_errors = True
     window.show()
     window.set_workspace("mark")
     window.set_workspace("register")
@@ -110,7 +112,8 @@ def test_inactive_display_read_cannot_replace_the_active_scene(make_photo_window
         presentation = ViewPresentation(show_caption=True)
         other = sessions.bind_placed(
             presentation, window.project_state, window.job_queue, workspace="another",
-            preferences=window.preferences, can_cache=lambda: False, status=window.status, status_now=window.status_now,
+            preferences=window.preferences, can_cache=lambda: False, status=partial(window.status, workspace="register"),
+            status_now=partial(window.status_now, workspace="register"),
         )
         sessions.select(presentation)
         other.show_focus(SceneContent(label="Current scene"))

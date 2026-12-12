@@ -5,8 +5,6 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
-from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.probability_marks import test_colour
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -19,6 +17,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.probability_marks import test_colour
+from cloudet.gui.register.observation_rows import TEST_NOTE, observation_rows
+from cloudet.register.use_switch import set_note, set_use
 
 __all__ = ["CLASS_WORDS", "ObservationsTable", "summary_lines"]
 
@@ -126,8 +129,6 @@ class ObservationsTable:
             self.fill()
 
     def fill(self) -> None:
-        from cloudet.gui.register.observation_rows import TEST_NOTE, observation_rows
-
         window = self.window
         if window.project_state.view.root is None or window.project_state.view.settings is None:
             return
@@ -206,8 +207,6 @@ class ObservationsTable:
         if self.window.files.read_only:
             return
         """The use check or the note of a row changed by hand: saved where its kind keeps it (next Adjust)."""
-        from cloudet.register.use_switch import set_note, set_use
-
         key = item.data(Qt.UserRole + 1)
         r = self.row_of(key)
         if r is None:
@@ -223,20 +222,20 @@ class ObservationsTable:
             except (OSError, ValueError) as e:
                 window.files.inputs_changed()  # the table as the files say
                 raise UserError(f"not changed: {e}") from e
-            window.status(said + " — applies at the next Adjust; Pre-check runs again")
+            window.status(said + " — applies at the next Adjust; Pre-check runs again", workspace="register")
             window.files.inputs_changed()
         elif item.column() == self.NOTE:
             text = item.text().strip()
             if r.note_editable:
                 try:
-                    window.status(set_note(window.project_state.view.root, key, text))
+                    window.status(set_note(window.project_state.view.root, key, text), workspace="register")
                 except (OSError, ValueError) as e:
                     window.files.inputs_changed()
                     raise UserError(f"note not saved: {e}") from e
                 window.files.inputs_changed()
             else:  # saved with the use change (an overlap or a pair left out takes it as its reason)
                 self.notes[key] = text
-                window.status("note kept: it is saved as the reason when the use is unticked")
+                window.status("note kept: it is saved as the reason when the use is unticked", workspace="register")
 
     def select_keys(self, keys) -> int:
         """The rows of ``keys`` selected (the tree's choice shown in the table); returns how many."""

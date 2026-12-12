@@ -74,7 +74,7 @@ def basic_project(root):
 def project_window(root):
     """Open a test window and close it after discarding edits left by the test."""
     window = ProjectWindow(root)
-    window.raise_errors = True
+    window.actions.raise_errors = True
     try:
         yield window
     finally:
@@ -93,7 +93,7 @@ def open_window(qtbot, root: Path, *, wait_for_register=True):
             wait_for_result(qtbot, lambda: not window.job_queue.active and window.register_panes.objects_tab.reads.worker is None)
         yield window
     qtbot.waitUntil(lambda: not window.isVisible())
-    assert not window.errors
+    assert not window.actions.errors
 
 
 @pytest.fixture

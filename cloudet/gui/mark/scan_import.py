@@ -15,10 +15,10 @@ from cloudet.gui.common.errors import UserError
 class ScanImport:
     """Collect scan additions and validate their names before writing them."""
 
-    def __init__(self, window):
-        self.page = window
-        self.scans = window.scans
-        self.import_action = window.window().import_mark_groups_action
+    def __init__(self, page):
+        self.page = page
+        self.scans = page.scans
+        self.import_action = page.window().import_mark_groups_action
 
     def sync_actions(self) -> None:
         """Enable group import when the Mark page has a destination scan."""

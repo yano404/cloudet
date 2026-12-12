@@ -353,7 +353,7 @@ def test_face_marker_delete_keeps_batch_selection_and_the_scan_dirty(qtbot, mark
         prompts.append(box.text())
         return QMessageBox.Cancel if len(prompts) == 1 else QMessageBox.Yes
 
-    monkeypatch.setattr(mark_window, "run_dialog", answer)
+    monkeypatch.setattr(mark_window.dialogs, "run", answer)
     table.setFocus()
     table.selectRow(0)
     QTest.keyClick(table, Qt.Key_Backspace)

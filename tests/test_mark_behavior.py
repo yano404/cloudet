@@ -62,14 +62,14 @@ def project(tmp_path):
 def window(qtbot, project):
     window = ProjectWindow(project[0])
     window.preferences.update(display_voxel_size_mm=2.0)
-    window.raise_errors = True
+    window.actions.raise_errors = True
     window.show()
     qtbot.waitUntil(lambda: window.windowHandle().isExposed())
     yield window
     if window.mark_page is not None:
         window.project_state.mark.discard_all()
     window.close()
-    assert not window.errors
+    assert not window.actions.errors
 
 
 @pytest.fixture

@@ -3,6 +3,9 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog
 
+from cloudet.data import object_storage, photogrammetry
+from cloudet.data.objects import Objects
+from cloudet.register import mark_assignments, matching, object_edits, photo_matching
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_item, ask_mark_faces, ask_new_face, ask_text
 
@@ -14,19 +17,17 @@ class ObjectActions:
 
     def edit(self, op: str, target, value=None) -> None:
         self.window.files.require_editable()
-        from cloudet.register.object_edits import edit_objects
 
         try:
-            objects = edit_objects(self.window.project_state.view.root, op, target, value)
+            objects = object_edits.edit_objects(self.window.project_state.view.root, op, target, value)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e
-        self.window.status(f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)")
+        self.window.status(f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)", workspace="register")
         self.publish_object_edit(objects)
 
     def update_create_button(self) -> None:
-        if hasattr(self, "action_bar"):
-            for index in range(self.action_bar.count()):
-                self.action_bar.itemAt(index).widget().setEnabled(not self.window.files.read_only)
+        for button in self.edit_buttons:
+            button.setEnabled(not self.window.files.read_only)
         settings = self.window.project_state.view.settings
         enabled = settings is not None and settings.name_rules.configured
         self.create_btn.setEnabled(enabled and not self.window.files.read_only)
@@ -53,24 +54,22 @@ class ObjectActions:
         self.ask_move_photo(names)
 
     def ask_move_photo(self, names) -> None:
+        # Load the assignment editor only for the action that displays it.
         from cloudet.gui.register.point_assignment import MovePhotoDialog
-        from cloudet.data.objects import Objects
-        from cloudet.data.object_storage import load_objects
-        from cloudet.data.photogrammetry import load_photogrammetry
 
         root = self.window.project_state.view.root
-        photo = load_photogrammetry(root)
+        photo = photogrammetry.load_photogrammetry(root)
         if not photo or not photo.points:
             raise UserError("Read the photogrammetry points first.")
         selected = {names} if isinstance(names, str) else set(names)
 
         def add_face():
             chosen = self.new_face()
-            return load_objects(root) or Objects(), chosen
+            return object_storage.load_objects(root) or Objects(), chosen
 
-        dlg = MovePhotoDialog(self.window, photo.points, load_objects(root) or Objects(),
+        dlg = MovePhotoDialog(self.window, photo.points, object_storage.load_objects(root) or Objects(),
                               selected & {p.name for p in photo.points}, add_face)
-        if self.window.run_dialog(dlg) == QDialog.Accepted and dlg.move.isEnabled():
+        if self.window.dialogs.run(dlg) == QDialog.Accepted and dlg.move.isEnabled():
             self.photo_pick.difference_update(dlg.selected())
             self.edit("move photo", dlg.selected(), dlg.faces.currentData())
 
@@ -89,10 +88,8 @@ class ObjectActions:
 
     def new_face(self) -> str | None:
         self.window.files.require_editable()
-        from cloudet.data.objects import Objects
-        from cloudet.data.object_storage import load_objects
 
-        objs = load_objects(self.window.project_state.view.root) or Objects()
+        objs = object_storage.load_objects(self.window.project_state.view.root) or Objects()
         choice = ask_new_face(self.window, objs)
         if choice is not None:
             owner, name = choice
@@ -104,51 +101,47 @@ class ObjectActions:
 
     def mark_faces(self) -> None:
         self.window.files.require_editable()
-        from cloudet.register.mark_assignments import apply_mark_choices, read_mark_choices
 
         view = self.window.project_state.view
-        self.window.status_now("Reading the Mark planes …")
-        selection = read_mark_choices(view.root, view.settings.rules)
-        self.window.status(f"Read {len(selection.marks)} Mark planes")
+        self.window.status_now("Reading the Mark planes …", workspace="register")
+        selection = mark_assignments.read_mark_choices(view.root, view.settings.rules)
+        self.window.status(f"Read {len(selection.marks)} Mark planes", workspace="register")
         choices = ask_mark_faces(self.window, selection)
         if choices is None:
             return
         try:
-            apply_mark_choices(view.root, view.settings.rules, selection, choices)
+            mark_assignments.apply_mark_choices(view.root, view.settings.rules, selection, choices)
         except ValueError as error:
             raise UserError(str(error)) from error
         self.refresh()
 
     def match(self) -> None:
         self.window.files.require_editable()
-        from cloudet.register.photo_matching import match_project
 
-        self.window.status_now("Matching photogrammetry points to stickers …")
+        self.window.status_now("Matching photogrammetry points to stickers …", workspace="register")
         self.window.files.refresh_from_disk(precheck=False)
         try:
-            res = match_project(self.window.project_state.view.root, self.window.project_state.view.settings.registration,
+            res = photo_matching.match_project(self.window.project_state.view.root, self.window.project_state.view.settings.registration,
                                 near_mm=self.window.project_state.view.settings.rules.photo_near_mm)
         except (OSError, ValueError) as e:
             raise UserError(f"not matched: {e}") from e
         self.refresh()
         self.window.status(f"photogrammetry: {len(res.used_pairs())} matched, RMS {res.rms_mm * 1e3:.0f} µm, "
-                        f"{len(res.unmatched_photo)} without a counterpart; pairs by hand kept")
+                        f"{len(res.unmatched_photo)} without a counterpart; pairs by hand kept", workspace="register")
 
     def ask_change(self, photo: str) -> None:
-        from cloudet.register.matching import candidates
 
-        dlg = ChangeMatchDialog(self.window, photo, self._pair(photo), candidates(self.window.project_state.view.root, photo))
-        if self.window.run_dialog(dlg) != QDialog.Accepted:
+        dlg = ChangeMatchDialog(self.window, photo, self._pair(photo), matching.candidates(self.window.project_state.view.root, photo))
+        if self.window.dialogs.run(dlg) != QDialog.Accepted:
             return
         op, marker, reason = dlg.answer()
         self.change(op, photo, marker, reason)
 
     def change(self, op: str, photo: str, marker: str | None, reason: str) -> None:
-        from cloudet.register.matching import change_project_match
 
         try:
-            change_project_match(self.window.project_state.view.root, op, photo, reason=reason, marker=marker)
+            matching.change_project_match(self.window.project_state.view.root, op, photo, reason=reason, marker=marker)
         except (OSError, ValueError) as e:
             raise UserError(f"{photo}: not changed: {e}") from e
-        self.window.status(f"{photo}: {op}" + (f" {marker}" if marker else "") + " — applies at the next Adjust")
+        self.window.status(f"{photo}: {op}" + (f" {marker}" if marker else "") + " — applies at the next Adjust", workspace="register")
         self.refresh()

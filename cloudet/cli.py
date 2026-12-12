@@ -61,29 +61,6 @@ def _run_app(args: argparse.Namespace) -> int:
     return run(args.project_dir, cloud_path=args.cloud)
 
 
-def main(argv=None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
-
-    if argv and argv[0] in ("-h", "--help"):
-        build_app_parser().parse_args(argv)
-        return 0
-
-    if argv and argv[0] == "version":
-        print(cloudet.__version__)
-        return 0
-
-    if argv and argv[0] in PROJECT_COMMANDS:
-        parser, run = PROJECT_COMMANDS[argv[0]]
-        return run_project_command(argv[0], parser().parse_args(argv[1:]), run)
-
-    if argv and argv[0] in REMOVED_COMMANDS:
-        print(f"error: 'cloudet {argv[0]}' was removed: {REMOVED_COMMANDS[argv[0]]}", file=sys.stderr)
-        return 2
-
-    args = build_app_parser().parse_args(argv)
-    return _run_app(args)
-
-
 PROJECT_COMMANDS = {
     "register": (cli_registration.build_register_parser, cli_registration.run_register),
     "edge-exclusions": (cli_registration.build_edge_exclusions_parser, cli_registration.run_edge_exclusions),
@@ -105,6 +82,29 @@ REMOVED_COMMANDS = {
     "reduce": "use 'cloudet measure build' with a recipe that binds object face IDs",
     "faces": "assign Mark planes to object faces in Register; use 'cloudet measure faces' to measure them",
 }
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+
+    if argv and argv[0] in ("-h", "--help"):
+        build_app_parser().parse_args(argv)
+        return 0
+
+    if argv and argv[0] == "version":
+        print(cloudet.__version__)
+        return 0
+
+    if argv and argv[0] in PROJECT_COMMANDS:
+        parser, run = PROJECT_COMMANDS[argv[0]]
+        return run_project_command(argv[0], parser().parse_args(argv[1:]), run)
+
+    if argv and argv[0] in REMOVED_COMMANDS:
+        print(f"error: 'cloudet {argv[0]}' was removed: {REMOVED_COMMANDS[argv[0]]}", file=sys.stderr)
+        return 2
+
+    args = build_app_parser().parse_args(argv)
+    return _run_app(args)
 
 
 if __name__ == "__main__":

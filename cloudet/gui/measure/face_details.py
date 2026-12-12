@@ -206,7 +206,7 @@ class FaceDetails:
         dialog.setLabelText(f"{title}\nPosition 1σ (0–{MAX_ASSUMED_FACE_ERROR_MM:g} mm). Empty or 0 removes the assumption.")
         if face.assumed_error_mm is not None:
             dialog.setTextValue(f"{face.assumed_error_mm:g}")
-        if self.window.run_dialog(dialog) != QDialog.Accepted:
+        if self.window.dialogs.run(dialog) != QDialog.Accepted:
             return
         text = dialog.textValue().strip()
         try:

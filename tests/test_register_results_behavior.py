@@ -145,7 +145,7 @@ def test_saving_an_adjustment_leaves_the_measure_solution_in_use(qtbot, register
         dialog.setTextValue("Trial layout")
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", name_solution)
+    monkeypatch.setattr(window.dialogs, "run", name_solution)
     window.register_panes.summary.buttons["Save solution…"].click()
     saved, = load_solutions(window.project_state.view.root)
     assert solution_names(window.project_state.view.root)[saved.id] == "Trial layout"

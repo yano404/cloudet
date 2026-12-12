@@ -84,7 +84,7 @@ def test_solutions_sit_side_by_side_and_measure_is_unchanged_until_used(qtbot, a
     # its Measure radio chosen: transforms.json becomes the solution's; the one before kept as previous. Measure has
     # no results here: switched without asking
     asked = []
-    w.run_dialog = lambda dlg: asked.append(dlg) or accepted_dialog_result()
+    w.dialogs.run = lambda dlg: asked.append(dlg) or accepted_dialog_result()
     w.register_panes.solutions_tab.radios[other].click()
     assert not asked
     assert load_registration(w.project_state.view.root)["adjustment_id"] == sols[other].extra["adjustment_id"]
@@ -218,10 +218,10 @@ def test_a_solution_s_name_is_edited_in_its_cell_and_a_name_taken_is_refused(qtb
     st = w.register_panes.solutions_tab
     st.items[other].setText(1, "second")  # as an edit in the cell commits it
     assert solution_names(w.project_state.view.root)[other] == "second"
-    w.raise_errors = False  # the edit's refusal is said (as the window says it), not raised
+    w.actions.raise_errors = False  # the edit's refusal is said (as the window says it), not raised
     st.items[other].setText(1, "base")  # a name taken: refused, the cell back
-    w.raise_errors = True
-    assert any("another solution is called 'base'" in e for e in w.errors)
+    w.actions.raise_errors = True
+    assert any("another solution is called 'base'" in e for e in w.actions.errors)
     assert solution_names(w.project_state.view.root)[other] == "second" and st.items[other].text(1) == "second"
     # the one in use without a record, named: kept as a solution with that name; Measure still uses it
     assert ACTIVE_SOLUTION in st.items
@@ -309,7 +309,7 @@ def test_a_name_taken_is_refused_before_the_solution_is_written(qtbot, adjusted,
         if isinstance(dlg, QInputDialog):
             dlg.setTextValue("base")
         return 1
-    w.run_dialog = answer
+    w.dialogs.run = answer
     with pytest.raises(UserError, match="another solution is called"):
         w.files.save_solution()
     assert len(load_solutions(w.project_state.view.root)) == 1 and w.project_state.view.pending is not None  # nothing written: save again
@@ -385,7 +385,7 @@ def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(qtbo
     monkeypatch.setattr(solution_store, "rename_solution", broken)
     from PySide6.QtWidgets import QDialog, QInputDialog
 
-    w.run_dialog = lambda dlg: (dlg.setTextValue("base") if isinstance(dlg, QInputDialog) else None) or QDialog.Accepted
+    w.dialogs.run = lambda dlg: (dlg.setTextValue("base") if isinstance(dlg, QInputDialog) else None) or QDialog.Accepted
     with pytest.raises(UserError, match="without a name"):
         w.files.save_solution()
     assert len(load_solutions(w.project_state.view.root)) == 1 and w.project_state.view.pending is None  # saved once: not to be saved again
@@ -444,8 +444,8 @@ def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk
     def broken(*_a, **_k):
         raise OSError("disk full")
     monkeypatch.setattr(solution_store, "rename_solution", broken)
-    w.raise_errors = False
+    w.actions.raise_errors = False
     st.items[ACTIVE_SOLUTION].setText(1, "first")
-    w.raise_errors = True
+    w.actions.raise_errors = True
     kept = measure_solution(w.project_state.view.root)
     assert kept != ACTIVE_SOLUTION and ACTIVE_SOLUTION not in st.items and kept in st.items and st.radios[kept].isChecked()

@@ -89,7 +89,7 @@ class PolyWorksDialog(QDialog):
     def choose_scans(self, row):
         choices = [(scan.id, scan.id) for scan in self.scans]
         dlg = CheckedChoices(self, "Scans for this position", choices, self.members[row])
-        if self.parentWidget().run_dialog(dlg) == QDialog.Accepted:
+        if self.parentWidget().dialogs.run(dlg) == QDialog.Accepted:
             self.set_members(row, dlg.selected_keys())
 
     def set_members(self, row, members):

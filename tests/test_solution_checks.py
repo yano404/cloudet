@@ -44,7 +44,7 @@ def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project)
     adjusted.close()
 
     window = ProjectWindow(project)
-    window.raise_errors = True
+    window.actions.raise_errors = True
     try:
         wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
         assert window.registration.check_target() == ""

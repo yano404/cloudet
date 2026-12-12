@@ -63,8 +63,8 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
         assert dlg.import_button.isEnabled()
         return 1
 
-    window.ask_open_files = lambda *_args: list(map(str, files))
-    window.run_dialog = confirm
+    window.dialogs.open_files = lambda *_args: list(map(str, files))
+    window.dialogs.run = confirm
     window.register_panes.inputs.import_cones()
     scans = load_scans(window.project_state.view.root)
     assert scans.position_name(scans.get("scan_2").position_id) == "arm west"
@@ -86,7 +86,7 @@ def test_selecting_multiple_polyworks_files_previews_mappings_then_saves(window,
         dlg.set_members(1, ("scan_1",))
         return 1
 
-    window.run_dialog = reassign
+    window.dialogs.run = reassign
     window.register_panes.inputs.import_cones()
     scans = load_scans(window.project_state.view.root)
     assert scans.position_name(scans.get("scan_2").position_id) == "arm north"
@@ -103,7 +103,7 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     csv = tmp_path_factory.mktemp("in") / "marker_points.csv"
     csv.write_text(VENDOR, encoding="utf-8")
     seen = []
-    w.run_dialog = _accept(seen)
+    w.dialogs.run = _accept(seen)
     w.register_panes.inputs.read_photogrammetry_file(csv)
     gui = json.loads(photogrammetry_path(w.project_state.view.root).read_bytes())
     assert "5 points (mm), 4 with their own sigma" in _text(seen[0])  # what was read is said first
@@ -137,7 +137,7 @@ def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_pa
     before = photogrammetry_path(w.project_state.view.root).read_bytes()
     csv = tmp_path_factory.mktemp("in") / "twice.csv"
     csv.write_text(VENDOR + "ZBL1D11,1,2,3,0.1,0.1,0.1\n", encoding="utf-8")
-    w.run_dialog = _accept()
+    w.dialogs.run = _accept()
     with pytest.raises(UserError, match="twice"):
         w.register_panes.inputs.read_photogrammetry_file(csv)
     assert photogrammetry_path(w.project_state.view.root).read_bytes() == before
@@ -154,9 +154,9 @@ def test_read_file_rejects_a_header_without_points(window, tmp_path, monkeypatch
     target = photogrammetry_path(window.project_state.view.root)
     before = target.read_bytes()
     dialogs = []
-    window.run_dialog = _accept(dialogs)
-    window.raise_errors = False
-    monkeypatch.setattr(window, "ask_open_file", lambda *_args: str(source))
+    window.dialogs.run = _accept(dialogs)
+    window.actions.raise_errors = False
+    monkeypatch.setattr(window.dialogs, "open_file", lambda *_args: str(source))
 
     table = window.register_panes.table
     table.filter_buttons["photogrammetry"].click()
@@ -192,7 +192,7 @@ def test_a_probe_value_with_sigma_per_axis_is_an_error_on_its_row_only(window):
             "scan_2,T5,1.1,2,3,0.02,0.05,0.03\n"
             "scan_2,T6,4,5,6,,,\n")
     seen = []
-    w.run_dialog = _accept(seen)
+    w.dialogs.run = _accept(seen)
     w.register_panes.inputs.import_cones_text(text, "probe.csv")
     st = load_reference_points(w.project_state.view.root)
     got = {(o.scan, p.name) for p in st.references.points for o in p.observations}
@@ -305,7 +305,7 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     w = window
     csv = tmp_path_factory.mktemp("in") / "marker_points.csv"
     csv.write_text(VENDOR, encoding="utf-8")
-    w.run_dialog = _accept()
+    w.dialogs.run = _accept()
     w.register_panes.inputs.read_photogrammetry_file(csv)
     save_settings(w.project_state.view.root, CloudetSettings(name_rules=sample_name_rules()))
     w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
@@ -367,7 +367,7 @@ def test_register_settings_save_the_selected_object_id(window, monkeypatch):
         row.setCheckState(Qt.Checked)
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", choose)
+    monkeypatch.setattr(window.dialogs, "run", choose)
     exclusions = settings.photo_exclusions
     exclusions.add.click()
     assert exclusions.table.item(0, 0).text() == "Fixture"
@@ -407,16 +407,15 @@ def test_new_object_cannot_use_the_unassigned_name(window, monkeypatch):
     from cloudet.data.object_storage import objects_path
 
     pane = window.register_panes.objects_tab
-    window.raise_errors = False
+    window.actions.raise_errors = False
 
     def answer(dialog):
         assert isinstance(dialog, QInputDialog)
         dialog.setTextValue("Unassigned")
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", answer)
-    button = next(pane.action_bar.itemAt(i).widget() for i in range(pane.action_bar.count())
-                  if pane.action_bar.itemAt(i).widget().text() == "New object…")
+    monkeypatch.setattr(window.dialogs, "run", answer)
+    button = next(button for button in pane.edit_buttons if button.text() == "New object…")
     button.click()
 
     warning, = window.findChildren(QMessageBox)

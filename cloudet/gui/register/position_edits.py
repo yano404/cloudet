@@ -34,7 +34,7 @@ class PositionEdits:
         dlg = QInputDialog(self.window)
         dlg.setWindowTitle("New position")
         dlg.setLabelText("Name:")
-        if self.window.run_dialog(dlg) == QDialog.Accepted and dlg.textValue().strip():
+        if self.window.dialogs.run(dlg) == QDialog.Accepted and dlg.textValue().strip():
             key = edit_position(self.window.project_state.view.root, None, dlg.textValue().strip())
             self.window.files.inputs_changed()
             self.positions.tree.setCurrentItem(self.positions.nodes.get(("position", key)))
@@ -46,7 +46,7 @@ class PositionEdits:
         choices = {f"{p.name} ({p.id[:12]})": p.id for p in self.window.project_state.view.scans.positions}
         choices["Not in a position"] = ""
         dlg.setComboBoxItems(list(choices))
-        if self.window.run_dialog(dlg) == QDialog.Accepted:
+        if self.window.dialogs.run(dlg) == QDialog.Accepted:
             return choices[dlg.textValue()]
         return None
 
@@ -73,7 +73,7 @@ class PositionEdits:
         choices = [(scan.id, scan.id) for scan in scans]
         selected = [scan.id for scan in scans if scan.position_key == pid]
         dlg = CheckedChoices(self.window, "Scans measured at this position", choices, selected)
-        if self.window.run_dialog(dlg) == QDialog.Accepted:
+        if self.window.dialogs.run(dlg) == QDialog.Accepted:
             move_scans(self.window.project_state.view.root, pid, dlg.selected_keys(), replace_members=True)
             self.window.files.inputs_changed()
 
@@ -87,7 +87,7 @@ class PositionEdits:
         if not files:
             raise UserError("Select a cone file in the tree or import a new file.")
         dlg.setComboBoxItems(list(files))
-        if self.window.run_dialog(dlg) != QDialog.Accepted:
+        if self.window.dialogs.run(dlg) != QDialog.Accepted:
             return
         filename = dlg.textValue()
         target = self._destination()

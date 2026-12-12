@@ -168,7 +168,7 @@ def test_saving_an_adjustment_keeps_the_inputs_read_by_its_worker(qtbot, window,
     save_markers(root, MarkerSet([Observation("a", "T1", (0, 0, 0))], sigma_mm=0.03))
     assert input_versions(root)["markers"] != calculated_with["markers"]
 
-    monkeypatch.setattr(window, "run_dialog", lambda _dialog: QDialog.Accepted)
+    monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QDialog.Accepted)
     window.files.save_solution()
 
     assert load_solutions(root)[-1].inputs == calculated_with

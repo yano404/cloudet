@@ -1,5 +1,7 @@
 """Register's saved settings and the effect of edits on its proposals."""
 
+from functools import partial
+
 from dataclasses import replace
 
 from PySide6.QtCore import Qt
@@ -7,11 +9,14 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.common.jobs import JobName
+from cloudet.data import object_storage, overlap_exclusions, photo_matches, photogrammetry
 from cloudet.data.rules import RuleValues
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.settings_draft import SettingsDraft, SettingsRefresh
+from cloudet.gui.register import observation_rows, overlap_rows
+from cloudet.register import object_inputs_view, overlaps as registration_overlaps, photo_matching, plane_levels
 
 from .photo_exclusions import PhotoExclusions
 
@@ -190,9 +195,9 @@ class RegisterSettings:
         files.require_editable()
         if self.draft.saved is None:
             return
-        window.status_now("Applying Register settings …")
+        window.status_now("Applying Register settings …", workspace="register")
         patch = self.draft.changes(self._values())
-        current = load_settings(window.project_state.view.root, warn=window.status)
+        current = load_settings(window.project_state.view.root, warn=partial(window.status, workspace="register"))
         saved = files.save_settings_patch(current, patch, validate=_validate_pairing)
         self.load(saved)
         files.publish_settings(saved, SettingsRefresh.INPUTS)
@@ -202,9 +207,9 @@ class RegisterSettings:
             panes.review_left_behind()
         if "review_suspect_mad_um" in rules:
             panes.face_review.refresh_spread_warning()
-        window.status("Register settings applied and saved (settings.json)")
+        window.status("Register settings applied and saved (settings.json)", workspace="register")
         self.effect.clear()
-        window.status("Applied · checking what changed…")
+        window.status("Applied · checking what changed…", workspace="register")
         view = window.project_state.view
         doc, _ = files.shown_doc()
 
@@ -218,7 +223,7 @@ class RegisterSettings:
     def _show_effect(self, settings, result):
         if self.draft.saved == settings and not self.draft.changes(self._values()):
             self.effect.setText("\n".join(line for line in result.splitlines() if "Count unavailable" in line))
-            self.window.status(result, 12000)
+            self.window.status(result, 12000, workspace="register")
 
 
 _LABELS = {
@@ -296,42 +301,32 @@ def settings_effects(root, scans, doc, before, after):
 
 
 def _effect_readers(root, scans, doc):
-    from cloudet.gui.register.observation_rows import observation_rows
-    from cloudet.gui.register.overlap_rows import overlap_rows
-    from cloudet.data.object_storage import load_objects
-    from cloudet.register.plane_levels import level_proposals
-    from cloudet.register.object_inputs_view import mark_faces
-    from cloudet.data.overlap_exclusions import load_edge_exclusions
-    from cloudet.register.overlaps import load_edges
-    from cloudet.data.photo_matches import load_matches
-    from cloudet.data.photogrammetry import load_photogrammetry
-    from cloudet.register.photo_matching import match_project
-
     def pairings(reg, rules):
-        matched = match_project(root, reg, near_mm=rules.photo_near_mm, save=False)
+        matched = photo_matching.match_project(root, reg, near_mm=rules.photo_near_mm, save=False)
         return {p.photo: p.marker for p in matched.used_pairs()}
 
     def flags(reg, rules):
-        matches = load_matches(root)
+        matches = photo_matches.load_matches(root)
         return {p.photo: p.distance_mm is not None and p.distance_mm > rules.photo_near_mm
                 for p in matches.used_pairs()} if matches is not None else {}
 
     def planes(reg, rules):
-        return {f.key: f.circle_indices for f in mark_faces(root, values=rules)}
+        return {f.key: f.circle_indices for f in object_inputs_view.mark_faces(root, values=rules)}
 
     def splits(reg, rules):
-        objects = load_objects(root)
-        points = load_photogrammetry(root)
+        objects = object_storage.load_objects(root)
+        points = photogrammetry.load_photogrammetry(root)
         photo = {p.name: p.xyz for p in points.points} if points is not None else {}
-        return level_proposals(objects, photo, rules) if objects is not None else {}
+        return plane_levels.level_proposals(objects, photo, rules) if objects is not None else {}
 
     def overlaps(reg, rules):
-        return {row.pair: row.used_next for row in overlap_rows(
-            load_edges(root, scans), reg, load_edge_exclusions(root), doc,
+        return {row.pair: row.used_next for row in overlap_rows.overlap_rows(
+            registration_overlaps.load_edges(root, scans), reg, overlap_exclusions.load_edge_exclusions(root), doc,
             positions=scans.position_representatives())}
 
     def tests(reg, rules):
         return {row.key: rules.test_level(row.p)
-                for row in observation_rows(root, reg, doc, scans=scans) if row.p is not None and row.status == "use"}
+                for row in observation_rows.observation_rows(root, reg, doc, scans=scans)
+                if row.p is not None and row.status == "use"}
 
     return dict(pairings=pairings, flags=flags, planes=planes, splits=splits, overlaps=overlaps, tests=tests)

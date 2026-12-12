@@ -32,7 +32,7 @@ def choose_text(monkeypatch, window, value):
         dialog.setTextValue(value)
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", answer)
+    monkeypatch.setattr(window.dialogs, "run", answer)
 
 
 def choose_row(window, page, key):
@@ -98,7 +98,7 @@ def test_moves_points_selected_in_the_viewport(qtbot, objects_window, monkeypatc
         assert dialog.move.isEnabled()
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", destination)
+    monkeypatch.setattr(window.dialogs, "run", destination)
     window.register_panes.objects_tab.move_selected_photo()
     assert set(load_objects(window.project_state.view.root).face("side").photo) == {"P2", "P3"}
 
@@ -117,7 +117,7 @@ def test_mark_plane_assignment_is_explicit(objects_window, monkeypatch):
         combo.setCurrentIndex(combo.findData("front"))
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", choose_face)
+    monkeypatch.setattr(window.dialogs, "run", choose_face)
     button(tab(window.register_panes.tabs, "Objects"), "Mark faces…").click()
     assert assign_mark_faces(load_objects(window.project_state.view.root), marks).given == {marks[0].key: "front"}
 
@@ -177,7 +177,7 @@ def test_change_scans_replaces_position_membership(register, monkeypatch):
         choices.item(1).setCheckState(Qt.Checked)
         return QDialog.Accepted
 
-    monkeypatch.setattr(register, "run_dialog", choose_members)
+    monkeypatch.setattr(register.dialogs, "run", choose_members)
     register.register_panes.scans_tab.change_scans("datum")
     scans = load_scans(register.project_state.view.root)
     assert not scans.get("a").position_id

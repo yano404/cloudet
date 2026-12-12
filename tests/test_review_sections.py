@@ -117,7 +117,7 @@ def test_failed_placement_keeps_the_displayed_result(displayed_review, qtbot, mo
     window = displayed_review
     view = window.register_panes.face_review
     heading = view.head.toolTip()
-    window.raise_errors = False
+    window.actions.raise_errors = False
 
     def refuse(*args, **kwargs):
         raise CalculationRefused("the solution changed")
@@ -125,8 +125,8 @@ def test_failed_placement_keeps_the_displayed_result(displayed_review, qtbot, mo
     monkeypatch.setattr(overlap_review, "face_review", refuse)
     view.place["alone"].click()
     qtbot.waitUntil(lambda: not window.job_queue.active)
-    assert window.errors == ["review: the solution changed"]
-    window.errors.clear()
+    assert window.actions.errors == ["review: the solution changed"]
+    window.actions.errors.clear()
     for message in window.findChildren(QMessageBox):
         message.close()
     assert view.place["joint"].isChecked()
@@ -271,7 +271,7 @@ def test_closing_review_suspends_its_canvas(displayed_review, qtbot):
     qtbot.waitUntil(lambda: not zoom.isVisible())
 
     assert zoom.suppress_rendering
-    assert not displayed_review.menu_actions["review"].isChecked()
+    assert not displayed_review.view_controls.actions["review"].isChecked()
 
 
 def test_view_reopens_the_same_review_canvas(displayed_review, qtbot):
@@ -279,11 +279,11 @@ def test_view_reopens_the_same_review_canvas(displayed_review, qtbot):
     zoom = panes.face_review.review.zoom
     assert panes.review_dock.close()
 
-    displayed_review.menu_actions["review"].trigger()
+    displayed_review.view_controls.actions["review"].trigger()
     qtbot.waitUntil(zoom.isVisible)
 
     assert panes.face_review.review.zoom is zoom
-    assert displayed_review.menu_actions["review"].isChecked()
+    assert displayed_review.view_controls.actions["review"].isChecked()
 
 
 def test_another_overlap_keeps_review_closed(overlap_root, qtbot):

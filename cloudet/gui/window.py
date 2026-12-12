@@ -19,17 +19,21 @@ from cloudet.gui.common.frame import (
     CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceNavigation,
     WorkspaceEntry, WorkspaceKeys, WorkspacePages,
 )
+from cloudet.gui.common.icons import app_icon
+from cloudet.gui.common.qt_helpers import install_qt_message_filter
 from cloudet.gui.common.messages import WindowActions, WindowStatus
 from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.preferences import DISPLAY_FIELDS, POINT_SIZE_FIELDS
 from cloudet.gui.common.viewport import View3D
 from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessions
 from cloudet.gui.common.work_indicator import WorkIndicator
+from cloudet.gui.common.window_dialogs import WindowDialogs
 from cloudet.gui.common.workspace_layout import WorkspaceLayout
 from cloudet.gui.mark.scene import MarkScene
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.project_windows import ProjectWindows, add_application_menu, add_project_actions, add_window_menu
+from cloudet.register.adjustment_inputs import reference_text
 from cloudet.gui.register.commands import RegistrationCommands
 from cloudet.gui.register.name_rules import NameRules
 from cloudet.gui.register.panes import RegisterPanes
@@ -40,7 +44,7 @@ class ProjectWindow(QMainWindow):
     # Side length in Qt pixels of the placed view's orientation marker.
     SCAN_AXES_SIZE = 120
 
-    def __init__(self, project_dir: str | Path, *, projects=None, register_layout=None):
+    def __init__(self, project_dir: str | Path, *, projects=None, register_layout=None, dialogs=None):
         if QGuiApplication.platformName() in ("offscreen", "minimal"):
             # Offscreen Qt cannot reparent native siblings when a dock floats.
             QCoreApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
@@ -54,9 +58,10 @@ class ProjectWindow(QMainWindow):
         self.mark_page = None
         self.measure_page = None
         self._workspace_entries = {}
-        self.actions = WindowActions(self, self.status, lambda: self.job_queue.sequence.busy)
+        self.actions = WindowActions(self, partial(self.status, workspace="register"), lambda: self.job_queue.sequence.busy)
         self.project_state = ProjectState()
         self.project_state.subscribe(self._project_changed)
+        self.dialogs = WindowDialogs(self, self._project_root) if dialogs is None else dialogs
         self.files = ProjectFiles(self)
         self.name_rules = NameRules(self)
         self.registration = RegistrationCommands(self)
@@ -80,13 +85,15 @@ class ProjectWindow(QMainWindow):
         self.pages.addWidget(self.view3d)
         self.setCentralWidget(self.pages)
         self.position_visibility = PositionVisibility(lambda: self.dockset.settings())
-        self.register_panes.build()
         self._workspace_entries = {
-            "mark": WorkspaceEntry(self.view3d, prepare=self._prepare_mark, leaving=self._leave_mark,
-                                   command_scope=self._display_edit),
-            "register": WorkspaceEntry(self.view3d, shown=self.register_panes.on_tab),
-            "measure": WorkspaceEntry(self.view3d, prepare=self._prepare_measure, leaving=self._leave_measure),
+            "register": WorkspaceEntry(self.view3d, self.register_panes.build, self._show_register),
+            "mark": WorkspaceEntry(self.view3d, self._build_mark_page, self._show_mark,
+                                   refresh=partial(self.files.refresh_from_disk, precheck=False),
+                                   leaving=self._leave_mark, command_scope=self._display_edit),
+            "measure": WorkspaceEntry(self.view3d, self._build_measure_page, self._show_measure,
+                                      leaving=self._leave_measure),
         }
+        self._workspace_entries["register"].build()
         self.navigation = WorkspaceNavigation(
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
         )
@@ -176,8 +183,6 @@ class ProjectWindow(QMainWindow):
         )
         self.project_menu.setToolTipsVisible(True)
         self.view_controls = ViewMenu(self, self.dockset, lambda: self.guard(self.reset_layout))
-        self.view_menu, self.menu_actions = self.view_controls.menu, self.view_controls.actions
-        self.reset_layout_action = self.view_controls.reset_action
         add_window_menu(self)
         self._update_workspace_menu(self.workspace)
 
@@ -243,14 +248,11 @@ class ProjectWindow(QMainWindow):
         self._show_workspace(self._workspace_entries[workspace], changed=changed)
 
     def _show_workspace(self, entry, *, changed):
-        shown = entry.shown
-        if changed and entry.prepare is not None:
-            shown = entry.prepare()
+        shown = entry.prepare() if changed else None
         self.pages.setCurrentWidget(entry.widget)
-        if changed:
+        if shown is not None:
             self.dock_layout.restore()
-            if shown is not None:
-                shown()
+            shown()
 
     def _update_workspace_menu(self, workspace):
         self.view_controls.select(workspace)
@@ -264,20 +266,17 @@ class ProjectWindow(QMainWindow):
         if mark_active:
             self.mark_page.scan_import.sync_actions()
 
-    def _prepare_mark(self):
-        self.files.refresh_from_disk(precheck=False)
-        first = self.mark_page is None
-        if first:
-            self._build_mark_page()
-        return partial(self._show_mark, first)
+    def _show_register(self, _first):
+        self.register_panes.on_tab()
 
-    def _prepare_measure(self):
-        if self.measure_page is None:
-            # Load the survey operations and its plots when this page is first opened.
-            from cloudet.gui.measure.page import MeasurePage
+    def _build_measure_page(self):
+        # Load the survey operations and plots when the workspace is first opened.
+        from cloudet.gui.measure.page import MeasurePage
 
-            self.measure_page = MeasurePage(self, self._bind_placed("measure", cache=False))
-        return self.measure_page.enter
+        self.measure_page = MeasurePage(self, self._bind_placed("measure", cache=False))
+
+    def _show_measure(self, _first):
+        self.measure_page.enter()
 
     def _leave_mark(self):
         return self.mark_page is None or self.mark_page.confirm_leave()
@@ -288,18 +287,19 @@ class ProjectWindow(QMainWindow):
         return True
 
     def _show_mark(self, first: bool) -> None:
-        host = self.mark_page
+        page = self.mark_page
         self.layout().activate()
         self.pages.layout().activate()
         if first:
-            host.start_project()
+            page.start_project()
         else:
-            host.stickers.refresh_marker_rows(reload_disk=True)
+            page.stickers.refresh_marker_rows(reload_disk=True)
         self._show_mark_path()
         self.frame_label.setText("frame: the scan's own (as exported)")
         self.mark_path.show()
 
     def _build_mark_page(self):
+        # Load Mark's editing controls when the workspace is first opened.
         from cloudet.gui.mark.page import MarkPage
 
         page = MarkPage(self)
@@ -321,8 +321,6 @@ class ProjectWindow(QMainWindow):
             self._show_registration()
 
     def _show_registration(self):
-        from cloudet.register.adjustment_inputs import reference_text
-
         doc = self.project_state.view.registration
         self.solution_label.setText(f"Solution: <b>{self.files.active_solution_name()}</b>")
         frame = reference_text(doc) if doc else "—"
@@ -330,34 +328,20 @@ class ProjectWindow(QMainWindow):
         self.frame_label.setText("frame: the scan's own (as exported)" if self.workspace == "mark" else
                                  f"  frame: {frame}")
 
-    def status(self, msg: str, timeout: int = 0, *, workspace="register", owner=None, after=None) -> bool:
+    def status(self, msg: str, timeout: int = 0, *, workspace, owner=None, after=None) -> bool:
         """Show a workspace's message while it is the active page."""
         if not self.closed and self.workspace == workspace:
             return self.status_line.show(msg, timeout, owner=owner, after=after)
         return False
 
-    def status_now(self, msg: str, *, workspace="register", owner=None, after=None) -> None:
+    def status_now(self, msg: str, *, workspace, owner=None, after=None) -> None:
         """Paint immediate feedback without starting another event loop."""
         if self.status(msg, workspace=workspace, owner=owner, after=after):
             self.statusBar().repaint()
 
-    def status_message(self, *, workspace="register") -> str:
+    def status_message(self, *, workspace) -> str:
         """Read the active workspace's status without taking ownership of the bar."""
         return self.statusBar().currentMessage() if self.workspace == workspace else ""
-
-    @property
-    def errors(self):
-        """Errors issued by window commands."""
-        return self.actions.errors
-
-    @property
-    def raise_errors(self):
-        """Whether to raise command failures after reporting them."""
-        return self.actions.raise_errors
-
-    @raise_errors.setter
-    def raise_errors(self, enabled):
-        self.actions.raise_errors = enabled
 
     def guard(self, fn, *, workspace=None, completing=False) -> bool:
         """Run a user command through the window's shared error reporter."""
@@ -384,29 +368,8 @@ class ProjectWindow(QMainWindow):
         self.status_line.show_busy(self.job_queue.sequence.work_title)
         self.statusBar().repaint()
 
-    def ask_open_file(self, title: str, filters: str) -> str:
-        """A file to read ("" when none is chosen); tests answer it."""
-        from PySide6.QtWidgets import QFileDialog
-
-        path, _ = QFileDialog.getOpenFileName(self, title, str(self.project_state.view.root or ""), filters)
-        return path
-
-    def ask_open_files(self, title: str, filters: str) -> list[str]:
-        from PySide6.QtWidgets import QFileDialog
-
-        paths, _ = QFileDialog.getOpenFileNames(self, title, str(self.project_state.view.root or ""), filters)
-        return paths
-
-    def ask_save_file(self, title: str, destination, filters: str) -> str:
-        """Ask where to write an export (empty when the user cancels)."""
-        from PySide6.QtWidgets import QFileDialog
-
-        path, _ = QFileDialog.getSaveFileName(self, title, str(destination), filters)
-        return path
-
-    def run_dialog(self, dlg) -> int:
-        """Open the project dialog through the window."""
-        return dlg.exec()
+    def _project_root(self):
+        return self.project_state.view.root
 
     def prepare_project_close(self) -> Callable[[], None] | None:
         """Ask how to handle edits, leaving them intact until the decision is applied."""
@@ -450,9 +413,6 @@ class ProjectWindow(QMainWindow):
 
 
 def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
-    from cloudet.gui.common.icons import app_icon
-    from cloudet.gui.common.qt_helpers import install_qt_message_filter
-
     app = QApplication.instance() or QApplication(sys.argv[:1])
     install_qt_message_filter()
     app.setWindowIcon(app_icon())

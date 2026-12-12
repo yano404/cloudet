@@ -33,7 +33,7 @@ def assembly(tmp_path, qtbot):
 
 
 def _build(window, qtbot, monkeypatch):
-    monkeypatch.setattr(window, "run_dialog", lambda dialog: QDialog.Accepted)
+    monkeypatch.setattr(window.dialogs, "run", lambda dialog: QDialog.Accepted)
     window.measure_page.assembly.build.centre.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
@@ -74,7 +74,7 @@ def test_the_construction_menu_uses_the_shared_operands(assembly, qtbot, monkeyp
         dialog.scalars["distance_mm"].setValue(2.5)
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", enter)
+    monkeypatch.setattr(window.dialogs, "run", enter)
     actions = window.measure_page.assembly.build.construct.menu().actions()
     actions[0].trigger()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
@@ -89,7 +89,7 @@ def _align(window, qtbot, monkeypatch):
         dialog.origin.setCurrentIndex(1)
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", enter)
+    monkeypatch.setattr(window.dialogs, "run", enter)
     window.measure_page.assembly.build.frame.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
@@ -130,7 +130,7 @@ def test_dimensions_exports_the_same_results_as_the_cli(assembly, qtbot, monkeyp
         assert default.name == f"{root.name}_scan-scan_measure.json"
         return str(from_window)
 
-    monkeypatch.setattr(window, "ask_save_file", choose_file)
+    monkeypatch.setattr(window.dialogs, "save_file", choose_file)
     window.measure_page.assembly.dimensions.export.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.close()
@@ -150,7 +150,7 @@ def test_dimensions_cannot_replace_reference_points(assembly, qtbot, monkeypatch
     target = save_references(root, References([RefPoint("datum", World((1., 2., 3.)))]))
     original = target.read_bytes()
     window.dockset.raise_("measure_dimensions")
-    monkeypatch.setattr(window, "ask_save_file", lambda *_: str(target))
+    monkeypatch.setattr(window.dialogs, "save_file", lambda *_: str(target))
 
     window.measure_page.assembly.dimensions.export.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)

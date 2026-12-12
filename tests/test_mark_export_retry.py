@@ -34,11 +34,11 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
         return QMessageBox.Save
 
     monkeypatch.setattr(sticker_export, "export_markers", fail_once)
-    monkeypatch.setattr(window, "run_dialog", save)
-    window.raise_errors = False
+    monkeypatch.setattr(window.dialogs, "run", save)
+    window.actions.raise_errors = False
     window.ws_buttons["register"].click()
     assert window.workspace == "mark" and recording.export_pending and not host.scans.has_dirty_groups()
-    assert "Sticker export still pending" in window.errors[-1]
+    assert "Sticker export still pending" in window.actions.errors[-1]
     assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
     assert any(o.marker == "SAVED_MARK" for o in load_markers(window.project_state.view.root).observations)
     for box in window.findChildren(QMessageBox):
@@ -84,9 +84,9 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     host.window().project_state.mark.discard("scan_1")
     assert broken_id in host.window().project_state.mark.doc("scan_1").unreadable
     host.browser.groups.delete_circles([(gid, 0)])
-    monkeypatch.setattr(window, "run_dialog", lambda _dialog: QMessageBox.Save)
+    monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QMessageBox.Save)
 
-    window.raise_errors = False
+    window.actions.raise_errors = False
     window.ws_buttons["register"].click()
     assert window.workspace == "mark"
     assert not load_group_doc(host.state.project_dir, gid)["fit"].get("circles")
@@ -99,7 +99,7 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     broken_indices.write_bytes(original)
     host.window().project_state.mark.discard("scan_1")
     assert not host.window().project_state.mark.doc("scan_1").unreadable
-    window.raise_errors = True
+    window.actions.raise_errors = True
     assert host.browser.save_all_btn.isEnabled()
     host.browser.save_all_btn.click()
     window.ws_buttons["register"].click()
@@ -136,19 +136,19 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
     started = []
     monkeypatch.setattr(JobQueue, "submit", lambda _queue, name, _fn, _done, **_inputs: started.append(name))
     reopened = ProjectWindow(window.project_state.view.root)
-    monkeypatch.setattr(reopened, "run_dialog", lambda dialog: pytest.fail(f"unexpected dialog: {dialog.text()}"))
+    monkeypatch.setattr(reopened.dialogs, "run", lambda dialog: pytest.fail(f"unexpected dialog: {dialog.text()}"))
     try:
         assert reopened.workspace == "register"
         reopened.guard(reopened.register_panes.precheck.run)
         reopened.guard(reopened.registration.adjust)
         assert not {JobName.PRECHECK, JobName.ADJUST}.intersection(started)
-        messages = " ".join([*reopened.errors, reopened.statusBar().currentMessage()]).lower()
+        messages = " ".join([*reopened.actions.errors, reopened.statusBar().currentMessage()]).lower()
         assert "sticker" in messages and "export" in messages
         for box in reopened.findChildren(QMessageBox):
             box.close()
 
         reopened.set_workspace("mark")
-        reopened.raise_errors = True
+        reopened.actions.raise_errors = True
         assert reopened.mark_page.browser.save_all_btn.isEnabled()
         reopened.mark_page.browser.save_all_btn.click()
         reopened.set_workspace("register")
@@ -202,7 +202,7 @@ def test_window_close_saves_groups_and_exports_stickers(mark_window, monkeypatch
     gid = save_sticker(window)
     host.browser.groups.delete_circles([(gid, 0)])
     decisions = iter((QMessageBox.Cancel, QMessageBox.Save))
-    monkeypatch.setattr(window, "run_dialog", lambda box: next(decisions))
+    monkeypatch.setattr(window.dialogs, "run", lambda box: next(decisions))
     assert not window.close()
     assert not window.closed
     assert window.close()

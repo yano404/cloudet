@@ -67,8 +67,8 @@ def _cone_axes(centers: np.ndarray, half_mm: float = 6.0):
 class ScanMarkers:
     """Style and refresh the observations of the scan on display."""
 
-    def __init__(self, window):
-        self.page = window
+    def __init__(self, page):
+        self.page = page
         self._geometry = ((), (), ())
         self._markers = None
         self.error = None

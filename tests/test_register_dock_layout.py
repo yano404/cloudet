@@ -25,9 +25,9 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot,
         assert d.features() & QDockWidget.DockWidgetClosable
         assert d.features() & QDockWidget.DockWidgetFloatable
     assert "QMainWindow::separator { width: 7px" in w.styleSheet() and "separator:hover" in w.styleSheet()
-    acts = w.menu_actions
+    acts = w.view_controls.actions
     assert all(acts[name].isEnabled() for name in ds.docks)
-    assert w.reset_layout_action.text() == "Reset Workspace Layout"
+    assert w.view_controls.reset_action.text() == "Reset Workspace Layout"
     ds.raise_("review")
     assert ds.docks["review"].close()
     assert not acts["review"].isChecked()
@@ -41,7 +41,7 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot,
     w.removeDockWidget(ds.docks["registration"])  # Move the dock before resetting the layout.
     w.addDockWidget(Qt.LeftDockWidgetArea, ds.docks["registration"])
     ds.docks["registration"].show()
-    w.reset_layout_action.trigger()
+    w.view_controls.reset_action.trigger()
     qtbot.waitUntil(lambda: w.dockWidgetArea(ds.docks["registration"]) == Qt.RightDockWidgetArea)
     assert w.dockWidgetArea(ds.docks["registration"]) == Qt.RightDockWidgetArea
     assert w.dockWidgetArea(ds.docks["browser"]) == Qt.LeftDockWidgetArea and w.centralWidget() is w.pages
@@ -50,14 +50,14 @@ def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot,
     assert tabbed == {"n2_dock_review", "n2_dock_precheck", "n2_dock_compare"}  # tabbed, never stacked
     for ws in ("measure", "register", "mark", "register"):  # 1240×700 kept whatever is shown
         if ws != "register":
-            w.status("Photogrammetry: Register status")
+            w.status("Photogrammetry: Register status", workspace="register")
         w.set_workspace(ws)
         qtbot.waitUntil(lambda: w.ws_buttons[ws].isChecked())
         assert (w.width(), w.height()) == size, ws
         if ws != "register":
             status = w.statusBar().currentMessage()
             assert "Photogrammetry" not in status
-            w.status("Late Register result")
+            w.status("Late Register result", workspace="register")
             assert w.statusBar().currentMessage() == status
 
 
@@ -98,7 +98,7 @@ def test_a_floating_dock_follows_the_selection_comes_back_on_reset_and_from_off_
     qtbot.waitUntil(d.isFloating)
     ds.mark("compare", "base and other", current=False)  # what it shows follows the selection, floating or not
     assert d.windowTitle() == "Compare" and "From the previous selection." in d.toolTip() and not ds.contents["compare"].isEnabled()
-    w.reset_layout_action.trigger()  # Reset layout: back in the window
+    w.view_controls.reset_action.trigger()  # Reset layout: back in the window
     qtbot.waitUntil(lambda: not d.isFloating())
     assert not d.isFloating() and w.dockWidgetArea(d) == Qt.BottomDockWidgetArea
     # a floating dock's place is kept for the next window

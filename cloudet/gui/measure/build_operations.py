@@ -171,7 +171,7 @@ class BuildOperations:
     def operation(self, definition, measuring):
         """Ask for operands and append one recipe step."""
         dialog = OperationDialog(self.window, definition, self._geometry(), measuring=measuring)
-        if self.window.run_dialog(dialog) != QDialog.Accepted:
+        if self.window.dialogs.run(dialog) != QDialog.Accepted:
             return
         name, choices, values = dialog.values()
         action = definition.op if measuring else definition.recipe_op
@@ -183,7 +183,7 @@ class BuildOperations:
         """Choose an optional view frame for the saved constructions."""
         recipe = recipe_from_result(self.record)
         dialog = DisplayFrameDialog(self.window, self._geometry(), recipe.get("frame"))
-        if self.window.run_dialog(dialog) == QDialog.Accepted:
+        if self.window.dialogs.run(dialog) == QDialog.Accepted:
             frame = dialog.frame(partial(bind_choice, recipe))
             if frame is None:
                 recipe.pop("frame", None)
@@ -200,7 +200,7 @@ class BuildOperations:
         previous = recipe.get("centre_sizes", {}).get(owner.id)
         choices = self._object_choices(self._geometry())
         dialog = CentreSizeDialog(self.window, owner, choices, previous)
-        if self.window.run_dialog(dialog) == QDialog.Accepted:
+        if self.window.dialogs.run(dialog) == QDialog.Accepted:
             self._save(add_centre_sizes(recipe, owner.id, owner.name, dialog.pairs()))
 
     def export(self):
@@ -211,10 +211,10 @@ class BuildOperations:
         root = self.window.project_state.view.root
         previous = record.body["assembly"]["recipe"].get("export") or ()
         dialog = MeasureExportDialog(self.window, export_choices(record), previous)
-        if self.window.run_dialog(dialog) != QDialog.Accepted:
+        if self.window.dialogs.run(dialog) != QDialog.Accepted:
             return
         name = default_measure_export_name(root, record)
-        path = self.window.ask_save_file("Export Measure results", root / name, "JSON files (*.json)")
+        path = self.window.dialogs.save_file("Export Measure results", root / name, "JSON files (*.json)")
         if path:
             self.window.status_now("Exporting Measure results …", workspace="measure")
             self.window.run_steps("Export Measure results", self._export_steps(root, path, record, dialog.marked()),

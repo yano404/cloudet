@@ -51,7 +51,7 @@ def face_window(qtbot, tmp_path):
     save_settings(tmp_path, CloudetSettings(registration=RegistrationParams(use_edges=False, use_photogrammetry=False)))
     app = QApplication.instance() or QApplication([])
     window = ProjectWindow(tmp_path)
-    window.raise_errors = True
+    window.actions.raise_errors = True
     window.show()
     window.ws_buttons["mark"].click()
     mark = window.mark_page
@@ -62,7 +62,7 @@ def face_window(qtbot, tmp_path):
     mark.window().project_state.mark.discard_all()
     assert window.close()
     qtbot.waitUntil(lambda: not window.isVisible())
-    assert not window.errors
+    assert not window.actions.errors
 
 
 @pytest.fixture

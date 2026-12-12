@@ -95,9 +95,9 @@ class ReviewOperations:
         window = self.window
         view = window.project_state.view
         root = Path(view.root)
-        window.status_now(overlap_review.review_start_message(root, look, index, placement, surface=face.kind))
+        window.status_now(overlap_review.review_start_message(root, look, index, placement, surface=face.kind), workspace="register")
         if face.kind == "curved":
-            window.status(f"face {LABELS[index]}: not for this surface (its shape is not told: a plane or a cylinder is reviewed)")
+            window.status(f"face {LABELS[index]}: not for this surface (its shape is not told: a plane or a cylinder is reviewed)", workspace="register")
             return None
         missing = [scan for scan in (look.source, look.target) if scan not in view.transforms]
         if missing:
@@ -149,7 +149,7 @@ class ReviewOperations:
         self._present(request, result, transforms, self.positions.look_result, True)
         self.window.dockset.raise_("review")
         self.window.status(f"face {LABELS[request.index]} of {request.look.source} ↔ "
-                           f"{request.look.target}: reviewed ({request.placement}){notice}")
+                           f"{request.look.target}: reviewed ({request.placement}){notice}", workspace="register")
 
     def _refreshed_is_current(self, request):
         window = self.window
@@ -162,7 +162,7 @@ class ReviewOperations:
         view = window.register_panes.face_review
         current = view.current and self.positions.is_current(request.look)
         self._present(request, result, transforms, self.positions.look_result if current else request.look, current)
-        window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}")
+        window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}", workspace="register")
 
 
 def _file_version(path):

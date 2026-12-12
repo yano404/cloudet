@@ -1,7 +1,5 @@
 """Own the results and requests for the network check before Adjust."""
 
-from dataclasses import asdict
-
 from cloudet.gui.common.jobs import JobName
 from cloudet.mark.sticker_export import pending_export_message
 from cloudet.register.precheck import PreCheck, precheck
@@ -17,19 +15,14 @@ class PrecheckControl:
         self.versions: tuple | None = None
         self._submitted_versions: tuple | None = None
 
-    def current_versions(self):
-        """Identify the registration settings and input revisions a worker reads."""
-        state = self.window.project_state
-        return (repr(sorted(asdict(state.view.settings.registration).items())), state.registration_versions())
-
     def stale(self) -> bool:
-        return JobName.PRECHECK in self.window.job_queue.active or self.result is None or self.versions != self.current_versions()
+        return JobName.PRECHECK in self.window.job_queue.active or self.result is None or self.versions != self.window.project_state.registration_versions()
 
     def run(self) -> None:
         """Read the current settings and inputs before a manual Pre-check."""
         if self.window.project_state.view.root is None:
             return
-        self.window.status_now("Pre-check: running …")
+        self.window.status_now("Pre-check: running …", workspace="register")
         self.window.files.refresh_from_disk(precheck=False)
         self.after_reload()
 
@@ -43,13 +36,13 @@ class PrecheckControl:
             self._submitted_versions = None
             self.window.project_state.request(JobName.PRECHECK, versions=(message,))
             self.window.register_panes.summary.set_blocker(message)
-            self.window.status(message)
+            self.window.status(message, workspace="register")
             return
-        params, key = self.window.project_state.view.settings.registration, self.current_versions()
+        params, key = self.window.project_state.view.settings.registration, self.window.project_state.registration_versions()
         if JobName.PRECHECK in self.window.job_queue.active and self._submitted_versions == key:
             return
         self._submitted_versions = key
-        self.window.status_now("Pre-check: running …")
+        self.window.status_now("Pre-check: running …", workspace="register")
         self.window.register_panes.summary.set_blocker()
         if self.result is not None:
             self.window.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
@@ -57,7 +50,7 @@ class PrecheckControl:
         self.window.job_queue.submit(JobName.PRECHECK, lambda cancelled: precheck(root, params, face_cache=cache, cancelled=cancelled),
                        lambda result: self._publish(result, key),
                        inputs=self.window.project_state.request(JobName.PRECHECK, versions=key), on_error=self._show_failure,
-                       versions=self.current_versions, on_outdated=self.run)
+                       versions=self.window.project_state.registration_versions, on_outdated=self.run)
 
     def _show_failure(self, error):
         self.window.register_panes.summary.set_blocker(f"Pre-check failed: {error}")
@@ -69,7 +62,7 @@ class PrecheckControl:
             self.previous = self.result  # what the change column compares with
         self.result, self.versions = result, key
         self.window.register_panes.scans_tab.update_pose()
-        self.window.status(result.summary(), 10000)
+        self.window.status(result.summary(), 10000, workspace="register")
         self.window.register_panes.summary.set_blocker("" if result.ok else result.reason)
         self.window.register_panes.precheck_view.show_result(result, self.previous, self.window.project_state.view.settings.registration)
         self.window.dockset.mark("precheck", "before adjusting")

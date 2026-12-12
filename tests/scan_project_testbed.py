@@ -79,7 +79,7 @@ def open_mark(qapp):
         window.show()
         messages = []
         window.statusBar().messageChanged.connect(messages.append)
-        window.raise_errors = True
+        window.actions.raise_errors = True
         window.set_workspace("mark")
         host = window.mark_page
         host.status_messages = messages

@@ -98,7 +98,7 @@ def test_launch_displays_an_unreadable_record(windows, tmp_path, qtbot, record):
 
     assert window.isVisible() and window.project_state.view.root == tmp_path.resolve()
     qtbot.waitUntil(has_notice)
-    window.status("Operation finished")
+    window.status("Operation finished", workspace="register")
     assert has_notice()
     assert path.read_bytes() == damaged
 
@@ -152,7 +152,7 @@ def test_cancel_keeps_the_current_mark_edits(windows, edited_mark, tmp_path, mon
         questions.append(question.text())
         return QMessageBox.Cancel
 
-    monkeypatch.setattr(window, "run_dialog", cancel)
+    monkeypatch.setattr(window.dialogs, "run", cancel)
     choose(windows, target, monkeypatch, "Open Project…")
 
     assert questions == ["Save Mark changes before closing?"]
@@ -175,7 +175,7 @@ def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edite
         decisions.append(dialog.text())
         return QMessageBox.Discard
 
-    monkeypatch.setattr(window, "run_dialog", discard)
+    monkeypatch.setattr(window.dialogs, "run", discard)
     choose(windows, target, monkeypatch, "Open Project…")
 
     assert decisions == ["Save Mark changes before closing?"]
@@ -220,7 +220,7 @@ def test_reopens_a_pane_after_switching_projects(windows, tmp_path, monkeypatch,
     successor.dockset.raise_(pane)
     dock = successor.dockset.docks[pane]
     assert dock.close()
-    successor.menu_actions[pane].trigger()
+    successor.view_controls.actions[pane].trigger()
     qtbot.waitUntil(dock.isVisible)
     canvas = successor.register_panes.face_review.review.zoom
     assert canvas is not None and canvas is not old_canvas

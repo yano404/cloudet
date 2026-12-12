@@ -38,7 +38,7 @@ def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
     save_matches(root, MatchResult(Similarity(np.eye(3), np.zeros(3), 1.0), [MatchPair("P1", "S1", (1.0, 2.0, 3.0), 0.1)],
                                    2.0, unmatched_photo=["P2"]))
     w = ProjectWindow(root)
-    w.raise_errors = True
+    w.actions.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.register_panes.precheck.result is not None, timeout=60_000)
     yield w
     w.close()

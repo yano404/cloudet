@@ -4,6 +4,17 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QHBoxLayout, QPushButton, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
 
 
+from cloudet.gui.register.comparison import CompareView
+from cloudet.gui.register.face_review import FaceReviewView
+from cloudet.gui.register.inputs import Inputs
+from cloudet.gui.register.objects import ObjectsTab
+from cloudet.gui.register.observations import ObservationsTable
+from cloudet.gui.register.positions import Positions
+from cloudet.gui.register.precheck_view import PrecheckView
+from cloudet.gui.register.settings import RegisterSettings
+from cloudet.gui.register.solutions import SolutionsTab
+from cloudet.gui.register.summary import SummaryPanel
+
 from .precheck_control import PrecheckControl
 
 
@@ -16,15 +27,7 @@ class RegisterPanes:
         self.overlap_faces = {}
 
     def build(self) -> None:
-        """Register's panes, each a dock (:mod:`cloudet.gui.common.docks`)."""
-        from cloudet.gui.register.inputs import Inputs
-        from cloudet.gui.register.objects import ObjectsTab
-        from cloudet.gui.register.observations import ObservationsTable
-        from cloudet.gui.register.precheck_view import PrecheckView
-        from cloudet.gui.register.comparison import CompareView
-        from cloudet.gui.register.summary import SummaryPanel
-        from cloudet.gui.register.positions import Positions
-        from cloudet.gui.register.settings import RegisterSettings
+        """Build the browser, diagnostic docks and registration summary."""
 
         left = QWidget()
         ll = QVBoxLayout(left)
@@ -33,8 +36,6 @@ class RegisterPanes:
         self.inputs = Inputs(self.window)
         self.objects_tab = ObjectsTab(self.window)
         self.scans_tab = Positions(self.window)
-        from cloudet.gui.register.solutions import SolutionsTab
-
         self.solutions_tab = SolutionsTab(self.window)
         self.register_settings = RegisterSettings(self.window)
         self.tabs.addTab(self.objects_tab.page, "Objects")
@@ -44,8 +45,6 @@ class RegisterPanes:
         self.tabs.currentChanged.connect(lambda _i: self.window.guard(self.on_tab))
         ll.addWidget(self.tabs, 1)
         self._build_browser_card(ll)
-
-        from cloudet.gui.register.face_review import FaceReviewView
 
         self.face_review = FaceReviewView(self.window)
         self.table = ObservationsTable(self.window)

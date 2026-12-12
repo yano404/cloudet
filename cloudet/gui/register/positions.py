@@ -1,5 +1,7 @@
 """Coordinate the Positions browser, its edits, and the selected overlap."""
 
+from functools import partial
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,12 +59,12 @@ class Positions:
         t = QTreeWidget()
         t.setHeaderLabels(["position › scan · cones · stickers", "flag"])
         t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
-        t.itemChanged.connect(lambda item, col: self.window.guard(lambda: self._edit_position(item, col)))
+        t.itemChanged.connect(self._position_edited)
         t.setColumnWidth(0, 190)
         t.setToolTip("Each scan with its overlaps. flag: ✓ used; ⚠ the adjustment in use's leave-one-out test "
                      "below the project threshold; excluded: left out by a decision (why: on the card); not used: the ICP result or the "
                      "settings; * the adjustment in use differs from the next Adjust (press Adjust).")
-        t.currentItemChanged.connect(lambda cur, _p: self.window.guard(lambda: self.selected(cur)))
+        t.currentItemChanged.connect(self._selection_changed)
         lay.addWidget(t, 1)
         self.tree = t
         self.compute_btn = QPushButton("Compute overlaps")
@@ -101,6 +103,12 @@ class Positions:
         self.overlap_card = OverlapCard(window, self)
         self.show_look = self.overlap_card.show_look
         self.picked_in_3d = self.overlap_card.picked_in_3d
+
+    def _position_edited(self, item, column):
+        return self.window.guard(partial(self._edit_position, item, column))
+
+    def _selection_changed(self, item, _previous):
+        return self.window.guard(partial(self.selected, item))
 
     def shown(self) -> None:
         """Refresh visible records when the Positions tab is selected."""
@@ -279,7 +287,7 @@ class Positions:
         self.window.files.refresh_from_disk()
         self.window.register_panes.table.fill()
         self.refresh()
-        self.window.status(msg)
+        self.window.status(msg, workspace="register")
 
     def compute(self) -> None:
         """Compute overlaps in a project job and refresh their rows on completion."""
@@ -287,7 +295,7 @@ class Positions:
 
         if self.worker is not None:
             raise UserError("overlaps are being computed")
-        self.window.status_now("Computing the overlaps (ICP) and preparing Review reads …")
+        self.window.status_now("Computing the overlaps (ICP) and preparing Review reads …", workspace="register")
         self.window.files.refresh_from_disk(precheck=False)  # the settings as they are now
         root, params = Path(self.window.project_state.view.root), self.window.project_state.view.settings.registration
 
@@ -307,7 +315,7 @@ class Positions:
 
     def _computed(self, edges) -> None:
         self.refresh()
-        self.window.status_now(f"Overlaps computed: {len(edges.records)} pairs — Pre-check runs again")
+        self.window.status_now(f"Overlaps computed: {len(edges.records)} pairs — Pre-check runs again", workspace="register")
         self.window.register_panes.precheck.run()
 
     def review_face(self, index, placement):

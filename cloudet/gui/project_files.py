@@ -2,15 +2,30 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 from pathlib import Path
 from zipfile import BadZipFile
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
-from cloudet.data.registration_files import ACTIVE_SOLUTION
+from cloudet.data import registration_files
+from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, transforms_path
 from cloudet.data.files import FileVersion
 from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot
+from cloudet.data.position_migration import load_position_catalog
+from cloudet.data.project_updates import InterruptedProjectUpdate
+from cloudet.data.references import load_references
+from cloudet.data.scans import ScanSet
+from cloudet.data.settings import load_settings, save_settings_changes
+from cloudet.data.solutions import load_solutions
+from cloudet.register.loo import load_leave_one_out
+from cloudet.register.overlaps import read_index
+from cloudet.register.results import recover_registration_on_open
+from cloudet.register.solution_store import keep_solution, solution_doc, solution_for_registration, solution_label, solution_names
+from cloudet.register.tables import with_exact
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
@@ -29,8 +44,6 @@ class ProjectFiles:
 
     def open_project(self, project_dir) -> bool:
         """Read or recover the project before publishing the open document."""
-        from cloudet.data.project_updates import InterruptedProjectUpdate
-        from cloudet.register.results import recover_registration_on_open
 
         root = Path(project_dir)
         self.presence.open(root, self._warn_project_open)
@@ -39,7 +52,7 @@ class ProjectFiles:
         except (InterruptedProjectUpdate, OSError, ValueError, KeyError, TypeError) as error:
             self.presence.read_only = True
             self.state.open(None)
-            self.window.status(f"Could not recover the project records: {error}")
+            self.window.status(f"Could not recover the project records: {error}", workspace="register")
             return False
         self.state.open(root)
         self._check_saved_solutions(root)
@@ -58,7 +71,6 @@ class ProjectFiles:
         return value
 
     def _check_saved_solutions(self, root):
-        from cloudet.data.solutions import load_solutions
 
         rows = self.read_for_view("Solutions", lambda: load_solutions(root), default=(), keep_last=False)
         for solution in rows:
@@ -66,8 +78,6 @@ class ProjectFiles:
 
     def read_solution(self, identity, *, solutions=None):
         """Read a saved solution without substituting older data for a broken record."""
-        from cloudet.data.registration_files import transforms_path
-        from cloudet.register.solution_store import solution_doc
 
         root = self.state.view.root
         name = transforms_path(root, identity).name
@@ -106,17 +116,12 @@ class ProjectFiles:
 
     def refresh_from_disk(self, *, precheck: bool = True, saved_settings=None, **changes) -> None:
         """Refresh the shared scan catalog, settings and registration from the project."""
-        from cloudet.data.position_migration import load_position_catalog
-        from cloudet.data.references import load_references
-        from cloudet.data.scans import ScanSet
-        from cloudet.data.settings import load_settings
-        from cloudet.register.overlaps import read_index
 
         root = self.state.view.root
         scans = self.read_for_view("scans.json", lambda: load_position_catalog(root))
         current = scans if scans is not None else ScanSet()
         settings = self.read_for_view(
-            "settings.json", lambda: saved_settings or load_settings(root, warn=self.window.status),
+            "settings.json", lambda: saved_settings or load_settings(root, warn=partial(self.window.status, workspace="register")),
             default=self.state.view.settings,
         )
         self.read_for_view("references.json", lambda: load_references(root))
@@ -127,26 +132,22 @@ class ProjectFiles:
 
     def reload_registration(self, **values) -> None:
         """Publish the registration in use and any related project changes."""
-        from cloudet.data.registration_files import load_registration
 
         view = self.state.view
 
         def read_poses():
-            registration = load_registration(view.root)
+            registration = registration_files.load_registration(view.root)
             return registration, active_adjustment_id(view.root, registration, values.get("scans", view.scans))
 
         registration, identity = self.read_for_view("transforms.json", read_poses, default=(None, None))
         doc = registration or {}
         self._check_covariance(view.root, doc, identity)
-        import numpy as np
-
         transforms = {scan: np.asarray(matrix, float) for scan, matrix in (doc.get("transforms") or {}).items()}
         previous = view.adjustment_id if identity != view.adjustment_id else view.previous_adjustment_id
         self.state.update(registration=registration, transforms=transforms, adjustment_id=identity,
                           previous_adjustment_id=previous, **values)
 
     def _check_covariance(self, root, registration, identity):
-        from cloudet.data.registration_files import covariance_path
 
         path = covariance_path(root)
         if not registration or registration.get("converged") is False or not path.is_file():
@@ -169,11 +170,10 @@ class ProjectFiles:
         self.read_for_view(path.name, validate, blocks_adjust=False)
 
     def shown_doc(self) -> tuple[dict | None, str]:
-        """The solution the summary and the table show, and what to call it: an adjustment made here and not
-        saved, else the solution chosen in the Solutions tab, else the one in use."""
-        from cloudet.register.loo import load_leave_one_out
-        from cloudet.register.solution_store import solution_doc, solution_label, solution_names
-        from cloudet.register.tables import with_exact
+        """Return the displayed solution and the label used in the summary.
+
+        An unsaved adjustment takes precedence over the selected saved solution.
+        """
 
         if self.state.view.pending is not None:
             return self.state.view.pending.document, "adjusted, not saved"
@@ -184,7 +184,7 @@ class ProjectFiles:
                 name = solution_label(selected, solution_names(root))
                 return with_exact(document, load_leave_one_out(root, document)), f"solution {name}"
             except (OSError, ValueError) as error:
-                self.window.status(f"solution {selected} cannot be shown ({error}): the one in use is shown")
+                self.window.status(f"solution {selected} cannot be shown ({error}): the one in use is shown", workspace="register")
                 self.state.update(solution=None)
         document = self.state.view.registration
         return with_exact(document, load_leave_one_out(root, document)), f"solution {self.active_solution_name()}"
@@ -192,14 +192,15 @@ class ProjectFiles:
     def select_solution(self, sid: str | None) -> None:
         """A solution chosen in the Solutions tab: the summary and the table show it ("" or None: the one in use)."""
         if self.state.view.pending is not None and sid is not None:
-            self.window.status("an adjustment not saved is shown: Save solution… first, or Adjust again")
+            self.window.status("an adjustment not saved is shown: Save solution… first, or Adjust again", workspace="register")
         self.state.update(solution=sid or None)
 
     def save_solution(self) -> None:
-        """The adjustment made here saved as a solution: kept apart (not the one in use), its record with its
-        inputs' versions; only its name is asked. Measure is unchanged."""
+        """Save the pending adjustment under a new solution name.
+
+        Keep the solution Measure currently uses.
+        """
         self.require_editable()
-        from cloudet.register.solution_store import keep_solution, solution_label, solution_names
 
         pending = self.state.view.pending
         if pending is None:
@@ -207,7 +208,7 @@ class ProjectFiles:
         dlg = QInputDialog(self.window)
         dlg.setWindowTitle("Save solution")
         dlg.setLabelText("Name of the solution (empty: its id):")
-        if self.window.run_dialog(dlg) != QDialog.Accepted:
+        if self.window.dialogs.run(dlg) != QDialog.Accepted:
             return
         try:
             sol, name_failed = keep_solution(self.state.view.root, pending.result, pending.versions, name=dlg.textValue().strip())
@@ -218,17 +219,16 @@ class ProjectFiles:
         if name_failed:
             raise UserError(f"saved as solution {sol.id}, without a name: {name_failed} (double-click its name in the Solutions tab)")
         self.window.status(f"saved solution {solution_label(sol.id, solution_names(self.state.view.root))}; Measure unchanged "
-                    "— the Measure column of the Solutions tab switches it")
+                    "— the Measure column of the Solutions tab switches it", workspace="register")
 
     def save_settings_patch(self, baseline, patch, *, validate=None, warn=None):
         """Save one set of field edits without overwriting other settings."""
-        from cloudet.data.settings import save_settings_changes
 
         after = patch.apply(baseline)
         if validate is not None:
             validate(after)
         return save_settings_changes(self.state.view.root, baseline, after,
-                                     warn=self.window.status if warn is None else warn, sections=patch.sections)
+                                     warn=partial(self.window.status, workspace="register") if warn is None else warn, sections=patch.sections)
 
     def publish_settings(self, saved, refresh=SettingsRefresh.VALUES):
         """Publish the settings with whichever related records the edit requires."""
@@ -249,12 +249,11 @@ class ProjectFiles:
         saved = self.save_settings_patch(settings, patch)
         self.publish_settings(saved, SettingsRefresh.REGISTRATION)
         self.window.status("settings of the next Adjust saved (settings.json): "
-                           + ", ".join(f"{name} {value}" for name, value in changes.items()) + "; Pre-check runs again")
+                           + ", ".join(f"{name} {value}" for name, value in changes.items()) + "; Pre-check runs again", workspace="register")
         self.window.register_panes.precheck.after_reload()
 
     def active_solution_name(self) -> str:
         """The name of the solution Measure uses (the top row)."""
-        from cloudet.register.solution_store import solution_for_registration, solution_label, solution_names
 
         doc = self.state.view.registration
         if doc is None:

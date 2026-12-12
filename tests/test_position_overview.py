@@ -235,7 +235,7 @@ def test_reports_the_cone_without_a_saved_pose(overview_root, qtbot):
         select_overview(window, qtbot)
         labels = {mark.label for mark in window.placed_view.content.points}
         assert "Second probe" not in labels
-        assert "1 without a saved pose" in window.status_message()
+        assert "1 without a saved pose" in window.status_message(workspace="register")
 
 
 def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qtbot, monkeypatch):
@@ -284,7 +284,7 @@ def test_initial_fit_includes_markers_from_an_unreadable_scan(overview_root, qtb
 
         assert in_camera(view, marker.position)
         assert view.scene.actors_for("scan", "a")
-        assert "Display points not read · unassigned:" in window.status_message()
+        assert "Display points not read · unassigned:" in window.status_message(workspace="register")
 
 
 @pytest.fixture
@@ -384,7 +384,7 @@ def test_the_omission_reason_for_a_moved_probe(moved_probe, qtbot):
         positions.tree.setCurrentItem(positions.nodes["position", ""])
         qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
 
-        assert "1 not in a position" in window.status_message()
+        assert "1 not in a position" in window.status_message(workspace="register")
 
 
 

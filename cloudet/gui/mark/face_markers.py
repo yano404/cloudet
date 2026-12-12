@@ -104,12 +104,12 @@ class FaceMarkers(QTableWidget):
     def __init__(self, panel):
         super().__init__(0, 4)
         self.panel = panel
-        self.host = panel.page
+        self.page = panel.page
         self.face = None
         self.markers = ()
         self._view_inputs = None
         self._height_budget = None
-        self._view_jobs = self.host.window().job_queue.latest(
+        self._view_jobs = self.page.window().job_queue.latest(
             JobPurpose.MARKER_VIEWS, lambda request: lambda cancelled: _compute_views(request, cancelled),
             self._views_finished, current=lambda request: request.key == self._view_inputs,
             began=self._views_began, discarded=self._views_discarded, report_as="marker views",
@@ -200,20 +200,20 @@ class FaceMarkers(QTableWidget):
         return max(counts[index] for index in planes)
 
     def _current_markers(self):
-        host = self.host
+        page = self.page
         view = self.panel.data
         if view is None or view.get("kind") != "plane" or not self.panel.has_current_map:
             return None, ()
-        group = host.edits.active_group()
+        group = page.edits.active_group()
         plane = self.panel.active_plane_entry()
         if group is None or plane is None:
             return None, ()
-        basis = host.edits.aux_peek(plane).get("uv_basis")
+        basis = page.edits.aux_peek(plane).get("uv_basis")
         if basis is None:
             return None, ()
         gid, pi = group["id"], int(plane.get("plane_index", 0))
-        face = host.state.open_scan, gid, pi
-        scan_rows = host.stickers.marker_rows
+        face = page.state.open_scan, gid, pi
+        scan_rows = page.stickers.marker_rows
         by_circle = {r.circle_index: r for r in scan_rows if r.scan == face[0] and r.group_id == gid}
         result = []
         for circle in group["fit"].get("circles") or ():
@@ -239,7 +239,7 @@ class FaceMarkers(QTableWidget):
 
     def refresh(self):
         face, markers = self._current_markers()
-        selected = self.host.edits.selected_circle
+        selected = self.page.edits.selected_circle
         self.highlight.hide()
         with QSignalBlocker(self):
             request = self._view_request(face, markers) if markers else None
@@ -306,18 +306,18 @@ class FaceMarkers(QTableWidget):
 
     def _view_request(self, face, markers):
         entry = self.panel.active_plane_entry()
-        basis = self.host.edits.aux_peek(entry)["uv_basis"]
+        basis = self.page.edits.aux_peek(entry)["uv_basis"]
         plane = plane_from_json(entry)
         center = np.asarray(basis["center"])
         origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
         frame = FeatureFrame.from_axes(origin, basis["u"], basis["v"], plane.normal)
-        params = self.host.state.settings.features
-        points = self.host.state.full_points
+        params = self.page.state.settings.features
+        points = self.page.state.full_points
         cloud_ref, version = self._cloud_versions.get(face[0], (None, None))
         if cloud_ref is None or cloud_ref() is not points:
             version = next(self._next_cloud_version)
             self._cloud_versions[face[0]] = (ref(points), version)
-        indices = self.host.edits.active_group()["indices"]
+        indices = self.page.edits.active_group()["indices"]
         group_key = face[:2]
         index_ref, digest = self._index_versions.get(group_key, (None, None))
         if index_ref is None or index_ref() is not indices:
@@ -331,21 +331,21 @@ class FaceMarkers(QTableWidget):
         return _ViewRequest(key, points, indices, frame, params, markers)
 
     def _views_began(self, request):
-        self.host.window().status(_READING_VIEWS, workspace="mark", owner=request)
+        self.page.window().status(_READING_VIEWS, workspace="mark", owner=request)
 
     def _views_discarded(self, request):
-        self.host.window().status("Marker views cancelled", workspace="mark", after=request)
+        self.page.window().status("Marker views cancelled", workspace="mark", after=request)
 
     def _views_finished(self, request, worker):
         if worker.error is not None:
-            self.host.window().status(f"error: marker view could not be calculated: {worker.error}",
+            self.page.window().status(f"error: marker view could not be calculated: {worker.error}",
                                    workspace="mark", after=request)
             return
         self._view_cache[request.key] = worker.result
         if len(self._view_cache) > 32:
             self._view_cache.popitem(last=False)
         self._apply_views(worker.result)
-        self.host.window().status("Marker views ready", workspace="mark", after=request)
+        self.page.window().status("Marker views ready", workspace="mark", after=request)
 
     def stop_views(self):
         self._view_jobs.cancel()
@@ -407,7 +407,7 @@ class FaceMarkers(QTableWidget):
             return super().contextMenuEvent(event)
         if not self.selectionModel().isRowSelected(target.row()):
             self.selectRow(target.row())
-        menu = QMenu(self.host.window())
+        menu = QMenu(self.page.window())
         delete = menu.addAction("Delete marker")
         face = self.face
         delete.triggered.connect(lambda: self._delete_requested.emit(face))
@@ -417,7 +417,7 @@ class FaceMarkers(QTableWidget):
 
     def _delete_selected(self, expected_face=None):
         face = self.face
-        if face is None or self.host.closed or self.host.window().job_queue.sequence.busy:
+        if face is None or self.page.closed or self.page.window().job_queue.sequence.busy:
             return
         if expected_face is not None and face != expected_face:
             return
@@ -433,18 +433,18 @@ class FaceMarkers(QTableWidget):
         box.button(QMessageBox.Yes).setText("Delete")
         box.setDefaultButton(QMessageBox.Cancel)
         follow_button_colours(box)
-        reply = self.host.window().run_dialog(box)
+        reply = self.page.window().dialogs.run(box)
         box.deleteLater()
-        if reply == QMessageBox.Yes and self.face == face and not self.host.closed:
+        if reply == QMessageBox.Yes and self.face == face and not self.page.closed:
             targets = [(face[1], marker.index) for marker in markers]
-            self.host.window().guard(lambda: self.host.browser.groups.delete_circles(targets), workspace="mark")
+            self.page.window().guard(lambda: self.page.browser.groups.delete_circles(targets), workspace="mark")
 
     def _select_circle(self, index):
         if self.face is None:
             return
-        if self.host.edits.selected_circle == index:
+        if self.page.edits.selected_circle == index:
             return
-        self.host.window().guard(lambda: self.host.window().project_state.mark.select(self.face[1], "circle", index), workspace="mark")
+        self.page.window().guard(lambda: self.page.window().project_state.mark.select(self.face[1], "circle", index), workspace="mark")
 
     def choose_at(self, u, v):
         if not self.markers:
@@ -463,5 +463,5 @@ class FaceMarkers(QTableWidget):
 
     @Slot(object, int, str)
     def _rename_current(self, face, index, text):
-        if self.face == face and face is not None and not self.host.closed:
-            self.host.window().guard(lambda: self.host.browser.groups.rename_circle(text, face[1], index), workspace="mark")
+        if self.face == face and face is not None and not self.page.closed:
+            self.page.window().guard(lambda: self.page.browser.groups.rename_circle(text, face[1], index), workspace="mark")

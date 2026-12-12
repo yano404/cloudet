@@ -17,10 +17,10 @@ from .markers_dock import MarkerActions, MarkersDock
 class StickerPanel:
     """Coordinate the Markers table and explicitly requested sticker saves."""
 
-    def __init__(self, window):
-        self.page = window
-        self.scans = window.scans
-        self.overlays = window.scan_markers
+    def __init__(self, page):
+        self.page = page
+        self.scans = page.scans
+        self.overlays = page.scan_markers
         self._rows = None
         self._warnings = ()
         self.table = None
@@ -49,18 +49,18 @@ class StickerPanel:
             self.refresh_marker_rows()
 
     def _build_dock(self):
-        host = self.page
+        page = self.page
         actions = MarkerActions(
-            open_row=lambda row: host.window().guard(lambda: self._open_row(row), workspace="mark"),
-            refresh=lambda: host.window().guard(lambda: self._refresh(reload_disk=True), workspace="mark"),
-            measure=lambda: host.window().guard(self.measure_marker_points, workspace="mark"),
-            export=lambda: host.window().guard(self._export, workspace="mark"),
-            options_changed=lambda: host.window().guard(self._refresh, workspace="mark"),
-            class_changed=lambda: host.window().guard(self.fill_rows, workspace="mark"),
-            show_warnings=lambda: host.window().guard(self._show_warnings, workspace="mark"),
+            open_row=lambda row: page.window().guard(lambda: self._open_row(row), workspace="mark"),
+            refresh=lambda: page.window().guard(lambda: self._refresh(reload_disk=True), workspace="mark"),
+            measure=lambda: page.window().guard(self.measure_marker_points, workspace="mark"),
+            export=lambda: page.window().guard(self._export, workspace="mark"),
+            options_changed=lambda: page.window().guard(self._refresh, workspace="mark"),
+            class_changed=lambda: page.window().guard(self.fill_rows, workspace="mark"),
+            show_warnings=lambda: page.window().guard(self._show_warnings, workspace="mark"),
             scan_filter_changed=self._filter_marker_scan,
         )
-        dock = MarkersDock(host.window(), actions)
+        dock = MarkersDock(page.window(), actions)
         self.table, self.summary, self.warnings_button = dock.table, dock.summary, dock.warnings
         self.diameter, self.sigma, self.include_warned = dock.diameter, dock.sigma, dock.include_warned
         self.classes, self.measure_button, self.export_button = dock.classes, dock.measure, dock.export

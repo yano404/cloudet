@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable
 
 from PySide6.QtCore import Qt
@@ -166,15 +167,32 @@ class WorkspaceKeys:
                 shortcut.setEnabled(owner == workspace)
 
 
-@dataclass(frozen=True)
+@dataclass
 class WorkspaceEntry:
-    """Mount the central widget, prepare docks, then start work in their final layout."""
+    """Build the workspace once and enter it around the dock layout restore."""
 
     widget: QWidget
-    shown: Callable | None = None
-    prepare: Callable[[], Callable[[], None] | None] | None = None
+    create: Callable[[], None]
+    shown: Callable[[bool], None]
+    refresh: Callable[[], None] | None = None
     leaving: Callable[[], bool] | None = None
     command_scope: Callable = nullcontext
+    _built: bool = False
+
+    def build(self) -> bool:
+        """Create this page's panes and return whether they were new."""
+        if self._built:
+            return False
+        self.create()
+        self._built = True
+        return True
+
+    def prepare(self) -> Callable[[], None]:
+        """Refresh the inputs and prepare the action to run after restoring docks."""
+        if self.refresh is not None:
+            self.refresh()
+        first = self.build()
+        return partial(self.shown, first)
 
 
 class WorkspaceNavigation:

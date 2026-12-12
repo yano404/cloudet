@@ -237,7 +237,7 @@ class MarkPage(QWidget):
         box = QMessageBox(QMessageBox.Question, "Unsaved Mark changes", message, buttons, self.window())
         box.setDefaultButton(QMessageBox.Save)
         follow_button_colours(box, writes=(box.button(QMessageBox.Save),))
-        answer = self.window().run_dialog(box)
+        answer = self.window().dialogs.run(box)
         if answer == QMessageBox.Save:
             return stickers.save_all_scans
         if answer == QMessageBox.Discard:

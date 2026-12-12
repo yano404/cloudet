@@ -87,14 +87,14 @@ def _touch_review_face(qtbot, window, row):
 
     look = window.register_panes.scans_tab.look_result
     face = named_faces(look.found)[row]
-    previous = len(window.errors)
+    previous = len(window.actions.errors)
     window.register_panes.card_table.selectRow(row)
     settle_window(qtbot, window)
-    if face.kind == "cylinder" and len(window.errors) > previous:
+    if face.kind == "cylinder" and len(window.actions.errors) > previous:
         # The synthetic walls can yield a cylinder candidate with no shared radial bins.
         message = "review: No cylinder bins have enough points from both scans. Check the face band."
-        assert window.errors[previous:] == [message]
-        window.errors.pop()
+        assert window.actions.errors[previous:] == [message]
+        window.actions.errors.pop()
         for dialog in window.findChildren(QMessageBox):
             dialog.close()
 
@@ -319,7 +319,7 @@ def check_open_name_rules(qtbot, w, answer):
             dlg.setTextValue("Touch face")
         return QDialog.Accepted
 
-    w.run_dialog = name_face
+    w.dialogs.run = name_face
     face = w.register_panes.objects_tab.new_face()
     settle_window(qtbot, w)
     assert any(p.child(i).text(0) == "Touch face"
@@ -330,7 +330,7 @@ def check_open_name_rules(qtbot, w, answer):
     assert any(dialog.preview_table.item(i, 1).text().endswith(" › Touch face")
                for i in range(dialog.preview_table.rowCount()))
     dialog.reject()
-    w.run_dialog = answer
+    w.dialogs.run = answer
 
 
 def visit_observations(qtbot, w, pressed):
@@ -383,11 +383,11 @@ def switch_solution_and_docks(qtbot, w, pressed):
             b.click()
             settle_window(qtbot, w)
     # every dock closed and opened again from the View menu, then Reset layout
-    for act in [a for a in w.view_menu.actions() if a.isCheckable() and a.isEnabled()]:
+    for act in [a for a in w.view_controls.menu.actions() if a.isCheckable() and a.isEnabled()]:
         for _twice in range(2):
             pressed.append("view menu")
             act.trigger()
             settle_window(qtbot, w)
     pressed.append("reset layout")
-    w.reset_layout_action.trigger()
+    w.view_controls.reset_action.trigger()
     settle_window(qtbot, w)

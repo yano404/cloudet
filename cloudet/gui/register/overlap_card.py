@@ -126,7 +126,7 @@ class OverlapCard:
                     and edge is not None and edge.result is not None
                     and overlap_review.face_key(edge, self.window.project_state.view.settings.registration) == key)
 
-        self.window.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …")
+        self.window.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …", workspace="register")
         self.window.job_queue.submit(JobName.OVERLAP_FACES, lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache),
                                  self.show_look, inputs=request, current=current)
 
@@ -143,7 +143,7 @@ class OverlapCard:
             message = "Compute overlaps to show the points used by ICP."
             self.window.register_panes.set_card("<br>".join([*self._summary, message]), [], check=self._included,
                                             tip=f"{self._tip}\n{look.why}")
-            self.window.status(message)
+            self.window.status(message, workspace="register")
             return
         faces = named_faces(found)
         indices = {found.faces.index(face): index for index, face in enumerate(faces)}
@@ -152,7 +152,7 @@ class OverlapCard:
         self.window.placed_view.show_focus(self.look_spec)
         self._show_point_counts(found)
         self._fill_card()
-        self.window.status(f"overlap {look.source} → {look.target}: {found.n_overlap:,} ICP points, {len(faces)} faces shown")
+        self.window.status(f"overlap {look.source} → {look.target}: {found.n_overlap:,} ICP points, {len(faces)} faces shown", workspace="register")
         self._started = monotonic()
         self._next_difference(look, 0)
 
@@ -193,14 +193,14 @@ class OverlapCard:
         if index >= len(named_faces(look.found)):
             if index:
                 seconds = monotonic() - self._started
-                self.window.status(f"the faces' d from the ICP's 2 mm points: {index} faces in {seconds:.1f} s")
+                self.window.status(f"the faces' d from the ICP's 2 mm points: {index} faces in {seconds:.1f} s", workspace="register")
             return
         root = Path(self.window.project_state.view.root)
         transforms = dict(self.window.project_state.view.transforms)
         voxel = float(self.window.project_state.view.settings.registration.voxel_mm)
         cache, clouds = self.face_residuals, self._clouds
         if index == 0:
-            self.window.status_now("Measuring the faces over the ICP points …")
+            self.window.status_now("Measuring the faces over the ICP points …", workspace="register")
 
         def done(differences):
             self.d2.update(differences)

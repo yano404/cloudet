@@ -98,7 +98,7 @@ def test_workspace_controls_raise_no_errors(qapp, walls_with_inputs, tmp_path,
     statuses = []
     w.statusBar().messageChanged.connect(statuses.append)
     w.show()  # use the dock tabs created by Qt on the offscreen platform
-    w.raise_errors = False  # errors are collected (the box the user would see), not raised
+    w.actions.raise_errors = False  # errors are collected (the box the user would see), not raised
     opened = []
     pressed = []
 
@@ -112,9 +112,9 @@ def test_workspace_controls_raise_no_errors(qapp, walls_with_inputs, tmp_path,
             return QDialog.Accepted
         return QDialog.Rejected
 
-    w.run_dialog = answer
-    w.ask_open_file = lambda *a: ""
-    w.ask_open_files = lambda *a: []
+    w.dialogs.run = answer
+    w.dialogs.open_file = lambda *a: ""
+    w.dialogs.open_files = lambda *a: []
     settle_window(qtbot, w)
     check_register_tabs(w, root, monkeypatch)
 
@@ -145,14 +145,14 @@ def test_workspace_controls_raise_no_errors(qapp, walls_with_inputs, tmp_path,
         "review: No cylinder bins contain enough points for Review. Check the face band.",
         "review: No cylinder bins have enough points from both scans. Check the face band.",
     }
-    assert set(w.errors) <= expected_refusals, w.errors
-    w.errors.clear()
+    assert set(w.actions.errors) <= expected_refusals, w.actions.errors
+    w.actions.errors.clear()
     # Recomputing the same overlaps leaves the saved calculation inputs current.
     w.register_panes.summary.buttons["Check"].click()
     settle_window(qtbot, w)
     assert w.statusBar().currentMessage().startswith("checked (")
     w.close()
-    assert not w.errors, w.errors
+    assert not w.actions.errors, w.actions.errors
     for start in ("Pre-check: running", "Adjusting", "Checking the solution", "Computing the overlaps",
                   "Finding the points the ICP", "Reviewing face", "Applying Register settings",
                   "Applying Mark settings", "Opening "):

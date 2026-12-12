@@ -25,18 +25,18 @@ class _Support:
 class FaceEdits:
     """Capture the face inputs, run the calculations, and enter the finished edit."""
 
-    def __init__(self, face, host):
+    def __init__(self, face, page):
         self.face = face
-        self.host = host
+        self.page = page
 
     def _support(self):
         target = self.face.current_target()
         if isinstance(target, str):
-            if self.host.edits.active_group() is None:
+            if self.page.edits.active_group() is None:
                 raise UserError("no fitted active group")
             raise UserError("no supporting plane; Fit a plane first")
         group, entry = target
-        return _Support(group, entry, self.host.state.full_points, group["indices"])
+        return _Support(group, entry, self.page.state.full_points, group["indices"])
 
     def _select_samples(self):
         selected = self.face.region_indices()
@@ -54,11 +54,11 @@ class FaceEdits:
         if count < MIN_REGION_MARKER_POINTS:
             raise UserError(f"too few points in selection ({count}; need ≥ {MIN_REGION_MARKER_POINTS})")
         diameter = float(self.face.controls.diameter.value())
-        self.host.window().status(
+        self.page.window().status(
             f"fitting marker on {target.group['name']}/{plane_label(target.plane)} "
             f"(Φ={diameter:.3f} mm, {count:,} selected pts) ...", workspace="mark"
         )
-        features = self.host.state.settings.features
+        features = self.page.state.settings.features
         started = perf_counter()
         try:
             result = yield lambda: fit_region_marker(
@@ -72,43 +72,43 @@ class FaceEdits:
     def fit_clicked_marker(self, u, v):
         """Fit one rim near the chosen image point and use the usual duplicate check."""
         target = self._support()
-        host = self.host
-        local = host.edits.aux_peek(target.plane)["uv_local_idx"]
-        basis = host.edits.aux_peek(target.plane)["uv_basis"]
+        page = self.page
+        local = page.edits.aux_peek(target.plane)["uv_local_idx"]
+        basis = page.edits.aux_peek(target.plane)["uv_basis"]
         click = np.asarray(basis["center"], float) + u * np.asarray(basis["u"], float) + v * np.asarray(basis["v"], float)
         diameter = float(self.face.controls.diameter.value())
         circles = target.group["fit"].get("circles") or ()
         near = precise_circle_near(circles, target.plane, click, 0.75 * diameter)
         if near is not None:
-            host.window().status(f"{near} is already fitted there (rim fit); select its rim to refit it", workspace="mark")
+            page.window().status(f"{near} is already fitted there (rim fit); select its rim to refit it", workspace="mark")
             return
-        host.window().status(f"fitting marker near u={u:.1f} v={v:.1f} (Φ={diameter:.3f} mm) ...", workspace="mark")
-        features = host.state.settings.features
+        page.window().status(f"fitting marker near u={u:.1f} v={v:.1f} (Φ={diameter:.3f} mm) ...", workspace="mark")
+        features = page.state.settings.features
         started = perf_counter()
         try:
             fit = yield lambda: fit_clicked_marker(
                 target.cloud[target.indices], local, target.indices, target.plane, click, diameter, features,
             )
         except RegionFitRefusal as error:
-            host.window().status(f"no rim of Φ {diameter:.2f} mm near u={u:.1f} v={v:.1f} ({error})", workspace="mark")
+            page.window().status(f"no rim of Φ {diameter:.2f} mm near u={u:.1f} v={v:.1f} ({error})", workspace="mark")
             return
         center = np.asarray(fit.result.circle.center, dtype=np.float64)
         near = precise_circle_near(circles, target.plane, center, MATCH_MM)
         if near is not None:
-            host.window().status(f"the fit ended on {near} (a rim fit already); click nearer the sticker centre", workspace="mark")
+            page.window().status(f"the fit ended on {near} (a rim fit already); click nearer the sticker centre", workspace="mark")
             return
         self._store_marker(target, fit, perf_counter() - started)
 
     def _store_marker(self, target, fit, seconds):
-        host = self.host
+        page = self.page
         saved = self.face.features.store_marker_circles(target.group, [fit.entry])
         if saved is None:
             return False
         circle, = saved
         name = circle["name"]
-        count = len(host.window().project_state.mark.group(target.group["id"]).entities("circle"))
-        detection = host.state.settings.detection
-        host.feedback.log_fit_timing({
+        count = len(page.window().project_state.mark.group(target.group["id"]).entities("circle"))
+        detection = page.state.settings.detection
+        page.feedback.log_fit_timing({
             "group": f"{target.group['name']}/{name}", "n_pts": fit.n_points,
             "compute": "numpy",
             "ransac_backend": detection.ransac_backend, "multi": False, "fit_kind": "circle",
@@ -119,7 +119,7 @@ class FaceEdits:
         height = fit.entry["normal_offset_mm"]
         extra = "" if sigma is None else f" center σ≈{sigma * 1e3:.0f}um"
         extra += "" if height is None else f" height {height * 1e3:+.0f}um"
-        host.window().status(
+        page.window().status(
             f"{target.group['name']}: {name} Φ={fit.result.circle.diameter_mm:.3f}mm "
             f"radial mad≈{mad * 1e3:.0f}um{extra} {fit.result.status} "
             f"({fit.note} / {plane_label(target.plane)}; {count} circle(s) on this group)"
@@ -139,12 +139,12 @@ class FaceEdits:
             raise UserError(f"too few points in selection ({count}; need ≥ {MIN_REGION_PLANE_POINTS})")
         planes = target.group["fit"]["planes"]
         next_index = max(int(plane.get("plane_index", 0)) for plane in planes) + 1
-        host = self.host
-        detection = host.detection_for_work(count)
+        page = self.page
+        detection = page.detection_for_work(count)
         compute = detection.compute_backend
         name = target.group["name"]
         source_index = int(target.plane["plane_index"])
-        host.window().status(f"refitting {name}/p{source_index} on {count:,} selected pts ({compute}) ...", workspace="mark")
+        page.window().status(f"refitting {name}/p{source_index} on {count:,} selected pts ({compute}) ...", workspace="mark")
         started = perf_counter()
         try:
             entry = yield lambda: fit_region_plane(
@@ -153,8 +153,8 @@ class FaceEdits:
         except RegionFitRefusal as error:
             raise UserError(str(error)) from error
         fitted = perf_counter()
-        slot = host.edits.aux(entry)
-        slot["uv_basis"] = host.edits.aux_peek(target.plane).get("uv_basis")
+        slot = page.edits.aux(entry)
+        slot["uv_basis"] = page.edits.aux_peek(target.plane).get("uv_basis")
         yield from self.face.cache.prepare(target.group, entry)
         elapsed = perf_counter() - started
         timing = {
@@ -163,36 +163,36 @@ class FaceEdits:
             "fit_s": fitted - started, "uv_s": elapsed - (fitted - started), "total_s": elapsed, "wall_s": elapsed,
             "planes": [entry],
         }
-        host.feedback.log_fit_timing(timing, kind="selection_refit")
+        page.feedback.log_fit_timing(timing, kind="selection_refit")
         group_id = target.group["id"]
-        with host.window().project_state.mark.transaction():
-            host.window().project_state.mark.update_group(group_id, fit={**target.group["fit"], "planes": [*planes, entry]})
-            host.window().project_state.mark.select(group_id, "plane", next_index)
+        with page.window().project_state.mark.transaction():
+            page.window().project_state.mark.update_group(group_id, fit={**target.group["fit"], "planes": [*planes, entry]})
+            page.window().project_state.mark.select(group_id, "plane", next_index)
         self.face.show_region(bounds)
-        host.window().status(
+        page.window().status(
             f"{name}/p{next_index} from selection on {name}/p{source_index} "
             f"({count:,} pts) → mad {entry['mad_sigma_mm'] * 1e3:.0f} µm  |  {entry['status']}"
             + (" BIMODAL" if entry["bimodal"] else "")
-            + f"  |  {host.feedback.fit_timing_status(timing)}"
+            + f"  |  {page.feedback.fit_timing_status(timing)}"
             + f"  |  import as {name}_{plane_id_token(entry)}  |  fit.log", workspace="mark"
         )
 
     def undo_region_plane(self):
         """Remove the last region refit, preserving earlier planes."""
-        group = self.host.edits.active_group()
+        group = self.page.edits.active_group()
         if group is None or group.get("fit") is None:
             return
         planes = group["fit"].get("planes") or []
         removed = next((plane for plane in reversed(planes) if "selection_refit" in (plane.get("reasons") or [])), None)
         if removed is None:
-            self.host.window().status("no selection-refit plane to remove", workspace="mark")
+            self.page.window().status("no selection-refit plane to remove", workspace="mark")
             return
         index = planes.index(removed)
         remaining = [plane for plane in planes if plane is not removed]
         group_id = group["id"]
-        with self.host.window().project_state.mark.transaction():
-            self.host.edits.remove_entities(group_id, "plane", [int(removed.get("plane_index", 0))])
+        with self.page.window().project_state.mark.transaction():
+            self.page.edits.remove_entities(group_id, "plane", [int(removed.get("plane_index", 0))])
             if remaining:
                 stay = remaining[min(index, len(remaining) - 1)]
-                self.host.window().project_state.mark.select(group_id, "plane", int(stay.get("plane_index", 0)))
-        self.host.window().status(f"removed {group['name']}/{plane_label(removed)} (selection refit); earlier planes kept", workspace="mark")
+                self.page.window().project_state.mark.select(group_id, "plane", int(stay.get("plane_index", 0)))
+        self.page.window().status(f"removed {group['name']}/{plane_label(removed)} (selection refit); earlier planes kept", workspace="mark")

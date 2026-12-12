@@ -17,6 +17,8 @@ class FaceReviewView(QWidget):
     def __init__(self, window):
         super().__init__()
         self.window = window
+        self.review = None
+        self._dock = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(1)
@@ -48,7 +50,6 @@ class FaceReviewView(QWidget):
         self.look = None
         self.current = False  # what it shows is the current selection (else its dock says so, greyed)
         self.rows = []
-        self._dock = None
         for button in self.place.values():
             button.setEnabled(False)
 
@@ -75,7 +76,7 @@ class FaceReviewView(QWidget):
     def _update_heading(self):
         button_width = sum(button.sizeHint().width() for button in self.place.values())
         width = max(0, self.width() - button_width - len(self.place) * self._heading_row.spacing())
-        face = self.review.face if hasattr(self, "review") else None
+        face = self.review.face if self.review is not None else None
         warning = ""
         if face is not None and face.mad_um > self.window.project_state.view.settings.rules.review_suspect_mad_um:
             warning = f" · spread {face.mad_um:.0f} µm (suspect)"

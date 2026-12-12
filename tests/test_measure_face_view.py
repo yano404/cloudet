@@ -104,7 +104,7 @@ def test_assumed_error_is_saved_in_the_result(fitted, qtbot, monkeypatch):
         dialog.setTextValue("0.125")
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", enter)
+    monkeypatch.setattr(window.dialogs, "run", enter)
     window.measure_page.faces.card.assume.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
@@ -118,7 +118,7 @@ def test_assumption_is_saved_on_the_face(fitted, qtbot, monkeypatch):
         dialog.setTextValue("0.05")
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", enter)
+    monkeypatch.setattr(window.dialogs, "run", enter)
     window.measure_page.faces.card.assume.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
@@ -133,7 +133,7 @@ def test_zero_removes_a_position_assumption(fitted, qtbot, monkeypatch):
         dialog.setTextValue(next(entered))
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", reply)
+    monkeypatch.setattr(window.dialogs, "run", reply)
     button = window.measure_page.faces.card.assume
     for _ in range(2):
         button.click()
@@ -149,7 +149,7 @@ def test_a_position_assumption_above_the_limit_is_refused(fitted, monkeypatch):
         dialog.setTextValue("1000")
         return QDialog.Accepted
 
-    monkeypatch.setattr(window, "run_dialog", reply)
+    monkeypatch.setattr(window.dialogs, "run", reply)
     window.measure_page.faces.card.assume.click()
 
     assert load_objects(root).face("front").assumed_error_mm is None

@@ -1,12 +1,13 @@
 """Display objects and their measured faces and reference points."""
 
+
 from __future__ import annotations
+
+from functools import partial
 
 from dataclasses import replace
 
 import numpy as np
-
-from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
@@ -23,14 +24,20 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.se3 import transform_point
+from cloudet.data import photogrammetry
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.scan_row import set_scan_dot
-from cloudet.gui.common.tree_updates import clear_tree, current_tree_key, rebuild_tree, select_tree_key
 from cloudet.gui.common.scene_content import (
     CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR,
 )
-from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.tree_updates import clear_tree, current_tree_key, rebuild_tree, select_tree_key
+from cloudet.gui.register.objects_ops import proposal_flag, proposal_text
+from cloudet.gui.register.observation_rows import photo_sigma
+from cloudet.register import reference_points
+from cloudet.register.object_inputs_view import photogrammetry_similarity
+from cloudet.register.object_tree import proposal_words
 from cloudet.register.object_tree import load_objects_browser
 
 from .object_actions import ObjectActions
@@ -57,9 +64,10 @@ class ObjectsTab(ObjectActions):
         t.setHeaderLabels(["object › face › sticker › observation", "flag"])
         t.setColumnWidth(0, 200)
         t.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        t.currentItemChanged.connect(lambda cur, _p: self.window.guard(lambda: self.selected(cur)))
+        t.currentItemChanged.connect(self._selection_changed)
         lay.addWidget(t, 1)
         self.tree = t
+        self.edit_buttons = ()
         actions = QGridLayout()
         self.create_btn = QPushButton("Create from names…")
         self.set_rules_btn = QPushButton("Name rules…")
@@ -80,9 +88,8 @@ class ObjectsTab(ObjectActions):
             button.setToolTip(tip)
             button.clicked.connect(lambda _=False, f=fn: self.window.guard(f))
             actions.addWidget(button, i // 2, i % 2, 1, 2 if i == len(buttons) + 1 else 1)
-        self.action_bar = actions
-        for i in range(actions.count()):
-            button = actions.itemAt(i).widget()
+        self.edit_buttons = tuple(actions.itemAt(index).widget() for index in range(actions.count()))
+        for button in self.edit_buttons:
             button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
         actions.setColumnStretch(0, 1)
         actions.setColumnStretch(1, 1)
@@ -104,6 +111,9 @@ class ObjectsTab(ObjectActions):
         self.items: dict = {}  # data tuple -> item (tests find rows)
         self.photo_pick = set()
 
+    def _selection_changed(self, item, _previous):
+        return self.window.guard(partial(self.selected, item))
+
     # ---------------------------------------------------------------- reading
 
     def shown(self) -> None:
@@ -117,7 +127,7 @@ class ObjectsTab(ObjectActions):
         self.update_create_button()
         self._serial += 1
         request = (root, self._serial)
-        self.window.status("Reading the objects …", owner=request)
+        self.window.status("Reading the objects …", owner=request, workspace="register")
         self.reads.request(request)
 
     def publish_object_edit(self, objects) -> None:
@@ -146,7 +156,7 @@ class ObjectsTab(ObjectActions):
         self.window.files.note_read_problem("Objects", None)
         self._display(worker.result)
         if self._is_active():
-            self.window.status("Objects ready", after=request)
+            self.window.status("Objects ready", after=request, workspace="register")
 
     def _is_active(self):
         return self.window.workspace == "register" and self.window.register_panes.tabs.currentWidget() is self.page
@@ -171,9 +181,6 @@ class ObjectsTab(ObjectActions):
         def add(parent, node):
             info = node.info
             if node.proposal is not None:
-                from cloudet.gui.register.objects_ops import proposal_flag
-                from cloudet.register.object_tree import proposal_words
-
                 self.levels[node.proposal['face']] = node.proposal
                 old = proposal_words(node.proposal)[0]
                 info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
@@ -213,8 +220,6 @@ class ObjectsTab(ObjectActions):
 
     def add_references(self) -> str:
         """Add the reference points and their observations from the browser inputs."""
-        from cloudet.register.reference_points import point_sigma_text as sigma_text
-
         if self.refs is None:
             return ""
         t = self.tree
@@ -239,7 +244,7 @@ class ObjectsTab(ObjectActions):
                 it.setData(0, Qt.UserRole, ("cone", p.name))
                 self.items[("cone", p.name)] = it
                 for o, owner in zip(p.observations, owners):
-                    sig = sigma_text(o.covariance)
+                    sig = reference_points.point_sigma_text(o.covariance)
                     ch = QTreeWidgetItem([f"{cone_location(owner)} · probe", ("" if o.use else "not used · ")
                                           + (f"σ {sig}" if sig else "σ: file default")])
                     ch.setData(0, Qt.UserRole, ("cone_obs", p.name, o.scan))
@@ -254,8 +259,6 @@ class ObjectsTab(ObjectActions):
         return "\n".join(self.refs.notes)
 
     def _cone_card(self, data) -> None:
-        from cloudet.register.reference_points import point_sigma_text as sigma_text
-
         st = self.refs
         dflt = st.default_sigma_mm
         if data[0] == "cones":
@@ -275,7 +278,7 @@ class ObjectsTab(ObjectActions):
         w = "none — estimated from the scans" if p.world is None else (
             f"({p.world.xyz[0]:.3f}, {p.world.xyz[1]:.3f}, {p.world.xyz[2]:.3f}) · used as {p.world.use}")
         obs = next((o for o in p.observations if o.scan == scan), p.observations[0] if p.observations else None)
-        sig = "" if obs is None else sigma_text(obs.covariance)
+        sig = "" if obs is None else reference_points.point_sigma_text(obs.covariance)
         sig = f"{sig} mm (this row)" if sig else (f"{dflt:g} mm (file default)" if dflt is not None else "not given")
         src = "" if obs is None else f"<br>source: {obs.source or '—'}" + (f" · {obs.note}" if obs.note else "")
         owners = [observation_owner(self.window.project_state.view.scans, obs, marker=p.name) for obs in p.observations]
@@ -362,8 +365,6 @@ class ObjectsTab(ObjectActions):
             buttons = [("Rename…", lambda: self.ask_rename("face", f.id, f.name), "A new name"),
                        ("Move to object…", lambda: self.ask_move_face(f.id), "Another object holds this face")]
             if pr is not None:
-                from cloudet.gui.register.objects_ops import proposal_text
-
                 text += "<br><span style='color:#7c3aed'>" + proposal_text(pr) + "</span>"
                 face_tip += "\ndistance from the largest level's plane: " + ", ".join(
                     f"{k} {v:+.1f}" for k, v in pr["distance_mm"].items())
@@ -398,7 +399,6 @@ class ObjectsTab(ObjectActions):
 
     def _photo_values(self, name: str) -> str:
         """XYZ and σ per axis of a photogrammetry point (with where the σ comes from)."""
-        from cloudet.gui.register.observation_rows import photo_sigma
         photo = None if self._loaded is None else self._loaded.photo
         p = None if photo is None else photo.get(name)
         if p is None:
@@ -430,10 +430,7 @@ class ObjectsTab(ObjectActions):
     # ---------------------------------------------------------------- changes
 
     def pick_photo_in_3d(self):
-        from cloudet.register.object_inputs_view import photogrammetry_similarity
-        from cloudet.data.photogrammetry import load_photogrammetry
-
-        photo = self._loaded.photo if self._loaded is not None else load_photogrammetry(self.window.project_state.view.root)
+        photo = self._loaded.photo if self._loaded is not None else photogrammetry.load_photogrammetry(self.window.project_state.view.root)
         if not photo or not photo.points:
             raise UserError("Read the photogrammetry points first.")
         similarity = photogrammetry_similarity(self.window.project_state.view.root)

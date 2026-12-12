@@ -1,6 +1,9 @@
 """List, name and select saved registration solutions."""
 
+
 from __future__ import annotations
+
+from functools import partial
 
 from html import escape
 
@@ -24,10 +27,14 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.data.registration_files import ACTIVE_SOLUTION
+from cloudet.data.solutions import load_solutions
+from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.tree_updates import (
     current_tree_key, rebuild_tree, restore_selected_rows, select_tree_key,
 )
-from cloudet.gui.common.errors import UserError
+from cloudet.register import solution_store
+from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
+from cloudet.register.solution_comparison import left_out_text, uses_text
 
 __all__ = ["SolutionsTab"]
 
@@ -99,12 +106,12 @@ class SolutionsTab:
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)  # the name only, by a double-click
-        self.tree.itemDoubleClicked.connect(lambda it, col: self.window.guard(lambda: self._edit(it, col)))
-        self.tree.itemChanged.connect(lambda it, col: self.window.guard(lambda: self._renamed(it, col)))
+        self.tree.itemDoubleClicked.connect(self._edit_requested)
+        self.tree.itemChanged.connect(self._name_edited)
         self.measure_group = QButtonGroup(self.tree)
         self.measure_group.setExclusive(True)
         self.radios: dict = {}
-        self.tree.currentItemChanged.connect(lambda cur, _p: self.window.guard(lambda: self.selected(cur)))
+        self.tree.currentItemChanged.connect(self._selection_changed)
         self.tree.itemSelectionChanged.connect(lambda: self.window.guard(self._sync))
         lay.addWidget(self.tree, 1)
         self.note = QLabel("")
@@ -116,6 +123,18 @@ class SolutionsTab:
         self.sols = []
         self.names = {}
 
+    def _edit_requested(self, item, column):
+        return self.window.guard(partial(self._edit, item, column))
+
+    def _name_edited(self, item, column):
+        return self.window.guard(partial(self._renamed, item, column))
+
+    def _selection_changed(self, item, _previous):
+        return self.window.guard(partial(self.selected, item))
+
+    def _choose_measure(self, solution, _checked=False):
+        return self.window.guard(partial(self.choose_for_measure, solution))
+
     # ---------------------------------------------------------------- reading
 
     def shown(self) -> None:
@@ -124,16 +143,10 @@ class SolutionsTab:
             self.window.register_panes.compare_view.show_arrows()
 
     def refresh(self, *, select: str | None = None) -> None:
-        from cloudet.register.solution_store import (
-            measure_solution,
-            solution_names,
-        )
-        from cloudet.data.solutions import load_solutions
-
         root = self.window.project_state.view.root
         try:
             self.sols = load_solutions(root)
-            self.names = solution_names(root)
+            self.names = solution_store.solution_names(root)
         except (OSError, ValueError, KeyError) as e:
             self.window.files.note_read_problem("Solutions", e)
             self.note.setText(f"the solutions cannot be read: {e}")
@@ -141,7 +154,7 @@ class SolutionsTab:
             return
         self.window.files.note_read_problem("Solutions", None)
         self.note.hide()
-        used = measure_solution(root, self.sols)
+        used = solution_store.measure_solution(root, self.sols)
         t = self.tree
         current_id = current_tree_key(t)
         chosen = self.chosen()
@@ -162,7 +175,7 @@ class SolutionsTab:
                 rb.setEnabled(not self.window.files.read_only and sid in selectable)
                 if sid not in selectable:
                     rb.setToolTip("Measure needs a readable solution that has converged.")
-                rb.clicked.connect(lambda _c=False, x=sid: self.window.guard(lambda: self.choose_for_measure(x)))
+                rb.clicked.connect(partial(self._choose_measure, sid))
                 self.measure_group.addButton(rb)
                 t.setItemWidget(it, 0, rb)
                 self.radios[sid] = rb
@@ -178,15 +191,11 @@ class SolutionsTab:
         self._sync()
 
     def _populate_rows(self, root, ids, used):
-        from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
-        from cloudet.register.solution_comparison import left_out_text, uses_text
-        from cloudet.register.solution_store import solution_label, solution_stale
-
         selectable = set()
         for sid in ids:
             doc = self.window.files.read_solution(sid, solutions=self.sols)
             if doc is None:
-                it = QTreeWidgetItem(["", solution_label(sid, self.names)])
+                it = QTreeWidgetItem(["", solution_store.solution_label(sid, self.names)])
                 it.setData(NAME, INPUTS_MARK, "⚠")
                 it.setToolTip(NAME, "See the file warning in the status bar.")
                 it.setData(0, Qt.UserRole, sid)
@@ -196,7 +205,7 @@ class SolutionsTab:
             if doc.get("converged") is not False:
                 selectable.add(sid)
             sol = next((r for r in self.sols if r.id == sid), None)
-            stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
+            stale, changed = solution_store.solution_stale(root, sol) if sol is not None else (False, [])
             stale, changed = self._position_staleness(doc, stale, changed)
             unknown = sol is None or sol.extra.get("inputs_unknown")
             mark = "⚠" if stale else "?" if unknown else ""
@@ -213,7 +222,7 @@ class SolutionsTab:
             ref = doc.get("reference") or {}
             frame = ("photo" if ref.get("kind") == PHOTO_REFERENCE else ref.get("scan") or
                      next((s for s, pose in (doc.get("scans") or {}).items() if pose.get("fixed")), "—"))
-            it = QTreeWidgetItem(["", solution_label(sid, self.names), *checks, frame])
+            it = QTreeWidgetItem(["", solution_store.solution_label(sid, self.names), *checks, frame])
             it.setData(0, Qt.UserRole, sid)
             it.setData(NAME, Qt.UserRole, self.names.get(sid, ""))  # the name as saved (an edit refused: back to it)
             it.setData(NAME, INPUTS_MARK, mark)
@@ -264,17 +273,15 @@ class SolutionsTab:
         self.window.files.select_solution(sid)
 
     def card(self, sid) -> None:
-        from cloudet.register.solution_store import solution_label, solution_stale
-
         window = self.window
         root = window.project_state.view.root
-        text = f"<b>{escape(solution_label(sid, self.names))}</b>"
+        text = f"<b>{escape(solution_store.solution_label(sid, self.names))}</b>"
         doc = window.files.read_solution(sid, solutions=self.sols)
         if doc is None:
             window.register_panes.set_card(text)
             return
         sol = next((r for r in self.sols if r.id == sid), None)
-        stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
+        stale, changed = solution_store.solution_stale(root, sol) if sol is not None else (False, [])
         stale, changed = self._position_staleness(doc, stale, changed)
         if stale:
             text += ("<br><span style='color:#b45309'>Inputs changed since this solution was made: "
@@ -304,67 +311,56 @@ class SolutionsTab:
         """A name edited in its cell: saved; a name taken (or refused otherwise) is said and the cell goes back. The
         one in use without a record gets a record first (it becomes a solution, named so)."""
         self.window.files.require_editable()
-        from cloudet.register.solution_store import (
-            keep_in_use,
-            rename_solution,
-            solution_label,
-            solution_names,
-        )
-
         if col != NAME:
             return
         sid = item.data(0, Qt.UserRole)
         new = item.text(NAME).strip()
         before = item.data(NAME, Qt.UserRole) or ""
         root = self.window.project_state.view.root
-        if new == before or new == solution_label(sid, self.names):
+        if new == before or new == solution_store.solution_label(sid, self.names):
             return
 
         def back():
             self.tree.blockSignals(True)
-            item.setText(NAME, solution_label(sid, self.names))
+            item.setText(NAME, solution_store.solution_label(sid, self.names))
             self.tree.blockSignals(False)
 
         if not new:
             back()
             raise UserError("a solution's name cannot be empty (its id is shown when it has none)")
         try:
-            from cloudet.register.solution_store import check_solution_name
-
-            check_solution_name(root, new, None if sid == ACTIVE_SOLUTION else sid)
+            solution_store.check_solution_name(root, new, None if sid == ACTIVE_SOLUTION else sid)
             if sid == ACTIVE_SOLUTION:  # named: kept as a solution now
-                sol = keep_in_use(root)
+                sol = solution_store.keep_in_use(root)
                 if sol is None:
                     raise ValueError("the solution in use could not be kept")
                 sid = sol.id
-            rename_solution(root, sid, new)
+            solution_store.rename_solution(root, sid, new)
         except (OSError, ValueError) as e:
             back()
             raise UserError(f"not renamed: {e}") from e
         finally:  # what is on the disk now, shown (a step that did happen before a failure included)
-            self.names = solution_names(root)
+            self.names = solution_store.solution_names(root)
             self.refresh()
             self.window.files.reload_registration()
-        self.window.status(f"solution {sid} is called {new}")
+        self.window.status(f"solution {sid} is called {new}", workspace="register")
 
     def choose_for_measure(self, sid: str) -> None:
         """A row's Measure radio chosen: that solution is used in Measure (transforms.json; the one before is kept
         in previous/ and as a solution)."""
         self.window.files.require_editable()
-        from cloudet.register.solution_store import solution_label, use_in_measure
-
         if sid == getattr(self, "used", None):
             return
         root = self.window.project_state.view.root
         if sid == ACTIVE_SOLUTION:
             raise UserError("the solution in use is in use already")
-        now = solution_label(self.used, self.names) if self.used is not None else "none"
+        now = solution_store.solution_label(self.used, self.names) if self.used is not None else "none"
         try:
-            use_in_measure(root, sid)
+            solution_store.use_in_measure(root, sid)
         except (OSError, ValueError) as e:
             self.refresh()
             raise UserError(f"not changed: {e}") from e
-        self.window.status(f"Measure uses {solution_label(sid, self.names)} (registration/transforms.json); {now} is kept "
-                        "(registration/previous/ and its row)")
+        self.window.status(f"Measure uses {solution_store.solution_label(sid, self.names)} (registration/transforms.json); {now} is kept "
+                        "(registration/previous/ and its row)", workspace="register")
         self.window.files.reload_registration()
         self.refresh()

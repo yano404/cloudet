@@ -34,7 +34,7 @@ def window(qtbot, qapp, project):
     from cloudet.gui.window import ProjectWindow
 
     w = ProjectWindow(project)
-    w.raise_errors = True
+    w.actions.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.register_panes.precheck.result is not None, timeout=60_000)
     yield w
     w.close()
@@ -51,7 +51,7 @@ def adjusted(qtbot, qapp, project):
     s = load_settings(project)  # Sparse walls need a wider pick radius.
     save_settings(project, replace(s, detection=replace(s.detection, local_radius_mm=30.0)))
     w = ProjectWindow(project)
-    w.raise_errors = True
+    w.actions.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.register_panes.precheck.result is not None, timeout=60_000)
     yield w
     w.close()
@@ -68,6 +68,6 @@ def adjust_and_save(w, qtbot, name):
         if isinstance(dlg, QInputDialog):
             dlg.setTextValue(name)
         return QDialog.Accepted
-    w.run_dialog = answer
+    w.dialogs.run = answer
     w.register_panes.summary.buttons["Save solution…"].click()
     return w.project_state.view.solution

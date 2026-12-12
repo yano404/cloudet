@@ -94,7 +94,7 @@ def test_move_uses_the_selected_face_id(qtbot, colliding_face_names, monkeypatch
             choices.setCurrentIndex(index)
             return QDialog.Accepted
 
-        monkeypatch.setattr(window, "run_dialog", choose_face)
+        monkeypatch.setattr(window.dialogs, "run", choose_face)
         measure.browser.move.click()
         wait_for_result(qtbot, lambda: load_objects(project).face(face_id).photo == ("P1", "P2", "P3"))
         assert load_objects(project).face(other_id).photo == ()
@@ -144,7 +144,7 @@ def test_view_menu_follows_the_workspace(measuring):
     window = measuring
 
     def enabled():
-        return {name for name, action in window.menu_actions.items() if action.isEnabled()}
+        return {name for name, action in window.view_controls.actions.items() if action.isEnabled()}
 
     measure_panes = {"measure_browser", "measure_card", "measure_residuals", "measure_review",
                      "measure_build", "measure_dimensions"}
@@ -155,7 +155,7 @@ def test_view_menu_follows_the_workspace(measuring):
     assert "registration" in enabled()
     window.set_workspace("measure")
     assert enabled() == measure_panes
-    assert window.menu_actions["measure_browser"].isChecked()
+    assert window.view_controls.actions["measure_browser"].isChecked()
 
 
 def test_visibility_is_shared_with_register(qtbot, project):

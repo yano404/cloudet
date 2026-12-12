@@ -128,7 +128,7 @@ def test_overlap_card_explains_missing_icp_points(qtbot, project):
     points, _ = registration_points_paths(project, "a", OVERLAP_SETTINGS.voxel_mm)
     points.unlink()
     window = ProjectWindow(project)
-    window.raise_errors = True
+    window.actions.raise_errors = True
     try:
         panes = window.register_panes
         panes.tabs.setCurrentWidget(panes.scans_tab.page)
@@ -163,7 +163,7 @@ def test_closing_during_adjust_waits_for_it(qtbot, qapp, project):
     from cloudet.gui.window import ProjectWindow
 
     w = ProjectWindow(project)
-    w.raise_errors = True
+    w.actions.raise_errors = True
     wait_for_result(qtbot, lambda: not w.job_queue.active and w.register_panes.precheck.result is not None, timeout=60_000)
     w.registration.adjust()
     job = w.job_queue.active[JobName.ADJUST]

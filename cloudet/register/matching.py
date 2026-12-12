@@ -1,10 +1,4 @@
-"""Hand changes to the photogrammetry matches (Register R1d, Change…): link a point to a sticker, exclude a pair
-(not used), use an excluded pair again, unlink a pair linked by hand (back to the automatic matching). A reason is
-required; it is kept in the pair's ``note`` with the day and the change, and every later matching keeps it
-(:func:`cloudet.register.photo_matching.match_auto` carries fixed and excluded pairs and their notes over).
-
-An automatic pair cannot be unlinked for good (the next matching would find it again): exclude it instead.
-"""
+"""Edit or exclude the pairing of a photogrammetry point and a sticker."""
 
 from __future__ import annotations
 

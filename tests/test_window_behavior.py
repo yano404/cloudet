@@ -49,7 +49,7 @@ def test_view_menu_reopens_floating_browser(register):
     assert browser.isFloating()
     assert browser.close()
     assert browser.isHidden()
-    register.menu_actions["browser"].trigger()
+    register.view_controls.actions["browser"].trigger()
     assert browser.isVisible()
 
 
@@ -58,7 +58,7 @@ def test_reset_layout_places_browser_on_left(register):
     browser = browser_dock(register)
     register.addDockWidget(Qt.RightDockWidgetArea, browser)
     assert register.dockWidgetArea(browser) == Qt.RightDockWidgetArea
-    register.reset_layout_action.trigger()
+    register.view_controls.reset_action.trigger()
     assert register.dockWidgetArea(browser) == Qt.LeftDockWidgetArea
 
 
@@ -301,10 +301,10 @@ def test_action_exception_reaches_window_and_terminal(register, ui_errors, capsy
     def broken_action():
         raise RuntimeError("Unable to display this row")
 
-    register.raise_errors = False
+    register.actions.raise_errors = False
     assert not register.guard(broken_action)
     ui_errors.expect("window action", RuntimeError)
-    assert register.errors.pop() == "RuntimeError: Unable to display this row"
+    assert register.actions.errors.pop() == "RuntimeError: Unable to display this row"
     assert "Unable to display this row" in register.statusBar().currentMessage()
     stderr = capsys.readouterr().err
     assert "Traceback" in stderr
@@ -329,18 +329,18 @@ def test_a_completed_cloud_read_keeps_a_newer_status(qtbot, register, monkeypatc
     register.placed_view.show_focus(SceneContent(scans=("b",)))
     try:
         qtbot.waitUntil(started.is_set)
-        register.status("Pre-check: running …")
+        register.status("Pre-check: running …", workspace="register")
     finally:
         release.set()
     wait_for_result(qtbot, lambda: register.placed_view.reads.worker is None)
 
-    assert register.status_message() == "Pre-check: running …"
+    assert register.status_message(workspace="register") == "Pre-check: running …"
 
 
 def assert_dock_checks(window):
     """Every visible menu action reflects whether its dock is open."""
     for name, dock in window.dockset.docks.items():
-        action = window.menu_actions[name]
+        action = window.view_controls.actions[name]
         belongs_here = window.dockset.workspace_of[name] == window.workspace
         assert action.isVisible(), name
         assert action.isEnabled() == belongs_here, name
@@ -381,7 +381,7 @@ def test_view_checks_follow_dock_actions_during_work(qtbot, register, workspace)
         assert sequence.busy
         assert_dock_checks(register)
         for name in register.dockset.names_of(workspace):
-            action = register.menu_actions[name]
+            action = register.view_controls.actions[name]
             action.trigger()
             assert_dock_checks(register)
             action.trigger()

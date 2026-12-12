@@ -32,15 +32,15 @@ def test_overlap_failure_reenables_compute(root, qtbot, monkeypatch, ui_errors):
         raise TypeError("cannot prepare overlap")
 
     with open_window(qtbot, root) as window:
-        window.raise_errors = False
+        window.actions.raise_errors = False
         tab(window.register_panes.tabs, "Positions")
         with monkeypatch.context() as faults:
             faults.setattr(overlaps, "compute_edges", fail)
             window.register_panes.scans_tab.compute_btn.click()
             qtbot.waitUntil(window.register_panes.scans_tab.compute_btn.isEnabled)
         ui_errors.expect("overlaps", TypeError)
-        assert window.errors == ["overlaps not computed: cannot prepare overlap"]
-        window.errors.clear()
+        assert window.actions.errors == ["overlaps not computed: cannot prepare overlap"]
+        window.actions.errors.clear()
         for box in window.findChildren(QMessageBox):
             box.close()
         window.register_panes.scans_tab.compute_btn.click()

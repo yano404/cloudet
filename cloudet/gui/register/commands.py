@@ -1,10 +1,14 @@
 """Send registration calculations to the project's worker queue."""
 
-from cloudet.gui.common.jobs import JobName
+from cloudet.data.checks import leave_one_out_path
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.jobs import JobName
 from cloudet.gui.project_state import PendingAdjustment
 from cloudet.mark.sticker_export import pending_export_message
+from cloudet.register import loo, results, solution_comparison
+from cloudet.register.adjustment_inputs import adjusted_kinds_text
+from cloudet.register.solution_store import measure_solution, solution_label, solution_names
 
 
 class RegistrationCommands:
@@ -19,12 +23,10 @@ class RegistrationCommands:
     def adjust(self) -> None:
         """Compute an adjustment in the background and display the unsaved result."""
         self.window.files.require_editable()
-        from cloudet.register.adjustment_inputs import adjusted_kinds_text
-        from cloudet.register.results import adjustment_with_inputs
 
         if message := pending_export_message(self.window.project_state.view.root):
             raise UserError(message)
-        self.window.status_now("Adjusting …")
+        self.window.status_now("Adjusting …", workspace="register")
         self.window.files.refresh_from_disk()
         precheck = self.window.register_panes.precheck
         if precheck.stale() or not precheck.result.ok:
@@ -32,18 +34,24 @@ class RegistrationCommands:
                                                    else precheck.result.reason))
         root, params = self.window.project_state.view.root, self.window.project_state.view.settings.registration
         key = precheck.versions
+
         def done(result):
             res, versions = result
-            from cloudet.register.results import registration_doc
 
-            doc = registration_doc(res)
+            doc = results.registration_doc(res)
             self.window.project_state.update(pending=PendingAdjustment(res, doc, versions))
             kinds = adjusted_kinds_text(res.adjustment)
-            self.window.status(f"Adjusted (not saved) · {len(res.adjustment.scans)} scans · {kinds}")
+            self.window.status(f"Adjusted (not saved) · {len(res.adjustment.scans)} scans · {kinds}", workspace="register")
 
-        self.window.job_queue.submit(JobName.ADJUST, lambda _: adjustment_with_inputs(root, params), done,
-                    inputs=self.window.project_state.request(JobName.ADJUST, versions=key), reject_if_running=True, versions=self.window.register_panes.precheck.current_versions,
-                    on_outdated=lambda: self.window.status("Adjustment inputs changed. Run Pre-check before Adjusting again."))
+        def announce_outdated():
+            self.window.status("Adjustment inputs changed. Run Pre-check before Adjusting again.", workspace="register")
+
+        self.window.job_queue.submit(
+            JobName.ADJUST, lambda _: results.adjustment_with_inputs(root, params), done,
+            inputs=self.window.project_state.request(JobName.ADJUST, versions=key),
+            reject_if_running=True, versions=self.window.project_state.registration_versions,
+            on_outdated=announce_outdated,
+        )
 
     def check_target(self):
         """Return the displayed saved solution, or None if there is none to check."""
@@ -54,39 +62,39 @@ class RegistrationCommands:
         return ACTIVE_SOLUTION if self.window.project_state.view.registration is not None else None
 
     def check(self) -> None:
-        """The exact leave-one-out diagnosis (each observation left out, adjusted again, VCE again) of the solution
-        shown; the solution is unchanged; saved with its ID. Cancelled by closing."""
+        """Run the selected solution's exact leave-one-out tests on a worker."""
         self.window.files.require_editable()
-        from cloudet.register.loo import leave_one_out
 
         name = self.check_target()
         if name is None:
             raise UserError("Check checks a saved solution: save the adjustment first (Save solution…)")
-        self.window.status_now("Checking the solution …")
+        self.window.status_now("Checking the solution …", workspace="register")
         self.window.files.refresh_from_disk()
         root, params = self.window.project_state.view.root, self.window.project_state.view.settings.registration
-        key = self.window.register_panes.precheck.current_versions()
+        key = self.window.project_state.registration_versions()
 
         def done(res):
             if res is None:
-                self.window.status("check cancelled: nothing saved")
+                self.window.status("check cancelled: nothing saved", workspace="register")
                 return
             threshold = self.window.project_state.view.settings.rules.suspect_p
             n = sum(1 for k in ("photogrammetry", "observations", "edges") for t in res[k].values()
                     if t["p"] < threshold)
-            from cloudet.data.checks import leave_one_out_path
 
             self.window.status(f"checked (each observation left out, adjusted again, VCE again): {n} with p < {threshold:g} · saved "
-                        f"in {leave_one_out_path(root, res['adjustment_id']).name} with the solution's id; the solution unchanged")
+                        f"in {leave_one_out_path(root, res['adjustment_id']).name} with the solution's id; the solution unchanged", workspace="register")
             self.window.files.reload_registration()
 
-        self.window.job_queue.submit(JobName.CHECK, lambda cancelled: leave_one_out(root, params, cancelled=cancelled, name=name,
-                                                             progress=lambda m, f: None), done,
-                    inputs=self.window.project_state.request(JobName.CHECK, (name,), key), reject_if_running=True)
+        def calculate(cancelled):
+            return loo.leave_one_out(root, params, cancelled=cancelled, name=name, progress=lambda _message, _fraction: None)
+
+        self.window.job_queue.submit(
+            JobName.CHECK, calculate, done,
+            inputs=self.window.project_state.request(JobName.CHECK, (name,), key), reject_if_running=True,
+        )
 
     def compare_pair(self):
         """Return two selected solutions or the selection paired with the active solution."""
-        from cloudet.register.solution_store import measure_solution
 
         if self.window.project_state.view.pending is not None:
             return None
@@ -105,7 +113,7 @@ class RegistrationCommands:
         return self.compare_pair() is not None
 
     def sync_compare(self) -> None:
-        """Compare's dock: of the solutions chosen now, or said not to be (greyed)."""
+        """Refresh the Compare pane or mark the earlier result as out of date."""
         view = self.window.register_panes.compare_view
         if view.pair is None or view.labels is None:
             return
@@ -114,29 +122,31 @@ class RegistrationCommands:
         self.window.dockset.mark("compare", f"{labels[0]} and {labels[1]}", current=now is not None and set(now) == set(shown))
 
     def compare(self) -> None:
-        """Compare two solutions in the background (including any requested re-adjustments off the UI
-        thread)."""
-        from cloudet.register.solution_comparison import compare_solutions
-        from cloudet.register.solution_store import solution_label, solution_names
+        """Compare the selected saved solutions on a worker."""
 
         pair = self.compare_pair()
         if pair is None:
             raise UserError("choose two solutions in the Solutions tab (one: it is compared with the one in use)")
         names = solution_names(self.window.project_state.view.root)
         labels = tuple(solution_label(x, names) for x in pair)
-        self.window.status_now(f"Comparing {labels[0]} and {labels[1]} …")
+        self.window.status_now(f"Comparing {labels[0]} and {labels[1]} …", workspace="register")
         self.window.files.refresh_from_disk(precheck=False)
         root, params = self.window.project_state.view.root, self.window.project_state.view.settings.registration
-        key = self.window.register_panes.precheck.current_versions()
+        key = self.window.project_state.registration_versions()
 
         def done(res):
-            self.window.status_now(f"Drawing the comparison of {labels[0]} and {labels[1]} …")
+            self.window.status_now(f"Drawing the comparison of {labels[0]} and {labels[1]} …", workspace="register")
             self.window.register_panes.compare_view.show_result(res, *labels, pair=pair)
             self.sync_compare()  # current or not: the one judge
             self.window.register_panes.show_centre(self.window.register_panes.compare_view)
             if self.window.placed_view.reads.worker is None:
-                self.window.status(f"Compared {labels[0]} and {labels[1]}")
+                self.window.status(f"Compared {labels[0]} and {labels[1]}", workspace="register")
 
-        self.window.job_queue.submit(JobName.COMPARE, lambda cancelled: compare_solutions(root, params, pair[0], pair[1],
-                                                                   cancelled=cancelled), done,
-                    inputs=self.window.project_state.request(JobName.COMPARE, pair, key), reject_if_running=True, versions=self.window.register_panes.precheck.current_versions)
+        def calculate(cancelled):
+            return solution_comparison.compare_solutions(root, params, *pair, cancelled=cancelled)
+
+        self.window.job_queue.submit(
+            JobName.COMPARE, calculate, done,
+            inputs=self.window.project_state.request(JobName.COMPARE, pair, key),
+            reject_if_running=True, versions=self.window.project_state.registration_versions,
+        )

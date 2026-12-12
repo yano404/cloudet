@@ -154,10 +154,10 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     assert host.window().view3d.plotter.width() >= window.width() / 4
     assert window.mark_path.text() == "Mark · scans/scan_1/ · registration/markers.json"
     assert window.frame_label.text() == "frame: the scan's own (as exported)"
-    assert [a.text() for a in window.view_menu.actions() if a.isEnabled() and not a.isSeparator()] == [
+    assert [a.text() for a in window.view_controls.menu.actions() if a.isEnabled() and not a.isSeparator()] == [
         "Hide Browser Pane", "Hide Face Pane", "Hide Markers of this scan Pane", "Reset Workspace Layout",
     ]
-    action = window.menu_actions["mark_markers"]
+    action = window.view_controls.actions["mark_markers"]
     assert action.text() == "Hide Markers of this scan Pane"
     assert host.stickers.dock.close()
     action.trigger()
@@ -178,7 +178,7 @@ def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_wind
     again.set_workspace("mark")
     qtbot.waitUntil(again.mark_page.face.dock.isFloating)
     assert again.mark_page.face.dock.isFloating()
-    again.reset_layout_action.trigger()
+    again.view_controls.reset_action.trigger()
     assert not again.mark_page.face.dock.isFloating()
     assert again.dockWidgetArea(again.mark_page.stickers.dock) == Qt.BottomDockWidgetArea
     assert not docks.layout_settings().contains("layout/mark")
@@ -228,7 +228,7 @@ def test_mark_asks_only_when_dirty_and_register_reads_the_saved_sticker(mark_win
         prompts.append(dlg.text())
         return next(answers)
 
-    monkeypatch.setattr(window, "run_dialog", reply)
+    monkeypatch.setattr(window.dialogs, "run", reply)
     window.set_workspace("register")
     window.set_workspace("mark")
     assert not prompts

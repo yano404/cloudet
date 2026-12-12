@@ -49,12 +49,12 @@ class MarkersDock(QDockWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(page)
-        host = QWidget(self)
-        sections = QVBoxLayout(host)
+        content = QWidget(self)
+        sections = QVBoxLayout(content)
         sections.setContentsMargins(10, 0, 10, 8)
         sections.addWidget(scroll, 1)
         sections.addLayout(self._buttons(commands))
-        self.setWidget(host)
+        self.setWidget(content)
         self.setMinimumWidth(340)
 
     def _summary(self, commands):

@@ -15,7 +15,7 @@ def ask_text(window, title, label, value=""):
     dialog.setWindowTitle(title)
     dialog.setLabelText(label)
     dialog.setTextValue(value)
-    return dialog.textValue() if window.run_dialog(dialog) == QDialog.Accepted else None
+    return dialog.textValue() if window.dialogs.run(dialog) == QDialog.Accepted else None
 
 
 def ask_item(window, title, label, items):
@@ -25,7 +25,7 @@ def ask_item(window, title, label, items):
     dialog.setLabelText(label)
     dialog.setComboBoxItems(list(items))
     dialog.setComboBoxEditable(False)
-    return dialog.textValue() if window.run_dialog(dialog) == QDialog.Accepted else None
+    return dialog.textValue() if window.dialogs.run(dialog) == QDialog.Accepted else None
 
 
 def face_options(faces):
@@ -61,7 +61,7 @@ def ask_face(window, title, label, options):
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
-    return choices.currentData() if window.run_dialog(dialog) == QDialog.Accepted else None
+    return choices.currentData() if window.dialogs.run(dialog) == QDialog.Accepted else None
 
 
 def ask_new_face(window, objects):
@@ -78,7 +78,7 @@ def ask_new_face(window, objects):
 def ask_mark_faces(window, selection):
     """Return the chosen face IDs for the saved planes, or None on cancellation."""
     dialog = _MarkFacesDialog(window, selection.marks, selection.objects.faces(), selection.previous)
-    return dialog.assignments() if window.run_dialog(dialog) == QDialog.Accepted else None
+    return dialog.assignments() if window.dialogs.run(dialog) == QDialog.Accepted else None
 
 
 class _MarkFacesDialog(QDialog):

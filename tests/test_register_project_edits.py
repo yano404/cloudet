@@ -130,7 +130,7 @@ def test_open_and_close_preserve_legacy_project_records(qapp, tmp_path):
         assert not w.files.read_only
         by_id = w.project_state.view.scans.get("a").position_id
         assert by_id and w.project_state.view.scans.position_name(by_id) == "Base"
-        assert not w.errors
+        assert not w.actions.errors
     finally:
         w.close()
     assert snapshot() == before
