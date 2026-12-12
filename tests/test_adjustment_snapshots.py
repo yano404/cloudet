@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 import numpy as np
 import pytest
@@ -8,40 +9,66 @@ import pytest
 pytest.importorskip("open3d")
 
 from cloudet.data.registration_files import load_registration
-from cloudet.register.results import adjust_project
+from cloudet.register.results import adjust_project, previous_dir, restore_previous
 from cloudet.data.registration_files import transforms_path
 from support import read_project_json
 from overlap_testbed import OVERLAP_SETTINGS, saved_adjustment_ids, unadjusted_copy, project_with_stickers, project
 
 
-def test_adjust_keeps_the_one_before_and_restore_swaps_them(project, tmp_path):
-    from dataclasses import replace
-
-    from cloudet.register.results import previous_dir, restore_previous
-
+@pytest.fixture
+def first_adjustment(project, tmp_path):
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     adjust_project(root, OVERLAP_SETTINGS)
-    first, prev = saved_adjustment_ids(root)
-    assert prev is None
+    first, previous = saved_adjustment_ids(root)
+    return root, first, previous
+
+
+def test_first_adjustment_has_no_previous_solution(first_adjustment):
+    _, _, previous = first_adjustment
+    assert previous is None
+
+
+@pytest.fixture
+def two_adjustments(first_adjustment):
+    root, first, _ = first_adjustment
     adjust_project(root, replace(OVERLAP_SETTINGS, use_edges=False))
-    second, prev = saved_adjustment_ids(root)
-    assert prev == first and second != first
+    second, _ = saved_adjustment_ids(root)
+    return root, first, second
+
+
+def test_saving_a_second_adjustment_keeps_the_first_one(two_adjustments):
+    root, first, second = two_adjustments
+    assert first != second
+    assert saved_adjustment_ids(root) == (second, first)
     assert (previous_dir(root) / "covariance.npz").is_file()
-    doc = restore_previous(root)
-    assert doc["adjustment_id"] == first and saved_adjustment_ids(root) == (first, second)
+
+
+def test_restoring_uses_the_first_adjustments_transforms(two_adjustments):
+    root, first, second = two_adjustments
+    document = restore_previous(root)
+    assert document["adjustment_id"] == first
+    assert saved_adjustment_ids(root) == (first, second)
     assert load_registration(root)["used_observations"]["edges"] is True
-    import numpy as np  # the covariance in use is the restored one's
-    with np.load(root / "registration" / "covariance.npz") as z:
-        assert str(z["adjustment_id"]) == first
+
+
+def test_restoring_uses_the_first_adjustments_covariance(two_adjustments):
+    root, first, _ = two_adjustments
+    restore_previous(root)
+    with np.load(root / "registration" / "covariance.npz") as covariance:
+        assert str(covariance["adjustment_id"]) == first
+
+
+def test_restoring_again_returns_to_the_second_adjustment(two_adjustments):
+    root, first, second = two_adjustments
+    restore_previous(root)
     restore_previous(root)
     assert saved_adjustment_ids(root) == (second, first)
-    reg = root / "registration"
-    assert sorted(p.name for p in reg.iterdir() if p.name.startswith("previous")) == ["previous"]
+    registration = root / "registration"
+    assert sorted(item.name for item in registration.iterdir() if item.name.startswith("previous")) == ["previous"]
 
 
 def test_a_keep_or_restore_cut_short_is_finished_or_undone(project, tmp_path):
     import shutil
-    from dataclasses import replace
 
     from cloudet.register import results as r
 
@@ -120,11 +147,10 @@ class _Faults:
 
 @pytest.mark.parametrize("undo", [True, False])
 @pytest.mark.parametrize("what", ["adjust", "restore"])
-def test_every_cut_point_of_adjust_and_restore_leaves_whole_sets(project, tmp_path, monkeypatch, what, undo):
+def test_interrupted_publication_preserves_whole_adjustment_sets(project, tmp_path, monkeypatch, what, undo):
     """A failure (undone at once) or a crash (recovered later) at each file operation: the set in use and
     the previous one are each whole (one id across their files) and are the ones before or after."""
     import shutil
-    from dataclasses import replace
 
     from cloudet.data.files import track_publications
     from cloudet.register import results as r
@@ -171,7 +197,7 @@ def test_every_cut_point_of_adjust_and_restore_leaves_whole_sets(project, tmp_pa
         assert not list(reg.glob("*.tmp")), at
 
 
-def test_an_adjustment_without_an_id_is_kept_and_recovered_by_its_content(project, tmp_path, monkeypatch):
+def test_recovery_identifies_an_earlier_adjustment_by_its_content(project, tmp_path, monkeypatch):
     """Adjustments saved before the id existed: a save cut after the new covariance is undone from the
     staged copy, told by transforms.json's content."""
     import json as _json
@@ -226,7 +252,6 @@ def test_a_damaged_copy_is_never_installed(project, tmp_path):
 def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
     """The stale check compares transforms.json's time with the inputs': a restored one keeps its own."""
     import os
-    from dataclasses import replace
 
     from cloudet.register import results as r
 
@@ -243,7 +268,6 @@ def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
 def test_adjusting_again_without_an_edge_follows_the_adjustment_in_use(project, tmp_path):
     """estimate-delta's re-adjustment (an edge left out) uses what the adjustment in use used, not the
     settings of now: with the edges off there, dropping one changes nothing."""
-    from dataclasses import replace
 
     from cloudet.register.surface_error import accepted_overlap_pairs, pose_without_overlap
 

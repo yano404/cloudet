@@ -32,38 +32,79 @@ def test_overlap_rows_say_what_the_next_adjust_does_and_where_the_adjustment_in_
 
 
 @pytest.mark.rendering
-def test_the_frame_shows_the_run_the_summary_and_the_observations(window):
-    w = window
-    assert "adjustment of 2026-12-01" in w.solution_label.text() and "scan_1 fixed" in w.solution_label.toolTip() and w.frame_label.isHidden()
-    assert w.register_panes.summary.convergence.isHidden() and "uses:" not in w.register_panes.summary.solution.toolTip()
-    assert w.register_panes.summary.solution.text().startswith("Solution shown:")
-    assert len(w.register_panes.summary.solution.text().split("<br>")) <= 4  # a card: about 4 lines
-    fit = w.register_panes.summary.cards["overall_fit"]
+def test_the_solution_label_includes_the_frame_in_its_help(window):
+    assert "adjustment of 2026-12-01" in window.solution_label.text()
+    assert "scan_1 fixed" in window.solution_label.toolTip()
+    assert window.frame_label.isHidden()
+
+
+@pytest.mark.rendering
+def test_summary_names_the_solution_without_repeating_its_inputs(window):
+    summary = window.register_panes.summary
+    assert summary.convergence.isHidden()
+    assert "uses:" not in summary.solution.toolTip()
+    assert summary.solution.text().startswith("Solution shown:")
+    assert len(summary.solution.text().split("<br>")) <= 4
+
+
+@pytest.mark.rendering
+def test_fit_card_lists_weight_scales_in_its_help(window):
+    fit = window.register_panes.summary.cards["overall_fit"]
     assert "OVERALL FIT" in fit.text()
     assert "cones 1.030" in fit.toolTip() and "ICP overlaps 0.890" in fit.toolTip()
-    kinds = [w.register_panes.table.table.item(i, 1).text() for i in range(w.register_panes.table.table.rowCount())]
+
+
+@pytest.mark.rendering
+def test_unfiltered_table_shows_each_observation_type(window):
+    table = window.register_panes.table.table
+    kinds = [table.item(row, 1).text() for row in range(table.rowCount())]
     assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
-    w.register_panes.table.set_kind("ICP overlap")
-    assert w.register_panes.table.table.rowCount() == 1 and w.register_panes.table.table.item(0, 2).text() == "1 ↔ 2"  # short, whole
-    assert w.register_panes.table.table.item(0, 5).text() == "—"  # an overlap has no prior σ of a point
-    assert not w.register_panes.table.input_buttons["Edit table…"][0].isVisibleTo(w)  # ICP overlaps: no input here
-    w.register_panes.table.set_kind("cone")
-    vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.register_panes.table.input_buttons.items()}
-    assert vis == {"Edit table…": True, "Import…": True, "Read file…": False}
-    assert w.register_panes.table.table.item(0, 5).text() == "0.03 (file default)"
-    w.register_panes.table.set_kind("photogrammetry")
-    vis = {k: b.isVisibleTo(w) for k, (b, _k) in w.register_panes.table.input_buttons.items()}
-    assert vis == {"Edit table…": True, "Import…": False, "Read file…": True}
-    w.register_panes.table.set_kind("sticker")
-    assert not any(b.isVisibleTo(w) for b, _k in w.register_panes.table.input_buttons.values())  # Mark makes them
-    assert "σ obs / √(weight scale)" in w.register_panes.table.table.horizontalHeader().toolTip()
-    w.set_workspace("mark")
-    assert w.pages.currentWidget() is w.view3d
-    assert w.mark_page.isVisibleTo(w)
-    assert all(not w.dockset.docks[name].isVisibleTo(w) for name in w.dockset.names_of("register"))
-    w.set_workspace("register")
-    assert w.pages.currentWidget() is w.view3d and w.dockset.docks["observations"].isVisibleTo(w)
-    assert [w.register_panes.tabs.tabText(i) for i in range(w.register_panes.tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]
+
+
+@pytest.mark.rendering
+def test_overlap_filter_shows_the_pair_without_a_point_sigma(window):
+    observations = window.register_panes.table
+    observations.set_kind("ICP overlap")
+    table = observations.table
+    assert table.rowCount() == 1 and table.item(0, 2).text() == "1 ↔ 2"
+    assert table.item(0, 5).text() == "—"
+
+
+@pytest.mark.rendering
+def test_cone_filter_shows_the_default_sigma(window):
+    observations = window.register_panes.table
+    observations.set_kind("cone")
+    assert observations.table.item(0, 5).text() == "0.03 (file default)"
+
+
+@pytest.mark.rendering
+@pytest.mark.parametrize("kind, labels", [
+    ("ICP overlap", set()),
+    ("cone", {"Edit table…", "Import…"}),
+    ("photogrammetry", {"Edit table…", "Read file…"}),
+    ("sticker", set()),
+])
+def test_input_buttons_match_the_observation_filter(window, kind, labels):
+    observations = window.register_panes.table
+    observations.set_kind(kind)
+    assert {label for label, (button, _) in observations.input_buttons.items() if button.isVisibleTo(window)} == labels
+
+
+@pytest.mark.rendering
+def test_observation_header_explains_the_post_adjustment_sigma(window):
+    assert "σ obs / √(weight scale)" in window.register_panes.table.table.horizontalHeader().toolTip()
+
+
+@pytest.mark.rendering
+def test_returning_from_mark_restores_the_register_docks(window):
+    window.set_workspace("mark")
+    assert window.pages.currentWidget() is window.view3d
+    assert window.mark_page.isVisibleTo(window)
+    assert all(not window.dockset.docks[name].isVisibleTo(window) for name in window.dockset.names_of("register"))
+    window.set_workspace("register")
+    assert window.pages.currentWidget() is window.view3d and window.dockset.docks["observations"].isVisibleTo(window)
+    tabs = window.register_panes.tabs
+    assert [tabs.tabText(index) for index in range(tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]
 
 
 @pytest.mark.rendering
@@ -92,35 +133,66 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     assert load_edge_exclusions(w.project_state.view.root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ · 0.3"
 
 
-@pytest.mark.rendering
-def test_findings_reveal_each_observation_and_the_overlap(window, qapp):
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QHeaderView
-
-    w = window
-    doc = w.project_state.view.registration
+@pytest.fixture
+def window_with_findings(window):
+    doc = window.project_state.view.registration
     doc["observations"][0]["test"] = {"p": 3e-10, "chi2": .3, "dof": 3}
     doc["edges"][0]["test"] = {"p": .0001, "chi2": .3, "dof": 6}
     doc["photogrammetry"] = {"points": [{"name": "ZBOXL11", "test": {"p": .006, "chi2": .3, "dof": 3}},
                                        *({"name": f"P{i}", "test": {"p": .4}} for i in range(47))]}
-    w.register_panes.summary.fill()
-    table = w.register_panes.summary.findings
-    assert "Compare solutions…" not in w.register_panes.summary.buttons
-    assert w.register_panes.summary.convergence.isHidden() and "uses:" not in w.register_panes.summary.solution.toolTip()
-    assert "test" not in w.register_panes.table.HEADERS
-    findings = w.register_panes.summary.cards["findings"].text()
+    window.register_panes.summary.fill()
+    return window
+
+
+@pytest.mark.rendering
+def test_significant_observations_are_listed_in_p_order(window_with_findings):
+    window = window_with_findings
+    summary = window.register_panes.summary
+    table = summary.findings
+    assert "Compare solutions…" not in summary.buttons
+    assert summary.convergence.isHidden() and "uses:" not in summary.solution.toolTip()
+    assert "test" not in window.register_panes.table.HEADERS
+    findings = summary.cards["findings"].text()
     assert "OBSERVATIONS THAT DISAGREE" in findings
     assert "3 of 50 below p 0.01 · 2 below p 0.001" in findings
     assert "about 1 expected by chance at p 0.01" in findings
-    assert [table.item(i, 0).text() for i in range(table.rowCount())] == ["cone", "ICP", "photo"]
-    assert [table.item(i, 2).text() for i in range(table.rowCount())] == ["● 3e-10", "● 0.0001", "● 0.006"]
-    assert table.horizontalHeader().sectionResizeMode(2) == QHeaderView.ResizeToContents
-    assert table.horizontalHeader().sectionResizeMode(1) == QHeaderView.Stretch
-    keys = {table.item(i, 0).data(Qt.UserRole)[0]: table.item(i, 0) for i in range(table.rowCount())}
-    table.itemClicked.emit(keys["cone"])
-    assert w.register_panes.table.kind == "cone" and w.register_panes.table.selected_keys() == [("cone", "scan_1", "T1")]
-    table.itemClicked.emit(keys["ICP overlap"])
-    assert w.register_panes.tabs.currentWidget() is w.register_panes.scans_tab.page and w.register_panes.scans_tab.current_pair() == ("scan_1", "scan_2")
+    assert [table.item(row, 0).text() for row in range(table.rowCount())] == ["cone", "ICP", "photo"]
+    assert [table.item(row, 2).text() for row in range(table.rowCount())] == ["● 3e-10", "● 0.0001", "● 0.006"]
+
+
+@pytest.mark.rendering
+def test_findings_keep_the_full_p_column_visible(window_with_findings):
+    from PySide6.QtWidgets import QHeaderView
+
+    header = window_with_findings.register_panes.summary.findings.horizontalHeader()
+    assert header.sectionResizeMode(2) == QHeaderView.ResizeToContents
+    assert header.sectionResizeMode(1) == QHeaderView.Stretch
+
+
+def _choose_finding(window, kind):
+    from PySide6.QtCore import Qt
+
+    table = window.register_panes.summary.findings
+    key = next(table.item(row, 0) for row in range(table.rowCount()) if table.item(row, 0).data(Qt.UserRole)[0] == kind)
+    table.itemClicked.emit(key)
+
+
+@pytest.mark.rendering
+def test_choosing_a_cone_finding_selects_its_observation(window_with_findings):
+    window = window_with_findings
+    _choose_finding(window, "cone")
+    observations = window.register_panes.table
+    assert observations.kind == "cone"
+    assert observations.selected_keys() == [("cone", "scan_1", "T1")]
+
+
+@pytest.mark.rendering
+def test_choosing_an_overlap_finding_selects_its_pair(window_with_findings):
+    window = window_with_findings
+    _choose_finding(window, "ICP overlap")
+    panes = window.register_panes
+    assert panes.tabs.currentWidget() is panes.scans_tab.page
+    assert panes.scans_tab.current_pair() == ("scan_1", "scan_2")
 
 
 @pytest.mark.rendering
