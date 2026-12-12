@@ -50,11 +50,15 @@ def test_marker_links_chain():
     assert all(l.transverse_spread_mm > 50 for l in links)
 
 
-def test_marker_links_ignore_unused_and_disabled_scans():
+def test_unused_markers_do_not_make_a_link_rigid():
     ms = chain_markers()
     ms.observations[0] = Observation("scan_1", "A", TRI["A"], use=False)
     (link,) = [l for l in marker_links(marker_positions(ms.used())) if (l.a, l.b) == ("scan_1", "scan_2")]
     assert link.n_shared == 2 and not link.is_rigid()
+
+
+
+def test_links_ignore_disabled_scans():
     ss = ScanSet([Scan("scan_1", "1.ply", fixed=True), Scan("scan_2", "2.ply"),
                   Scan("scan_3", "3.ply", enabled=False)])
     assert [(l.a, l.b) for l in marker_links(marker_positions(chain_markers().used(), {scan.id for scan in ss.enabled()}))] == [("scan_1", "scan_2")]
@@ -73,30 +77,41 @@ def test_empty_markers_is_an_error():
     assert codes(check_markers(MarkerSet([]))) == ["no_observations"]
 
 
-def test_unknown_scan_and_duplicate_observation():
-    ms = chain_markers()
-    ms.observations.append(Observation("ghost", "A", TRI["A"]))
-    ms.observations.append(Observation("scan_1", "A", TRI["A"]))  # second used row
-    issues = check_markers(ms, _scans("scan_1", "scan_2", "scan_3"))
-    assert {"unknown_scan", "duplicate_observation"} <= set(codes(issues))
-    assert all(i.severity == "error" for i in issues if i.code in ("unknown_scan", "duplicate_observation"))
-    # an unused duplicate row is fine
-    ms2 = chain_markers()
-    ms2.observations.append(Observation("scan_1", "A", TRI["A"], use=False))
+@pytest.mark.parametrize("observation, diagnostic", [
+    (Observation("ghost", "A", TRI["A"]), "unknown_scan"),
+    (Observation("scan_1", "A", TRI["A"]), "duplicate_observation"),
+])
+def test_inconsistent_marker_rows_are_errors(observation, diagnostic):
+    markers = chain_markers()
+    markers.observations.append(observation)
+    issues = check_markers(markers, _scans("scan_1", "scan_2", "scan_3"))
+    (issue,) = [issue for issue in issues if issue.code == diagnostic]
+    assert issue.severity == "error"
+
+
+def test_unused_duplicate_observations_are_allowed():
+    markers = chain_markers()
+    markers.observations.append(Observation("scan_1", "A", TRI["A"], use=False))
     assert "duplicate_observation" not in codes(
-        check_markers(ms2, _scans("scan_1", "scan_2", "scan_3"))
+        check_markers(markers, _scans("scan_1", "scan_2", "scan_3"))
     )
 
 
-def test_scan_without_markers_and_with_too_few():
-    ms = MarkerSet(_obs("s1", TRI) + _obs("s2", TRI) + [Observation("s3", "A", TRI["A"])])
-    issues = check_markers(ms, _scans("s1", "s2", "s3", "s4"))
-    by = {(i.code, i.scan) for i in issues}
-    assert ("scan_without_markers", "s4") in by
-    assert ("few_markers", "s3") in by
-    weak = [i.message for i in issues if i.code == "weak_link"]
+@pytest.fixture
+def sparse_marker_network():
+    markers = MarkerSet(_obs("s1", TRI) + _obs("s2", TRI) + [Observation("s3", "A", TRI["A"])])
+    return check_markers(markers, _scans("s1", "s2", "s3", "s4"))
+
+
+@pytest.mark.parametrize("diagnostic, scan", [("scan_without_markers", "s4"), ("few_markers", "s3")])
+def test_sparse_scan_is_identified(sparse_marker_network, diagnostic, scan):
+    assert (diagnostic, scan) in {(issue.code, issue.scan) for issue in sparse_marker_network}
+
+
+def test_one_shared_marker_creates_a_weak_link(sparse_marker_network):
+    weak = [issue.message for issue in sparse_marker_network if issue.code == "weak_link"]
     assert len(weak) == 2  # s1-s3 and s2-s3 share one marker each
-    assert not any("'s1' and 's2'" in m for m in weak)  # s1-s2 share three
+    assert not any("'s1' and 's2'" in message for message in weak)  # s1-s2 share three
 
 
 def test_single_scan_markers_are_reported_once_as_info():
@@ -120,13 +135,13 @@ def test_marker_disagreement_catches_mislabel_or_wrong_frame():
     )
 
 
-def test_weak_and_collinear_links():
-    line = {"A": (0.0, 0.0, 0.0), "B": (100.0, 0.0, 0.0), "C": (200.0, 0.0, 0.0)}
-    ms = MarkerSet(_obs("s1", line) + _obs("s2", line))
-    assert "collinear_link" in codes(check_markers(ms, _scans("s1", "s2")))
-    two = {"A": TRI["A"], "B": TRI["B"]}
-    ms = MarkerSet(_obs("s1", two) + _obs("s2", two))
-    assert "weak_link" in codes(check_markers(ms, _scans("s1", "s2")))
+@pytest.mark.parametrize("points, diagnostic", [
+    ({"A": (0.0, 0.0, 0.0), "B": (100.0, 0.0, 0.0), "C": (200.0, 0.0, 0.0)}, "collinear_link"),
+    ({"A": TRI["A"], "B": TRI["B"]}, "weak_link"),
+])
+def test_shared_markers_must_determine_a_rigid_link(points, diagnostic):
+    markers = MarkerSet(_obs("s1", points) + _obs("s2", points))
+    assert diagnostic in codes(check_markers(markers, _scans("s1", "s2")))
 
 
 def test_disconnected_groups_are_named():
