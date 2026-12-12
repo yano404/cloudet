@@ -68,3 +68,15 @@ def expand_tree_parents(item):
     while item is not None and item.parent() is not None:
         item = item.parent()
         item.setExpanded(True)
+
+
+def reveal_tree_key(tree, items, key, *, scroll=False):
+    """Open the parents of a saved selection before restoring its current row."""
+    item = items.get(key)
+    if item is None:
+        return None
+    expand_tree_parents(item)
+    tree.setCurrentItem(item)
+    if scroll:
+        tree.scrollToItem(item)
+    return item

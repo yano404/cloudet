@@ -95,15 +95,22 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
 
 @pytest.mark.rendering
 def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
-    from types import SimpleNamespace
+    import numpy as np
 
     from cloudet.data.settings import load_settings
+    from cloudet.register.face_sampling import Face
+    from cloudet.register.overlap_faces import FacesFound, OverlapFace
+    from cloudet.register.overlap_review import OverlapLook
 
     w = window
     view = w.register_panes.face_review
-    view.look = object()
-    view.review.face = SimpleNamespace(mad_um=52)
-    view.refresh_spread_warning()
+    origin, cell = np.zeros(3), np.array([0])
+    horizontal, vertical, normal = np.eye(3)
+    face = Face("a", origin, origin, normal, horizontal, vertical, 5., 1, 52., False,
+                cell, cell, np.zeros(1), origin[None], cell)
+    found = FacesFound([OverlapFace(tuple(normal), 1, tuple(origin))], 1)
+    look = OverlapLook("b", "a", np.eye(4), found)
+    view.show_review(look, 0, "joint", face, {}, "Current", face.to_world, transforms={})
     assert "52 µm (suspect)" in view.head.toolTip()
     w.register_panes.tabs.setCurrentWidget(w.register_panes.register_settings.page)
     settings = w.register_panes.register_settings

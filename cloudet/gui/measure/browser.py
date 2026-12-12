@@ -12,7 +12,7 @@ from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.probability_marks import test_colour
 from cloudet.gui.common.tree_updates import (
-    append_tree_row, current_tree_key, expand_tree_parents, rebuild_tree, select_tree_key,
+    append_tree_row, current_tree_key, rebuild_tree, reveal_tree_key,
 )
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.source_identity import SourceIdentity
@@ -95,32 +95,26 @@ class MeasureBrowser(QTabWidget):
     def fill(self, objects):
         """Show objects, unassigned faces and one row per saved source."""
         selection = current_tree_key(self.tree)
-        expanded = {key: row.isExpanded() for key, row in self.items.items() if key[0] in ("object", "unassigned")}
+        expanded = {key: row.isExpanded() for key, row in self.items.items() if key[0] == "object"}
         with rebuild_tree(self.tree):
             self.items.clear()
             ids = tuple(owner.id for owner in objects.objects)
-            for owner in objects.objects:
-                count = len(owner.faces)
-                node = self._row(("object", owner.id), owner.name, f"{count} face" if count == 1 else f"{count} faces")
-                set_scan_dot(node, owner.id, lambda identity: object_colour(identity, ids))
-                for face in owner.faces:
+            for scope in objects.scopes(include_empty=True):
+                count = len(scope.faces)
+                flag = str(count) if scope.owner is None else f"{count} face" if count == 1 else f"{count} faces"
+                key = ("object", scope.identity)
+                node = self._row(key, scope.name, flag)
+                if scope.owner is not None:
+                    set_scan_dot(node, scope.identity, lambda identity: object_colour(identity, ids))
+                for face in scope.faces:
                     self._face(node, face)
-                node.setExpanded(expanded.get(('object', owner.id), True))
-            unassigned = self._row(("unassigned",), "Unassigned", str(len(objects.unassigned)))
-            for face in objects.unassigned:
-                self._face(unassigned, face)
-            unassigned.setExpanded(expanded.get(('unassigned',), True))
-        expand_tree_parents(self.items.get(selection))
-        if select_tree_key(self.tree, self.items, selection) is None:
+                node.setExpanded(expanded.get(key, True))
+        if reveal_tree_key(self.tree, self.items, selection) is None:
             self.selected(None)
 
     def choose_face(self, face_id):
         """Select and reveal a face after an edit or a Pick."""
-        item = self.items.get(("face", face_id))
-        expand_tree_parents(item)
-        if item is not None:
-            self.tree.setCurrentItem(item)
-            self.tree.scrollToItem(item)
+        reveal_tree_key(self.tree, self.items, ("face", face_id), scroll=True)
 
     def _row(self, key, title, flag="", *, parent=None):
         item = append_tree_row(self.tree, [title, flag], key, parent=parent)

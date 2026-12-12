@@ -11,10 +11,10 @@ from PySide6.QtWidgets import (
 
 from cloudet.data import object_storage, overlap_exclusions, photo_matches, photogrammetry
 from cloudet.data.rules import RuleValues
-from cloudet.data.settings import RegistrationParams, load_settings
+from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobName
-from cloudet.gui.common.settings_draft import SettingsDraft, SettingsRefresh
+from cloudet.gui.common.settings_draft import SettingsForm, SettingsRefresh
 from cloudet.gui.register import observation_rows, overlap_rows
 from cloudet.register import object_inputs_view, overlaps as registration_overlaps, photo_matching, plane_levels
 
@@ -72,7 +72,6 @@ def _validate_pairing(settings):
 class RegisterSettings:
     def __init__(self, window):
         self.window = window
-        self.draft = SettingsDraft()
         self.editors = {}
         self.defaults = {"r": RegistrationParams(), "v": RuleValues()}
         self.page = QWidget()
@@ -125,7 +124,7 @@ class RegisterSettings:
         self.dirty = QLabel("")
         self.dirty.setObjectName("muted")
         layout.addWidget(self.dirty)
-        self.apply_btn.setEnabled(False)
+        self.form = SettingsForm(lambda: window.files, self._values, self._write_values, self.apply_btn, self.dirty)
 
     def _add_row(self, grid, row, label, token, unit):
         section, key = token.split(".")
@@ -154,18 +153,20 @@ class RegisterSettings:
         grid.addWidget(units, row, 2)
 
     def shown(self):
-        if not self.draft.changes(self._values()):
+        if not self.form.draft.changes(self._values()):
             self.load(self.window.project_state.view.settings)
 
     def load(self, settings):
+        """Present the saved values as the new form baseline."""
+        self.form.load(settings)
+
+    def _write_values(self, settings):
         self.photo_exclusions.set_values(settings.registration.photogrammetry_exclude,
                                          settings.registration.unmapped_photogrammetry_groups)
         for (section, key), editor in self.editors.items():
             editor.blockSignals(True)
             editor.setValue(getattr(getattr(settings, _SECTIONS[section]), key))
             editor.blockSignals(False)
-        self.draft.record(settings, self._values())
-        self.changed()
 
     def _values(self):
         result = {name: {} for name in _SECTIONS.values()}
@@ -176,29 +177,22 @@ class RegisterSettings:
 
     def changed(self):
         """Show how many edits are waiting and enable Apply when they can be saved."""
-        if self.draft.saved is None:
-            return
-        patch = self.draft.changes(self._values())
-        self.dirty.setText(patch.pending_text())
-        self.apply_btn.setEnabled(bool(patch) and not self.window.files.read_only)
-        if patch:
+        if self.form.changed():
             self.effect.clear()
 
     def restore(self):
-        self.photo_exclusions.reset()
-        for (section, key), editor in self.editors.items():
-            editor.setValue(getattr(self.defaults[section], key))
+        self.form.restore(CloudetSettings())
 
     def apply(self):
         window = self.window
         files = window.files
         files.require_editable()
-        if self.draft.saved is None:
+        if self.form.draft.saved is None:
             return
         window.status_now("Applying Register settings …", workspace="register")
-        patch = self.draft.changes(self._values())
         current = load_settings(window.project_state.view.root, warn=partial(window.status, workspace="register"))
-        saved = files.save_settings_patch(current, patch, validate=_validate_pairing)
+        applied = self.form.save(baseline=current, validate=_validate_pairing)
+        saved, patch = applied.saved, applied.patch
         self.load(saved)
         files.publish_settings(saved, SettingsRefresh.INPUTS)
         panes = window.register_panes
@@ -226,7 +220,7 @@ class RegisterSettings:
             panes.scans_tab.refresh_review()
 
     def _show_effect(self, settings, result, *, foreground):
-        if self.draft.saved == settings and not self.draft.changes(self._values()):
+        if self.form.draft.saved == settings and not self.form.draft.changes(self._values()):
             self.effect.setText("\n".join(line for line in result.splitlines() if "Count unavailable" in line))
             if foreground:
                 self.window.status(result, 12000, workspace="register")

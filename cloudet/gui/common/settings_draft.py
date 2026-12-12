@@ -57,3 +57,56 @@ class SettingsDraft:
         for section, baseline in self._displayed.items():
             changes[section] = {name: value for name, value in values[section].items() if value != baseline[name]}
         return SettingsPatch(changes)
+
+
+@dataclass(frozen=True)
+class AppliedSettings:
+    """The fields written and the effective records before and after the save."""
+
+    patch: SettingsPatch
+    before: CloudetSettings
+    saved: CloudetSettings
+
+
+class SettingsForm:
+    """Share draft loading, restoring, pending feedback and permission checks."""
+
+    def __init__(self, files, read, fill, apply_button, pending_label, *, editable_controls=()):
+        self.files = files
+        self.read = read
+        self.fill = fill
+        self.apply_button = apply_button
+        self.pending_label = pending_label
+        self.editable_controls = editable_controls
+        self.draft = SettingsDraft()
+        self.apply_button.setEnabled(False)
+
+    def load(self, settings):
+        """Populate the form and start from these saved values."""
+        self.fill(settings)
+        self.draft.record(settings, self.read())
+        self.changed()
+
+    def restore(self, defaults):
+        """Display defaults as edits that still need applying."""
+        self.fill(defaults)
+        self.changed()
+
+    def changed(self):
+        """Update Apply and pending feedback using the current write permissions."""
+        patch = self.draft.changes(self.read())
+        editable = not self.files().read_only
+        self.apply_button.setEnabled(editable and bool(patch))
+        self.pending_label.setText(patch.pending_text())
+        for control in self.editable_controls:
+            control.setEnabled(editable)
+        return patch
+
+    def save(self, *, baseline=None, validate=None, warn=None):
+        """Write this form's patch against the supplied or loaded settings."""
+        files = self.files()
+        files.require_editable()
+        patch = self.draft.changes(self.read())
+        before = self.draft.saved if baseline is None else baseline
+        saved = files.save_settings_patch(before, patch, validate=validate, warn=warn)
+        return AppliedSettings(patch, before, saved)

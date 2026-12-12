@@ -33,10 +33,10 @@ class CatalogueSelection:
         if not key:
             return None
         kind = CatalogueRow(key[0])
-        if kind is CatalogueRow.UNASSIGNED:
-            return cls(kind, revision)
         identity = key[1]
         if kind is CatalogueRow.OBJECT:
+            if identity is None:
+                return cls(CatalogueRow.UNASSIGNED, revision)
             return cls(kind, revision, owner=objects.object(identity))
         source = key[2] if kind is CatalogueRow.SOURCE else None
         return cls(kind, revision, objects.owner(identity), objects.face(identity), source)

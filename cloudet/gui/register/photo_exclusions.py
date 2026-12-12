@@ -69,11 +69,6 @@ class PhotoExclusions(QWidget):
         self.ids, self.unmapped = ids, unmapped
         self._update()
 
-    def reset(self):
-        """Clear all exclusions in the draft."""
-        self.set_values((), ())
-        self.changed.emit()
-
     def _choose(self):
         self.window.files.require_editable()
         objects = read_photo_objects(self.window.project_state.view.root)

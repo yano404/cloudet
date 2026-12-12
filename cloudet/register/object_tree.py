@@ -179,17 +179,16 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
         return n
 
     top = []
-    for o in objects.objects:
-        node = Node(o.name, "", data=("object", o.id))
-        node.children = [face_node(f) for f in o.faces]
-        nph = sum(len(f.photo) for f in o.faces)
-        nm = sum(1 for f in o.faces for nme in f.photo if nme in used)
-        node.info = f"{nm} of {nph} matched"
+    for scope in objects.scopes():
+        if scope.owner is None:
+            info = f"{len(scope.faces)} faces"
+        else:
+            photos_in_scope = [name for face in scope.faces for name in face.photo]
+            matched = sum(name in used for name in photos_in_scope)
+            info = f"{matched} of {len(photos_in_scope)} matched"
+        node = Node(scope.name, info, data=("object", scope.identity))
+        node.children = [face_node(face) for face in scope.faces]
         top.append(node)
-    if objects.unassigned:
-        un = Node("Unassigned", f"{len(objects.unassigned)} faces", data=("object", None))
-        un.children = [face_node(f) for f in objects.unassigned]
-        top.append(un)
     if show_unassigned_photo:
         assigned = {name for _, face in objects.faces() for name in face.photo}
         names = sorted(photos.keys() - assigned, key=lambda name: (len(name), name))

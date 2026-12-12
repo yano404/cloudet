@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from math import isclose
 
 from cloudet.data.settings import CloudetSettings
-from cloudet.gui.common.settings_draft import SettingsDraft
+from cloudet.gui.common.settings_draft import SettingsForm
 from cloudet.gui.mark.detection_form import DetectionForm
 from cloudet.gui.mark.settings_widgets import decimal_spin_box, settings_label
 
@@ -35,7 +35,6 @@ class MarkSettings:
 
     def __init__(self, page):
         self.page = page
-        self.draft = SettingsDraft()
         self.widget = self._build_tab()
 
     def _build_tab(self):
@@ -62,7 +61,9 @@ class MarkSettings:
         self._build_help(layout)
         self._build_actions(layout)
         self._observe_controls()
-        self.draft.record(replace(settings), self._form())
+        self.form = SettingsForm(lambda: self.page.window().files, self._form, self._write_values,
+                                 self.apply_btn, self.settings_dirty_label)
+        self.form.load(replace(settings))
         return page
 
     def _add_marker_settings(self):
@@ -125,7 +126,6 @@ class MarkSettings:
             else:
                 changed = control.valueChanged
             changed.connect(self.changed)
-        self._show_pending("")
 
     def _form(self):
         current = self.page.state.settings
@@ -137,12 +137,7 @@ class MarkSettings:
 
     def changed(self, *_):
         """Show how many draft edits would be saved by Apply."""
-        patch = self.draft.changes(self._form())
-        self._show_pending(patch.pending_text())
-
-    def _show_pending(self, message):
-        self.settings_dirty_label.setText(message)
-        self.apply_btn.setEnabled(bool(message))
+        self.form.changed()
 
     def _write_values(self, settings):
         with ExitStack() as blockers:
@@ -154,24 +149,18 @@ class MarkSettings:
 
     def write_form(self):
         """Replace the draft and record the new settings it was read from."""
-        self._write_values(self.page.state.settings)
-        self.draft.record(replace(self.page.state.settings), self._form())
-        self._show_pending("")
+        self.form.load(replace(self.page.state.settings))
 
     def restore(self):
         """Put defaults in the controls for the user to apply later."""
-        self._write_values(CloudetSettings())
-        self.changed()
+        self.form.restore(CloudetSettings())
 
     def apply(self):
         """Save only this form's edited fields and update the necessary views."""
         page = self.page
         page.window().status_now("Applying Mark settings …", workspace="mark")
-        patch = self.draft.changes(self._form())
-        current = self.draft.saved
-        saved = page.window().files.save_settings_patch(
-            current, patch, warn=lambda message: page.window().status(message, workspace="mark"),
-        )
+        applied = self.form.save(warn=lambda message: page.window().status(message, workspace="mark"))
+        patch, current, saved = applied.patch, applied.before, applied.saved
         page.window().files.publish_settings(saved)
         summary = self._apply_detection(saved)
         page.state.settings.markers = saved.markers

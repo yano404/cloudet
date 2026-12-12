@@ -33,7 +33,7 @@ from cloudet.gui.common.scene_content import (
     CameraFit, LabelledPoint, PickTarget, SceneContent, Stroke, PHOTO_MARK_COLOUR, SELECTED_PHOTO_MARK_COLOUR,
 )
 from cloudet.gui.common.tree_updates import (
-    append_tree_row, clear_tree, current_tree_key, rebuild_tree, select_tree_key,
+    append_tree_row, clear_tree, current_tree_key, rebuild_tree, reveal_tree_key,
 )
 from cloudet.gui.register.objects_ops import proposal_flag, proposal_text
 from cloudet.gui.register.observation_rows import photo_sigma
@@ -209,12 +209,9 @@ class ObjectsTab(ObjectActions):
         self.summary.setText(reference_notes)
         self.summary.setToolTip(summary.text())
         with QSignalBlocker(t):
-            current = select_tree_key(t, self.items, tuple(current_key) if current_key is not None else None)
-        if current is not None:
-            if current.parent() is not None:
-                current.parent().setExpanded(True)
-            if self._is_active():
-                self.selected(current)
+            current = reveal_tree_key(t, self.items, tuple(current_key) if current_key is not None else None)
+        if current is not None and self._is_active():
+            self.selected(current)
 
     # ---------------------------------------------------------------- REFERENCE POINTS (the cones)
 

@@ -38,6 +38,24 @@ def assumed_face_error(sigma_mm):
     return sigma_mm or None
 
 
+@dataclass(frozen=True)
+class ObjectScope:
+    """One object's faces, or the faces without an owner."""
+
+    owner: Obj | None
+    faces: tuple[Face, ...]
+
+    @property
+    def identity(self):
+        """Identify the group of faces independently of its displayed name."""
+        return self.owner.id if self.owner is not None else None
+
+    @property
+    def name(self):
+        """Name the group in the catalogue."""
+        return self.owner.name if self.owner is not None else "Unassigned"
+
+
 @dataclass
 class Objects:
     objects: list = field(default_factory=list)
@@ -59,6 +77,13 @@ class Objects:
     def faces(self) -> list[tuple[Obj | None, Face]]:
         """Every face with the object holding it (None: unassigned)."""
         return [(o, f) for o in self.objects for f in o.faces] + [(None, f) for f in self.unassigned]
+
+    def scopes(self, *, include_empty=False):
+        """List objects in catalogue order followed by the unassigned faces."""
+        scopes = [ObjectScope(owner, tuple(owner.faces)) for owner in self.objects]
+        if self.unassigned or include_empty:
+            scopes.append(ObjectScope(None, tuple(self.unassigned)))
+        return scopes
 
     def face(self, fid: str) -> Face:
         hit = next((f for _o, f in self.faces() if f.id == fid), None)
