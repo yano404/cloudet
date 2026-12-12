@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from cloudet.mark.group_model import Group, ScanDoc
+from cloudet.mark.group_model import Group, ScanDoc, ScanView
 from mark_model_testbed import fit_record, group, group_model
 
 
@@ -90,8 +90,6 @@ def test_digest_sees_saved_content():
 
 
 def test_scandoc_normalizes_view():
-    from cloudet.mark.group_model import ScanView
-
     d = ScanDoc.make(
         [group(2), group(5, fit=fit_record(1))],
         disk={},
@@ -107,41 +105,76 @@ def test_scandoc_normalizes_view():
         ScanDoc.make([group(1), group(1)], disk={})
 
 
-def test_edit_survives_switch_away_and_back():
-    m, _ = group_model(a=[group(0)], b=[group(0)])
-    m.open_scan("a")
-    m.update_group(0, name="edited")
-    m.open_scan("b")
-    m.open_scan("a")
-    assert m.group(0).name == "edited"
-    assert m.is_dirty("a") and not m.is_dirty("b")
+@pytest.fixture
+def model_after_reopening_edited_scan():
+    model, _ = group_model(a=[group(0)], b=[group(0)])
+    model.open_scan("a")
+    model.update_group(0, name="edited")
+    model.open_scan("b")
+    model.open_scan("a")
+    return model
 
 
-def test_delete_all_stays_empty_and_dirty():
-    m, repo = group_model(a=[group(0), group(1)], b=[])
-    m.open_scan("a")
-    m.delete_groups([0, 1])
-    m.open_scan("b")
-    m.open_scan("a")
-    assert m.groups() == ()
-    assert m.dirty_sids() == ["a"]
-    assert m.active_group_id is None
-    loads = repo.n_loads
-    m.open_scan("b")
-    m.open_scan("a")
-    assert repo.n_loads == loads  # never re-read from disk while edits exist
+def test_unsaved_name_survives_reopening_a_scan(model_after_reopening_edited_scan):
+    assert model_after_reopening_edited_scan.group(0).name == "edited"
 
 
-def test_active_and_view_survive_switch():
-    m, _ = group_model(a=[group(0), group(1, fit=fit_record(2))], b=[group(0)])
-    m.open_scan("a")
-    m.select(1, "plane", 1)
-    m.set_hidden([0])
-    m.open_scan("b")
-    m.open_scan("a")
-    v = m.view()
-    assert (v.active_group_id, v.focus, v.plane_index, v.hidden) == (1, "plane", 1, {0})
-    assert not m.is_dirty("a")  # view state is not content
+def test_changing_scan_keeps_only_the_edited_scan_dirty(model_after_reopening_edited_scan):
+    model = model_after_reopening_edited_scan
+    assert model.is_dirty("a") and not model.is_dirty("b")
+
+
+@pytest.fixture
+def reopened_empty_scan():
+    model, repository = group_model(a=[group(0), group(1)], b=[])
+    model.open_scan("a")
+    model.delete_groups([0, 1])
+    model.open_scan("b")
+    model.open_scan("a")
+    return model, repository
+
+
+def test_deleting_all_groups_survives_reopening(reopened_empty_scan):
+    model, _ = reopened_empty_scan
+    assert model.groups() == ()
+    assert model.active_group_id is None
+
+
+def test_deleting_all_groups_is_an_unsaved_change(reopened_empty_scan):
+    model, _ = reopened_empty_scan
+    assert model.dirty_sids() == ["a"]
+
+
+def test_reopening_a_scan_with_edits_keeps_its_memory_copy(reopened_empty_scan):
+    model, repository = reopened_empty_scan
+    before = repository.n_loads
+    model.open_scan("b")
+    model.open_scan("a")
+    assert repository.n_loads == before
+
+
+@pytest.fixture
+def reopened_scan_with_a_selection():
+    model, _ = group_model(a=[group(0), group(1, fit=fit_record(2))], b=[group(0)])
+    model.open_scan("a")
+    model.select(1, "plane", 1)
+    model.set_hidden([0])
+    model.open_scan("b")
+    model.open_scan("a")
+    return model
+
+
+def test_reopening_restores_the_selected_plane(reopened_scan_with_a_selection):
+    view = reopened_scan_with_a_selection.view()
+    assert (view.active_group_id, view.focus, view.plane_index) == (1, "plane", 1)
+
+
+def test_reopening_restores_group_visibility(reopened_scan_with_a_selection):
+    assert reopened_scan_with_a_selection.view().hidden == {0}
+
+
+def test_changing_the_view_does_not_edit_the_scan(reopened_scan_with_a_selection):
+    assert not reopened_scan_with_a_selection.is_dirty("a")
 
 
 def test_add_group_ids_never_reused():
@@ -193,34 +226,49 @@ def test_selecting_group_row_resets_plane():
     assert (m.view().focus, m.view().plane_index) == ("group", 0)
 
 
-def test_invalid_commands_raise_and_change_nothing():
-    m, _ = group_model(a=[group(0)])
-    m.open_scan("a")
-    before = m.doc()
-    with pytest.raises(KeyError):
-        m.delete_groups([0, 9])
-    with pytest.raises(KeyError):
-        m.set_active(9)
-    with pytest.raises(IndexError):
-        m.select(0, "plane", 0)
-    with pytest.raises(ValueError):
-        m.select(0, "face")
-    with pytest.raises(TypeError):
-        m.update_group(0, id=7)
-    assert m.doc() is before
+@pytest.mark.parametrize("method, args, kwargs, error", [
+    ("delete_groups", ([0, 9],), {}, KeyError),
+    ("set_active", (9,), {}, KeyError),
+    ("select", (0, "plane", 0), {}, IndexError),
+    ("select", (0, "face"), {}, ValueError),
+    ("update_group", (0,), {"id": 7}, TypeError),
+])
+def test_invalid_commands_leave_the_model_unchanged(method, args, kwargs, error):
+    model, _ = group_model(a=[group(0)])
+    model.open_scan("a")
+    before = model.doc()
+    with pytest.raises(error):
+        getattr(model, method)(*args, **kwargs)
+    assert model.doc() is before
 
 
-def test_discard_closed_scan_becomes_unread_and_open_scan_reloads():
-    m, _ = group_model(a=[group(0)], b=[group(0)])
-    m.open_scan("b")
-    m.update_group(0, name="b-edit", sid="b")
-    m.open_scan("a")
-    m.update_group(0, name="a-edit")
-    m.discard("b")
-    assert not m.is_loaded("b")
-    m.discard()
-    assert m.is_loaded("a") and m.group(0).name == "G0"
-    assert m.dirty_sids() == []
+@pytest.fixture
+def model_with_two_edits():
+    model, _ = group_model(a=[group(0)], b=[group(0)])
+    model.open_scan("b")
+    model.update_group(0, name="b-edit", sid="b")
+    model.open_scan("a")
+    model.update_group(0, name="a-edit")
+    return model
+
+
+def test_discarding_a_closed_scan_releases_its_document(model_with_two_edits):
+    model = model_with_two_edits
+    model.discard("b")
+    assert not model.is_loaded("b")
+
+
+def test_discarding_the_open_scan_restores_its_original_groups(model_with_two_edits):
+    model = model_with_two_edits
+    model.discard()
+    assert model.is_loaded("a") and model.group(0).name == "G0"
+
+
+def test_discarding_both_scans_clears_the_dirty_list(model_with_two_edits):
+    model = model_with_two_edits
+    model.discard("b")
+    model.discard()
+    assert model.dirty_sids() == []
 
 
 def test_revert_to_disk_content_is_clean():
