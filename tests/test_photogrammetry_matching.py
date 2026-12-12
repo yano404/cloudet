@@ -80,7 +80,7 @@ def test_stickers_are_matched_by_their_layout_alone(scale, fixed_scale):
     assert set(res.unmatched_markers) == (set(stickers) | set(extra_llp)) - set(got.values())
 
 
-def test_pairs_by_hand_must_be_one_to_one_and_not_in_a_line():
+def test_hand_pairs_cannot_repeat_a_sticker():
     rng = np.random.default_rng(5)
     llp = _layout(rng)
     photo, truth = _photo_of(rng, llp)
@@ -88,10 +88,14 @@ def test_pairs_by_hand_must_be_one_to_one_and_not_in_a_line():
     (p0, m0), (p1, m1), (p2, m2) = list(truth.items())[:3]
     with pytest.raises(ValueError, match="twice"):
         match_from_pairs(stickers, photo, [(m0, p0), (m0, p1), (m2, p2)])
-    a = np.array([0.0, 0.0, 0.0])
-    line = {"L0": a, "L1": a + [100.0, 0.0, 0.0], "L2": a + [200.0, 0.0, 0.0001]}
+
+
+
+def test_collinear_hand_pairs_do_not_determine_alignment():
+    origin = np.array([0.0, 0.0, 0.0])
+    line = {"L0": origin, "L1": origin + [100.0, 0.0, 0.0], "L2": origin + [200.0, 0.0, 0.0001]}
     with pytest.raises(ValueError, match="line"):
-        match_from_pairs({**stickers, **line}, {**photo, **line}, [("L0", "L0"), ("L1", "L1"), ("L2", "L2")])
+        match_from_pairs(line, line, [("L0", "L0"), ("L1", "L1"), ("L2", "L2")])
 
 
 def test_three_pairs_given_by_hand_match_the_rest():
@@ -118,7 +122,8 @@ def test_a_symmetric_layout_is_warned():
     assert any("symmetric" in w for w in res.warnings)
 
 
-def test_fixed_and_excluded_pairs_are_kept_when_matching_again(tmp_path):
+@pytest.fixture
+def rematched_points(tmp_path):
     rng = np.random.default_rng(8)
     llp = _layout(rng)
     photo, truth = _photo_of(rng, llp)
@@ -138,16 +143,30 @@ def test_fixed_and_excluded_pairs_are_kept_when_matching_again(tmp_path):
             d["marker"] = second.marker  # (keep the file one-to-one)
     path.write_text(json.dumps(doc))
     edited = load_matches(tmp_path)
-    assert next(p for p in edited.pairs if p.photo == first.photo).excluded
     again = match_auto(stickers, photo, previous=edited)
-    by = {p.photo: p for p in again.pairs}
-    assert by[first.photo].excluded and not by[first.photo].fixed
-    assert (by[second.photo].marker, by[second.photo].fixed) == (wrong, True)  # kept as given
-    assert [p for p in again.used_pairs() if p.photo == first.photo] == []
-    assert sum(p.marker == wrong for p in again.used_pairs()) == 1
+    return first.photo, second.photo, wrong, edited, again
 
 
-def test_near_limit_pairs_and_points_are_warned():
+def test_exclusion_survives_save_and_reload(rematched_points):
+    excluded, _, _, edited, _ = rematched_points
+    assert next(pair for pair in edited.pairs if pair.photo == excluded).excluded
+
+
+def test_rematching_keeps_the_manually_excluded_point_unpaired(rematched_points):
+    excluded, _, _, _, again = rematched_points
+    pair = next(pair for pair in again.pairs if pair.photo == excluded)
+    assert pair.excluded and not pair.fixed
+    assert [pair for pair in again.used_pairs() if pair.photo == excluded] == []
+
+
+def test_rematching_preserves_a_manual_pair(rematched_points):
+    _, fixed, sticker, _, again = rematched_points
+    pair = next(pair for pair in again.pairs if pair.photo == fixed)
+    assert (pair.marker, pair.fixed) == (sticker, True)
+    assert sum(pair.marker == sticker for pair in again.used_pairs()) == 1
+
+
+def test_pair_near_the_distance_limit_is_warned():
     rng = np.random.default_rng(9)
     llp = _layout(rng, n=60)
     photo, truth = _photo_of(rng, llp, keep=1.0, extra=0.0, noise=0.05)

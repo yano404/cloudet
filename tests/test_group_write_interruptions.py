@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+
 import numpy as np
 import pytest
+
 from cloudet.data.group import files as group_files
+from cloudet.data.group import storage
 from cloudet.mark.group_model import DiskGroupRepository
 from group_storage_testbed import (
     Crash,
@@ -20,15 +23,13 @@ from group_storage_testbed import (
 
 
 def test_an_exception_while_writing_changes_nothing(tmp_path, monkeypatch):
-    import cloudet.data.group.storage as store
-
     gdir = write_group_records(tmp_path)
     before = file_snapshot(gdir)
     m = open_saved_scan(tmp_path)
     for gid in (0, 1, 2):
         m.update_group(gid, indices=np.arange(gid, gid + 20))
     m.delete_groups([2])
-    real, n = store.write_ply_xyz, {"calls": 0}
+    real, n = storage.write_ply_xyz, {"calls": 0}
 
     def flaky(path, pts, *a, **k):
         n["calls"] += 1
@@ -36,7 +37,7 @@ def test_an_exception_while_writing_changes_nothing(tmp_path, monkeypatch):
             raise OSError("disk full")
         return real(path, pts, *a, **k)
 
-    monkeypatch.setattr(store, "write_ply_xyz", flaky)
+    monkeypatch.setattr(storage, "write_ply_xyz", flaky)
     with pytest.raises(OSError):
         m.save()
     assert file_snapshot(gdir) == before
@@ -110,38 +111,53 @@ def test_after_a_partial_commit_the_model_knows_what_reached_the_disk(tmp_path, 
         [g.name for g in m.doc().groups] == ["G0", "G2"]
 
 
-def test_a_crash_while_writing_reads_as_before_and_the_next_save_clears_it(tmp_path, monkeypatch):
-    import cloudet.data.group.storage as store
+@pytest.fixture
+def interrupted_group_write(tmp_path, monkeypatch):
+    group_dir = write_group_records(tmp_path)
+    before = file_snapshot(group_dir)
+    model = open_saved_scan(tmp_path)
+    model.update_group(0, indices=np.arange(30, 45))
+    model.update_group(1, indices=np.arange(50, 70))
+    real_write = storage.write_ply_xyz
+    calls = 0
 
-    gdir = write_group_records(tmp_path)
-    before = file_snapshot(gdir)
-    m = open_saved_scan(tmp_path)
-    m.update_group(0, indices=np.arange(30, 45))
-    m.update_group(1, indices=np.arange(50, 70))
-    real, n = store.write_ply_xyz, {"calls": 0}
-
-    def crash(path, pts, *a, **k):
-        n["calls"] += 1
-        if n["calls"] == 2:
+    def crash(path, points, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
             raise Crash
-        return real(path, pts, *a, **k)
+        return real_write(path, points, *args, **kwargs)
 
-    monkeypatch.setattr(store, "write_ply_xyz", crash)
-    monkeypatch.setattr(group_files, "_discard", lambda *a, **k: None)  # a crash cleans nothing up
-    with pytest.raises(Crash):
-        m.save()
-    monkeypatch.undo()
-    left = set(file_snapshot(gdir)) - set(before)
-    assert left  # the new generation of group 0 (and part of group 1)
-    assert {gid: v.tolist() for gid, v in load_group_regions(tmp_path).items()} == \
-        {gid: list(range(10 * gid, 10 * gid + 10)) for gid in (0, 1, 2)}
-    assert set(file_snapshot(gdir)) - set(before) == left  # reading removes nothing
-    m2 = open_saved_scan(tmp_path)
-    m2.update_group(2, name="other")  # any save of the scan clears what was left
-    m2.save()
-    assert not (set(file_snapshot(gdir)) & left)
-    for gid in (0, 1, 2):
-        assert_group_complete(gdir, gid)
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "write_ply_xyz", crash)
+        patch.setattr(group_files, "_discard", lambda *args, **kwargs: None)  # A crash cannot clean up.
+        with pytest.raises(Crash):
+            model.save()
+    abandoned = set(file_snapshot(group_dir)) - set(before)
+    assert abandoned
+    return tmp_path, group_dir, before, abandoned
+
+
+def test_reading_after_an_interrupted_write_uses_the_previous_generation(interrupted_group_write):
+    project, _, _, _ = interrupted_group_write
+    loaded = {group_id: indices.tolist() for group_id, indices in load_group_regions(project).items()}
+    assert loaded == {group_id: list(range(10 * group_id, 10 * group_id + 10)) for group_id in (0, 1, 2)}
+
+
+def test_reading_after_an_interrupted_write_leaves_files_in_place(interrupted_group_write):
+    project, group_dir, before, abandoned = interrupted_group_write
+    load_group_regions(project)
+    assert set(file_snapshot(group_dir)) - set(before) == abandoned
+
+
+def test_the_next_save_removes_the_incomplete_generation(interrupted_group_write):
+    project, group_dir, _, abandoned = interrupted_group_write
+    recovered = open_saved_scan(project)
+    recovered.update_group(2, name="other")
+    recovered.save()
+    assert not (set(file_snapshot(group_dir)) & abandoned)
+    for group_id in (0, 1, 2):
+        assert_group_complete(group_dir, group_id)
 
 
 def test_a_crash_before_old_files_are_removed_reads_as_new(tmp_path, monkeypatch):
@@ -206,7 +222,7 @@ def test_new_files_reach_the_disk_before_the_json_is_replaced(tmp_path, monkeypa
     assert new <= synced and tmp_json
 
 
-def test_the_folder_reaches_the_disk_after_the_commit_and_before_any_removal(tmp_path, monkeypatch):
+def test_a_committed_directory_is_synced_before_cleanup(tmp_path, monkeypatch):
     write_group_records(tmp_path)
     events = []
     real_dir, real_replace, real_unlink = group_files._sync_dir, group_files.os.replace, Path.unlink
@@ -237,8 +253,8 @@ def _replace_then(gdir, name, *, rename_first):
     return broken
 
 
-def test_a_rename_that_removed_the_old_json_and_failed_loses_nothing(tmp_path, monkeypatch):
-    """B: on exFAT / Windows the replace removes the old name, then fails."""
+def test_a_failed_replacement_recovers_the_complete_pending_record(tmp_path, monkeypatch):
+    """Exercise replacement on a filesystem that drops the old name before failing."""
     gdir = write_group_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_group(0, name="B")
@@ -257,7 +273,7 @@ def test_a_rename_that_removed_the_old_json_and_failed_loses_nothing(tmp_path, m
     np.testing.assert_array_equal(load_group_regions(tmp_path)[1], np.arange(50, 70))
 
 
-def test_a_rename_that_happened_and_then_raised_counts_as_committed(tmp_path, monkeypatch):
+def test_a_replacement_that_raises_after_renaming_is_committed(tmp_path, monkeypatch):
     gdir = write_group_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_group(0, name="B")
@@ -274,20 +290,31 @@ def test_a_rename_that_happened_and_then_raised_counts_as_committed(tmp_path, mo
     assert not m.is_dirty()
 
 
-def test_a_folder_that_cannot_reach_the_disk_keeps_the_old_files_and_the_save(tmp_path, monkeypatch, caplog):
-    """C: the commit is done; the old files wait for the next save."""
-    gdir = write_group_records(tmp_path)
-    old = owned_files(gdir, 1) - {"group_001.json"}
-    m = open_saved_scan(tmp_path)
-    m.update_group(1, indices=np.arange(50, 70))
-    monkeypatch.setattr(group_files, "_sync_dir", lambda p: False)
-    assert m.save() is True and not m.is_dirty()
-    monkeypatch.undo()
-    assert old <= owned_files(gdir, 1) and "could not be flushed" in caplog.text
-    np.testing.assert_array_equal(load_group_regions(tmp_path)[1], np.arange(50, 70))
-    m.update_group(0, name="x")
-    m.save()
-    assert_group_complete(gdir, 1)
+@pytest.fixture
+def save_without_a_directory_sync(tmp_path, monkeypatch):
+    group_dir = write_group_records(tmp_path)
+    old = owned_files(group_dir, 1) - {"group_001.json"}
+    model = open_saved_scan(tmp_path)
+    model.update_group(1, indices=np.arange(50, 70))
+    with monkeypatch.context() as patch:
+        patch.setattr(group_files, "_sync_dir", lambda path: False)
+        saved = model.save()
+    return tmp_path, group_dir, old, model, saved
+
+
+def test_sync_failure_after_commit_keeps_the_save(save_without_a_directory_sync):
+    project, _, _, model, saved = save_without_a_directory_sync
+    assert saved is True and not model.is_dirty()
+    np.testing.assert_array_equal(load_group_regions(project)[1], np.arange(50, 70))
+
+
+def test_sync_failure_after_commit_defers_cleanup(caplog, save_without_a_directory_sync):
+    _, group_dir, old, model, _ = save_without_a_directory_sync
+    assert old <= owned_files(group_dir, 1)
+    assert any("could not be flushed" in record.message for record in caplog.get_records("setup"))
+    model.update_group(0, name="x")
+    model.save()
+    assert_group_complete(group_dir, 1)
 
 
 def test_a_tombstone_stays_until_every_file_of_the_group_is_gone(tmp_path, monkeypatch):
