@@ -8,7 +8,7 @@ import numpy as np
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QColor
 
-from cloudet.gui.common.jobs import JobName
+from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.core.se3 import transform_point, transform_rows
 from cloudet.gui.common.scene_content import CameraFit, CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
@@ -142,7 +142,7 @@ class OverlapCard:
                                  current=lambda: current() and queue.accepts(request))
 
         queue.submit(JobName.OVERLAP_FACES, lambda _: overlap_review.look_at_overlap(root, params, scans, record, cache),
-                     done, inputs=request, current=current)
+                     done, options=JobOptions(inputs=request, current=current))
 
     def show_look(self, look):
         """Show the ICP faces, then fill their table as measurements arrive."""
@@ -256,7 +256,7 @@ class OverlapCard:
         queue.submit(JobName.OVERLAP_RESIDUALS,
                      lambda job: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
                                                                  job.cancelled, only={index}),
-                     done, inputs=inputs, current=current)
+                     done, options=JobOptions(inputs=inputs, current=current))
 
     def _difference_text(self, index, placement):
         if index not in self.d2:

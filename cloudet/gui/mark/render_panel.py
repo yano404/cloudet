@@ -11,7 +11,7 @@ from cloudet.core.neighbors import display_xyz
 from cloudet.core.plane_outline import outline
 from cloudet.data.schema import plane_from_json
 from cloudet.mark.constants import SYNC_GROUP_DISPLAY_POINTS
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.common.face_regions import face_regions
 from cloudet.gui.common.errors import report_exception
 from cloudet.gui.common.scene_content import CloudMark, MeshMark
@@ -84,7 +84,7 @@ class RenderPanel:
         self._plane_xyz: dict = {}
         self._display_jobs = page.window().job_queue.latest(
             JobPurpose.DISPLAY_POINTS, lambda job: lambda _job: _decimate_planes(job),
-            self._on_plane_display_built, report_as="display points",
+            self._on_plane_display_built, options=RequestOptions(report_as="display points"),
         )
         self._base = None
         self._base_key = None

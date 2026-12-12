@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QDialog, QInputDialog
 from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
 from cloudet.data.objects import assumed_face_error
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobAccess, JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.measure.face_card import FaceCard
 from cloudet.gui.measure.face_review import FaceReview
 from cloudet.gui.measure.inspection_view import InspectionTarget
@@ -48,15 +48,27 @@ class FaceDetails:
         queue = window.job_queue
         self.record_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _job: load_active_survey(request.selection[0]),
-            self._record_done, access=JobAccess.PROJECT_RECORDS, current=self._record_current, report_as="Measure results",
+            self._record_done, options=RequestOptions(
+                access=JobAccess.PROJECT_RECORDS,
+                current=self._record_current,
+                report_as="Measure results",
+            ),
         )
         self.switch_reads = queue.latest(
-            JobPurpose.REQUEST, self._recalculate, self._switched, access=JobAccess.PROJECT_RECORDS, current=self._switch_current,
-            label=lambda _request: "Measuring faces for the chosen solution", report_as="Measure selected solution",
+            JobPurpose.REQUEST, self._recalculate, self._switched, options=RequestOptions(
+                access=JobAccess.PROJECT_RECORDS,
+                current=self._switch_current,
+                label=lambda _request: "Measuring faces for the chosen solution",
+                report_as="Measure selected solution",
+            ),
         )
         self.map_reads = queue.latest(
             JobPurpose.FACE_MAP, lambda request: lambda _job: read_face_plots(*request.selection),
-            self._map_done, access=JobAccess.PROJECT_RECORDS, current=self.project.accepts, report_as="Measure residuals",
+            self._map_done, options=RequestOptions(
+                access=JobAccess.PROJECT_RECORDS,
+                current=self.project.accepts,
+                report_as="Measure residuals",
+            ),
         )
 
     def prepare_reload(self, *, entering=False):

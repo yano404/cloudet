@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QAbstractItemView, QGridLayout, QLabel, QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget
 
-from cloudet.gui.common.jobs import JobName
+from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.gui.register.observation_rows import sticker_pairs
 from cloudet.gui.register.overlap_rows import overlap_rows
 from cloudet.data.markers import load_markers
@@ -341,7 +341,11 @@ class Positions:
             )
 
         queue.submit(JobName.COMPUTE_OVERLAPS, lambda job: overlaps.compute_edges(root, params, cancelled=job.cancelled),
-                     done, inputs=inputs, on_finished=self.sync_compute_button, error_label="overlaps not computed")
+                     done, options=JobOptions(
+                inputs=inputs,
+                on_finished=self.sync_compute_button,
+                error_label="overlaps not computed",
+            ))
 
     def sync_compute_button(self):
         """Allow a new overlap calculation after any completion."""

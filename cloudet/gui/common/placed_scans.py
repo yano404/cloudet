@@ -9,7 +9,7 @@ from cloudet.gui.project_state import WorkInputs
 from cloudet.data.scan_colours import scan_colour
 from cloudet.data.scan_projects import placed_display_key, read_display_clouds
 
-from .jobs import JobPurpose
+from .jobs import JobPurpose, RequestOptions
 from .scene import SceneData
 from .scene_content import CameraFit, SceneContent
 
@@ -45,8 +45,11 @@ class PlacedScans:
         self._selection = object()
         self.reads = queue.latest(
             JobPurpose.DISPLAY_POINTS, self._read_clouds, self._read_done,
-            current=self._read_is_current, remember=self._remember_clouds,
-            report_as=f"{workspace.title()} 3D point read",
+            options=RequestOptions(
+                current=self._read_is_current,
+                remember=self._remember_clouds,
+                report_as=f"{workspace.title()} 3D point read",
+            ),
         )
 
     @property

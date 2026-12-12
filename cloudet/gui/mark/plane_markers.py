@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 import pyqtgraph as pg
 
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.core.circle_feature import FeatureFrame
 from cloudet.data.schema import plane_from_json
@@ -112,8 +112,12 @@ class PlaneMarkers(QTableWidget):
         self._height_budget = None
         self._view_jobs = self.page.window().job_queue.latest(
             JobPurpose.MARKER_VIEWS, lambda request: lambda context: _compute_views(request, context.cancelled),
-            self._views_finished, current=lambda request: request.key == self._view_inputs,
-            began=self._views_began, discarded=self._views_discarded, report_as="marker views",
+            self._views_finished, options=RequestOptions(
+                current=lambda request: request.key == self._view_inputs,
+                began=self._views_began,
+                discarded=self._views_discarded,
+                report_as="marker views",
+            ),
         )
         self._view_cache = OrderedDict()
         self._cloud_versions = {}

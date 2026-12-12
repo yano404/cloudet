@@ -1,6 +1,9 @@
 """Save decisions about one inspected face and update its supporting fit."""
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 
 from cloudet.data.face_decisions import FaceExclusion
 from cloudet.data.files import project_writer
@@ -14,6 +17,16 @@ from cloudet.measure.inspection_edits import (
     separate_face,
 )
 from cloudet.measure.survey_workflow import refit_after_edit
+
+
+@dataclass(frozen=True)
+class _InspectionSave:
+    root: Path
+    face: str
+    label: str
+    status: str
+    save: Callable
+    approval: Callable | None
 
 
 class InspectionEdits:
@@ -125,8 +138,8 @@ class InspectionEdits:
     def _run_edit(self, target, label, status, prepare, *, approval=None):
         objects_version = self.page.catalogue.require_version()
         root = self.window.project_state.view.root
-        save = prepare(root, objects_version)
-        self.page.run_edit(status, self._edit_steps(root, target.face, label, status, save, approval))
+        edit = _InspectionSave(root, target.face, label, status, prepare(root, objects_version), approval)
+        self.page.run_edit(status, self._edit_steps(edit))
 
     def _register_choice(self, root, identity, result, label):
         if result.undo is not None:
@@ -134,27 +147,27 @@ class InspectionEdits:
             restore = partial(_restore_choice, result.undo)
             self.window.catalogue_edits.remember_choice(label, root, restore, face=face, kind=result.kind)
 
-    def _edit_steps(self, root, identity, label, status, save, approval):
+    def _edit_steps(self, edit: _InspectionSave):
         try:
-            result, saved_version = yield save
+            result, saved_version = yield edit.save
         except (OSError, KeyError, ValueError) as error:
-            if approval is None:
+            if edit.approval is None:
                 raise
             self.view.show_result(self.view.result)
             self.window.status(f"Face could not be checked: {error}", workspace="measure")
             return
-        self._register_choice(root, identity, result, label)
-        if approval is not None:
-            approval(saved_version)
+        self._register_choice(edit.root, edit.face, result, edit.label)
+        if edit.approval is not None:
+            edit.approval(saved_version)
         self.page.apply_objects(result.objects, refitting=result.requires_fit)
         if result.face_to_select is not None:
             self.page.browser.choose_face(result.face_to_select)
         if result.requires_fit:
-            record = yield partial(refit_after_edit, root)
+            record = yield partial(refit_after_edit, edit.root)
             self.page.faces.show_record(record)
-        elif approval is None:
+        elif edit.approval is None:
             self.refresh(self.view.record)
-        self.window.status("Face checked." if approval is not None else status, workspace="measure")
+        self.window.status("Face checked." if edit.approval is not None else edit.status, workspace="measure")
 
 
 def _save_inspection(root, record, save):

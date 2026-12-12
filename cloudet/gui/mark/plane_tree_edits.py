@@ -122,7 +122,8 @@ class PlaneTreeEdits:
         before = circle.get("name"), circle.get("name_auto")
         after = None if new_name == default else new_name, None
         self.page.edits.edit_entity(plane_id, "circle", circle_index, name=after[0], name_auto=after[1])
-        undo = partial(self._undo_circle_name, scan, plane_id, circle_index, entity_signature(circle), before, after)
+        key = scan, plane_id, circle_index
+        undo = partial(self._undo_circle_name, key, entity_signature(circle), before, after)
         window.edit_history.record(UndoRecord(
             "Sticker name", window.project_state.view.root, undo,
             lambda _result, workspace: window.status("Sticker name restored · Save in Mark to export it.",
@@ -130,7 +131,8 @@ class PlaneTreeEdits:
         ))
         window.status(f"Sticker renamed to {new_name} · Undo", workspace="mark")
 
-    def _undo_circle_name(self, scan, plane_id, circle_index, signature, before, after, _root):
+    def _undo_circle_name(self, key, signature, before, after, _root):
+        scan, plane_id, circle_index = key
         window = self.page.window()
         try:
             circle = window.project_state.mark.plane(plane_id, scan).entity("circle", circle_index)

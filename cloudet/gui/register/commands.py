@@ -3,7 +3,7 @@
 from cloudet.data.checks import leave_one_out_path
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobName
+from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.gui.common.work_activity import ProgressLabels
 from cloudet.gui.project_state import PendingAdjustment
 from cloudet.mark.sticker_export import pending_export_message
@@ -50,9 +50,12 @@ class RegistrationCommands:
 
         self.window.job_queue.submit(
             JobName.ADJUST, lambda _: results.adjustment_with_inputs(root, params), done,
-            inputs=self.window.project_state.request(JobName.ADJUST, versions=key),
-            reject_if_running=True, versions=self.window.project_state.registration_versions,
-            on_outdated=announce_outdated,
+            options=JobOptions(
+                inputs=self.window.project_state.request(JobName.ADJUST, versions=key),
+                reject_if_running=True,
+                versions=self.window.project_state.registration_versions,
+                on_outdated=announce_outdated,
+            ),
         )
 
     def check_target(self):
@@ -98,8 +101,11 @@ class RegistrationCommands:
 
         self.window.job_queue.submit(
             JobName.CHECK, calculate, done,
-            inputs=self.window.project_state.request(JobName.CHECK, (name,), key), reject_if_running=True,
-            progress_labels=ProgressLabels("fixed weights", "exact"),
+            options=JobOptions(
+                inputs=self.window.project_state.request(JobName.CHECK, (name,), key),
+                reject_if_running=True,
+                progress_labels=ProgressLabels("fixed weights", "exact"),
+            ),
         )
 
     def compare_pair(self):
@@ -171,6 +177,9 @@ class RegistrationCommands:
 
         queue.submit(
             JobName.COMPARE, calculate, done,
-            inputs=inputs,
-            reject_if_running=True, versions=self.window.project_state.registration_versions,
+            options=JobOptions(
+                inputs=inputs,
+                reject_if_running=True,
+                versions=self.window.project_state.registration_versions,
+            ),
         )

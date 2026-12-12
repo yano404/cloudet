@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from cloudet.gui.common.jobs import JobName
+from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.data.files import FileVersion
 from cloudet.data.pose_files import read_pose_snapshot
@@ -127,9 +127,13 @@ class ReviewOperations:
                 )
 
         view.begin_calculation(request, request.placement)
-        queue.submit(JobName.REVIEW, request.calculate, done, inputs=inputs,
-                     on_finished=lambda: view.end_calculation(request, visible=window.workspace == "register"),
-                     versions=versions, current=current, reuse=True)
+        queue.submit(JobName.REVIEW, request.calculate, done, options=JobOptions(
+                inputs=inputs,
+                on_finished=lambda: view.end_calculation(request, visible=window.workspace == "register"),
+                versions=versions,
+                current=current,
+                reuse=True,
+            ))
 
     def _compute_backend(self, look, index):
         if self._face(look, index).kind == "cylinder":

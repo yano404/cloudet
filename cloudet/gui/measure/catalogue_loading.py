@@ -3,7 +3,7 @@
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_object_listing, objects_version, validate_object_attachments
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobAccess, JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 
 
 class MeasureCatalogue:
@@ -18,12 +18,18 @@ class MeasureCatalogue:
         queue = window.job_queue
         self.objects = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _job: load_object_listing(request.selection[0]),
-            self._show_object_listing, access=JobAccess.PROJECT_RECORDS, current=self._objects_current,
+            self._show_object_listing, options=RequestOptions(
+                access=JobAccess.PROJECT_RECORDS,
+                current=self._objects_current,
+            ),
         )
         self.attachments = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda job: validate_object_attachments(
                 request.selection[0], cancelled=job.cancelled),
-            self._attachments_read, access=JobAccess.PROJECT_RECORDS, current=self._objects_current,
+            self._attachments_read, options=RequestOptions(
+                access=JobAccess.PROJECT_RECORDS,
+                current=self._objects_current,
+            ),
         )
 
     def refresh(self):

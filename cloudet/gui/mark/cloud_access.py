@@ -13,7 +13,7 @@ from cloudet.core.neighbors import VoxelHashGrid, resolve_display_backend
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.display_points import prepare_display_points
 from cloudet.data.spatial_cache import display_key, load_voxel_grid, save_voxel_grid
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.common.errors import UserError, report_exception
 
 
@@ -102,12 +102,16 @@ class CloudAccess(QObject):
         self.on_grid_cache_read = on_grid_cache_read
         self._grid_jobs = page.window().job_queue.latest(
             JobPurpose.PICK_INDEX, lambda job: lambda context: _build_index(job, context.cancelled), self._on_grid_built,
-            current=lambda job: job == self._grid_job(), discarded=self._discard_grid, report_as="spatial index",
+            options=RequestOptions(
+                current=lambda job: job == self._grid_job(),
+                discarded=self._discard_grid,
+                report_as="spatial index",
+            ),
         )
         self._grid_results: dict[_GridJob, Future] = {}
         self._display_jobs = page.window().job_queue.latest(
             JobPurpose.DISPLAY_POINTS, lambda job: job.compute, self._display_ready,
-            current=self._display_current, report_as="Mark display points",
+            options=RequestOptions(current=self._display_current, report_as="Mark display points"),
         )
 
     def refresh_display(self):

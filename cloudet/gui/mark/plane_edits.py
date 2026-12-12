@@ -188,7 +188,8 @@ class PlaneEdits:
             prior[index] = (entity_signature({**marker, **fields}), {key: marker.get(key) for key in fields})
         scan = model.open_sid
         expected = entity_signature(entry)
-        unchanged = partial(self._region_unchanged, model, scan, plane_id, expected)
+        plane_key = model, scan, plane_id
+        unchanged = partial(self._region_unchanged, plane_key, expected)
         with model.transaction():
             model.update_plane(plane_id, fit=updated.fit)
             for _, index, fields in changes:
@@ -197,7 +198,7 @@ class PlaneEdits:
         window = page.window()
         window.edit_history.record(UndoRecord(
             "plane in region", window.project_state.view.root,
-            partial(self._restore_region, model, scan, plane_id, unchanged, target.geometry, prior),
+            partial(self._restore_region, plane_key, unchanged, target.geometry, prior),
             self._region_restored, scope=_region_scope(model, scan, plane_id), applicable=unchanged,
         ))
         self.face.show_region(bounds)
@@ -212,7 +213,8 @@ class PlaneEdits:
         if entry is not None:
             self.page.window().edit_history.undo(entry)
 
-    def _region_unchanged(self, model, scan, plane_id, expected):
+    def _region_unchanged(self, plane_key, expected):
+        model, scan, plane_id = plane_key
         if self.page.window().project_state.mark is not model:
             return False
         try:
@@ -221,7 +223,8 @@ class PlaneEdits:
             return False
         return geometry is not None and entity_signature(geometry) == expected
 
-    def _restore_region(self, model, scan, plane_id, unchanged, geometry, marker_fields, _root):
+    def _restore_region(self, plane_key, unchanged, geometry, marker_fields, _root):
+        model, scan, plane_id = plane_key
         if not unchanged():
             raise UserError("This plane changed after it was fitted in the region.")
         if model.open_sid == scan and self.page.edits.active_plane_id == plane_id:

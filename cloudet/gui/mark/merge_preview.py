@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.mark.plane_merge import MergeOpenings, measure_openings, merge_supports
 
 
@@ -37,7 +37,7 @@ class MergePreview:
         self._request = None
         self.result = MergeOpenings()
         self._reads = page.window().job_queue.latest(
-            JobPurpose.MERGE_PREVIEW, self._calculate, self._complete, report_as="merge opening",
+            JobPurpose.MERGE_PREVIEW, self._calculate, self._complete, options=RequestOptions(report_as="merge opening"),
         )
 
     def refresh(self, selected):

@@ -12,9 +12,9 @@ from PySide6.QtCore import Qt
 
 from .errors import UserError, report_exception
 from .input_gate import InputGate
-from .jobs import Job, JobAccess, JobName, JobPurpose
+from .jobs import Job, JobAccess, JobName, JobOptions, JobPurpose, RequestOptions
 from .one_at_a_time import OneAtATime
-from .work_activity import ProgressLabels, WorkActivity, computing_title
+from .work_activity import WorkActivity, computing_title
 from .work_sequence import WorkSequence
 from .workers import ComputeWorker, Worker
 
@@ -47,14 +47,9 @@ class _Request:
     calculate: Callable
     done: Callable
     inputs: object
-    on_finished: Callable | None
-    on_error: Callable | None
+    options: JobOptions
     error_label: str
-    versions: Callable | None
-    current: Callable | None
-    on_outdated: Callable | None
     label: str
-    progress_labels: ProgressLabels | None
     saved: _SavedResult | None
 
 
@@ -75,16 +70,12 @@ class _SavedResult:
 class JobRequests:
     """Run one request at a time and publish only the current inputs."""
 
-    def __init__(self, start, generation, calculate, adopt, *, current, began, discarded, remember, finished):
+    def __init__(self, start, generation, calculate, adopt, options: RequestOptions):
         self._start_worker = start
         self._generation = generation
         self._calculate = calculate
         self._adopt = adopt
-        self._current = current
-        self._began = began
-        self._discarded = discarded
-        self._remember = remember
-        self._finished = finished
+        self._options = options
         self._order = OneAtATime(self._start)
         self._attempt = object()
         self.worker = None
@@ -129,12 +120,12 @@ class JobRequests:
             self._discard(waiting.inputs)
 
     def _discard(self, inputs):
-        if self._discarded is not None:
-            self._discarded(inputs)
+        if self._options.discarded is not None:
+            self._options.discarded(inputs)
 
     def _is_current(self, ticket):
         return ticket.generation == self._generation() and (
-            self._current is None or self._current(ticket.inputs)
+            self._options.current is None or self._options.current(ticket.inputs)
         )
 
     def _start(self, ticket):
@@ -142,12 +133,12 @@ class JobRequests:
             self._order.cancel()
             self._order.done(ticket)
             self._discard(ticket.inputs)
-            if self._finished is not None:
-                self._finished(ticket.inputs)
+            if self._options.finished is not None:
+                self._options.finished(ticket.inputs)
             return
         inputs = ticket.inputs
-        if self._began is not None:
-            self._began(inputs)
+        if self._options.began is not None:
+            self._options.began(inputs)
         calculate = self._calculate(inputs)
         worker = self._start_worker(inputs, calculate, lambda worker: self._complete(ticket, worker))
         if self._order.running is ticket:
@@ -157,8 +148,8 @@ class JobRequests:
         self.worker = None
         inputs = ticket.inputs
         try:
-            if self._remember is not None and ticket.generation == self._generation() and worker.error is None:
-                self._remember(inputs, worker.result)
+            if self._options.remember is not None and ticket.generation == self._generation() and worker.error is None:
+                self._options.remember(inputs, worker.result)
             latest = self._order.done(ticket)
             current = latest and self._is_current(ticket)
             if current:
@@ -167,8 +158,8 @@ class JobRequests:
                 self._discard(inputs)
             return current
         finally:
-            if self._finished is not None:
-                self._finished(inputs)
+            if self._options.finished is not None:
+                self._options.finished(inputs)
 
 
 class JobQueue:
@@ -207,28 +198,22 @@ class JobQueue:
     def _closed(self):
         return self._retired or self._window_closed()
 
-    def latest(self, purpose, calculate, adopt, *, access=JobAccess.INDEPENDENT, current=None, began=None, discarded=None,
-               remember=None, finished=None, report_as=None, label=None, retained=None, progress_labels=None):
+    def latest(self, purpose, calculate, adopt, *, options: RequestOptions = RequestOptions()):
         """Create a request lane with shared replacement, validation and delivery rules."""
         def start(inputs, compute, done):
-            if retained is not None and (saved := retained(inputs)) is not None:
+            if options.retained is not None and (saved := options.retained(inputs)) is not None:
                 self._deliver_when_ready(partial(done, saved), purpose)
                 return None
-            title = label(inputs) if label is not None else None
-            labels = progress_labels(inputs) if progress_labels is not None else None
-            return self.launch(purpose, compute, done, access=access, report_as=report_as, label=title, progress_labels=labels)
+            title = options.label(inputs) if options.label is not None else None
+            labels = options.progress_labels(inputs) if options.progress_labels is not None else None
+            return self.launch(purpose, compute, done, access=options.access, report_as=options.report_as,
+                               label=title, progress_labels=labels)
 
-        lane = JobRequests(
-            start, lambda: self._project.project_generation,
-            calculate, adopt, current=current, began=began, discarded=discarded,
-            remember=remember, finished=finished,
-        )
+        lane = JobRequests(start, lambda: self._project.project_generation, calculate, adopt, options)
         self._requests.append(lane)
         return lane
 
-    def submit(self, name: JobName, calculate, done, *, inputs=None, on_finished=None, on_error=None,
-               error_label=None, reject_if_running=False, versions=None, current=None, on_outdated=None, reuse=False,
-               progress_labels=None):
+    def submit(self, name: JobName, calculate, done, *, options: JobOptions = JobOptions()):
         """Start a named calculation that receives a JobContext."""
         if self._closed():
             return
@@ -236,26 +221,25 @@ class JobQueue:
         lane = self._named.get(name)
         if lane is None:
             lane = self.latest(
-                JobPurpose.REQUEST, lambda request: request.calculate, self._publish, access=JobAccess.PROJECT_RECORDS,
-                current=self._named_current, discarded=self._named_discarded,
-                finished=self._named_finished, report_as=rejection_label, label=lambda request: request.label,
-                retained=lambda request: request.saved,
-                progress_labels=lambda request: request.progress_labels,
+                JobPurpose.REQUEST, lambda request: request.calculate, self._publish,
+                options=RequestOptions(
+                    access=JobAccess.PROJECT_RECORDS, current=self._named_current, discarded=self._named_discarded,
+                    finished=self._named_finished, report_as=rejection_label, label=lambda request: request.label,
+                    retained=lambda request: request.saved, progress_labels=lambda request: request.options.progress_labels,
+                ),
             )
             self._named[name] = lane
-        if lane.worker is not None and reject_if_running:
+        if lane.worker is not None and options.reject_if_running:
             raise UserError(f"{rejection_label} is running already")
-        if inputs is None:
-            inputs = self._project.request(name)
+        inputs = self._project.request(name) if options.inputs is None else options.inputs
         saved = None
-        if reuse:
+        if options.reuse:
             results = self._saved.setdefault(name, deque(maxlen=_RETAINED_RESULTS_PER_COMMAND))
             saved = next((result for result in reversed(results) if result.inputs == inputs), None)
             done = partial(self._save_result, results, inputs, done)
         idle = lane.worker is None
         label = computing_title(_COMMAND_TITLES[name], self._status()[1])
-        lane.request(_Request(calculate, done, inputs, on_finished, on_error, error_label or rejection_label,
-                              versions, current, on_outdated, label, progress_labels, saved))
+        lane.request(_Request(calculate, done, inputs, options, options.error_label or rejection_label, label, saved))
         if idle:
             self._changed()
 
@@ -269,15 +253,15 @@ class JobQueue:
             results.append(_SavedResult(inputs, value))
 
     def _named_current(self, request):
-        return self.accepts(request.inputs, request.versions) and (request.current is None or request.current())
+        return self.accepts(request.inputs, request.options.versions) and (request.options.current is None or request.options.current())
 
     def _named_discarded(self, request):
-        if not self._closed() and request.on_outdated is not None and self.accepts(request.inputs):
-            request.on_outdated()
+        if not self._closed() and request.options.on_outdated is not None and self.accepts(request.inputs):
+            request.options.on_outdated()
 
     def _named_finished(self, request):
-        if request.on_finished is not None:
-            request.on_finished()
+        if request.options.on_finished is not None:
+            request.options.on_finished()
         self._changed()
 
     @staticmethod
@@ -285,8 +269,8 @@ class JobQueue:
         if job.error is None:
             request.done(job.result)
             return
-        if request.on_error is not None:
-            request.on_error(job.error)
+        if request.options.on_error is not None:
+            request.options.on_error(job.error)
         raise UserError(f"{request.error_label}: {job.error}") from job.error
 
     def launch(self, purpose: JobPurpose, calculate, done, *, access=JobAccess.INDEPENDENT, report_as=None,

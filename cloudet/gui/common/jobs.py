@@ -8,9 +8,10 @@ from enum import Enum, auto
 
 from PySide6.QtCore import Signal
 
+from .work_activity import ProgressLabels
 from .workers import ComputeWorker
 
-__all__ = ["Job", "JobAccess", "JobContext", "JobName", "JobPurpose"]
+__all__ = ["Job", "JobAccess", "JobContext", "JobName", "JobOptions", "JobPurpose", "RequestOptions"]
 
 
 class JobName(str, Enum):
@@ -45,6 +46,38 @@ class JobAccess(Enum):
 
     INDEPENDENT = auto()
     PROJECT_RECORDS = auto()
+
+
+@dataclass(frozen=True)
+class RequestOptions:
+    """Set the ordering, delivery and activity reporting for a request lane."""
+
+    access: JobAccess = JobAccess.INDEPENDENT
+    current: Callable | None = None
+    began: Callable | None = None
+    discarded: Callable | None = None
+    remember: Callable | None = None
+    finished: Callable | None = None
+    report_as: str | None = None
+    label: Callable | None = None
+    retained: Callable | None = None
+    progress_labels: Callable | None = None
+
+
+@dataclass(frozen=True)
+class JobOptions:
+    """Set which project inputs a named job may read and when to use its result."""
+
+    inputs: object = None
+    on_finished: Callable | None = None
+    on_error: Callable | None = None
+    error_label: str | None = None
+    reject_if_running: bool = False
+    versions: Callable | None = None
+    current: Callable | None = None
+    on_outdated: Callable | None = None
+    reuse: bool = False
+    progress_labels: ProgressLabels | None = None
 
 
 @dataclass(frozen=True)

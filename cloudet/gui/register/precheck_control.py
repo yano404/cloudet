@@ -1,6 +1,6 @@
 """Own the results and requests for the network check before Adjust."""
 
-from cloudet.gui.common.jobs import JobName
+from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.mark.sticker_export import pending_export_message
 from cloudet.register.precheck import PreCheck, precheck
 
@@ -51,9 +51,12 @@ class PrecheckControl:
         cache = self.window.register_panes.overlap_faces
         self.window.job_queue.submit(JobName.PRECHECK, lambda job: precheck(root, params, face_cache=cache, cancelled=job.cancelled),
                        lambda result: self._publish(result, key, announce=announce),
-                       inputs=self.window.project_state.request(JobName.PRECHECK, versions=key),
-                       on_error=lambda error: self._show_failure(error, key),
-                       versions=self.window.project_state.registration_versions, on_outdated=self.run)
+                       options=JobOptions(
+                inputs=self.window.project_state.request(JobName.PRECHECK, versions=key),
+                on_error=lambda error: self._show_failure(error, key),
+                versions=self.window.project_state.registration_versions,
+                on_outdated=self.run,
+            ))
 
     def _show_failure(self, error, key):
         self.versions = None

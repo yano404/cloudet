@@ -1,6 +1,6 @@
 """Present the comparison to an earlier measured adjustment."""
 
-from cloudet.gui.common.jobs import JobAccess, JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.measure.assembly_history import compare_assembly, saved_assemblies
 
 
@@ -18,11 +18,19 @@ class BuildHistory:
         project = self.window.project_state
         self.history_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _job: saved_assemblies(request.selection[0]),
-            self._history_done, access=JobAccess.PROJECT_RECORDS, current=project.accepts, report_as="Saved Measure results",
+            self._history_done, options=RequestOptions(
+                access=JobAccess.PROJECT_RECORDS,
+                current=project.accepts,
+                report_as="Saved Measure results",
+            ),
         )
         self.comparison_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _job: compare_assembly(*request.selection),
-            self._comparison_done, access=JobAccess.PROJECT_RECORDS, current=project.accepts, report_as="Measure comparison",
+            self._comparison_done, options=RequestOptions(
+                access=JobAccess.PROJECT_RECORDS,
+                current=project.accepts,
+                report_as="Measure comparison",
+            ),
         )
 
     def cancel(self):

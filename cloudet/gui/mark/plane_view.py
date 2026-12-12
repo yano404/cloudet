@@ -6,7 +6,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QDockWidget, QLabel
 
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.gui.mark.plane_controls import PlaneControls, MapDisplay
@@ -55,12 +55,16 @@ class PlaneView(QObject):
         jobs = page.window().job_queue
         self._map_jobs = jobs.latest(
             JobPurpose.FACE_MAP, lambda work: lambda _job: work.request.compute(), self._apply_map,
-            current=self._map_current, began=self._map_began, discarded=self._map_discarded,
-            report_as="residual map",
+            options=RequestOptions(
+                current=self._map_current,
+                began=self._map_began,
+                discarded=self._map_discarded,
+                report_as="residual map",
+            ),
         )
         self._region_jobs = jobs.latest(
             JobPurpose.FACE_REGION, lambda request: lambda _job: request.compute(), self._apply_region,
-            current=self._region_current, report_as="face region",
+            options=RequestOptions(current=self._region_current, report_as="face region"),
         )
         self._display_pending = False
         self._display_requested.connect(self._update_display, Qt.QueuedConnection)

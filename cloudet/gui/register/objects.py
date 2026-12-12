@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
-from cloudet.gui.common.jobs import JobAccess, JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.tree_updates import (
     append_tree_row, clear_tree, current_tree_key, rebuild_tree, reveal_tree_key,
@@ -109,8 +109,12 @@ class ObjectsTab:
         self._loaded = None
         self._cached = None
         self.reads = window.job_queue.latest(
-            JobPurpose.REQUEST, self._read_objects, self._apply_objects, access=JobAccess.PROJECT_RECORDS,
-            current=lambda _: window.workspace == "register", remember=self._remember_objects, report_as="objects",
+            JobPurpose.REQUEST, self._read_objects, self._apply_objects, options=RequestOptions(
+                access=JobAccess.PROJECT_RECORDS,
+                current=lambda _: window.workspace == "register",
+                remember=self._remember_objects,
+                report_as="objects",
+            ),
         )
         self._completion = None
         self.items: dict = {}  # data tuple -> item (tests find rows)

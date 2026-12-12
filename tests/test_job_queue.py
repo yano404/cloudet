@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QStatusBar, QWidget
 
 from cloudet.gui.project_state import ProjectState
 from cloudet.gui.common.job_queue import JobQueue
-from cloudet.gui.common.jobs import JobAccess, JobName, JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobName, JobOptions, JobPurpose, RequestOptions
 from cloudet.gui.common.messages import WindowStatus
 
 
@@ -57,8 +57,10 @@ def test_rechecks_the_input_version_at_delivery(work, qtbot):
     versions = ["original"]
 
     with queue.editing():
-        queue.submit(JobName.CHECK, lambda _: 1, applied.append, versions=lambda: tuple(versions),
-                     inputs=state.request(JobName.CHECK, versions=tuple(versions)))
+        queue.submit(JobName.CHECK, lambda _: 1, applied.append, options=JobOptions(
+                versions=lambda: tuple(versions),
+                inputs=state.request(JobName.CHECK, versions=tuple(versions)),
+            ))
         job = queue.active[JobName.CHECK]
         qtbot.waitUntil(job.isFinished)
         versions[0] = "replaced"
@@ -71,7 +73,7 @@ def test_partial_updates_follow_the_same_request_version(work):
     queue, state, _ = work
     release = Event()
     lane = queue.latest(JobPurpose.REQUEST, lambda request: lambda _job: release.wait(10),
-                        lambda *_: None, current=state.accepts)
+                        lambda *_: None, options=RequestOptions(current=state.accepts))
     first = state.request("faces", ("first",))
     lane.request(first)
     try:
@@ -91,7 +93,9 @@ def test_passive_reads_do_not_replace_a_command_result(work, qtbot):
     qtbot.waitUntil(lambda: not queue.active)
 
     lane = queue.latest(JobPurpose.DISPLAY_POINTS, lambda value: lambda _: value,
-                        lambda _value, worker: results.append(worker.result), report_as="point files")
+                        lambda _value, worker: results.append(worker.result), options=RequestOptions(
+            report_as="point files",
+        ))
     lane.request(2)
     qtbot.waitUntil(lambda: lane.worker is None)
 
@@ -133,7 +137,7 @@ def test_reuses_adopted_results_for_recent_selections(work, qtbot):
     for selection in ("first", "second", "first"):
         inputs = state.request(JobName.OVERLAP_FACES, (selection,), ("original",))
         queue.submit(JobName.OVERLAP_FACES, lambda _, name=selection: computed.append(name) or name,
-                     applied.append, inputs=inputs, reuse=True)
+                     applied.append, options=JobOptions(inputs=inputs, reuse=True))
         qtbot.waitUntil(lambda: not queue.active)
 
     assert computed == ["first", "second"]
@@ -145,11 +149,19 @@ def test_result_reuse_checks_the_current_input_version(work, qtbot):
     applied = []
     versions = ["original"]
     inputs = state.request(JobName.OVERLAP_FACES, versions=tuple(versions))
-    queue.submit(JobName.OVERLAP_FACES, lambda _: 1, applied.append, inputs=inputs, reuse=True, versions=lambda: tuple(versions))
+    queue.submit(JobName.OVERLAP_FACES, lambda _: 1, applied.append, options=JobOptions(
+            inputs=inputs,
+            reuse=True,
+            versions=lambda: tuple(versions),
+        ))
     qtbot.waitUntil(lambda: not queue.active)
 
     versions[0] = "replaced"
-    queue.submit(JobName.OVERLAP_FACES, lambda _: 2, applied.append, inputs=inputs, reuse=True, versions=lambda: tuple(versions))
+    queue.submit(JobName.OVERLAP_FACES, lambda _: 2, applied.append, options=JobOptions(
+            inputs=inputs,
+            reuse=True,
+            versions=lambda: tuple(versions),
+        ))
     qtbot.waitUntil(lambda: not queue.active)
 
     assert applied == [1]
@@ -208,7 +220,10 @@ def test_a_stale_failure_does_not_reach_the_request_callback(work, qtbot):
         raise UserError("input no longer available")
 
     with queue.editing():
-        queue.submit(JobName.CHECK, fail, lambda _: None, current=lambda: accepted[0], on_error=seen.append)
+        queue.submit(JobName.CHECK, fail, lambda _: None, options=JobOptions(
+                current=lambda: accepted[0],
+                on_error=seen.append,
+            ))
         qtbot.waitUntil(queue.active[JobName.CHECK].isFinished)
         accepted[0] = False
 
@@ -233,11 +248,11 @@ def test_reused_result_waits_until_editing_ends(work, qtbot):
     queue, state, _ = work
     inputs = state.request(JobName.OVERLAP_FACES, versions=("original",))
     applied = []
-    queue.submit(JobName.OVERLAP_FACES, lambda _: 1, applied.append, inputs=inputs, reuse=True)
+    queue.submit(JobName.OVERLAP_FACES, lambda _: 1, applied.append, options=JobOptions(inputs=inputs, reuse=True))
     qtbot.waitUntil(lambda: not queue.active)
 
     with queue.editing():
-        queue.submit(JobName.OVERLAP_FACES, lambda _: 2, applied.append, inputs=inputs, reuse=True)
+        queue.submit(JobName.OVERLAP_FACES, lambda _: 2, applied.append, options=JobOptions(inputs=inputs, reuse=True))
         assert applied == [1]
 
     assert applied == [1, 1]
@@ -248,12 +263,15 @@ def test_reused_result_checks_version_after_editing_ends(work, qtbot):
     versions = ["original"]
     inputs = state.request(JobName.OVERLAP_FACES, versions=tuple(versions))
     applied = []
-    queue.submit(JobName.OVERLAP_FACES, lambda _: 1, applied.append, inputs=inputs, reuse=True)
+    queue.submit(JobName.OVERLAP_FACES, lambda _: 1, applied.append, options=JobOptions(inputs=inputs, reuse=True))
     qtbot.waitUntil(lambda: not queue.active)
 
     with queue.editing():
-        queue.submit(JobName.OVERLAP_FACES, lambda _: 2, applied.append, inputs=inputs, reuse=True,
-                     versions=lambda: tuple(versions))
+        queue.submit(JobName.OVERLAP_FACES, lambda _: 2, applied.append, options=JobOptions(
+                inputs=inputs,
+                reuse=True,
+                versions=lambda: tuple(versions),
+            ))
         versions[0] = "changed"
 
     assert applied == [1]
@@ -263,11 +281,11 @@ def test_reused_result_is_not_delivered_after_close(work, qtbot):
     queue, state, closed = work
     inputs = state.request(JobName.OVERLAP_FACES)
     applied = []
-    queue.submit(JobName.OVERLAP_FACES, lambda _: 1, applied.append, inputs=inputs, reuse=True)
+    queue.submit(JobName.OVERLAP_FACES, lambda _: 1, applied.append, options=JobOptions(inputs=inputs, reuse=True))
     qtbot.waitUntil(lambda: not queue.active)
 
     with queue.editing():
-        queue.submit(JobName.OVERLAP_FACES, lambda _: 2, applied.append, inputs=inputs, reuse=True)
+        queue.submit(JobName.OVERLAP_FACES, lambda _: 2, applied.append, options=JobOptions(inputs=inputs, reuse=True))
         closed.set()
         queue.close()
 
@@ -357,7 +375,9 @@ def test_a_record_read_and_an_edit_step_run_in_request_order(work, qtbot):
     def save():
         yield lambda: steps.append("save")
 
-    lane = queue.latest(JobPurpose.FACE_MAP, lambda _inputs: read, lambda *_: None, access=JobAccess.PROJECT_RECORDS)
+    lane = queue.latest(JobPurpose.FACE_MAP, lambda _inputs: read, lambda *_: None, options=RequestOptions(
+            access=JobAccess.PROJECT_RECORDS,
+        ))
     lane.request("face")
     try:
         qtbot.waitUntil(reading.is_set)
