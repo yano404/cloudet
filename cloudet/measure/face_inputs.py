@@ -14,7 +14,13 @@ from cloudet.measure.face_scope import restricted_face
 
 
 def measured_faces(root, solution, objects, *, only=None, snapshot=None):
-    """Supply automatic regions at calculation time without touching saved objects."""
+    """Read the points and photos currently used by each face's fit."""
+    return [(owner, restricted_face(root, face))
+            for owner, face in owned_faces(root, solution, objects, only=only, snapshot=snapshot)]
+
+
+def owned_faces(root, solution, objects, *, only=None, snapshot=None):
+    """Resolve acquired and assigned sources before any limits on fitting."""
     all_faces = objects.faces()
     pairs = all_faces if only is None else [(owner, face) for owner, face in all_faces if face.id == only]
     if not face_acquisition_path(root, solution).is_file():
@@ -27,13 +33,13 @@ def measured_faces(root, solution, objects, *, only=None, snapshot=None):
         keys = {face.id: json_digest(inputs.for_face(face)) for _, face in pairs}
         acquisition = load_face_acquisition(root, solution, only=only, versions=keys)
     if acquisition is None:
-        return [(owner, restricted_face(root, face)) for owner, face in pairs]
+        return pairs
     manual_marks = {source.mark_key for _, face in all_faces for source in face.sources if source.kind == "mark"}
     claims = FacePointClaims()
     for _, face in all_faces:
         for source in face.picks():
             claims.add(face.id, source.scan, source.region)
-    return [(owner, restricted_face(root, _with_found_sources(face, acquisition.faces.get(face.id), manual_marks, claims)))
+    return [(owner, _with_found_sources(face, acquisition.faces.get(face.id), manual_marks, claims))
             for owner, face in pairs]
 
 

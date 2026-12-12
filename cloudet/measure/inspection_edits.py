@@ -2,13 +2,16 @@
 
 from dataclasses import dataclass, replace
 
+import numpy as np
+
 from cloudet.data.face_decisions import FaceApproval, FaceDecisions, FaceExclusion
-from cloudet.data.files import project_writer
-from cloudet.data.object_faces import Face
+from cloudet.data.files import capture_reads, project_writer
+from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.measure.face_inputs import measured_faces
+from cloudet.measure.face_inputs import measured_faces, owned_faces
 from cloudet.measure.face_point_rows import select_point_rows
-from cloudet.measure.face_scope import face_point_digest
+from cloudet.measure.face_scope import face_point_digest, restricted_face
+from cloudet.measure.face_source_points import source_vertex_numbers
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.register.object_source_edits import append_scan_source
@@ -64,7 +67,7 @@ def apply_inspection_edit(root, record, action):
 
 def _require_fit(root, objects, identity, record):
     _require_current_survey(root, record)
-    return next(face for _, face in measured_faces(root, record.solution.identity, objects) if face.id == identity)
+    return next(face for _, face in measured_faces(root, record.solution.identity, objects, only=identity))
 
 
 def accept_face(root, identity, record, *, expected_version):
@@ -111,7 +114,9 @@ def separate_face(root, identity, record, contains, *, expected_version):
     """Move the chosen vertices into a named sibling face in one write."""
     with project_writer(root):
         objects = load_objects(root, expected_version=expected_version)
-        effective = _require_fit(root, objects, identity, record)
+        _require_current_survey(root, record)
+        _, owned = next(iter(owned_faces(root, record.solution.identity, objects, only=identity)))
+        effective = restricted_face(root, owned)
         selected = select_point_rows(root, record, effective, contains)
         remaining = select_point_rows(root, record, effective, lambda uv: ~contains(uv))
         if not selected.sources or not remaining.sources:
@@ -125,18 +130,41 @@ def separate_face(root, identity, record, contains, *, expected_version):
         while f"{current.name} ({number})".casefold() in names:
             number += 1
         title = f"{current.name} ({number})"
-        split_marks = tuple(source.mark_key for source in effective.sources if source.kind == "mark")
+        kept, split_marks = _remaining_sources(root, owned.sources, selected.sources)
         sibling = Face(title, title, direction=current.direction, sources=list(selected.sources),
                        decisions=FaceDecisions(excluded_marks=split_marks, split_from=identity))
         sibling = objects.add_face(sibling, None if owner is None else owner.id)
         for name in selected.photogrammetry:
             objects.move_photo(name, sibling.id)
-        current.sources = list(remaining.sources)
+        current.sources = []
+        for source in kept:
+            append_scan_source(current, source)
         current.decisions = replace(previous,
                                     excluded_marks=tuple(dict.fromkeys((*previous.excluded_marks, *split_marks))),
                                     approved=None)
         save_objects(root, objects)
         return InspectionEdit(objects, previous, sibling.id)
+
+
+def _remaining_sources(root, ownership, moved):
+    by_scan = {source.scan: source.region for source in moved}
+    retained, split_marks = [], []
+    with capture_reads() as records:
+        for source in ownership:
+            selected = by_scan.get(source.scan)
+            if selected is None:
+                retained.append(source)
+                continue
+            rows = source_vertex_numbers(root, source, records)
+            keep = rows[~np.isin(rows, selected)]
+            if len(keep) == len(rows):
+                retained.append(source)
+                continue
+            if source.mark_key is not None:
+                split_marks.append(source.mark_key)
+            if len(keep):
+                retained.append(Source("pick", source.scan, region=keep, refs=source.refs))
+    return retained, tuple(split_marks)
 
 
 def move_measured_face_points(root, identity, destination, record, *, expected_version):

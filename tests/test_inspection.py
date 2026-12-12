@@ -185,3 +185,28 @@ def test_same_acquisition_cannot_reclaim_points_moved_to_a_sibling(tmp_path):
     for part in extra.sources:
         retained = measured["top"].picks(part.scan)[0].region
         assert not np.intersect1d(retained, part.region).size
+
+
+def test_splitting_a_scoped_fit_keeps_the_points_outside_its_scope(fitted_project):
+    root = fitted_project
+    record = load_active_survey(root)
+    fit = fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
+                        expected_version=objects_version(root))
+    run_survey(root)
+    record = load_active_survey(root)
+    scope = load_objects(root).face("front").decisions.scope[0].region
+    assert len(scope) == 1229
+    result = separate_face(root, "front", record, lambda uv: uv[:, 1] < 0,
+                           expected_version=objects_version(root))
+    assigned = load_objects(root)
+    left = assigned.face("front").picks()[0].region
+    right = assigned.face(result.created).picks()[0].region
+    outside = np.setdiff1d(np.arange(2500), scope)
+    assert np.isin(outside, left).all()
+    assert np.intersect1d(left, right).size == 0
+
+    change_inspection(root, "front", lambda previous: fit.previous, expected_version=objects_version(root))
+
+    effective = measured_faces(root, record.solution.identity, load_objects(root))
+    rows = np.concatenate([face.picks()[0].region for _, face in effective])
+    np.testing.assert_array_equal(np.sort(rows), np.arange(2500))
