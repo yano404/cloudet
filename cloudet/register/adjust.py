@@ -110,7 +110,15 @@ def point_to_plane_information(
 
 @dataclass(frozen=True)
 class AdjustOptions:
-    """Choose the adjustment datum, weights, starting poses and solver tolerances."""
+    """Choose the datum, starting values, and weights for the adjustment.
+
+    ``fixed_variance`` keeps the weights of the specified classes and their
+    subclasses unchanged during variance component estimation. The
+    ``initial_weights`` and ``initial_transforms`` can warm-start a solve.
+    A photogrammetry datum requires fixed scale and uses the survey frame
+    in place of a fixed scan. It solves near the exported scan frames and
+    projects poses, markers and covariance back into the survey frame.
+    """
 
     default_sigma_mm: float | None = None
     centers: Mapping[str, Sequence[float]] | None = None
@@ -134,41 +142,10 @@ def adjust(
     photogrammetry: PhotoObservations | None = None,
     options: AdjustOptions = AdjustOptions(),
 ) -> Adjustment:
-    """Solve scan corrections and marker positions; see the module docstring.
+    """Solve poses and marker positions and report covariance and residual tests.
 
-    ``fixed_variance``: class keys (e.g. ``"markers:sticker"``) whose weights
-    variance component estimation leaves as given; useful when a class has
-    too few observations for its factor to be estimated. A key holds its
-    sub-classes too (``"markers:sticker"`` holds ``…:normal`` and
-    ``…:tangent``; either can be held alone; ``"markers"`` holds the cones only;
-    ``"photogrammetry"`` the photogrammetry points).
-
-    ``photogrammetry``: photogrammetry points of stickers (see
-    :class:`PhotoObservations`); points of stickers no enabled scan observes
-    are left out (:attr:`PhotoResult.unused`).
-
-    ``photogrammetry_datum``: the frame is the photogrammetry's: no scan is fixed (their ``fixed``
-    flags are ignored) and the similarity photogrammetry → common frame is held at the identity
-    (its scale must be held). The adjustment is solved with the similarity held at
-    ``photogrammetry.initial`` (a rigid motion near photogrammetry → exported frames, so the
-    scans stay near their exported frames while solving) and the result is then moved by its
-    inverse: every scan, marker and covariance is in the photogrammetry frame. The scans'
-    relative positions and their covariance are those of any other minimal datum.
-
-    Every marker observation, photogrammetry point and edge gets a leave-one-out test
-    (:class:`OutlierTest`).
-
-    ``initial_weights``: variance component estimation starts from these weight scales (by class
-    key; e.g. another adjustment's ``weight_scale``) instead of 1: the same result, sooner.
-    ``initial_transforms``: the scans start there (exported → common frame, e.g. another adjustment's
-    transforms) instead of the identity; not with ``photogrammetry_datum`` (it solves in another frame).
-
-    Disabled scans, and observations / edges touching them, are left out.
-    Raises ``ValueError`` when no enabled scan is fixed (without ``photogrammetry_datum``), a
-    scan is not linked to a fixed scan (to the photogrammetry), or the data leave some unknown
-    undetermined.
-
-    Every kind of observation is handled through :mod:`cloudet.register.adjustment_observations`.
+    Use enabled scans and the observations that link them. Report unmatched
+    survey points in ``PhotoResult.unused`` and refuse an undetermined network.
     """
     problem = prepare_adjustment(
         scans, markers, edges, default_sigma_mm=options.default_sigma_mm, centers=options.centers, origin=options.origin,

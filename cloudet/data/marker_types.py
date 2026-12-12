@@ -90,6 +90,10 @@ class Observation:
             if len(x) != 3 or not all(math.isfinite(v) for v in x):
                 raise ValueError(f"{where}: xyz_detect must be 3 finite values")
             object.__setattr__(self, "xyz_detect", x)
+        self._check_directional_sigma(where)
+
+    def _check_directional_sigma(self, where):
+        """Validate the pair of uncertainty values in the fitted surface's directions."""
         if (self.sigma_n_mm is None) != (self.sigma_t_mm is None):
             raise ValueError(f"{where}: give both sigma_n_mm and sigma_t_mm, or neither")
         if self.sigma_n_mm is not None:

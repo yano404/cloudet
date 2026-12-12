@@ -129,36 +129,17 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
                          min_points: int = 50, min_local_points: int = 20, max_rms_mm: float = 0.3,
                          max_angle_deg: float = 10.0, min_local_planes: int = 5,
                          face_gap_surface_sigma_mm: float = 0.05) -> OverlapResult:
-    """:func:`check_overlap` on clouds already in the registered frame (``pose``: the registration's
-    pose covariance, for the predicted 1σ).
+    """Group signed point-to-plane gaps in the registered frame and estimate their uncertainty.
 
-    Each point of B is compared with A's local plane where it is (as point-to-plane ICP does): A's
-    plane of the ``local_mm`` voxel holding it and its 26 neighbours, when planar (``max_rms_mm``) and
-    B's own local plane there is planar and faces the same way (``max_angle_deg``); B's points within
-    ``overlap_mm`` of it are the overlap. Steps and edges are left out by the
-    planarity, a surface near another one does not mix into it. The distances are gathered per
-    ``block_mm`` cube: points whose local normal is within ``max_angle_deg`` of the cube's dominant
-    one, their median, spread, count, centre and the predicted 1σ there (and with each scan's
-    the two faces' surface error: √(σ² + 2 surface_sigma²)). A cube whose points meet fewer than
-    ``min_local_planes`` of A's local planes (a narrow strip, a grazing view) is left out."""
+    Require planar patches with agreeing normals in both scans. Reject blocks
+    supported by too few local planes of the reference scan.
+    """
     pts_a = np.asarray(pts_a, dtype=np.float64)
     pts_b = np.asarray(pts_b, dtype=np.float64)
-    keys, c, normal, planar = local_planes(pts_a, local_mm, min_local_points, max_rms_mm)
-    keys_b, _cb, normal_b, planar_b = local_planes(pts_b, local_mm, min_local_points, max_rms_mm)
-    kb = voxel_key(np.floor(pts_b / local_mm).astype(np.int64))
-    pos = np.clip(np.searchsorted(keys, kb), 0, len(keys) - 1)
-    pos_b = np.searchsorted(keys_b, kb)  # every point of B is in one of B's voxels
-    # B's point is on a planar patch of B facing as A's there: a surface crossing A's (a wall meeting a
-    # floor) does not count near their intersection
-    same_way = np.abs(np.einsum("ij,ij->i", normal[pos], normal_b[pos_b])) >= np.cos(np.radians(max_angle_deg))
-    ok = (keys[pos] == kb) & planar[pos] & planar_b[pos_b] & same_way
-    pos = pos[ok]
-    q = pts_b[ok]
-    d = np.einsum("ij,ij->i", q - c[pos], normal[pos])
-    inb = np.abs(d) <= overlap_mm
-    q, d, nrm, foot = q[inb], d[inb], normal[pos[inb]], q[inb] - d[inb, None] * normal[pos[inb]]
+    reference_rows, d, nrm, foot = _planar_overlap_samples(
+        pts_a, pts_b, local_mm, min_local_points, max_rms_mm, max_angle_deg, overlap_mm)
     cells = []
-    if len(q):
+    if len(foot):
         ck = voxel_key(np.floor(foot / block_mm).astype(np.int64))
         order = np.argsort(ck, kind="stable")
         ks = ck[order]
@@ -180,7 +161,7 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
             spread = 1.4826 * float(np.median(np.abs(dd - med)))
             centre = foot[idx][keep].mean(axis=0)
             var = gap_pose_variance(centre, centre, n_cell, pose, b, a)
-            n_a = int(np.unique(pos[inb][idx][keep]).size)  # A's local planes used
+            n_a = int(np.unique(reference_rows[idx][keep]).size)  # A's local planes used
             if n_a < min_local_planes:
                 continue
             cells.append(OverlapCell(tuple(map(float, centre)), tuple(map(float, n_cell)), n_a, int(keep.sum()),
@@ -190,6 +171,25 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
               "max_rms_mm": max_rms_mm, "max_angle_deg": max_angle_deg, "min_local_planes": min_local_planes,
               "face_gap_surface_sigma_mm": face_gap_surface_sigma_mm}
     return OverlapResult(a, b, cells, _summary(cells, pose, a, b, face_gap_surface_sigma_mm), params)
+
+
+def _planar_overlap_samples(reference, moving, cell_mm, min_points, max_rms_mm, max_angle_deg, band_mm):
+    """Project agreeing planar neighborhoods of the moving scan onto the reference planes."""
+    keys, centers, normals, planar = local_planes(reference, cell_mm, min_points, max_rms_mm)
+    moving_keys, _, moving_normals, moving_planar = local_planes(moving, cell_mm, min_points, max_rms_mm)
+    keys_at_points = voxel_key(np.floor(moving / cell_mm).astype(np.int64))
+    indices = np.clip(np.searchsorted(keys, keys_at_points), 0, len(keys) - 1)
+    moving_indices = np.searchsorted(moving_keys, keys_at_points)
+    cosines = np.einsum("ij,ij->i", normals[indices], moving_normals[moving_indices])
+    facing = np.abs(cosines) >= np.cos(np.radians(max_angle_deg))
+    match = (keys[indices] == keys_at_points) & planar[indices] & moving_planar[moving_indices] & facing
+    indices = indices[match]
+    points = moving[match]
+    distances = np.einsum("ij,ij->i", points - centers[indices], normals[indices])
+    inside = np.abs(distances) <= band_mm
+    reference_rows = indices[inside]
+    closest = points[inside] - distances[inside, None] * normals[reference_rows]
+    return reference_rows, distances[inside], normals[reference_rows], closest
 
 
 def _summary(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, face_gap_surface_sigma_mm: float = 0.0) -> dict:

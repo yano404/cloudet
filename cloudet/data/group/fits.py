@@ -19,12 +19,9 @@ def load_group_fit(
     group_indices: np.ndarray | None = None,
     files: GroupFiles | None = None,
 ) -> dict | None:
-    """Restore ``fit`` (planes and circles) from a saved group.
+    """Restore planes, circles, and their inliers from a saved group.
 
-    Attaches each entity's inliers from the file its json names. Returns None
-    when the group has no fit entities. An entity that cannot be read raises
-    (the caller marks the whole group unreadable). ``files``: the group as
-    already read (its json is not read again).
+    Reuse ``files`` when already read. A damaged entity makes the group unreadable.
     """
     files = files if files is not None else group_files_for_id(project_dir, group_id)
     if files is None:
@@ -37,23 +34,7 @@ def load_group_fit(
         path = files.inliers.get((kind, int(index)))
         return None if path is None else np.load(path)
 
-    gidx = None if group_indices is None else np.asarray(group_indices, dtype=np.int64)
-    sorter = None  # stable argsort of gidx, made on first use
-
-    def _local_of(src: np.ndarray) -> np.ndarray | None:
-        """Positions of ``src`` in the group (the last one for repeated values); None if any is missing."""
-        nonlocal sorter
-        if sorter is None:
-            # group indices are usually ascending already (picks, merges)
-            ascending = len(gidx) < 2 or bool(np.all(gidx[1:] > gidx[:-1]))
-            sorter = slice(None) if ascending else np.argsort(gidx, kind="stable")
-        ordered = gidx[sorter]
-        pos = np.searchsorted(ordered, src, side="right") - 1
-        if len(src) and (pos.min() < 0 or not np.array_equal(ordered[np.maximum(pos, 0)], src)):
-            return None
-        if isinstance(sorter, slice):
-            return pos.astype(np.int64, copy=False)
-        return sorter[pos].astype(np.int64, copy=False)
+    local_of = None if group_indices is None else _group_index_lookup(group_indices)
 
     def _attach_inliers(entry: dict, src: np.ndarray | None) -> None:
         if src is None:
@@ -61,8 +42,8 @@ def load_group_fit(
         src = np.asarray(src, dtype=np.int64)
         entry["inlier_source"] = src
         entry["inlier_n"] = int(len(src))
-        if gidx is not None:
-            local = _local_of(src)
+        if local_of is not None:
+            local = local_of(src)
             if local is not None:
                 entry["inlier_local"] = local
 
@@ -91,3 +72,25 @@ def load_group_fit(
     if circles:
         out["circles"] = circles
     return out
+
+
+def _group_index_lookup(group_indices):
+    """Build a lazy lookup of source indices in a group, using the last repeated row."""
+    indices = np.asarray(group_indices, dtype=np.int64)
+    sorter = None
+
+    def local_of(source):
+        nonlocal sorter
+        if sorter is None:
+            # Picks and merges usually already store ascending point indices.
+            ascending = len(indices) < 2 or bool(np.all(indices[1:] > indices[:-1]))
+            sorter = slice(None) if ascending else np.argsort(indices, kind="stable")
+        ordered = indices[sorter]
+        positions = np.searchsorted(ordered, source, side="right") - 1
+        if len(source) and (positions.min() < 0 or not np.array_equal(ordered[np.maximum(positions, 0)], source)):
+            return None
+        if isinstance(sorter, slice):
+            return positions.astype(np.int64, copy=False)
+        return sorter[positions].astype(np.int64, copy=False)
+
+    return local_of

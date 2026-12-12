@@ -378,12 +378,11 @@ def _sigma_across(axis, lam, vec) -> float:
 
 
 def directions(information, weight_scale: float, found, *, to_world=None) -> dict:
-    """What an overlap holds and where it is weakest, by its faces. ``found``: :class:`FacesFound` (or a list of
-    faces: their points are then the whole). Returns {"faces": [(label, its kind and direction in words, share of
-    the ICP's points)] (the faces shown), "holds": [(name, 1σ µm, kind)] — a set of parallel planes holds its normal,
-    a cylinder (or cylinders with parallel axes) holds across its axis; a curved face holds nothing named —
-    "weakest": (text, 1σ µm), "sigmas_um": (3 principal 1σ, smallest first; ∞ for a direction not held)}.
-    ``to_world``: a rotation to write the directions' hint in (the registered frame); the target's frame otherwise."""
+    """Describe the supported directions and translation uncertainty of an overlap.
+
+    Parallel planes support their normal and cylinders support directions
+    across their axis. Use ``to_world`` to express direction hints in registered axes.
+    """
     if not isinstance(found, FacesFound):
         found = FacesFound(list(found), sum(f.n_points for f in found))
     lam, vec = np.linalg.eigh(_t_information(information, weight_scale))
@@ -395,7 +394,21 @@ def directions(information, weight_scale: float, found, *, to_world=None) -> dic
     shown = named_faces(found)
     R = np.eye(3) if to_world is None else np.asarray(to_world, float)[:3, :3]
     face_rows = [(f"face {LABELS[k]}", face_hint(f, R), f.n_points / total) for k, f in enumerate(shown)]
-    # the directions held: one per set of parallel planes, one per set of cylinders with parallel axes
+    sets = _parallel_faces(shown)
+    holds = []
+    for group in sets:
+        face = shown[group[0]]
+        if face.kind == "plane":
+            holds.append((_set_name(group, LABELS), _sigma_along(face.normal, lam, vec), "plane"))
+        else:
+            holds.append((_set_name(group, LABELS), _sigma_across(face.normal, lam, vec), "cylinder"))
+    text = _weakest_hint(shown, sets, weak, R)
+    return {"faces": face_rows, "holds": holds, "weakest": (text, weak_sig), "sigmas_um": tuple(sig),
+            "n_overlap": found.n_overlap}
+
+
+def _parallel_faces(shown):
+    """Group planes and cylinders with parallel normals or axes, in display order."""
     cos = np.cos(np.radians(FACE_DEG))
     sets: list[list[int]] = []
     for k, f in enumerate(shown):
@@ -408,44 +421,35 @@ def directions(information, weight_scale: float, found, *, to_world=None) -> dic
                 break
         else:
             sets.append([k])
-    sets = sets[:3]
-    holds = []
-    for st in sets:
-        f = shown[st[0]]
-        if f.kind == "plane":
-            holds.append((_set_name(st, LABELS), _sigma_along(f.normal, lam, vec), "plane"))
-        else:
-            holds.append((_set_name(st, LABELS), _sigma_across(f.normal, lam, vec), "cylinder"))
+    return sets[:3]
+
+
+def _weakest_hint(shown, sets, weak, rotation):
+    """Describe the weakest direction relative to the overlap's fitted faces."""
     planes = [(np.asarray(shown[st[0]].normal), _set_name(st, LABELS)) for st in sets if shown[st[0]].kind == "plane"]
     cyls = [(np.asarray(shown[st[0]].normal), _set_name(st, LABELS)) for st in sets if shown[st[0]].kind == "cylinder"]
-    text = ""
     for a, nm in cyls:  # along a cylinder's axis: nothing on it holds that way
         if abs(float(weak @ a)) > 0.9:
-            text = f"along the axis of {nm}"
-            break
-    if text:
-        pass
-    elif not planes and not cyls:
-        text = f"along ≈ {_axis_hint(R @ weak).replace('n ≈ ', '')} of the registered frame"
-    elif not planes:
+            return f"along the axis of {nm}"
+    if not planes and not cyls:
+        return f"along ≈ {_axis_hint(rotation @ weak).replace('n ≈ ', '')} of the registered frame"
+    if not planes:
         a, nm = cyls[0]
-        text = f"{_deg(abs(float(weak @ a))):.0f}° from the axis of {nm}"
-    else:
-        ns = [n for n, _ in planes]
-        names = [nm for _, nm in planes]
-        dots = [abs(float(weak @ n)) for n in ns]
-        k = int(np.argmax(dots))
-        if dots[k] > 0.9:
-            text = f"near the normal of {names[k]}"
-        elif len(ns) >= 2 and np.linalg.norm(np.cross(ns[0], ns[1])) > 0.3 and \
-                abs(float(weak @ np.cross(ns[0], ns[1]) / np.linalg.norm(np.cross(ns[0], ns[1])))) > 0.9:
-            text = f"along the line where {names[0]} and {names[1]} meet"
-        elif all(d < 0.3 for d in dots):
-            text = f"along {names[0]}" if len(ns) == 1 else "along all the planes"
-        elif len(ns) == 1:
-            text = f"{_deg(dots[0]):.0f}° from the normal of {names[0]}"
-        else:
-            text = "across the planes (" + ", ".join(f"{_deg(d):.0f}° from the normal of {nm}"
-                                                     for d, nm in zip(dots, names)) + ")"
-    return {"faces": face_rows, "holds": holds, "weakest": (text, weak_sig), "sigmas_um": tuple(sig),
-            "n_overlap": found.n_overlap}
+        return f"{_deg(abs(float(weak @ a))):.0f}° from the axis of {nm}"
+    normals = [normal for normal, _ in planes]
+    names = [name for _, name in planes]
+    dots = [abs(float(weak @ normal)) for normal in normals]
+    closest = int(np.argmax(dots))
+    if dots[closest] > 0.9:
+        return f"near the normal of {names[closest]}"
+    if len(normals) >= 2:
+        intersection = np.cross(normals[0], normals[1])
+        magnitude = np.linalg.norm(intersection)
+        if magnitude > 0.3 and abs(float(weak @ intersection / magnitude)) > 0.9:
+            return f"along the line where {names[0]} and {names[1]} meet"
+    if all(dot < 0.3 for dot in dots):
+        return f"along {names[0]}" if len(normals) == 1 else "along all the planes"
+    if len(normals) == 1:
+        return f"{_deg(dots[0]):.0f}° from the normal of {names[0]}"
+    return "across the planes (" + ", ".join(f"{_deg(dot):.0f}° from the normal of {name}"
+                                            for dot, name in zip(dots, names)) + ")"

@@ -131,16 +131,8 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
         if o.kind == "sticker" and o.use:
             seen[o.marker].add(o.scan)
     common = {m for m, s in seen.items() if len(s) >= 2}
-    st = [o for o in doc["observations"] if o["kind"] == "sticker" and o["marker"] in common
-          and o.get("residual_normal_mm") is not None]
     rep["common_stickers"] = len(common)
-    rep["sticker_rms_um"] = ({"normal": float(np.sqrt(np.mean([o["residual_normal_mm"] ** 2 for o in st])) * 1e3),
-                              "tangent": float(np.sqrt(np.mean([o["residual_tangent_mm"] ** 2 for o in st])) * 1e3)}
-                             if st else None)
-    rep["sticker_top_normal"] = [(o["scan"], o["marker"], o["residual_normal_mm"] * 1e3)
-                                 for o in sorted(st, key=lambda o: -abs(o["residual_normal_mm"]))[:10]]
-    rep["sticker_top_tangent"] = [(o["scan"], o["marker"], o["residual_tangent_mm"] * 1e3)
-                                  for o in sorted(st, key=lambda o: -o["residual_tangent_mm"])[:10]]
+    rep.update(_sticker_residual_summary(doc["observations"], common))
 
     use, _status = accepted_edges(edges, params, exclusions=exclusions_for(root))  # those the saved one left out
     ms = with_sticker_sigmas(markers, params)
@@ -155,6 +147,22 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
         rep["vs_previous"] = {x["pair"]: {"before_um": prev[x["pair"]].get("at_stickers_mean_um", prev[x["pair"]].get("at_stickers_mean_norm_um")),
                                           "after_um": x.get("at_stickers_mean_um")} for x in pp if x["pair"] in prev}
     return rep
+
+
+def _sticker_residual_summary(observations, shared):
+    """Summarize observations of stickers seen by more than one scan."""
+    rows = [row for row in observations if row["kind"] == "sticker" and row["marker"] in shared
+            and row.get("residual_normal_mm") is not None]
+    rms = ({"normal": float(np.sqrt(np.mean([row["residual_normal_mm"] ** 2 for row in rows])) * 1e3),
+            "tangent": float(np.sqrt(np.mean([row["residual_tangent_mm"] ** 2 for row in rows])) * 1e3)}
+           if rows else None)
+    normal = sorted(rows, key=lambda row: -abs(row["residual_normal_mm"]))[:10]
+    tangent = sorted(rows, key=lambda row: -row["residual_tangent_mm"])[:10]
+    return {
+        "sticker_rms_um": rms,
+        "sticker_top_normal": [(row["scan"], row["marker"], row["residual_normal_mm"] * 1e3) for row in normal],
+        "sticker_top_tangent": [(row["scan"], row["marker"], row["residual_tangent_mm"] * 1e3) for row in tangent],
+    }
 
 
 def _leave_out_stickers(scans, markers, edges, centers, params, common):

@@ -325,18 +325,7 @@ def match_auto(
         raise ValueError("no layout match found (too few points, or triangles too regular); give 3 pairs by hand")
     scored.sort(key=lambda t: -t[0])
     best_n, best_S, best_set = scored[0]
-    # Another overlay: most of its pairs contradict the best one's (a point
-    # on another sticker). One that fits only part of the layout with the
-    # same pairs is the same overlay, not a rival.
-    best_of_b = {b: a for a, b in best_set}
-    best_of_a = {a: b for a, b in best_set}
-    second = 0
-    for n, _S, hit in scored[1:]:
-        conflicts = sum(1 for a, b in hit
-                        if (b in best_of_b and best_of_b[b] != a) or (a in best_of_a and best_of_a[a] != b))
-        if conflicts > 0.5 * max(n, 1):
-            second = n
-            break
+    second = _competing_overlay_size(best_set, scored[1:])
     if best_n < 3:
         raise ValueError(f"no layout match found (best overlay matches {best_n} points); give 3 pairs by hand")
     S, pairs = _refine(A, B, best_S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
@@ -344,6 +333,19 @@ def match_auto(
                   len(pairs) + len(fixed_idx), second, _notes(previous), near_mm)
     res.edits = list(previous.edits) if previous else []
     return res
+
+
+def _competing_overlay_size(best, alternatives):
+    """Find the strongest overlay that changes most of the best overlay's pairs."""
+    best_by_photo = {photo: sticker for sticker, photo in best}
+    best_by_sticker = {sticker: photo for sticker, photo in best}
+    for count, _, pairs in alternatives:
+        conflicts = sum(1 for sticker, photo in pairs
+                        if (photo in best_by_photo and best_by_photo[photo] != sticker)
+                        or (sticker in best_by_sticker and best_by_sticker[sticker] != photo))
+        if conflicts > 0.5 * max(count, 1):
+            return count
+    return 0
 
 
 def match_from_pairs(

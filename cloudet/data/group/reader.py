@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 import numpy as np
+from cloudet.core.plyio import check_ply
 from cloudet.data.schema import (
     circle_from_json,
     migrate_group_doc,
@@ -140,16 +141,7 @@ def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool, infer
         extra = ", ".join(sorted(set(fit) - EDITABLE_FIT_KEYS))
         raise ValueError(f"fit holds {extra} (an older or foreign layout): not editable here")
 
-    gen = 0
-    if new:
-        named = [doc.get("ply_file"), doc.get("indices_file")]
-        named += [e.get("inlier_indices_file") for *_k, e in _entities(fit)]
-        gens = {parse_name(v).gen for v in named if isinstance(v, str) and parse_name(v) is not None}
-        if len(gens) > 1:
-            raise ValueError("names files of different generations")
-        gen = gens.pop() if gens else 0
-        if tmp is not None and tmp.role == "tmp" and gens is not None and gen and tmp.gen != gen:
-            raise ValueError("an unfinished save of another generation")
+    gen = _group_generation(doc, fit, tmp) if new else 0
 
     def value(d: dict, key: str, role: str, index: int | None = None):
         if key in d or new:
@@ -159,19 +151,7 @@ def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool, infer
 
     ply = _named(gdir, gid, value(doc, "ply_file", "ply"), "ply", None, gen)
     indices = _named(gdir, gid, value(doc, "indices_file", "indices"), "indices", None, gen)
-    n_points = doc.get("num_points")
-    if indices is not None:
-        n = _npy_length(indices)
-        if isinstance(n_points, int) and n != n_points:
-            raise ValueError(f"{indices.name} holds {n} indices, the group {n_points} points")
-    elif editable:
-        raise ValueError("point indices file is missing (written without points: not editable here)")
-    if ply is not None:
-        from cloudet.core.plyio import check_ply
-
-        n = check_ply(ply)
-        if isinstance(n_points, int) and n != n_points:
-            raise ValueError(f"{ply.name} holds {n} points, the group {n_points}")
+    _check_group_points(ply, indices, doc.get("num_points"), editable)
 
     inliers: dict[tuple[str, int], Path] = {}
     if isinstance(fit, dict):
@@ -187,3 +167,31 @@ def _read_group(gdir: Path, gid: int, source: Path | None, editable: bool, infer
                 inliers[(kind, idx)] = path
         doc["fit"] = fit
     return GroupFiles(gid, doc, source, gen, ply, indices, inliers)
+
+
+def _group_generation(doc, fit, unfinished):
+    """Require that the files referenced by a single save belong to one generation."""
+    names = [doc.get("ply_file"), doc.get("indices_file")]
+    names.extend(entry.get("inlier_indices_file") for *_, entry in _entities(fit))
+    generations = {parts.gen for name in names if isinstance(name, str)
+                   and (parts := parse_name(name)) is not None}
+    if len(generations) > 1:
+        raise ValueError("names files of different generations")
+    generation = generations.pop() if generations else 0
+    if unfinished is not None and unfinished.role == "tmp" and generation and unfinished.gen != generation:
+        raise ValueError("an unfinished save of another generation")
+    return generation
+
+
+def _check_group_points(ply, indices, point_count, editable):
+    """Validate the saved point count and the indices required for editing."""
+    if indices is not None:
+        count = _npy_length(indices)
+        if isinstance(point_count, int) and count != point_count:
+            raise ValueError(f"{indices.name} holds {count} indices, the group {point_count} points")
+    elif editable:
+        raise ValueError("point indices file is missing (written without points: not editable here)")
+    if ply is not None:
+        count = check_ply(ply)
+        if isinstance(point_count, int) and count != point_count:
+            raise ValueError(f"{ply.name} holds {count} points, the group {point_count}")

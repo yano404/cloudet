@@ -105,29 +105,39 @@ def check_reference_rows(rows, *, per_scan, scans=(), known_ids=None, source="",
             checks.append(RowCheck(i, "error", f"{name}: unknown scan {scan!r}"))
             continue
         seen.add(key)
-        if cov is None and per_scan and default_sigma_mm is not None:
-            checks.append(RowCheck(i, "info", f"{name}: σ: file default {default_sigma_mm:g} mm"))
-        elif cov is None:
-            checks.append(RowCheck(i, "notice", f"{name}: no σ (its covariance is not in the file)"))
-        if known_ids is not None and name not in known_ids:
-            checks.append(RowCheck(i, "notice", f"{name}: tied to no marker or Mark point"))
+        checks.extend(_reference_notices(i, name, cov, per_scan, default_sigma_mm, known_ids))
         kind = cells["class"].lower() or "cone"
         if marker_storage:
             reason = _marker_storage_error(kind, cells["sigma"])
             if reason:
                 checks.append(RowCheck(i, "error", f"{name}: {reason}"))
                 continue
-        try:
-            p = refs.point(name)
-        except KeyError:
-            p = RefPoint(name)
-            refs.points.append(p)
         if per_scan:
-            p.observations.append(RefObservation(scan, xyz, cov, use, cells["note"], row.get("source") or f"{source}:{i}",
-                                                 kind))
+            observation = RefObservation(scan, xyz, cov, use, cells["note"],
+                                         row.get("source") or f"{source}:{i}", kind)
+            _add_reference_point(refs, name).observations.append(observation)
         else:
-            p.world = World(xyz, cov, "none")
+            _add_reference_point(refs, name).world = World(xyz, cov, "none")
     return refs, checks
+
+
+def _add_reference_point(references, name):
+    """Find or insert the point before attaching its reference coordinates."""
+    try:
+        return references.point(name)
+    except KeyError:
+        point = RefPoint(name)
+        references.points.append(point)
+        return point
+
+
+def _reference_notices(index, name, covariance, per_scan, default_sigma_mm, known_ids):
+    if covariance is None and per_scan and default_sigma_mm is not None:
+        yield RowCheck(index, "info", f"{name}: σ: file default {default_sigma_mm:g} mm")
+    elif covariance is None:
+        yield RowCheck(index, "notice", f"{name}: no σ (its covariance is not in the file)")
+    if known_ids is not None and name not in known_ids:
+        yield RowCheck(index, "notice", f"{name}: tied to no marker or Mark point")
 
 
 def _cell_covariance(cells, *, allow_slash):

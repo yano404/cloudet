@@ -84,6 +84,12 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
         elif kw == "end_header":
             break
 
+    _check_ply_header(fmt, n_vertex, props)
+    return fmt, n_vertex, props, f.tell()
+
+
+def _check_ply_header(fmt, n_vertex, props):
+    """Require a supported vertex layout before reading coordinate values."""
     if fmt is None or n_vertex is None:
         raise InvalidPointCloud("invalid PLY header (missing format or vertex element)")
     if fmt == "binary_big_endian":
@@ -95,7 +101,6 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
     for name in ("x", "y", "z"):
         if name not in [p[0] for p in props]:
             raise InvalidPointCloud(f"vertex property '{name}' not found")
-    return fmt, n_vertex, props, f.tell()
 
 
 def _vertex_dtype(props: list[tuple[str, str]]) -> np.dtype:

@@ -50,14 +50,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
 
     The plane-based uncertainty model is inapplicable to these radial differences.
     """
-    Tt = transforms[look.target]
-    R, t = Tt[:3, :3], Tt[:3, 3]
-    a = R @ np.asarray(f.normal, float)
-    p = R @ np.asarray(f.axis_point, float) + t
-    r = float(f.radius_mm)
-    k = look.found.faces.index(f)
-    own = look.found.points[look.found.labels == k] @ R.T + t  # the face's ICP points, registered
-    anchor = R @ np.asarray(f.anchor, float) + t
+    a, p, r, anchor, own = _registered_cylinder(look.found, f, transforms[look.target])
     d0 = anchor - p
     v0 = float(d0 @ a)
     e1 = d0 - v0 * a
@@ -108,6 +101,18 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
         return p + (v + v0) * a + r * (np.cos(th) * e1 + np.sin(th) * e2)
 
     return face, gaps, to_world
+
+
+def _registered_cylinder(found, face, transform):
+    """Place the fitted cylinder and its support points in the review frame."""
+    rotation, translation = transform[:3, :3], transform[:3, 3]
+    axis = rotation @ np.asarray(face.normal, float)
+    axis_point = rotation @ np.asarray(face.axis_point, float) + translation
+    radius = float(face.radius_mm)
+    index = found.faces.index(face)
+    points = found.points[found.labels == index] @ rotation.T + translation
+    anchor = rotation @ np.asarray(face.anchor, float) + translation
+    return axis, axis_point, radius, anchor, points
 
 
 def _cylinder_bins(samples, bin_mm):
