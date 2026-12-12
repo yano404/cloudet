@@ -13,12 +13,13 @@ from .review_zoom import ReviewZoom
 class ReviewView:
     """Coordinate local display choices and publish the registered sections."""
 
-    def __init__(self, guard, colour, point_size, sections_changed, *, own_canvas):
+    def __init__(self, guard, colour, point_size, sections_changed, *, own_canvas, actions=None, focus_changed=None):
         self.data = ReviewData()
         self.sections_changed = sections_changed
+        self.focus_changed = focus_changed
         self.plots = ReviewPlots(self.data, colour,
                                  lambda u, v: guard(lambda: self.select_at(u, v)),
-                                 lambda scan: guard(lambda: self.choose(scan)))
+                                 lambda scan: guard(lambda: self.choose(scan)), actions)
         self.zoom_view = ReviewZoom(self.data, colour, point_size)
         own_canvas(self.close)
         self.controls = ReviewControls(self, self.plots, self.data, guard)
@@ -105,9 +106,9 @@ class ReviewView:
         """Close the settings popups when the dock moves."""
         self.controls.dismiss()
 
-    def show(self, face, gaps, *, scans, transforms, to_world):
+    def show(self, face, gaps, *, scans, transforms, to_world, legend=None, focus=None):
         """Display the computed face, ordered scan gaps and local frame."""
-        self.data.show(face, gaps, scans, transforms, to_world)
+        self.data.show(face, gaps, scans, transforms, to_world, legend=legend, focus=focus)
         self.zoom_view.reset_camera()
         self._draw_plots()
 
@@ -170,6 +171,17 @@ class ReviewView:
         if scan is not None and self.face is not None:
             self.data.focus = None if self.data.focus == scan else scan
             self._redraw()
+            if self.focus_changed is not None:
+                self.focus_changed(self.data.focus)
+
+    def show_only(self, source):
+        """Toggle whether the other sources are drawn in the local plots."""
+        self.data.only = None if self.data.only == source else source
+        self._redraw()
+
+    def clear(self):
+        """Clear the comparison and all associated drawings."""
+        self.show(None, {}, scans=(), transforms={}, to_world=None)
 
     def select_at(self, u, v):
         """Move the sections to the point selected on the map."""

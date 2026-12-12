@@ -11,6 +11,7 @@ from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.measure.face_card import FaceCard
 from cloudet.gui.measure.face_review import FaceReview
 from cloudet.gui.measure.residual_view import ResidualView
+from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_history import assembly_names
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.face_residuals import read_face_residuals
@@ -29,7 +30,7 @@ class FaceDetails:
         self.project = window.project_state
         self.card = FaceCard()
         self.residuals = ResidualView()
-        self.review = FaceReview()
+        self.review = FaceReview(window, lambda choice: self.page.inspection.source_actions(choice))
         self.record = None
         self.selection = None
         self.map = None
@@ -38,6 +39,10 @@ class FaceDetails:
         self.card.review.clicked.connect(lambda: window.guard(self.open_review, workspace="measure"))
         self.card.assume.clicked.connect(lambda: window.guard(self.assume_error, workspace="measure"))
         self.review.selection_changed.connect(self._highlight_review)
+        self.residuals.fit_requested.connect(
+            lambda bounds: window.guard(lambda: self.page.inspection.fit_region(bounds), workspace="measure"))
+        self.residuals.undo_requested.connect(
+            lambda: window.guard(self.page.inspection.undo_region, workspace="measure"))
         queue = window.job_queue
         self.record_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _cancelled: load_active_survey(request.selection[0]),
@@ -69,7 +74,9 @@ class FaceDetails:
         self.map_reads.cancel()
 
     def open_review(self):
-        """Open the source table and focus the fitted face once."""
+        """Open the source plots and focus the fitted face once."""
+        if self.page.stage is not MeasureStage.INSPECT:
+            self.page.choose_stage(MeasureStage.INSPECT)
         self.window.dockset.raise_("measure_review")
         if self.selection is not None and self.record is not None and self.record.is_current:
             face = self.record.face(self.selection[0].id)
@@ -81,14 +88,11 @@ class FaceDetails:
         self.selection = (face, title) if face is not None else None
         self.map_reads.cancel()
         self.map = None
-        rules = self.project.view.settings.rules
         sources = () if face is None else tuple(sorted(
             review_sources(self.record, face.id),
             key=lambda source: self.page.source_order(source.scan, source.comparison.label),
         ))
-        self.review.present(title, sources,
-                            () if face is None else face.excluded_photo, rules=rules,
-                            can_edit=not self.window.files.read_only, face_id=None if face is None else face.id)
+        self.review.clear()
         if self.selection is None:
             self.card.hide()
             self.residuals.clear()
@@ -101,7 +105,7 @@ class FaceDetails:
                                            if source.comparison.disagrees))
         self.card.present(title, saved, can_edit=not self.window.files.read_only,
                           disagreeing=disagreement, unavailable=note)
-        if saved is None or saved.plane is None:
+        if saved is None or saved.plane is None or self.page.stage is not MeasureStage.INSPECT:
             self.residuals.clear("No residual map for this face.")
             return
         self.residuals.clear("Reading face residuals …")
@@ -177,6 +181,7 @@ class FaceDetails:
         self.record_reads.cancel()
         self.record = record
         self.page.show_fit_usage(record)
+        self.page.inspection.refresh(record)
         if self.selection is not None:
             self.select(*self.selection)
 
@@ -187,9 +192,10 @@ class FaceDetails:
             self.residuals.clear("No scan residuals for this face.")
         else:
             self.map = worker.result
-            self.residuals.present(self.selection[1], self.map)
-            self.review.set_scan_counts({index: points.count for index, points in self.map.scan_points.items()})
-            self._highlight_review(*self.review.highlighted())
+            face, title = self.selection
+            self.residuals.present(title, self.map, can_edit=not self.window.files.read_only,
+                                   undo_available=self.page.inspection.can_undo_region(face.id))
+            self.review.present(title, self.record, face.id, self.map)
 
     def _highlight_review(self, source, point):
         self.page.show_review_marks(self.map, source, point)

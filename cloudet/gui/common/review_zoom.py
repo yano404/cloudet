@@ -117,8 +117,9 @@ class ReviewZoom:
             faint = self.data.focus is not None and g.scan != self.data.focus
             z.add_points(P, color=self.colour(g.scan), name=f"p_{g.scan}", point_size=self._scan_point_size(g.scan),
                          opacity=0.12 if faint else 1.0, render_points_as_spheres=False, lighting=False, render=False)
-            counts.append(f"{g.scan}: {len(q):,}" + (f" of {len(pts):,}" if len(q) < len(pts) else "")
-                          + (" pick points" if what == "pick" else " band points"))
+            chosen = f" of {len(pts):,}" if len(q) < len(pts) else ""
+            kind = " points" if self.data.legend else (" pick points" if what == "pick" else " band points")
+            counts.append(f"{self.data.source_label(g.scan)}: {len(q):,}{chosen}{kind}")
             if self.data.show_bins:
                 m = np.isfinite(g.h)
                 if m.any():

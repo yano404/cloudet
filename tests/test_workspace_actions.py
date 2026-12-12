@@ -72,18 +72,20 @@ def test_measure_review_can_visit_a_scan_after_editing_photo_use(qtbot, tmp_path
         qtbot.waitUntil(lambda: ("face", "front") in page.browser.items)
         page.browser.choose_face("front")
         review = page.faces.review
-        qtbot.waitUntil(lambda: review.table.rowCount() > 2)
-        page.faces.card.review.click()
-        for index in range(review.table.rowCount()):
-            review.table.selectRow(index)
-        review.photo_button.click()
+        page.faces.open_review()
+        qtbot.waitUntil(lambda: review.legend is not None)
+        from PySide6.QtCore import Qt
+
+        choices = [review.legend.item(index).data(Qt.UserRole) for index in range(1, review.legend.count())]
+        for key in choices:
+            review.view.choose(key)
+        photo = next(key for key in choices if key.startswith("photogrammetry "))
+        dict(review.commands(photo))["Exclude from this face"]()
         settle_window(qtbot, window)
-        review.table.selectRow(review.table.rowCount() - 1)
-        review.photo_button.click()
+        qtbot.waitUntil(lambda: review.legend is not None)
+        dict(review.commands("source 0"))["Open in Register"]()
         settle_window(qtbot, window)
-        review.table.selectRow(0)
-        review.scan_button.click()
-        settle_window(qtbot, window)
+
 
 
 @pytest.fixture

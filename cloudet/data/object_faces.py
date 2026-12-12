@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from cloudet.data.face_decisions import FaceDecisions
+
 
 def validate_pick_indices(scan, region):
     """Require a one-dimensional sequence of nonnegative integer vertex indices."""
@@ -81,6 +83,7 @@ class Face:
     made: dict = field(default_factory=dict)  # provenance for the face
     assumed_error_mm: float | None = None
     excluded_photo: tuple[str, ...] = ()
+    decisions: FaceDecisions = field(default_factory=FaceDecisions)
 
     def picks(self, scan: str | None = None) -> list[Source]:
         return [s for s in self.sources if s.kind == "pick" and (scan is None or s.scan == scan)]

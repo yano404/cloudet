@@ -20,6 +20,7 @@ from cloudet.gui.measure.build_operations import BuildOperations
 from cloudet.gui.measure.face_details import FaceDetails
 from cloudet.gui.measure.face_marks import SCAN_CONTEXT_COLOUR, face_marks
 from cloudet.gui.measure.face_search import FaceSearch
+from cloudet.gui.measure.inspection_operations import InspectionOperations
 from cloudet.gui.measure.next_pick import NextPick
 from cloudet.gui.measure.object_operations import ObjectOperations
 from cloudet.gui.measure.pick_operations import PickOperations
@@ -45,7 +46,7 @@ class MeasurePage(QWidget):
         self.selected_face = None
         self.mark_guide = None
         self.stage = MeasureStage.FACES
-        self.settings = PickSettings(window)
+        self.settings = PickSettings(window, lambda: self.inspection.refresh(self.faces.record))
         self.browser = MeasureBrowser(self.settings, placed.colour, self.select, self.source_order)
         self.faces = FaceDetails(self)
         self.next_pick = NextPick()
@@ -59,6 +60,8 @@ class MeasurePage(QWidget):
         self.edits = ObjectOperations(self)
         self.picks = PickOperations(self)
         self.assembly = BuildOperations(self)
+        self.inspection = InspectionOperations(self)
+        self.browser.mount_inspection(self.inspection.panel)
         queue = window.job_queue
         self.object_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _cancelled: load_object_listing(request.selection[0]),
@@ -69,8 +72,6 @@ class MeasurePage(QWidget):
                 request.selection[0], cancelled=cancelled),
             self._attachments_read, current=self._objects_current,
         )
-        self.faces.review.open_scan.connect(self._open_scan)
-        self.faces.review.set_photo_use.connect(self._set_photo_use)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.browser)
@@ -115,7 +116,7 @@ class MeasurePage(QWidget):
         }
         for key, widget in panes.items():
             docks.add(key, PANE_TITLES["measure"][key], widget,
-                      scroll=key == "measure_card",
+                      scroll=key in {"measure_card", "measure_review"},
                       workspace="measure")
             self.window.view_controls.add_dock(key)
 
@@ -202,19 +203,12 @@ class MeasurePage(QWidget):
         self.solution_notice.setText("SOLUTION CHANGED\n" + message if message else "")
         self.solution_notice.setVisible(bool(message))
 
-    def _open_scan(self, scan):
-        self.window.guard(lambda: self._show_register_scan(scan), workspace="measure")
-
-    def _show_register_scan(self, scan):
+    def open_scan_review(self, scan):
+        """Open the largest available overlap of the chosen scan in Register."""
         self.window.set_workspace("register")
         panes = self.window.register_panes
         panes.tabs.setCurrentWidget(panes.scans_tab.page)
-        panes.scans_tab.select_scan(scan)
-
-    def _set_photo_use(self, point, use):
-        selection = self.faces.selection
-        if selection is not None:
-            self.window.guard(lambda: self.edits.set_photo_use(selection[0].id, point, use), workspace="measure")
+        panes.scans_tab.open_scan_review(scan)
 
     def show_review_marks(self, residuals, source, selected_point):
         """Display the selected source using the shared view and residual plot."""
@@ -269,13 +263,18 @@ class MeasurePage(QWidget):
                            self._display_points)
         other = tuple(point for point in content.points
                       if not isinstance(point.key, tuple) or point.key[0] != "face")
-        return replace(content, strokes=marks.strokes, points=(*other, *marks.points), meshes=marks.meshes,
-                       targets=marks.targets, on_pick=self.choose_scene_item if marks.targets else None)
+        outlines, targets = self.inspection.patch_marks(self._display_points)
+        targets = (*marks.targets, *targets)
+        return replace(content, strokes=(*marks.strokes, *outlines), points=(*other, *marks.points), meshes=marks.meshes,
+                       targets=targets, on_pick=self.choose_scene_item if targets else None)
 
     def choose_scene_item(self, identity):
         """Select an object face or offer to assign the Mark plane indicated in 3D."""
         if not isinstance(identity, tuple):
             self.browser.choose_face(identity)
+            return
+        if identity[0] == "inspect part":
+            self.inspection.choose_part(identity[1])
             return
         _, scan, plane = identity
         self.mark_guide = next((guide for guide in self.face_search.guides.marks if guide.key == (scan, plane)), None)
@@ -291,23 +290,42 @@ class MeasurePage(QWidget):
         tab = panes.objects_tab if pane == "objects" else panes.solutions_tab
         panes.tabs.setCurrentWidget(tab.page)
 
-    def choose_stage(self, stage):
-        """Show the panes used for this stage of Measure."""
-        self.stage = stage
-        panels = {MeasureStage.FACES: (), MeasureStage.INSPECT: ("measure_residuals", "measure_review"),
+    def stage_panes(self):
+        """Return the panes available in the current stage."""
+        stage = self.stage
+        extras = {MeasureStage.FACES: (), MeasureStage.INSPECT: ("measure_residuals", "measure_review"),
                   MeasureStage.BUILD: ("measure_build", "measure_dimensions")}
-        for name in (*panels[MeasureStage.INSPECT], *panels[MeasureStage.BUILD]):
-            self.window.dockset.docks[name].setVisible(name in panels[stage])
+        return "measure_browser", "measure_card", *extras[stage]
+
+    def choose_stage(self, stage):
+        """Keep the main view and show only the panes used in the chosen stage."""
+        self.stage = stage
+        names = self.stage_panes()
+        self.browser.show_inspection(stage is MeasureStage.INSPECT)
+        for name in self.window.dockset.names_of("measure"):
+            self.window.dockset.docks[name].setVisible(name in names)
+        self.window.view_controls.select("measure", available=names)
+        if stage is MeasureStage.INSPECT:
+            self.inspection.enter()
+        if self.faces.selection is not None:
+            self.faces.select(*self.faces.selection)
         self.faces.card.setVisible(stage is MeasureStage.INSPECT and self.selected_face is not None)
         self._update_nominal()
-        self.update_face_stage()
+        self.refresh_face_guides()
+
+    def unfound_faces(self):
+        """Count catalogued faces lacking any acquired or manually assigned scan."""
+        return sum(not self._face_has_scan(face) for _, face in self.objects.faces())
+
+    def _face_has_scan(self, face):
+        acquired = self.face_search.result(face.id)
+        return bool(face.sources or (acquired is not None and acquired.sources))
 
     def update_face_stage(self):
         """Update guidance and counts from the current objects and saved inputs."""
         pairs = self.objects.faces()
-        acquired = self.face_search.result
-        found = sum(bool(face.sources or (acquired(face.id) and acquired(face.id).sources)) for _, face in pairs)
-        self.stages.show_counts(found, len(pairs))
+        found = len(pairs) - self.unfound_faces()
+        self.stages.show_counts(found, len(pairs), len(self.inspection.issues), inspected=self.inspection.ready)
         notice, destination = "", None
         photo = self.face_search.guides.photos
         if not pairs:
@@ -328,7 +346,8 @@ class MeasurePage(QWidget):
         if self.window.workspace != "measure":
             return
         record = self.faces.record
-        self.browser.show_acquisition(self.objects, self.face_search.result, bool(self.face_search.guides.photos), record)
+        self.browser.show_acquisition(self.objects, self.face_search.result, bool(self.face_search.guides.photos),
+                                      record, self.inspection.approved if self.inspection.ready else ())
         self.update_face_stage()
         content = self.placed.content
         if content is not None:
@@ -470,6 +489,7 @@ class MeasurePage(QWidget):
             names = ", ".join(acquisition.sticker_names)
             self.window.status(f"{title}: Mark plane linked by paired stickers ({names}).", workspace="measure")
         self.next_pick.show_destination(title)
+        self.inspection.show_actions()
         self.faces.select(face, title)
         self.faces.card.setVisible(self.stage is MeasureStage.INSPECT and face is not None)
         self.refresh_face_guides()

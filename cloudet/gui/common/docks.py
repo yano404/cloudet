@@ -94,16 +94,20 @@ class DockSet:
         self._default_corners()
         areas = {"left": Qt.LeftDockWidgetArea, "right": Qt.RightDockWidgetArea, "top": Qt.TopDockWidgetArea,
                  "bottom": Qt.BottomDockWidgetArea}
+        splits = layout.get("splits", ())
+        split_names = {second for _, second, _ in splits}
         for area, names in layout["areas"].items():
             docks = [self.docks[n] for n in names]
             for k, d in enumerate(docks):
                 d.setFloating(False)
                 self.window.addDockWidget(areas[area], d)
                 d.setVisible(True)
-                if k:
+                if k and names[k] not in split_names:
                     self.window.tabifyDockWidget(docks[0], d)
             if docks:
                 docks[0].raise_()
+        for first, second, direction in splits:
+            self.window.splitDockWidget(self.docks[first], self.docks[second], direction)
         self.apply_sizes(layout)
 
     def apply_sizes(self, layout: dict) -> None:

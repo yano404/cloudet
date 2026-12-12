@@ -146,7 +146,7 @@ def measure_survey(project, *, solution=ACTIVE_SOLUTION):
         snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
         reference = identify_adjustment(root, suffix, snapshot.registration, records)
         clouds = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled()}
-        pairs = measured_faces(root, reference.identity, objects)
+        pairs = measured_faces(root, reference.identity, objects, snapshot=snapshot)
         owners = {face.id: None if obj is None else (obj.id, obj.name, face.direction) for obj, face in pairs}
         photo, shared = survey_photo_inputs(snapshot, load_photogrammetry(root), [face for _, face in pairs],
                                             settings.registration, load_matches(root), load_markers(root))

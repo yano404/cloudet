@@ -95,3 +95,16 @@ FACE_SIGMA_MM = 0.05
 
 # Largest manually assumed positional uncertainty for a measured face, in mm.
 MAX_ASSUMED_FACE_ERROR_MM = 100.0
+
+
+# Minimum discrepancy in position that needs inspection, in millimetres.
+INSPECT_SCAN_OFFSET_MM = 0.1
+# Maximum p for a scan's positional difference to need inspection.
+INSPECT_SCAN_P = 0.05
+# Number of separately affected faces that suggest a registration issue.
+INSPECT_SCAN_FACES = 3
+# Minimum covered fraction and height (mm) of a connected residual patch.
+INSPECT_PATCH_FRACTION = 0.05
+INSPECT_PATCH_HEIGHT_MM = 0.05
+# Position and tilt must both exceed this many standard deviations to split.
+INSPECT_SPLIT_SIGMA = 1.0

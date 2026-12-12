@@ -1,0 +1,125 @@
+"""Persist manual inspection choices without overwriting acquired results."""
+
+from dataclasses import dataclass, replace
+
+from cloudet.data.face_decisions import FaceApproval, FaceDecisions, FaceExclusion
+from cloudet.data.files import project_writer
+from cloudet.data.object_faces import Face
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.measure.face_inputs import measured_faces
+from cloudet.measure.face_point_rows import select_point_rows
+from cloudet.measure.face_scope import face_point_digest
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.measurement_errors import InvalidMeasurement
+
+
+@dataclass(frozen=True)
+class InspectionEdit:
+    """The revised catalog and the preceding choices for one face."""
+
+    objects: object
+    previous: FaceDecisions
+    created: str | None = None
+
+
+def change_inspection(root, identity, change, *, expected_version):
+    """Apply a face decision against the object's current saved version."""
+    with project_writer(root):
+        objects = load_objects(root, expected_version=expected_version)
+        face = objects.face(identity)
+        previous = face.decisions
+        face.decisions = change(previous)
+        save_objects(root, objects)
+        return InspectionEdit(objects, previous)
+
+
+def exclude_scan(root, identity, scan, reason, *, expected_version):
+    """Record why this scan's contribution to the face is left out."""
+    def change(previous):
+        return replace(previous, excluded_scans={**previous.excluded_scans, scan: reason}, approved=None)
+    return change_inspection(root, identity, change, expected_version=expected_version)
+
+
+def exclude_mark(root, identity, mark, *, expected_version):
+    """Leave out an individual Mark plane even if it is found again automatically."""
+    def change(previous):
+        keys = tuple(dict.fromkeys((*previous.excluded_marks, mark)))
+        return replace(previous, excluded_marks=keys, approved=None)
+    return change_inspection(root, identity, change, expected_version=expected_version)
+
+
+def _require_fit(root, objects, identity, record):
+    actual = load_active_survey(root)
+    if actual is None or not actual.is_current or actual != record:
+        raise InvalidMeasurement("The measured inputs have changed. Select the face again.")
+    return next(face for _, face in measured_faces(root, record.solution.identity, objects) if face.id == identity)
+
+
+def accept_face(root, identity, record, *, expected_version):
+    """Remember that the exact point set and adjustment were accepted."""
+    with project_writer(root):
+        objects = load_objects(root, expected_version=expected_version)
+        effective = _require_fit(root, objects, identity, record)
+        approval = FaceApproval(record.solution.identity, face_point_digest(root, effective))
+        return change_inspection(root, identity, lambda old: replace(old, approved=approval), expected_version=expected_version)
+
+
+def fit_in_region(root, identity, record, contains, *, expected_version):
+    """Replace the fit's scope with the selected original point numbers."""
+    with project_writer(root):
+        objects = load_objects(root, expected_version=expected_version)
+        effective = _require_fit(root, objects, identity, record)
+        selected = select_point_rows(root, record, effective, contains)
+        if not selected.sources:
+            raise InvalidMeasurement("No scan points in the region. Draw a region over the scan points.")
+        return change_inspection(
+            root, identity,
+            lambda old: replace(old, scope=selected.sources, scope_photo=selected.photogrammetry, approved=None),
+            expected_version=expected_version,
+        )
+
+
+def exclude_part(root, identity, record, contains, reason, *, expected_version):
+    """Reject a part of the face without reassigning its original vertices."""
+    with project_writer(root):
+        objects = load_objects(root, expected_version=expected_version)
+        effective = _require_fit(root, objects, identity, record)
+        selected = select_point_rows(root, record, effective, contains)
+        if not selected.sources:
+            raise InvalidMeasurement("No scan points in the chosen part.")
+        return change_inspection(
+            root, identity,
+            lambda old: replace(old, excluded_regions=(*old.excluded_regions,
+                                                       *((source, reason) for source in selected.sources)), approved=None),
+            expected_version=expected_version,
+        )
+
+
+def separate_face(root, identity, record, contains, *, expected_version):
+    """Move the chosen vertices into a named sibling face in one write."""
+    with project_writer(root):
+        objects = load_objects(root, expected_version=expected_version)
+        effective = _require_fit(root, objects, identity, record)
+        selected = select_point_rows(root, record, effective, contains)
+        remaining = select_point_rows(root, record, effective, lambda uv: ~contains(uv))
+        if not selected.sources or not remaining.sources:
+            raise InvalidMeasurement("Choose one part of the face and leave points in the other part.")
+        current = objects.face(identity)
+        previous = current.decisions
+        owner = objects.owner(identity)
+        siblings = owner.faces if owner is not None else objects.unassigned
+        names = {face.name.casefold() for face in siblings}
+        number = 2
+        while f"{current.name} ({number})".casefold() in names:
+            number += 1
+        title = f"{current.name} ({number})"
+        sibling = Face(title, title, direction=current.direction, sources=list(selected.sources),
+                       decisions=FaceDecisions(split_from=identity))
+        sibling = objects.add_face(sibling, None if owner is None else owner.id)
+        for name in selected.photogrammetry:
+            objects.move_photo(name, sibling.id)
+        reason = FaceExclusion(f"Moved to {title}")
+        removed = (*previous.excluded_regions, *((source, reason) for source in selected.sources))
+        current.decisions = replace(previous, excluded_regions=removed, approved=None)
+        save_objects(root, objects)
+        return InspectionEdit(objects, previous, sibling.id)

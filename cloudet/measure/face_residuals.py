@@ -45,6 +45,7 @@ class FaceResiduals:
     scan_points: dict[int, ReviewPoints]
     photo_points: dict[str, ReviewPoints]
     has_scan_residuals: bool
+    point_residuals_mm: np.ndarray
 
 
 def _source_requests(record, face_id, comparisons):
@@ -101,12 +102,12 @@ def _saved_points(project, record, face_id):
         objects = load_objects(project)
         if objects is None:
             raise InvalidMeasurement("The face's saved sources are unavailable.")
-        face = next((face for _, face in measured_faces(project, record.solution.identity, objects)
+        face = next((face for _, face in measured_faces(project, record.solution.identity, objects, only=face_id, snapshot=snapshot)
                      if face.id == face_id), None)
         if face is None:
             raise InvalidMeasurement("The face was removed.")
         scan_points = _scan_points(project, face, snapshot, wanted, reads) if wanted else {}
-        photo_points = _photo_points(project, snapshot, (*photo_names, *face.excluded_photo))
+        photo_points = _photo_points(project, snapshot, tuple(dict.fromkeys((*photo_names, *face.photo))))
     return scan_points, photo_points
 
 
@@ -134,4 +135,4 @@ def read_face_residuals(project, record, face_id) -> FaceResiduals | None:
     mean = grid["mean"] if scans else np.full_like(grid["mean"], np.nan)
     return FaceResiduals(mean, grid["u_edges"], grid["v_edges"], BLOCK_WIDTH_MM,
                          {index: _review_points(xyz, grid) for index, xyz in scans.items()},
-                         {name: _review_points(xyz, grid) for name, xyz in photos.items()}, bool(scans))
+                         {name: _review_points(xyz, grid) for name, xyz in photos.items()}, bool(scans), grid['r'])

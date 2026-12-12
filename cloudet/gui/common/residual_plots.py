@@ -9,6 +9,11 @@ from PySide6.QtCore import QRectF, QSignalBlocker, Qt
 from .uv_plot import UVSelectViewBox, rdbu_r_colormap
 
 
+FIT_REGION_TEXT = "Fit plane in region"
+UNDO_REGION_TEXT = "Undo plane in region"
+REGION_TIP = "Cmd/Ctrl+drag on the map"
+
+
 def _compact_title(plot):
     plot.titleLabel.item.document().setDocumentMargin(0)
     plot.titleLabel.setText(plot.titleLabel.text, size="9pt")

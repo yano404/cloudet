@@ -1,0 +1,131 @@
+"""Put the measured face and its sources into the shared Review coordinates."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
+from cloudet.core.plane import mad_sigma
+from cloudet.measure.face_block_fit import BLOCK_WIDTH_MM
+from cloudet.measure.review_sources import review_sources
+from cloudet.register.face_comparison import Gap
+from cloudet.register.face_plot import LegendEntry
+from cloudet.register.face_sampling import Face, bin_medians_dense
+
+
+REVIEW_CELL_MM = BLOCK_WIDTH_MM / 8  # Subdivide the independent fit blocks for display.
+
+
+@dataclass(frozen=True)
+class ReviewSourceSelection:
+    """An item in the legend and the scan or photo point selected by it."""
+
+    key: str
+    title: str
+    source: object = None
+    point: str | None = None
+
+
+@dataclass(frozen=True)
+class ReviewProjection:
+    """Both sections use one plane and one local range across all sources."""
+
+    face: Face
+    gaps: dict
+    choices: dict[str, ReviewSourceSelection]
+    legend: tuple
+
+
+def _words(difference, sigma, probability):
+    if difference is None:
+        return "no comparison"
+    um = MICROMETRES_PER_MILLIMETRE
+    parts = [f"{difference * um:+.0f} µm"]
+    if sigma is not None:
+        parts.append(f"1σ {sigma * um:.0f} µm")
+    if probability is not None:
+        parts.append(f"p {probability:.3g}")
+    return " · ".join(parts)
+
+
+def _scan_entry(row, surface, fitted):
+    key = f"source {row.index}"
+    title = row.scan
+    choice = ReviewSourceSelection(key, title, row)
+    values = row.comparison
+    heights = fitted.plane.signed_distances(surface.xyz)
+    words = _words(values.difference_mm, values.sigma_mm, values.position_p)
+    detail = values.label
+    if values.tilt_mrad is not None:
+        detail += "\n" + f"Tilt in u and v: {values.tilt_mrad[0]:+.3g}, {values.tilt_mrad[1]:+.3g} mrad."
+    entry = LegendEntry(key, words, detail, values.disagrees, label=title)
+    return choice, entry, np.column_stack((surface.uv, heights))
+
+
+def _photo_entries(row, residuals):
+    for point in row.comparison.points:
+        observed = residuals.photo_points.get(point.name)
+        if observed is None:
+            continue
+        key = f"photogrammetry {point.name}"
+        description = _words(point.difference_mm, point.sigma_mm, point.p)
+        choice = ReviewSourceSelection(key, point.name, row, point.name)
+        entry = LegendEntry(key, description, "Photo point with the sticker thickness accounted for.",
+                            point.disagrees, label=point.name)
+        yield choice, entry, np.column_stack((observed.uv, [point.difference_mm]))
+
+
+def _items(record, identity, fitted, residuals):
+    rows = review_sources(record, identity)
+    for row in rows:
+        if row.scan is None:
+            yield from _photo_entries(row, residuals)
+        elif row.index in residuals.scan_points:
+            yield _scan_entry(row, residuals.scan_points[row.index], fitted)
+    # Also draw assigned points whose photogrammetry plane could not be tested.
+    tested = {point.name for row in rows for point in row.comparison.points}
+    for name, points in residuals.photo_points.items():
+        if name in tested:
+            continue
+        key = f"photogrammetry {name}"
+        yield (ReviewSourceSelection(key, name, point=name),
+               LegendEntry(key, "no test", "Assigned photo point", label=name),
+               np.column_stack((points.uv, fitted.plane.signed_distances(points.xyz))))
+
+
+def _heights(items, cells):
+    lower, upper = cells.min(axis=0), cells.max(axis=0)
+    stride = int(upper[1] - lower[1] + 1)
+
+    def order(indices):
+        shifted = indices - lower
+        return shifted[:, 0] * stride + shifted[:, 1]
+
+    bins = order(cells)
+    values = []
+    for _, _, measurements in items:
+        sample = np.floor(measurements[:, :2] / REVIEW_CELL_MM).astype(np.int64)
+        indices = np.searchsorted(bins, order(sample))
+        values.append(bin_medians_dense(indices, measurements[:, 2], len(cells), 1))
+    return values
+
+
+def make_review_projection(record, identity, residuals):
+    """Use saved estimates for the legend and residual samples for the linked plots."""
+    fitted = record.face(identity)
+    items = list(_items(record, identity, fitted, residuals))
+    if not items:
+        return None
+    points = np.vstack([item[2] for item in items])
+    bins = np.unique(np.floor(points[:, :2] / REVIEW_CELL_MM).astype(np.int64), axis=0)
+    chart = fitted.chart
+    heights = _heights(items, bins)
+    owners = {choice.key: np.isfinite(height) for (choice, _, _), height in zip(items, heights)}
+    face = Face("", chart.origin, chart.origin, fitted.plane.normal, *chart.axes.T, REVIEW_CELL_MM, len(points),
+                mad_sigma(residuals.point_residuals_mm) * MICROMETRES_PER_MILLIMETRE, False,
+                bins[:, 0], bins[:, 1], np.zeros(len(bins)), points, np.arange(len(points)), owners=owners)
+    gaps = {choice.key: Gap(choice.key, height, height, uvh, np.arange(len(uvh)))
+            for (choice, _, uvh), height in zip(items, heights)}
+    legend = ("Sources of this face", "The values compare each source with the fitted face.",
+              tuple(entry for _, entry, _ in items))
+    return ReviewProjection(face, gaps, {choice.key: choice for choice, _, _ in items}, legend)

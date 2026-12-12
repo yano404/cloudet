@@ -32,7 +32,17 @@ def points_digest(points):
     return content_digest(memoryview(np.ascontiguousarray(points, dtype="<f8")).cast("B"))
 
 
-def _mark_points(root, source, records):
+def source_vertex_numbers(root, source, records):
+    """Return the original vertices that determine one assigned source."""
+    if source.kind == "pick":
+        if source.region is None:
+            raise InvalidMeasurement("Pick has no vertex indices. Pick the face again.")
+        return source.region
+    _, inliers, indices = _mark_region(root, source, records)
+    return indices[np.isin(indices, inliers)]
+
+
+def _mark_region(root, source, records):
     folder = planes_dir(scan_dir(root, source.scan))
     plane = read_plane_record(folder, source.plane_id)
     digest = content_digest(records[plane.source.resolve()])
@@ -46,6 +56,11 @@ def _mark_points(root, source, records):
         indices = np.load(BytesIO(read_bytes(plane.indices)), allow_pickle=False)
     except (ValueError, EOFError) as error:
         raise InvalidMeasurement(str(error)) from error
+    return plane, inliers, indices
+
+
+def _mark_points(root, source, records):
+    plane, inliers, indices = _mark_region(root, source, records)
     rows = np.flatnonzero(np.isin(indices, inliers))
     if len(rows) != len(np.unique(inliers)):
         raise InvalidMeasurement("Mark plane inliers do not match its point indices")

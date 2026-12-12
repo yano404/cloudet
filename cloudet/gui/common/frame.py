@@ -133,11 +133,11 @@ class ViewMenu:
         old_action.deleteLater()
         self.actions[name] = action
 
-    def select(self, workspace):
-        """Show all pane actions and enable those that belong to the current workspace."""
+    def select(self, workspace, *, available=None):
+        """Enable the panes available in the current workspace and stage."""
         for name, action in self.actions.items():
             owner = next(owner for owner, panes in PANE_TITLES.items() if name in panes)
-            active = owner == workspace and name in self.docks.docks
+            active = owner == workspace and name in self.docks.docks and (available is None or name in available)
             action.setEnabled(active)
             action.setToolTip("" if active else f"Available in the {owner.title()} workspace.")
 

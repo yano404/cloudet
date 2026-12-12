@@ -117,14 +117,15 @@ def test_measured_face_rows_do_not_follow_a_project_switch(windows, tmp_path, qt
     old_measure = original.measure_page
     qtbot.waitUntil(lambda: ("face", "front") in old_measure.browser.items)
     old_measure.browser.choose_face("front")
-    qtbot.waitUntil(lambda: old_measure.faces.review.table.rowCount() > 0)
+    old_measure.faces.open_review()
+    qtbot.waitUntil(lambda: old_measure.faces.review.legend is not None)
 
     choose(windows, target, monkeypatch, "Open Project…")
 
     measure = windows.current.measure_page
     qtbot.waitUntil(lambda: measure.object_reads.worker is None)
     assert ("face", "front") not in measure.browser.items
-    assert measure.faces.review.table.rowCount() == 0
+    assert measure.faces.review.legend is None
 
 
 def test_return_from_event_loop_closes_project(windows, tmp_path, monkeypatch):

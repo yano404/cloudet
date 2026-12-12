@@ -4,18 +4,32 @@ from dataclasses import replace
 
 import numpy as np
 
-from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
+from cloudet.data.files import json_digest
 from cloudet.data.object_faces import Source
+from cloudet.data.pose_files import read_project_pose_snapshot
+from cloudet.measure.acquisition_inputs import AcquisitionInputs
+from cloudet.measure.face_scope import restricted_face
 
 
-def measured_faces(root, solution, objects):
+def measured_faces(root, solution, objects, *, only=None, snapshot=None):
     """Supply automatic regions at calculation time without touching saved objects."""
-    pairs = objects.faces()
-    acquisition = load_face_acquisition(root, solution)
+    all_faces = objects.faces()
+    pairs = all_faces if only is None else [(owner, face) for owner, face in all_faces if face.id == only]
+    if not face_acquisition_path(root, solution).is_file():
+        # Capture absence too, so a later acquisition makes this result stale.
+        load_face_acquisition(root, solution)
+        acquisition = None
+    else:
+        pose = snapshot if snapshot is not None else read_project_pose_snapshot(root)
+        inputs = AcquisitionInputs.read(root, pose, objects)
+        keys = {face.id: json_digest(inputs.for_face(face)) for _, face in pairs}
+        acquisition = load_face_acquisition(root, solution, only=only, versions=keys)
     if acquisition is None:
-        return pairs
-    manual_marks = {source.mark_key for _, face in pairs for source in face.sources if source.kind == "mark"}
-    return [(owner, _with_found_sources(face, acquisition.faces.get(face.id), manual_marks)) for owner, face in pairs]
+        return [(owner, restricted_face(root, face)) for owner, face in pairs]
+    manual_marks = {source.mark_key for _, face in all_faces for source in face.sources if source.kind == "mark"}
+    return [(owner, restricted_face(root, _with_found_sources(face, acquisition.faces.get(face.id), manual_marks)))
+            for owner, face in pairs]
 
 
 def _with_found_sources(face, result, manual_marks):

@@ -4,7 +4,7 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
-from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem
+from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem, QMenu
 
 from cloudet.register.face_comparison import spread_per_bin
 from cloudet.register.face_descriptions import height_words
@@ -41,7 +41,7 @@ def _thin_ticks(plot, px: float = 46.0) -> None:
 class ReviewPlots:
     """Render the local face in linked Qt plots."""
 
-    def __init__(self, data, colour, click, choose):
+    def __init__(self, data, colour, click, choose, actions=None):
         self.data = data
         self.colour = colour
         self.map_drawn = ()
@@ -86,6 +86,9 @@ class ReviewPlots:
         self.legend_list.setStyleSheet("QListWidget { font-size: 11px; } QListWidget::item { padding: 1px 2px; }")
         self.legend_list.setToolTip("")
         self.legend_list.itemClicked.connect(lambda item: choose(item.data(Qt.UserRole)))
+        if actions is not None:
+            self.legend_list.setContextMenuPolicy(Qt.CustomContextMenu)
+            self.legend_list.customContextMenuRequested.connect(lambda pos: self._legend_menu(pos, actions))
         self.map_split_top = ReviewSplitter(Qt.Horizontal, linked=True)
         self.map_split_top.addWidget(self.proj_plot)
         self.map_split_top.addWidget(self.vsection_plot)
@@ -101,6 +104,17 @@ class ReviewPlots:
             sp.setStretchFactor(0, MAP_SHARE[0])
             sp.setStretchFactor(1, MAP_SHARE[1])
         self.widget = self.map_split_v
+
+    def _legend_menu(self, position, actions):
+        item = self.legend_list.itemAt(position)
+        target = None if item is None else item.data(Qt.UserRole)
+        choices = () if target is None else actions(target)
+        if choices:
+            menu = QMenu(self.legend_list)
+            for title, action in choices:
+                menu.addAction(title, action)
+            menu.aboutToHide.connect(menu.deleteLater)
+            menu.popup(self.legend_list.viewport().mapToGlobal(position))
 
     def _map_click(self, event, click) -> None:
         if self.data.face is None:
@@ -197,7 +211,7 @@ class ReviewPlots:
         i, j = f.bins_i, f.bins_j
         g = self.data.gaps.get(self.data.focus) if self.data.focus is not None else None
         if g is not None:  # the chosen scan's d: its height minus the median of the others' (µm)
-            values, title, cmap = g.d * 1e3, f"{g.scan}: d (µm)", pg.colormap.get("CET-D1")
+            values, title, cmap = g.d * 1e3, f"{self.data.source_label(g.scan)}: d (µm)", pg.colormap.get("CET-D1")
             lim = float(np.nanpercentile(np.abs(values), 98)) if np.isfinite(values).any() else 1.0
             levels = (-max(lim, 1.0), max(lim, 1.0))
         else:  # how far the scans' heights lie apart in each bin (µm)
@@ -288,20 +302,26 @@ class ReviewPlots:
         if f is None:
             return
 
-        rows, unseen = legend_entries(f, self.data.drawn_gaps())
+        if self.data.legend is None:
+            rows, unseen = legend_entries(f, self.data.drawn_gaps())
+            title = datum_words(f, short=True)
+            tip = datum_words(f) + (".\nEach scan's number: the median over the bins of its radial difference "
+                                   "minus the median of the other scans' there." if f.surface == "cylinder" else
+                                   ".\nP is the mean of the scans' own planes, each fitted to its pick and weighted "
+                                   "by the range bins it covers. Each scan's number: the median over the bins of its "
+                                   "height minus the median of the other scans' heights there.")
+        else:
+            title, tip, rows = self.data.legend
+            unseen = ()
         bold = QFont(lst.font())
         bold.setBold(True)
-        head = QListWidgetItem(datum_words(f, short=True))  # short: the weights on hovering (the row never cut)
+        head = QListWidgetItem(title)
         head.setFlags(Qt.ItemIsEnabled)
         head.setForeground(QColor("#333333"))
-        head.setToolTip(datum_words(f) + (".\nEach scan's number: the median over the bins of its radial difference "
-                                          "minus the median of the other scans' there." if f.surface == "cylinder" else
-                                          ".\nP is the mean of the scans' own planes, each fitted to its pick and "
-                                          "weighted by the range bins it covers. Each scan's number: the median over the "
-                                          "bins of its height minus the median of the other scans' heights there."))
+        head.setToolTip(tip)
         lst.addItem(head)
         for e in rows:
-            text = f"{e.scan}  {e.short}" + (f"\n    {e.pairs} µm" if e.pairs else "")  # one to one: always shown
+            text = f"{e.label or e.scan}  {e.short}" + (f"\n    {e.pairs} µm" if e.pairs else "")  # one to one: always shown
             it = QListWidgetItem(_swatch(self.colour(e.scan)), text)
             it.setData(Qt.UserRole, e.scan)
             it.setToolTip(e.detail + ("\nClick again: every scan alike." if e.scan == self.data.focus else

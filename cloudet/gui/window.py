@@ -183,6 +183,7 @@ class ProjectWindow(QMainWindow):
         "measure": {
             "areas": {"left": ["measure_browser"], "right": ["measure_card"],
                       "bottom": ["measure_residuals", "measure_review", "measure_build", "measure_dimensions"]},
+            "splits": (("measure_residuals", "measure_review", Qt.Horizontal),),
             "sizes": {"measure_browser": (300, None), "measure_card": (300, None), "measure_residuals": (None, 220)},
         },
     }
@@ -229,6 +230,8 @@ class ProjectWindow(QMainWindow):
     def reset_layout(self) -> None:
         """Restore the active workspace’s default dock arrangement."""
         self.dock_layout.reset()
+        if self.workspace == "measure" and self.measure_page is not None:
+            self.measure_page.choose_stage(self.measure_page.stage)
 
     def showEvent(self, event):  # noqa: N802 (Qt)
         super().showEvent(event)
@@ -274,7 +277,8 @@ class ProjectWindow(QMainWindow):
             shown()
 
     def _update_workspace_menu(self, workspace):
-        self.view_controls.select(workspace)
+        available = self.measure_page.stage_panes() if workspace == "measure" and self.measure_page is not None else None
+        self.view_controls.select(workspace, available=available)
         editable = self.project_state.view.root is not None and not self.files.read_only
         self.rules_action.setEnabled(workspace == "register" and editable)
         self.rules_action.setToolTip("Available in the Register workspace." if workspace != "register" else "")

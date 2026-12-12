@@ -8,10 +8,11 @@ from scipy.spatial import ConvexHull
 from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.core.se3 import transform_rows
 from cloudet.data.face_acquisition import load_face_acquisition
-from cloudet.data.files import capture_reads, content_digest, project_reader, project_writer
+from cloudet.data.files import capture_reads, content_digest, json_digest, project_reader, project_writer
 from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import read_project_pose_snapshot
-from cloudet.measure.find_faces import placed_photo_points
+from cloudet.data.objects import Objects
+from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.measure.survey_solution import identify_adjustment
 from cloudet.register.assign import MarkPlane, assign_mark_planes
 from cloudet.register.object_edits import save_mark_assignments
@@ -80,9 +81,11 @@ def read_face_guides(root):
     with project_reader(root), capture_reads() as reads:
         snapshot = read_project_pose_snapshot(root)
         identity = identify_adjustment(root, "", snapshot.registration, reads).identity
-        return FaceGuides(placed_photo_points(root, snapshot),
-                          tuple(_mark_guides(root, snapshot.pose.transforms, reads)),
-                          load_face_acquisition(root, identity, listing=True))
+        objects = load_objects(root) or Objects()
+        inputs = AcquisitionInputs.read(root, snapshot, objects)
+        keys = {face.id: json_digest(inputs.for_face(face)) for _, face in objects.faces()}
+        return FaceGuides(inputs.photos, tuple(_mark_guides(root, snapshot.pose.transforms, reads)),
+                          load_face_acquisition(root, identity, listing=True, versions=keys))
 
 
 def assign_mark_guide(root, face_id, guide, expected_version):

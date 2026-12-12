@@ -5,6 +5,12 @@ from dataclasses import dataclass
 from cloudet.data.constants import (
     CIRCLE_PLANE_DEG,
     CIRCLE_PLANE_MM,
+    INSPECT_PATCH_FRACTION,
+    INSPECT_PATCH_HEIGHT_MM,
+    INSPECT_SCAN_FACES,
+    INSPECT_SCAN_OFFSET_MM,
+    INSPECT_SCAN_P,
+    INSPECT_SPLIT_SIGMA,
     PHOTO_NEAR_MM,
     PICK_ANGLE_MRAD,
     PICK_SAME_FACE_MM,
@@ -34,6 +40,12 @@ class RuleValues:
     review_suspect_mad_um: float = REVIEW_SUSPECT_MAD_UM
     pick_same_face_mm: float = PICK_SAME_FACE_MM
     pick_angle_mrad: float = PICK_ANGLE_MRAD
+    inspect_scan_offset_mm: float = INSPECT_SCAN_OFFSET_MM
+    inspect_scan_p: float = INSPECT_SCAN_P
+    inspect_scan_faces: int = INSPECT_SCAN_FACES
+    inspect_patch_fraction: float = INSPECT_PATCH_FRACTION
+    inspect_patch_height_mm: float = INSPECT_PATCH_HEIGHT_MM
+    inspect_split_sigma: float = INSPECT_SPLIT_SIGMA
     step_gap_mm: float = STEP_GAP_MM
     step_parallel_deg: float = STEP_PARALLEL_DEG
     step_plane_mm: float = STEP_PLANE_MM

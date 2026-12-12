@@ -39,6 +39,7 @@ class LegendEntry:
     detail: str
     warn: bool = False
     pairs: str = ""  # its one-to-one gaps to the other scans, short ("vs scan_2 −146 · vs scan_3 −125")
+    label: str = ""
 
 
 def legend_entries(face: Face, gaps) -> tuple[list[LegendEntry], list[str]]:

@@ -8,6 +8,8 @@ import pytest
 from cloudet.data.face_acquisition import load_face_acquisition
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
+from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.find_faces import find_faces, mark_links
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
@@ -86,3 +88,38 @@ def test_mark_link_uses_sticker_matches(tmp_path):
     linked, _ = mark_links(objects, (mark, replace(mark, plane_id=5, photo=())))
 
     assert linked == {"top": [mark]}
+
+
+def test_reassigning_photo_points_refuses_the_old_automatic_regions(tmp_path):
+    photogrammetry_search_project(tmp_path)
+    objects = load_objects(tmp_path)
+    face = objects.face("top")
+    face.sources.append(Source("pick", "first", region=np.arange(3)))
+    save_objects(tmp_path, objects)
+    photos = load_photogrammetry(tmp_path)
+    other = tuple(PhotoPoint(f"Other {point.name}", tuple(np.asarray(point.xyz) + (0, 0, 20)))
+                  for point in photos.points)
+    save_photogrammetry(tmp_path, PhotoSet([*photos.points, *other]))
+    assert find(tmp_path).faces["top"].scans == ("first", "second")
+
+    face.photo = tuple(point.name for point in other)
+    save_objects(tmp_path, objects)
+
+    _, current = measured_faces(tmp_path, "placed", load_objects(tmp_path))[0]
+    source, = current.sources
+    np.testing.assert_array_equal(source.region, np.arange(3))
+    notice = read_face_guides(tmp_path).acquired.faces["top"]
+    assert notice.stale and not notice.sources
+    saved = load_face_acquisition(tmp_path, "placed").faces["top"]
+    assert saved.inputs["photo_points"]["P1"] == [-45., -45., .28]
+
+
+def test_renaming_a_face_keeps_its_automatic_regions(tmp_path):
+    photogrammetry_search_project(tmp_path)
+    find(tmp_path)
+    objects = load_objects(tmp_path)
+    objects.face("top").name = "Renamed"
+    save_objects(tmp_path, objects)
+
+    _, current = measured_faces(tmp_path, "placed", load_objects(tmp_path))[0]
+    assert tuple(source.scan for source in current.sources) == ("first", "second")

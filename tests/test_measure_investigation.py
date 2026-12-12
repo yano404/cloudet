@@ -4,7 +4,6 @@ import json
 
 import pytest
 
-from cloudet.gui.measure.face_review import FaceReview
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.source_comparison import Investigation
@@ -32,17 +31,11 @@ def _with_register_reason(result_file, version):
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_saved_reason_offers_the_same_register_action(result_file, tmp_path, qtbot, version):
+def test_saved_reason_resolves_to_the_same_investigation(result_file, tmp_path, version):
     _with_register_reason(result_file, version)
-    sources = review_sources(load_active_survey(tmp_path), "front")
-    review = FaceReview()
-    qtbot.addWidget(review)
-    review.present("Front", sources, (), rules=None, can_edit=True)
-    review.table.selectRow(0)
+    source, = review_sources(load_active_survey(tmp_path), "front")
 
-    assert review.table.item(0, 7).text() == "Its alignment → Register"
-    with qtbot.waitSignal(review.open_scan, check_params_cb=lambda scan: scan == "scan"):
-        review.scan_button.click()
+    assert source.investigation is Investigation.REGISTER
 
 
 def test_reading_v1_leaves_the_saved_bytes_in_place(result_file, tmp_path):

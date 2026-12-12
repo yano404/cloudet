@@ -42,6 +42,7 @@ class OverlapCard:
         self._clouds = {}
         self.face_residuals = {}
         self.d2 = {}
+        self._review_pair = None
         self._summary = []
         self._details = []
         self._included = None
@@ -145,6 +146,8 @@ class OverlapCard:
 
     def show_look(self, look):
         """Show the ICP faces, then fill their table as measurements arrive."""
+        if self._review_pair != (look.source, look.target):
+            self._review_pair = None
         self.window.register_panes.discard_presentation(JobName.OVERLAP_RESIDUALS)
         if not self.same_look(look):
             self._clouds = {}
@@ -201,10 +204,23 @@ class OverlapCard:
                                 + (f" · RMS {found.rms_um:.0f} µm" if found.rms_um is not None else ""))
         self._face_share = int((self.look_labels >= 0).sum()) / max(count, 1)
 
+    def review_largest(self, pair):
+        """Request the largest local face difference after this overlap is measured."""
+        self._review_pair = pair
+
+    def _open_requested_face(self, look):
+        if self._review_pair != (look.source, look.target):
+            return
+        self._review_pair = None
+        differences = [(abs(values[0]), index) for index, values in self.d2.items() if values[0] is not None]
+        if differences:
+            self.positions.review_face(max(differences)[1], "joint")
+
     def _next_difference(self, look, index):
         if not self.is_current(look):
             return
         if index >= len(named_faces(look.found)):
+            self._open_requested_face(look)
             if index:
                 seconds = monotonic() - self._started
                 self.window.status(f"the faces' d from the ICP's 2 mm points: {index} faces in {seconds:.1f} s", workspace="register")

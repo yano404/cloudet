@@ -208,6 +208,16 @@ class Positions:
         """Show the scan's entry in Positions."""
         self.index.select_scan(scan_id)
 
+    def open_scan_review(self, scan):
+        """Select the widest overlap of this scan and review its largest face difference."""
+        row = max((row for row in self.rows if scan in row.pair and row.inliers), key=lambda item: item.inliers,
+                  default=None)
+        if row is None:
+            self.select_scan(scan)
+        else:
+            self.overlap_card.review_largest(row.pair)
+            self.select_overlap(row.pair)
+
     def current_pair(self):
         """Return the selected overlap, if any."""
         return self.index.current_pair()

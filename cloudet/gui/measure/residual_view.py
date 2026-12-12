@@ -1,89 +1,102 @@
-"""Display a single face-on map for the residuals of its saved scan sources."""
-
-import math
+"""Use the shared residual map and rectangle to refine a measured face."""
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QRectF
-from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
+from cloudet.core.residual_histogram import residual_histogram
+from cloudet.gui.common.button_colours import follow_button_colours
+from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, REGION_TIP, UNDO_REGION_TEXT, RegionOverlay, ResidualPlots
 
 
-COLOUR_PERCENTILE = 95  # A few large points should not flatten the residual colour range.
-MIN_COLOUR_SPAN_UM = 1.0  # Keep zero residuals in the middle of a visible scale.
+COLOUR_PERCENTILE = 95  # Keep a few extreme residuals from flattening the colour scale.
+MIN_COLOUR_SPAN_MM = 0.001  # Give even an exact fit a visible symmetric scale.
 
 
 class ResidualView(QWidget):
-    """Plot signed distances and outline the cells used to describe face uncertainty."""
+    """Show the current fit and return a rectangle without editing a project."""
+
+    fit_requested = Signal(tuple)
+    undo_requested = Signal()
 
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
         self.headline = QLabel()
         self.headline.setWordWrap(True)
+        self.headline.setTextFormat(Qt.PlainText)
         layout.addWidget(self.headline)
-        self.plot = pg.PlotWidget(background="w")
-        self.plot.setMinimumSize(0, 0)
-        self.plot.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
-        self.plot.setAspectLocked(True)
-        self.plot.setLabel("bottom", "u", units="mm")
-        self.plot.setLabel("left", "v", units="mm")
-        self.image = pg.ImageItem(axisOrder="col-major")
-        self.plot.addItem(self.image)
+        self.plots = ResidualPlots(self.select_region, None, MIN_COLOUR_SPAN_MM)
+        self.plot = self.plots.widget
+        self.regions = RegionOverlay(self.plots.map, self.select_region)
         self.highlight = pg.ScatterPlotItem(pxMode=True)
-        self.plot.addItem(self.highlight, ignoreBounds=True)
-        self.bar = pg.ColorBarItem(label="µm", colorMap=pg.colormap.get("CET-D1"), interactive=False)
-        self.bar.setImageItem(self.image, insert_in=self.plot.getPlotItem())
-        self.grid_lines = []
+        self.plots.map.addItem(self.highlight, ignoreBounds=True)
         layout.addWidget(self.plot, 1)
+
+        self.bounds = None
+        actions = QHBoxLayout()
+        self.fit_region = QPushButton(FIT_REGION_TEXT)
+        self.fit_region.setToolTip(REGION_TIP)
+        self.fit_region.clicked.connect(self._request_fit)
+        self.undo = QPushButton(UNDO_REGION_TEXT)
+        self.undo.clicked.connect(self.undo_requested.emit)
+        actions.addWidget(self.fit_region)
+        actions.addWidget(self.undo)
+        layout.addLayout(actions)
+        follow_button_colours(self, writes=(self.fit_region, self.undo))
+        self._editable = False
         self.clear()
 
-    def clear(self, message="Choose a face in Objects."):
-        """Describe why there is no residual map for the current choice."""
+    def clear(self, message="Choose a face to inspect."):
+        """Describe why there is no residual map for the selected face."""
         self.headline.setText(message)
+        self.plots.clear()
         self.highlight.clear()
-        self.plot.hide()
+        self.reset_region()
 
-    def present(self, title, residuals):
-        """Use the same plane and sign as the saved surface fit."""
-        values = residuals.mean_mm * MICROMETRES_PER_MILLIMETRE
+    def present(self, title, residuals, *, can_edit=True, undo_available=False):
+        """Use the same map, histogram and units as a Mark plane."""
+        values = residuals.mean_mm
         magnitudes = np.abs(values[np.isfinite(values)])
-        limit = MIN_COLOUR_SPAN_UM
-        if magnitudes.size:
-            limit = max(limit, float(np.percentile(magnitudes, COLOUR_PERCENTILE)))
-        u_edges, v_edges = residuals.u_edges_mm, residuals.v_edges_mm
-        self.image.setImage(values, autoLevels=False)
-        self.image.setRect(QRectF(u_edges[0], v_edges[0], u_edges[-1] - u_edges[0], v_edges[-1] - v_edges[0]))
-        self.bar.setLevels((-limit, limit))
-        self.bar.setVisible(residuals.has_scan_residuals)
-        self._outline_blocks(u_edges, v_edges, residuals.block_mm)
-        description = (f"distance from the fitted plane · {residuals.block_mm:g} mm grid"
-                       if residuals.has_scan_residuals else "photo points · no scan residuals")
-        self.headline.setText(f"{title} · {description}")
-        self.plot.show()
-        self.plot.autoRange()
+        span = max(MIN_COLOUR_SPAN_MM, float(np.percentile(magnitudes, COLOUR_PERCENTILE))) if len(magnitudes) else MIN_COLOUR_SPAN_MM
+        self.plots.draw_map({"mean": values, "u_edges": residuals.u_edges_mm, "v_edges": residuals.v_edges_mm,
+                             "vlim_mm": span}, title, keep_zoom=False)
+        histogram = residual_histogram(residuals.point_residuals_mm, threshold_mm=span) if residuals.has_scan_residuals else None
+        units = MICROMETRES_PER_MILLIMETRE
+        self.plots.draw_histogram(histogram, vlim_um=span * units, mad_um=0 if histogram is None else histogram["mad_mm"] * units,
+                                  scope="fit")
+        self.headline.setText(f"{title} · distance from the fitted plane · {REGION_TIP}")
+        self._editable = can_edit and residuals.has_scan_residuals
+        self.fit_region.setEnabled(self._editable and self.bounds is not None)
+        self.undo.setEnabled(can_edit and undo_available)
+
+    def select_region(self, u_start, u_end, v_start, v_end):
+        """Keep the selected rectangle in the map until it is applied."""
+        if self._editable:
+            self.bounds = (u_start, u_end, v_start, v_end)
+            self.regions.sync(self.bounds)
+            self.fit_region.setEnabled(True)
+
+    def reset_region(self):
+        """Discard the previous face's rectangle."""
+        self.bounds = None
+        self.regions.sync(None)
+        self.fit_region.setEnabled(False)
+
+    def _request_fit(self):
+        if self.bounds is not None:
+            self.fit_requested.emit(self.bounds)
 
     def highlight_points(self, region, photos):
-        """Mark the selected region and photo points in the residual chart."""
-        if region is None and not photos:
-            self.highlight.clear()
-        elif region is not None:
+        """Mark the selected source on the residual map."""
+        if region is not None:
             points, colour = region
             self.highlight.setData(pos=points.uv, size=4, brush=pg.mkBrush(colour), pen=None)
-        else:
+        elif photos:
             self.highlight.setData(spots=[{"pos": tuple(uv), "symbol": "o", "size": 9,
                                           "brush": pg.mkBrush(colour), "pen": pg.mkPen("w", width=1)}
                                          for uv, colour in photos])
-
-    def _outline_blocks(self, u_edges, v_edges, block_mm):
-        for line in self.grid_lines:
-            self.plot.removeItem(line)
-        self.grid_lines.clear()
-        for edges, angle in ((u_edges, 90), (v_edges, 0)):
-            first = math.ceil(edges[0] / block_mm)
-            last = math.floor(edges[-1] / block_mm)
-            for index in range(first, last + 1):
-                line = pg.InfiniteLine(index * block_mm, angle=angle, pen=pg.mkPen((75, 75, 75, 100)))
-                self.plot.addItem(line, ignoreBounds=True)
-                self.grid_lines.append(line)
+        else:
+            self.highlight.clear()

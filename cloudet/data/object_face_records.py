@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.face_decision_records import decision_attachments, decision_records, read_decisions
 from cloudet.data.files import content_digest
 from cloudet.data.object_faces import Face, PickAttachment, Source, validate_pick_indices
 
@@ -55,6 +57,9 @@ def face_to_record(face: Face, regions: dict) -> dict:
         record["assumed_error_mm"] = face.assumed_error_mm
     if face.excluded_photo:
         record["excluded_photo"] = list(face.excluded_photo)
+    decisions = decision_records(face.decisions, partial(source_to_record, regions=regions))
+    if decisions:
+        record["decisions"] = decisions
     return record
 
 
@@ -64,7 +69,15 @@ def measured_object_values(document):
     face_keys = ("id", "name", "direction", "photo", "excluded_photo", "sources", "assumed_error_mm")
 
     def projected_faces(faces):
-        return [{key: face[key] for key in face_keys if key in face} for face in faces]
+        out = []
+        for face in faces:
+            values = {key: face[key] for key in face_keys if key in face}
+            scopes = {key: value for key, value in face.get("decisions", {}).items()
+                      if key in ("excluded_scans", "excluded_regions", "scope", "scope_photo", "excluded_marks")}
+            if scopes:
+                values["decisions"] = scopes
+            out.append(values)
+        return out
 
     return {
         "objects": [{"id": owner["id"], "name": owner["name"], "faces": projected_faces(owner["faces"])}
@@ -122,16 +135,26 @@ def face_from_record(record: dict, base: Path | None, *, regions=None, listing=F
     excluded = record.get("excluded_photo", [])
     if not isinstance(excluded, list):
         raise ValueError(f"face {face_id}: excluded_photo must be an array")
-    sources = [source_from_record(source, base, f"face {face_id}", regions, listing=listing)
-               for source in record.get("sources") or ()]
+    def source_reader(source):
+        return source_from_record(source, base, f"face {face_id}", regions, listing=listing)
+
+    sources = [source_reader(source) for source in record.get("sources") or ()]
+    decisions = read_decisions(record.get("decisions", {}), source_reader)
     return Face(face_id, str(record["name"]), record.get("direction"), tuple(record.get("photo") or ()),
-                sources, dict(record.get("made") or {}), record.get("assumed_error_mm"), tuple(excluded))
+                sources, dict(record.get("made") or {}), record.get("assumed_error_mm"), tuple(excluded),
+                decisions)
+
+
+def face_source_records(record):
+    """Yield both assigned sources and attachments used by saved decisions."""
+    yield from record.get("sources") or ()
+    yield from decision_attachments(record.get("decisions", {}))
 
 
 def validate_face_attachments(record, base, seen):
     """Check Pick attachments off thread without allocating their vertex arrays."""
     where = f"face {record['id']}"
-    for source in record.get("sources") or ():
+    for source in face_source_records(record):
         if source.get("kind") != "pick" or source.get("region") is None:
             continue
         attachment = _attachment(source["region"])

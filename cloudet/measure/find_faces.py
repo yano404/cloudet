@@ -1,7 +1,7 @@
 """Find the scan parts of named faces without editing their manual sources."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -10,11 +10,10 @@ from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, save_fa
 from cloudet.data.files import capture_reads, project_reader, project_writer
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import load_objects
-from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
-from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
+from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.photogrammetry_seed import MIN_ACQUIRED_POINTS, photogrammetry_seed
 from cloudet.measure.pick_surface import collect_connected_surface, surface_crops
@@ -29,20 +28,10 @@ class _Inputs:
     solution: str
     transforms: dict
     settings: object
-    photos: dict
+    acquisition: AcquisitionInputs
     scans: tuple
     marks: tuple
     mark_indices: dict
-
-
-def placed_photo_points(root, snapshot):
-    """Read enabled photogrammetry points in the saved adjustment's frame."""
-    photos = load_photogrammetry(root)
-    similarity = (snapshot.registration.get("photogrammetry") or {}).get("similarity")
-    if photos is None or similarity is None:
-        return {}
-    adjusted = resolve_adjusted_photogrammetry(photos, snapshot, similarity)
-    return {name: point.placed_xyz for name, point in adjusted.points.items() if point.observation.use}
 
 
 def _read_inputs(root, records):
@@ -53,7 +42,7 @@ def _read_inputs(root, records):
     snapshot = read_project_pose_snapshot(root, scans=scans)
     solution = identify_adjustment(root, "", snapshot.registration, records).identity
     settings = load_settings(root)
-    photos = placed_photo_points(root, snapshot)
+    acquisition = AcquisitionInputs.read(root, snapshot, objects, settings)
     transforms = snapshot.pose.transforms
     placed = tuple(scan.id for scan in scans.enabled() if scan.id in transforms)
     marks = tuple(mark for mark in mark_planes(root, values=settings.rules) if mark.scan in transforms)
@@ -65,7 +54,7 @@ def _read_inputs(root, records):
         for scan, record in register_planes(root, plane_ids=records_by_scan, scans=scans)
         if (path := record.inliers.get(("plane", None))) is not None
     }
-    return _Inputs(objects, solution, transforms, settings, photos, placed, marks, indices)
+    return _Inputs(objects, solution, transforms, settings, acquisition, placed, marks, indices)
 
 
 def mark_links(objects, marks):
@@ -148,10 +137,10 @@ def _find_points(root, inputs, seed, crops, excluded_scans, cancelled):
 
 def _find_one(root, inputs, face, links, claims, crops, cancelled):
     marks = tuple(_mark_source(link) for link in links)
-    names = tuple(name for name in face.photo if name in inputs.photos and name not in face.excluded_photo)
+    names = tuple(name for name in face.photo if name in inputs.acquisition.photos and name not in face.excluded_photo)
     stickers = tuple(sorted({name for mark in links for name in mark.photo if name in face.photo}))
     try:
-        seed = photogrammetry_seed([inputs.photos[name] for name in names])
+        seed = photogrammetry_seed([inputs.acquisition.photos[name] for name in names])
     except InvalidMeasurement as error:
         reason = str(error) if not marks else ""
         return AcquiredFace(marks, reason, stickers, names)
@@ -185,6 +174,7 @@ def find_faces(root, *, cancelled, progress, found=None):
             return None
         try:
             result = _find_one(root, inputs, face, links[face.id], claims, crops, cancelled)
+            result = replace(result, inputs=inputs.acquisition.for_face(face))
         except InterruptedError:
             if cancelled():
                 return None

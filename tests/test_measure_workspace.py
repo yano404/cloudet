@@ -143,8 +143,7 @@ def test_view_menu_follows_the_workspace(measuring):
     def enabled():
         return {name for name, action in window.view_controls.actions.items() if action.isEnabled()}
 
-    measure_panes = {"measure_browser", "measure_card", "measure_residuals", "measure_review",
-                     "measure_build", "measure_dimensions"}
+    measure_panes = {"measure_browser", "measure_card"}
     assert enabled() == measure_panes
     window.set_workspace("mark")
     assert enabled() == {"mark_browser", "mark_face", "mark_markers"}

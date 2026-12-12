@@ -12,29 +12,11 @@ from typing import Mapping
 
 import numpy as np
 
-from cloudet.core.plane import mad_sigma
+from cloudet.core.residual_histogram import residual_histogram
 from cloudet.core.residual_maps import residual_uv_map
 from cloudet.data.schema import plane_from_json
 
-__all__ = ["face_samples", "plane_uv_data", "residual_hist_from_r"]
-
-
-def residual_hist_from_r(r: np.ndarray, *, threshold_mm: float, mad_mm: float | None = None) -> dict | None:
-    """Histogram of residuals ``r`` in ±``threshold_mm`` (81 bins), with the MAD σ and the count outside."""
-    r = np.asarray(r, dtype=np.float64)
-    if r.size == 0:
-        return None
-    thr = max(float(threshold_mm), 1e-4)
-    counts, edges = np.histogram(r, bins=81, range=(-thr, thr))
-    mad = float(mad_sigma(r)) if mad_mm is None else float(mad_mm)
-    return {
-        "counts": counts,
-        "edges_mm": edges,
-        "mad_mm": mad,
-        "threshold_mm": thr,
-        "n_used": int(r.size),
-        "n_outside": int(np.count_nonzero(np.abs(r) > thr)),
-    }
+__all__ = ["face_samples", "plane_uv_data"]
 
 
 def _local_idx(n: int, mask: np.ndarray | None) -> np.ndarray:
@@ -86,7 +68,7 @@ def plane_uv_data(
             "basis": "minrect",
         },
         "uv_local_idx": _local_idx(len(pts), mask),
-        "residual_hist": residual_hist_from_r(uv["r"], threshold_mm=float(vlim_mm),
+        "residual_hist": residual_histogram(uv["r"], threshold_mm=float(vlim_mm),
                                               mad_mm=float(plane_entry["mad_sigma_mm"])),
     }
 
@@ -120,5 +102,5 @@ def region_samples(samples, bounds, threshold_mm):
     u, v = samples["u"], samples["v"]
     inside = (u >= u_min) & (u <= u_max) & (v >= v_min) & (v <= v_max)
     indices = np.asarray(samples["local_idx"][inside], dtype=np.int64)
-    histogram = residual_hist_from_r(samples["r"][inside], threshold_mm=threshold_mm)
+    histogram = residual_histogram(samples["r"][inside], threshold_mm=threshold_mm)
     return indices, histogram

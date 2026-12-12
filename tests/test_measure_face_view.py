@@ -60,7 +60,7 @@ def test_residual_map_shows_the_saved_fit(fitted, qtbot):
     page = window.measure_page
     page.stages.buttons[MeasureStage.INSPECT].click()
     view = page.faces.residuals
-    qtbot.waitUntil(view.plot.isVisible)
+    qtbot.waitUntil(lambda: view.plot.isVisible() and page.faces.map is not None)
 
     assert "distance from the fitted plane" in view.headline.text()
 
@@ -70,10 +70,14 @@ def test_short_click_on_a_measured_face_selects_its_row(fitted, qtbot):
     page = window.measure_page
     page.browser.tree.clearSelection()
     page.browser.tree.setCurrentItem(None)
+    qtbot.waitUntil(lambda: page.inspection.ready and page.face_search.reads.worker is None
+                    and page.placed.reads.worker is None and any(
+                        target.key == "front" for target in page.placed.content.targets))
     target = next(target for target in page.placed.content.targets if target.key == "front")
     canvas = window.view3d.plotter
     centre = np.asarray(target.points).mean(axis=0)
     canvas.camera_position = [tuple(centre + (0., 0., 400.)), tuple(centre), (0., 1., 0.)]
+    canvas.reset_camera_clipping_range()
     canvas.renderer.SetWorldPoint(*centre, 1.)
     canvas.renderer.WorldToDisplay()
     x, y, _ = canvas.renderer.GetDisplayPoint()
@@ -85,19 +89,27 @@ def test_short_click_on_a_measured_face_selects_its_row(fitted, qtbot):
     qtbot.waitUntil(lambda: page.browser.tree.currentItem() is page.browser.items["face", "front"])
 
 
+def show_review(details, qtbot):
+    """Open the linked plots and wait for their legend."""
+    details.open_review()
+    review = details.review
+    qtbot.waitUntil(lambda: review.legend is not None)
+    return review
+
+
 def test_review_source_stays_selected_when_returning_from_register(fitted, qtbot):
     window, _, _ = fitted
     details = window.measure_page.faces
-    details.card.review.click()
-    details.review.table.selectRow(0)
-    source, _ = details.review.highlighted()
+    review = show_review(details, qtbot)
+    review.view.choose("source 0")
+    source, _ = review.highlighted()
 
-    details.review.scan_button.click()
+    dict(review.commands("source 0"))["Open in Register"]()
     assert window.workspace == "register"
     window.set_workspace("measure")
-    qtbot.waitUntil(lambda: details.record is not None)
+    qtbot.waitUntil(lambda: review.legend is not None)
 
-    assert details.review.highlighted()[0].comparison.label == source.comparison.label
+    assert review.highlighted()[0].comparison.label == source.comparison.label
 
 
 def test_assumed_error_is_saved_in_the_result(fitted, qtbot, monkeypatch):
@@ -258,19 +270,17 @@ def test_a_delayed_fit_does_not_replace_the_new_solution(tmp_path, qtbot, monkey
 def test_review_marks_the_scan_support(fitted, qtbot):
     window, _, _ = fitted
     page = window.measure_page
-    page.faces.card.review.click()
-    page.faces.review.table.selectRow(0)
+    review = show_review(page.faces, qtbot)
+    review.view.choose("source 0")
     qtbot.waitUntil(lambda: bool(page.placed.content.clouds))
 
     assert len(page.faces.residuals.highlight.points()) == len(page.placed.content.clouds[0].points)
 
 
-def test_review_opens_the_source_in_positions(fitted):
+def test_review_opens_the_source_in_positions(fitted, qtbot):
     window, _, _ = fitted
-    faces = window.measure_page.faces
-    faces.card.review.click()
-    faces.review.table.selectRow(0)
-    faces.review.scan_button.click()
+    review = show_review(window.measure_page.faces, qtbot)
+    dict(review.commands("source 0"))["Open in Register"]()
 
     assert window.register_panes.scans_tab.tree.currentItem().data(0, Qt.UserRole) == ("scan", "scan")
 
@@ -278,12 +288,11 @@ def test_review_opens_the_source_in_positions(fitted):
 @pytest.mark.parametrize("fitted", [True], indirect=True)
 def test_excluding_a_photo_point_preserves_its_assignment(fitted, qtbot):
     window, root, _ = fitted
-    review = window.measure_page.faces.review
-    window.measure_page.faces.card.review.click()
-    point = review.table.item(2, 0).text().strip()
+    review = show_review(window.measure_page.faces, qtbot)
+    record = load_active_survey(root)
+    point = record.body["comparisons"]["front"][1]["points"][0]["name"]
     assigned = load_objects(root).face("front").photo
-    review.table.selectRow(2)
-    review.photo_button.click()
+    dict(review.commands(f"photogrammetry {point}"))["Exclude from this face"]()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
     face = load_objects(root).face("front")
@@ -291,11 +300,42 @@ def test_excluding_a_photo_point_preserves_its_assignment(fitted, qtbot):
 
 
 @pytest.mark.parametrize("fitted", [True], indirect=True)
-def test_review_shows_the_saved_photo_point_test(fitted):
+def test_review_shows_the_saved_photo_point_test(fitted, qtbot):
     window, root, _ = fitted
-    review = window.measure_page.faces.review
-    window.measure_page.faces.card.review.click()
+    review = show_review(window.measure_page.faces, qtbot)
     record = load_active_survey(root)
-    first_point = record.body["comparisons"]["front"][1]["points"][0]
+    point = record.body["comparisons"]["front"][1]["points"][0]
+    row = next(review.legend.item(index) for index in range(review.legend.count())
+               if review.legend.item(index).data(Qt.UserRole) == f"photogrammetry {point['name']}")
 
-    assert review.table.item(2, 6).text() == f"● {first_point['p']:.2g}"
+    assert f"p {point['p']:.3g}" in row.text()
+
+
+@pytest.fixture
+def inspected_region(fitted, qtbot):
+    window, root, _ = fitted
+    page = window.measure_page
+    page.choose_stage(MeasureStage.INSPECT)
+    qtbot.waitUntil(lambda: page.faces.map is not None and page.inspection.ready)
+    qtbot.waitUntil(lambda: page.object_reads.worker is None)
+    view = page.faces.residuals
+    view.select_region(-200., 0., -200., 200.)
+    view.fit_region.click()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+    return root, page
+
+
+def test_fitting_a_marked_region_keeps_the_face_id(inspected_region):
+    root, _ = inspected_region
+    face = load_objects(root).face("front")
+    region, = face.decisions.scope
+    assert 0 < len(region.region) < len(face.sources[0].region)
+
+
+def test_undo_restores_the_fit_scope(inspected_region, qtbot):
+    root, page = inspected_region
+    qtbot.waitUntil(lambda: page.object_reads.worker is None and page.faces.residuals.undo.isEnabled())
+    page.faces.residuals.undo.click()
+    qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
+
+    assert load_objects(root).face("front").decisions.scope is None

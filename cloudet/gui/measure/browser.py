@@ -38,7 +38,7 @@ class MeasureBrowser(QTabWidget):
         self.source_order = source_order
         self.items = {}
         page = QWidget()
-        layout = QVBoxLayout(page)
+        layout = self.objects_layout = QVBoxLayout(page)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["object › face › source", "flag"])
         header = self.tree.header()
@@ -52,10 +52,12 @@ class MeasureBrowser(QTabWidget):
         self.notice.hide()
         layout.addWidget(self.notice)
         layout.addWidget(self.tree, 1)
-        actions = QHBoxLayout()
+        self.actions = QWidget()
+        actions = QHBoxLayout(self.actions)
+        actions.setContentsMargins(0, 0, 0, 0)
         self.new_object = self._action("New object…", actions)
         self.move = self._action("Move to face…", actions)
-        layout.addLayout(actions)
+        layout.addWidget(self.actions)
         self.card = QLabel("")
         self.card.setObjectName("card")
         self.card.setTextFormat(Qt.PlainText)
@@ -72,6 +74,18 @@ class MeasureBrowser(QTabWidget):
         action.setEnabled(False)
         layout.addWidget(action, 1)
         return action
+
+    def mount_inspection(self, panel):
+        """Allow the Inspect list to occupy the catalog's space."""
+        self.inspection = panel
+        self.objects_layout.addWidget(panel, 1)
+
+    def show_inspection(self, active):
+        """Use the catalog in Faces and Build, and the issue list in Inspect."""
+        self.tree.setVisible(not active)
+        self.actions.setVisible(not active)
+        self.card.setVisible(not active and bool(self.card.text()))
+        self.inspection.setVisible(active)
 
     def fill(self, objects):
         """Show objects, unassigned faces and one row per saved source."""
@@ -123,7 +137,7 @@ class MeasureBrowser(QTabWidget):
     def show_card(self, text):
         """Show the selected row's short description."""
         self.card.setText(text)
-        self.card.setVisible(bool(text))
+        self.card.setVisible(bool(text) and self.tree.isVisible())
 
     def show_notice(self, text):
         """Keep an object read failure visible while the viewport reads scans."""
@@ -167,12 +181,19 @@ class MeasureBrowser(QTabWidget):
         item.setForeground(1, test_colour("suspect" if text == "⚠" else "ok"))
 
 
-    def show_acquisition(self, objects, result, photo_available, record):
+    def show_acquisition(self, objects, result, photo_available, record, approved):
         """Show acquired scan counts and explain why an empty face was not found."""
         for _, face in objects.faces():
             item = self.items["face", face.id]
+            if face.id in approved:
+                item.setText(1, "checked")
+                continue
             found = result(face.id)
             fit = record.face(face.id) if record is not None and record.is_current else None
+            if found is not None and found.stale:
+                item.setText(1, "not found")
+                item.setToolTip(1, found.reason)
+                continue
             if fit is not None and fit.plane is not None and "⚠" in item.text(1):
                 continue
             scans = {source.scan for source in face.sources}

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, UNDO_REGION_TEXT
 from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.gui.mark.face_map_cache import FaceMapSettings
 from cloudet.gui.mark.face_markers import FaceMarkers
@@ -69,12 +70,12 @@ class FaceControls:
         self.fit_marker = _button("Fit marker", "Press, then click near a marker centre on the map. Esc cancels.",
                                   face.toggle_marker_fit)
         self.fit_marker.setCheckable(True)
-        self.fit_plane = _button("Fit plane in region", "Replace the current fit with a fit of the points in the region.",
+        self.fit_plane = _button(FIT_REGION_TEXT, "Replace the current fit with a fit of the points in the region.",
                                  face.fit_region_plane)
         self.fit_region = _button("Fit marker in region", "Fit the marker rim using only points in the selected region.",
                                   face.fit_region_marker)
         self.clear = _button("Clear region", "Clear the selected region.", face.clear_region_command)
-        self.undo = _button("Undo plane in region", "Restore the previous fit of this plane.",
+        self.undo = _button(UNDO_REGION_TEXT, "Restore the previous fit of this plane.",
                             face.undo_region_plane)
         QShortcut(QKeySequence(Qt.Key_Escape), dock, lambda: self.fit_marker.setChecked(False),
                   context=Qt.WidgetWithChildrenShortcut)

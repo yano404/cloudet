@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import re
 
-from cloudet.data.files import project_writer, write_npy_atomic
+from cloudet.data.files import json_digest, project_writer, write_npy_atomic
 from cloudet.data.object_face_records import source_from_record, source_to_record
 from cloudet.data.object_faces import Source
 from cloudet.data.records import RecordFormat, read_record, write_record
@@ -22,6 +22,8 @@ class AcquiredFace:
     reason: str = ""
     sticker_names: tuple[str, ...] = ()
     photo_names: tuple[str, ...] = ()
+    inputs: dict = field(default_factory=dict)
+    stale: bool = False
 
     @property
     def scans(self):
@@ -45,7 +47,7 @@ def face_acquisition_path(root, solution):
     return Path(root) / "objects" / "measure_results" / solution / "face_acquisition.json"
 
 
-def load_face_acquisition(root, solution, *, listing=False):
+def load_face_acquisition(root, solution, *, listing=False, only=None, versions=None):
     """Read a result and all referenced regions from one saved index."""
     path = face_acquisition_path(root, solution)
     try:
@@ -54,14 +56,20 @@ def load_face_acquisition(root, solution, *, listing=False):
         return None
     if body["solution"] != solution:
         raise ValueError("face acquisition belongs to another adjustment")
-    faces = {
-        identity: AcquiredFace(
-            tuple(source_from_record(row, path.parent, f"face {identity}", listing=listing)
-                  for row in value["sources"]),
+    faces = {}
+    for identity, value in body["faces"].items():
+        if only is not None and identity != only:
+            continue
+        inputs = value.get("inputs")
+        if versions is not None and (not isinstance(inputs, dict) or versions.get(identity) != json_digest(inputs)):
+            if listing and identity in versions:
+                faces[identity] = AcquiredFace(reason="not found · find again after inputs changed", stale=True)
+            continue
+        faces[identity] = AcquiredFace(
+            tuple(source_from_record(row, path.parent, f"face {identity}", listing=listing) for row in value["sources"]),
             value["reason"], tuple(value["stickers"]), tuple(value["photogrammetry"]),
+            inputs if isinstance(inputs, dict) else {},
         )
-        for identity, value in body["faces"].items()
-    }
     return FaceAcquisition(solution, faces, tuple(body["notices"]))
 
 
@@ -73,7 +81,8 @@ def save_face_acquisition(root, acquisition):
         "solution": acquisition.solution,
         "faces": {
             identity: {"sources": [source_to_record(source, regions) for source in face.sources],
-                       "reason": face.reason, "stickers": face.sticker_names, "photogrammetry": face.photo_names}
+                       "reason": face.reason, "stickers": face.sticker_names, "photogrammetry": face.photo_names,
+                       "inputs": face.inputs}
             for identity, face in acquisition.faces.items()
         },
         "notices": acquisition.notices,

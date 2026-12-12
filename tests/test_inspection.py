@@ -1,0 +1,123 @@
+"""Inspection flags use saved differences and manual choices use original vertices."""
+
+import numpy as np
+import pytest
+
+from cloudet.data.face_decisions import FaceExclusion
+from cloudet.data.object_storage import load_objects, objects_version
+from cloudet.data.rules import RuleValues
+from cloudet.measure.face_inputs import measured_faces
+from cloudet.measure.face_point_rows import rectangle_contains
+from cloudet.measure.face_residuals import FaceResiduals
+from cloudet.measure.inspection import InspectionIssue, IssueKind, group_scan_issues, inspect_faces, residual_patches, scan_issues
+from cloudet.measure.inspection_edits import accept_face, change_inspection, exclude_scan, fit_in_region, separate_face
+from cloudet.measure.measure_records import RecordedSurvey, load_active_survey
+from cloudet.measure.survey_solution import SurveySolution
+from cloudet.measure.survey_workflow import run_survey
+from survey_testbed import fixed_adjustment, picked_project
+
+
+@pytest.mark.parametrize("difference,p,flagged", [(0.12, .01, True), (0.10, .01, False), (0.2, .05, False)])
+def test_scan_offset_requires_both_thresholds(difference, p, flagged):
+    result = RecordedSurvey(SurveySolution("solution", None), {
+        "faces": {"face": {"sources": [{"scan": "scan"}]}},
+        "comparisons": {"face": [{"label": "scan", "position_p": p, "difference_mm": difference,
+                                  "investigation": None}]},
+    }, ())
+
+    assert bool(scan_issues(result, "face", RuleValues())) is flagged
+
+
+def test_repeated_scan_offsets_form_one_registration_issue():
+    issues = tuple(InspectionIssue(IssueKind.SCAN, (face,), "scan", .18, .01) for face in ("top", "left", "right"))
+
+    issue, = group_scan_issues(issues, 3)
+
+    assert issue.kind is IssueKind.REPEATED
+    assert issue.faces == ("top", "left", "right")
+
+
+def test_disconnected_bins_do_not_make_a_patch():
+    values = np.zeros((10, 10))
+    values[2:5, 2:4] = 0.07
+    values[0, 0] = 0.11
+    edges = np.arange(11)
+    residuals = FaceResiduals(values, edges, edges, 50., {}, {}, True, values.ravel())
+
+    patch, = residual_patches(residuals, RuleValues())
+
+    assert patch.fraction == 0.06
+    assert patch.contains(np.array([[2.5, 2.5], [0.5, 0.5]])).tolist() == [True, False]
+
+
+@pytest.fixture
+def fitted_project(tmp_path):
+    picked_project(tmp_path)
+    run_survey(tmp_path)
+    return tmp_path
+
+
+def test_fitting_the_rectangle_saves_a_scope_in_original_vertices(fitted_project):
+    root = fitted_project
+    record = load_active_survey(root)
+    fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
+                  expected_version=objects_version(root))
+
+    objects = load_objects(root)
+    source = objects.face("front").picks()[0]
+    scope = objects.face("front").decisions.scope[0]
+    effective = measured_faces(root, record.solution.identity, objects)[0][1].picks()[0]
+    assert len(source.region) == 2500
+    assert 0 < len(scope.region) < 2500
+    np.testing.assert_array_equal(effective.region, scope.region)
+
+
+def test_undo_scope_restores_the_previous_vertices(fitted_project):
+    root = fitted_project
+    record = load_active_survey(root)
+    edit = fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
+                         expected_version=objects_version(root))
+
+    change_inspection(root, "front", lambda _: edit.previous, expected_version=objects_version(root))
+
+    effective = measured_faces(root, record.solution.identity, load_objects(root))[0][1]
+    np.testing.assert_array_equal(effective.picks()[0].region, np.arange(2500))
+
+
+def test_excluding_a_scan_records_the_observed_difference(fitted_project):
+    root = fitted_project
+    reason = FaceExclusion("scan off", .21, .004)
+
+    exclude_scan(root, "front", "scan", reason, expected_version=objects_version(root))
+
+    objects = load_objects(root)
+    assert objects.face("front").decisions.excluded_scans == {"scan": reason}
+    assert not measured_faces(root, "scan-scan", objects)[0][1].sources
+
+
+def test_separating_a_face_does_not_keep_shared_vertices(fitted_project):
+    root = fitted_project
+    record = load_active_survey(root)
+    edit = separate_face(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
+                         expected_version=objects_version(root))
+
+    objects = load_objects(root)
+    sibling = objects.face(edit.created)
+    old, new = (face.picks()[0].region for _, face in measured_faces(root, record.solution.identity, objects))
+    assert sibling.decisions.split_from == "front"
+    assert not np.intersect1d(old, new).size
+    np.testing.assert_array_equal(np.union1d(old, new), np.arange(2500))
+
+
+def test_approval_applies_only_to_its_saved_adjustment(fitted_project):
+    root = fitted_project
+    record = load_active_survey(root)
+    accept_face(root, "front", record, expected_version=objects_version(root))
+    current = load_active_survey(root)
+    assert inspect_faces(root, current, RuleValues(), cancelled=lambda: False).approved == {"front"}
+
+    fixed_adjustment(root, "other")
+    run_survey(root)
+
+    current = load_active_survey(root)
+    assert not inspect_faces(root, current, RuleValues(), cancelled=lambda: False).approved

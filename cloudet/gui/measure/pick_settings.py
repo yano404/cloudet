@@ -1,6 +1,6 @@
-"""The settings that decide whether a Pick belongs to an existing face."""
+"""Edit the rules for finding faces and deciding when they need inspection."""
 
-from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget
 
 from cloudet.data.rules import RuleValues
 from cloudet.gui.common.button_colours import follow_button_colours
@@ -8,20 +8,33 @@ from cloudet.gui.common.settings_draft import SettingsDraft
 
 
 class PickSettings(QWidget):
-    """Edit the two face routing tolerances using the shared settings draft."""
+    """Use the shared settings draft for the Measure rules."""
 
-    def __init__(self, window):
+    def __init__(self, window, changed=None):
         super().__init__()
         self.window = window
+        self.changed = changed
         self.draft = SettingsDraft()
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.fields = {}
-        for name, label, suffix in (("pick_same_face_mm", "Same face within", " mm"),
-                                    ("pick_angle_mrad", "Same angle within", " mrad")):
-            value = QDoubleSpinBox()
-            value.setDecimals(3)
-            value.setMaximum(999.)
+        for name, label, suffix, upper in (
+            ("pick_same_face_mm", "Same face within", " mm", 999.),
+            ("pick_angle_mrad", "Same angle within", " mrad", 999.),
+            ("inspect_scan_offset_mm", "Inspect a scan if its difference exceeds", " mm", 999.),
+            ("inspect_scan_p", "and its probability is below", "", 1.),
+            ("inspect_scan_faces", "Open Register when a scan is off on at least", " faces", 999),
+            ("inspect_patch_fraction", "Inspect a patch if its fraction exceeds", "", 1.),
+            ("inspect_patch_height_mm", "and its height exceeds", " mm", 999.),
+            ("inspect_split_sigma", "Separate if position and tilt both exceed", " σ", 999.),
+        ):
+            if isinstance(upper, int):
+                value = QSpinBox()
+                value.setMinimum(1)
+            else:
+                value = QDoubleSpinBox()
+                value.setDecimals(3)
+            value.setMaximum(upper)
             value.setSuffix(suffix)
             value.setToolTip(f"Default {getattr(RuleValues(), name):g}{suffix}")
             value.valueChanged.connect(self._changed)
@@ -68,11 +81,13 @@ class PickSettings(QWidget):
             widget.setEnabled(editable)
 
     def save(self):
-        """Save only Pick's edited values and use them for subsequent Picks."""
+        """Save only the edited Measure rules."""
         self.window.files.require_editable()
         changes = self.draft.changes(self._values())
         if changes:
             saved = self.window.files.save_settings_patch(self.draft.saved, changes)
             self.window.files.publish_settings(saved)
             self.load(saved)
-            self.window.status("Pick settings applied.", workspace="measure")
+            if self.changed is not None:
+                self.changed()
+            self.window.status("Measure settings applied.", workspace="measure")
