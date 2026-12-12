@@ -328,7 +328,7 @@ def check_open_name_rules(qtbot, w, answer):
     assert any(p.child(i).text(0) == "Touch face"
                for p in (dialog.tree.topLevelItem(row) for row in range(dialog.tree.topLevelItemCount()))
                for i in range(p.childCount()))
-    objects.edit("move photo", ("ZBOXL11",), "Touch_face")
+    objects.actions.edit("move photo", ("ZBOXL11",), "Touch_face")
     settle_window(qtbot, w)
     assert any(dialog.preview_table.item(i, 1).text().endswith(" › Touch face")
                for i in range(dialog.preview_table.rowCount()))
