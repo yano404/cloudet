@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPointF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRect, Qt, Signal
+from PySide6.QtWidgets import QRubberBand
 
 from .scene_content import PickTarget
 
@@ -13,25 +14,40 @@ CLICK_MOVEMENT_PIXELS = 4
 MARK_RADIUS_PIXELS = 10
 
 
+def region_modifier(modifiers):
+    """Recognize the selection modifier used for rectangles in plots and 3D."""
+    return bool(modifiers & (Qt.ControlModifier | Qt.MetaModifier))
+
+
 class MarkSelection(QObject):
     """Let VTK handle all pointer events before delivering a completed click."""
 
     clicked = Signal(QPointF, object, object)
+    region = Signal(QRect, object)
 
-    def __init__(self, plotter, current_target, on_click):
+    def __init__(self, plotter, current_target, on_click, on_region=None):
         super().__init__(plotter)
         self.current_target = current_target
         self._press = None
+        self._rectangle = None
+        self._rubber = None
         # VTK must finish the release before a selection can replace its actors.
         self.clicked.connect(on_click, Qt.QueuedConnection)
+        if on_region is not None:
+            self.region.connect(on_region, Qt.QueuedConnection)
         plotter.installEventFilter(self)
 
     def cancel(self):
         """Forget any pointer gesture begun on an earlier set of marks."""
         self._press = None
+        self._rectangle = None
+        if self._rubber is not None:
+            self._rubber.hide()
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         kind = event.type()
+        if self._select_rectangle(watched, event):
+            return True
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
             target = self.current_target()
             button = event.button()
@@ -49,6 +65,56 @@ class MarkSelection(QObject):
                 self.clicked.emit(event.position(), press[1], press[2])
         return super().eventFilter(watched, event)
 
+    def _select_rectangle(self, watched, event):
+        kind = event.type()
+        if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton and region_modifier(event.modifiers()):
+            focus = self.current_target()
+            if focus is not None and getattr(focus, "on_region", None) is not None:
+                self._rectangle = (event.position(), focus)
+                return True
+        if self._rectangle is None:
+            return False
+        anchor, focus = self._rectangle
+        if kind == QEvent.MouseMove:
+            if self._rubber is None:
+                self._rubber = QRubberBand(QRubberBand.Rectangle, watched)
+            self._rubber.setGeometry(QRect(anchor.toPoint(), event.position().toPoint()).normalized())
+            self._rubber.show()
+            return True
+        if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+            bounds = QRect(anchor.toPoint(), event.position().toPoint()).normalized()
+            self.cancel()
+            if (event.position() - anchor).manhattanLength() > CLICK_MOVEMENT_PIXELS:
+                self.region.emit(bounds, focus)
+            else:
+                self.clicked.emit(event.position(), focus, Qt.LeftButton)
+            return True
+        return False
+
+
+def _projected_marks(positions, projection, size):
+    clip = positions @ projection[:, :3].T + projection[:, 3]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        device = clip[:, :3] / clip[:, 3, None]
+    visible = (clip[:, 3] > 0) & (np.abs(device[:, 2]) <= 1)
+    screen = (device[:, :2] * [1, -1] + 1) * (np.asarray(size) / 2)
+    return screen, visible, device[:, 2]
+
+
+def marks_in_rectangle(marks, projection, size, bounds):
+    """Find the visible, selectable marks inside a completed screen rectangle."""
+    left, top, right, bottom = bounds
+    selected = []
+    for mark in marks:
+        if not mark.region_selectable:
+            continue
+        screen, visible, _ = _projected_marks(np.asarray(mark.points).reshape(-1, 3), projection, size)
+        inside = ((screen[:, 0] >= left) & (screen[:, 0] <= right) &
+                  (screen[:, 1] >= top) & (screen[:, 1] <= bottom))
+        if np.any(visible & inside):
+            selected.append(mark.key)
+    return tuple(dict.fromkeys(selected))
+
 
 def nearest_mark(marks, projection, size, pointer):
     """Find a projected mark within reach, ordered by priority, distance and depth."""
@@ -58,14 +124,9 @@ def nearest_mark(marks, projection, size, pointer):
         positions = np.asarray(target.points, float).reshape(-1, 3)
         if not len(positions):
             continue
-        clip = positions @ projection[:, :3].T + projection[:, 3]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            device = clip[:, :3] / clip[:, 3, None]
-        visible = (clip[:, 3] > 0) & (np.abs(device[:, 2]) <= 1)
-        screen = (device[:, :2] * [1, -1] + 1) * (np.asarray(size) / 2)
+        screen, visible, depths = _projected_marks(positions, projection, size)
         offset = screen - pointer
         distances = np.where(visible, np.sum(offset ** 2, axis=1), np.inf)
-        depths = device[:, 2]
         if target.connected and len(positions) > 1:
             between, between_depths = _distance_to_segments(screen, offset, visible, depths)
             distances = np.concatenate((distances, between))

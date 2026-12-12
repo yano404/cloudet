@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.files import file_digest as digest_file
+from cloudet.data.files import FileVersion, file_digest as digest_file
 from cloudet.data.files import project_writer
 from cloudet.data.records import edit_timestamp
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photo_tables import parse_photogrammetry_text, photo_point_from_cells, photo_use, photogrammetry_warnings
-from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, save_photogrammetry
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_rows", "check_rows", "file_digest",
            "load_point_edits", "point_rows", "read_points_text", "save_point_table"]
@@ -174,3 +174,22 @@ def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, b
             raise TableChangedMeanwhile("registration/photogrammetry.json changed since the table was read (saved from "
                                         "another window or the CLI?): nothing was written; read it again")
         return save_photogrammetry(root, points, edits=load_point_edits(root) + list(edits))
+
+
+def set_point_use(root, values, *, expected_version):
+    """Save point inclusion and return the previous values and the resulting file version."""
+    path = photogrammetry_path(root)
+    with project_writer(root):
+        version = FileVersion.from_stat(path.stat()) if path.is_file() else None
+        if version is None or version != expected_version:
+            raise TableChangedMeanwhile("The photogrammetry points changed. Select the points again.")
+        base = load_photogrammetry(root)
+        previous = {point.name: point.use for point in base.points if point.name in values}
+        if previous.keys() != values.keys():
+            raise TableChangedMeanwhile("A selected photogrammetry point was removed.")
+        if previous != values:
+            points = [replace(point, use=values[point.name]) if point.name in values else point
+                      for point in base.points]
+            changed, edits = apply_rows(base, [], points, why="set use by hand")
+            save_photogrammetry(root, changed, edits=load_point_edits(root) + edits)
+        return previous, FileVersion.from_stat(path.stat())

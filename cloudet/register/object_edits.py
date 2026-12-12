@@ -7,13 +7,12 @@ from cloudet.data.files import project_writer
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects
+from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.records import edit_timestamp
 
 
 def apply_marker_rows(root, rows, *, at=None):
     """Fill only still-empty rows with the destinations accepted in the preview."""
-    from cloudet.data.photogrammetry import load_photogrammetry
-
     with project_writer(root):
         photo = load_photogrammetry(root)
         known = {p.name for p in photo.points} if photo else set()
@@ -95,6 +94,34 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
         return _edit_objects(root, objects, op, target, value, at, from_face=from_face)
 
 
+def photo_owners(objects, names):
+    """Find the owners of the indicated points, including points without an object."""
+    owners = set()
+    for name in names:
+        face = objects.face_of_photo(name)
+        owner = objects.owner(face.id) if face is not None else None
+        owners.add(owner.id if owner is not None else None)
+    return owners
+
+
+def _add_face(objects, owner, name, at):
+    name = name.strip()
+    face = objects.add_face(Face(name.replace(" ", "_"), name, made={"by": "hand", "at": at or edit_timestamp()}), owner)
+    objects.edits.append({"at": at or edit_timestamp(), "op": "add face", "target": face.id,
+                          "before": None, "after": {"name": face.name, "object": owner}})
+    return face
+
+
+def _move_photo(root, objects, names, destination, at, from_face=None):
+    if from_face is not None and not set(objects.face(from_face).photo).issuperset(names):
+        raise ValueError("The photogrammetry points have moved. Select their current face.")
+    photo = load_photogrammetry(root)
+    for name in names:
+        if photo is None or photo.get(name) is None:
+            raise ValueError(f"{name} is no longer a photogrammetry point.")
+        objects.move_photo(name, destination, at=at, allow_unassigned=True)
+
+
 def _edit_objects(root, objs, op, target, value, at, *, from_face):
     if op == "rename object":
         objs.rename_object(target, value, at=at)
@@ -103,17 +130,8 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face):
     elif op == "delete face":
         objs.delete_face(target, at=at)
     elif op == "move photo":
-        from cloudet.data.photogrammetry import load_photogrammetry
-
         names = (target,) if isinstance(target, str) else target
-        if from_face is not None:
-            recorded = set(objs.face(from_face).photo)
-            if not recorded.issuperset(names):
-                raise ValueError("The photogrammetry points have moved. Select their current face.")
-        photo = load_photogrammetry(root)
-        for name in names:
-            known = photo is not None and photo.get(name) is not None
-            objs.move_photo(name, value, at=at, allow_unassigned=known)
+        _move_photo(root, objs, names, value, at, from_face)
     elif op == "move face":
         objs.move_face(target, value, at=at)
     elif op == "assume face error":
@@ -124,8 +142,6 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face):
     elif op in ("apply split", "reject split"):
         from cloudet.register.plane_levels import level_proposals
         from cloudet.data.settings import load_settings
-        from cloudet.data.photogrammetry import load_photogrammetry
-
         points = load_photogrammetry(root)
         photo = {p.name: p.xyz for p in points.points} if points is not None else {}
         settings = load_settings(root)
@@ -149,10 +165,13 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face):
     elif op == "new object":
         objs.add_object(value, oid=target or None, at=at)
     elif op == "new face":
-        name = value.strip()
-        face = objs.add_face(Face(name.replace(" ", "_"), name, made={"by": "hand", "at": at or edit_timestamp()}), target)
-        objs.edits.append({"at": at or edit_timestamp(), "op": "add face", "target": face.id,
-                          "before": None, "after": {"name": face.name, "object": target}})
+        _add_face(objs, target, value, at)
+    elif op == "new face from photo":
+        owners = photo_owners(objs, target)
+        if len(owners) != 1:
+            raise ValueError("Select photogrammetry points from one object.")
+        face = _add_face(objs, owners.pop(), value, at)
+        _move_photo(root, objs, target, face.id, at)
     else:
         raise ValueError(f"unknown change {op!r}")
     save_objects(root, objs)

@@ -115,6 +115,7 @@ class ObjectsTab(ObjectActions):
         self.items: dict = {}  # data tuple -> item (tests find rows)
         self.photo_pick = set()
         self.scene_actions = ObjectSceneActions(self)
+        self.scene_actions.bind_keys()
 
     def _selection_changed(self, item, _previous):
         return self.window.guard(partial(self.selected, item))
@@ -191,9 +192,14 @@ class ObjectsTab(ObjectActions):
                 self.levels[node.proposal['face']] = node.proposal
                 old = proposal_words(node.proposal)[0]
                 info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
+            few_points = False
             if node.data and node.data[0] == "face" and node.label != "(no photogrammetry)":
-                count = counts.get(node.data[1], 0)
+                face = self.objs.face(node.data[1])
+                count = counts.get(face.id, 0)
                 info = f"Mark planes in {count} {'scan' if count == 1 else 'scans'}" if count else "No Mark plane · click one in 3D"
+                few_points = len(face.photo) < 3
+                if few_points:
+                    info = f"{len(face.photo)} photo points · {info}"
             item = append_tree_row(t, [node.label, info], node.data, parent=parent)
             set_scan_dot(item, node.scan, self.window.placed_view.colour)
             item.setToolTip(0, node.tip or node.label)
@@ -202,7 +208,9 @@ class ObjectsTab(ObjectActions):
             if colour is not None:
                 for c in (0, 1):
                     item.setForeground(c, QBrush(colour))
-            if info.startswith("No Mark plane"):
+            if few_points:
+                item.setForeground(0, QBrush(QColor("#a52626")))
+            if few_points or info.startswith("No Mark plane"):
                 item.setForeground(1, QBrush(QColor("#a52626")))
             if node.data is not None:
                 self.items.setdefault(tuple(node.data), item)
@@ -357,7 +365,7 @@ class ObjectsTab(ObjectActions):
         o = self.objs
         if kind == "unassigned photo":
             self.window.register_panes.set_card("<b>PHOTOGRAMMETRY POINTS</b>", [
-                ("Select in 3D", self.pick_photo_in_3d, "Click photogrammetry points to select or deselect them"),
+                ("Select in 3D", self.scene_actions.show_photo, "Click photogrammetry points to select or deselect them"),
                 ("Move to face…", self.move_selected_photo, "Choose points and their destination")])
         elif kind == "object" and data[1] is not None:
             obj = o.object(data[1])

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QLabel, QToolTip, QVBoxLayout, QWidget
 
 from .render_surface import mount_render_view
 from .scene import Scene
-from .selection import MarkSelection, nearest_mark
+from .selection import MarkSelection, marks_in_rectangle, nearest_mark
 from .viewport_prompt import ViewportPrompt
 
 __all__ = ["View3D"]
@@ -81,7 +81,7 @@ class View3D(QWidget):
         self._set_axes()
         plotter.installEventFilter(self)
         self.scene = Scene(plotter)
-        self.selection = MarkSelection(plotter, self._selection_target, self._click)
+        self.selection = MarkSelection(plotter, self._selection_target, self._click, self._select_region)
 
     def mount_controls(self, widget, *, visible):
         """Put a presentation's controls above the canvas."""
@@ -286,7 +286,7 @@ class View3D(QWidget):
 
     def _selection_target(self):
         shown = self._displayed
-        return shown if shown is not None and (shown.on_pick is not None or shown.on_context is not None) else None
+        return shown if shown is not None and any((shown.on_pick, shown.on_context, shown.on_region)) else None
 
     def _click(self, position, focus, button):
         if self._selection_target() is not focus or self._receive_mark is None:
@@ -300,9 +300,20 @@ class View3D(QWidget):
             self._receive_mark(lambda: focus.on_pick(key))
 
     def _mark_at(self, position, targets):
+        projection, size = self._projection()
+        return nearest_mark(targets, projection, size, (position.x(), position.y()))
+
+    def _select_region(self, rectangle, focus):
+        if self._selection_target() is not focus or self._receive_mark is None:
+            return
+        projection, size = self._projection()
+        targets = marks_in_rectangle(focus.targets, projection, size, rectangle.getCoords())
+        self._receive_mark(lambda: focus.on_region(targets))
+
+    def _projection(self):
         renderer = self.plotter.renderer
         camera_matrix = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
             renderer.GetTiledAspectRatio(), -1, 1)
         projection = np.array([[camera_matrix.GetElement(row, column) for column in range(4)] for row in range(4)])
         size = (self.plotter.width(), self.plotter.height())
-        return nearest_mark(targets, projection, size, (position.x(), position.y()))
+        return projection, size

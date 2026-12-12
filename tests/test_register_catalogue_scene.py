@@ -8,12 +8,13 @@ from PySide6.QtTest import QTest
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-from cloudet.data.object_storage import load_objects
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import transforms_path
 from register_testbed import objects_root, open_window, root
 from support import save_plane
-from window_actions import screen_point, tab, wait_for_result
+from window_actions import drag, screen_point, tab, wait_for_result
 
 
 pytestmark = pytest.mark.rendering
@@ -53,7 +54,7 @@ def catalogue(qtbot, objects_root):
 def test_paired_stickers_show_a_link_without_saving(catalogue):
     window, objects = catalogue
 
-    assert objects.items["face", "front"].text(1) == "Mark planes in 1 scan"
+    assert "Mark planes in 1 scan" in objects.items["face", "front"].text(1)
     assert not load_objects(window.project_state.view.root).face("front").sources
 
 
@@ -85,7 +86,7 @@ def test_removing_an_automatic_link_survives_a_catalogue_reload(qtbot, catalogue
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Remove from Frame › Front")
     wait_for_result(qtbot, lambda: objects.reads.worker is None)
 
-    assert objects.items["face", "front"].text(1) == "No Mark plane · click one in 3D"
+    assert "No Mark plane · click one in 3D" in objects.items["face", "front"].text(1)
 
 
 def test_undo_restores_an_automatic_link(qtbot, catalogue):
@@ -96,4 +97,80 @@ def test_undo_restores_an_automatic_link(qtbot, catalogue):
     window.edit_history.action.trigger()
     wait_for_result(qtbot, lambda: objects.reads.worker is None)
 
-    assert objects.items["face", "front"].text(1) == "Mark planes in 1 scan"
+    assert "Mark planes in 1 scan" in objects.items["face", "front"].text(1)
+
+
+@pytest.fixture
+def photo_destination(objects_root):
+    photo = load_photogrammetry(objects_root)
+    photo.points.extend(PhotoPoint(name, position) for name, position in (
+        ("Q1", (35., 45., 30.)), ("Q2", (70., 45., 30.)), ("Q3", (50., 75., 30.)),
+    ))
+    save_photogrammetry(objects_root, photo)
+
+
+def select_unassigned_points(qtbot, window):
+    plotter = window.view3d.plotter
+    drag(plotter, screen_point(plotter, (30., 79., 30.)),
+         screen_point(plotter, (75., 40., 30.)), Qt.ControlModifier)
+    qtbot.waitUntil(lambda: "3 photogrammetry points selected" in window.statusBar().currentMessage())
+
+
+@pytest.mark.usefixtures("photo_destination")
+def test_rectangle_moves_points_to_indicated_face(qtbot, catalogue):
+    window, objects = catalogue
+    select_unassigned_points(qtbot, window)
+
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
+                "Move 3 photogrammetry points here (Frame › Front)")
+
+    assert set(load_objects(window.project_state.view.root).face("front").photo) == {"P1", "Q1", "Q2", "Q3"}
+
+
+@pytest.mark.usefixtures("photo_destination")
+def test_create_face_from_the_selected_points(qtbot, catalogue, monkeypatch):
+    window, objects = catalogue
+    select_unassigned_points(qtbot, window)
+
+    def create(dialog):
+        dialog.setTextValue("Panel")
+        return dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(window.dialogs, "run", create)
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
+                "New face under Unassigned from these 3 points…")
+
+    face, = load_objects(window.project_state.view.root).unassigned
+    assert (face.name, face.photo) == ("Panel", ("Q1", "Q2", "Q3"))
+
+
+@pytest.mark.usefixtures("photo_destination")
+def test_excluding_selected_points_keeps_their_coordinates(qtbot, catalogue):
+    window, objects = catalogue
+    select_unassigned_points(qtbot, window)
+
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Leave them out of the adjustment")
+
+    saved = load_photogrammetry(window.project_state.view.root)
+    assert [(point.name, point.xyz) for point in saved.points if not point.use] == [
+        ("Q1", (35., 45., 30.)), ("Q2", (70., 45., 30.)), ("Q3", (50., 75., 30.)),
+    ]
+
+
+@pytest.fixture
+def side_destination(photo_destination, objects_root):
+    objects = load_objects(objects_root)
+    objects.face("side").photo = ("Q1", "Q2", "Q3")
+    save_objects(objects_root, objects)
+
+
+@pytest.mark.usefixtures("side_destination")
+def test_clicking_a_destination_moves_the_face_to_its_object(qtbot, catalogue):
+    window, objects = catalogue
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
+                "Move this face to the object I click next")
+
+    plotter = window.view3d.plotter
+    QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (50., 59., 30.)))
+    project = window.project_state.view.root
+    qtbot.waitUntil(lambda: load_objects(project).owner("front").id == "rail")

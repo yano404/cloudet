@@ -9,13 +9,19 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
+from cloudet.gui.common.button_colours import mark_as_writing
 
-def ask_text(window, title, label, value=""):
+
+def ask_text(window, title, label, value="", *, write_button=None):
     """Return the entered text, or None if the dialog was dismissed."""
     dialog = QInputDialog(window)
     dialog.setWindowTitle(title)
     dialog.setLabelText(label)
     dialog.setTextValue(value)
+    if write_button is not None:
+        dialog.setOkButtonText(write_button)
+        buttons = dialog.findChild(QDialogButtonBox)
+        mark_as_writing(buttons.button(QDialogButtonBox.Ok))
     return dialog.textValue() if window.dialogs.run(dialog) == QDialog.Accepted else None
 
 

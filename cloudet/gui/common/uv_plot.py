@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import Qt
 import pyqtgraph as pg
+from cloudet.gui.common.selection import region_modifier
 
 def rdbu_r_colormap():
     """Diverging blue–white–red map matching the former matplotlib RdBu_r."""
@@ -50,9 +51,7 @@ class UVSelectViewBox:
 
             def mouseDragEvent(self, ev, axis=None):
                 # Cmd (Meta) on macOS; Ctrl on Windows/Linux (and macOS Control).
-                select_mod = ev.modifiers() & (
-                    Qt.ControlModifier | Qt.MetaModifier
-                )
+                select_mod = region_modifier(ev.modifiers())
                 if ev.button() != Qt.LeftButton or not select_mod:
                     return super().mouseDragEvent(ev, axis)
                 ev.accept()
