@@ -382,11 +382,11 @@ def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window):
 def test_entering_mark_reads_the_saved_registration_once(mark_window, monkeypatch):
     from threading import get_ident
 
-    from cloudet.data import registration_files
+    from cloudet.gui import registration_read
 
     window = mark_window
     window.set_workspace("register")
-    read_registration = registration_files.load_registration
+    read_registration = registration_read.load_registration
     window_thread = get_ident()
     window_reads = []
 
@@ -395,7 +395,7 @@ def test_entering_mark_reads_the_saved_registration_once(mark_window, monkeypatc
             window_reads.append(root)
         return read_registration(root, *args, **kwargs)
 
-    monkeypatch.setattr(registration_files, "load_registration", track_read)
+    monkeypatch.setattr(registration_read, "load_registration", track_read)
     window.set_workspace("mark")
 
     assert window_reads == [window.project_state.view.root]

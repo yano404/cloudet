@@ -219,13 +219,14 @@ def test_group_visibility_is_changed_from_the_browser(qtbot, mark, project):
     wait_for_result(qtbot, lambda: not mark.edits.get_plane(plane_id)["visible"])
 
 
-def test_merge_uses_the_union_of_the_selected_points(mark, project):
+def test_merge_uses_the_union_of_the_selected_points(mark, project, monkeypatch):
     """MK-016"""
     front = front_indices(project[1])
     first = add_surface_group(mark, front[::2])
     second = add_surface_group(mark, front[1::2])
     for plane_id in (first, second):
         tree_row(mark.browser.tree, ("plane", plane_id)).setSelected(True)
+    monkeypatch.setattr(mark.window().dialogs, "run", lambda _dialog: QDialog.Accepted)
     mark.browser.merge_btn.click()
     assert len(mark.edits.planes) == 1
     np.testing.assert_array_equal(mark.edits.active_plane()["indices"], front)

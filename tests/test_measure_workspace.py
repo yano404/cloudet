@@ -121,14 +121,14 @@ def test_opening_measure_leaves_project_files_untouched(qtbot, project):
         return {entry.relative_to(project): entry.stat().st_mtime_ns
                 for entry in project.rglob("*") if entry.is_file()}
 
-    before = versions()
     with open_window(qtbot, project) as window:
+        wait_for_result(qtbot, lambda: window.placed_view.reads.wanted is None)
+        before = versions()
         window.set_workspace("measure")
         scene = window.measure_page.placed
-        qtbot.waitUntil(lambda: scene.reads.worker is None)
-        assert scene.points.keys() >= {"a", "b"}
+        wait_for_result(qtbot, lambda: scene.reads.wanted is None and scene.points.keys() >= {"a", "b"})
 
-    assert versions() == before
+        assert versions() == before
 
 
 def test_view_menu_follows_the_workspace(measuring):

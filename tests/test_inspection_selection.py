@@ -131,5 +131,6 @@ def test_menu_undo_uses_the_order_of_register_and_measure_edits(findings, qtbot)
     assert load_objects(root).face("right").name == "Right side"
 
     window.edit_history.action.trigger()
-    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    wait_for_result(qtbot, lambda: page.object_reads.wanted is None and page.attachment_reads.wanted is None
+                    and page.faces.record_reads.wanted is None and not window.job_queue.sequence.busy)
     assert load_objects(root).face("right").name == "Right"

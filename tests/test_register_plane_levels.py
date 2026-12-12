@@ -6,6 +6,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.register.plane_levels import propose_levels
 from object_samples import named_photo_points, sample_objects
 
@@ -33,7 +34,9 @@ def test_linear_level_does_not_count_against_parallelism(proposal_with_a_linear_
 def levels_with_a_moved_photo_point(tmp_path):
     from cloudet.register.object_edits import edit_objects
 
-    save_objects(tmp_path, sample_objects(named_photo_points()))
+    points = named_photo_points()
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, tuple(xyz)) for name, xyz in points.items()]))
+    save_objects(tmp_path, sample_objects(points))
     return edit_objects(tmp_path, "move photo", "ZBOXL11", "BOX_U", at="t1")
 
 
