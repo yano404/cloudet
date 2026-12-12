@@ -263,10 +263,10 @@ def test_close_waits_for_a_cancelled_job(qtbot, register, monkeypatch):
         original_stop(job)
         stop_requested.set()
 
-    def work(cancelled):
+    def work(job):
         entered.set()
         assert stop_requested.wait(10)
-        assert cancelled()
+        assert job.cancelled()
         finished.set()
         return None
 

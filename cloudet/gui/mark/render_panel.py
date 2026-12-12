@@ -76,7 +76,7 @@ class RenderPanel:
         # finds its planes' points again.
         self._plane_xyz: dict = {}
         self._display_jobs = page.window().job_queue.latest(
-            JobPurpose.DISPLAY_POINTS, lambda job: lambda _cancelled: _decimate_planes(job),
+            JobPurpose.DISPLAY_POINTS, lambda job: lambda _job: _decimate_planes(job),
             self._on_plane_display_built, report_as="display points",
         )
         self._base = None

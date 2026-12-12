@@ -142,7 +142,7 @@ class ObjectsTab(ObjectActions):
     def _read_objects(self, request):
         root, _ = request
         previous = self._cached
-        return lambda _cancelled: load_objects_browser(root, previous)
+        return lambda _job: load_objects_browser(root, previous)
 
     def _remember_objects(self, request, result):
         self._cached = result

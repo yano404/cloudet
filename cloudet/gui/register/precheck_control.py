@@ -48,7 +48,7 @@ class PrecheckControl:
             if self.result is not None:
                 self.window.dockset.mark("precheck", "of the settings or inputs before, computing again", current=False)
         cache = self.window.register_panes.overlap_faces
-        self.window.job_queue.submit(JobName.PRECHECK, lambda cancelled: precheck(root, params, face_cache=cache, cancelled=cancelled),
+        self.window.job_queue.submit(JobName.PRECHECK, lambda job: precheck(root, params, face_cache=cache, cancelled=job.cancelled),
                        lambda result: self._publish(result, key),
                        inputs=self.window.project_state.request(JobName.PRECHECK, versions=key),
                        on_error=lambda error: self._show_failure(error, key),

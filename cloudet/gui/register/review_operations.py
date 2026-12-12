@@ -35,8 +35,9 @@ class ReviewRequest:
     def selection(self):
         return self.look.source, self.look.target, self.index, self.placement
 
-    def calculate(self, cancelled):
+    def calculate(self, job):
         """Read the matching solution and calculate the specified face."""
+        cancelled = job.cancelled
         if cancelled():
             return None
         snapshot = read_pose_snapshot(self.root)

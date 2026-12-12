@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum, auto
 
 from PySide6.QtCore import Signal
 
 from .workers import ComputeWorker
 
-__all__ = ["Job", "JobName", "JobPurpose"]
+__all__ = ["Job", "JobContext", "JobName", "JobPurpose"]
 
 
 class JobName(str, Enum):
@@ -37,22 +39,22 @@ class JobPurpose(Enum):
     FACE_REGION = auto()
 
 
+@dataclass(frozen=True)
+class JobContext:
+    """Cancellation and progress available to every background calculation."""
+
+    cancelled: Callable[[], bool]
+    report_progress: Callable[[int, int], None]
+
+
 class Job(ComputeWorker):
     """Run cancellable work and relay counts from work that reports progress."""
 
     progress = Signal(int, int)
 
-    def __init__(self, fn, parent=None, *, reports_progress=False):
+    def __init__(self, fn, parent=None):
         self.cancel = False
-        super().__init__(lambda: self._calculate(fn, reports_progress), parent)
-
-    def _calculate(self, fn, reports_progress):
-        def cancelled():
-            return self.cancel
-
-        if reports_progress:
-            return fn(cancelled, self.progress.emit)
-        return fn(cancelled)
+        super().__init__(lambda: fn(JobContext(lambda: self.cancel, self.progress.emit)), parent)
 
     def stop(self) -> None:
         self.cancel = True

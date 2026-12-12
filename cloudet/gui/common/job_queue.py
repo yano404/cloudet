@@ -54,7 +54,6 @@ class _Request:
     current: Callable | None
     on_outdated: Callable | None
     label: str
-    reports_progress: bool
     progress_labels: ProgressLabels | None
     saved: _SavedResult | None
 
@@ -105,6 +104,11 @@ class JobRequests:
         self._discard_waiting(unless=ticket)
         self._order.request(ticket)
         return ticket.inputs
+
+    def accepts(self, inputs):
+        """Check whether an intermediate result still belongs to the active request."""
+        ticket = self._order.wanted
+        return ticket is not None and ticket.inputs == inputs and self._is_current(ticket)
 
     def cancel(self, *, stop_running=False):
         """Forget the request and optionally ask the worker to stop early."""
@@ -203,18 +207,15 @@ class JobQueue:
         return self._retired or self._window_closed()
 
     def latest(self, purpose, calculate, adopt, *, current=None, began=None, discarded=None,
-               remember=None, finished=None, report_as=None, label=None, retained=None, reports_progress=None,
-               progress_labels=None):
+               remember=None, finished=None, report_as=None, label=None, retained=None, progress_labels=None):
         """Create a request lane with shared replacement, validation and delivery rules."""
         def start(inputs, compute, done):
             if retained is not None and (saved := retained(inputs)) is not None:
                 self._deliver_when_ready(partial(done, saved), purpose)
                 return None
             title = label(inputs) if label is not None else None
-            progress = reports_progress(inputs) if reports_progress is not None else False
             labels = progress_labels(inputs) if progress_labels is not None else None
-            return self.launch(purpose, compute, done, report_as=report_as, label=title, reports_progress=progress,
-                               progress_labels=labels)
+            return self.launch(purpose, compute, done, report_as=report_as, label=title, progress_labels=labels)
 
         lane = JobRequests(
             start, lambda: self._project.project_generation,
@@ -226,8 +227,8 @@ class JobQueue:
 
     def submit(self, name: JobName, calculate, done, *, inputs=None, on_finished=None, on_error=None,
                error_label=None, reject_if_running=False, versions=None, current=None, on_outdated=None, reuse=False,
-               reports_progress=False, progress_labels=None):
-        """Start a named command. Work that reports progress receives a second callback, ``report(done, total)``."""
+               progress_labels=None):
+        """Start a named calculation that receives a JobContext."""
         if self._closed():
             return
         rejection_label = _REJECTION_LABELS.get(name, name.value)
@@ -237,7 +238,7 @@ class JobQueue:
                 JobPurpose.REQUEST, lambda request: request.calculate, self._publish,
                 current=self._named_current, discarded=self._named_discarded,
                 finished=self._named_finished, report_as=rejection_label, label=lambda request: request.label,
-                retained=lambda request: request.saved, reports_progress=lambda request: request.reports_progress,
+                retained=lambda request: request.saved,
                 progress_labels=lambda request: request.progress_labels,
             )
             self._named[name] = lane
@@ -253,7 +254,7 @@ class JobQueue:
         idle = lane.worker is None
         label = computing_title(_COMMAND_TITLES[name], self._status()[1])
         lane.request(_Request(calculate, done, inputs, on_finished, on_error, error_label or rejection_label,
-                              versions, current, on_outdated, label, reports_progress, progress_labels, saved))
+                              versions, current, on_outdated, label, progress_labels, saved))
         if idle:
             self._changed()
 
@@ -287,12 +288,11 @@ class JobQueue:
             request.on_error(job.error)
         raise UserError(f"{request.error_label}: {job.error}") from job.error
 
-    def launch(self, purpose: JobPurpose, calculate, done, *, report_as=None, label=None, reports_progress=False,
-               progress_labels=None):
+    def launch(self, purpose: JobPurpose, calculate, done, *, report_as=None, label=None, progress_labels=None):
         """Start a task and deliver its completion on the window's thread."""
-        worker = Job(calculate, self._parent, reports_progress=reports_progress)
+        worker = Job(calculate, self._parent)
         token = self.activity.begin(label, progress_labels=progress_labels) if label is not None else None
-        if reports_progress:
+        if token is not None:
             worker.progress.connect(partial(self.activity.report, token), Qt.QueuedConnection)
         worker.finished.connect(
             lambda: self._finish(worker, partial(self._deliver_result, worker, done, report_as, token), purpose),

@@ -251,8 +251,8 @@ class OverlapCard:
                                  current=lambda: current() and queue.accepts(inputs))
 
         queue.submit(JobName.OVERLAP_RESIDUALS,
-                     lambda cancelled: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
-                                                                 cancelled, only={index}),
+                     lambda job: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
+                                                                 job.cancelled, only={index}),
                      done, inputs=inputs, current=current)
 
     def _difference_text(self, index, placement):

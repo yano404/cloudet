@@ -54,12 +54,12 @@ class Face(QObject):
         self._last_drawn = None
         jobs = page.window().job_queue
         self._map_jobs = jobs.latest(
-            JobPurpose.FACE_MAP, lambda work: lambda _cancelled: work.request.compute(), self._apply_map,
+            JobPurpose.FACE_MAP, lambda work: lambda _job: work.request.compute(), self._apply_map,
             current=self._map_current, began=self._map_began, discarded=self._map_discarded,
             report_as="residual map",
         )
         self._region_jobs = jobs.latest(
-            JobPurpose.FACE_REGION, lambda request: lambda _cancelled: request.compute(), self._apply_region,
+            JobPurpose.FACE_REGION, lambda request: lambda _job: request.compute(), self._apply_region,
             current=self._region_current, report_as="face region",
         )
         self._display_pending = False

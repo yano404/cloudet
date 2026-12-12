@@ -92,15 +92,15 @@ class RegistrationCommands:
             )
             self.window.files.reload_registration()
 
-        def calculate(cancelled, report):
-            return loo.leave_one_out(root, params, cancelled=cancelled, name=name, workers=MAX_CHECK_WORKERS,
-                                     completed=report, mode=mode)
+        def calculate(job):
+            return loo.leave_one_out(root, params, cancelled=job.cancelled, name=name, workers=MAX_CHECK_WORKERS,
+                                     completed=job.report_progress, mode=mode)
 
         screening = "fixed weights" if mode is loo.CheckMode.SCREEN else ""
         self.window.job_queue.submit(
             JobName.CHECK, calculate, done,
             inputs=self.window.project_state.request(JobName.CHECK, (name,), key), reject_if_running=True,
-            reports_progress=True, progress_labels=ProgressLabels(screening, "exact"),
+            progress_labels=ProgressLabels(screening, "exact"),
         )
 
     def compare_pair(self):
@@ -167,8 +167,8 @@ class RegistrationCommands:
             if res is not None:
                 panes.present_result(JobName.COMPARE, lambda foreground: present(res, foreground), current=current)
 
-        def calculate(cancelled):
-            return solution_comparison.compare_solutions(root, params, *pair, cancelled=cancelled)
+        def calculate(job):
+            return solution_comparison.compare_solutions(root, params, *pair, cancelled=job.cancelled)
 
         queue.submit(
             JobName.COMPARE, calculate, done,

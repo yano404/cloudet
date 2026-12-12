@@ -46,16 +46,15 @@ class FaceDetails:
             lambda: window.guard(lambda: self.page.inspection.undo_region(self.map_target), workspace="measure"))
         queue = window.job_queue
         self.record_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _cancelled: load_active_survey(request.selection[0]),
+            JobPurpose.REQUEST, lambda request: lambda _job: load_active_survey(request.selection[0]),
             self._record_done, current=self._record_current, report_as="Measure results",
         )
         self.switch_reads = queue.latest(
             JobPurpose.REQUEST, self._recalculate, self._switched, current=self._switch_current,
             label=lambda _request: "Measuring faces for the chosen solution",
-            reports_progress=lambda _request: True,
         )
         self.map_reads = queue.latest(
-            JobPurpose.FACE_MAP, lambda request: lambda _cancelled: read_face_plots(*request.selection),
+            JobPurpose.FACE_MAP, lambda request: lambda _job: read_face_plots(*request.selection),
             self._map_done, current=self.project.accepts, report_as="Measure residuals",
         )
 
@@ -176,8 +175,8 @@ class FaceDetails:
 
     def _recalculate(self, request):
         root, identity, previous, _, _ = request.selection
-        return lambda cancelled, progress: refit_after_switch(root, identity, previous,
-                                                               cancelled=cancelled, progress=progress)
+        return lambda job: refit_after_switch(root, identity, previous, cancelled=job.cancelled,
+                                              progress=job.report_progress)
 
     def _switch_current(self, request):
         return self.project.accepts(request) and self.window.workspace == "measure" and (

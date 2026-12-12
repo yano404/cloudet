@@ -320,7 +320,7 @@ class Positions:
                 current=lambda: queue.accepts(inputs) and state.view.settings.registration == params,
             )
 
-        queue.submit(JobName.COMPUTE_OVERLAPS, lambda cancelled: overlaps.compute_edges(root, params, cancelled=cancelled),
+        queue.submit(JobName.COMPUTE_OVERLAPS, lambda job: overlaps.compute_edges(root, params, cancelled=job.cancelled),
                      done, inputs=inputs, on_finished=self.sync_compute_button, error_label="overlaps not computed")
 
     def sync_compute_button(self):

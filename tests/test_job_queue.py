@@ -67,6 +67,23 @@ def test_rechecks_the_input_version_at_delivery(work, qtbot):
     assert applied == []
 
 
+def test_partial_updates_follow_the_same_request_version(work):
+    queue, state, _ = work
+    release = Event()
+    lane = queue.latest(JobPurpose.REQUEST, lambda request: lambda _job: release.wait(10),
+                        lambda *_: None, current=state.accepts)
+    first = state.request("faces", ("first",))
+    lane.request(first)
+    try:
+        assert lane.accepts(first)
+        second = state.request("faces", ("second",))
+        lane.request(second)
+        assert lane.accepts(second)
+        assert not lane.accepts(first)
+    finally:
+        release.set()
+
+
 def test_passive_reads_do_not_replace_a_command_result(work, qtbot):
     queue, _, _ = work
     results = []
@@ -87,10 +104,10 @@ def test_stopping_a_worker_allows_the_same_request_to_restart(work, qtbot):
     started, release = Event(), Event()
     cancelled_attempts, delivered = [], []
 
-    def calculate(cancelled):
+    def calculate(job):
         started.set()
         assert release.wait(10)
-        cancelled_attempts.append(cancelled())
+        cancelled_attempts.append(job.cancelled())
         return "read"
 
     lane = queue.latest(JobPurpose.DISPLAY_POINTS, lambda _value: calculate,
@@ -269,12 +286,12 @@ def test_delivers_worker_progress_through_activity(work, qtbot):
         updates.extend((entry.completed, entry.total, QThread.currentThread() == gui_thread)
                        for entry in queue.activity.running if entry.total is not None)
 
-    def calculate(_, report):
-        report(2, 10)
+    def calculate(job):
+        job.report_progress(2, 10)
         assert release.wait(10)
 
     queue.activity.changed.connect(collect)
-    queue.submit(JobName.CHECK, calculate, lambda _: None, reports_progress=True)
+    queue.submit(JobName.CHECK, calculate, lambda _: None)
     try:
         qtbot.waitUntil(lambda: bool(updates))
         assert updates == [(2, 10, True)]
@@ -288,10 +305,10 @@ def test_closing_queue_releases_the_stopped_workers_result(work, qtbot, monkeypa
     started, stopped = Event(), Event()
     result = object()
 
-    def calculate(cancelled):
+    def calculate(job):
         started.set()
         assert stopped.wait(10)
-        assert cancelled()
+        assert job.cancelled()
         return result
 
     published = []

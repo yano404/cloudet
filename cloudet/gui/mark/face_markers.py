@@ -111,7 +111,7 @@ class FaceMarkers(QTableWidget):
         self._view_inputs = None
         self._height_budget = None
         self._view_jobs = self.page.window().job_queue.latest(
-            JobPurpose.MARKER_VIEWS, lambda request: lambda cancelled: _compute_views(request, cancelled),
+            JobPurpose.MARKER_VIEWS, lambda request: lambda context: _compute_views(request, context.cancelled),
             self._views_finished, current=lambda request: request.key == self._view_inputs,
             began=self._views_began, discarded=self._views_discarded, report_as="marker views",
         )

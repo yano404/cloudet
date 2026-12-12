@@ -63,12 +63,12 @@ class MeasurePage(QWidget):
         self.browser.mount_inspection(self.inspection.panel)
         queue = window.job_queue
         self.object_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _cancelled: load_object_listing(request.selection[0]),
+            JobPurpose.REQUEST, lambda request: lambda _job: load_object_listing(request.selection[0]),
             self._show_object_listing, current=self._objects_current,
         )
         self.attachment_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda cancelled: validate_object_attachments(
-                request.selection[0], cancelled=cancelled),
+            JobPurpose.REQUEST, lambda request: lambda job: validate_object_attachments(
+                request.selection[0], cancelled=job.cancelled),
             self._attachments_read, current=self._objects_current,
         )
         layout = QVBoxLayout(self)

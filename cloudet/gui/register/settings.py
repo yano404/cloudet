@@ -207,7 +207,7 @@ class RegisterSettings:
         view = window.project_state.view
         doc, _ = files.shown_doc()
 
-        def describe(_cancelled):
+        def describe(_job):
             return settings_effects(view.root, view.scans, doc, current, saved)
 
         def done(result):

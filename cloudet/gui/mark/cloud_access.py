@@ -34,9 +34,10 @@ class _DisplayJob:
     source: str
     cache: Path
 
-    def compute(self, cancelled):
+    def compute(self, context):
         return prepare_display_points(
-            self.cache, self.source, len(self.points), lambda: self.points, self.configuration, should_stop=cancelled,
+            self.cache, self.source, len(self.points), lambda: self.points, self.configuration,
+            should_stop=context.cancelled,
         ).points
 
 
@@ -100,7 +101,7 @@ class CloudAccess(QObject):
         self.page = page
         self.on_grid_cache_read = on_grid_cache_read
         self._grid_jobs = page.window().job_queue.latest(
-            JobPurpose.PICK_INDEX, lambda job: lambda cancelled: _build_index(job, cancelled), self._on_grid_built,
+            JobPurpose.PICK_INDEX, lambda job: lambda context: _build_index(job, context.cancelled), self._on_grid_built,
             current=lambda job: job == self._grid_job(), discarded=self._discard_grid, report_as="spatial index",
         )
         self._grid_results: dict[_GridJob, Future] = {}

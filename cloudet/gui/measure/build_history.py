@@ -17,11 +17,11 @@ class BuildHistory:
         queue = self.window.job_queue
         project = self.window.project_state
         self.history_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _cancelled: saved_assemblies(request.selection[0]),
+            JobPurpose.REQUEST, lambda request: lambda _job: saved_assemblies(request.selection[0]),
             self._history_done, current=project.accepts, report_as="Saved Measure results",
         )
         self.comparison_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _cancelled: compare_assembly(*request.selection),
+            JobPurpose.REQUEST, lambda request: lambda _job: compare_assembly(*request.selection),
             self._comparison_done, current=project.accepts, report_as="Measure comparison",
         )
 

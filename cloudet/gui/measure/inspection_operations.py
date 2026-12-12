@@ -86,7 +86,7 @@ class InspectionOperations:
 
     def _calculate(self, request):
         root, record, rules = request.selection
-        return lambda cancelled: inspect_faces(root, record, rules, cancelled=cancelled)
+        return lambda job: inspect_faces(root, record, rules, cancelled=job.cancelled)
 
     def _current(self, request):
         return self.window.project_state.accepts(request) and request.selection[1] is self.record

@@ -59,3 +59,5 @@ A **scan** is a point cloud in its exported frame. A device **position** groups 
 | `window.run_steps` and `WorkSequence` | An edit that waits for dependent computations or dialogs. The generator yields each worker step and resumes on the GUI thread with input ownership and revision checks. |
 
 Named calculations use the same request-lane rules as view-owned reads. Either can begin when a selection changes.
+Every worker callback receives one `JobContext`. The callback may query `cancelled()` and report counts with
+`report_progress(done, total)`. A request lane checks the same input revision before showing partial and final results.

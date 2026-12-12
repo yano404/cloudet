@@ -28,14 +28,13 @@ class FaceSearch(QObject):
         self.fitting.connect(self._show_fitting, Qt.QueuedConnection)
         queue = self.window.job_queue
         self.reads = queue.latest(
-            JobPurpose.REQUEST, lambda inputs: lambda _cancelled: read_face_guides(inputs.selection[0]),
+            JobPurpose.REQUEST, lambda inputs: lambda _job: read_face_guides(inputs.selection[0]),
             self._show_guides, current=lambda inputs: self.window.project_state.accepts(inputs),
         )
         self.work = queue.latest(
             JobPurpose.REQUEST, self._search, self._done,
             current=lambda inputs: self.window.project_state.accepts(inputs),
             finished=self._finished, label=lambda _inputs: "Finding faces",
-            reports_progress=lambda _inputs: True,
         )
 
     @property
@@ -75,17 +74,18 @@ class FaceSearch(QObject):
         self.page.refresh_face_guides()
 
     def _search(self, request):
-        def calculate(cancelled, progress):
+        def calculate(job):
             root = request.selection[0]
-            acquisition = find_faces(root, cancelled=cancelled, progress=progress, found=partial(self.found.emit, request))
-            if acquisition is not None and not cancelled():
+            acquisition = find_faces(root, cancelled=job.cancelled, progress=job.report_progress,
+                                     found=partial(self.found.emit, request))
+            if acquisition is not None and not job.cancelled():
                 self.fitting.emit(request)
-                run_survey(root, cancelled=cancelled)
+                run_survey(root, cancelled=job.cancelled)
             return acquisition
         return calculate
 
     def _show_fitting(self, request):
-        if self.work.wanted is request and self.window.project_state.accepts(request):
+        if self.work.accepts(request):
             self.window.status("Scan regions saved. Fitting faces …", workspace="measure")
 
     def _finished(self, request):
@@ -94,7 +94,7 @@ class FaceSearch(QObject):
         self.page.update_face_stage()
 
     def _preview(self, request, identity, result, outlines):
-        if self.work.wanted is request and self.window.project_state.accepts(request):
+        if self.work.accepts(request):
             self.previews[identity] = result, outlines
             self.page.refresh_face_guides()
 
