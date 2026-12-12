@@ -454,9 +454,11 @@ class ObjectsTab(ObjectActions):
             name = data[1]
             f = o.face_of_photo(name)
             pair = self._pair(name)
+            layout = self._loaded.pairing
+            segment = layout.segments.get(name) if layout is not None else None
+            distance = f", {segment.distance_mm:.2f} mm" if segment is not None else ""
             how = ("no marked sticker within the limit (information only)" if pair is None else
-                   f"{pair.state} pair with {pair.marker}" + (f", {pair.distance_mm:.2f} mm" if pair.distance_mm
-                                                              is not None else "")
+                   f"{pair.state} pair with {pair.marker}{distance}"
                    + (f"<br>note: {pair.note}" if pair.note else ""))
             self.window.register_panes.set_card(f"<b>{name}</b> · PHOTOGRAMMETRY POINT<br>on {f.name if f else '—'}<br>"
                               f"{self._photo_values(name)}{how}",

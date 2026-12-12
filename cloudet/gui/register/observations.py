@@ -93,6 +93,8 @@ class ObservationsTable:
         lay.addLayout(row)
         t = QTableWidget(0, len(self.HEADERS))
         t.setHorizontalHeaderLabels(self.HEADERS)
+        t.horizontalHeaderItem(self.HEADERS.index("photogrammetry")).setToolTip(
+            "Paired photo point and the distance recorded when the pair was made.")
         t.horizontalHeaderItem(self.P).setToolTip(
             "Baarda's test compares this observation against all the others. Degrees of freedom: "
             "cone 3, ICP overlap 6, sticker normal 1, sticker in face 2. "

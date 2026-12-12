@@ -194,3 +194,11 @@ def test_check_feedback_survives_a_replaced_objects_read(qtbot, face_view):
                     timeout=5_000)
 
     assert not window.register_panes.precheck.stale()
+
+
+def test_the_photo_card_reports_the_current_distance(face_view):
+    window, browser = face_view
+
+    browser.tree.setCurrentItem(browser.items["photo", "P1", "S1"])
+
+    assert "2.84 mm" in window.register_panes.card.text()
