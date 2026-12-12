@@ -23,7 +23,7 @@ from cloudet.measure.source_identity import SourceIdentity
 from cloudet.measure.survey_solution import identify_adjustment
 
 
-RESIDUAL_CELLS_PER_BLOCK = 8  # Display finer detail inside the uncertainty grid.
+RESIDUAL_CELL_MM = BLOCK_WIDTH_MM / 8  # Display finer detail inside each uncertainty block.
 MAX_HIGHLIGHT_POINTS = 12_000  # Preserve coverage without adding a second full cloud to the view.
 
 
@@ -75,7 +75,7 @@ class FaceSamples:
         points = tuple((self.scans or self.photos).values())
         chart = self.fitted.chart
         grid = residual_uv_map(np.concatenate(points), self.fitted.plane,
-                               bin_size_mm=BLOCK_WIDTH_MM / RESIDUAL_CELLS_PER_BLOCK,
+                               bin_size_mm=RESIDUAL_CELL_MM,
                                u_axis=chart.axes[:, 0], v_axis=chart.axes[:, 1], center=chart.origin)
         mean = grid["mean"] if self.scans else np.full_like(grid["mean"], np.nan)
         return ResidualField(mean, grid["u_edges"], grid["v_edges"], grid["r"])

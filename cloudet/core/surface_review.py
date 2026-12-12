@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.constants import MAX_SURFACE_MAP_BINS
+
 
 @dataclass(frozen=True)
 class ReviewGrid:
@@ -13,6 +15,17 @@ class ReviewGrid:
     bin_mm: float
     bins_i: np.ndarray
     bins_j: np.ndarray
+
+    @classmethod
+    def containing(cls, uv, bin_mm):
+        """Increase cell width only if a dense image would exceed its axis limit."""
+        first = np.floor(uv.min(axis=0) / bin_mm)
+        last = np.floor(uv.max(axis=0) / bin_mm)
+        if np.any(last - first + 1 > MAX_SURFACE_MAP_BINS):
+            # Leave a cell at each end for the alignment of the grid to zero.
+            bin_mm = float(np.ptp(uv, axis=0).max() / (MAX_SURFACE_MAP_BINS - 2))
+        cells = np.unique(np.floor(uv / bin_mm).astype(np.int64), axis=0)
+        return cls(bin_mm, cells[:, 0], cells[:, 1])
 
 
 @dataclass(frozen=True)

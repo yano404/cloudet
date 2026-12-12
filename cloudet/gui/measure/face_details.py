@@ -15,7 +15,7 @@ from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_history import assembly_names
 from cloudet.measure.assembly_rows import assembly_rows
-from cloudet.measure.face_residuals import read_face_residuals
+from cloudet.measure.review_projection import read_face_plots
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.survey_workflow import refit_after_edit, refit_after_switch, refit_stale
@@ -56,7 +56,7 @@ class FaceDetails:
             reports_progress=lambda _request: True,
         )
         self.map_reads = queue.latest(
-            JobPurpose.FACE_MAP, lambda request: lambda _cancelled: read_face_residuals(*request.selection),
+            JobPurpose.FACE_MAP, lambda request: lambda _cancelled: read_face_plots(*request.selection),
             self._map_done, current=self.project.accepts, report_as="Measure residuals",
         )
 
@@ -235,12 +235,12 @@ class FaceDetails:
         elif worker.result is None:
             self.residuals.clear("No scan residuals for this face.")
         else:
-            self.map = worker.result
+            self.map = worker.result.residuals
             self.map_target = InspectionTarget(identity, record)
             face, title = self.selection
             self.residuals.present(title, self.map, can_edit=not self.window.files.read_only,
                                    undo_available=self.page.inspection.can_undo_region(face.id))
-            self.review.present(title, self.record, face.id, self.map)
+            self.review.present(title, face.id, worker.result.review)
 
     def _highlight_review(self, source, point):
         self.page.show_review_marks(self.map, source, point)

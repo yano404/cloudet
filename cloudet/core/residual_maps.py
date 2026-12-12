@@ -9,13 +9,13 @@ from __future__ import annotations
 import numpy as np
 
 from cloudet.core.array_backend import get_context
+from cloudet.core.constants import MAX_SURFACE_MAP_BINS
 from cloudet.core.plane_geometry import Plane, inplane_basis
 
 __all__ = ["residual_uv_map", "grid_bins_for_span"]
 
 # Residual-map grid limits when resolving ``bin_size_mm`` → bin counts.
 _MAP_MIN_BINS = 8
-_MAP_MAX_BINS = 1024
 
 
 def grid_bins_for_span(
@@ -23,7 +23,7 @@ def grid_bins_for_span(
     bin_size_mm: float,
     *,
     min_bins: int = _MAP_MIN_BINS,
-    max_bins: int = _MAP_MAX_BINS,
+    max_bins: int = MAX_SURFACE_MAP_BINS,
 ) -> int:
     """Number of bins covering ``span_mm`` at about ``bin_size_mm`` per bin."""
     bs = max(float(bin_size_mm), 1e-9)

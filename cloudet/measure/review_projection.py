@@ -9,12 +9,9 @@ from cloudet.core.surface_review import (
     ReviewFrame, ReviewGrid, ReviewLabels, ReviewLegend, ReviewLegendEntry, ReviewSeries, SurfaceReview,
 )
 from cloudet.core.surface_sections import bin_medians_dense
-from cloudet.measure.face_block_fit import BLOCK_WIDTH_MM
+from cloudet.measure.face_residuals import RESIDUAL_CELL_MM, FaceResiduals, read_face_residuals
 from cloudet.measure.review_sources import ReviewSource, review_sources
 from cloudet.measure.source_identity import SourceIdentity
-
-
-REVIEW_CELL_MM = BLOCK_WIDTH_MM / 8  # Subdivide the independent fit blocks for display.
 
 
 @dataclass(frozen=True)
@@ -41,6 +38,22 @@ class ReviewProjection:
     def key_for(self, identity):
         """Find the present legend row for a previously selected input."""
         return next((choice.key for choice in self.choices.values() if choice.identity == identity), None)
+
+
+@dataclass(frozen=True)
+class MeasuredFacePlots:
+    """The residual map and Review comparison prepared for the same saved face."""
+
+    residuals: FaceResiduals
+    review: ReviewProjection | None
+
+
+def read_face_plots(root, record, identity):
+    """Read a measured face and prepare both its plots before displaying them."""
+    residuals = read_face_residuals(root, record, identity)
+    if residuals is None:
+        return None
+    return MeasuredFacePlots(residuals, make_review_projection(record, identity, residuals))
 
 
 def _words(difference, sigma, probability):
@@ -100,7 +113,8 @@ def _items(record, identity, fitted, residuals):
                np.column_stack((points.uv, fitted.plane.signed_distances(points.xyz))))
 
 
-def _heights(items, cells):
+def _heights(items, grid):
+    cells = np.column_stack((grid.bins_i, grid.bins_j))
     lower, upper = cells.min(axis=0), cells.max(axis=0)
     stride = int(upper[1] - lower[1] + 1)
 
@@ -111,7 +125,7 @@ def _heights(items, cells):
     bins = order(cells)
     values = []
     for _, _, measurements in items:
-        sample = np.floor(measurements[:, :2] / REVIEW_CELL_MM).astype(np.int64)
+        sample = np.floor(measurements[:, :2] / grid.bin_mm).astype(np.int64)
         indices = np.searchsorted(bins, order(sample))
         values.append(bin_medians_dense(indices, measurements[:, 2], len(cells), 1))
     return values
@@ -123,10 +137,10 @@ def make_review_projection(record, identity, residuals):
     items = list(_items(record, identity, fitted, residuals))
     if not items:
         return None
-    points = np.vstack([item[2] for item in items])
-    bins = np.unique(np.floor(points[:, :2] / REVIEW_CELL_MM).astype(np.int64), axis=0)
+    uv = np.vstack([measurements[:, :2] for _, _, measurements in items])
+    grid = ReviewGrid.containing(uv, RESIDUAL_CELL_MM)
     frame = fitted.selection_frame
-    heights = _heights(items, bins)
+    heights = _heights(items, grid)
     series = tuple(ReviewSeries(choice.key, uvh, np.isfinite(height), height, height)
                    for (choice, _, uvh), height in zip(items, heights))
     legend = ReviewLegend("Sources of this face", "The values compare each source with the fitted face.",
@@ -135,5 +149,5 @@ def make_review_projection(record, identity, residuals):
                           map_hint="Show where the sources are, or their heights relative to the fitted face.")
     coordinates = ReviewFrame(frame.plane_origin, frame.u, frame.v, frame.plane_origin,
                               lambda u, v: frame.to_world(np.array([u, v])))
-    surface = SurfaceReview(coordinates, ReviewGrid(REVIEW_CELL_MM, bins[:, 0], bins[:, 1]), series, legend, labels)
+    surface = SurfaceReview(coordinates, grid, series, legend, labels)
     return ReviewProjection(surface, {choice.key: choice for choice, _, _ in items})

@@ -5,7 +5,6 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from cloudet.gui.common.review_view import ReviewView
 from cloudet.gui.common.scene_content import PHOTO_MARK_COLOUR
-from cloudet.measure.review_projection import make_review_projection
 
 
 NEUTRAL_SOURCE = "#555f6e"  # Scan colours are reserved for the source chosen in Review.
@@ -38,9 +37,8 @@ class FaceReview(QWidget):
         self.view.arrange(side=True)
         self.contents.addWidget(self.view.widget, 1)
 
-    def present(self, title, record, identity, residuals):
-        """Send the fitted plane and the coordinate samples to the shared plots."""
-        projection = make_review_projection(record, identity, residuals)
+    def present(self, title, identity, projection):
+        """Show the prepared source comparison for the selected face."""
         if projection is None:
             self.clear()
             return
