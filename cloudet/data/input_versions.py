@@ -192,12 +192,17 @@ def measurement_provenance(root, records):
     """Describe a measured input both as read and by its calculation values."""
     root = Path(root).resolve()
     versions = record_inputs(root, records)
+    acquired = any(path.name == "face_acquisition.json" and data is not None for path, data in records.items())
     for version in versions:
         relative = version["path"]
         data = records[Path(abspath(root / relative))]
-        signature = calculation_input_version(root, relative, data, measurement=True, byte_digest=version["digest"])
+        acquisition = acquired and relative in (INPUTS["markers"], INPUTS["settings"])
+        signature = calculation_input_version(root, relative, data, measurement=True,
+                                              byte_digest=version["digest"], acquisition=acquisition)
         if signature is not None:
             version["values"] = signature
+        if acquisition:
+            version["face_acquisition"] = True
     return versions
 
 
@@ -209,7 +214,8 @@ def measurement_version_changes(root, provenance):
 
     def digest(relative, data, expected):
         if isinstance(expected, str) and expected.startswith(VALUE_VERSION):
-            current = calculation_input_version(root, relative, data, measurement=True)
+            current = calculation_input_version(root, relative, data, measurement=True,
+                                                acquisition=entries[relative].get("face_acquisition") is True)
         else:
             current = None if data is None else content_digest(data)
         if current == expected or relative != INPUTS["photo_objects"] or data is None or expected is None:

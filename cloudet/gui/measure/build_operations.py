@@ -41,6 +41,7 @@ class BuildOperations:
         self.actions = BuildActions()
         self.dimensions = DimensionsPane()
         self.record = None
+        self.retained = False
         self.owner = None
         self.wants_display_axes = False
         self.previous = None
@@ -88,10 +89,12 @@ class BuildOperations:
             self.owner = owner
             self._present()
 
-    def show_record(self, record):
+    def show_record(self, record, *, retained=None):
         """Refresh the assembly views together after the saved result is adopted."""
         self.record = record
-        self.rows = assembly_rows(record)
+        self.retained = retained is not None
+        name = self.window.files.active_solution_name()
+        self.rows = assembly_rows(record or retained, solution_label=name)
         recipe = recipe_from_result(record)
         self.shapes = built_shapes(record, recipe, [row.identity for row in self.rows])
         self.width_axes = {axis["size"]: index for shortcut in recipe.get("centre_sizes", {}).values()
@@ -168,8 +171,9 @@ class BuildOperations:
         choices = self._geometry()
         editable = not self.window.files.read_only
         self.actions.set_available(choices, editable=editable, can_align={"point", "line"} <= {item.kind for item in choices})
-        self.build.present(self.record, self.rows, editable=editable, marked=self.marked, approved=self.approved)
-        self.dimensions.present(self.record, self.rows, self.marked, self.approved)
+        self.build.present(self.record, self.rows, editable=editable, marked=self.marked, approved=self.approved,
+                           retained=self.retained)
+        self.dimensions.present(self.record, self.rows, self.marked, self.approved, retained=self.retained)
 
     def _object_choices(self, geometry):
         if self.owner is None:

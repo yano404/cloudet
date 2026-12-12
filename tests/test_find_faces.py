@@ -123,3 +123,19 @@ def test_renaming_a_face_keeps_its_automatic_regions(tmp_path):
 
     _, current = measured_faces(tmp_path, "placed", load_objects(tmp_path))[0]
     assert tuple(source.scan for source in current.sources) == ("first", "second")
+
+
+def test_changing_a_search_rule_invalidates_the_cached_fit(tmp_path):
+    from cloudet.data.settings import load_settings, save_settings
+    from cloudet.measure.measure_records import load_active_survey
+    from cloudet.measure.survey_workflow import run_survey
+
+    photogrammetry_search_project(tmp_path)
+    find(tmp_path)
+    run_survey(tmp_path)
+    assert load_active_survey(tmp_path).is_current
+    settings = load_settings(tmp_path)
+
+    save_settings(tmp_path, replace(settings, rules=replace(settings.rules, pick_same_face_mm=4.)))
+
+    assert load_active_survey(tmp_path).outdated_inputs == ("settings.json",)

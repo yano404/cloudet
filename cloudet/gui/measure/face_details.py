@@ -16,7 +16,7 @@ from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_history import assembly_names
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.face_residuals import read_face_residuals
-from cloudet.measure.measure_records import has_recorded_survey, load_active_survey
+from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.survey_workflow import refit_after_edit, refit_after_switch, refit_stale
 from cloudet.register.object_edits import edit_objects
@@ -33,6 +33,7 @@ class FaceDetails:
         self.residuals = ResidualView()
         self.review = FaceReview(window, lambda choice: self.page.inspection.source_actions(self.map_target, choice))
         self.record = None
+        self.retained = None
         self.selection = None
         self.map = self.map_target = None
         self._last_adjustment = None
@@ -49,21 +50,36 @@ class FaceDetails:
             JobPurpose.REQUEST, lambda request: lambda _cancelled: load_active_survey(request.selection[0]),
             self._record_done, current=self._record_current, report_as="Measure results",
         )
+        self.switch_reads = queue.latest(
+            JobPurpose.REQUEST, self._recalculate, self._switched, current=self._switch_current,
+            label=lambda _request: "Measuring faces for the chosen solution",
+            reports_progress=lambda _request: True,
+        )
         self.map_reads = queue.latest(
             JobPurpose.FACE_MAP, lambda request: lambda _cancelled: read_face_residuals(*request.selection),
             self._map_done, current=self.project.accepts, report_as="Measure residuals",
         )
 
-    def reload(self):
-        """Refresh the read-only result for the adjustment in use."""
+    def prepare_reload(self):
+        """Keep the old values while the newly chosen adjustment is being read."""
         view = self.project.view
         identity = view.adjustment_id
         if identity != self._last_adjustment:
             self._switch_from = (self._last_adjustment or view.previous_adjustment_id) if identity is not None else None
             self._last_adjustment = identity
-            self.page.show_solution_notice("")
+            self.retained = self.record if self._switch_from is not None else None
+            if self._switch_from is not None:
+                self.page.inspection.watch_solution_change()
+            else:
+                self.page.show_previous_solution(None)
+                self.page.show_solution_notice("")
         self.show_record(None)
-        request = self.project.request("measure results", (view.root, identity), (view.input_revision,))
+
+    def reload(self):
+        """Refresh the read-only result for the adjustment in use."""
+        self.prepare_reload()
+        view = self.project.view
+        request = self.project.request("measure results", (view.root, view.adjustment_id), (view.input_revision,))
         self.record_reads.request(request)
 
     def _record_current(self, request):
@@ -73,6 +89,7 @@ class FaceDetails:
         """Discard this selection's pending fits and residuals."""
         self.record_reads.cancel()
         self.map_reads.cancel()
+        self.switch_reads.cancel(stop_running=True)
 
     def open_review(self):
         """Open the source plots and focus the fitted face once."""
@@ -104,8 +121,9 @@ class FaceDetails:
                 if stale else "No fit for this face in the solution shown.")
         disagreement = tuple(dict.fromkeys(source.scan or "photogrammetry" for source in sources
                                            if source.comparison.disagrees))
-        self.card.present(title, saved, can_edit=not self.window.files.read_only,
-                          disagreeing=disagreement, unavailable=note)
+        retained = self.retained.face(face.id) if self.retained is not None and saved is None else None
+        self.card.present(title, saved or retained, can_edit=not self.window.files.read_only and retained is None,
+                          disagreeing=disagreement, unavailable=note, retained=retained is not None)
         self.card.setVisible(self.page.stage is MeasureStage.INSPECT)
         if saved is None or saved.plane is None or self.page.stage is not MeasureStage.INSPECT:
             self.residuals.clear("No residual map for this face.")
@@ -138,35 +156,52 @@ class FaceDetails:
         names = assembly_names(root)
         before, current = names.get(previous, previous), names.get(identity, identity)
         change = f"Measure now uses {current} (was {before})."
+        self.page.show_previous_solution(before)
         if self.window.files.read_only:
-            self.show_record(existing)
-            self.page.show_solution_notice(change + "\nRead-only project. Showing saved results when available.")
-            self._switch_from = None
+            if existing is None or not existing.is_current:
+                self.page.show_solution_notice(change + "\nNo current results for this read-only project.")
+                return
+            self._adopt_switch(existing, previous, change, reused=True)
             return
-        self.page.show_solution_notice(change + "\nMeasuring the faces and assembly …")
+        if existing is not None and existing.is_current:
+            # The worker verifies that the saved recipe matches the one being switched from.
+            self.page.show_solution_notice(change)
+        else:
+            self.page.show_solution_notice(change + "\nFinding and measuring faces for this solution …")
         self.window.status_now(f"Measuring the faces and assembly with {current} …", workspace="measure")
-        kept = before if has_recorded_survey(root, previous) else None
-        self.window.run_steps("Measure with the active adjustment", self._switch_steps(root, identity, previous, change, kept),
-                              workspace="measure")
+        request = self.project.request("measure solution", (root, identity, previous, change, existing))
+        self.switch_reads.request(request)
 
-    def _switch_steps(self, root, identity, previous, change, kept):
-        try:
-            record = yield partial(refit_after_switch, root, identity)
-        except (OSError, ValueError) as error:
-            message = f"Measure could not finish: {error}"
+    def _recalculate(self, request):
+        root, identity, previous, _, _ = request.selection
+        return lambda cancelled, progress: refit_after_switch(root, identity, previous,
+                                                               cancelled=cancelled, progress=progress)
+
+    def _switch_current(self, request):
+        return self.project.accepts(request) and self.window.workspace == "measure" and (
+            request.selection[1] == self.project.view.adjustment_id and request.selection[2] == self._switch_from)
+
+    def _switched(self, request, worker):
+        _, _, previous, change, existing = request.selection
+        if worker.error is not None:
+            message = f"Measure could not finish: {worker.error}"
             self.page.show_solution_notice(f"{change}\n{message}")
             self.window.status(message, workspace="measure")
-            return
+        elif worker.result is not None:
+            self._adopt_switch(worker.result, previous, change, reused=worker.result == existing)
+
+    def _adopt_switch(self, record, previous, change, *, reused):
         self._switch_from = None
+        self.retained = None
         self.page.assembly.prefer_previous(previous)
         self.show_record(record)
         fitted = sum(face.get("plane") is not None for face in record.body["faces"].values())
         built = sum(bool(row.values) for row in assembly_rows(record))
-        text = f"Measured {fitted} faces and built {built} quantities."
-        if kept is not None:
-            text += f" Results of {kept} kept."
+        text = f"Read saved results for {fitted} faces and {built} quantities." if reused else (
+            f"Measured {fitted} faces and built {built} quantities.")
         self.page.show_solution_notice(f"{change}\n{text}")
         self.window.status(f"{change} {text}", workspace="measure")
+        self.page.face_search.refresh()
 
     def _refit_stale_steps(self, root, identity):
         try:
@@ -182,7 +217,9 @@ class FaceDetails:
         """Refresh the current selection after new results have been adopted."""
         self.record_reads.cancel()
         self.record = record
-        self.page.show_fit_usage(record)
+        if record is not None:
+            self.retained = None
+        self.page.show_fit_usage(record, retained=self.retained)
         self.page.inspection.refresh(record)
         if self.selection is not None:
             self.select(*self.selection)

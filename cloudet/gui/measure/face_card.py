@@ -53,19 +53,20 @@ class FaceCard(QFrame):
         layout.addLayout(actions)
         self.hide()
 
-    def present(self, title, face, *, can_edit, disagreeing=(), unavailable="No fit for this face in the solution shown."):
+    def present(self, title, face, *, can_edit, disagreeing=(), unavailable="No fit for this face in the solution shown.", retained=False):
         """Display a validated saved result, waiting for a fit when unavailable."""
         self.title.setText(f"FACE · {title}")
         self.show()
         self.table.setVisible(face is not None)
-        self.review.setEnabled(face is not None and bool(face.sources))
+        self.review.setEnabled(face is not None and bool(face.sources) and not retained)
+        self.table.setEnabled(not retained)
         self.assume.setEnabled(can_edit)
         if face is None:
             self.warning.setText(unavailable)
             self.warning.show()
             return
         self._set_errors(face)
-        warnings = face.warnings
+        warnings = ("Previous solution · recalculating",) if retained else face.warnings
         if disagreeing:
             warnings += (f"⚠ Sources disagree (p < {SIGNIFICANCE:g}): " + ", ".join(disagreeing),)
         if len(face.sources) == 1:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
+from html import escape
 from functools import partial
 from pathlib import Path
 from typing import Callable
@@ -268,6 +269,7 @@ class ProjectWindow(QMainWindow):
             self.status_line.clear()
         self._highlight_workspace(workspace)
         self._show_workspace(self._workspace_entries[workspace], changed=changed)
+        self.show_solution_caption()
 
     def _show_workspace(self, entry, *, changed):
         shown = entry.prepare() if changed else None
@@ -346,11 +348,15 @@ class ProjectWindow(QMainWindow):
         if "mark" in fields and self.workspace == "mark" and self.mark_page is not None:
             self._show_mark_path()
         if "registration" in fields:
-            self._show_registration()
+            self.show_solution_caption()
 
-    def _show_registration(self):
+    def show_solution_caption(self):
+        """Show the active solution and, in Measure, the previously used name."""
         doc = self.project_state.view.registration
-        self.solution_label.setText(f"Solution: <b>{self.files.active_solution_name()}</b>")
+        name = escape(self.files.active_solution_name())
+        previous = self.measure_page.previous_solution_name if self.workspace == "measure" and self.measure_page else None
+        suffix = f" (was {escape(previous)})" if previous else ""
+        self.solution_label.setText(f"Solution: <b>{name}</b>{suffix}")
         frame = reference_text(doc) if doc else "—"
         self.solution_label.setToolTip(f"Measure uses this solution. Frame: {frame}. Choose another in the Solutions tab.")
         self.frame_label.setText("frame: the scan's own (as exported)" if self.workspace == "mark" else

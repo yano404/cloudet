@@ -43,6 +43,7 @@ class MeasurePage(QWidget):
         self._object_listing = None
         self.coordinates = ViewCoordinates(window.view3d, self._redraw_coordinates)
         self.selected_face = None
+        self.previous_solution_name = None
         self.mark_guide = None
         self.stage = MeasureStage.FACES
         self.settings = PickSettings(window, lambda: self.inspection.refresh(self.faces.record))
@@ -128,7 +129,7 @@ class MeasurePage(QWidget):
         self.window.files.reload_registration()
         view = self.window.project_state.view
         self.window.position_visibility.load(view.root)
-        self.faces.show_record(None)
+        self.faces.prepare_reload()
         self._read_objects()
         self.settings.load(view.settings)
         self._show_scans(view)
@@ -202,6 +203,11 @@ class MeasurePage(QWidget):
         """Keep the result of an adjustment change alongside the measured face."""
         self.solution_notice.setText("SOLUTION CHANGED\n" + message if message else "")
         self.solution_notice.setVisible(bool(message))
+
+    def show_previous_solution(self, name):
+        """Name the previous Measure solution while the workspace is active."""
+        self.previous_solution_name = name
+        self.window.show_solution_caption()
 
     def open_scan_review(self, scan):
         """Open the largest available overlap of the chosen scan in Register."""
@@ -421,12 +427,12 @@ class MeasurePage(QWidget):
     def _show_objects(self, objects):
         self.objects = objects
         self.browser.fill(objects)
-        self.show_fit_usage(self.faces.record)
+        self.show_fit_usage(self.faces.record, retained=self.faces.retained)
 
-    def show_fit_usage(self, record):
+    def show_fit_usage(self, record, *, retained=None):
         """Mark the assigned sources represented in the current result."""
         self.browser.show_fit_usage(self.objects, record)
-        self.assembly.show_record(record)
+        self.assembly.show_record(record, retained=retained)
         self.refresh_face_guides()
         self._update_nominal()
 

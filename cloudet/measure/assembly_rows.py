@@ -8,7 +8,7 @@ from cloudet.core.constants import (
     MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE, MICRORADIANS_PER_RADIAN,
 )
 from cloudet.measure.editable_recipe import operation_identity
-from cloudet.measure.ops import RECIPE_OPERAND_KEYS
+from cloudet.measure.ops import CONSTRUCTION_BY_OP, RECIPE_OPERAND_KEYS
 
 
 ASSEMBLY_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
@@ -132,7 +132,7 @@ def _centre_rows(shortcut, points, measures, frame):
     return rows, hidden
 
 
-def assembly_rows(record, *, include_helpers=False):
+def assembly_rows(record, *, include_helpers=False, solution_label=None):
     """Present the saved assembly without re-evaluating a construction or a covariance."""
     if record is None or not record.is_current:
         return ()
@@ -147,7 +147,7 @@ def assembly_rows(record, *, include_helpers=False):
         face = record.body["faces"].get(spec.get("face_id"))
         if face is not None:
             owner = face.get("object")
-            names[alias] = f"{owner} › {face['name']}" if owner else face["name"]
+            names[alias] = f"{owner[1]} › {face['name']}" if owner else face["name"]
     for shortcut in recipe.get("centre_sizes", {}).values():
         names.update(_centre_geometry_labels(shortcut))
         if "center" in shortcut:
@@ -165,4 +165,31 @@ def assembly_rows(record, *, include_helpers=False):
                 row = _geometry_row(identity, value, kind, frame)
                 rows.append(replace(row, name=names[identity]) if identity in names else row)
     rows.extend(_measurement_row(value) for name, value in estimates.items() if name not in hidden)
+    if not include_helpers:
+        rows.extend(_missing_steps(record, names, frame, hidden, solution_label or record.solution.identity))
     return tuple(replace(row, sources=tuple(names.get(source, source) for source in row.sources)) for row in rows)
+
+
+def _missing_steps(record, names, frame, hidden, solution_label):
+    assembly = record.body["assembly"]
+    recipe = assembly["recipe"]
+    available = {identity for kind in ("planes", "lines", "points") for identity in assembly[kind]}
+    available.update(row["id"] for row in assembly["measurements"])
+    missing = {alias: names.get(alias, alias) for alias in recipe.get("faces", {}) if alias not in available}
+    steps = (*recipe.get("construct", ()), *recipe.get("measures", ()))
+    for step in steps:
+        identity = step["id"]
+        if identity in available:
+            continue
+        operands = tuple(step[field] for field in RECIPE_OPERAND_KEYS if field in step)
+        absent = next((missing[name] for name in operands if name in missing), None)
+        missing[identity] = absent or names.get(identity, identity)
+        if identity in hidden:
+            continue
+        definition = CONSTRUCTION_BY_OP.get(step["op"])
+        kind = definition.result_kind if definition is not None else "angle" if step["op"].startswith("angle") else "distance"
+        warning = (f"{absent} is not found in {solution_label}." if absent else
+                   next((message for message in assembly["warnings"] if message.startswith(identity + ":")),
+                        f"Cannot compute in {solution_label}."))
+        yield AssemblyRow(identity, step.get("label", names.get(identity, identity)), kind, operands, (),
+                          "°" if kind == "angle" else "mm", {}, (), frame, warning=warning)

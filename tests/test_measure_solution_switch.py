@@ -1,7 +1,11 @@
 """Use a different active adjustment and compare with the kept measurement."""
 
+from threading import Event
+
 import pytest
 
+from cloudet.gui.measure import face_details
+from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
@@ -70,15 +74,19 @@ def test_switching_keeps_the_previous_result(measured, qtbot):
 def test_returning_to_the_same_adjustment_recovers_the_same_value(measured, qtbot):
     window, root, _ = measured
     original = _width(load_active_survey(root))
+    data = measured[2].read_bytes()
     _select(window, qtbot, "s0002", "second")
     _select(window, qtbot, "s0001", "first")
 
     assert _width(load_active_survey(root)) == original
+    assert measured[2].read_bytes() == data
+    assert "Read saved results" in window.measure_page.solution_notice.text()
 
 
 def test_build_compares_with_the_kept_result(measured, qtbot):
     window, _, _ = measured
     _select(window, qtbot, "s0002", "second")
+    window.measure_page.choose_stage(MeasureStage.BUILD)
     window.dockset.raise_("measure_build")
     comparison = window.measure_page.assembly.build.comparison
     qtbot.waitUntil(lambda: comparison.table.rowCount() > 1)
@@ -94,3 +102,58 @@ def test_switching_before_opening_measure_uses_the_new_adjustment(tmp_path, qtbo
         _select(window, qtbot, "s0002", "second")
 
         assert load_active_survey(tmp_path).solution.identity == "second"
+
+
+def test_previous_width_stays_visible_until_the_new_fit_is_ready(measured, qtbot, monkeypatch):
+    window, _, _ = measured
+    page = window.measure_page
+    page.choose_stage(MeasureStage.BUILD)
+    begin, release = Event(), Event()
+    original = face_details.refit_after_switch
+
+    def pause(project, identity, previous, **arguments):
+        begin.set()
+        assert release.wait(10)
+        return original(project, identity, previous, **arguments)
+
+    monkeypatch.setattr(face_details, "refit_after_switch", pause)
+    try:
+        window.set_workspace("register")
+        panes = window.register_panes
+        panes.tabs.setCurrentWidget(panes.solutions_tab.page)
+        panes.solutions_tab.radios["s0002"].click()
+        window.set_workspace("measure")
+        qtbot.waitUntil(begin.is_set)
+        assert page.assembly.retained
+        assert page.assembly.dimensions.table.rowCount() == 1
+        assert not page.assembly.dimensions.table.isEnabled()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "second")
+
+
+def test_current_solution_heading_names_the_previous_one(measured, qtbot):
+    window, _, _ = measured
+
+    _select(window, qtbot, "s0002", "second")
+
+    assert "(was Reference)" in window.solution_label.text()
+
+
+def test_new_findings_open_inspect_for_the_selected_solution(measured, qtbot, monkeypatch):
+    from cloudet.gui.measure import inspection_operations
+    from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
+
+    window, _, _ = measured
+    page = window.measure_page
+    page.choose_stage(MeasureStage.BUILD)
+    issue = InspectionIssue(IssueKind.SCAN, ("left",), "scan", .2, .004)
+
+    def inspect(_root, record, *_args, **_kwargs):
+        return InspectionResult((issue,)) if record.solution.identity == "second" else InspectionResult()
+
+    monkeypatch.setattr(inspection_operations, "inspect_faces", inspect)
+    _select(window, qtbot, "s0002", "second")
+
+    qtbot.waitUntil(lambda: page.stage is MeasureStage.INSPECT)
+    assert page.inspection.target.issue == issue

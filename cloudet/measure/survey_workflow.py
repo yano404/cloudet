@@ -11,7 +11,8 @@ from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.recipe_files import load_recipe, scoped_face_recipe
-from cloudet.measure.measure_records import load_active_survey, save_measure_results
+from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
+from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import check_recipe
@@ -82,12 +83,30 @@ def refit_stale(project, solution):
         return _refit(project, record)
 
 
-def refit_after_switch(project, solution):
-    """Refit after a solution switch while the selected adjustment is still active."""
+def refit_after_switch(project, solution, previous=None, *, cancelled=lambda: False, progress=lambda *_: None):
+    """Adopt a current result or acquire and rebuild for the newly active adjustment."""
+    _require_active_adjustment(project, solution)
+    record = load_active_survey(project)
+    previous_record = None
+    if previous is not None and has_recorded_survey(project, previous):
+        previous_record = read_recorded_survey(project, previous)
+    recipe_path = _stored_recipe(project, previous_record or record) if previous_record or record else None
+    if record is not None and record.is_current and _stored_recipe(project, record) == recipe_path:
+        return record
+    objects = load_objects(project)
+    if objects is not None and any(face.photo for _, face in objects.faces()):
+        find_faces(project, cancelled=cancelled, progress=progress, solution=solution, reuse=True)
+    if cancelled():
+        return None
     with project_writer(project):
-        if active_adjustment_id(project, load_registration(project)) != solution:
-            raise InvalidMeasurement("The active adjustment changed before Measure could start.")
-        return _refit(project, load_active_survey(project))
+        _require_active_adjustment(project, solution)
+        run_survey(project, recipe_path=recipe_path)
+        return load_active_survey(project)
+
+
+def _require_active_adjustment(project, solution):
+    if active_adjustment_id(project, load_registration(project)) != solution:
+        raise InvalidMeasurement("The active adjustment changed before Measure could start.")
 
 
 def _refit(project, record):

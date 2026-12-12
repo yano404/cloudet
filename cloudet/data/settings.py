@@ -268,9 +268,11 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
 
 def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     path = Path(project_dir) / "settings.json"
-    if not path.exists():
+    try:
+        document = load_payload(path, SETTINGS)
+    except FileNotFoundError:
         return CloudetSettings()
-    return settings_from_document(load_payload(path, SETTINGS), root=path.parent, warn=warn)
+    return settings_from_document(document, root=path.parent, warn=warn)
 
 
 def settings_from_document(doc: dict, *, root=None, warn=print) -> CloudetSettings:

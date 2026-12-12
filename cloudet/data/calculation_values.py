@@ -1,5 +1,6 @@
 """Project records as the values Register and Measure read for calculations."""
 
+from dataclasses import asdict
 from pathlib import Path
 
 from cloudet.data.files import content_digest, json_digest, read_bytes
@@ -21,9 +22,11 @@ def _scans(document):
              scan.get("position_id") or scan.get("position", "")) for scan in document.get("scans", ())]
 
 
-def _markers(document):
+def _markers(document, *, measurement=False):
     fields = ("scan", "marker", "xyz", "sigma_mm", "covariance", "position", "position_id", "normal",
               "offset_mm", "face_xyz", "sigma_n_mm", "sigma_t_mm")
+    if measurement:
+        fields += ("plane_id", "circle_index")
     observations = [
         {**_fields(row, fields), "class": row.get("class", "cone"), "use": row.get("use", True)}
         for row in document.get("observations", ())
@@ -112,11 +115,18 @@ def _objects(document, *, measurement):
     return sorted((obj.id, sorted(obj.points)) for obj in photo_objects_from_document(document))
 
 
-def _settings(document):
-    from cloudet.data.settings import RegistrationParams
+def _settings(document, *, acquisition=False):
+    from cloudet.data.settings import CloudetSettings
 
-    return {"photogrammetry_sigma_mm": document.get("registration", {}).get(
-        "photogrammetry_sigma_mm", RegistrationParams().photogrammetry_sigma_mm)}
+    defaults = CloudetSettings()
+    values = {"photogrammetry_sigma_mm": document.get("registration", {}).get(
+        "photogrammetry_sigma_mm", defaults.registration.photogrammetry_sigma_mm)}
+    if acquisition:
+        names = ("pick_same_face_mm", "pick_angle_mrad", "circle_plane_mm", "circle_plane_deg")
+        values["face_acquisition_rules"] = {key: document.get("rules", {}).get(key, getattr(defaults.rules, key))
+                                            for key in names}
+        values["face_acquisition_detection"] = {**asdict(defaults.detection), **document.get("detection", {})}
+    return values
 
 
 def _is_pose(relative):
@@ -137,25 +147,28 @@ _PROJECTED = {
 }
 
 
-def _calculation_record(relative, measurement):
+def _calculation_record(relative, measurement, acquisition):
     if relative == "registration/photogrammetry_matches.json":
         return MATCHES, lambda document: _matches(document, measurement=measurement)
     if relative == "objects/objects.json":
         return OBJECTS, lambda document: _objects(document, measurement=measurement)
+    if acquisition and relative == "registration/markers.json":
+        return MARKERS, lambda document: _markers(document, measurement=True)
     if measurement and relative == "settings.json":
-        return SETTINGS, _settings
+        return SETTINGS, lambda document: _settings(document, acquisition=acquisition)
     if measurement and _is_pose(relative):
         return TRANSFORMS, _pose
     return _PROJECTED.get(relative)
 
 
-def calculation_input_version(root, relative, data, *, measurement=False, byte_digest=None):
+def calculation_input_version(root, relative, data, *, measurement=False, byte_digest=None,
+                              acquisition=False):
     """Hash the values used by an operation, retaining bytes for opaque input files."""
     if data is None:
         if measurement and relative == "settings.json":
-            return _digest_values(_settings({}))
+            return _digest_values(_settings({}, acquisition=acquisition))
         return None
-    record = _calculation_record(relative, measurement)
+    record = _calculation_record(relative, measurement, acquisition)
     if record is None:
         return VALUE_VERSION + (byte_digest or content_digest(data))
     kind, projection = record

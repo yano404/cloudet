@@ -10,7 +10,8 @@ from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
 from cloudet.data.registration_files import load_registration, transforms_path
-from cloudet.measure.measure_records import compare_measure_results
+from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.measure.measure_records import compare_measure_results, load_active_survey
 from cloudet.measure.survey_workflow import refit_after_switch, run_survey
 from cloudet.register.solution_store import use_in_measure
 from survey_testbed import fixed_adjustment, opposing_scans_project, picked_project
@@ -31,7 +32,8 @@ def test_switching_back_reuses_the_explicit_recipe(tmp_path):
     original = run_survey(project, recipe_path=recipe).assembly.measurements
 
     use_in_measure(project, "s0002")
-    refit_after_switch(project, "second")
+    second = refit_after_switch(project, "second", "first")
+    assert second.body["assembly"]["measurements"][0]["id"] == "clearance"
     use_in_measure(project, "s0001")
     restored = refit_after_switch(project, "first")
 
@@ -78,3 +80,47 @@ def test_an_unrecorded_datum_does_not_prove_a_shared_frame(tmp_path):
 
     assert not changes
     assert any("shared photogrammetry frame could not be verified" in note for note in notes)
+
+
+def test_an_unavailable_face_names_the_failed_step(tmp_path):
+    from cloudet.data.object_storage import load_objects, save_objects
+
+    opposing_scans_project(tmp_path)
+    use_in_measure(tmp_path, "s0001")
+    recipe = tmp_path / "build.json"
+    recipe.write_text(json.dumps({
+        "faces": {"left": {"face_id": "left"}, "right": {"face_id": "right"}},
+        "construct": [{"op": "offset", "id": "from left", "plane": "left", "distance_mm": 2.},
+                      {"op": "offset", "id": "from right", "plane": "right", "distance_mm": 2.}],
+    }))
+    objects = load_objects(tmp_path)
+    objects.face("right").sources.clear()
+    save_objects(tmp_path, objects)
+    run_survey(tmp_path, recipe_path=recipe)
+
+    rows = {row.identity: row for row in assembly_rows(load_active_survey(tmp_path), solution_label="Revised")}
+    assert rows["from left"].values
+    assert rows["from right"].warning == "Housing › Right is not found in Revised."
+
+
+def test_switching_reacquires_automatic_faces_under_the_new_adjustment(tmp_path):
+    from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
+    from cloudet.measure.find_faces import find_faces
+    from survey_testbed import photogrammetry_search_project
+
+    photogrammetry_search_project(tmp_path)
+    find_faces(tmp_path, cancelled=lambda: False, progress=lambda *_: None)
+    run_survey(tmp_path)
+    before = face_acquisition_path(tmp_path, "placed").read_bytes()
+    photo = load_registration(tmp_path)["photogrammetry"]
+    fixed_adjustment(tmp_path, "second", name="s0001", translations={"first": (0, 0, 0), "second": (0, 0, .04)})
+    second = load_registration(tmp_path, "s0001")
+    second.update(reference={"kind": "photogrammetry"}, photogrammetry=photo)
+    store_payload(transforms_path(tmp_path, "s0001"), TRANSFORMS, second, root=tmp_path)
+
+    use_in_measure(tmp_path, "s0001")
+    result = refit_after_switch(tmp_path, "second", "placed")
+
+    assert result.solution.identity == "second"
+    assert load_face_acquisition(tmp_path, "second").faces["top"].scans == ("first", "second")
+    assert face_acquisition_path(tmp_path, "placed").read_bytes() == before

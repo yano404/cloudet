@@ -6,8 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, save_face_acquisition
-from cloudet.data.files import capture_reads, project_reader, project_writer
+from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, load_face_acquisition, save_face_acquisition
+from cloudet.data.files import capture_reads, json_digest, project_reader, project_writer
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import read_project_pose_snapshot
@@ -155,11 +155,19 @@ def _find_one(root, inputs, face, links, claims, crops, cancelled):
     return AcquiredFace((*marks, *sources), reason, stickers, names)
 
 
-def find_faces(root, *, cancelled, progress, found=None):
+def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=False):
     """Acquire all faces in the active adjustment and save one complete result."""
     root = Path(root).resolve()
     with project_reader(root), capture_reads(include_missing=True) as records:
         inputs = _read_inputs(root, records)
+        if solution is not None and solution != inputs.solution:
+            raise InvalidMeasurement("The adjustment changed before acquiring faces.")
+        if reuse:
+            versions = {face.id: json_digest(inputs.acquisition.for_face(face)) for _, face in inputs.objects.faces()}
+            existing = load_face_acquisition(root, inputs.solution, listing=True, versions=versions)
+            if existing is not None and existing.faces.keys() == versions.keys() and not any(
+                    face.stale for face in existing.faces.values()):
+                return existing
     links, notices = mark_links(inputs.objects, inputs.marks)
     claims = _Claims()
     pairs = inputs.objects.faces()

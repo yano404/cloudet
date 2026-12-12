@@ -44,6 +44,7 @@ class InspectionOperations:
         self.target = InspectionTarget(None, None)
         self.issues = ()
         self.approved = frozenset()
+        self.previous_issues = None
         self.ready = False
         self.history = defaultdict(list)
         self.record = None
@@ -63,6 +64,10 @@ class InspectionOperations:
 
     def _guard(self, action):
         return lambda: self.window.guard(action, workspace="measure")
+
+    def watch_solution_change(self):
+        """Remember which findings were already shown for the previous solution."""
+        self.previous_issues = {issue.key for issue in self.issues}
 
     def refresh(self, record):
         """Review a current result or clear obsolete issues while its fit is being read."""
@@ -90,7 +95,13 @@ class InspectionOperations:
             self._show(InspectionResult())
         else:
             self.ready = True
-            self._show(worker.result)
+            result = worker.result
+            earlier, self.previous_issues = self.previous_issues, None
+            new = None if earlier is None else next((issue for issue in result.issues if issue.key not in earlier), None)
+            self._show(result)
+            if new is not None:
+                self.page.choose_stage(MeasureStage.INSPECT)
+                self.panel.select_issue(new.key, notify=True)
 
     def _show(self, result):
         self.issues = result.issues

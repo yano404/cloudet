@@ -22,6 +22,7 @@ class FaceSearch(QObject):
         self.window = page.window
         self.guides = FaceGuides({}, (), None)
         self.previews = {}
+        self.adjustment = None
         self.found.connect(self._preview, Qt.QueuedConnection)
         queue = self.window.job_queue
         self.reads = queue.latest(
@@ -43,6 +44,10 @@ class FaceSearch(QObject):
     def refresh(self):
         """Read the current adjustment's guides off the window thread."""
         view = self.window.project_state.view
+        if self.adjustment != view.adjustment_id:
+            self.adjustment = view.adjustment_id
+            self.guides = FaceGuides({}, (), None)
+            self.previews.clear()
         if not self.page.survey_poses():
             self.guides = FaceGuides({}, (), None)
             return
