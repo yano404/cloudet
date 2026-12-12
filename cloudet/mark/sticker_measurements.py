@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 import numpy as np
+from cloudet.data.marker_types import marker_point
 from cloudet.mark.constants import FEW_DOT_POINTS, RIM_MAX_MOVE_MM, SPARSE_LINES_MM
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
 from cloudet.core.circle import (
@@ -66,22 +67,6 @@ NO_DETECT_WARNING = "no step-classification centre for this rim fit (no clear ra
 
 
 SPARSE_LINES_WARNING = "scan lines up to {gap:.1f} mm apart over the sticker: centre across them less certain"
-
-
-def marker_point(c: Mapping) -> tuple[float, float, float] | None:
-    """The point photogrammetry measures on a saved circle: the top of its silver dot.
-
-    ``face_xyz + height_mm · normal`` of the circle's ``dot`` record
-    (:func:`cloudet.core.circle.marker_dot`). ``None`` when the circle has no
-    record (made before it) or the face or the dot could not be measured:
-    nothing else stands in for it. The black-print height
-    (``normal_offset_mm``) is a quality value only.
-    """
-    dot = c.get("dot")
-    if not dot or dot.get("face_xyz") is None or dot.get("height_mm") is None:
-        return None
-    p = np.asarray(dot["face_xyz"], dtype=np.float64) + float(dot["height_mm"]) * np.asarray(dot["normal"])
-    return (float(p[0]), float(p[1]), float(p[2]))
 
 
 def detect_marker_point(c: Mapping, max_move_mm: float | None = None) -> tuple[float, float, float] | None:

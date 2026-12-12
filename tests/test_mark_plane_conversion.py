@@ -1,6 +1,8 @@
 """The one-time conversion retains Mark geometry, markers and object links."""
 
 import json
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -133,24 +135,27 @@ def repeated_marker_names(tmp_path):
         record = _old_group(scan, index, [0])
         old = json.loads(record.read_text())
         old["name"] = "same"
-        old["fit"]["circles"] = [{"circle_index": 0, "center": centre, "normal": [0, 0, 1], "diameter_mm": 20.32}]
+        old["fit"]["circles"] = [
+            {"circle_index": 0, "center": centre, "normal": [0, 0, 1], "diameter_mm": 20.32,
+             "dot": {"face_xyz": centre, "height_mm": 0.15, "normal": [0, 0, 1]}},
+        ]
         record.write_text(json.dumps(old))
     path = markers_path(tmp_path)
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps({"version": 3, "observations": [
-        {"scan": "a", "marker": "S001", "xyz": [0., 0., 0.], "class": "sticker", "note": "same/cir0"},
-        {"scan": "a", "marker": "S002", "xyz": [5., 0., 0.], "class": "sticker", "note": "same/cir0"},
-        {"scan": "a", "marker": "S003", "xyz": [2.5, 0., 0.], "class": "sticker", "note": "same/cir0"},
+        {"scan": "a", "marker": "S001", "xyz": [0., 0., 0.15], "class": "sticker", "note": "same/cir0"},
+        {"scan": "a", "marker": "S002", "xyz": [5., 0., 0.15], "class": "sticker", "note": "same/cir0"},
+        {"scan": "a", "marker": "S003", "xyz": [2.5, 0., 0.15], "class": "sticker", "note": "same/cir0", "use": False},
     ]}))
     return tmp_path
 
 
-def test_repeated_marker_names_use_the_centre(repeated_marker_names):
+def test_repeated_marker_names_use_the_measured_dot(repeated_marker_names):
     root = repeated_marker_names
     convert_mark_planes(root)
 
     rows = load_payload(markers_path(root), MARKERS)["observations"]
-    assert [(row["marker"], row["plane_id"]) for row in rows] == [("S001", 0), ("S002", 1)]
+    assert [(row["marker"], row.get("plane_id")) for row in rows] == [("S001", 0), ("S002", 1), ("S003", None)]
 
 
 def test_unmatched_marker_name_is_in_the_conversion_report(repeated_marker_names, capsys):
@@ -160,3 +165,41 @@ def test_unmatched_marker_name_is_in_the_conversion_report(repeated_marker_names
     notices = unassigned_markers(root)
     assert [row["marker"] for row in notices] == ["S003"]
     assert "S003 · same/cir0: could not assign the marker by its centre" in capsys.readouterr().err
+
+
+def test_unresolved_observations_keep_their_exported_values(repeated_marker_names):
+    path = markers_path(repeated_marker_names)
+    before = load_payload(path, MARKERS)["observations"]
+    convert_mark_planes(repeated_marker_names)
+
+    after = load_payload(path, MARKERS)["observations"]
+    for field in ("xyz", "scan", "marker", "class", "use"):
+        assert [row.get(field) for row in after] == [row.get(field) for row in before]
+    assert "plane_id" not in after[2] and "circle_index" not in after[2]
+
+
+def test_conversion_can_resume_after_its_first_generated_cloud(previous_project):
+    root, scan = previous_project
+    interrupt = """
+import os
+import sys
+from cloudet.data import mark_plane_conversion as conversion
+
+write = conversion.write_atomic
+
+def stop_after_first_cloud(target, encode):
+    result = write(target, encode)
+    if target.suffix == ".ply":
+        os._exit(73)
+    return result
+
+conversion.write_atomic = stop_after_first_cloud
+conversion.convert_mark_planes(sys.argv[1])
+"""
+    process = subprocess.run([sys.executable, "-B", "-c", interrupt, str(root)], check=False)
+    assert process.returncode == 73
+
+    assert len(convert_mark_planes(root)) == 3
+    planes, unreadable = scan_plane_files(scan)
+    assert len(planes) == 3 and not unreadable
+    assert not old_mark_work(root)

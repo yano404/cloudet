@@ -7,7 +7,9 @@ group files (binary, double x/y/z) are the primary target.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -324,8 +326,8 @@ def check_ply(path: str | Path) -> int:
     return n_vertex
 
 
-def write_ply_xyz(path: str | Path, points: np.ndarray, binary: bool = True) -> None:
-    """Write an (N, 3) array as a double-precision PLY point cloud."""
+def write_ply_xyz(target: str | Path | BinaryIO, points: np.ndarray, binary: bool = True) -> None:
+    """Write a double-precision PLY point cloud to a path or an open binary stream."""
     points = np.ascontiguousarray(np.asarray(points, dtype=np.float64))
     if points.ndim != 2 or points.shape[1] != 3:
         raise ValueError("points must have shape (N, 3)")
@@ -341,9 +343,10 @@ def write_ply_xyz(path: str | Path, points: np.ndarray, binary: bool = True) -> 
         "property double z\n"
         "end_header\n"
     )
-    with open(path, "wb") as f:
-        f.write(header.encode("ascii"))
+    destination = open(target, "wb") if isinstance(target, (str, Path)) else nullcontext(target)
+    with destination as stream:
+        stream.write(header.encode("ascii"))
         if binary:
-            points.astype("<f8").tofile(f)
+            points.astype("<f8").tofile(stream)
         else:
-            np.savetxt(f, points, fmt="%.12g")
+            np.savetxt(stream, points, fmt="%.12g")

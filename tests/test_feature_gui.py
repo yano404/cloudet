@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QDialog, QMessageBox
 
 from cloudet.core.circle import Circle
 from cloudet.gui.mark.marker_quality import sigma_text
-from cloudet.mark.stickers import marker_point
+from cloudet.data.marker_types import marker_point
 from mark_face_testbed import RADIUS_MM, STICKERS, make_face, sticker_face
 from window_actions import button
 
@@ -191,6 +191,7 @@ def test_step_height_is_used_for_one_detection(make_face, monkeypatch):
     assert trial.mark.state.settings.features.height_mm == default
 
 
+@pytest.mark.rendering
 @pytest.mark.parametrize("field", ["sticker_centre_warning", "feature_height"])
 def test_project_apply_retains_the_next_detection_height(make_face, field):
     trial = make_face(sticker_face())

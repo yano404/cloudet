@@ -30,6 +30,7 @@ from typing import Callable, Iterable
 
 import numpy as np
 
+from cloudet.data.marker_types import marker_point
 from cloudet.mark.constants import FEW_DOT_POINTS, MATCH_MM, RIM_MAX_MOVE_MM, SAME_POINT_MM
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
 from cloudet.data.markers import STICKER_CLASS, MarkerSet, Observation
@@ -65,7 +66,6 @@ __all__ = [
     "dot_warnings",
     "height_normal",
     "is_marker_circle",
-    "marker_point",
     "detect_marker_point",
     "measure_marker_point",
     "merge_stickers",
@@ -103,7 +103,6 @@ from cloudet.mark.sticker_measurements import (
     detect_marker_point,
     dot_warnings,
     height_normal,
-    marker_point,
     measure_marker_point,
     measure_scan_markers,
     rim_check,

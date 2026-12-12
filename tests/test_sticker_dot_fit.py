@@ -10,7 +10,7 @@ def test_marker_point_is_the_top_of_the_silver_dot():
     """face_xyz + h_dot · normal (either sign of the normal); the black-print
     height (normal_offset_mm) is not used. No dot record, no face or no dot
     height: no marker point."""
-    from cloudet.mark.stickers import marker_point
+    from cloudet.data.marker_types import marker_point
 
     up = sticker_circle(0, (1.0, 2.0, 0.0), dot=dot_record((1.0, 2.0, 0.25), 0.2), normal_offset_mm=0.3)
     down = sticker_circle(0, (1.0, 2.0, 0.0), dot=dot_record((1.0, 2.0, 0.25), -0.2, normal=(0, 0, -1)))

@@ -8,6 +8,7 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
+from cloudet.data.marker_types import marker_point
 from cloudet.data.files import project_writer
 from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
@@ -17,7 +18,7 @@ from cloudet.data.markers import (
 from cloudet.data.settings import load_settings
 from cloudet.mark.stickers import (
     RIM_FINISH_FAILED_WARNING, StickerMerge, circles_from_docs, dot_warnings,
-    is_marker_circle, marker_point, merge_stickers, rim_check_warnings, select_features,
+    is_marker_circle, merge_stickers, rim_check_warnings, select_features,
 )
 
 

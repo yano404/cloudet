@@ -9,10 +9,11 @@ import numpy as np
 
 from cloudet.core.multiplane import plane_region_rows
 from cloudet.core.plyio import read_ply_xyz_rows, write_ply_xyz
-from cloudet.data.files import copy_atomic, file_digest, project_writer, write_npy_atomic
+from cloudet.data.files import copy_atomic, file_digest, project_writer, write_atomic, write_npy_atomic
 from cloudet.data.formats import MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_planes.paths import file_name, plane_record_name, planes_dir
+from cloudet.data.marker_types import marker_point
 from cloudet.data.markers import markers_path
 from cloudet.data.object_face_records import split_face_records
 from cloudet.data.object_storage import objects_path
@@ -129,6 +130,10 @@ def _scan_conversions(root):
     return sources
 
 
+def _write_point_region(path, points):
+    return write_atomic(path, lambda stream: write_ply_xyz(stream, points))
+
+
 def _plan_plane(directory, row):
     record = deepcopy(row.data)
     copies, generated = {}, {}
@@ -142,7 +147,7 @@ def _plan_plane(directory, row):
 
     if row.split_points:
         points, indices = _fitted_region(row, record)
-        for role, field, write, value in (("ply", "ply_file", write_ply_xyz, points),
+        for role, field, write, value in (("ply", "ply_file", _write_point_region, points),
                                           ("indices", "indices_file", write_npy_atomic, indices)):
             destination = directory / file_name(row.plane_id, _FIRST_GENERATION, role)
             generated[destination] = write, value
@@ -189,20 +194,18 @@ def _converted_references(root, sources):
             for marker in row.data["fit"]["circles"]:
                 label = f"cir{marker['circle_index']}"
                 markers[scan, f"{row.old_name}/{label}"].append(
-                    (row.plane_id, marker["circle_index"], f"{row.name}/{label}", marker.get("center")))
+                    (row.plane_id, marker["circle_index"], f"{row.name}/{label}", marker_point(marker)))
     paths, unresolved = {}, []
     path = markers_path(root)
     if path.is_file():
         document = load_payload(path, MARKERS)
-        retained = []
         for row in document.get("observations", ()):
             unassigned = _move_marker_ref(row, markers)
             if unassigned:
+                row.pop("plane_id", None)
+                row.pop("circle_index", None)
                 unresolved.append({"scan": row["scan"], "marker": row["marker"], "source": unassigned,
                                    "reason": "could not assign the marker by its centre"})
-            else:
-                retained.append(row)
-        document["observations"] = retained
         paths[path] = MARKERS, document
     path = objects_path(root)
     if path.is_file():

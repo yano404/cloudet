@@ -5,12 +5,24 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
+from typing import Mapping
+
+import numpy as np
 
 
 DEFAULT_CLASS = "cone"
 
 
 _CLASS_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+def marker_point(circle: Mapping) -> tuple[float, float, float] | None:
+    """Read the top of the measured silver dot from a saved circle, when present."""
+    dot = circle.get("dot")
+    if not dot or dot.get("face_xyz") is None or dot.get("height_mm") is None:
+        return None
+    top = np.asarray(dot["face_xyz"], dtype=np.float64) + float(dot["height_mm"]) * np.asarray(dot["normal"])
+    return (float(top[0]), float(top[1]), float(top[2]))
 
 
 @dataclass(frozen=True)
