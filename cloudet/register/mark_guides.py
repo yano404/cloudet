@@ -66,29 +66,40 @@ def _placed_guide(scan, record, name, version, transform):
     return MarkGuide(scan, record.plane_id, name, version, contour, placed)
 
 
-def assign_mark_guide(root, face_id, guide, expected_version):
-    """Save the Mark plane indicated in the scene if its record still matches."""
-    with project_writer(root), capture_reads() as reads:
-        objects = load_objects(root, expected_version=expected_version)
-        _require_current_guide(root, guide, reads)
-        mark = MarkPlane(guide.scan, guide.plane_id, guide.title, fingerprint=guide.fingerprint)
-        previous = assign_mark_planes(objects, [mark]).given
-        return save_mark_assignments(root, [mark], previous, {mark.key: face_id})
+@dataclass(frozen=True)
+class MarkGuideChange:
+    """One visible plane to add to or remove from an object face."""
+
+    guide: MarkGuide
+    face: str
+    assign: bool
+
+    @property
+    def label(self):
+        """Name the saved edit for both workspaces."""
+        return "Mark plane assignment" if self.assign else "Mark plane removal"
+
+    def save(self, root, expected_version):
+        """Apply this confirmed choice when the plane's saved record still matches."""
+        with project_writer(root), capture_reads() as reads:
+            objects = load_objects(root, expected_version=expected_version)
+            _require_current_guide(root, self.guide, reads)
+            if self.assign:
+                mark = MarkPlane(self.guide.scan, self.guide.plane_id, self.guide.title, fingerprint=self.guide.fingerprint)
+                previous = assign_mark_planes(objects, [mark]).given
+                return save_mark_assignments(root, [mark], previous, {mark.key: self.face})
+            return _remove_guide(root, objects, self.face, self.guide.key)
 
 
-def remove_mark_guide(root, face_id, guide, expected_version):
-    """Leave this Mark plane out of a face even if its photo links still agree."""
-    with project_writer(root), capture_reads() as reads:
-        objects = load_objects(root, expected_version=expected_version)
-        _require_current_guide(root, guide, reads)
-        face = objects.face(face_id)
-        face.sources = [source for source in face.sources if source.mark_key != guide.key]
-        excluded = tuple(dict.fromkeys((*face.decisions.excluded_marks, guide.key)))
-        face.decisions = replace(face.decisions, excluded_marks=excluded, approved=None)
-        objects.edits.append({"at": edit_timestamp(), "op": "remove Mark plane", "target": list(guide.key),
-                              "before": face_id, "after": None})
-        save_objects(root, objects)
-        return objects
+def _remove_guide(root, objects, face_id, key):
+    face = objects.face(face_id)
+    face.sources = [source for source in face.sources if source.mark_key != key]
+    excluded = tuple(dict.fromkeys((*face.decisions.excluded_marks, key)))
+    face.decisions = replace(face.decisions, excluded_marks=excluded, approved=None)
+    objects.edits.append({"at": edit_timestamp(), "op": "remove Mark plane", "target": list(key),
+                          "before": face_id, "after": None})
+    save_objects(root, objects)
+    return objects
 
 
 def _require_current_guide(root, guide, reads):

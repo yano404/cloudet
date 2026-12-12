@@ -215,3 +215,56 @@ def test_blank_face_name_leaves_create_disabled(qtbot, catalogue, monkeypatch):
                 "New face under Unassigned from these 3 points…")
 
     assert "Enter a name" in messages
+
+
+@pytest.fixture
+def measure_mark(qtbot, catalogue):
+    from cloudet.data.registration_files import covariance_path
+    from cloudet.gui.measure.scene import SceneItem, SceneItemKind
+
+    window, _ = catalogue
+    project = window.project_state.view.root
+    path = transforms_path(project)
+    document = load_payload(path, TRANSFORMS)
+    document["adjustment_id"] = "placed"
+    document["scans"] = {"a": {"fixed": True}, "b": {"fixed": False}}
+    store_payload(path, TRANSFORMS, document, root=project)
+    np.savez(covariance_path(project), covariance=np.eye(6) * .01, origin=np.zeros(3),
+             scan_ids=np.array(["b"]), scan_columns=np.array([0]), adjustment_id="placed")
+    window.files.reload_registration()
+    window.set_workspace("measure")
+    page = window.measure_page
+    wait_for_result(qtbot, lambda: ("face", "front") in page.browser.items
+                    and any(guide.key == ("a", 1) for guide in page.face_search.guides.marks), timeout=5_000)
+    page.browser.choose_face("front")
+    key = SceneItem(SceneItemKind.MARK_PLANE, "a", 1)
+    wait_for_result(qtbot, lambda: page.placed.content is not None
+                    and any(target.key == key for target in page.placed.content.targets), timeout=5_000)
+    plotter = window.view3d.plotter
+    plotter.camera_position = [(85., 114., 550.), (85., 114., 30.), (0., 1., 0.)]
+    plotter.reset_camera_clipping_range()
+    return window, project, (47., 90., 30.)
+
+
+@pytest.fixture
+def assigned_measure_mark(qtbot, measure_mark):
+    window, project, point = measure_mark
+    choose_menu(qtbot, window, point, Qt.RightButton, "Add this Mark plane to Frame › Front")
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    return window, project, point
+
+
+def test_measure_adds_a_mark_plane_through_the_same_menu(assigned_measure_mark):
+    _, project, _ = assigned_measure_mark
+
+    assert any(source.mark_key == ("a", 1) for source in load_objects(project).face("front").sources)
+
+
+def test_measure_removes_a_mark_plane_through_the_same_menu(qtbot, assigned_measure_mark):
+    window, project, point = assigned_measure_mark
+    choose_menu(qtbot, window, point, Qt.RightButton, "Remove from Frame › Front")
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+
+    face = load_objects(project).face("front")
+    assert ("a", 1) in face.decisions.excluded_marks
+    assert not any(source.mark_key == ("a", 1) for source in face.sources)

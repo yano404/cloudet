@@ -9,16 +9,16 @@ from cloudet.data.files import project_writer
 from cloudet.data.object_storage import objects_path
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.gui.common.action_menu import action_menu
+from cloudet.gui.common.mark_assignment import face_title, mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.tree_updates import reveal_tree_key
 from cloudet.gui.register.object_scene import (
-    ObjectTargetKind, catalogue_scene, face_title,
+    ObjectTargetKind, catalogue_scene,
 )
 from cloudet.gui.register.sticker_pair_edits import StickerPairEdits
 from cloudet.gui.register.sticker_pair_scene import pair_scene, pair_view_bounds
 from cloudet.register.constants import FOCUS_HALF_MM
-from cloudet.register.mark_guides import assign_mark_guide, remove_mark_guide
 from cloudet.register.object_edits import edit_objects, photo_owners
 from cloudet.register.object_tree import require_browser_inputs
 from cloudet.register.object_undo import reversible_object_edit
@@ -329,32 +329,17 @@ class ObjectSceneActions:
             self.photos.clear()
 
     def _mark_commands(self, guide):
-        linked = self.browser.mark_links.get(guide.key)
+        browser = self.browser
+        linked = browser.mark_links.get(guide.key)
         face = self.face
-        editable = not self.window.files.read_only
-        commands = []
-        if linked is not None:
-            title = face_title(self.browser.objects, linked)
-            command = partial(self._edit_mark, self.browser, remove_mark_guide, linked, guide, "Mark plane removal")
-            commands.append((f"Remove from {title}", self._guard(command) if editable else None))
-        elif face is not None:
-            title = face_title(self.browser.objects, face)
-            photos = self.browser.objects.face(face).photo
-            points = [self.browser.placed_photo[name] for name in photos if name in self.browser.placed_photo]
+        if linked is None and face is not None:
+            photos = browser.objects.face(face).photo
+            points = [browser.placed_photo[name] for name in photos if name in browser.placed_photo]
             if points:
                 distance = float(np.median(guide.plane.distances(points)))
+                title = face_title(browser.objects, face)
                 self.window.status(f"{guide.scan} · {distance:.3g} mm from {title} photogrammetry.", workspace="register")
-            command = partial(self._edit_mark, self.browser, assign_mark_guide, face, guide, "Mark plane assignment")
-            commands.append((f"Add this Mark plane to {title}", self._guard(command) if editable else None))
-        else:
-            commands.append(("Select the destination face in the Browser", None))
-        commands.append(("Show in Mark", self._guard(partial(self._show_in_mark, guide)) if editable else None))
-        return tuple(commands)
-
-    def _show_in_mark(self, guide):
-        self.window.set_workspace("mark")
-        page = self.window.mark_page
-        page.scans.open_scan(guide.scan, on_open=lambda: self.window.project_state.mark.select(guide.plane_id))
+        return mark_assignment_commands(self.window, guide, face, linked, browser.objects, partial(self._edit_mark, browser))
 
     def _select_face(self, identity):
         with QSignalBlocker(self.tab.tree):
@@ -365,10 +350,10 @@ class ObjectSceneActions:
     def _guard(self, command):
         return lambda: self.window.guard(command, workspace="register")
 
-    def _edit_mark(self, browser, edit, face, guide, label):
+    def _edit_mark(self, browser, change):
         root = browser.root
         version = dict(browser.versions)[objects_path(root)]
-        self.save(browser, label, partial(edit, root, face, guide, version))
+        self.save(browser, change.label, partial(change.save, root, version))
 
     def save(self, browser, label, command):
         """Save an edit and add its inverse to the window's Edit menu."""

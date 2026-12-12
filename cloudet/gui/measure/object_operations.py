@@ -7,10 +7,14 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMenu, QMessageBox
 
 from cloudet.data.object_face_records import source_to_record
+from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
-from cloudet.register.mark_guides import assign_mark_guide
+from cloudet.gui.measure.scene import SceneItemKind
+from cloudet.gui.measure.stages import MeasureStage
+from cloudet.register.mark_guides import MarkGuideChange
 from cloudet.measure.inspection_edits import apply_inspection_edit, move_measured_face_points
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.object_edits import edit_objects
@@ -185,11 +189,44 @@ class ObjectOperations:
         guide, face = self.page.mark_guide, self.page.selected_face
         if guide is None or face is None:
             raise UserError("Select an object face, then click a Mark plane outline in 3D.")
+        self._save_mark_plane(MarkGuideChange(guide, face, assign=True))
+
+    def scene_menu(self, target, position):
+        """Offer the placed Mark plane's shared commands beside its outline."""
+        if self.page.stage is not MeasureStage.FACES or target.kind is not SceneItemKind.MARK_PLANE:
+            return
+        key = target.identity, target.plane_id
+        guide = next((guide for guide in self.page.face_search.guides.marks if guide.key == key), None)
+        if guide is None:
+            return
+        selected = self.page.selected_face
+        objects = self.page.objects
+        linked = self._face_using_mark(key, selected)
+        commands = mark_assignment_commands(self.window, guide, selected, linked, objects, self._save_mark_plane)
+        action_menu(self.window.view3d.plotter, position, commands)
+
+    def _face_using_mark(self, key, selected):
+        faces = self.page.objects.faces()
+        assigned = [face.id for _, face in faces
+                    if any(source.mark_key == key for source in face.sources)
+                    and key not in face.decisions.excluded_marks]
+        if assigned:
+            return assigned[0]
+        face = self.page.objects.face(selected) if selected is not None else None
+        found = self.page.face_search.result(selected) if face is not None else None
+        if found is not None and key not in face.decisions.excluded_marks:
+            if any(source.mark_key == key for source in found.sources):
+                return selected
+        return None
+
+    def _save_mark_plane(self, change):
         version = self.page.require_object_listing()
         root = self.window.project_state.view.root
-        edit = partial(assign_mark_guide, root, face, guide, version)
-        self.page.run_edit("Adding the Mark plane …", self._save_steps(
-            root, edit, f"Added the Mark plane to {self.page.face_name(face)}.", selected=face, refit=True))
+        title = self.page.face_name(change.face)
+        active = "Adding the Mark plane …" if change.assign else "Removing the Mark plane …"
+        finished = f"Added the Mark plane to {title}." if change.assign else f"Removed the Mark plane from {title}."
+        edit = partial(change.save, root, version)
+        self.page.run_edit(active, self._save_steps(root, edit, finished, selected=change.face, refit=True))
 
     def set_photo_use(self, face_id, point, use, *, expected_record):
         """Refit after retaining or excluding one of this face's photo points."""

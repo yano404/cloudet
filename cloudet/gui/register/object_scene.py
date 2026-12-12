@@ -9,6 +9,7 @@ import numpy as np
 from cloudet.core.plane_outline import outline
 from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.face_regions import MARK_GUIDE_COLOUR, UNASSIGNED_COLOUR, face_regions
+from cloudet.gui.common.mark_assignment import face_title
 from cloudet.gui.common.scene_content import LabelledPoint, PickTarget, SceneContent
 
 
@@ -31,12 +32,6 @@ class ObjectTarget:
 
     kind: ObjectTargetKind
     identity: object
-
-
-def face_title(objects, face_id):
-    """Name the face in its object's scope."""
-    face, owner = objects.face(face_id), objects.owner(face_id)
-    return face.name if owner is None else f"{owner.name} › {face.name}"
 
 
 def link_counts(links):

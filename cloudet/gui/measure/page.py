@@ -12,6 +12,7 @@ from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.frame import PANE_TITLES
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose
+from cloudet.gui.common.mark_assignment import face_title
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
 from cloudet.gui.measure.build_operations import BuildOperations
@@ -266,7 +267,7 @@ class MeasurePage(QWidget):
         draft = self.assembly.draft
         can_pick_faces = draft is None or "plane" in draft.possible_kinds()
         return compose_scene(base, catalogue, review, inspection, assembly, can_pick_faces=can_pick_faces,
-                             on_pick=self.choose_scene_item)
+                             on_pick=self.choose_scene_item, on_context=self.edits.scene_menu)
 
     def choose_scene_item(self, item, _modifiers=None):
         """Dispatch a click to the action named by the clicked mark."""
@@ -430,8 +431,7 @@ class MeasurePage(QWidget):
 
     def face_name(self, identity):
         """Describe the face in its object's scope."""
-        face, owner = self.objects.face(identity), self.objects.owner(identity)
-        return f"{owner.name} › {face.name}" if owner is not None else face.name
+        return face_title(self.objects, identity)
 
     def source_order(self, scan, label):
         """Put scan sources in catalogue order and photogrammetry last."""
