@@ -257,12 +257,16 @@ class ScanView:
     focus: str = "plane"
     circle_index: int = 0
     hidden: frozenset[int] = frozenset()
+    selected_planes: frozenset[int] = frozenset()
 
 def _normalize_view(view: ScanView, planes: Sequence[PlaneRegion]) -> ScanView:
     ids = [g.id for g in planes]
     active = view.active_plane_id
+    selected = view.selected_planes & set(ids)
     if active not in ids:
-        active = ids[0] if ids else None
+        active = min(selected) if selected else ids[0] if ids else None
+        if active is not None and not selected:
+            selected = frozenset({active})
     g = next((x for x in planes if x.id == active), None)
     fit = None if g is None else g.fit
     circles = entity_indices(fit, "circle")
@@ -275,6 +279,7 @@ def _normalize_view(view: ScanView, planes: Sequence[PlaneRegion]) -> ScanView:
         focus=focus,
         circle_index=circle,
         hidden=frozenset(view.hidden) & set(ids),
+        selected_planes=selected,
     )
 
 

@@ -12,7 +12,7 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.mark_plane_conversion import convert_mark_planes
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.scans import Scan, ScanSet, save_scans
-from cloudet.gui.mark import plane_tree
+from cloudet.gui.mark import merge_preview
 from register_testbed import open_window
 from test_mark_behavior import tree_row
 from window_actions import wait_for_result
@@ -83,8 +83,8 @@ def test_cancelling_a_merge_keeps_the_planes(tmp_path, qtbot, monkeypatch):
         monkeypatch.setattr(window.dialogs, "run", cancel)
         for plane_id in (0, 1):
             tree_row(mark.browser.tree, ("plane", plane_id)).setSelected(True)
+        wait_for_result(qtbot, mark.browser.merge_btn.isEnabled)
         mark.browser.merge_btn.click()
-        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
 
         assert prompts == ["Merge planes"]
         assert len(mark.edits.planes) == 2
@@ -94,14 +94,14 @@ def test_merge_cannot_be_pressed_during_the_opening_check(tmp_path, qtbot, monke
     write_parallel_surfaces(tmp_path)
     convert_mark_planes(tmp_path)
     began, release = Event(), Event()
-    original = plane_tree.merge_opening
+    original = merge_preview.measure_openings
 
     def compare(*args):
         began.set()
         assert release.wait(10)
         return original(*args)
 
-    monkeypatch.setattr(plane_tree, "merge_opening", compare)
+    monkeypatch.setattr(merge_preview, "measure_openings", compare)
     with open_window(qtbot, tmp_path) as window:
         try:
             window.set_workspace("mark")

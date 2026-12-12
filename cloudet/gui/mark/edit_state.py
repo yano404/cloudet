@@ -161,17 +161,17 @@ class MarkEdits:
     # fit edits (each is one model command)
     # ------------------------------------------------------------------
 
-    def _mutable_fit(self, gid: int) -> dict:
+    def _mutable_fit(self, gid: int, sid=None) -> dict:
         """Shallow mutable copy of a plane's fit (entity lists are new lists)."""
-        fit = dict(self.project.mark.plane(gid).fit or {})
+        fit = dict(self.project.mark.plane(gid, sid).fit or {})
         for k, v in list(fit.items()):
             if isinstance(v, list):
                 fit[k] = list(v)
         return fit
 
-    def edit_entity(self, gid: int, kind: str, index: int, **changes) -> None:
+    def edit_entity(self, gid: int, kind: str, index: int, *, sid=None, **changes) -> None:
         """Replace fields of one entity; ``None`` removes a field."""
-        fit = self._mutable_fit(gid)
+        fit = self._mutable_fit(gid, sid)
         key = f"{kind}_index"
         ents = fit.get(f"{kind}s") or []
         for k, e in enumerate(ents):
@@ -186,7 +186,7 @@ class MarkEdits:
                 break
         else:
             raise KeyError(f"plane {gid} has no {kind} {index}")
-        self.project.mark.update_plane(gid, fit=fit)
+        self.project.mark.update_plane(gid, fit=fit, sid=sid)
 
     def append_entity(self, gid: int, kind: str, entry: dict) -> int:
         """Add an entity with the next free ``<kind>_index``; returns that index."""

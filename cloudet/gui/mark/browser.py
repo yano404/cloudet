@@ -70,7 +70,9 @@ class Browser:
         selected = len(self.plane_tree.selected_plane_ids())
         self.fit_btn.setEnabled(active and has_cloud)
         self.fit_all_btn.setEnabled(bool(plane_count) and has_cloud)
-        self.merge_btn.setEnabled(selected >= 2 and has_cloud and not self.page.window().job_queue.sequence.busy)
+        self.page.merge_preview.refresh(self.plane_tree.selected_plane_ids())
+        self.merge_btn.setEnabled(selected >= 2 and has_cloud and self.page.merge_preview.result is not None
+                                  and not self.page.window().job_queue.sequence.busy)
         self.delete_btn.setEnabled(active)
         can_save = self.page.scans.has_dirty_planes() or self.page.sticker_recording.export_pending
         self.save_all_btn.setEnabled(can_save and not self.page.window().files.read_only)
@@ -274,7 +276,7 @@ class Browser:
         self.tree.header().setStretchLastSection(False)
         for column in range(4):
             self.tree.header().setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        self.tree.setToolTip("Select a plane to see its residuals and markers.")
+        self.tree.setToolTip("Select a plane here or in 3D. Hold Shift in 3D to add or remove another plane.")
         self.tree.setAlternatingRowColors(True)
         self.tree.setMouseTracking(True)
         self.tree.viewport().setMouseTracking(True)
@@ -285,7 +287,7 @@ class Browser:
         self.tree.setRootIsDecorated(True)
         self.tree.setExpandsOnDoubleClick(False)
         self.tree.itemDoubleClicked.connect(self._open_scan_row)
-        self.tree.itemSelectionChanged.connect(self.sync_action_states)
+        self.tree.itemSelectionChanged.connect(self.plane_tree.select_item)
 
         toolbar = QGridLayout()
         toolbar.setHorizontalSpacing(6)
@@ -314,6 +316,7 @@ class Browser:
         self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.delete_active_selection, workspace="mark"))
         toolbar.addWidget(self.delete_btn, 0, 3)
         layout.addLayout(toolbar)
+        layout.addWidget(self.page.merge_preview.label)
         self.save_all_btn = QPushButton("Save All")
         self.save_all_btn.setObjectName("primaryBtn")
         self.save_all_btn.setToolTip(

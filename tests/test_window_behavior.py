@@ -100,7 +100,7 @@ def marked_view(register):
         clouds=(CloudMark("background", np.array([[-5., -5., -10.], [5., 5., -10.]]), "grey", 2),),
         points=(LabelledPoint("target", (0., 0., 0.), "navy", "Target", symbol="circle", front=True),),
         targets=(PickTarget("target", np.zeros((1, 3))),),
-        on_pick=picked.append,
+        on_pick=lambda key, _modifiers: picked.append(key),
     ))
     view.plotter.camera_position = [(0., 0., 100.), (0., 0., 0.), (0., 1., 0.)]
     view.plotter.camera.clipping_range = (1., 500.)

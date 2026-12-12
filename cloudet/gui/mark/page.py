@@ -14,6 +14,8 @@ from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.gui.common.point_sizes import PointSizes
 from cloudet.gui.common.preferences import CACHE_FIELD, COMPUTE_FIELD, DISPLAY_FIELDS, POINT_SIZE_FIELDS
+from cloudet.gui.mark.duplicate_stickers import DuplicateStickers
+from cloudet.gui.mark.merge_preview import MergePreview
 from cloudet.gui.mark.settings_panel import MarkSettings
 from cloudet.gui.mark.face import Face
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
@@ -87,7 +89,10 @@ class MarkPage(QWidget):
         window.lifetime.views.callback(self.scans.release_clouds)
         self.scan_import = ScanImport(self)
         self.sticker_recording = StickerRecording(window.project_state.view.root)
+        self.duplicate_stickers = DuplicateStickers(self)
         self.stickers = StickerPanel(self)
+        self.merge_preview = MergePreview(self)
+        self._work.callback(self.merge_preview.close)
         self.browser = Browser(
             self, self.settings_panel.widget,
             on_grid_cache_read=lambda: window.status_now("Checking for a cached spatial index …", workspace="mark"),
@@ -197,18 +202,33 @@ class MarkPage(QWidget):
         if self.closed:
             return  # a queued display result can arrive after the VTK view has closed
         clouds, outlines = self.render_panel.scene_geometry()
+        strokes, regions, targets = self.render_panel.selectable_planes()
         contacts, marks, labels = self.scan_markers.scene_geometry()
+        warnings, distances, duplicates = self.duplicate_stickers.scene()
         self.window().mark_view.update(SceneContent(
-            clouds=clouds + contacts, meshes=outlines + marks, labels=labels, fit=CameraFit.KEEP,
+            clouds=clouds + contacts, meshes=outlines + regions + marks, labels=labels,
+            strokes=strokes + warnings, points=distances, targets=targets + duplicates,
+            on_pick=self._pick_scene_mark, fit=CameraFit.KEEP,
         ), camera=camera)
+
+    def _pick_scene_mark(self, identity, modifiers):
+        if isinstance(identity, int):
+            self.browser.plane_tree.pick_plane(identity, extend=bool(modifiers & Qt.ShiftModifier))
+        else:
+            self.duplicate_stickers.rename(identity)
 
     def _edit_changed(self, change):
         with self.window().view3d.rendering_held():
-            self.browser.plane_tree.refresh_tree()
+            if change.kinds == {"view"}:
+                self.browser.plane_tree.reflect_view()
+            else:
+                self.browser.plane_tree.refresh_tree()
             self.face.show_uv_for_selection()
-            self.state.view_inputs_changed()
             self.browser.sync_action_states()
-            self.stickers.edit_changed(change)
+            if change.kinds == {"view"}:
+                self.state.view_inputs_changed()
+            else:
+                self.stickers.edit_changed(change)
 
     def _warn_unreadable(self, count, message):
         window = self.window()

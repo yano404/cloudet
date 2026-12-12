@@ -36,6 +36,7 @@ class JobPurpose(Enum):
     PICK_INDEX = auto()
     DISPLAY_POINTS = auto()
     MARKER_VIEWS = auto()
+    MERGE_PREVIEW = auto()
     FACE_MAP = auto()
     FACE_REGION = auto()
 

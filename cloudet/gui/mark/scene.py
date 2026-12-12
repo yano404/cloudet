@@ -8,10 +8,10 @@ from cloudet.gui.common.viewport_sessions import ViewPresentation
 class MarkScene:
     """Keep Mark's active scan geometry independently of its native canvas."""
 
-    def __init__(self, viewport, sessions):
+    def __init__(self, viewport, sessions, receive_mark):
         self.viewport = viewport
         self.sessions = sessions
-        self.presentation = ViewPresentation(show_caption=False, start=self.show)
+        self.presentation = ViewPresentation(show_caption=False, start=self.show, receive_mark=receive_mark)
         self._content = SceneContent(fit=CameraFit.KEEP)
 
     def update(self, content, *, camera=None):
@@ -20,7 +20,7 @@ class MarkScene:
         self._content = content
         if self.sessions.active is not self.presentation:
             return
-        changed = (previous.clouds, previous.meshes, previous.labels) != (content.clouds, content.meshes, content.labels)
+        changed = _geometry(previous) != _geometry(content)
         if changed or camera is not None:
             self._draw(camera=camera, geometry_changed=changed)
 
@@ -32,3 +32,8 @@ class MarkScene:
     def _draw(self, *, camera=None, geometry_changed=True):
         data = SceneData(self._content, (), {}, {}) if geometry_changed else None
         self.viewport.update_geometry(data, camera=camera)
+
+
+def _geometry(content):
+    return (content.clouds, content.meshes, content.labels, content.strokes, content.points, content.targets,
+            content.on_pick)

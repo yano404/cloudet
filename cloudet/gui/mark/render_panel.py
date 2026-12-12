@@ -8,11 +8,18 @@ import numpy as np
 import pyvista as pv
 
 from cloudet.core.neighbors import display_xyz
-from cloudet.data.schema import circle_from_json, plane_from_json
+from cloudet.core.plane_outline import outline
+from cloudet.data.schema import plane_from_json
 from cloudet.mark.constants import SYNC_GROUP_DISPLAY_POINTS
 from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.face_regions import face_regions
 from cloudet.gui.common.errors import report_exception
 from cloudet.gui.common.scene_content import CloudMark, MeshMark
+from cloudet.gui.mark.sticker_geometry import sticker_ring
+
+# Estimate display hulls without bringing all full-resolution points into each gesture.
+PLANE_OUTLINE_SAMPLE_POINTS = 4_096
+SELECTED_PLANE_OUTLINE_COLOUR = "#168362"
 
 
 class _PlaneDisplayJob:
@@ -84,6 +91,7 @@ class RenderPanel:
         self._box_key = None
         self._outlines = ()
         self._plane_marks = {}
+        self._plane_regions = {}
 
     @property
     def display_pending(self):
@@ -98,6 +106,34 @@ class RenderPanel:
         clouds = (self._base,) if self._base is not None else ()
         clouds += tuple(cloud for _, cloud in self._plane_marks.values() if cloud is not None)
         return clouds, self._outlines
+
+    def selectable_planes(self):
+        """Return outlines and click targets for the visible plane clouds."""
+        model = self.page.window().project_state.mark
+        selection = model.view().selected_planes if model is not None else frozenset()
+        names = {plane["id"]: plane["name"] for plane in self.page.edits.planes}
+        strokes, meshes, targets = [], [], []
+        prepared = {}
+        for plane_id, (_, cloud) in self._plane_marks.items():
+            if cloud is None:
+                continue
+            selected = plane_id in selection
+            previous = self._plane_regions.get(plane_id)
+            if previous is not None and previous[0] is cloud.points:
+                _, polygon, was_selected, old_name, geometry = previous
+            else:
+                polygon = _display_outline(cloud.points)
+                was_selected, old_name, geometry = None, None, None
+            title = names[plane_id]
+            if selected != was_selected or title != old_name:
+                colour = SELECTED_PLANE_OUTLINE_COLOUR if selected else cloud.colour
+                geometry = face_regions(("mark plane", plane_id), plane_id, title, (polygon,), colour, selected,
+                                        np.asarray, fitted=True)
+            prepared[plane_id] = (cloud.points, polygon, selected, title, geometry)
+            for result, component in zip((strokes, meshes, targets), geometry):
+                result.extend(component)
+        self._plane_regions = prepared
+        return tuple(strokes), tuple(meshes), tuple(targets)
 
     def _sync_base(self):
         points = self.page.state.full_points
@@ -162,17 +198,11 @@ class RenderPanel:
 
     def _circle_outline(self, entry, *, active):
         """A circle as a ring: the active one a tube (VTK ignores line_width on polylines), others thin."""
-        try:
-            cir = circle_from_json(entry)
-        except (KeyError, TypeError, ValueError):
-            return
+        shape = sticker_ring(entry, 96 if active else 64)
+        if shape is None:
+            return None
+        cir, ring = shape
         ci = int(entry.get("circle_index", 0))
-        n = cir.normal / max(float(np.linalg.norm(cir.normal)), 1e-12)
-        u = np.cross(n, np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0]))
-        u /= np.linalg.norm(u)
-        v = np.cross(n, u)
-        theta = np.linspace(0.0, 2.0 * np.pi, 96 if active else 64)
-        ring = cir.center + 0.5 * float(cir.diameter_mm) * (np.cos(theta)[:, None] * u + np.sin(theta)[:, None] * v)
         poly = pv.lines_from_points(ring, close=True)
         name = f"active_circle_overlay_{ci}"
         if active:
@@ -308,3 +338,12 @@ class RenderPanel:
         xyz = _plane_display_xyz(self.page.state.full_points, plane["indices"], settings)
         self._remember_plane_xyz(plane["id"], plane["indices"], self.page.state.full_points, settings, xyz)
         return xyz
+
+
+
+def _display_outline(points):
+    if len(points) <= PLANE_OUTLINE_SAMPLE_POINTS:
+        return outline(points)
+    stride = (len(points) + PLANE_OUTLINE_SAMPLE_POINTS - 1) // PLANE_OUTLINE_SAMPLE_POINTS
+    extremes = np.r_[np.argmin(points, axis=0), np.argmax(points, axis=0)]
+    return outline(np.vstack((points[::stride], points[extremes])))

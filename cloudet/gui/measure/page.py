@@ -268,7 +268,7 @@ class MeasurePage(QWidget):
         return compose_scene(base, catalogue, review, inspection, assembly, can_pick_faces=can_pick_faces,
                              on_pick=self.choose_scene_item)
 
-    def choose_scene_item(self, item):
+    def choose_scene_item(self, item, _modifiers=None):
         """Dispatch a click to the action named by the clicked mark."""
         identity = item.identity
         if item.kind is SceneItemKind.FACE:

@@ -140,7 +140,7 @@ class SceneContent:
     tips: tuple[Stroke, ...] = ()
     lines: tuple[Stroke, ...] = ()
     targets: tuple[PickTarget, ...] = ()
-    on_pick: Callable[[Hashable], None] | None = None
+    on_pick: Callable[[Hashable, object], None] | None = None
     on_context: Callable[[Hashable, object], None] | None = None
     on_region: Callable[[tuple[Hashable, ...]], None] | None = None
     transforms: Mapping[str, np.ndarray] | None = None

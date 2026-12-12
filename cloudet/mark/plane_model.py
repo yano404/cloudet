@@ -202,7 +202,7 @@ class ProjectModel:
                 fit=fit,
                 extras=extras or {},
             )
-            view = replace(d.view, active_plane_id=gid, focus="plane")
+            view = replace(d.view, active_plane_id=gid, focus="plane", selected_planes=frozenset({gid}))
             self._put(sid, d.evolve(planes=(*d.planes, g), view=view), "planes")
             return gid
 
@@ -238,19 +238,37 @@ class ProjectModel:
         with self._command():
             sid, d = self._target(sid)
             g = d.plane(gid)
-            view = replace(d.view, active_plane_id=g.id, focus=kind)
+            view = replace(d.view, active_plane_id=g.id, focus=kind, selected_planes=frozenset({g.id}))
             if kind == "circle" and index is not None:
                 if g.entity(kind, index) is None:
                     raise IndexError(f"plane {gid} has no {kind} {index}")
                 view = replace(view, circle_index=int(index))
             self._put(sid, d.evolve(view=view), "view")
 
+    def select_planes(self, gids, active=None, *, sid: str | None = None) -> None:
+        """Select any set of planes, with one plane active for the face map."""
+        selected = frozenset(gids)
+        with self._command():
+            sid, document = self._target(sid)
+            unknown = selected - set(document.ids)
+            if unknown:
+                raise KeyError(f"no planes {sorted(unknown)}")
+            if active not in selected:
+                active = document.view.active_plane_id
+                if selected and active not in selected:
+                    active = min(selected)
+            focus = "plane" if selected else document.view.focus
+            view = replace(document.view, active_plane_id=active, focus=focus, selected_planes=selected)
+            if view != document.view:
+                self._put(sid, document.evolve(view=view), "view")
+
     def set_active(self, gid: int, *, sid: str | None = None) -> None:
         """Make ``gid`` active, keeping the focus kind where it still applies."""
         with self._command():
             sid, d = self._target(sid)
             d.plane(gid)
-            self._put(sid, d.evolve(view=replace(d.view, active_plane_id=int(gid))), "view")
+            selected = d.view.selected_planes if gid in d.view.selected_planes else frozenset({gid})
+            self._put(sid, d.evolve(view=replace(d.view, active_plane_id=int(gid), selected_planes=selected)), "view")
 
     def set_hidden(self, gids, hidden: bool = True, *, sid: str | None = None) -> None:
         gids = {int(g) for g in gids}

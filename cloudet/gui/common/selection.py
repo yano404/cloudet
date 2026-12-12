@@ -22,7 +22,7 @@ def region_modifier(modifiers):
 class MarkSelection(QObject):
     """Let VTK handle all pointer events before delivering a completed click."""
 
-    clicked = Signal(QPointF, object, object)
+    clicked = Signal(QPointF, object, object, object)
     region = Signal(QRect, object)
 
     def __init__(self, plotter, current_target, on_click, on_region=None):
@@ -62,7 +62,7 @@ class MarkSelection(QObject):
             self.cancel()
             if press is not None and event.button() == press[2] and (
                     event.position() - press[0]).manhattanLength() <= CLICK_MOVEMENT_PIXELS:
-                self.clicked.emit(event.position(), press[1], press[2])
+                self.clicked.emit(event.position(), press[1], press[2], event.modifiers())
         return super().eventFilter(watched, event)
 
     def _select_rectangle(self, watched, event):
@@ -87,7 +87,7 @@ class MarkSelection(QObject):
             if (event.position() - anchor).manhattanLength() > CLICK_MOVEMENT_PIXELS:
                 self.region.emit(bounds, focus)
             else:
-                self.clicked.emit(event.position(), focus, Qt.LeftButton)
+                self.clicked.emit(event.position(), focus, Qt.LeftButton, event.modifiers())
             return True
         return False
 

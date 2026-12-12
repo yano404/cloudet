@@ -291,7 +291,7 @@ class View3D(QWidget):
         shown = self._displayed
         return shown if shown is not None and any((shown.on_pick, shown.on_context, shown.on_region)) else None
 
-    def _click(self, position, focus, button):
+    def _click(self, position, focus, button, modifiers):
         if self._selection_target() is not focus or self._receive_mark is None:
             return
         key = self._mark_at(position, focus.targets)
@@ -300,7 +300,7 @@ class View3D(QWidget):
             global_point = self.plotter.mapToGlobal(position.toPoint())
             self._receive_mark(lambda: focus.on_context(key, global_point))
         elif key is not None and focus.on_pick is not None:
-            self._receive_mark(lambda: focus.on_pick(key))
+            self._receive_mark(lambda: focus.on_pick(key, modifiers))
 
     def _mark_at(self, position, targets):
         projection, size = self._projection()

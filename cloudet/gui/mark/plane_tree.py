@@ -5,17 +5,17 @@ from __future__ import annotations
 from functools import partial
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QItemSelectionModel, QObject, QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDialog, QTreeWidgetItem
 
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
 from cloudet.gui.common.scan_row import set_scan_dot
-from cloudet.gui.common.tree_updates import rebuild_tree, select_tree_key
+from cloudet.gui.common.tree_updates import rebuild_tree
 from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.mark.entity_labels import circle_label
-from cloudet.mark.plane_merge import merge_opening, merge_supports
+from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.mark.stickers import is_marker_circle
 
 
@@ -36,41 +36,35 @@ class PlaneTree(QObject):
         self.page.window().guard(edit, workspace="mark")
 
     def selected_plane_ids(self) -> list[int]:
-        """Return the distinct planes selected in the tree."""
-        ids: list[int] = []
-        for item in self.tree.selectedItems():
-            data = item.data(0, Qt.UserRole)
-            if data and data[0] == "plane" and data[1] not in ids:
-                ids.append(data[1])
-        return sorted(ids)
+        """Read the planes selected through either the tree or the canvas."""
+        model = self.page.window().project_state.mark
+        return sorted(model.view().selected_planes) if model is not None else []
+
+    def pick_plane(self, plane_id, *, extend):
+        """Use a 3D click to select or toggle a plane in the shared scan view."""
+        model = self.page.window().project_state.mark
+        if self.page.edits.get_plane(plane_id) is None:
+            return
+        indices = set(model.view().selected_planes) ^ {plane_id} if extend else {plane_id}
+        model.select_planes(indices, plane_id)
 
     def merge_selected(self):
         """Fuse planes that cover one physical face into a single plane."""
         ids = self.selected_plane_ids()
         if len(ids) < 2:
             raise UserError(
-                "select two or more planes in the tree (Ctrl/Shift+click) to merge"
+                "Select two planes in 3D or in the tree. Hold Shift to add a plane in 3D."
             )
         planes = [self.page.edits.get_plane(plane_id) for plane_id in ids]
         if any(plane is None for plane in planes):
             raise UserError("The selected planes changed. Select them again.")
-        supports = merge_supports(planes)
-        if len(supports) < 2:
-            self._merge_planes(planes)
+        self.page.merge_preview.refresh(ids)
+        openings = self.page.merge_preview.result
+        if openings is None:
             return
-        compare = partial(merge_opening, self.page.state.full_points, supports,
-                          self.page.state.settings.rules.mark_merge_opening_mm)
-        self.page.window().status_now("Checking how far the planes open …", workspace="mark")
-        self.page.run_mark_operation(self._check_merge(ids, planes, compare))
-        self.update_actions()
-
-    def _check_merge(self, ids, planes, compare):
-        opening = yield compare
-        if self.selected_plane_ids() != ids:
-            self.page.window().status("The selected planes changed. Choose the planes to merge again.", workspace="mark")
-            return
-        if opening is not None:
-            summary = f"The planes open by up to {opening.distance_mm:.3g} mm. Merge them?"
+        warning = openings.above(self.page.state.settings.rules.mark_merge_opening_mm)
+        if warning is not None:
+            summary = f"The planes open by up to {warning.distance_mm:.3g} mm. Merge them?"
             dialog = LongMessage(self.page, "Merge planes", summary, "", ok="Merge")
             if self.page.window().dialogs.run(dialog) != QDialog.Accepted:
                 self.page.window().status("Merge cancelled.", workspace="mark")
@@ -241,25 +235,40 @@ class PlaneTree(QObject):
                 yield item
 
     def _restore_tree_selection(self):
-        """Select the model's current row (signals blocked: this is a redraw)."""
-        plane_id = self.page.edits.active_plane_id
-        if plane_id is None:
+        """Reflect the model's current selection without issuing a command."""
+        model = self.page.window().project_state.mark
+        if model is None:
             return
-        key = ("plane", plane_id)
-        rows = {row.data(0, Qt.UserRole): row for row in self._iter_plane_rows()}
-        select_tree_key(self.tree, rows, key)
+        view = model.view()
+        for row in self._iter_plane_rows():
+            plane_id = row.data(0, Qt.UserRole)[1]
+            selected = plane_id in view.selected_planes
+            row.setSelected(selected)
+            row.setCheckState(0, Qt.Unchecked if plane_id in view.hidden else Qt.Checked)
+            font = row.font(0)
+            font.setBold(plane_id == view.active_plane_id)
+            row.setFont(0, font)
+            if selected and plane_id == view.active_plane_id and row is not self.tree.currentItem():
+                self.tree.setCurrentItem(row, 0, QItemSelectionModel.NoUpdate)
 
-    def select_item(self, current, _prev):
-        """Select a live plane when the current row changes."""
-        data = None if current is None else current.data(0, Qt.UserRole)
-        if data and data[0] == "plane":
-            model = self.page.window().project_state.mark
-            if model.view().active_plane_id != data[1] or model.view().focus != "plane":
-                model.select(data[1])
-                return
-        self.update_actions()
-        if current is None:
-            self.page.face.show_uv_for_selection()
+    def reflect_view(self):
+        """Update live rows after a selection or visibility change."""
+        with QSignalBlocker(self.tree):
+            self._restore_tree_selection()
+
+    def select_item(self, *_items):
+        """Publish one tree selection, keeping Qt rows alive during the event."""
+        model = self.page.window().project_state.mark
+        if model is None or model.open_sid is None:
+            return
+        data = [item.data(0, Qt.UserRole) for item in self.tree.selectedItems()]
+        rows = {key[1] for key in data if key and key[0] == "plane"}
+        current = self.tree.currentItem()
+        key = current.data(0, Qt.UserRole) if current is not None else None
+        if key and key[0] == "plane" and key[1] in rows:
+            model.select_planes(rows, key[1])
+        else:
+            model.select_planes(rows)
 
     def rename_circle(self, text: str, plane_id, circle_index: int):
         """Circle names are marker labels: the same sticker gets the same name in every scan."""
@@ -281,11 +290,27 @@ class PlaneTree(QObject):
             return
         if new_name == circle_label(circle):
             return
-        self.page.edits.edit_entity(
-            plane_id, "circle", circle_index,
-            name=None if new_name == default else new_name, name_auto=None,
-        )
-        self.page.window().status(f"circle {default} → {new_name}", workspace="mark")
+        window = self.page.window()
+        model = window.project_state.mark
+        scan = model.open_sid
+        before = circle.get("name"), circle.get("name_auto")
+        after = None if new_name == default else new_name, None
+        self.page.edits.edit_entity(plane_id, "circle", circle_index, name=after[0], name_auto=after[1])
+        undo = partial(self._undo_circle_name, scan, plane_id, circle_index, entity_signature(circle), before, after)
+        window.edit_history.remember("Sticker name", window.project_state.view.root, undo)
+        window.status(f"Sticker renamed to {new_name} · Undo", workspace="mark")
+
+    def _undo_circle_name(self, scan, plane_id, circle_index, signature, before, after):
+        window = self.page.window()
+        try:
+            circle = window.project_state.mark.plane(plane_id, scan).entity("circle", circle_index)
+        except KeyError:
+            circle = None
+        if (circle is None or entity_signature(circle) != signature
+                or (circle.get("name"), circle.get("name_auto")) != after):
+            raise UserError("This sticker changed after it was renamed.")
+        self.page.edits.edit_entity(plane_id, "circle", circle_index, sid=scan, name=before[0], name_auto=before[1])
+        window.status("Sticker name restored · Save in Mark to export it.", workspace=window.workspace)
 
     def edit_item(self, item, column):
         """Edits in the tree become model commands after the signal returns.

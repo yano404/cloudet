@@ -1,9 +1,27 @@
-"""Compare the fitted portions of planes proposed for merging in one scan."""
+"""Compare the supported portions of planes selected for merging."""
 
+from dataclasses import dataclass
 from itertools import combinations
 
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.core.plane_opening import plane_opening
+
+
+@dataclass(frozen=True)
+class MergeOpenings:
+    """The estimated openings over each pair's observed surface."""
+
+    measurements: tuple = ()
+
+    @property
+    def maximum(self):
+        """The largest measured opening in the selection."""
+        return max(self.measurements, key=lambda opening: opening.distance_mm, default=None)
+
+    def above(self, threshold_mm):
+        """The largest opening that exceeds the threshold after allowing for uncertainty."""
+        exceeding = (opening for opening in self.measurements if opening.lower_mm > threshold_mm)
+        return max(exceeding, key=lambda opening: opening.distance_mm, default=None)
 
 
 def merge_supports(planes):
@@ -17,9 +35,14 @@ def merge_supports(planes):
     return tuple(supports)
 
 
-def merge_opening(cloud, supports, threshold_mm):
-    """Return the largest opening that warrants confirmation before merging."""
+def measure_openings(cloud, supports, cancelled=lambda: False):
+    """Measure each pair over its own observed points using the shared opening."""
     points = [cloud[indices] for indices in supports]
-    openings = (plane_opening(left, right) for left, right in combinations(points, 2))
-    warnings = (opening for opening in openings if opening is not None and opening.lower_mm > threshold_mm)
-    return max(warnings, key=lambda opening: opening.distance_mm, default=None)
+    measurements = []
+    for left, right in combinations(points, 2):
+        if cancelled():
+            return None
+        opening = plane_opening(left, right)
+        if opening is not None:
+            measurements.append(opening)
+    return MergeOpenings(tuple(measurements))

@@ -7,7 +7,7 @@ from time import monotonic
 import traceback
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QLabel, QMessageBox
+from PySide6.QtWidgets import QLabel, QMessageBox, QToolButton
 
 from .errors import UserError, report_exception
 
@@ -28,6 +28,8 @@ class WindowStatus:
         self.bar = bar
         self.owner = None
         self._read_warning = None
+        self._action_button = None
+        self._action = None
         self._publication = 0
         self._expires_at = None
         self._before_busy = None
@@ -39,6 +41,26 @@ class WindowStatus:
         """Identify the current status even when two operations publish the same text."""
         message = self.bar.currentMessage() if self._before_busy is None else self._before_busy[0]
         return self._publication, message
+
+    def set_action(self, text, command=None, *, tooltip=""):
+        """Offer a temporary action next to the current status."""
+        if text is None:
+            self._action = None
+            if self._action_button is not None:
+                self._action_button.hide()
+            return
+        if self._action_button is None:
+            self._action_button = QToolButton()
+            self._action_button.clicked.connect(self._invoke_action)
+            self.bar.addPermanentWidget(self._action_button)
+        self._action = command
+        self._action_button.setText(text.replace("&", "&&"))
+        self._action_button.setToolTip(tooltip)
+        self._action_button.show()
+
+    def _invoke_action(self):
+        if self._action is not None:
+            self._action()
 
     def show_read_problems(self, problems) -> None:
         """Keep file read problems visible while operation messages come and go."""
@@ -92,6 +114,7 @@ class WindowStatus:
     def clear(self):
         """Clear the previous workspace's message and its owner."""
         self._stop_busy_notice()
+        self.set_action(None)
         self.owner = None
         self._expires_at = None
         self._publication += 1

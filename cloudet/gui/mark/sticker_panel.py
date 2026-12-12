@@ -109,6 +109,7 @@ class StickerPanel:
             self.overlays.ensure_observations()
         if self.overlays.error is not None:  # nothing to build the table from: say why
             self._rows, self._warnings = None, []
+            self.page.duplicate_stickers.refresh(())
             if self.table is not None:
                 self.table.setRowCount(0)
                 self.summary.setText(f"markers.json cannot be read: {self.overlays.error}")
@@ -121,6 +122,7 @@ class StickerPanel:
             return
         rows, merged = self._build_rows()
         self._rows = (rows, merged)
+        self.page.duplicate_stickers.refresh(rows)
         self.fill_rows()
         used = [r for r in rows if r.used]
         multi = sum(1 for r in merged.rows if len(r["scans"]) >= 2)

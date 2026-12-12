@@ -117,7 +117,7 @@ class ObjectSceneActions:
         self._focus_pair_view(pair_view_bounds(layout, (name,)))
         return True
 
-    def pick(self, target):
+    def pick(self, target, _modifiers=None):
         """Select the exact indicated plane's face or one photogrammetry point."""
         if target.kind is ObjectTargetKind.STICKER:
             if self.moving_face is None and self.pair_photo is not None:

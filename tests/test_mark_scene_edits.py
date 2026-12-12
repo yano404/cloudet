@@ -1,0 +1,140 @@
+"""Select planes and resolve duplicate sticker names in the scan view."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog, QToolButton
+
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
+from cloudet.gui.mark.duplicate_stickers import DUPLICATE_COLOUR
+from register_testbed import open_window
+from test_mark_behavior import tree_row
+from window_actions import screen_point, wait_for_result
+
+
+pytestmark = pytest.mark.rendering
+
+
+CENTRES = ((-45., 0., 12.), (45., 0., 12.08))
+
+
+def write_mark_scene(root):
+    """Create two separated, sampled flat patches that can be merged."""
+    axis = np.linspace(-24.0, 24.0, 41)
+    u, v = (values.ravel() for values in np.meshgrid(axis, axis))
+    generator = np.random.default_rng(11)
+    for side, position in enumerate(CENTRES):
+        normal = generator.normal(0., 0.003, len(u))
+        patch = np.column_stack((u, v, normal)) + position
+        if side == 0:
+            first = patch
+    cloud = np.vstack((first, patch))
+    write_ply_xyz(root / "sample.ply", cloud)
+    save_scans(root, ScanSet([Scan("sample", "sample.ply", fixed=True)]))
+    defaults = CloudetSettings()
+    save_settings(root, replace(defaults, registration=RegistrationParams(use_edges=False, use_photogrammetry=False)))
+    return len(u)
+
+
+def add_mark_regions(mark, count, name=None):
+    """Set fits of the two patches, optionally with a sticker on each."""
+    model = mark.window().project_state.mark
+    for plane, centre in enumerate(CENTRES):
+        points = np.arange(plane * count, (plane + 1) * count)
+        geometry = {"normal": [0., 0., 1.], "d": -centre[2], "threshold_mm": 0.03, "mad_sigma_mm": 0.003,
+                    "n_points": count, "status": "ok", "inlier_local": np.arange(count)}
+        circles = [] if name is None else [
+            {"circle_index": 0, "name": name, "center": centre, "normal": [0., 0., 1.], "diameter_mm": 20.32,
+             "status": "ok", "reasons": ["circular_feature"],
+             "dot": {"face_xyz": centre, "normal": [0., 0., 1.], "height_mm": 0.3, "n_dot": 60}},
+        ]
+        model.add_plane(points, fit={"plane": geometry, "circles": circles})
+
+
+@pytest.fixture
+def mark_scene(tmp_path, qtbot):
+    count = write_mark_scene(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("mark")
+        page = window.mark_page
+        wait_for_result(qtbot, lambda: page.state.open_scan == "sample" and page.state.base_display_xyz is not None)
+        add_mark_regions(page, count)
+        wait_for_result(qtbot, lambda: page.face.has_current_map, timeout=5_000)
+        plotter = window.view3d.plotter
+        plotter.camera_position = [(0., 0., 310.), (0., 0., 12.), (0., 1., 0.)]
+        plotter.reset_camera_clipping_range()
+        yield page
+
+
+def click_plane(mark, plane, modifiers=Qt.NoModifier):
+    plotter = mark.window().view3d.plotter
+    QTest.mouseClick(plotter, Qt.LeftButton, modifiers, pos=screen_point(plotter, CENTRES[plane]))
+
+
+def test_shift_click_selects_the_same_rows_in_the_browser(qtbot, mark_scene):
+    tree = mark_scene.browser.tree
+    click_plane(mark_scene, 0)
+    wait_for_result(qtbot, lambda: mark_scene.browser.plane_tree.selected_plane_ids() == [0], timeout=5_000)
+    wait_for_result(qtbot, lambda: mark_scene.face.has_current_map, timeout=5_000)
+
+    click_plane(mark_scene, 1, Qt.ShiftModifier)
+    wait_for_result(qtbot, lambda: mark_scene.browser.plane_tree.selected_plane_ids() == [0, 1], timeout=5_000)
+
+    assert all(tree_row(tree, ("plane", index)).isSelected() for index in (0, 1))
+
+
+def test_a_tree_selection_previews_the_opening_before_merge(qtbot, mark_scene):
+    tree = mark_scene.browser.tree
+    for index in (0, 1):
+        tree_row(tree, ("plane", index)).setSelected(True)
+    wait_for_result(qtbot, mark_scene.browser.merge_btn.isEnabled)
+
+    assert mark_scene.merge_preview.result.maximum.distance_mm == pytest.approx(0.08, abs=0.005)
+    assert "2 planes · max opening" in mark_scene.merge_preview.label.text()
+
+
+@pytest.fixture
+def duplicate_warning(tmp_path, qtbot):
+    count = write_mark_scene(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("mark")
+        page = window.mark_page
+        wait_for_result(qtbot, lambda: page.state.open_scan == "sample" and page.state.base_display_xyz is not None)
+        add_mark_regions(page, count, "S001")
+        wait_for_result(qtbot, lambda: page.face.has_current_map, timeout=5_000)
+        warning, = (button for button in window.statusBar().findChildren(QToolButton)
+                    if "stickers named" in button.text() and button.isVisible())
+        warning.click()
+        yield page
+
+
+def test_warning_draws_both_rings_and_their_distance(duplicate_warning):
+    strokes, points, targets = duplicate_warning.duplicate_stickers.scene()
+    assert len(targets) == 2 and all(stroke.colour == DUPLICATE_COLOUR for stroke in strokes)
+    assert "90 mm" in points[0].label
+
+
+def test_renaming_a_red_ring_is_undoable(qtbot, duplicate_warning, monkeypatch):
+    page = duplicate_warning
+    window = page.window()
+    model = window.project_state.mark
+    _, _, targets = page.duplicate_stickers.scene()
+    target = next(target for target in targets if target.key == ("sample", 0, 0))
+
+    def rename(dialog):
+        dialog.setTextValue("S002")
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window.dialogs, "run", rename)
+    plotter = window.view3d.plotter
+    QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, target.points[0]))
+    wait_for_result(qtbot, lambda: model.plane(0).entity("circle", 0)["name"] == "S002", timeout=5_000)
+
+    window.edit_history.action.trigger()
+
+    assert [model.plane(plane).entity("circle", 0)["name"] for plane in (0, 1)] == ["S001", "S001"]

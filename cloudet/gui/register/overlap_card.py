@@ -299,6 +299,6 @@ class OverlapCard:
             label = scene.label + f" · face {LABELS[index]} chosen (the others faint)"
             self.window.placed_view.restyle(replace(scene, clouds=clouds, fit=CameraFit.KEEP, label=label))
 
-    def picked_in_3d(self, index):
+    def picked_in_3d(self, index, _modifiers=None):
         """Open Review for a face selected in the 3D view."""
         self.positions.review_face(index, "joint")

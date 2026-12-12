@@ -189,7 +189,7 @@ class CompareView(QWidget):
     def _row_chosen(self) -> None:
         self.show_arrows(keep_camera=True)
 
-    def picked(self, sid) -> None:
+    def picked(self, sid, _modifiers=None) -> None:
         """Select the table row for the mark hit in the 3D view."""
         for i in range(self.moved.rowCount()):
             if self.moved.item(i, 0).data(Qt.UserRole) == sid:
