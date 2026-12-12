@@ -11,7 +11,9 @@ from cloudet.data.markers import markers_path
 from cloudet.data.layout import scan_dir
 from cloudet.mark.sticker_table import sticker_table, export_markers
 from cloudet.data.scans import load_scans
-from cloudet.mark.stickers import merge_stickers, StickerCircle
+from cloudet.mark.stickers import (
+    FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING, StickerCircle, merge_stickers,
+)
 from PySide6.QtCore import Qt
 from scan_project_testbed import (
     open_scan,
@@ -37,7 +39,8 @@ def test_merge_stickers_clears_scans_without_circles():
     assert {o.marker for o in cleared.markers.observations} == {"T1", "S001"}
 
 
-def test_sticker_table_matches_by_position_and_export_keeps_cones(tmp_path):
+@pytest.fixture
+def stickers_on_two_scans(tmp_path):
     root = write_scan_project(tmp_path)
     save_markers(root, MarkerSet([Observation("scan_5", "T1", (9.0, 9.0, 9.0))], sigma_mm=0.02))
     write_saved_features(scan_dir(root, "scan_5"), [
@@ -47,23 +50,59 @@ def test_sticker_table_matches_by_position_and_export_keeps_cones(tmp_path):
     ])
     live = {"scan_6": [{"group_id": 0, "name": "G0", "fit": {"planes": [plane_fit_record()], "circles": [
         sticker_feature(0, (100.9, 0.2, 0.0)), sticker_feature(1, (200.0, 0.0, 0.0), name="P_B")]}}]}
-    rows, merged = sticker_table(root, ["scan_5", "scan_6"], live, sigma_mm=0.1)
-    by = {(r.scan, r.source): r for r in rows}
+    return root, live
+
+
+@pytest.fixture
+def sticker_rows(stickers_on_two_scans):
+    root, live = stickers_on_two_scans
+    rows, _ = sticker_table(root, ["scan_5", "scan_6"], live, sigma_mm=0.1)
+    return {(row.scan, row.source): row for row in rows}
+
+
+def test_close_stickers_in_two_scans_share_an_export_name(sticker_rows):
+    by = sticker_rows
     a5, a6 = by[("scan_5", "G0/cir0")], by[("scan_6", "G0/cir0")]
     assert a5.used and a6.used and a5.export_name == a6.export_name and a5.n_scans == 2
-    assert not by[("scan_5", "G0/cir1")].used  # warned
-    assert not by[("scan_5", "G0/cir2")].used  # other diameter
-    assert by[("scan_6", "G0/cir1")].export_name == "P_B"
 
+
+@pytest.mark.parametrize("source", ["G0/cir1", "G0/cir2"], ids=["warned", "other-diameter"])
+def test_unselected_stickers_are_excluded(sticker_rows, source):
+    assert not sticker_rows["scan_5", source].used
+
+
+def test_a_sticker_keeps_its_manual_name(sticker_rows):
+    assert sticker_rows["scan_6", "G0/cir1"].export_name == "P_B"
+
+
+@pytest.fixture
+def exported_sticker_rows(stickers_on_two_scans):
+    root, live = stickers_on_two_scans
+    _, merged = sticker_table(root, ["scan_5", "scan_6"], live, sigma_mm=0.1)
     path = export_markers(root, merged)
-    m = load_markers(root)
-    assert {o.marker for o in m.observations if o.kind == "cone"} == {"T1"}
-    st = [o for o in m.observations if o.kind == "sticker"]
-    assert len(st) == 3 and all(o.sigma_mm == 0.1 for o in st)
+    return path, load_markers(root).observations
+
+
+def test_export_keeps_cones(exported_sticker_rows):
+    _, observations = exported_sticker_rows
+    assert {row.marker for row in observations if row.kind == "cone"} == {"T1"}
+
+
+def test_export_writes_the_selected_stickers_with_the_export_sigma(exported_sticker_rows):
+    _, observations = exported_sticker_rows
+    stickers = [row for row in observations if row.kind == "sticker"]
+    assert len(stickers) == 3 and all(row.sigma_mm == 0.1 for row in stickers)
+
+
+def test_export_keeps_a_backup_of_the_previous_observations(exported_sticker_rows):
+    path, _ = exported_sticker_rows
     assert path.with_name("markers.json.bak").is_file()
 
+
+def test_warned_stickers_can_be_included(stickers_on_two_scans):
+    root, live = stickers_on_two_scans
     _, warned = sticker_table(root, ["scan_5", "scan_6"], live, include_warned=True)
-    assert sum(1 for o in warned.markers.observations if o.kind == "sticker") == 4
+    assert sum(1 for row in warned.markers.observations if row.kind == "sticker") == 4
 
 
 def test_a_rim_fit_whose_finish_failed_is_not_exported(tmp_path):
@@ -93,7 +132,9 @@ def test_a_rim_fit_whose_finish_failed_is_not_exported(tmp_path):
 
 
 def test_two_circles_of_one_scan_at_one_place_are_reported():
-    from cloudet.mark.stickers import merge_stickers, StickerCircle
+    from cloudet.mark.stickers import (
+    FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING, StickerCircle, merge_stickers,
+)
 
     def circ(scan, x, src):
         return StickerCircle(scan, None, (x, 0.0, 0.0), (0.0, 0.0, 1.0), None, None, src)
@@ -102,30 +143,60 @@ def test_two_circles_of_one_scan_at_one_place_are_reported():
     assert any(w.startswith("A: G0/cir0 and G0/cir1 are 0.40 mm apart") for w in merged.warnings), merged.warnings
 
 
-def test_sticker_table_exports_silver_dot_points_and_says_what_is_not(tmp_path):
-    from cloudet.mark.stickers import FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING
-
+@pytest.fixture
+def stickers_with_dot_measurements(tmp_path):
     root = write_scan_project(tmp_path)
-    ok = dict(sticker_feature(0, (100.0, 0.0, 0.0)), dot=dot_measurement_record((100.0, 0.0, 0.25), 0.2, n_dot=640))
-    old = {k: v for k, v in sticker_feature(1, (200.0, 0.0, 0.0)).items() if k != "dot"}   # made before the dot
-    no_dot = dict(sticker_feature(2, (300.0, 0.0, 0.0)), dot=dot_measurement_record((300.0, 0.0, 0.0), None, n_dot=0))
-    few = dict(sticker_feature(3, (400.0, 0.0, 0.0)), dot=dot_measurement_record((400.0, 0.0, 0.0), 0.2, n_dot=FEW_DOT_POINTS - 1))
-    write_saved_features(scan_dir(root, "scan_5"), [ok, old, no_dot, few])
+    good = dict(sticker_feature(0, (100.0, 0.0, 0.0)),
+                dot=dot_measurement_record((100.0, 0.0, 0.25), 0.2, n_dot=640))
+    unmeasured = {key: value for key, value in sticker_feature(1, (200.0, 0.0, 0.0)).items() if key != "dot"}
+    empty = dict(sticker_feature(2, (300.0, 0.0, 0.0)),
+                 dot=dot_measurement_record((300.0, 0.0, 0.0), None, n_dot=0))
+    sparse = dict(sticker_feature(3, (400.0, 0.0, 0.0)),
+                  dot=dot_measurement_record((400.0, 0.0, 0.0), 0.2, n_dot=FEW_DOT_POINTS - 1))
+    write_saved_features(scan_dir(root, "scan_5"), [good, unmeasured, empty, sparse])
     rows, merged = sticker_table(root, ["scan_5"])
-    by = {r.source: r for r in rows}
-    r = by["G0/cir0"]
-    assert r.used and r.center == pytest.approx((100.0, 0.0, 0.45))
-    assert (r.dot_height_mm, r.dot_n, r.height_mm) == (0.2, 640, 0.3)   # black-print height: shown only
-    assert not by["G0/cir1"].used and NOT_MEASURED_WARNING in by["G0/cir1"].warnings
-    assert by["G0/cir1"].center is None                                  # no marker point: no position
-    assert not by["G0/cir2"].used and NO_DOT_WARNING in by["G0/cir2"].warnings
-    assert by["G0/cir3"].used and any("points on the silver dot" in w for w in by["G0/cir3"].warnings)
-    o = next(o for o in merged.markers.observations if o.note == "G0/cir0")
-    assert o.xyz == pytest.approx((100.0, 0.0, 0.45)) and o.face_xyz == (100.0, 0.0, 0.25)
-    assert (o.offset_mm, o.offset_n, o.offset_sigma_mm) == (0.2, 640, 0.002)
-    (w,) = [w for w in merged.warnings if "not exported" in w]           # every one said before export
-    assert w.startswith("2 selected circle(s) are not exported")
-    assert "scan_5 G0/cir1 S002 (marker point not measured" in w and "scan_5 G0/cir2 S003 (no points on the silver dot" in w
+    return {row.source: row for row in rows}, merged
+
+
+def test_table_distinguishes_the_silver_dot_from_the_print(stickers_with_dot_measurements):
+    rows, _ = stickers_with_dot_measurements
+    marker = rows["G0/cir0"]
+    assert marker.used and marker.center == pytest.approx((100.0, 0.0, 0.45))
+    assert (marker.dot_height_mm, marker.dot_n, marker.height_mm) == (0.2, 640, 0.3)
+
+
+def test_unmeasured_dot_has_no_marker_position(stickers_with_dot_measurements):
+    rows, _ = stickers_with_dot_measurements
+    marker = rows["G0/cir1"]
+    assert not marker.used and NOT_MEASURED_WARNING in marker.warnings
+    assert marker.center is None
+
+
+def test_dot_with_no_points_is_not_used(stickers_with_dot_measurements):
+    rows, _ = stickers_with_dot_measurements
+    marker = rows["G0/cir2"]
+    assert not marker.used and NO_DOT_WARNING in marker.warnings
+
+
+def test_dot_with_few_points_remains_usable_with_a_warning(stickers_with_dot_measurements):
+    rows, _ = stickers_with_dot_measurements
+    marker = rows["G0/cir3"]
+    assert marker.used and any("points on the silver dot" in warning for warning in marker.warnings)
+
+
+def test_exported_silver_dot_retains_its_coordinates_and_measurement(stickers_with_dot_measurements):
+    _, merged = stickers_with_dot_measurements
+    point = next(row for row in merged.markers.observations if row.note == "G0/cir0")
+    assert point.xyz == pytest.approx((100.0, 0.0, 0.45)) and point.face_xyz == (100.0, 0.0, 0.25)
+    assert (point.offset_mm, point.offset_n, point.offset_sigma_mm) == (0.2, 640, 0.002)
+
+
+def test_export_warning_lists_each_dot_without_a_position(stickers_with_dot_measurements):
+    _, merged = stickers_with_dot_measurements
+    (warning,) = [warning for warning in merged.warnings if "not exported" in warning]
+    assert warning.startswith("2 selected circle(s) are not exported")
+    assert "scan_5 G0/cir1 S002 (marker point not measured" in warning
+    assert "scan_5 G0/cir2 S003 (no points on the silver dot" in warning
 
 
 def test_exported_circles_with_quality_warnings_are_listed_before_export(tmp_path):
@@ -145,7 +216,7 @@ def test_exported_circles_with_quality_warnings_are_listed_before_export(tmp_pat
     assert w.startswith("1 circle(s) exported with warnings") and "scan_5 G0/cir0 S001 (rim centre 0.45 mm" in w
 
 
-def test_stickers_are_exported_with_their_normal_and_no_sigmas_of_their_own(tmp_path):
+def test_directional_sticker_uncertainty_is_left_to_adjust(tmp_path):
     """The sticker noise along the normal and in the face is a setting of the
     adjustment (it applies at Adjust); the export writes only the normal."""
     root = write_scan_project(tmp_path)
@@ -185,19 +256,32 @@ def _with_stickers(root):
     export_markers(root, merged)
 
 
-def test_hand_entered_markers_replace_the_old_ones_and_keep_stickers(tmp_path):
-    """Export markers… with hand-entered markers (as the Markers dock does)."""
-    def export(manual):
-        export_markers(root, sticker_table(root, [], manual=manual)[1])
-
+@pytest.fixture
+def replaced_cones(tmp_path):
     root = write_scan_project(tmp_path)
     _with_stickers(root)
-    export([Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3.2))])
-    assert [o.marker for o in load_markers(root).observations if o.kind == "cone"] == ["T1", "T1"]
-    export([Observation("scan_6", "T2", (4, 5, 6), sigma_mm=0.02, note="probe")])
-    m = load_markers(root)
-    assert [(o.kind, o.scan, o.marker) for o in m.observations] == [("cone", "scan_6", "T2"), ("sticker", "scan_5", "P1")]
-    assert m.observations[0].sigma_mm == 0.02 and m.observations[0].note == "probe"
+    previous = [Observation("scan_5", "T1", (1, 2, 3)), Observation("scan_6", "T1", (1, 2, 3.2))]
+    export_markers(root, sticker_table(root, [], manual=previous)[1])
+    assert [row.marker for row in load_markers(root).observations if row.kind == "cone"] == ["T1", "T1"]
+    chosen = [Observation("scan_6", "T2", (4, 5, 6), sigma_mm=0.02, note="probe")]
+    export_markers(root, sticker_table(root, [], manual=chosen)[1])
+    return root, load_markers(root).observations
+
+
+def test_hand_entered_cones_replace_previous_cone_rows(replaced_cones):
+    _, observations = replaced_cones
+    cones = [row for row in observations if row.kind == "cone"]
+    assert [(row.scan, row.marker) for row in cones] == [("scan_6", "T2")]
+    assert cones[0].sigma_mm == 0.02 and cones[0].note == "probe"
+
+
+def test_hand_entered_cones_do_not_replace_stickers(replaced_cones):
+    _, observations = replaced_cones
+    assert [(row.scan, row.marker) for row in observations if row.kind == "sticker"] == [("scan_5", "P1")]
+
+
+def test_export_backs_up_hand_entered_cones(replaced_cones):
+    root, _ = replaced_cones
     assert markers_path(root).with_name("markers.json.bak").is_file()
 
 
@@ -278,7 +362,7 @@ def test_a_scan_with_a_group_not_read_keeps_its_stickers_when_the_scans_are_save
     assert bak.read_bytes() == kept
 
 
-def test_writing_the_same_markers_again_leaves_markers_json_and_its_bak_alone(tmp_path):
+def test_saving_unchanged_markers_is_a_no_op(tmp_path):
     """Mark's every save writes markers.json: an unchanged one is not written, so its .bak keeps the last change."""
     from cloudet.data.markers import save_markers
 

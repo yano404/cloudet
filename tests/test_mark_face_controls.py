@@ -5,6 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLineEdit
+
 from photo_testbed import make_photo_window, mark_window, photo_window, qapp  # noqa: F401 - fixtures
 from window_actions import wait_for_result
 
@@ -81,37 +85,79 @@ def drag_region(panel, start, end):
         QApplication.sendEvent(viewport, event)
 
 
-@pytest.mark.rendering
-def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, monkeypatch):
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QLineEdit
-
+@pytest.fixture
+def face_with_named_markers(mark_window, qapp, qtbot):
     host = mark_window.mark_page
     face = host.face
 
-    def circle(i, name, location, sigma, *, plane=0):
-        return {"circle_index": i, "name": name, "center": [1000, *location], "normal": [1, 0, 0],
-                "diameter_mm": 20.32, "status": "ok", "n_points": 100, "support_plane_index": plane,
-                "reasons": ["circular_feature"], "feature_quality": {"center_sigma_mm": sigma}}
+    def circle(index, name, location, sigma, *, plane=0):
+        return {
+            "circle_index": index, "name": name, "center": [1000, *location], "normal": [1, 0, 0],
+            "diameter_mm": 20.32, "status": "ok", "n_points": 100, "support_plane_index": plane,
+            "reasons": ["circular_feature"], "feature_quality": {"center_sigma_mm": sigma},
+        }
 
-    gid = fitted_face(qtbot, host, [circle(0, "Low", (40, 45), .004), circle(1, "High", (85, 80), .105),
-                             circle(2, "Missing", (120, 100), None), circle(3, "Other face", (80, 40), .2, plane=1)])
+    group_id = fitted_face(qtbot, host, [
+        circle(0, "Low", (40, 45), .004),
+        circle(1, "High", (85, 80), .105),
+        circle(2, "Missing", (120, 100), None),
+        circle(3, "Other face", (80, 40), .2, plane=1),
+    ])
     table = face.face_markers
-    wait_for_result(qtbot, lambda: table.item(0, 0) is not None and table.item(0, 0).data(Qt.UserRole) is not None, timeout=30_000)
-    table.sortItems(0, Qt.AscendingOrder)
-    keys = [table.item(i, 0).key for i in range(table.rowCount())]
-    assert keys == sorted(keys)
-    high = next(i for i in range(table.rowCount()) if table.item(i, 1).text() == "High")
-    assert "105 µm" in table.item(high, 0).toolTip()
-    assert table.item(high, 3).text() == "Warning" and table.item(high, 3).toolTip()
-    table.selectRow(high)
-    assert (host.edits.focus_kind, host.edits.circle_index) == ("circle", 1)
-    marker = next(m for m in table.markers if m.index == 0)
+    wait_for_result(qtbot, lambda: table.item(0, 0) is not None and table.item(0, 0).data(Qt.UserRole) is not None,
+                    timeout=30_000)
+    return host, group_id
+
+
+def _marker_row(table, name):
+    return next(row for row in range(table.rowCount()) if table.item(row, 1).text() == name)
+
+
+def _click_marker(face, index):
+    marker = next(marker for marker in face.face_markers.markers if marker.index == index)
     QTest.mouseClick(face.plot_widget.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
+
+
+@pytest.mark.rendering
+def test_marker_rows_sort_by_their_quality_key(face_with_named_markers):
+    host, _ = face_with_named_markers
+    table = host.face.face_markers
+    table.sortItems(0, Qt.AscendingOrder)
+    keys = [table.item(row, 0).key for row in range(table.rowCount())]
+    assert keys == sorted(keys)
+
+
+@pytest.mark.rendering
+def test_marker_row_explains_its_uncertainty_warning(face_with_named_markers):
+    host, _ = face_with_named_markers
+    table = host.face.face_markers
+    row = _marker_row(table, "High")
+    assert "105 µm" in table.item(row, 0).toolTip()
+    assert table.item(row, 3).text() == "Warning" and table.item(row, 3).toolTip()
+
+
+@pytest.mark.rendering
+def test_selecting_a_row_focuses_its_circle(face_with_named_markers):
+    host, _ = face_with_named_markers
+    table = host.face.face_markers
+    table.selectRow(_marker_row(table, "High"))
+    assert (host.edits.focus_kind, host.edits.circle_index) == ("circle", 1)
+
+
+@pytest.mark.rendering
+def test_clicking_the_marker_highlights_its_row(face_with_named_markers):
+    host, _ = face_with_named_markers
+    table = host.face.face_markers
+    table.selectRow(_marker_row(table, "High"))
+    _click_marker(host.face, 0)
     assert host.edits.circle_index == 0 and table.highlight.isVisible()
     assert table.item(table.currentRow(), 1).text() == "Low"
 
+
+@pytest.mark.rendering
+def test_click_in_fit_mode_fits_once(qtbot, monkeypatch, face_with_named_markers):
+    host, _ = face_with_named_markers
+    face = host.face
     calls = []
 
     def observe_fit(u, v):
@@ -120,22 +166,45 @@ def test_face_markers_sort_select_and_follow_edits(mark_window, qapp, qtbot, mon
 
     monkeypatch.setattr(face.edits, "fit_clicked_marker", observe_fit)
     face.uv_fit_circle_btn.click()
-    QTest.mouseClick(face.plot_widget.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
+    _click_marker(face, 0)
     qtbot.waitUntil(lambda: not host.window().job_queue.sequence.busy)
     assert len(calls) == 1 and not face.uv_fit_circle_btn.isChecked()
 
-    scan_rows = host.stickers.marker_rows
-    next(r for r in scan_rows if r.group_id == gid and r.circle_index == 0).export_name = "Saved name"
-    face.refresh_markers()
+
+@pytest.fixture
+def marker_with_an_export_name(face_with_named_markers):
+    host, group_id = face_with_named_markers
+    table = host.face.face_markers
+    _click_marker(host.face, 0)
+    scan_row = next(row for row in host.stickers.marker_rows if row.group_id == group_id and row.circle_index == 0)
+    scan_row.export_name = "Saved name"
+    host.face.refresh_markers()
+    return table
+
+
+@pytest.mark.rendering
+def test_marker_row_shows_its_different_export_name(marker_with_an_export_name):
+    table = marker_with_an_export_name
     assert table.item(table.currentRow(), 1).text() == "Low → Saved name"
+
+
+@pytest.mark.rendering
+def test_editing_a_marker_changes_its_own_name(qtbot, marker_with_an_export_name):
+    table = marker_with_an_export_name
     table.editItem(table.item(table.currentRow(), 1))
-    edit = table.findChild(QLineEdit)
-    assert edit.text() == "Low"
-    edit.setText("Renamed")
-    QTest.keyClick(edit, Qt.Key_Return)
+    editor = table.findChild(QLineEdit)
+    assert editor.text() == "Low"
+    editor.setText("Renamed")
+    QTest.keyClick(editor, Qt.Key_Return)
     wait_for_result(qtbot, lambda: table.item(table.currentRow(), 1).text() == "Renamed", timeout=30_000)
-    host.browser.groups.delete_circles([(gid, 0)])
-    assert {table.item(i, 1).text() for i in range(table.rowCount())} == {"High", "Missing"}
+
+
+@pytest.mark.rendering
+def test_removing_a_circle_updates_the_face_table(face_with_named_markers):
+    host, group_id = face_with_named_markers
+    table = host.face.face_markers
+    host.browser.groups.delete_circles([(group_id, 0)])
+    assert {table.item(row, 1).text() for row in range(table.rowCount())} == {"High", "Missing"}
 
 
 @pytest.mark.rendering
