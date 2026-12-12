@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QFileDialog, QMainWindow
 from cloudet.gui.project_state import ProjectState
 from cloudet.data.scan_projects import create_empty_project, project_folder
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.messages import WindowActions, show_status
+from cloudet.gui.common.messages import WindowActions, WindowStatus
 from cloudet.gui.common.preferences import MacPreferences
 from cloudet.gui.common.preferences_dialog import PreferencesDialog
 from cloudet.gui.common.recent_projects import RecentProjects, populate_recent_menu
@@ -57,6 +57,7 @@ def add_window_menu(window):
 class _WelcomeWindow(QMainWindow):
     def __init__(self, projects):
         super().__init__()
+        self.status_line = WindowStatus(self.statusBar())
         self.project_state = ProjectState()
         self.actions = WindowActions(self, lambda *_: None, lambda: False)
         self.setWindowTitle("Cloudet")
@@ -105,7 +106,7 @@ class ProjectWindows:
                 window = self._prepare(root, None, None)
             except UserError as error:
                 window = _WelcomeWindow(self)
-                show_status(window.statusBar(), str(error))
+                window.status_line.show(str(error))
         self._set_current(window)
         if folder is not None:
             self._open_startup_cloud()
@@ -128,8 +129,15 @@ class ProjectWindows:
 
     def open_recent(self, folder):
         """Open a remembered folder through the same validation and close confirmation."""
-        if not getattr(self.current, "closed", False):
-            self.current.actions.run(lambda: self._open(folder, False))
+        current = self.current
+        if not getattr(current, "closed", False):
+            current.actions.run(lambda: self._open_recent(folder))
+
+    def _open_recent(self, folder):
+        if not Path(folder).is_dir():
+            self.current.status_line.show(f"Folder not found: {folder}")
+            return
+        self._open(folder, False)
 
     def _open(self, chosen, create):
         current = self.current

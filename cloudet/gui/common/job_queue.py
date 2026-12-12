@@ -41,12 +41,6 @@ _REJECTION_LABELS = {
     JobName.OVERLAP_FACES: "look",
     JobName.OVERLAP_RESIDUALS: "faced",
 }
-_BACKGROUND_TITLES = {
-    JobPurpose.REQUEST: "Read project data", JobPurpose.PICK_INDEX: "Build the pick index",
-    JobPurpose.DISPLAY_POINTS: "Read display points", JobPurpose.MARKER_VIEWS: "Load marker views",
-    JobPurpose.FACE_MAP: "Read the residual map", JobPurpose.FACE_REGION: "Count points in the region",
-}
-
 
 @dataclass(frozen=True, eq=False)
 class _Request:
@@ -67,6 +61,7 @@ class _Request:
 class _Ticket:
     inputs: object
     generation: int
+    attempt: object
 
 
 @dataclass(frozen=True, eq=False)
@@ -90,6 +85,7 @@ class JobRequests:
         self._remember = remember
         self._finished = finished
         self._order = OneAtATime(self._start)
+        self._attempt = object()
         self.worker = None
 
     @property
@@ -100,7 +96,7 @@ class JobRequests:
 
     def request(self, inputs):
         """Request these inputs, returning the identity of the work that can deliver them."""
-        ticket = _Ticket(inputs, self._generation())
+        ticket = _Ticket(inputs, self._generation(), self._attempt)
         running = self._order.running
         if running is not None and running == ticket:
             ticket = running
@@ -108,10 +104,13 @@ class JobRequests:
         self._order.request(ticket)
         return ticket.inputs
 
-    def cancel(self):
-        """Forget the current request without waiting for its worker."""
+    def cancel(self, *, stop_running=False):
+        """Forget the request and optionally ask the worker to stop early."""
         self._discard_waiting()
         self._order.cancel()
+        if stop_running and self.worker is not None:
+            self._attempt = object()
+            self.worker.stop()
 
     def _discard_waiting(self, *, unless=None):
         waiting = self._order.wanted
@@ -199,7 +198,7 @@ class JobQueue:
             if retained is not None and (saved := retained(inputs)) is not None:
                 self._deliver_when_ready(partial(done, saved), purpose)
                 return None
-            title = label(inputs) if label is not None else report_as
+            title = label(inputs) if label is not None else None
             return self.launch(purpose, compute, done, report_as=report_as, label=title)
 
         lane = JobRequests(
@@ -272,7 +271,7 @@ class JobQueue:
     def launch(self, purpose: JobPurpose, calculate, done, *, report_as=None, label=None):
         """Start a task and deliver its completion on the window's thread."""
         worker = Job(calculate, self._parent)
-        token = None if purpose is JobPurpose.OPERATION_STEP else self.activity.begin(label or _BACKGROUND_TITLES[purpose])
+        token = self.activity.begin(label) if label is not None else None
         worker.finished.connect(
             lambda: self._finish(worker, partial(self._deliver_result, worker, done, report_as, token), purpose),
             Qt.QueuedConnection,

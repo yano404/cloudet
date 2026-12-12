@@ -7,6 +7,7 @@ import pytest
 from cloudet.gui.common.scene_content import SceneContent
 from cloudet.gui.common.viewport_sessions import ViewPresentation
 from photo_testbed import make_photo_window, mark_window, qapp  # noqa: F401 - fixtures
+from register_testbed import register, root
 
 
 def test_mark_saves_when_3d_is_unavailable(qtbot, make_photo_window, monkeypatch):
@@ -117,6 +118,50 @@ def test_inactive_display_read_cannot_replace_the_active_scene(make_photo_window
         release.set()
     qtbot.waitUntil(lambda: register.reads.worker is None)
     assert window.view3d.caption.text().endswith("Current scene")
+
+
+@pytest.fixture
+def interrupted_measure_display(register, qtbot, monkeypatch):
+    from cloudet.data import scan_projects
+
+    entered, release = Event(), Event()
+    attempts = []
+    read = scan_projects.scan_display_xyz
+
+    def hold_first_scan(root, scan, **options):
+        if not options["cache"]:
+            attempts.append(scan.id)
+            if len(attempts) == 1:
+                entered.set()
+                assert release.wait(10)
+        return read(root, scan, **options)
+
+    register.placed_view.clear_project()
+    monkeypatch.setattr(scan_projects, "scan_display_xyz", hold_first_scan)
+    try:
+        register.set_workspace("measure")
+        qtbot.waitUntil(entered.is_set)
+        register.set_workspace("register")
+    finally:
+        release.set()
+    placed = register.measure_page.placed
+    qtbot.waitUntil(lambda: placed.reads.worker is None)
+    return register, attempts
+
+
+@pytest.mark.rendering
+def test_leaving_measure_stops_reading_at_the_next_scan(interrupted_measure_display):
+    _, attempts = interrupted_measure_display
+    assert attempts == ["a"]
+
+
+@pytest.mark.rendering
+def test_returning_to_measure_reuses_the_scan_already_read(interrupted_measure_display, qtbot):
+    window, attempts = interrupted_measure_display
+    window.set_workspace("measure")
+    qtbot.waitUntil(lambda: window.measure_page.placed.reads.worker is None)
+
+    assert attempts == ["a", "b"]
 
 
 @pytest.mark.rendering

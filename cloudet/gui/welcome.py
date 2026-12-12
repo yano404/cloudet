@@ -75,9 +75,8 @@ class WelcomePanel(QWidget):
 
     def _open(self, item, _column):
         folder = Path(item.data(0, Qt.UserRole))
-        if folder.is_dir():
-            self.open_project(folder)
-        else:
+        self.open_project(folder)
+        if not folder.is_dir():
             self.refresh()
 
     def _context_menu(self, point):

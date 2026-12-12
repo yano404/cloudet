@@ -77,7 +77,7 @@ class PhotoExclusions(QWidget):
         self.window.files.require_editable()
         objects = read_photo_objects(self.window.project_state.view.root)
         choices = [(obj.id, obj.name) for obj in objects if obj.id not in self.ids]
-        dialog = CheckedChoices(self, "Add objects to leave out of Adjust", choices, ())
+        dialog = CheckedChoices(self, "Photogrammetry points left out of Adjust", choices, ())
         if self.window.run_dialog(dialog) == QDialog.Accepted and (added := dialog.selected_keys()):
             self.set_values((*self.ids, *added), self.unmapped)
             self.changed.emit()

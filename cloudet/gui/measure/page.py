@@ -173,12 +173,11 @@ class MeasurePage(QWidget):
 
     def _cancel_object_reads(self):
         self.object_reads.cancel()
-        self.attachment_reads.cancel()
-        if self.attachment_reads.worker is not None:
-            self.attachment_reads.worker.stop()
+        self.attachment_reads.cancel(stop_running=True)
 
     def leave(self):
         """Stop adopting read results when another workspace takes over."""
+        self.placed.pause_loading()
         self._cancel_object_reads()
         self.faces.cancel_pending_reads()
         self.assembly.cancel_pending_reads()
@@ -355,7 +354,8 @@ class MeasurePage(QWidget):
 
     def face_choices(self):
         """List each face using its stable identity and displayed name."""
-        return [(face.id, self.face_name(face.id)) for _, face in self.objects.faces()]
+        return [(face.id, f"{owner.name if owner is not None else 'Unassigned'} › {face.name}")
+                for owner, face in self.objects.faces()]
 
     def source_order(self, scan, label):
         """Put scan sources in catalogue order and photogrammetry last."""

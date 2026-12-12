@@ -264,15 +264,18 @@ class SolutionsTab:
         self.window.files.select_solution(sid)
 
     def card(self, sid) -> None:
-        from cloudet.register.solution_store import solution_doc, solution_label, solution_stale
+        from cloudet.register.solution_store import solution_label, solution_stale
 
         window = self.window
         root = window.project_state.view.root
-        doc = solution_doc(root, sid)
+        text = f"<b>{escape(solution_label(sid, self.names))}</b>"
+        doc = window.files.read_solution(sid, solutions=self.sols)
+        if doc is None:
+            window.register_panes.set_card(text)
+            return
         sol = next((r for r in self.sols if r.id == sid), None)
         stale, changed = solution_stale(root, sol) if sol is not None else (False, [])
         stale, changed = self._position_staleness(doc, stale, changed)
-        text = f"<b>{escape(solution_label(sid, self.names))}</b>"
         if stale:
             text += ("<br><span style='color:#b45309'>Inputs changed since this solution was made: "
                      f"{escape(', '.join(changed))}.</span><br>"

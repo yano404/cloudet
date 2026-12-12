@@ -411,6 +411,25 @@ def test_a_key_on_the_measure_radios_changes_nothing(qtbot, adjusted, qapp):
 
 
 @pytest.mark.rendering
+def test_a_damaged_solution_keeps_the_file_warning_without_a_dialog(qtbot, adjusted, qapp):
+    from PySide6.QtWidgets import QLabel, QMessageBox
+
+    from cloudet.data.registration_files import transforms_path
+
+    window = adjusted
+    window.show()
+    identity = adjust_and_save(window, qtbot, "damaged")
+    path = transforms_path(window.project_state.view.root, identity)
+    path.write_text("{")
+    solutions = window.register_panes.solutions_tab
+    window.register_panes.tabs.setCurrentWidget(solutions.page)
+    solutions.tree.setCurrentItem(solutions.items[identity])
+
+    assert any(label.isVisible() and path.name in label.text() for label in window.statusBar().findChildren(QLabel))
+    assert not any(box.isVisible() for box in window.findChildren(QMessageBox))
+
+
+@pytest.mark.rendering
 def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import solution_store
     from cloudet.data.registration_files import ACTIVE_SOLUTION

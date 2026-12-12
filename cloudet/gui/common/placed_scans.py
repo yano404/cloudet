@@ -133,11 +133,13 @@ class PlacedScans:
         failures = self._failed_clouds(job.configuration)
         scans = tuple(catalog.get(scan) for scan in job.scan_ids if scan not in points and scan not in failures)
         cache = self.can_cache()
-        return lambda _cancelled: read_display_clouds(job.root, scans, job.configuration, cache=cache)
+        return lambda cancelled: read_display_clouds(job.root, scans, job.configuration, cache=cache, cancelled=cancelled)
 
     def _remember_clouds(self, job, result):
-        if job.scene is self._selection and job.configuration == self._configuration():
-            self._display_cache.update({scan: (job.configuration, points) for scan, points in result.points.items()})
+        if job.configuration != self._configuration():
+            return
+        self._display_cache.update({scan: (job.configuration, points) for scan, points in result.points.items()})
+        if job.scene is self._selection:
             self._failures.update({(job.configuration, scan): reason for scan, reason in result.failures.items()})
 
     def _read_done(self, job, worker):
@@ -162,6 +164,10 @@ class PlacedScans:
         self.reads.cancel()
         self._display_cache.clear()
         self.show_focus(None)
+
+    def pause_loading(self):
+        """Stop reading hidden scans and keep the arrays already loaded."""
+        self.reads.cancel(stop_running=True)
 
     def _set_caption(self):
         content = self.content

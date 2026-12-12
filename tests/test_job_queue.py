@@ -67,6 +67,47 @@ def test_rechecks_the_input_version_at_delivery(work, qtbot):
     assert applied == []
 
 
+def test_passive_reads_do_not_replace_a_command_result(work, qtbot):
+    queue, _, _ = work
+    results = []
+    queue.submit(JobName.ADJUST, lambda _: 1, results.append)
+    qtbot.waitUntil(lambda: not queue.active)
+
+    lane = queue.latest(JobPurpose.DISPLAY_POINTS, lambda value: lambda _: value,
+                        lambda _value, worker: results.append(worker.result), report_as="point files")
+    lane.request(2)
+    qtbot.waitUntil(lambda: lane.worker is None)
+
+    assert results == [1, 2]
+    assert queue.activity.result.title == "Adjust"
+
+
+def test_stopping_a_worker_allows_the_same_request_to_restart(work, qtbot):
+    queue, _, _ = work
+    started, release = Event(), Event()
+    cancelled_attempts, delivered = [], []
+
+    def calculate(cancelled):
+        started.set()
+        assert release.wait(10)
+        cancelled_attempts.append(cancelled())
+        return "read"
+
+    lane = queue.latest(JobPurpose.DISPLAY_POINTS, lambda _value: calculate,
+                        lambda _value, worker: delivered.append(worker.result))
+    lane.request("same input")
+    try:
+        qtbot.waitUntil(started.is_set)
+        lane.cancel(stop_running=True)
+        lane.request("same input")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: lane.worker is None)
+
+    assert cancelled_attempts == [True, False]
+    assert delivered == ["read"]
+
+
 def test_reuses_adopted_results_for_recent_selections(work, qtbot):
     queue, state, _ = work
     applied = []

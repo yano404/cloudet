@@ -1,5 +1,6 @@
 """Remember projects opened by the user in the window's local settings."""
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -69,8 +70,15 @@ def populate_recent_menu(menu, recent, open_project):
     entries = recent.entries()
     if not entries:
         menu.addAction("No recent projects").setEnabled(False)
-    for entry in entries:
-        action = menu.addAction(entry.folder.name or str(entry.folder))
-        action.setEnabled(entry.available)
-        action.setToolTip(str(entry.folder) if entry.available else f"{entry.folder} · folder not found")
+    names = [entry.folder.name or str(entry.folder) for entry in entries]
+    counts = Counter(names)
+    labels = [f"{name} ({entry.folder.parent.name or entry.folder.parent})" if counts[name] > 1 else name
+              for entry, name in zip(entries, names)]
+    label_counts = Counter(labels)
+    for entry, label in zip(entries, labels):
+        available = entry.available
+        if label_counts[label] > 1:
+            label = str(entry.folder)
+        action = menu.addAction(label if available else f"{label} · folder not found")
+        action.setToolTip(str(entry.folder) if available else f"{entry.folder} · folder not found")
         action.triggered.connect(lambda _checked=False, folder=entry.folder: open_project(folder))

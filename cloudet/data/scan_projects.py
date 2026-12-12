@@ -149,11 +149,13 @@ def placed_display_key(view) -> tuple[float, int, str, int]:
     return (*display_key(view), int(view.overlay_max_points))
 
 
-def read_display_clouds(root, scans, configuration, *, cache) -> DisplayClouds:
-    """Read and cap the display points for each scan that can be loaded."""
+def read_display_clouds(root, scans, configuration, *, cache, cancelled=None) -> DisplayClouds:
+    """Read display points scan by scan, keeping the scans loaded before cancellation."""
     voxel, max_points, backend, limit = configuration
     clouds, failures = {}, {}
     for scan in scans:
+        if cancelled is not None and cancelled():
+            break
         try:
             points = scan_display_xyz(root, scan, voxel_size=voxel, max_points=max_points, backend=backend, cache=cache)
         except (OSError, CalculationRefused, MemoryError) as error:

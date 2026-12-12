@@ -361,6 +361,7 @@ def test_register_settings_save_the_selected_object_id(window, monkeypatch):
     settings.load(load_settings(project))
 
     def choose(dialog):
+        assert dialog.windowTitle() == "Photogrammetry points left out of Adjust"
         row = dialog.findChild(QListWidget).item(0)
         assert row.text() == "Fixture"
         row.setCheckState(Qt.Checked)

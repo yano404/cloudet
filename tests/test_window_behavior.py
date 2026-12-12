@@ -203,6 +203,30 @@ def test_precheck_reports_its_progress(qtbot, register):
     assert "determined" in register.statusBar().currentMessage()
 
 
+def test_adjustment_activity_stays_visible_when_leaving_register(register, qtbot, monkeypatch):
+    from cloudet.register import results
+
+    started, release = Event(), Event()
+    original = results.adjustment_with_inputs
+
+    def held_adjustment(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(results, "adjustment_with_inputs", held_adjustment)
+    register.register_panes.summary.buttons["Adjust"].click()
+    try:
+        qtbot.waitUntil(started.is_set)
+        register.ws_buttons["mark"].click()
+        assert register.workspace == "mark"
+        assert register.work_indicator.accessibleName() == "Computing Adjust…"
+    finally:
+        release.set()
+    wait_for_result(qtbot, lambda: not register.job_queue.active)
+    assert register.work_indicator.accessibleName().startswith("Adjust done · ")
+
+
 def test_unavailable_create_button_stays_visible(register):
     """WN-011: Create from names remains visible while no naming rule is configured."""
     page = tab(register.register_panes.tabs, "Objects")

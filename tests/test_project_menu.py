@@ -380,6 +380,38 @@ def test_welcome_keeps_unavailable_recent_projects_visible(windows, tmp_path):
     assert tree.topLevelItem(0).text(1).endswith("folder not found")
 
 
+@pytest.mark.parametrize("entry_point", ["welcome", "menu"])
+def test_opening_an_unavailable_recent_folder_shows_its_path(windows, tmp_path, entry_point):
+    folder = tmp_path / "disconnected"
+    windows.recent.record(folder)
+    windows.start(None)
+    welcome = windows.current
+    if entry_point == "welcome":
+        tree = welcome.centralWidget().findChild(QTreeWidget)
+        tree.itemDoubleClicked.emit(tree.topLevelItem(0), 0)
+    else:
+        actions = welcome.project_menu.actions()
+        menu = next(action.menu() for action in actions if action.text() == "Open Recent")
+        menu.aboutToShow.emit()
+        menu.actions()[0].trigger()
+
+    assert welcome.statusBar().currentMessage() == f"Folder not found: {folder}"
+    assert windows.recent.entries()[0].folder == folder
+
+
+def test_recent_menu_distinguishes_equal_folder_names(windows, tmp_path):
+    for parent in ("east", "west"):
+        folder = tmp_path / parent / "survey"
+        save_scans(folder, ScanSet())
+        windows.recent.record(folder)
+    windows.start(None)
+    actions = windows.current.project_menu.actions()
+    menu = next(action.menu() for action in actions if action.text() == "Open Recent")
+    menu.aboutToShow.emit()
+
+    assert [action.text() for action in menu.actions()] == ["survey (west)", "survey (east)"]
+
+
 @pytest.mark.parametrize("start_with_project", [True, False])
 def test_workspaces_share_the_project_window_menu(windows, tmp_path, monkeypatch, start_with_project):
     folder = tmp_path / "project"

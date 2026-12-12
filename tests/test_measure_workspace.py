@@ -45,6 +45,13 @@ def test_browser_lists_the_recorded_face_sources(measuring):
     ]
 
 
+def test_next_pick_lists_an_unassigned_face_with_its_owner(measuring):
+    destination = measuring.measure_page.next_pick.destination
+    destination.setCurrentIndex(destination.findData("base"))
+
+    assert destination.currentText() == "Unassigned › Base"
+
+
 def test_sources_keep_catalogue_order_after_moving_away_and_back(project, qtbot):
     from cloudet.register.object_source_edits import move_scan_sources
 
