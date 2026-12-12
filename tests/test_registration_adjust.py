@@ -201,14 +201,22 @@ def test_variance_components_reweights_underestimated_markers():
 # --- diagnostics ----------------------------------------------------------------
 
 
-def test_hops_follow_the_chain_and_disabled_scans_are_ignored():
+@pytest.fixture(scope="module")
+def partly_disabled_chain():
     ids, centers, truth, world = _chain(n_scans=5)
     res = adjust(_scanset(ids, disabled={"scan_5"}), _markers(truth, world),
                  _edges(ids, centers, truth), options=AdjustOptions(centers=centers))
-    assert {s: d.hops for s, d in res.scans.items()} == {
+    return res
+
+
+def test_hops_follow_the_enabled_chain(partly_disabled_chain):
+    assert {scan: detail.hops for scan, detail in partly_disabled_chain.scans.items()} == {
         "scan_1": 0, "scan_2": 1, "scan_3": 2, "scan_4": 3,
     }
-    assert "scan_5" not in res.transforms
+
+
+def test_a_disabled_scan_has_no_transform(partly_disabled_chain):
+    assert "scan_5" not in partly_disabled_chain.transforms
 
 
 def test_weak_direction_points_along_poorly_constrained_axis():
@@ -346,18 +354,21 @@ def test_variance_components_per_sticker_direction_recover_the_noise():
     assert 0.1 / np.sqrt(one.classes["markers:sticker:tangent"].weight_scale) == pytest.approx(0.2, rel=0.2)
 
 
-def test_stickers_without_a_normal_and_cones_stay_isotropic():
+def test_stickers_without_a_normal_have_an_isotropic_class():
     ids, centers, truth, world = _chain(n_scans=3, markers_per_link=4, seed=3)
     plain = [Observation(o.scan, o.marker, o.xyz, kind="sticker", sigma_mm=0.1)
              for o in _markers(truth, world).observations]
     res = adjust(_scanset(ids), MarkerSet(plain))
     assert set(res.classes) == {"markers:sticker"}  # kinds not observed are not reported
     assert res.classes["markers:sticker"].dof == 3 * len(plain)
+
+def test_cones_have_the_default_isotropic_class():
+    ids, _, truth, world = _chain(n_scans=3, markers_per_link=4, seed=3)
     cones = adjust(_scanset(ids), _markers(truth, world))
     assert set(cones.classes) == {"markers"}
 
 
-def test_sticker_residuals_split_along_the_normal_and_in_the_face():
+def test_sticker_residuals_use_the_oriented_covariance():
     ids, centers, truth, world = _chain(n_scans=3, markers_per_link=4, seed=4)
     res = adjust(_scanset(ids), _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.03, sigma_t=0.2))
     for o in res.observations:
@@ -368,28 +379,34 @@ def test_sticker_residuals_split_along_the_normal_and_in_the_face():
         assert o.normalized == pytest.approx(np.hypot(o.residual_normal_mm / 0.03, o.residual_tangent_mm / 0.2))
 
 
-def test_sticker_sigmas_need_a_normal_and_each_other():
-    with pytest.raises(ValueError, match="normal"):
-        Observation("s", "m", (0, 0, 0), kind="sticker", sigma_n_mm=0.03, sigma_t_mm=0.2)
-    with pytest.raises(ValueError, match="both"):
-        Observation("s", "m", (0, 0, 0), kind="sticker", normal=(0, 0, 1), sigma_n_mm=0.03)
-    with pytest.raises(ValueError, match="sigma_n_mm"):
-        Observation("s", "m", (0, 0, 0), kind="sticker", normal=(0, 0, 1), sigma_n_mm=0.0, sigma_t_mm=0.2)
+@pytest.mark.parametrize(("fields", "message"), [
+    ({"sigma_n_mm": 0.03, "sigma_t_mm": 0.2}, "normal"),
+    ({"normal": (0, 0, 1), "sigma_n_mm": 0.03}, "both"),
+    ({"normal": (0, 0, 1), "sigma_n_mm": 0.0, "sigma_t_mm": 0.2}, "sigma_n_mm"),
+], ids=["missing-normal", "missing-tangent", "zero-normal-sigma"])
+def test_invalid_sticker_uncertainty_is_refused(fields, message):
+    with pytest.raises(ValueError, match=message):
+        Observation("s", "m", (0, 0, 0), kind="sticker", **fields)
 
 
-def test_sticker_normals_turn_with_their_scan_and_the_parts_add_up():
-    """A scan exported in a frame turned by 0.5 rad: its sticker normals are
-    in that frame and must be turned with the scan (exact normal-direction
-    data then give exact poses). Each part's chi² is its own share of the
-    residual."""
+@pytest.fixture(scope="module")
+def adjustment_with_turned_scan():
     ids, centers, truth, world = _chain(n_scans=3, markers_per_link=12, seed=7)
     truth[ids[1]] = make_transform(so3_exp([0.5, -0.3, 0.2]), [0.4, 0.1, -0.2]) @ truth[ids[1]]
     ms = _sticker_markers(truth, world, 0.0, 0.2, sigma_n=1e-4, sigma_t=0.2, seed=8)
-    res = adjust(_scanset(ids), ms)
+    return adjust(_scanset(ids), ms), ids, centers, truth, world
+
+
+def test_sticker_normals_turn_with_the_scan(adjustment_with_turned_scan):
+    res, _, centers, truth, _ = adjustment_with_turned_scan
     assert _max_point_error(res, truth, centers) < 0.01
-    for o in res.observations:                      # registered normals: the world's, same for both scans
+    for o in res.observations:
         mate = next(p for p in res.observations if p.marker == o.marker and p.scan != o.scan)
         assert abs(float(o.normal @ mate.normal)) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_chi_square_partitions_the_sticker_residual(adjustment_with_turned_scan):
+    res, ids, _, truth, world = adjustment_with_turned_scan
     t = res.classes["markers:sticker:tangent"]
     assert t.chi2 == pytest.approx(sum(o.residual_tangent_mm**2 for o in res.observations) / 0.2**2, rel=1e-9)
     n = res.classes["markers:sticker:normal"]

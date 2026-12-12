@@ -296,20 +296,26 @@ def test_close_releases_the_project_for_editing(register):
         presence.close()
 
 
-def test_action_exception_reaches_window_and_terminal(register, ui_errors, capsys):
-    """WN-017: An unexpected failure is visible and leaves a traceback."""
+def _fail_action(register, ui_errors):
     def broken_action():
         raise RuntimeError("Unable to display this row")
 
     register.actions.raise_errors = False
     assert not register.guard(broken_action)
     ui_errors.expect("window action", RuntimeError)
-    assert register.actions.errors.pop() == "RuntimeError: Unable to display this row"
+    return register.actions.errors.pop()
+
+
+def test_action_exception_is_visible_in_the_window(register, ui_errors):
+    assert _fail_action(register, ui_errors) == "RuntimeError: Unable to display this row"
     assert "Unable to display this row" in register.statusBar().currentMessage()
+
+
+def test_action_exception_leaves_its_traceback(register, ui_errors, capsys):
+    _fail_action(register, ui_errors)
     stderr = capsys.readouterr().err
     assert "Traceback" in stderr
     assert "RuntimeError: Unable to display this row" in stderr
-
 
 
 @pytest.mark.rendering

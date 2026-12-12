@@ -128,19 +128,32 @@ def test_the_window_reads_the_vendor_file_into_the_same_photogrammetry_json_as_t
     assert sig["ZBL1D11"] == "0.22/0.10/0.16 (file)" and sig["XYZ9"] == "0.2 (setting)"
 
 
+@pytest.fixture
+def duplicate_photo_file(window, tmp_path_factory):
+    source = tmp_path_factory.mktemp("in") / "twice.csv"
+    source.write_text(VENDOR + "ZBL1D11,1,2,3,0.1,0.1,0.1\n", encoding="utf-8")
+    window.dialogs.run = _accept()
+    return source
+
+
 @pytest.mark.rendering
-def test_a_file_the_cli_refuses_is_refused_and_nothing_is_written(window, tmp_path_factory):
+def test_a_duplicate_photo_name_is_refused(window, duplicate_photo_file):
+    from cloudet.gui.common.errors import UserError
+
+    with pytest.raises(UserError, match="twice"):
+        window.register_panes.inputs.read_photogrammetry_file(duplicate_photo_file)
+
+
+@pytest.mark.rendering
+def test_a_refused_photo_import_leaves_the_record_untouched(window, duplicate_photo_file):
     from cloudet.data.photogrammetry import photogrammetry_path
     from cloudet.gui.common.errors import UserError
 
-    w = window
-    before = photogrammetry_path(w.project_state.view.root).read_bytes()
-    csv = tmp_path_factory.mktemp("in") / "twice.csv"
-    csv.write_text(VENDOR + "ZBL1D11,1,2,3,0.1,0.1,0.1\n", encoding="utf-8")
-    w.dialogs.run = _accept()
-    with pytest.raises(UserError, match="twice"):
-        w.register_panes.inputs.read_photogrammetry_file(csv)
-    assert photogrammetry_path(w.project_state.view.root).read_bytes() == before
+    record = photogrammetry_path(window.project_state.view.root)
+    before = record.read_bytes()
+    with pytest.raises(UserError):
+        window.register_panes.inputs.read_photogrammetry_file(duplicate_photo_file)
+    assert record.read_bytes() == before
 
 
 @pytest.mark.rendering
@@ -238,8 +251,8 @@ def test_the_table_dialog_counts_no_notice_for_the_file_default(window):
     assert "take the file's σ 0.03 mm" in dlg.summary.text()
 
 
-@pytest.mark.rendering
-def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_was(window):
+@pytest.fixture
+def edited_photo_table(window):
     from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.data.photo_edits import load_point_edits
     from cloudet.data.photogrammetry import load_photogrammetry
@@ -255,10 +268,28 @@ def test_the_photogrammetry_table_keeps_what_was_not_changed_and_records_what_wa
     dlg.recheck()
     dlg.save()
     after = load_photogrammetry(w.project_state.view.root)
-    assert after.points[1:] == before.points[1:]  # untouched rows: the same points
+    edits = load_point_edits(w.project_state.view.root)
+    return before, after, name, edits
+
+
+@pytest.mark.rendering
+def test_saved_photo_edit_preserves_the_other_rows(edited_photo_table):
+    before, after, _, _ = edited_photo_table
+    assert after.points[1:] == before.points[1:]
+
+
+@pytest.mark.rendering
+def test_saved_photo_edit_updates_the_coordinate(edited_photo_table):
+    before, after, _, _ = edited_photo_table
     assert after.points[0].xyz[2] == pytest.approx(before.points[0].xyz[2] + 0.5)
-    e = load_point_edits(w.project_state.view.root)
-    assert len(e) == 1 and e[0]["target"] == name and e[0]["before"]["xyz"] == list(before.points[0].xyz)
+
+
+@pytest.mark.rendering
+def test_saved_photo_edit_records_the_previous_coordinate(edited_photo_table):
+    before, _, name, edits = edited_photo_table
+    assert len(edits) == 1
+    assert edits[0]["target"] == name
+    assert edits[0]["before"]["xyz"] == list(before.points[0].xyz)
 
 
 @pytest.mark.rendering
@@ -320,7 +351,16 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
 
 
 @pytest.mark.rendering
-def test_use_is_a_check_box_on_the_left_and_pasting_rows_without_a_header_reads_as_before(window):
+def test_use_is_the_first_column_in_each_table(window):
+    from cloudet.gui.register.table_dialog import TableDialog
+
+    dialog = TableDialog(window, window.register_panes.inputs, "cones")
+    for table in (dialog.cones.table, dialog.photo.table, dialog.world_table):
+        assert table.horizontalHeaderItem(0).text() == "use"
+
+
+@pytest.mark.rendering
+def test_pasting_without_a_header_matches_the_cone_parser(window):
     from PySide6.QtCore import Qt
 
     from cloudet.gui.register.table_dialog import TableDialog
@@ -329,8 +369,6 @@ def test_use_is_a_check_box_on_the_left_and_pasting_rows_without_a_header_reads_
     w = window
     dlg = TableDialog(w, w.register_panes.inputs, "cones")
     t = dlg.cones.table
-    assert t.horizontalHeaderItem(0).text() == "use" and dlg.photo.table.horizontalHeaderItem(0).text() == "use"
-    assert dlg.world_table.horizontalHeaderItem(0).text() == "use"
     text = "scan_1\tT9\t1.5\t2.5\t3.5\t0.04\tfalse\tcone\tby hand\nscan_2\tT9\t1.6\t2.5\t3.5\t\ttrue\tcone\t"
     before, _ = parse_rows(text, source="pasted")  # the order of rows without a header: unchanged
     n0 = t.rowCount()

@@ -46,27 +46,40 @@ def test_to_dict_is_a_mutable_copy():
     assert g.name == "G0"
 
 
-def test_from_dict_roundtrip_drops_view_keys_and_keeps_extras():
+@pytest.fixture
+def loaded_group():
     d = {
         "id": 3, "name": "A", "indices": np.arange(4), "visible": False,
         "color": (1, 0, 0), "clicked": [1, 2, 3], "coarse_plane": None,
         "fit": fit_record(), "wall_s": 0.5,
     }
-    g = Group.from_dict(d)
-    assert g.extras["wall_s"] == 0.5
-    back = g.to_dict()
-    assert "visible" not in back and "color" not in back
-    assert back["wall_s"] == 0.5
-    assert Group.from_dict(back).digest == g.digest
+    return Group.from_dict(d)
 
 
-def test_digest_ignores_extras_and_gui_caches():
-    a = group(0, fit=fit_record())
-    b = Group(id=0, name="G0", indices=np.arange(3), fit=fit_record(), extras={"wall_s": 1.0})
-    assert a.digest == b.digest
+def test_group_roundtrip_retains_extras(loaded_group):
+    assert loaded_group.extras["wall_s"] == 0.5
+    packed = loaded_group.to_dict()
+    assert packed["wall_s"] == 0.5
+    assert Group.from_dict(packed).digest == loaded_group.digest
+
+
+def test_group_roundtrip_drops_view_keys(loaded_group):
+    packed = loaded_group.to_dict()
+    assert "visible" not in packed
+    assert "color" not in packed
+
+
+def test_digest_ignores_extras():
+    base = group(0, fit=fit_record())
+    with_timing = Group(id=0, name="G0", indices=np.arange(3), fit=fit_record(), extras={"wall_s": 1.0})
+    assert base.digest == with_timing.digest
+
+
+def test_digest_ignores_the_gui_cache():
+    base = group(0, fit=fit_record())
     fit = fit_record()
-    fit["planes"][0]["residual_hist"] = np.arange(10)  # GUI cache, not saved
-    assert Group(id=0, name="G0", indices=np.arange(3), fit=fit).digest == a.digest
+    fit["planes"][0]["residual_hist"] = np.arange(10)
+    assert Group(id=0, name="G0", indices=np.arange(3), fit=fit).digest == base.digest
 
 
 def test_digest_sees_saved_content():
@@ -140,13 +153,21 @@ def test_add_group_ids_never_reused():
     assert m.active_group_id == 5
 
 
-def test_deleting_active_moves_to_lowest_remaining_and_drops_focus():
+@pytest.fixture
+def model_after_deleting_active_plane():
     m, _ = group_model(a=[group(0), group(1), group(2, fit=fit_record())])
     m.open_scan("a")
     m.select(2, "plane", 0)
     m.delete_groups([2])
-    assert m.active_group_id == 0
-    assert m.view().focus == "group"
+    return m
+
+
+def test_deleting_the_active_group_selects_the_first_remaining(model_after_deleting_active_plane):
+    assert model_after_deleting_active_plane.active_group_id == 0
+
+
+def test_deleting_the_active_group_discards_plane_focus(model_after_deleting_active_plane):
+    assert model_after_deleting_active_plane.view().focus == "group"
 
 
 def test_focus_follows_entity_removal():

@@ -26,15 +26,26 @@ def test_welcome_opens_settings_without_a_project(qtbot):
         projects.current.close()
 
 
-def test_edits_apply_immediately_and_reopen_from_local_settings(qtbot):
+@pytest.fixture
+def edited_preferences(qtbot):
     preferences = MacPreferences()
     dialog = PreferencesDialog(preferences, None)
     qtbot.addWidget(dialog)
     dialog.voxel_size.setValue(1.25)
     dialog.compute.setCurrentIndex(dialog.compute.findData("numpy"))
 
-    assert preferences.view.display_voxel_size_mm == 1.25
+    return preferences
+
+
+def test_edits_apply_to_the_open_window(edited_preferences):
+    assert edited_preferences.view.display_voxel_size_mm == 1.25
+
+
+def test_display_value_is_loaded_again(edited_preferences):
     assert MacPreferences().view.display_voxel_size_mm == 1.25
+
+
+def test_compute_device_is_loaded_again(edited_preferences):
     assert MacPreferences().compute_backend == "numpy"
 
 
