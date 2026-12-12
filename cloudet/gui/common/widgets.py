@@ -5,13 +5,34 @@ from __future__ import annotations
 import numpy as np
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QLabel,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
+
+
+def muted_text(palette):
+    """Blend the text and background roles for readable secondary text."""
+    foreground, background = palette.color(QPalette.Text), palette.color(QPalette.Base)
+    text_weight = 0.64  # Keep captions softer than headings while retaining contrast.
+    return QColor.fromRgbF(*(text_weight * text + (1 - text_weight) * base
+                             for text, base in zip(foreground.getRgbF(), background.getRgbF())))
+
+
+def muted_label(text):
+    """Create a secondary label using the current platform palette."""
+    label = QLabel(text)
+    palette = label.palette()
+    palette.setColor(QPalette.WindowText, muted_text(palette))
+    label.setPalette(palette)
+    label.setForegroundRole(QPalette.WindowText)
+    label.setWordWrap(True)
+    return label
 
 GROUP_COLORS = [
     (0.90, 0.25, 0.25), (0.25, 0.55, 0.95), (0.20, 0.75, 0.35),

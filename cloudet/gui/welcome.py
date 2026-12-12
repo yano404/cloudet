@@ -1,13 +1,25 @@
 """Present project commands and recent folders before a project is opened."""
 
+from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPalette
 from PySide6.QtWidgets import (
-    QHeaderView, QHBoxLayout, QLabel, QMenu, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionButton,
+    QStyleOptionViewItem, QStylePainter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 import cloudet
+from cloudet.gui.common.icons import cube_icon, project_folder_icon
+from cloudet.gui.common.widgets import muted_label, muted_text
+
+
+_BRAND_ICON_PX = 44  # Cube badge in the opening panel.
+_COMMAND_ICON_PX = 17  # Match the height of the project command captions.
+_COMMAND_INSET_PX = 10  # Space from the native button border to the icon.
+_ROW_INSET_PX = 8  # Padding around both lines of each recent project.
 
 
 class WelcomePanel(QWidget):
@@ -17,60 +29,91 @@ class WelcomePanel(QWidget):
         super().__init__()
         self.recent = recent
         self.open_project = open_project
+        self.setBackgroundRole(QPalette.Base)
+        self.setAutoFillBackground(True)
         layout = QHBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(16)
+        layout.addLayout(self._commands(actions), 4)
+        divider = QFrame(self)
+        divider.setFrameShape(QFrame.VLine)
+        divider.setFrameShadow(QFrame.Sunken)
+        layout.addWidget(divider)
+        layout.addLayout(self._recent_projects(), 5)
+        self.refresh()
+
+    def _commands(self, actions):
         left = QVBoxLayout()
-        left.addStretch()
-        title = QLabel("Cloudet")
-        font = title.font()
-        font.setPointSizeF(font.pointSizeF() * 2)
-        font.setBold(True)
-        title.setFont(font)
-        left.addWidget(title)
-        left.addWidget(QLabel(f"Version {cloudet.__version__}"))
-        description = QLabel("Mark faces and markers in point clouds, register the scans, and measure the objects.")
-        description.setWordWrap(True)
-        left.addWidget(description)
-        for label, action in zip(("New project…", "Open project…"), actions):
-            button = QPushButton(label, self)
+        left.addLayout(self._brand())
+        left.addSpacing(10)
+        left.addWidget(muted_label(
+            "Mark faces and markers in point clouds, register the scans, and measure the objects.",
+        ))
+        left.addSpacing(10)
+        colour = self.palette().color(QPalette.ButtonText)
+        for label, action, create in zip(("New project…", "Open project…"), actions, (True, False)):
+            button = _ProjectButton(label, self)
+            button.setIcon(project_folder_icon(colour, create=create))
+            button.setIconSize(QSize(_COMMAND_ICON_PX, _COMMAND_ICON_PX))
             button.clicked.connect(action.trigger)
             left.addWidget(button)
-        help_line = QLabel("A project is a folder that holds its scans and results.")
-        help_line.setWordWrap(True)
-        left.addWidget(help_line)
+        left.addSpacing(8)
+        left.addWidget(muted_label("A project is a folder. New project makes an empty one; add scans in Mark."))
         left.addStretch()
-        layout.addLayout(left, 1)
+        return left
 
+    def _brand(self):
+        layout = QHBoxLayout()
+        mark = QLabel()
+        icon = cube_icon(QColor("#165398"), background=QColor("#e4eefa"), size=_BRAND_ICON_PX)
+        mark.setPixmap(icon.pixmap(QSize(_BRAND_ICON_PX, _BRAND_ICON_PX)))
+        layout.addWidget(mark)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        title = QLabel("Cloudet")
+        font = title.font()
+        font.setPointSizeF(font.pointSizeF() * 1.55)
+        font.setBold(True)
+        title.setFont(font)
+        words.addWidget(title)
+        words.addWidget(muted_label(f"version {cloudet.__version__}"))
+        layout.addLayout(words, 1)
+        return layout
+
+    def _recent_projects(self):
         right = QVBoxLayout()
-        right.addWidget(QLabel("Recent projects"))
-        self.tree = QTreeWidget()
+        right.addWidget(muted_label("Recent projects"))
+        self.tree = QTreeWidget(self)
         self.tree.setRootIsDecorated(False)
-        self.tree.setHeaderLabels(["Name", "Folder", "Last opened"])
-        header = self.tree.header()
-        header.setStretchLastSection(False)
-        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.tree.setHeaderHidden(True)
+        self.tree.setItemDelegate(_RecentProjectRows(self.tree))
         self.tree.itemDoubleClicked.connect(self._open)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._context_menu)
-        right.addWidget(self.tree)
-        layout.addLayout(right, 2)
-        self.refresh()
+        right.addWidget(self.tree, 1)
+        right.addWidget(muted_label("Double-click to open · the list is kept on this computer"))
+        return right
 
     def refresh(self):
         """Display saved folders and mark unavailable entries without dropping them."""
         self.tree.clear()
-        for entry in self.recent.entries():
-            stamp = entry.opened.astimezone().strftime("%Y-%m-%d %H:%M")
-            item = QTreeWidgetItem([entry.folder.name or str(entry.folder), str(entry.folder), stamp])
-            item.setToolTip(1, str(entry.folder))
-            item.setData(0, Qt.UserRole, str(entry.folder))
+        entries = self.recent.entries()
+        abbreviated = [_abbreviated_parent(entry.folder.parent) for entry in entries]
+        occurrences = Counter((entry.folder.name, location) for entry, location in zip(entries, abbreviated))
+        today = datetime.now().astimezone().date()
+        for entry, location in zip(entries, abbreviated):
+            folder = entry.folder
+            if occurrences[folder.name, location] > 1:
+                location = str(folder.parent)
+            stamp = entry.opened.astimezone()
+            date = stamp.strftime("opened today %H:%M" if stamp.date() == today else "%Y-%m-%d %H:%M")
+            summary = f"{location} · {date}" if entry.available else "folder not found"
+            item = QTreeWidgetItem([folder.name or str(folder)])
+            item.setData(0, Qt.AccessibleDescriptionRole, summary)
+            item.setData(0, Qt.UserRole, str(folder))
+            item.setToolTip(0, f"{folder}\n{summary}")
             if not entry.available:
-                item.setText(1, f"{entry.folder} · folder not found")
-                item.setToolTip(1, item.text(1))
-                colour = self.palette().brush(self.palette().ColorGroup.Disabled, self.palette().ColorRole.Text)
-                for column in range(self.tree.columnCount()):
-                    item.setForeground(column, colour)
+                item.setForeground(0, muted_text(self.palette()))
             self.tree.addTopLevelItem(item)
 
     def _open(self, item, _column):
@@ -87,3 +130,89 @@ class WelcomePanel(QWidget):
             if menu.exec(self.tree.viewport().mapToGlobal(point)) is remove:
                 self.recent.remove(Path(item.data(0, Qt.UserRole)))
                 self.refresh()
+
+
+def _abbreviated_parent(parent):
+    head, remainder = parent.parts[:3], parent.parts[3:]
+    if len(remainder) <= 1:
+        return str(parent)
+    return str(Path(*head, "…", remainder[-1]))
+
+
+class _ProjectButton(QPushButton):
+    """Use the platform button exterior with a left-aligned icon and caption."""
+
+    def paintEvent(self, _event):  # noqa: N802 (Qt)
+        painter = QStylePainter(self)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        text = option.text
+        option.text = ""
+        option.icon = QIcon()
+        painter.drawControl(QStyle.CE_PushButton, option)
+
+        contents = self.style().subElementRect(QStyle.SE_PushButtonContents, option, self)
+        contents.adjust(_COMMAND_INSET_PX, 0, -_COMMAND_INSET_PX, 0)
+        if option.state & QStyle.State_Sunken:
+            contents.translate(self.style().pixelMetric(QStyle.PM_ButtonShiftHorizontal),
+                               self.style().pixelMetric(QStyle.PM_ButtonShiftVertical))
+        box = QRect(contents.x(), contents.center().y() - _COMMAND_ICON_PX // 2,
+                    _COMMAND_ICON_PX, _COMMAND_ICON_PX)
+        self.icon().paint(painter, box)
+        contents.setLeft(box.right() + _COMMAND_INSET_PX)
+        painter.drawItemText(contents, Qt.AlignLeft | Qt.AlignVCenter, option.palette,
+                             self.isEnabled(), text, QPalette.ButtonText)
+        painter.end()
+
+
+class _RecentProjectRows(QStyledItemDelegate):
+    """Render a project's name and location with the native selection background."""
+
+    @staticmethod
+    def _caption_font(font):
+        caption = QFont(font)
+        caption.setPointSizeF(font.pointSizeF() * 0.9)
+        return caption
+
+    def sizeHint(self, option, index):  # noqa: N802 (Qt)
+        size = super().sizeHint(option, index)
+        lines = option.fontMetrics.height() + QFontMetrics(self._caption_font(option.font)).height()
+        return QSize(size.width(), lines + 2 * _ROW_INSET_PX)
+
+    def paint(self, painter, option, index):
+        row = QStyleOptionViewItem(option)
+        self.initStyleOption(row, index)
+        name, row.text = row.text, ""
+        palette = row.palette
+        selected = bool(row.state & QStyle.State_Selected)
+        if selected:
+            base = palette.color(QPalette.Base)
+            accent = palette.color(QPalette.Highlight)
+            tint = QColor.fromRgbF(*(0.82 * a + 0.18 * b for a, b in zip(base.getRgbF(), accent.getRgbF())))
+            palette.setColor(QPalette.Highlight, tint)
+        row.widget.style().drawControl(QStyle.CE_ItemViewItem, row, painter, row.widget)
+        painter.save()
+        area = row.rect.adjusted(_ROW_INSET_PX, _ROW_INSET_PX, -_ROW_INSET_PX, 0)
+        painter.setPen(palette.color(QPalette.Text))
+        painter.setFont(row.font)
+        painter.drawText(area, Qt.AlignTop, row.fontMetrics.elidedText(name, Qt.ElideRight, area.width()))
+
+        caption_font = self._caption_font(row.font)
+        caption = index.data(Qt.AccessibleDescriptionRole) or ""
+        painter.setFont(caption_font)
+        painter.setPen(muted_text(palette))
+        area.setTop(area.top() + row.fontMetrics.height())
+        painter.drawText(area, Qt.AlignTop, self._caption(caption, QFontMetrics(caption_font), area.width()))
+        painter.setPen(palette.color(QPalette.Midlight))
+        painter.drawLine(row.rect.bottomLeft(), row.rect.bottomRight())
+        painter.restore()
+
+    @staticmethod
+    def _caption(text, metrics, width):
+        location, separator, opened = text.partition(" · ")
+        if not separator:
+            return metrics.elidedText(text, Qt.ElideRight, width)
+        location_width = width - metrics.horizontalAdvance(separator + opened)
+        if location_width <= 0:
+            return metrics.elidedText(location, Qt.ElideLeft, width)
+        return metrics.elidedText(location, Qt.ElideMiddle, location_width) + separator + opened

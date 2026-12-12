@@ -16,7 +16,7 @@ from cloudet.gui.common.recent_projects import RecentProjects, populate_recent_m
 from cloudet.gui.welcome import WelcomePanel
 
 # Leave room around the project controls at first launch.
-_WELCOME_SIZE = (900, 440)
+_WELCOME_SIZE = (568, 380)
 
 
 def add_project_actions(menu, projects):

@@ -366,7 +366,7 @@ def test_welcome_keeps_unavailable_recent_projects_visible(windows, tmp_path):
     tree = windows.current.centralWidget().findChild(QTreeWidget)
 
     assert tree.topLevelItemCount() == 1
-    assert tree.topLevelItem(0).text(1).endswith("folder not found")
+    assert tree.topLevelItem(0).data(0, Qt.AccessibleDescriptionRole) == "folder not found"
 
 
 @pytest.mark.parametrize("entry_point", ["welcome", "menu"])

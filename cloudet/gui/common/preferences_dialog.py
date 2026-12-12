@@ -1,16 +1,22 @@
 """Edit display and performance preferences without a project."""
 
-from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtGui import QActionGroup
+from PySide6.QtCore import QSignalBlocker, QSize, Qt
+from PySide6.QtGui import QActionGroup, QPalette
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
-    QPushButton, QSpinBox, QStackedWidget, QStyle, QToolBar, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
 from cloudet.core.array_backend import cupy_available
 
+from .icons import chip_icon, cube_icon
 from .point_sizes import PointSizes
 from .preferences import CACHE_FIELD, COMPUTE_CHOICES, COMPUTE_FIELD, DISPLAY_FIELDS, DOWNSAMPLING_CHOICES, POINT_SIZE_FIELDS
+from .widgets import muted_label
+
+
+_WINDOW_WIDTH_PX = 542  # Space for long setting names and aligned descriptions.
+_TOOL_ICON_PX = 22  # Keep toolbar symbols readable above their labels.
 
 
 class PreferencesDialog(QDialog):
@@ -19,90 +25,100 @@ class PreferencesDialog(QDialog):
     def __init__(self, preferences, parent):
         super().__init__(parent)
         self.preferences = preferences
-        self.setWindowTitle("Settings")
+        self.setBackgroundRole(QPalette.Base)
+        self.setAutoFillBackground(True)
+        self.setMinimumWidth(_WINDOW_WIDTH_PX)
         layout = QVBoxLayout(self)
-        self.pages = QStackedWidget()
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.pages = _PreferencePages()
         toolbar = QToolBar()
         toolbar.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        group = QActionGroup(self)
-        layout.addWidget(toolbar)
+        toolbar.setIconSize(QSize(_TOOL_ICON_PX, _TOOL_ICON_PX))
+        toolbar_row = QHBoxLayout()
+        toolbar_row.addStretch()
+        toolbar_row.addWidget(toolbar)
+        toolbar_row.addStretch()
+        layout.addLayout(toolbar_row)
+        divider = QFrame(self)
+        divider.setFrameShape(QFrame.HLine)
+        divider.setFrameShadow(QFrame.Sunken)
+        layout.addWidget(divider)
         layout.addWidget(self.pages, 1)
-        self._add_page(toolbar, group, "3D display", QStyle.SP_DesktopIcon, self._display_page())
-        self._add_page(toolbar, group, "Performance", QStyle.SP_ComputerIcon, self._performance_page())
-        group.actions()[0].setChecked(True)
+        self._actions = QActionGroup(self)
+        self._editors = []
+        colour = self.palette().color(QPalette.ButtonText)
+        self._add_page(toolbar, "3D display", cube_icon(colour), self._display_page())
+        self._add_page(toolbar, "Performance", chip_icon(colour), self._performance_page())
+        width = max(editor.sizeHint().width() for editor in self._editors)
+        for editor in self._editors:
+            editor.setFixedWidth(width)
+        self.resize(self.sizeHint().expandedTo(QSize(_WINDOW_WIDTH_PX, 0)))
+        self.pages.currentChanged.connect(self._select_page)
+        self._select_page(0)
         self.preferences.changed.connect(self._reload)
         self._reload()
 
-    def _add_page(self, toolbar, group, title, icon, widget):
+    def _add_page(self, toolbar, title, icon, widget):
         index = self.pages.addWidget(widget)
-        action = toolbar.addAction(self.style().standardIcon(icon), title)
+        action = toolbar.addAction(icon, title)
         action.setCheckable(True)
-        group.addAction(action)
+        self._actions.addAction(action)
         action.triggered.connect(lambda _checked=False: self.pages.setCurrentIndex(index))
 
+    def _select_page(self, index):
+        action = self._actions.actions()[index]
+        action.setChecked(True)
+        self.setWindowTitle(action.text())
+        self.pages.updateGeometry()
+        self.layout().invalidate()
+        self.layout().activate()
+        outside = self.layout().totalMinimumSize().height() - self.pages.minimumSizeHint().height()
+        self.resize(self.width(), outside + self.pages.sizeHint().height())
+
     def _display_page(self):
-        page, layout = self._page()
-        self.sizes = PointSizes(self.preferences.view, self.preferences.update)
-        layout.addWidget(self._group("Point size when a scan opens", self.sizes.form,
-                         "The gear in each 3D view still changes the size right away."))
-        form = QFormLayout()
-        self.voxel_size = QDoubleSpinBox()
+        page, layout, form = self._page()
+        form.heading("Point size when a scan opens")
+        self.sizes = PointSizes(self.preferences.view, self.preferences.update, add_row=form.field)
+        form.note("The gear in each 3D view still changes the size right away.")
+
+        form.heading("Points drawn", spaced=True)
+        self.voxel_size = _DisplayVoxelSize()
         self.voxel_size.setRange(0, 1000)
         self.voxel_size.setDecimals(3)
-        self.voxel_size.setSuffix(" mm")
         self.voxel_size.valueChanged.connect(lambda value: self.preferences.update(display_voxel_size_mm=value))
-        form.addRow("Display voxel size", self.voxel_size)
+        form.field("Display voxel size", self.voxel_size, "mm")
         self.open_limit = self._point_limit(form, "Maximum points for the open scan", "display_max_points", 100_000)
         self.placed_limit = self._point_limit(form, "Maximum points per placed scan", "overlay_max_points", 10_000)
-        self.placed_limit.setToolTip("Register and Measure draw every placed scan with this limit.")
+        form.note("Register and Measure draw every placed scan with this limit.")
         self.downsampling = self._choice(form, "Downsampling method", "display_downsample_backend", DOWNSAMPLING_CHOICES)
         self._show_gpu_availability(self.downsampling)
-        layout.addWidget(self._group("Points drawn", form, "Register and Measure draw every placed scan with this limit."))
         self._footer(layout, (*POINT_SIZE_FIELDS, *DISPLAY_FIELDS))
         return page
 
     def _performance_page(self):
-        page, layout = self._page()
-        form = QFormLayout()
+        page, layout, form = self._page()
         self.compute = self._choice(form, "Compute on", COMPUTE_FIELD, COMPUTE_CHOICES)
         self._show_gpu_availability(self.compute)
-        form.addRow(self._description("The one used is saved with each result."))
-        self.cache_limit = self._point_limit(form, "Keep scans in memory up to", CACHE_FIELD, 0)
-        self.cache_limit.setSuffix(" points")
-        form.addRow(self._description("Speeds up switching scans in Mark. Uses more memory."))
-        layout.addLayout(form)
+        form.note("Auto, CPU, or GPU. The one used is saved with each result.")
+        self.cache_limit = self._point_limit(form, "Keep scans in memory up to", CACHE_FIELD, 0, "points")
+        form.note("Speeds up switching scans in Mark. Uses more memory.")
         self._footer(layout, (COMPUTE_FIELD, CACHE_FIELD))
         return page
 
-    @staticmethod
-    def _page():
+    def _page(self):
         page = QWidget()
-        return page, QVBoxLayout(page)
-
-    @staticmethod
-    def _description(text):
-        label = QLabel(text)
-        label.setWordWrap(True)
-        label.setObjectName("muted")
-        return label
-
-    def _group(self, title, form, description):
-        group = QFrame()
-        group.setObjectName("card")
-        layout = QVBoxLayout(group)
-        heading = QLabel(title)
-        heading.setObjectName("sectionTitle")
-        layout.addWidget(heading)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(22, 16, 22, 18)
+        form = _PreferencesForm(self._editors)
         layout.addLayout(form)
-        layout.addWidget(self._description(description))
-        return group
+        return page, layout, form
 
-    def _point_limit(self, form, label, name, minimum):
+    def _point_limit(self, form, label, name, minimum, unit=""):
         editor = QSpinBox()
         editor.setRange(minimum, 200_000_000)
         editor.setGroupSeparatorShown(True)
         editor.valueChanged.connect(lambda value: self.preferences.update(**{name: value}))
-        form.addRow(label, editor)
+        form.field(label, editor, unit)
         return editor
 
     def _choice(self, form, label, name, values):
@@ -110,7 +126,7 @@ class PreferencesDialog(QDialog):
         for text, value in values.items():
             editor.addItem(text, value)
         editor.currentIndexChanged.connect(lambda _index: self.preferences.update(**{name: editor.currentData()}))
-        form.addRow(label, editor)
+        form.field(label, editor)
         return editor
 
     @staticmethod
@@ -123,8 +139,9 @@ class PreferencesDialog(QDialog):
     def _footer(self, layout, names):
         layout.addStretch()
         row = QHBoxLayout()
-        row.addWidget(self._description("This Mac only. Changes apply right away."), 1)
+        row.addWidget(muted_label("This Mac only. Changes apply right away."), 1)
         restore = QPushButton("Restore defaults")
+        restore.setAutoDefault(False)
         restore.clicked.connect(lambda: self.preferences.restore(names))
         row.addWidget(restore)
         layout.addLayout(row)
@@ -142,3 +159,63 @@ class PreferencesDialog(QDialog):
         for editor, value in choices:
             with QSignalBlocker(editor):
                 editor.setCurrentIndex(editor.findData(value))
+
+
+class _PreferencePages(QStackedWidget):
+    """Use the selected page's height when the toolbar changes pages."""
+
+    def sizeHint(self):  # noqa: N802 (Qt)
+        page = self.currentWidget()
+        return page.sizeHint() if page is not None else super().sizeHint()
+
+    def minimumSizeHint(self):  # noqa: N802 (Qt)
+        page = self.currentWidget()
+        return page.minimumSizeHint() if page is not None else super().minimumSizeHint()
+
+
+class _PreferencesForm(QGridLayout):
+    """Align setting names, editors, units and descriptions across a page."""
+
+    def __init__(self, editors):
+        super().__init__()
+        self._editors = editors
+        self._next_row = 0
+        self.setColumnStretch(3, 1)
+
+    def _row(self):
+        row = self._next_row
+        self._next_row += 1
+        return row
+
+    def heading(self, text, *, spaced=False):
+        """Place a plain heading above a group of settings."""
+        if spaced:
+            self.setRowMinimumHeight(self._row(), self.verticalSpacing())
+        self.addWidget(muted_label(text), self._row(), 0, 1, 4)
+
+    def field(self, name, editor, unit=""):
+        """Add an editor, keeping its unit outside the editable text."""
+        row = self._row()
+        self._editors.append(editor)
+        label = QLabel(name)
+        label.setBuddy(editor)
+        self.addWidget(label, row, 0, Qt.AlignRight | Qt.AlignVCenter)
+        self.addWidget(editor, row, 1)
+        if unit:
+            self.addWidget(muted_label(unit), row, 2)
+
+    def note(self, text):
+        """Explain the preceding setting from the field column onward."""
+        label = muted_label(text)
+        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.addWidget(label, self._row(), 1, 1, 3)
+
+
+class _DisplayVoxelSize(QDoubleSpinBox):
+    def textFromValue(self, value):  # noqa: N802 (Qt)
+        """Show at least one decimal place while retaining the saved precision."""
+        text = super().textFromValue(value)
+        locale = self.locale()
+        zero = locale.zeroDigit()
+        whole, separator, fractional = text.partition(locale.decimalPoint())
+        return whole + separator + (fractional.rstrip(zero) or zero) if separator else text
