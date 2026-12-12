@@ -1,6 +1,7 @@
 """Persist manual inspection choices without overwriting acquired results."""
 
 from dataclasses import dataclass, replace
+from collections import defaultdict
 
 import numpy as np
 
@@ -130,7 +131,7 @@ def separate_face(root, identity, record, contains, *, expected_version):
         while f"{current.name} ({number})".casefold() in names:
             number += 1
         title = f"{current.name} ({number})"
-        kept, split_marks = _remaining_sources(root, owned.sources, selected.sources)
+        kept, split_marks, excluded = _remaining_sources(root, owned.sources, selected.sources, previous)
         sibling = Face(title, title, direction=current.direction, sources=list(selected.sources),
                        decisions=FaceDecisions(excluded_marks=split_marks, split_from=identity))
         sibling = objects.add_face(sibling, None if owner is None else owner.id)
@@ -141,14 +142,16 @@ def separate_face(root, identity, record, contains, *, expected_version):
             append_scan_source(current, source)
         current.decisions = replace(previous,
                                     excluded_marks=tuple(dict.fromkeys((*previous.excluded_marks, *split_marks))),
+                                    excluded_regions=(*previous.excluded_regions, *excluded),
                                     approved=None)
         save_objects(root, objects)
         return InspectionEdit(objects, previous, sibling.id)
 
 
-def _remaining_sources(root, ownership, moved):
+def _remaining_sources(root, ownership, moved, decisions):
     by_scan = {source.scan: source.region for source in moved}
     retained, split_marks = [], []
+    formerly_excluded, included = defaultdict(list), defaultdict(list)
     with capture_reads() as records:
         for source in ownership:
             selected = by_scan.get(source.scan)
@@ -157,6 +160,9 @@ def _remaining_sources(root, ownership, moved):
                 continue
             rows = source_vertex_numbers(root, source, records)
             keep = rows[~np.isin(rows, selected)]
+            excluded = source.mark_key in decisions.excluded_marks
+            if not excluded:
+                included[source.scan].append(keep)
             if len(keep) == len(rows):
                 retained.append(source)
                 continue
@@ -164,7 +170,16 @@ def _remaining_sources(root, ownership, moved):
                 split_marks.append(source.mark_key)
             if len(keep):
                 retained.append(Source("pick", source.scan, region=keep, refs=source.refs))
-    return retained, tuple(split_marks)
+                if excluded:
+                    formerly_excluded[source.scan].append(keep)
+    exclusions = []
+    for scan, parts in formerly_excluded.items():
+        # A vertex shared with an included source was already eligible for the fit.
+        used = np.concatenate(included[scan]) if included[scan] else ()
+        rows = np.setdiff1d(np.concatenate(parts), used)
+        if len(rows):
+            exclusions.append((Source("pick", scan, region=rows), FaceExclusion("Excluded Mark plane")))
+    return retained, tuple(split_marks), tuple(exclusions)
 
 
 def move_measured_face_points(root, identity, destination, record, *, expected_version):

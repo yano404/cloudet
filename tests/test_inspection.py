@@ -212,6 +212,39 @@ def test_splitting_a_scoped_fit_keeps_the_points_outside_its_scope(fitted_projec
     np.testing.assert_array_equal(np.sort(rows), np.arange(2500))
 
 
+def test_splitting_keeps_an_excluded_mark_plane_out_of_the_fit(tmp_path):
+    from cloudet.core.plyio import read_ply_xyz
+    from cloudet.data.layout import scan_dir
+    from cloudet.data.object_faces import Source
+    from cloudet.data.object_storage import save_objects
+    from cloudet.measure.inspection_edits import exclude_mark
+    from support import save_plane
+
+    picked_project(tmp_path)
+    points = read_ply_xyz(tmp_path / "sample.ply")
+    picked = np.arange(1900)
+    mark_rows = np.arange(1000, 2500)
+    plane = {"normal": [0., 0., 1.], "d": 0., "n_points": len(mark_rows),
+             "inlier_local": np.arange(len(mark_rows))}
+    save_plane(scan_dir(tmp_path, "scan"), 1, "Panel", points[mark_rows], mark_rows,
+               None, None, fit_summary={"plane": plane})
+    objects = load_objects(tmp_path)
+    objects.face("front").sources = [Source("pick", "scan", region=picked), Source("mark", "scan", plane_id=1)]
+    save_objects(tmp_path, objects)
+    exclude_mark(tmp_path, "front", ("scan", 1), expected_version=objects_version(tmp_path))
+    run_survey(tmp_path)
+    record = load_active_survey(tmp_path)
+
+    result = separate_face(tmp_path, "front", record, lambda uv: uv[:, 1] < 0,
+                           expected_version=objects_version(tmp_path))
+
+    assigned = load_objects(tmp_path)
+    moved = assigned.face(result.created).picks()[0].region
+    effective = dict((face.id, face) for _, face in measured_faces(tmp_path, record.solution.identity, assigned))
+    retained = effective["front"].picks()[0].region
+    np.testing.assert_array_equal(retained, np.setdiff1d(picked, moved))
+
+
 def test_tilted_fit_selects_the_vertices_drawn_in_the_rectangle(fitted_project):
     from copy import deepcopy
     from dataclasses import replace
