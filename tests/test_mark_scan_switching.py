@@ -19,42 +19,77 @@ from scan_project_testbed import (
 )
 
 
-@pytest.mark.rendering
-def test_switching_keeps_session_and_save_all_writes_all(open_mark, tmp_path):
+@pytest.fixture
+def project_with_saved_sticker(open_mark, tmp_path):
     root = write_scan_project(tmp_path)
     write_saved_features(scan_dir(root, "scan_6"), [sticker_feature(0, (100.9, 0.2, 0.0))])
     window = open_mark(root)
+    return window, root
+
+
+@pytest.mark.rendering
+def test_scan_starts_with_its_points_and_saved_groups(project_with_saved_sticker):
+    window, root = project_with_saved_sticker
     assert list(scan_rows(window)) == ["scan_5", "scan_6"]
     assert window.state.open_scan == "scan_5" and len(window.state.full_points) == 100
-
     open_scan(window, "scan_5")
     assert window.state.project_dir == scan_dir(root, "scan_5") and len(window.state.full_points) == 100
     assert window.edits.groups == () and not window.scans.has_dirty_groups()
 
-    replace_groups(window, [{"id": 0, "name": "G0", "indices": np.arange(10),
-                       "fit": {"planes": [plane_fit_record()], "circles": [sticker_feature(0, (100.0, 0.0, 0.0))]}}])
-    assert window.stickers.table.rowCount() == 2  # one live in scan_5, one saved in scan_6
+
+@pytest.fixture
+def project_with_a_live_sticker(project_with_saved_sticker):
+    window, root = project_with_saved_sticker
+    open_scan(window, "scan_5")
+    replace_groups(window, [{
+        "id": 0, "name": "G0", "indices": np.arange(10),
+        "fit": {"planes": [plane_fit_record()], "circles": [sticker_feature(0, (100.0, 0.0, 0.0))]},
+    }])
+    return window, root
+
+
+@pytest.mark.rendering
+def test_marker_table_includes_live_and_saved_stickers(project_with_a_live_sticker):
+    window, _ = project_with_a_live_sticker
+    assert window.stickers.table.rowCount() == 2
     assert window.scans.has_dirty_groups()
 
-    # Switching keeps scan_5 edits in the session (no prompt).
+
+@pytest.fixture
+def project_after_scan_switch(project_with_a_live_sticker):
+    window, root = project_with_a_live_sticker
     open_scan(window, "scan_6")
+    return window, root
+
+
+@pytest.mark.rendering
+def test_switching_scans_keeps_unsaved_groups_in_memory(project_after_scan_switch):
+    window, root = project_after_scan_switch
     assert window.state.open_scan == "scan_6" and len(window.edits.groups) == 1
-    assert load_scan_docs(root, "scan_5") == []  # not on disk yet
-    assert window.scans.has_dirty_groups()  # scan_5 still dirty in session
+    assert load_scan_docs(root, "scan_5") == []
+    assert window.scans.has_dirty_groups()
     assert scan_rows(window)["scan_5"].text(1) == "1 markers · unsaved"
 
-    # Back to scan_5 restores the session edit.
     open_scan(window, "scan_5")
     assert window.state.open_scan == "scan_5" and len(window.edits.groups) == 1
     assert window.edits.groups[0]["name"] == "G0"
 
-    # Save All writes every dirty scan (here scan_5).
+
+@pytest.mark.rendering
+def test_save_all_persists_the_scan_edited_before_a_switch(project_after_scan_switch):
+    window, root = project_after_scan_switch
+    open_scan(window, "scan_5")
     window.stickers.save_all_scans()
     assert not window.scans.has_dirty_groups()
     assert len(load_scan_docs(root, "scan_5")) == 1
     assert scan_rows(window)["scan_5"].text(1) == "1 markers"
 
-    # Empty scan_6 in session, then Save All clears it on disk.
+
+@pytest.mark.rendering
+def test_save_all_persists_a_scan_cleared_after_a_switch(project_after_scan_switch):
+    window, root = project_after_scan_switch
+    open_scan(window, "scan_5")
+    window.stickers.save_all_scans()
     open_scan(window, "scan_6")
     replace_groups(window, [])
     assert window.scans.has_dirty_groups()

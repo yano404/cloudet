@@ -49,44 +49,67 @@ def test_close_during_scan_load_leaves_the_window_open(mark_window, qtbot, monke
         qtbot.waitUntil(lambda: not mark_window.job_queue.sequence.busy)
 
 
-def test_markers_filter_follows_scan_and_sort_and_opens_circle(mark_window):
+def test_mark_places_the_tools_around_the_scan(mark_window):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QPushButton
 
     from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
 
-    host = mark_window.mark_page
-    stickers = host.stickers
-    dock = host.stickers.dock
-    table = stickers.table
+    page = mark_window.mark_page
+    dock = page.stickers.dock
+    table = page.stickers.table
     assert dock.windowTitle() == "Markers of this scan"
     assert mark_window.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
-    assert mark_window.dockWidgetArea(host.face.dock) == Qt.RightDockWidgetArea
-    assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == list(MARKER_COLUMNS)
-    assert {b.text() for b in dock.findChildren(QPushButton) if b.isVisibleTo(dock)} == {
+    assert mark_window.dockWidgetArea(page.face.dock) == Qt.RightDockWidgetArea
+    assert [table.horizontalHeaderItem(index).text() for index in range(table.columnCount())] == list(MARKER_COLUMNS)
+    assert {button.text() for button in dock.findChildren(QPushButton) if button.isVisibleTo(dock)} == {
         "Refresh", "Measure marker points", "Export markers…", "Warnings…",
     }
 
-    def visible_scans():
-        return {table.item(row, MARKER_COLUMNS.index("Scan")).text()
-                for row in range(table.rowCount()) if not table.isRowHidden(row)}
 
-    assert visible_scans() == {"scan_1"}
+def _visible_marker_scans(table):
+    from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
+
+    scan_column = MARKER_COLUMNS.index("Scan")
+    return {table.item(row, scan_column).text() for row in range(table.rowCount()) if not table.isRowHidden(row)}
+
+
+def test_markers_show_only_the_open_scan_unless_requested(mark_window):
+    stickers = mark_window.mark_page.stickers
+    assert _visible_marker_scans(stickers.table) == {"scan_1"}
     stickers.all_scans.setChecked(True)
-    assert visible_scans() == {"scan_1", "scan_2"}
-    stickers.all_scans.setChecked(False)
-    table.sortItems(MARKER_COLUMNS.index("Scan"), Qt.DescendingOrder)
-    assert visible_scans() == {"scan_1"}
-    host.scans.open_cloud_now("scan_2")
-    assert visible_scans() == {"scan_2"}
+    assert _visible_marker_scans(stickers.table) == {"scan_1", "scan_2"}
 
+
+def test_sorting_does_not_change_the_scan_filter(mark_window):
+    from PySide6.QtCore import Qt
+
+    from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
+
+    stickers = mark_window.mark_page.stickers
+    stickers.all_scans.setChecked(True)
+    stickers.all_scans.setChecked(False)
+    stickers.table.sortItems(MARKER_COLUMNS.index("Scan"), Qt.DescendingOrder)
+    assert _visible_marker_scans(stickers.table) == {"scan_1"}
+
+
+def test_opening_another_scan_updates_the_marker_filter(mark_window):
+    page = mark_window.mark_page
+    page.scans.open_cloud_now("scan_2")
+    assert _visible_marker_scans(page.stickers.table) == {"scan_2"}
+
+
+def test_opening_a_marker_row_focuses_its_circle(mark_window):
+    page = mark_window.mark_page
+    page.scans.open_cloud_now("scan_2")
     circle = {"circle_index": 0, "name": "Test sticker", "center": [20, 20, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "reasons": ["circular_feature"]}
-    gid = host.window().project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
+    group_id = mark_window.project_state.mark.add_group([0, 1, 2], fit={"circles": [circle]})
+    table = page.stickers.table
     row = next(row for row in range(table.rowCount()) if table.item(row, 2).text() == "Test sticker")
     assert not table.isRowHidden(row)
     table.cellDoubleClicked.emit(row, 2)
-    assert host.edits.active_group_id == gid and host.edits.focus_kind == "circle" and host.edits.circle_index == 0
+    assert (page.edits.active_group_id, page.edits.focus_kind, page.edits.circle_index) == (group_id, "circle", 0)
 
 
 @pytest.mark.parametrize("binary", [True, False])
@@ -142,48 +165,72 @@ def test_escape_cancels_marker_fitting_in_face(mark_window, qtbot):
     assert not fit_marker.isChecked()
 
 
-def test_mark_layout_is_independent_and_view_restores_each_dock(qtbot, mark_window, qapp, monkeypatch):
-    from PySide6.QtCore import Qt
-
-    from cloudet.gui.common import docks
-    from cloudet.gui.window import ProjectWindow
+def test_mark_shows_the_scan_frame_with_its_project_paths(mark_window):
     window = mark_window
-    host = window.mark_page
     assert window.pages.currentWidget() is window.view3d
-    assert host.isVisibleTo(window)
-    assert host.window().view3d.plotter.width() >= window.width() / 4
+    assert window.mark_page.isVisibleTo(window)
+    assert window.view3d.plotter.width() >= window.width() / 4
     assert window.mark_path.text() == "Mark · scans/scan_1/ · registration/markers.json"
     assert window.frame_label.text() == "frame: the scan's own (as exported)"
-    assert [a.text() for a in window.view_controls.menu.actions() if a.isEnabled() and not a.isSeparator()] == [
+
+
+def test_mark_view_menu_reopens_the_markers_dock(mark_window):
+    window = mark_window
+    assert [action.text() for action in window.view_controls.menu.actions()
+            if action.isEnabled() and not action.isSeparator()] == [
         "Hide Browser Pane", "Hide Face Pane", "Hide Markers of this scan Pane", "Reset Workspace Layout",
     ]
     action = window.view_controls.actions["mark_markers"]
     assert action.text() == "Hide Markers of this scan Pane"
-    assert host.stickers.dock.close()
+    dock = window.mark_page.stickers.dock
+    assert dock.close()
     action.trigger()
-    assert host.stickers.dock.isVisible()
-    host.face.dock.setFloating(True)
-    host.face.dock.move(100, 100)
-    qtbot.waitUntil(host.face.dock.isFloating)
+    assert dock.isVisible()
+
+
+@pytest.fixture
+def mark_with_a_floating_face(qtbot, mark_window):
+    face_dock = mark_window.mark_page.face.dock
+    face_dock.setFloating(True)
+    face_dock.move(100, 100)
+    qtbot.waitUntil(face_dock.isFloating)
+    return mark_window
+
+
+def test_floating_face_only_shows_in_mark(mark_with_a_floating_face):
+    from cloudet.gui.common import docks
+
+    window = mark_with_a_floating_face
+    face_dock = window.mark_page.face.dock
     window.set_workspace("register")
-    assert not host.face.dock.isVisible()
+    assert not face_dock.isVisible()
     assert docks.layout_settings().contains("layout/mark")
     assert docks.layout_settings().contains("layout/register")
     window.set_workspace("mark")
-    assert host.face.dock.isFloating() and host.face.dock.isVisible()
+    assert face_dock.isFloating() and face_dock.isVisible()
+
+
+def test_resetting_mark_layout_leaves_the_register_layout(qtbot, mark_with_a_floating_face):
+    from PySide6.QtCore import Qt
+
+    from cloudet.gui.common import docks
+    from cloudet.gui.window import ProjectWindow
+
+    window = mark_with_a_floating_face
+    window.set_workspace("register")
+    window.set_workspace("mark")
     assert window.close()
 
-    again = ProjectWindow(window.project_state.view.root)
-    again.show()
-    again.set_workspace("mark")
-    qtbot.waitUntil(again.mark_page.face.dock.isFloating)
-    assert again.mark_page.face.dock.isFloating()
-    again.view_controls.reset_action.trigger()
-    assert not again.mark_page.face.dock.isFloating()
-    assert again.dockWidgetArea(again.mark_page.stickers.dock) == Qt.BottomDockWidgetArea
+    reopened = ProjectWindow(window.project_state.view.root)
+    reopened.show()
+    reopened.set_workspace("mark")
+    qtbot.waitUntil(reopened.mark_page.face.dock.isFloating)
+    reopened.view_controls.reset_action.trigger()
+    assert not reopened.mark_page.face.dock.isFloating()
+    assert reopened.dockWidgetArea(reopened.mark_page.stickers.dock) == Qt.BottomDockWidgetArea
     assert not docks.layout_settings().contains("layout/mark")
     assert docks.layout_settings().contains("layout/register")
-    assert again.close()
+    assert reopened.close()
 
 
 def test_mark_reopens_the_scan_docks_in_a_saved_layout(mark_window):
