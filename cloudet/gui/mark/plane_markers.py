@@ -369,7 +369,7 @@ class PlaneMarkers(QTableWidget):
             self._select_circle(current.data(Qt.UserRole))
 
     def event(self, event):
-        # Keep the outer window's Browser Backspace shortcut out of the table.
+        # Keep the project window's Browser Backspace shortcut out of the table.
         if (event.type() == QEvent.ShortcutOverride and event.key() in _DELETE_KEYS
                 and self.state() != QAbstractItemView.EditingState):
             event.accept()

@@ -82,7 +82,7 @@ class PrecheckControl:
 
     def _present(self, foreground):
         result = self.result
-        self.window.register_panes.scans_tab.update_pose()
+        self.window.register_panes.scans_tab.card.update_pose()
         if foreground:
             self.window.status(result.summary(), 10_000, workspace="register")
         self.window.register_panes.objects_tab.show_precheck_feedback(result)

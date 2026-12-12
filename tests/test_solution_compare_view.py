@@ -303,7 +303,7 @@ def test_the_table_s_d_are_each_placement_s_own(qtbot, adjusted, qapp):
     fd = FaceD(src, tgt, lk.icp, lk.found, lk.found.faces.index(f))
     T = w.project_state.view.transforms
     joint = np.linalg.inv(T[lk.target]) @ T[lk.source]
-    assert st.d2[0][0] == pytest.approx(fd.d_um(joint)) and st.d2[0][1] == pytest.approx(fd.d_um(lk.icp))
+    assert st.overlap_card.d2[0][0] == pytest.approx(fd.d_um(joint)) and st.overlap_card.d2[0][1] == pytest.approx(fd.d_um(lk.icp))
 
 
 def test_compare_scales_are_1_2_5_times_a_power_of_ten():

@@ -174,5 +174,5 @@ class FaceReviewView(QWidget):
 
     def draw_sections(self):
         """Draw the local sections on the overlap selected in Positions."""
-        if self.current and self.window.register_panes.scans_tab.same_look(self.look):
+        if self.current and self.window.register_panes.scans_tab.overlap_card.same_look(self.look):
             self.window.placed_view.set_overlay_lines(self.review.section_lines())

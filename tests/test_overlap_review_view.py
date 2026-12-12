@@ -29,7 +29,7 @@ def test_overlap_faces_can_be_reviewed_in_both_placements(qtbot, adjusted, qapp,
     assert scene.clouds and scene.scan_opacity < 0.5  # the ICP's points over the faint scans
     assert sum(len(cloud.points) for cloud in scene.clouds) == lk.found.n_overlap  # every ICP point drawn
     shown = named_faces(lk.found)
-    assert len({cloud.colour for cloud in scene.clouds}) == len(shown) + (1 if (st.look_labels < 0).any() else 0)  # distinct
+    assert len({cloud.colour for cloud in scene.clouds}) == len(shown) + (1 if (st.overlap_card.look_labels < 0).any() else 0)  # distinct
     text = w.register_panes.card.text()
     assert "ICP: " in text and " pairs (" in text and "d over the ICP's points (2 mm)" in text
     t = w.register_panes.card_table
@@ -39,7 +39,7 @@ def test_overlap_faces_can_be_reviewed_in_both_placements(qtbot, adjusted, qapp,
     assert all(t.item(i, j).text().endswith("µm") or t.item(i, j).text() == "—" for i in range(t.rowCount())
                for j in (3, 4))
     n_cached = len(w.register_panes.scans_tab.overlap_card.face_residuals)
-    st.show_look(lk)  # the same overlap again: nothing computed again
+    st.overlap_card.show_look(lk)  # the same overlap again: nothing computed again
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert len(w.register_panes.scans_tab.overlap_card.face_residuals) == n_cached and t.item(0, 3).text().endswith("µm")
     assert not any(k.startswith("Review face") for k in w.register_panes.card_button)  # a table, not a button per face
@@ -54,12 +54,12 @@ def test_overlap_faces_can_be_reviewed_in_both_placements(qtbot, adjusted, qapp,
     assert w.register_panes.card_table.item(0, 3).text().endswith("µm")  # its d in the table (from the start)
     assert w.placed_view.content.fit is CameraFit.KEEP and "face A chosen" in w.placed_view.content.label  # the face strong
     big = [cloud for cloud in w.placed_view.content.clouds if cloud.size == 7]
-    assert len(big) == 1 and len(big[0].points) == int((st.look_labels == 0).sum())
+    assert len(big) == 1 and len(big[0].points) == int((st.overlap_card.look_labels == 0).sum())
     fr.place["alone"].click()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
     assert w.register_panes.card_table.item(0, 4).text().endswith("µm")
-    st.picked_in_3d(0)  # a coloured face clicked in 3D: its Review
+    st.overlap_card.picked_in_3d(0)  # a coloured face clicked in 3D: its Review
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert fr.face_index == 0 and fr.placement == "joint"
 
@@ -384,7 +384,7 @@ def test_overlap_faces_are_presented_on_return_to_register(qtbot, adjusted, qapp
 
     monkeypatch.setattr(overlap_review, "look_at_overlap", held_overlap)
     panes.tabs.setCurrentWidget(positions.page)
-    positions.select_overlap(("a", "b"))
+    window.register_panes.select_overlap(("a", "b"))
     try:
         qtbot.waitUntil(started.is_set)
         window.set_workspace("mark")

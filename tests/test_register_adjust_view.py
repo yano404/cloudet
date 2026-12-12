@@ -222,7 +222,7 @@ def test_overlap_card_explains_missing_icp_points(qtbot, project):
     try:
         panes = window.register_panes
         panes.tabs.setCurrentWidget(panes.scans_tab.page)
-        panes.scans_tab.select_overlap(("a", "b"))
+        panes.select_overlap(("a", "b"))
         wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
 
         assert "Compute overlaps" in panes.card.text()

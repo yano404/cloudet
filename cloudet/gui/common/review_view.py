@@ -39,9 +39,9 @@ class ReviewView:
 
     def _build_widget(self, zoom_host):
         self.widget = QWidget()
-        outer = QVBoxLayout(self.widget)
-        outer.setContentsMargins(4, 2, 4, 2)
-        outer.setSpacing(1)
+        review_layout = QVBoxLayout(self.widget)
+        review_layout.setContentsMargins(4, 2, 4, 2)
+        review_layout.setSpacing(1)
         self.body_split = ReviewSplitter(Qt.Horizontal)
         left = QWidget()
         right = QWidget()
@@ -57,7 +57,7 @@ class ReviewView:
         self.body_split.addWidget(right)
         self.body_split.setStretchFactor(0, 2)
         self.body_split.setStretchFactor(1, 3)
-        outer.addWidget(self.body_split, 1)
+        review_layout.addWidget(self.body_split, 1)
 
     @property
     def zoom(self):

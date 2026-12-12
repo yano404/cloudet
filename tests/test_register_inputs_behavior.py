@@ -124,7 +124,7 @@ def test_change_scans_replaces_position_membership(register, monkeypatch):
         return QDialog.Accepted
 
     monkeypatch.setattr(register.dialogs, "run", choose_members)
-    register.register_panes.scans_tab.change_scans("datum")
+    register.register_panes.scans_tab.edits.change_scans("datum")
     scans = load_scans(register.project_state.view.root)
     assert not scans.get("a").position_id
     assert scans.get("b").position_id == "datum"

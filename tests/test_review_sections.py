@@ -20,7 +20,7 @@ pytestmark = pytest.mark.rendering
 def moved_review_section(overlap_window, qtbot):
     window = overlap_window
     tab(window.register_panes.tabs, "Positions")
-    window.register_panes.scans_tab.select_overlap(("a", "b"))
+    window.register_panes.select_overlap(("a", "b"))
     qtbot.waitUntil(lambda: window.register_panes.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     window.register_panes.card_table.selectRow(0)
     qtbot.waitUntil(lambda: window.register_panes.face_review.current and not window.job_queue.active, timeout=120_000)
@@ -83,7 +83,7 @@ def test_nonreviewable_face_supersedes_pending_selection(overlap_window, monkeyp
 
     monkeypatch.setattr(overlap_review, "look_at_overlap", with_curved_face)
     monkeypatch.setattr(overlap_review, "face_review", hold_face)
-    window.register_panes.scans_tab.select_overlap(("a", "b"))
+    window.register_panes.select_overlap(("a", "b"))
     qtbot.waitUntil(lambda: window.register_panes.card_table.rowCount() == 2 and not window.job_queue.active, timeout=120_000)
     try:
         window.register_panes.card_table.selectRow(0)
@@ -160,7 +160,7 @@ def _without_blocks(root, archive):
 
 def _open_review_face(window, qtbot):
     tab(window.register_panes.tabs, "Positions")
-    window.register_panes.scans_tab.select_overlap(("a", "b"))
+    window.register_panes.select_overlap(("a", "b"))
     qtbot.waitUntil(lambda: window.register_panes.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     window.register_panes.card_table.selectRow(0)
     qtbot.waitUntil(lambda: window.register_panes.face_review.current and not window.job_queue.active, timeout=120_000)
@@ -198,7 +198,7 @@ def test_overlap_use_can_change_while_review_builds_blocks(overlap_window, tmp_p
     root = window.project_state.view.root
     _without_blocks(root, tmp_path / "previous-blocks")
     tab(window.register_panes.tabs, "Positions")
-    window.register_panes.scans_tab.select_overlap(("a", "b"))
+    window.register_panes.select_overlap(("a", "b"))
     qtbot.waitUntil(lambda: window.register_panes.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     original = plyio.iter_ply_xyz
     entered, release = Event(), Event()
@@ -244,7 +244,7 @@ def test_closing_during_block_preparation_skips_the_point_file_read(overlap_wind
     window = overlap_window
     _without_blocks(window.project_state.view.root, tmp_path / "previous-blocks")
     tab(window.register_panes.tabs, "Positions")
-    window.register_panes.scans_tab.select_overlap(("a", "b"))
+    window.register_panes.select_overlap(("a", "b"))
     qtbot.waitUntil(lambda: window.register_panes.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     entered, release = Event(), Event()
     reads = []
@@ -324,7 +324,7 @@ def test_another_overlap_keeps_review_closed(overlap_root, qtbot):
         _open_review_face(window, qtbot)
         assert window.register_panes.review_dock.close()
         positions = window.register_panes.scans_tab
-        positions.select_overlap(("a", "c"))
+        window.register_panes.select_overlap(("a", "c"))
         qtbot.waitUntil(lambda: not window.job_queue.active)
 
         chosen = positions.look_result
@@ -355,7 +355,7 @@ def review_ready_while_in_mark(overlap_window, qtbot, monkeypatch):
     window = overlap_window
     panes = window.register_panes
     tab(panes.tabs, "Positions")
-    panes.scans_tab.select_overlap(("a", "b"))
+    panes.select_overlap(("a", "b"))
     qtbot.waitUntil(lambda: panes.card_table.rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     started, release = Event(), Event()
     calculate = overlap_review.face_review

@@ -28,6 +28,7 @@ class EditHistory:
         self.window = window
         self.entries: list[UndoRecord] = []
         menu = window.menuBar().addMenu("Edit")
+        menu.aboutToShow.connect(self._latest_available)
         self.action = menu.addAction("Undo", lambda: window.guard(self.undo, workspace=window.workspace))
         self.action.setShortcut(QKeySequence.Undo)
         self.action.setEnabled(False)

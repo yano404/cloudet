@@ -67,7 +67,7 @@ class ReviewOperations:
     def open_face(self, look, index, placement):
         """Open a face of the active overlap after its data is ready."""
         face = self._face(look, index)
-        if not self.positions.is_current(look):
+        if not self.positions.overlap_card.is_current(look):
             raise UserError("Choose an overlap face in Positions first.")
         self.window.project_state.select_overlap_face((look.source, look.target), index, placement)
         request = self._prepare(look, index, placement, face)
@@ -160,7 +160,7 @@ class ReviewOperations:
         selection = self.window.project_state.overlap
         return (selection is not None and selection.matches((request.look.source, request.look.target))
                 and (selection.face, selection.placement) == (request.index, request.placement)
-                and self.positions.is_current(request.look))
+                and self.positions.overlap_card.is_current(request.look))
 
     def _show_selected(self, request, result, transforms, notice, *, foreground):
         self._present(request, result, transforms, self.positions.look_result, True)
@@ -178,7 +178,7 @@ class ReviewOperations:
     def _show_refreshed(self, request, result, transforms, notice, *, foreground):
         window = self.window
         view = window.register_panes.face_review
-        current = view.current and self.positions.is_current(request.look)
+        current = view.current and self.positions.overlap_card.is_current(request.look)
         self._present(request, result, transforms, self.positions.look_result if current else request.look, current)
         if foreground:
             window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}", workspace="register")

@@ -211,9 +211,9 @@ class SectionCard(QFrame):
     def __init__(self, heading: str, *, expanded: bool = True, header_extra: QWidget | None = None):
         super().__init__()
         self.setObjectName("card")
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 8, 10, 8)
-        outer.setSpacing(6)
+        card_layout = QVBoxLayout(self)
+        card_layout.setContentsMargins(10, 8, 10, 8)
+        card_layout.setSpacing(6)
 
         self._heading = QToolButton(self)
         self._heading.setObjectName("sectionTitle")
@@ -233,15 +233,15 @@ class SectionCard(QFrame):
         self._show_body(expanded)
 
         if header_extra is None:
-            outer.addWidget(self._heading)
+            card_layout.addWidget(self._heading)
         else:
             header = QHBoxLayout()
             header.setContentsMargins(0, 0, 0, 0)
             header.setSpacing(6)
             header.addWidget(self._heading, stretch=1)
             header.addWidget(header_extra)
-            outer.addLayout(header)
-        outer.addWidget(self._body)
+            card_layout.addLayout(header)
+        card_layout.addWidget(self._body)
 
     def set_title(self, heading: str) -> None:
         """Change the title without affecting the open or closed state."""

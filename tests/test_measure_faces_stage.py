@@ -184,9 +184,9 @@ def test_cancelling_after_the_first_preview_keeps_the_saved_acquisition(tmp_path
         window.set_workspace("measure")
         page = window.measure_page
         qtbot.waitUntil(page.stages.find.isEnabled)
-        find_button = page.stages.find if page.stages.find.isVisible() else page.stages.find_again
         try:
-            find_button.click()
+            assert page.stages.find.isVisible()
+            page.stages.find.click()
             qtbot.waitUntil(first.is_set)
             page.stages.buttons[MeasureStage.INSPECT].click()
             assert not page.inspection.panel.buttons["accept"].isEnabled()

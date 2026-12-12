@@ -102,8 +102,6 @@ class Positions:
         self.position_card = self.card.widget
 
         self.overlap_card = OverlapCard(window, self)
-        self.show_look = self.overlap_card.show_look
-        self.picked_in_3d = self.overlap_card.picked_in_3d
 
     def _position_edited(self, item, column):
         return self.window.guard(partial(self._edit_position, item, column))
@@ -183,28 +181,8 @@ class Positions:
         return self.index.nodes
 
     @property
-    def d2(self):
-        return self.overlap_card.d2
-
-    @property
-    def look_labels(self):
-        return self.overlap_card.look_labels
-
-    @property
     def look_result(self):
         return self.overlap_card.look_result
-
-    def update_pose(self):
-        """Refresh the position card when a Pre-check result arrives."""
-        self.card.update_pose()
-
-    def change_scans(self, position):
-        """Edit the scans measured from a given position."""
-        self.edits.change_scans(position)
-
-    def select_overlap(self, pair):
-        """Reveal an overlap from any of the Register panels."""
-        self.window.register_panes.select_overlap(pair)
 
     def reflect_overlap(self, selection):
         """Reveal the shared overlap and apply any selected face to its marks."""
@@ -226,19 +204,15 @@ class Positions:
             if look is not None and selection.matches((look.source, look.target)):
                 self.overlap_card.highlight(selection.face)
 
-    def select_scan(self, scan_id):
-        """Show the scan's entry in Positions."""
-        self.index.select_scan(scan_id)
-
     def open_scan_review(self, scan):
         """Select the widest overlap of this scan and review its largest face difference."""
         row = max((row for row in self.rows if scan in row.pair and row.inliers), key=lambda item: item.inliers,
                   default=None)
         if row is None:
-            self.select_scan(scan)
+            self.index.select_scan(scan)
         else:
             self.overlap_card.review_largest(row.pair)
-            self.select_overlap(row.pair)
+            self.window.register_panes.select_overlap(row.pair)
 
     def current_pair(self):
         """Return the selected overlap, if any."""
@@ -247,14 +221,6 @@ class Positions:
             return None
         overlap = self.row(selection.pair)
         return overlap.pair if overlap is not None else None
-
-    def same_look(self, look):
-        """Whether the displayed ICP analysis describes this overlap."""
-        return self.overlap_card.same_look(look)
-
-    def is_current(self, look):
-        """Whether the requested overlap is still selected."""
-        return self.overlap_card.is_current(look)
 
     def row(self, pair):
         """Return the overlap diagnostics for a pair."""
@@ -370,7 +336,3 @@ class Positions:
         """Change how the displayed face places its two scans."""
         view = self.window.register_panes.face_review
         self.review.open_face(view.look, view.face_index, placement)
-
-    def refresh_review(self):
-        """Recalculate the displayed Review using the applied settings."""
-        self.review.refresh_displayed()

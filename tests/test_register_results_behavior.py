@@ -30,7 +30,7 @@ pytestmark = pytest.mark.rendering
 def select_overlap(window):
     """Select the pair in the Positions tree."""
     tab(window.register_panes.tabs, "Positions")
-    window.register_panes.scans_tab.select_overlap(("a", "b"))
+    window.register_panes.select_overlap(("a", "b"))
     assert "OVERLAP" in window.register_panes.card.text()
 
 

@@ -9,6 +9,7 @@ Cloudet separates point and pose calculations, persistent project data, the thre
 | `cloudet.mark` | Picking and fitting scan features, plane edits and sticker export |
 | `cloudet.register` | Observations, overlaps, adjustment and diagnostic comparisons, and assignment of Mark planes or photo points |
 | `cloudet.measure` | Face fitting and source comparison, geometry construction, uncertainty propagation and quantity export |
+| `cloudet.migrate` | Explicit project format and Mark record conversion, with recovery copies |
 | `cloudet.gui` | Windows, workspaces, shared views and dispatch of user operations |
 | `cloudet.cli` | Argument parsing and dispatch to application or project operations |
 
@@ -20,7 +21,7 @@ Read the dependency direction from left to right as “provides services to”:
 core → data → mark → register → measure → gui
 ```
 
-Each package can use packages to its left. Calculation and data modules do not import GUI widgets. The CLI calls the operations directly; it imports GUI code when launching a window. `tests/test_layers.py` checks these boundaries.
+Each package can use packages to its left. The conversion tools use Core and Data. The GUI asks those tools for the opening notice, and regular record readers depend only on the data layer's availability check. Calculation and data modules do not import GUI widgets. The CLI calls the operations directly; it imports GUI code when launching a window. `tests/test_layers.py` checks these boundaries.
 
 ## State and records
 
@@ -37,7 +38,8 @@ An adjustment records the inputs and exclusions that produced it, including the 
 
 ### From Mark planes to measured quantities
 
-- Mark records the plane and the original scan vertex numbers used by the fit. A Measure face owns its assigned Mark planes, Picks and photogrammetry points. Fit regions and exclusions limit the calculation while the assignment stays available for later edits.
+- A Mark **Plane** is a fit in one exported scan and retains its original scan vertex numbers. A Measure **Face** belongs to an object and owns assignments to Mark planes, Picks and photogrammetry points. Fit regions and exclusions limit the calculation while the assignment stays available for later edits.
+- Register's overlap analysis samples a surface in the common frame. `OverlapFaceSamples` holds the sample grid and its basis for comparison, independent of the object catalogue.
 - Measure's **Faces** fills available scan regions from photogrammetry and allows a Pick in the selected face. The survey reads those inputs and the chosen adjustment. **Inspect** uses the full fit support for its findings and displays residuals and source comparisons.
 - Register and Measure pass a `SurfaceReview` to the same plots. Each supplies its own reference and source values. The shared section calculations use local millimetre coordinates and show heights in micrometres.
 - **Build** uses the recorded face estimates to construct geometry and propagate uncertainty. The GUI and CLI publish the same geometry and quantity records.
@@ -65,7 +67,7 @@ A **scan** is a point cloud in its exported frame. A device **position** groups 
 | `job_queue.latest` | A loader or view that owns a request lane, such as the placed viewport loading points. It holds only the newest waiting request and validates the inputs again on delivery. |
 | `window.run_steps` and `WorkSequence` | An edit that waits for dependent computations or dialogs. The generator yields each worker step and resumes on the GUI thread with input ownership and revision checks. |
 
-Named calculations use the same request-lane rules as view-owned reads. Either can begin when a selection changes.
+Named calculations pass `JobOptions` with their input version, adoption checks and reporting. View-owned reads pass `RequestOptions` for their request lane. Both use the same request ordering. Either can begin when a selection changes.
 Every worker callback receives one `JobContext`. The callback may query `cancelled()` and report counts with
 `report_progress(done, total)`. A request lane checks the same input revision before showing partial and final results.
 
@@ -77,5 +79,16 @@ Every worker callback receives one `JobContext`. The callback may query `cancell
 - The Pre-check diagram, Positions, Observations and Review share one overlap and face identity. The last diagram and table are disabled together while their input versions are out of date.
 - The opening used by Inspect and Mark compares locally fitted planes over the points observed on either side. A Merge preview prepares each supported face once, then uses the same fit and covariance across its pairwise comparisons.
 - Re-exporting stickers checks the old and new dot coordinates to retain use and exclusions. Refit can retain a name for the same physical sticker when its centre moves by less than its radius.
-- A saved edit registers its guarded inverse with Edit › Undo. Inspection's face controls use the same history. An inverse checks the affected records and is removed from the history after it is saved.
+- Edit › Undo works backwards through this project's successful edits. Mark's region button and Inspect's face controls pick the relevant entry from that same history. Each inverse checks the affected records and preserves unrelated edits. Mark restores the in-memory fit or name and uses the usual Save operation to publish it. Register and Measure write the inverse before notifying the active catalogue view.
 - A worker that accesses project records declares `JobAccess.PROJECT_RECORDS`. These workers and the steps of a project operation run in request order. Display preparation that does not read or write those records can run independently.
+
+## Entry points by operation
+
+| Operation | Start here |
+|---|---|
+| Mark plane tree commands and residual fit | `gui.mark.plane_tree_edits`, `gui.mark.plane_view`, `gui.mark.plane_edits` |
+| Register catalogue and photo pairing | `gui.register.object_actions`, `gui.register.object_scene_edits`, `gui.register.sticker_pair_edits` |
+| Adjust and Review | `gui.register.commands`, `register.adjust`, `gui.register.review_operations` |
+| Measure assignments, inspection and results | `gui.measure.catalogue_loading`, `gui.measure.face_search`, `gui.measure.inspection_edits`, `gui.measure.build_operations` |
+| Restoring a project edit | `gui.common.edit_history`, `gui.common.catalogue_edits` |
+| Explicit conversion of earlier records | `migrate.mark_plane_conversion`, `migrate.project_formats` |

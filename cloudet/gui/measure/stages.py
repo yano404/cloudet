@@ -55,15 +55,13 @@ class MeasureStages(QWidget):
         self.open_solutions.clicked.connect(open_solutions)
         self.find = QPushButton("Find faces from photogrammetry")
         self.find.clicked.connect(find)
-        self.find_again = QPushButton("Find faces from photogrammetry")
-        self.find_again.clicked.connect(find)
         self.cancel = QPushButton("Cancel")
         self.cancel.clicked.connect(cancel)
         for action in (self.open_objects, self.open_solutions, self.find):
             prompt_layout.addWidget(action, 0, Qt.AlignHCenter)
-        for action in (self.find_again, self.cancel):
-            actions.addWidget(action)
-        action_row.setMinimumHeight(self.find_again.sizeHint().height())
+        self.actions = actions
+        actions.addWidget(self.cancel)
+        action_row.setMinimumHeight(self.find.sizeHint().height())
         layout.addWidget(action_row)
         self.show_build_hint("")
         self.show_context(MeasureStage.FACES, "", None, False, False)
@@ -87,8 +85,13 @@ class MeasureStages(QWidget):
         self.open_objects.setVisible(destination == "objects")
         self.open_solutions.setVisible(destination == "solutions")
         finding = stage is MeasureStage.FACES and destination is None and can_find and not running
-        self.find.setVisible(finding and bool(message))
+        if finding and bool(message) != (self.find.parentWidget() is self.prompt):
+            # Keep the action next to the prerequisite or above the placed view.
+            if message:
+                self.prompt.layout().addWidget(self.find, 0, Qt.AlignHCenter)
+            else:
+                self.actions.insertWidget(1, self.find)
+        self.find.setVisible(finding)
         self.find.setEnabled(finding)
-        self.find_again.setVisible(finding and not message)
         self.cancel.setVisible(running)
         self.prompt.setVisible(bool(message) and not running and stage is MeasureStage.FACES)

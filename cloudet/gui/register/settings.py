@@ -217,7 +217,7 @@ class RegisterSettings:
 
         window.job_queue.submit(JobName.REGISTER_SETTINGS, describe, done)
         if saved.rules.review_band_mm != current.rules.review_band_mm and panes.face_review.look is not None:
-            panes.scans_tab.refresh_review()
+            panes.scans_tab.review.refresh_displayed()
 
     def _show_effect(self, settings, result, *, foreground):
         if self.form.draft.saved == settings and not self.form.draft.changes(self._values()):
