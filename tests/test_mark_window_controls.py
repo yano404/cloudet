@@ -170,7 +170,8 @@ def test_mark_shows_the_scan_frame_with_its_project_paths(mark_window):
     assert window.pages.currentWidget() is window.view3d
     assert window.mark_page.isVisibleTo(window)
     assert window.view3d.plotter.width() >= window.width() / 4
-    assert window.mark_path.text() == "Mark · scans/scan_1/ · registration/markers.json"
+    assert window.mark_path.text() == "Scan: scan_1"
+    assert "registration/markers.json" in window.mark_path.toolTip()
     assert window.frame_label.text() == "frame: the scan's own (as exported)"
 
 

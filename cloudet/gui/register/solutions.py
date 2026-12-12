@@ -39,7 +39,7 @@ from cloudet.register.solution_comparison import left_out_text, uses_text
 __all__ = ["SolutionsTab"]
 
 ORANGE, GREY, RED = QColor("#b45309"), QColor(130, 130, 130), QColor("#b00020")
-HEADERS = ("", "solution", "cones", "stickers", "ICP", "photo", "cone\nshift", "frame")
+HEADERS = ("Measure", "solution", "cones", "stickers", "ICP", "photo", "cone\nshift", "frame")
 NAME = 1  # the name's column
 NAME_WIDTH = 100
 INPUTS_MARK = Qt.UserRole + 1
@@ -180,7 +180,7 @@ class SolutionsTab:
                 t.setItemWidget(it, 0, rb)
                 self.radios[sid] = rb
             self.used = used
-            t.setColumnWidth(0, max((rb.sizeHint().width() for rb in self.radios.values()), default=18))
+            t.resizeColumnToContents(0)
             for c in range(2, len(HEADERS)):
                 t.resizeColumnToContents(c)
             current = select_tree_key(t, self.items, current_id, flags=QItemSelectionModel.NoUpdate)
@@ -360,7 +360,8 @@ class SolutionsTab:
         except (OSError, ValueError) as e:
             self.refresh()
             raise UserError(f"not changed: {e}") from e
-        self.window.status(f"Measure uses {solution_store.solution_label(sid, self.names)} (registration/transforms.json); {now} is kept "
-                        "(registration/previous/ and its row)", workspace="register")
+        self.window.status(f"Measure now uses {solution_store.solution_label(sid, self.names)}. {now} was kept.",
+                           workspace="register", details="The active result is in registration/transforms.json. "
+                           "The previous result is kept in Solutions and registration/previous/.")
         self.window.files.reload_registration()
         self.refresh()

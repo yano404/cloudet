@@ -163,7 +163,7 @@ class ProjectWindows:
                 layout = current.dock_layout.capture()
             if create:
                 create_empty_project(root)
-            successor = self._prepare(root, current, layout)
+            successor = self._prepare(root, current, layout, workspace="mark" if create else None)
             if complete is not None:
                 try:
                     complete()
@@ -174,7 +174,7 @@ class ProjectWindows:
             raise UserError(str(error)) from error
         self._replace(current, successor)
 
-    def _prepare(self, root, current, layout):
+    def _prepare(self, root, current, layout, *, workspace=None):
         successor = self._window_type(root, projects=self, workspace_layout=layout)
         try:
             if successor.project_state.view.root is None:
@@ -183,8 +183,9 @@ class ProjectWindows:
                 successor.setGeometry(current.geometry())
                 if current.isMaximized():
                     successor.setWindowState(successor.windowState() | Qt.WindowMaximized)
-                if current.workspace != successor.workspace:
-                    successor.set_workspace(current.workspace)
+                workspace = workspace or current.workspace
+            if workspace is not None and workspace != successor.workspace:
+                successor.set_workspace(workspace)
         except Exception:
             self._dispose_prepared(successor)
             raise

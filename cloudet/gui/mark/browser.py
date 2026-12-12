@@ -109,11 +109,12 @@ class Browser:
         controls = QWidget()
         controls_layout = QVBoxLayout(controls)
         controls_layout.setContentsMargins(0, 0, 0, 0)
-        project_path = QLineEdit(str(self.page.window().project_state.view.root))
+        root = self.page.window().project_state.view.root
+        project_path = QLineEdit(root.name)
         project_path.setReadOnly(True)
         project_path.setFocusPolicy(Qt.ClickFocus)
         project_path.setFrame(False)
-        project_path.setToolTip(str(self.page.window().project_state.view.root))
+        project_path.setToolTip(str(root))
         controls_layout.addWidget(project_path)
         controls_layout.addWidget(bar)
         return controls

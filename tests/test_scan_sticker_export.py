@@ -334,7 +334,7 @@ def test_saving_the_scans_writes_every_scans_stickers_to_markers_json(open_mark,
     assert m.observations == expected.observations
     assert sorted((o.kind, o.scan) for o in m.observations) == [
         ("cone", "scan_5"), ("cone", "scan_6"), ("sticker", "scan_5"), ("sticker", "scan_6")]
-    assert any("markers.json: 2 sticker(s), 2 hand-entered" in s and "1 circle(s) not written" in s
+    assert any("Saved 2 stickers and 2 hand-entered" in s and "1 circle needs attention" in s
                for s in window.status_messages), window.status_messages
     rows = [window.stickers.table.item(r, 0).data(Qt.UserRole) for r in range(window.stickers.table.rowCount())]
     assert [r.sticker.source for r in rows if r.sticker is not None and not r.sticker.used] == ["p0/cir1"]

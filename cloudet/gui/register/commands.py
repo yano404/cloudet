@@ -83,12 +83,12 @@ class RegistrationCommands:
             tests = [test for section in ("photogrammetry", "observations", "edges") for test in res[section].values()]
             exact = sum(test.get("exact") is True for test in tests)
             flagged = sum(test.get("exact") is True and test["p"] < threshold for test in tests)
-            count = f"{exact} exact"
-            if approximate := len(tests) - exact:
-                count += f", {approximate} approximate"
+            path = leave_one_out_path(root, res["adjustment_id"])
+            detail = (f"{exact} observations checked by refitting. {len(tests) - exact} screened with fixed weights.\n"
+                      f"Saved in {path.name}.")
             self.window.status(
-                f"Check: {count} · {flagged} below p {threshold:g} · saved in "
-                f"{leave_one_out_path(root, res['adjustment_id']).name}", workspace="register",
+                f"Checked {len(tests)} observations · {flagged} look wrong (p < {threshold:g})",
+                workspace="register", details=detail,
             )
             self.window.files.reload_registration()
 

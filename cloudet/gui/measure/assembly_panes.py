@@ -179,6 +179,11 @@ class DimensionsPane(QWidget):
         self.export.setEnabled(False)
         toolbar.addWidget(self.export)
         layout.addLayout(toolbar)
+        self.export_hint = QLabel()
+        self.export_hint.setMinimumHeight(self.export_hint.fontMetrics().height())
+        self.export_hint.setAlignment(Qt.AlignRight)
+        self.export_hint.setObjectName("muted")
+        layout.addWidget(self.export_hint)
         follow_button_colours(self, writes=(self.export,))
         self.table = AssemblyTable()
         layout.addWidget(self.table, 1)
@@ -189,7 +194,15 @@ class DimensionsPane(QWidget):
         self.table.fill(dimensions, any("assumed_error" in row.uncertainty for row in dimensions),
                         marked, requirements, retained=retained)
         self.heading.setText("Measured distances and angles" if dimensions else "Choose a measurement in Build.")
-        self.export.setEnabled(bool(marked) and record is not None and record.is_current)
+        current = record is not None and record.is_current
+        self.export.setEnabled(bool(marked) and current)
+        if retained:
+            hint = "Wait for the measurements to finish."
+        elif not current:
+            hint = "Measure the geometry to export it."
+        else:
+            hint = "" if marked else "Mark the quantities to export in the table or 3D view."
+        self.export_hint.setText(hint)
         aligned = bool(record is not None and record.body["assembly"].get("aligned"))
         self.aligned.setEnabled(aligned)
         if not aligned:

@@ -32,7 +32,7 @@ def test_workspace_controls_switch_pages(register):
 def test_current_solution_label_explains_frame(register):
     """WN-002: The current solution identifies the frame and where to change it."""
     tooltip = register.solution_label.toolTip()
-    assert register.solution_label.text().startswith("Solution:")
+    assert register.solution_label.text().startswith("Measure uses:")
     assert "Frame:" in tooltip
     assert "Solutions tab" in tooltip
 
@@ -165,11 +165,14 @@ def test_late_cloud_read_cannot_replace_the_current_target(qtbot, register, monk
             assert release.wait(10)
         return read_display(root, scan, **kwargs)
 
+    reads = register.placed_view.reads
+    wait_for_result(qtbot, lambda: reads.wanted is None and reads.worker is None)
     monkeypatch.setattr(scan_projects, "scan_display_xyz", read)
+    register.placed_view.clear_project()
     view = register.view3d
     register.placed_view.show_focus(SceneContent(scans=("a",), label="First target"))
     try:
-        assert waiting.wait(10)
+        qtbot.waitUntil(waiting.is_set, timeout=10_000)
         register.placed_view.show_focus(SceneContent(scans=("b",), label="Current target"))
     finally:
         release.set()

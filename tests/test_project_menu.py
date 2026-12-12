@@ -30,7 +30,6 @@ def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
 
     assert windows.current.project_state.view.root == folder.resolve()
     assert load_scans(folder) is not None and not load_scans(folder).scans
-    assert windows.current.workspace == "register"
 
 
 def test_application_settings_stay_open_across_projects(windows, tmp_path, monkeypatch):
@@ -66,6 +65,17 @@ def test_refuses_a_nonempty_folder_for_creation(windows, tmp_path, monkeypatch):
     assert windows.current is welcome
     assert "Choose an empty folder" in welcome.actions.errors[-1]
     assert list(folder.iterdir()) == [note]
+
+
+def test_a_new_project_opens_in_mark(windows, tmp_path, monkeypatch):
+    windows.start(None)
+    folder = tmp_path / "new"
+    folder.mkdir()
+
+    choose(windows, folder, monkeypatch, "New Project…")
+
+    assert windows.current.workspace == "mark"
+    assert windows.current.mark_path.text() == "Add scans to begin"
 
 
 def test_opens_a_saved_project(windows, tmp_path, monkeypatch):
@@ -352,9 +362,10 @@ def test_mark_browser_shows_the_project_location(windows, tmp_path, qtbot):
     mark = window.mark_page
     qtbot.waitUntil(lambda: not mark.window().job_queue.sequence.busy)
 
-    locations = [field for field in mark.browser.dock.findChildren(QLineEdit) if field.text() == str(folder)]
+    locations = [field for field in mark.browser.dock.findChildren(QLineEdit) if field.text() == folder.name]
     location, = locations
     assert location.isReadOnly()
+    assert location.toolTip() == str(folder)
 
 
 def test_file_menu_puts_project_commands_first(windows, tmp_path):
@@ -448,7 +459,7 @@ def test_workspaces_share_the_project_window_menu(windows, tmp_path, monkeypatch
         window.set_workspace(workspace)
         assert window.findChildren(QMenuBar) == [bar]
         assert bar.isVisible()
-        assert [action.text() for action in bar.actions() if action.isVisible()] == ["Cloudet", "File", "View", "Window"]
+        assert [action.text() for action in bar.actions() if action.isVisible()] == ["Cloudet", "File", "Edit", "View", "Window"]
 
 
 def test_opening_reports_corrupt_pose_covariance_once(windows, tmp_path, qtbot):

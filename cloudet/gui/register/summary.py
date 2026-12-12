@@ -43,6 +43,11 @@ SETTING_BOXES = {
                ("hold_photogrammetry", "photogrammetry")),
     "Cones": (("cone_position_shifts", "allow a shift per device position"),),
 }
+_HOLD_TIPS = {
+    "hold_sticker_normal": "Keep the sticker uncertainty fixed perpendicular to its fitted face.",
+    "hold_sticker_tangent": "Keep the sticker uncertainty fixed within its fitted face.",
+    "hold_photogrammetry": "Keep the photogrammetry point uncertainties fixed.",
+}
 
 
 class _ObservationTest(NamedTuple):
@@ -201,6 +206,8 @@ class SummaryPanel:
         r = 1
         for group, items in SETTING_BOXES.items():
             caption = QLabel(group)
+            if group == "Hold σ":
+                caption.setToolTip("Keep selected uncertainties fixed while estimating the other observation weights.")
             g.addWidget(caption, r, 0, Qt.AlignTop)
             inner = QWidget()
             il = QGridLayout(inner)
@@ -236,10 +243,9 @@ class SummaryPanel:
         try:
             for name, cb in self.boxes.items():
                 cb.setChecked(bool(getattr(params, name)))
-            for name in ("hold_sticker_normal", "hold_sticker_tangent", "hold_photogrammetry"):
+            for name, tip in _HOLD_TIPS.items():
                 self.boxes[name].setEnabled(bool(params.variance_components))
-                self.boxes[name].setToolTip("" if params.variance_components else
-                                            "holding a σ means something only when the weights are estimated (VCE)")
+                self.boxes[name].setToolTip(tip if params.variance_components else f"{tip} Weight estimation is off.")
             self.frame.clear()
             fixed = next((s.id for s in self.window.project_state.view.scans.enabled() if s.fixed), None) if self.window.project_state.view.scans else None
             self.frame.addItem("photogrammetry", "photogrammetry")
@@ -360,6 +366,7 @@ class SummaryPanel:
                                                           f"stopped by the Pre-check: {pc.reason}"))
         can_check = writable and not busy and window.registration.check_target() is not None
         self.buttons["Check"].setEnabled(can_check)
+        self.buttons["Check"].setToolTip("Save the solution first" if window.project_state.view.pending is not None else "")
         self.check_options.setEnabled(can_check)
         self.buttons["Save solution…"].setVisible(window.project_state.view.pending is not None)
         self.buttons["Save solution…"].setEnabled(writable and not busy)

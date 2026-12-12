@@ -15,9 +15,9 @@ from .errors import UserError, report_exception
 _BUSY_NOTICE_MS = 3000  # Time to show that one click was refused.
 
 
-def show_status(bar, message, timeout=0):
+def show_status(bar, message, timeout=0, *, details=""):
     """Display a compact status line and retain multiline details on hover."""
-    bar.setToolTip(message if "\n" in message else "")
+    bar.setToolTip(details or (message if "\n" in message else ""))
     bar.showMessage(message.replace("\n", " · "), timeout)
 
 
@@ -52,7 +52,7 @@ class WindowStatus:
         self._read_warning.setToolTip("\n".join(f"{name}: {reason}" for name, reason in problems.items()))
         self._read_warning.setVisible(bool(problems))
 
-    def show(self, message, timeout=0, *, owner=None, after=None) -> bool:
+    def show(self, message, timeout=0, *, owner=None, after=None, details="") -> bool:
         """Publish a message, optionally replacing only the indicated job's message."""
         if after is not None and self.owner is not after:
             return False
@@ -60,7 +60,7 @@ class WindowStatus:
         self.owner = owner
         self._expires_at = monotonic() + timeout / 1000 if timeout else None
         self._publication += 1
-        show_status(self.bar, message, timeout)
+        show_status(self.bar, message, timeout, details=details)
         return True
 
     def show_busy(self, title):

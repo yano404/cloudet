@@ -111,10 +111,9 @@ class ScanImport:
         lay = QVBoxLayout(dlg)
         note = QLabel(
             ("This folder is an older single-scan project: adding scans makes it a multi-scan project "
-             "(its planes/ stay where they are and are not read; Import copies them into a scan).\n"
+             "(use Import Mark planes to copy its planes into a scan).\n"
              if self.page.state.old_single_project else "")
-            + "The clouds are referenced where they are (paths relative to the project folder "
-            "are written to scans.json). Edit an id by double-clicking it."
+            + "The clouds stay in their current folders. Double-click a scan name to edit it."
         )
         note.setWordWrap(True)
         lay.addWidget(note)

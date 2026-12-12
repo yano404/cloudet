@@ -62,6 +62,16 @@ def _table(dialog, candidates):
     columns = ["", "#", "u", "v", "h µm", "σ µm", "mis %", "cov", "ring", "warnings"]
     table = QTableWidget(len(candidates), len(columns), dialog)
     table.setHorizontalHeaderLabels(columns)
+    tips = {
+        "h µm": "Height of the circular feature above the fitted face.",
+        "σ µm": "Estimated uncertainty of the feature centre.",
+        "mis %": "Percentage of sampled points whose inside or outside classification disagrees with the fit.",
+        "cov": "Fraction of the expected interior covered by feature points.",
+        "ring": "Fraction of the rim covered by measured points.",
+    }
+    for column, name in enumerate(columns):
+        if name in tips:
+            table.horizontalHeaderItem(column).setToolTip(tips[name])
     table.setSelectionBehavior(QTableWidget.SelectRows)
     table.setSelectionMode(QTableWidget.SingleSelection)
     table.verticalHeader().setVisible(False)

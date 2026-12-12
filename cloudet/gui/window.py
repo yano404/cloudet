@@ -346,8 +346,9 @@ class ProjectWindow(QMainWindow):
         self.mark_page = page
 
     def _show_mark_path(self) -> None:
-        sid = self.mark_page.state.open_scan or "<id>"
-        self.mark_path.setText(f"Mark · scans/{sid}/ · registration/markers.json")
+        scan = self.mark_page.state.open_scan
+        self.mark_path.setText(f"Scan: {scan}" if scan is not None else "Add scans to begin")
+        self.mark_path.setToolTip(f"scans/{scan}/\nregistration/markers.json" if scan is not None else "")
 
     def _project_changed(self, fields) -> None:
         if "mark" in fields and self.workspace == "mark" and self.mark_page is not None:
@@ -361,16 +362,16 @@ class ProjectWindow(QMainWindow):
         name = escape(self.files.active_solution_name())
         previous = self.measure_page.previous_solution_name if self.workspace == "measure" and self.measure_page else None
         suffix = f" (was {escape(previous)})" if previous else ""
-        self.solution_label.setText(f"Solution: <b>{name}</b>{suffix}")
+        self.solution_label.setText(f"Measure uses: <b>{name}</b>{suffix}")
         frame = reference_text(doc) if doc else "—"
         self.solution_label.setToolTip(f"Measure uses this solution. Frame: {frame}. Choose another in the Solutions tab.")
         self.frame_label.setText("frame: the scan's own (as exported)" if self.workspace == "mark" else
                                  f"  frame: {frame}")
 
-    def status(self, msg: str, timeout: int = 0, *, workspace, owner=None, after=None) -> bool:
+    def status(self, msg: str, timeout: int = 0, *, workspace, owner=None, after=None, details="") -> bool:
         """Show a workspace's message while it is the active page."""
         if not self.closed and self.workspace == workspace:
-            return self.status_line.show(msg, timeout, owner=owner, after=after)
+            return self.status_line.show(msg, timeout, owner=owner, after=after, details=details)
         return False
 
     def status_now(self, msg: str, *, workspace, owner=None, after=None) -> None:

@@ -226,4 +226,4 @@ class _RecentProjectRows(QStyledItemDelegate):
         remaining = width - location_width - metrics.horizontalAdvance(separator)
         if remaining > metrics.horizontalAdvance("…"):
             return location + separator + metrics.elidedText(opened, Qt.ElideRight, remaining)
-        return metrics.elidedText(location, Qt.ElideLeft, width)
+        return metrics.elidedText(location, Qt.ElideRight, width)

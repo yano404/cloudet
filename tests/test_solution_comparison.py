@@ -121,7 +121,7 @@ def test_list_describes_alternative_solutions(comparison_window, saved_alternati
     assert item.parent() is None and item.data(NAME, INPUTS_MARK) == ""
     header = solutions.tree.headerItem()
     assert [header.text(index) for index in range(solutions.tree.columnCount())] == [
-        "", "solution", "cones", "stickers", "ICP", "photo", "cone\nshift", "frame"]
+        "Measure", "solution", "cones", "stickers", "ICP", "photo", "cone\nshift", "frame"]
     assert item.text(4) == "✓" and item.text(5) == "" and item.text(7) == "a"
     assert "Left out: overlap a–c" in item.toolTip(4) and "Held σ: " in item.toolTip(7)
     assert "Measure uses" in header.toolTip(0) and solutions.radios[ACTIVE_SOLUTION].isChecked()
@@ -221,7 +221,7 @@ def test_choosing_a_solution_for_measure_saves_the_previous_one(comparison_windo
     assert all(np.allclose(active[scan], np.asarray(pose)) for scan, pose in kept["transforms"].items())
     assert measure_solution(root) == saved.without_overlap
     assert (root / "registration" / "previous" / "transforms.json").read_bytes() == saved.active_before
-    assert "Solution: <b>no a–c" in window.solution_label.text()
+    assert "Measure uses: <b>no a–c" in window.solution_label.text()
     assert solutions.radios[saved.without_overlap].isChecked() and not solutions.radios[saved.base].isChecked()
     solutions.radios[saved.base].click()
     assert not asked and measure_solution(root) == saved.base

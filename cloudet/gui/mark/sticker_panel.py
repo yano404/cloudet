@@ -32,15 +32,18 @@ class StickerPanel:
         says."""
         self.refresh_marker_rows(reload_disk=True)
         preview = self._export_preview()
-        path = self._publish_export(preview)
+        self._publish_export(preview)
         rows, merged = preview.rows, preview.merged
         self.refresh_marker_rows(reload_disk=True)
         n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
         not_written = sum(1 for r in rows if r.selected and not r.used)
-        text = (f"{path.name}: {sum(1 for r in rows if r.used)} sticker(s), {n_manual} hand-entered observation(s)"
-               )
+        saved = sum(row.used for row in rows)
+        sticker = "sticker" if saved == 1 else "stickers"
+        entered = "observation" if n_manual == 1 else "observations"
+        text = f"Saved {saved} {sticker} and {n_manual} hand-entered {entered}"
         if not_written:
-            text += f"; {not_written} circle(s) not written (Markers table, Status)"
+            action = "circle needs" if not_written == 1 else "circles need"
+            text += f" · {not_written} {action} attention (Markers › Status)"
         return text
 
     def edit_changed(self, change) -> None:

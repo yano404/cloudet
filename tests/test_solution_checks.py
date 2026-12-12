@@ -58,6 +58,16 @@ def test_check_discloses_approximate_probabilities(checked_saved_run):
 
 
 @pytest.mark.rendering
+def test_check_completion_summarizes_observations_in_the_status(checked_saved_run):
+    window, *_ = checked_saved_run
+    bar = window.statusBar()
+
+    assert "look wrong (p < " in bar.currentMessage()
+    assert "leave_one_out" in bar.toolTip()
+    assert "leave_one_out" not in bar.currentMessage()
+
+
+@pytest.mark.rendering
 def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project):
     from cloudet.data.checks import leave_one_out_path
     from cloudet.data.registration_files import load_registration
