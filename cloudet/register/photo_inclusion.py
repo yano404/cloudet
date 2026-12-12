@@ -2,12 +2,9 @@
 
 from dataclasses import dataclass, replace
 
-from cloudet.data.files import project_writer
-from cloudet.data.photo_edits import set_point_use
-from cloudet.data.photo_matches import load_matches, matches_path, save_matches
-from cloudet.data.photogrammetry import photogrammetry_path
-from cloudet.data.project_updates import project_update
-from cloudet.register.matching import change_match
+from functools import partial
+
+from cloudet.register.matching import change_match, publish_pair_edit
 
 
 @dataclass(frozen=True)
@@ -26,34 +23,32 @@ class PhotoExclusion:
 
     def undo(self, root):
         """Restore only the points and pairs belonging to this edit."""
-        with project_writer(root):
-            matches = load_matches(root)
+        def restore(matches):
             current = _selected_pairs(matches, self.saved)
             if current != self.pairs_after:
                 raise ValueError("The selected sticker pairs changed after this edit.")
-            revised = _restore_pairs(matches, self.pairs_before, self.pairs_after)
-            paths = (photogrammetry_path(root), matches_path(root)) if revised is not matches else (photogrammetry_path(root),)
-            with project_update(root, paths):
-                set_point_use(root, {name: point.use for name, point in self.previous.items()}, expected_points=self.saved)
-                if revised is not matches:
-                    save_matches(root, revised)
+            return _restore_pairs(matches, self.pairs_before, self.pairs_after)
+
+        publish_pair_edit(root, restore, photo_use={name: point.use for name, point in self.previous.items()},
+                          expected_points=self.saved)
 
 
 def exclude_points_and_pairs(root, names, *, expected_version):
     """Publish the exclusion as one edit and retain its inverse."""
-    with project_writer(root):
-        matches = load_matches(root)
-        revised = matches
-        for pair in _selected_pairs(matches, names):
-            if not pair.excluded:
-                revised = change_match(revised, "exclude", pair.photo, marker=pair.marker,
-                                       reason="Photogrammetry point left out")
-        paths = (photogrammetry_path(root), matches_path(root)) if revised is not matches else (photogrammetry_path(root),)
-        with project_update(root, paths):
-            previous, saved = set_point_use(root, dict.fromkeys(names, False), expected_version=expected_version)
-            if revised is not matches:
-                save_matches(root, revised)
-        return PhotoExclusion(previous, saved, _selected_pairs(matches, names), _selected_pairs(revised, names))
+    photo_use = dict.fromkeys(names, False)
+    edit = publish_pair_edit(root, partial(_exclude_pairs, photo_use), photo_use=photo_use,
+                             expected_photo_version=expected_version)
+    return PhotoExclusion(edit.previous_points, edit.points, _selected_pairs(edit.previous_matches, photo_use),
+                          _selected_pairs(edit.matches, photo_use))
+
+
+def _exclude_pairs(names, matches):
+    revised = matches
+    for pair in _selected_pairs(matches, names):
+        if not pair.excluded:
+            revised = change_match(revised, "exclude", pair.photo, marker=pair.marker,
+                                   reason="Photogrammetry point left out")
+    return revised
 
 
 def _selected_pairs(matches, names):

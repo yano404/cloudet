@@ -132,3 +132,43 @@ def test_undo_of_first_matching_removes_the_matches(tmp_path, monkeypatch):
     rematch_project(tmp_path, RegistrationParams()).undo(tmp_path)
 
     assert load_matches(tmp_path) is None
+
+
+@pytest.fixture
+def saved_pairs(tmp_path):
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+
+    position = (0., 0., 0.)
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("P1", position)]))
+    save_markers(tmp_path, MarkerSet([Observation("left", "S1", position, kind="sticker",
+                                                 normal=(0., 0., 1.), offset_mm=0., face_xyz=position)]))
+    save_matches(tmp_path, MatchResult(Similarity(np.eye(3), np.zeros(3)), [MatchPair("P1", "S1", position, 0.)], 2.))
+    return tmp_path
+
+
+def test_cannot_resume_a_pair_after_its_photo_point_moved(saved_pairs):
+    from cloudet.data.photo_matches import matches_path
+    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+    from cloudet.register.use_switch import set_use
+
+    key = ("photo", "P1")
+    set_use(saved_pairs, key, False)
+    save_photogrammetry(saved_pairs, PhotoSet([PhotoPoint("P1", (1., 0., 0.))]))
+    path = matches_path(saved_pairs)
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError, match="not the point it was matched for"):
+        set_use(saved_pairs, key, True)
+
+    assert path.read_bytes() == before
+
+
+def test_a_pair_with_unchanged_inputs_can_be_resumed(saved_pairs):
+    from cloudet.register.use_switch import set_use
+
+    key = ("photo", "P1")
+    set_use(saved_pairs, key, False)
+    set_use(saved_pairs, key, True)
+
+    assert [pair.photo for pair in load_matches(saved_pairs).used_pairs()] == ["P1"]

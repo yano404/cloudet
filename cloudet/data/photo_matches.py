@@ -172,27 +172,30 @@ def load_matches(root: str | Path) -> MatchResult | None:
         raise ValueError(f"{path}: {e}") from None
 
 
+def pair_input_problem(pair, point, usable_stickers) -> str | None:
+    """Explain why the saved link no longer identifies a usable measurement."""
+    if point is None:
+        return f"point {pair.photo} is not in photogrammetry.json"
+    if not point.use:
+        return f"point {pair.photo} is not used"
+    if pair.photo_xyz is not None and np.max(np.abs(np.asarray(point.xyz) - pair.photo_xyz)) > PHOTO_SAME_POINT_MM:
+        return f"point {pair.photo} is not the point it was matched for"
+    if pair.marker not in usable_stickers:
+        return f"sticker {pair.marker} is not a used sticker of markers.json"
+    return None
+
+
 def checked_pairs(points: PhotoSet, matches: MatchResult, markers) -> list[tuple[PhotoPoint, str, str]]:
-    """``(point, sticker, point name)`` of every used pair, checked against
-    the points and stickers as they are now. A pair whose point is gone, not
-    used or not where it was matched (re-imported, renumbered), or whose
-    sticker is no longer a used sticker, raises ValueError (Match again):
-    every reader of the matches goes through this, so none uses pairs that
-    now mean other points."""
-    stickers = set() if markers is None else {o.marker for o in markers.used() if o.kind == "sticker"}
+    """Resolve used pairs to current measurements; refuse a pair whose inputs changed."""
+    stickers = set() if markers is None else {row.marker for row in markers.used() if row.kind == "sticker"}
     rows, problems = [], []
-    for p in matches.used_pairs():
-        pt = points.get(p.photo)
-        if pt is None:
-            problems.append(f"{p.photo}–{p.marker}: point {p.photo} is not in photogrammetry.json")
-        elif not pt.use:
-            problems.append(f"{p.photo}–{p.marker}: point {p.photo} is not used")
-        elif p.photo_xyz is not None and np.max(np.abs(np.asarray(pt.xyz) - p.photo_xyz)) > PHOTO_SAME_POINT_MM:
-            problems.append(f"{p.photo}–{p.marker}: point {p.photo} is not the point it was matched for")
-        elif p.marker not in stickers:
-            problems.append(f"{p.photo}–{p.marker}: sticker {p.marker} is not a used sticker of markers.json")
+    for pair in matches.used_pairs():
+        point = points.get(pair.photo)
+        problem = pair_input_problem(pair, point, stickers)
+        if problem is None:
+            rows.append((point, pair.marker, pair.photo))
         else:
-            rows.append((pt, p.marker, p.photo))
+            problems.append(f"{pair.photo}–{pair.marker}: {problem}")
     if problems:
         raise ValueError(
             f"the photogrammetry matches no longer fit the points or the stickers ({len(problems)} pair(s): "
