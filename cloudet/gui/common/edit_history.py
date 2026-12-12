@@ -44,9 +44,8 @@ class EditHistory:
 
     def undo(self, entry: UndoRecord | None = None) -> None:
         """Reverse the chosen edit and retire its command once restored."""
-        if not self.entries:
-            return
-        entry = self.entries[-1] if entry is None else entry
+        if entry is None:
+            entry = self._latest_available()
         if entry not in self.entries:
             return
         window = self.window
@@ -65,6 +64,15 @@ class EditHistory:
             self._restored(entry)
             if entry.after_restore is not None:
                 entry.after_restore(result, workspace)
+
+    def _latest_available(self):
+        # A deleted plane or a replacement fit may have retired a region edit.
+        while self.entries:
+            entry = self.entries[-1]
+            if entry.applicable is None or entry.applicable():
+                return entry
+            self._restored(entry)
+        return None
 
     def _restore_steps(self, entry, workspace):
         try:

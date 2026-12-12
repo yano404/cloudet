@@ -294,6 +294,29 @@ def test_edit_menu_undo_restores_the_region_fit(mark_window, face_after_region_r
 
 
 @pytest.mark.rendering
+def test_edit_menu_skips_the_region_fit_of_a_deleted_plane(qtbot, mark_window, face_with_selected_region):
+    from test_mark_behavior import tree_row
+
+    face = face_with_selected_region
+    page = mark_window.mark_page
+    model = mark_window.project_state.mark
+    fitted = page.edits.active_plane_id
+    other = model.add_plane(model.plane(fitted).indices, name="Side")
+    tree_row(page.browser.tree, ("plane", other)).setText(0, "Side renamed")
+    wait_for_result(qtbot, lambda: model.plane(other).name == "Side renamed")
+    model.select(fitted)
+    wait_for_result(qtbot, lambda: face.region_indices() is not None)
+    face.uv_refit_btn.click()
+    wait_for_result(qtbot, lambda: not mark_window.job_queue.sequence.busy)
+    assert "selection_refit" in face.active_plane_entry()["reasons"]
+
+    page.browser.plane_tree.delete_planes([fitted])
+    mark_window.edit_history.action.trigger()
+
+    assert model.plane(other).name == "Side"
+
+
+@pytest.mark.rendering
 def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, photo_window, qapp):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
