@@ -11,7 +11,7 @@ from cloudet.data.object_storage import objects_version
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION
 from cloudet.gui.common.catalogue_edits import RestoredCatalogue
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobPurpose
 from cloudet.gui.common.scene_content import PickTarget, Stroke
 from cloudet.gui.measure.inspection_panel import InspectionPanel, issue_detail
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
@@ -65,7 +65,7 @@ class InspectionOperations:
             ("build", "Go to Build", lambda: page.choose_stage(MeasureStage.BUILD)),
         ))
         self.reads = self.window.job_queue.latest(
-            JobPurpose.PROJECT_RECORDS, self._calculate, self._adopt, current=self._current,
+            JobPurpose.REQUEST, self._calculate, self._adopt, access=JobAccess.PROJECT_RECORDS, current=self._current,
             label=lambda _request: "Inspecting the measured faces",
         )
 

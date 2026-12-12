@@ -2,6 +2,8 @@
 
 from functools import partial
 
+from cloudet.data.files import project_writer
+from cloudet.data.settings import load_settings
 from cloudet.register import object_edits
 from cloudet.register.matching import rematch_project
 from cloudet.register.object_undo import reversible_object_edit
@@ -52,14 +54,18 @@ class ObjectActions:
     def match(self) -> None:
         self.window.files.require_editable()
 
-        self.window.status_now("Matching photogrammetry points to stickers …", workspace="register")
-        self.window.files.refresh_from_disk(precheck=False)
-        view = self.window.project_state.view
+        title = "Matching photogrammetry points to stickers …"
+        self.window.status_now(title, workspace="register")
+        root = self.window.project_state.view.root
+        self.window.run_steps(title, self._match_steps(root), workspace="register")
+
+    def _match_steps(self, root):
         try:
-            edit = rematch_project(view.root, view.settings.registration, near_mm=view.settings.rules.photo_near_mm)
-        except (OSError, ValueError) as e:
-            raise UserError(f"not matched: {e}") from e
-        self.window.edit_history.remember("Match to stickers", view.root, partial(self._undo_matching, view.root, edit))
+            edit = yield partial(_match_current_inputs, root)
+        except (OSError, ValueError) as error:
+            self.window.status(f"Points could not be matched: {error}", workspace="register")
+            return
+        self.window.edit_history.remember("Match to stickers", root, partial(self._undo_matching, root, edit))
         result = edit.after
         self.after_stickers_saved(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
                                f"{len(result.unmatched_photo)} without a counterpart · Undo")
@@ -67,3 +73,10 @@ class ObjectActions:
     def _undo_matching(self, root, edit):
         edit.undo(root)
         self.after_stickers_saved("Sticker matching undone.")
+
+
+
+def _match_current_inputs(root):
+    with project_writer(root):
+        settings = load_settings(root)
+        return rematch_project(root, settings.registration, near_mm=settings.rules.photo_near_mm)

@@ -205,7 +205,7 @@ def test_comparison_scan_changes_leave_the_positions_scene_alone(comparison_wind
 
 
 @pytest.mark.rendering
-def test_choosing_a_solution_for_measure_saves_the_previous_one(comparison_window, saved_alternatives):
+def test_choosing_a_solution_for_measure_saves_the_previous_one(comparison_window, saved_alternatives, qtbot):
     window = comparison_window
     root = window.project_state.view.root
     saved = saved_alternatives
@@ -214,6 +214,7 @@ def test_choosing_a_solution_for_measure_saves_the_previous_one(comparison_windo
     asked = []
     window.dialogs.run = lambda dialog: asked.append(dialog) or QDialog.Accepted
     solutions.radios[saved.without_overlap].click()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
     assert not asked
     kept = load_registration(root, saved.without_overlap)
     assert load_registration(root)["adjustment_id"] == kept["adjustment_id"]
@@ -224,15 +225,17 @@ def test_choosing_a_solution_for_measure_saves_the_previous_one(comparison_windo
     assert "Measure uses: <b>no a–c" in window.solution_label.text()
     assert solutions.radios[saved.without_overlap].isChecked() and not solutions.radios[saved.base].isChecked()
     solutions.radios[saved.base].click()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
     assert not asked and measure_solution(root) == saved.base
 
 
 @pytest.mark.rendering
-def test_one_selected_solution_is_compared_with_the_active_one(comparison_window, saved_alternatives):
+def test_one_selected_solution_is_compared_with_the_active_one(comparison_window, saved_alternatives, qtbot):
     saved = saved_alternatives
     solutions = comparison_window.register_panes.solutions_tab
     comparison_window.register_panes.tabs.setCurrentWidget(solutions.page)
     solutions.radios[saved.base].click()
+    wait_for_result(qtbot, lambda: not comparison_window.job_queue.sequence.busy)
     _choose_solutions(comparison_window, saved.without_overlap)
     solutions.tree.setCurrentItem(solutions.items[saved.without_overlap])
     assert comparison_window.registration.compare_pair() == (saved.base, saved.without_overlap)

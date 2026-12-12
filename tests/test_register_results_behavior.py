@@ -253,10 +253,11 @@ def test_review_result_from_a_replaced_solution_is_discarded(qtbot, saved_soluti
         qtbot.waitUntil(started.is_set)
         tab(window.register_panes.tabs, "Solutions")
         window.register_panes.solutions_tab.radios[cones].click()
-        select_overlap(window)
-        wait_for_result(qtbot, lambda: not (window.job_queue.active.keys() - {JobName.REVIEW}))
+        assert window.job_queue.sequence.busy
     finally:
         release.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    select_overlap(window)
     wait_for_result(qtbot, lambda: not window.job_queue.active)
 
     assert window.register_panes.face_review.review.face is None

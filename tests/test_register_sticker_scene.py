@@ -202,3 +202,32 @@ def test_the_photo_card_reports_the_current_distance(face_view):
     browser.tree.setCurrentItem(browser.items["photo", "P1", "S1"])
 
     assert "2.84 mm" in window.register_panes.card.text()
+
+
+def test_matching_runs_off_the_window_thread(qtbot, face_view, monkeypatch):
+    from threading import Event, get_ident
+
+    from cloudet.gui.register import object_actions
+    from cloudet.register.matching import StickerMatchEdit
+
+    window, browser = face_view
+    main_thread = get_ident()
+    began, release = Event(), Event()
+    calls = []
+
+    def match(root):
+        calls.append(get_ident())
+        began.set()
+        assert release.wait(10)
+        matches = load_matches(root)
+        return StickerMatchEdit(matches, matches)
+
+    monkeypatch.setattr(object_actions, "_match_current_inputs", match)
+    try:
+        browser.match()
+        wait_for_result(qtbot, began.is_set)
+        assert "Matching photogrammetry points to stickers" in window.statusBar().currentMessage()
+        assert calls[0] != main_thread
+    finally:
+        release.set()
+    wait_for_result(qtbot, lambda: "points matched" in window.statusBar().currentMessage())

@@ -249,16 +249,40 @@ def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
 
 
 @pytest.mark.rendering
-def test_closing_during_adjust_waits_for_it(qtbot, qapp, project):
-    from cloudet.gui.window import ProjectWindow
+def test_closing_during_adjust_waits_for_it(qtbot, qapp, project, monkeypatch):
+    from threading import Event
 
-    w = ProjectWindow(project)
-    w.actions.raise_errors = True
-    wait_for_result(qtbot, lambda: not w.job_queue.active and w.register_panes.precheck.result is not None, timeout=60_000)
-    w.registration.adjust()
-    job = w.job_queue.active[JobName.ADJUST]
-    w.close()  # asks it to stop and waits: no thread destroyed while running
-    assert job.isFinished() and w.project_state.view.pending is None  # its result is not wanted any more
+    from cloudet.gui.window import ProjectWindow
+    from cloudet.register import results
+
+    started, released = Event(), Event()
+    calculate = results.adjustment_with_inputs
+
+    def delayed(*args, **kwargs):
+        started.set()
+        assert released.wait(10)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(results, "adjustment_with_inputs", delayed)
+    window = ProjectWindow(project)
+    window.actions.raise_errors = True
+    wait_for_result(qtbot, lambda: not window.job_queue.active and window.register_panes.precheck.result is not None)
+    window.registration.adjust()
+    job = window.job_queue.active[JobName.ADJUST]
+    stop = job.stop
+
+    def stop_and_release():
+        stop()
+        released.set()
+
+    monkeypatch.setattr(job, "stop", stop_and_release)
+    try:
+        wait_for_result(qtbot, started.is_set, timeout=5_000)
+        assert window.close()
+    finally:
+        released.set()
+
+    assert job.isFinished() and window.project_state.view.pending is None
 
 
 def test_findings_list_the_single_tests_by_p():

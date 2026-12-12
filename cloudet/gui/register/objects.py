@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.se3 import transform_point
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobPurpose
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.scene_content import (
     CameraFit, LabelledPoint, SceneContent, Stroke,
@@ -117,7 +117,7 @@ class ObjectsTab(ObjectActions):
         self._loaded = None
         self._cached = None
         self.reads = window.job_queue.latest(
-            JobPurpose.REQUEST, self._read_objects, self._apply_objects,
+            JobPurpose.REQUEST, self._read_objects, self._apply_objects, access=JobAccess.PROJECT_RECORDS,
             current=lambda _: window.workspace == "register", remember=self._remember_objects, report_as="objects",
         )
         self._completion = None

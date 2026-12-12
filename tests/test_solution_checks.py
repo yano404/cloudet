@@ -77,6 +77,7 @@ def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project)
     previous = adjust_and_save(adjusted, qtbot, "Previous")
     checked = adjust_and_save(adjusted, qtbot, "Checked")
     adjusted.register_panes.solutions_tab.radios[checked].click()
+    wait_for_result(qtbot, lambda: not adjusted.job_queue.sequence.busy)
     adjusted.close()
     assert main(["register", str(project), "--check"]) == 0
 
@@ -100,9 +101,11 @@ def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project)
         solutions = window.register_panes.solutions_tab
         window.register_panes.tabs.setCurrentWidget(solutions.page)
         solutions.radios[previous].click()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
         assert path.read_bytes() == saved
         assert not exact_tooltips()
         solutions.radios[checked].click()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
         assert path.read_bytes() == saved
         assert exact_tooltips()
     finally:

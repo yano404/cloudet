@@ -10,7 +10,7 @@ from PySide6.QtCore import Signal
 
 from .workers import ComputeWorker
 
-__all__ = ["Job", "JobContext", "JobName", "JobPurpose"]
+__all__ = ["Job", "JobAccess", "JobContext", "JobName", "JobPurpose"]
 
 
 class JobName(str, Enum):
@@ -31,7 +31,6 @@ class JobPurpose(Enum):
     """Describe what a finished computation supplies to the window."""
 
     REQUEST = auto()
-    PROJECT_RECORDS = auto()
     OPERATION_STEP = auto()
     PICK_INDEX = auto()
     DISPLAY_POINTS = auto()
@@ -39,6 +38,13 @@ class JobPurpose(Enum):
     MERGE_PREVIEW = auto()
     FACE_MAP = auto()
     FACE_REGION = auto()
+
+
+class JobAccess(Enum):
+    """Whether the computation must run in order with other project record access."""
+
+    INDEPENDENT = auto()
+    PROJECT_RECORDS = auto()
 
 
 @dataclass(frozen=True)

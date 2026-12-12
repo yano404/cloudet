@@ -5,7 +5,7 @@ from functools import partial
 from PySide6.QtCore import QObject, Qt, Signal
 
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobPurpose
 from cloudet.gui.common.work_activity import ProgressLabels
 from cloudet.measure.face_guides import FaceGuides, read_face_guides
 from cloudet.measure.find_faces import find_faces
@@ -29,11 +29,11 @@ class FaceSearch(QObject):
         self.fitting.connect(self._show_fitting, Qt.QueuedConnection)
         queue = self.window.job_queue
         self.reads = queue.latest(
-            JobPurpose.PROJECT_RECORDS, lambda inputs: lambda _job: read_face_guides(inputs.selection[0]),
-            self._show_guides, current=lambda inputs: self.window.project_state.accepts(inputs),
+            JobPurpose.REQUEST, lambda inputs: lambda _job: read_face_guides(inputs.selection[0]),
+            self._show_guides, access=JobAccess.PROJECT_RECORDS, current=lambda inputs: self.window.project_state.accepts(inputs),
         )
         self.work = queue.latest(
-            JobPurpose.PROJECT_RECORDS, self._search, self._done,
+            JobPurpose.REQUEST, self._search, self._done, access=JobAccess.PROJECT_RECORDS,
             current=lambda inputs: self.window.project_state.accepts(inputs),
             finished=self._finished, label=lambda _inputs: "Finding faces",
             progress_labels=lambda _inputs: ProgressLabels("", "faces", "finishing…"),

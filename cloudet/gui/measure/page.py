@@ -11,7 +11,7 @@ from cloudet.data.object_storage import load_object_listing, objects_version, va
 from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.frame import PANE_TITLES
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobPurpose
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
 from cloudet.gui.measure.build_operations import BuildOperations
@@ -63,13 +63,13 @@ class MeasurePage(QWidget):
         self.browser.mount_inspection(self.inspection.panel)
         queue = window.job_queue
         self.object_reads = queue.latest(
-            JobPurpose.PROJECT_RECORDS, lambda request: lambda _job: load_object_listing(request.selection[0]),
-            self._show_object_listing, current=self._objects_current,
+            JobPurpose.REQUEST, lambda request: lambda _job: load_object_listing(request.selection[0]),
+            self._show_object_listing, access=JobAccess.PROJECT_RECORDS, current=self._objects_current,
         )
         self.attachment_reads = queue.latest(
-            JobPurpose.PROJECT_RECORDS, lambda request: lambda job: validate_object_attachments(
+            JobPurpose.REQUEST, lambda request: lambda job: validate_object_attachments(
                 request.selection[0], cancelled=job.cancelled),
-            self._attachments_read, current=self._objects_current,
+            self._attachments_read, access=JobAccess.PROJECT_RECORDS, current=self._objects_current,
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

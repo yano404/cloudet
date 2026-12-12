@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QStatusBar, QWidget
 
 from cloudet.gui.project_state import ProjectState
 from cloudet.gui.common.job_queue import JobQueue
-from cloudet.gui.common.jobs import JobName, JobPurpose
+from cloudet.gui.common.jobs import JobAccess, JobName, JobPurpose
 from cloudet.gui.common.messages import WindowStatus
 
 
@@ -341,3 +341,30 @@ def test_closed_lane_ignores_a_late_request(work):
 
     assert calls == []
     assert lane.wanted is None
+
+
+
+def test_a_record_read_and_an_edit_step_run_in_request_order(work, qtbot):
+    queue, _, _ = work
+    reading, release = Event(), Event()
+    steps = []
+
+    def read(_job):
+        steps.append("read")
+        reading.set()
+        assert release.wait(10)
+
+    def save():
+        yield lambda: steps.append("save")
+
+    lane = queue.latest(JobPurpose.FACE_MAP, lambda _inputs: read, lambda *_: None, access=JobAccess.PROJECT_RECORDS)
+    lane.request("face")
+    try:
+        qtbot.waitUntil(reading.is_set)
+        queue.sequence.start("Save", save(), snapshot=lambda: (), apply=lambda done: done())
+        assert steps == ["read"]
+    finally:
+        release.set()
+
+    qtbot.waitUntil(lambda: not queue.sequence.busy, timeout=5_000)
+    assert steps == ["read", "save"]

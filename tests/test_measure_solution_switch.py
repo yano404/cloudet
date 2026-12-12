@@ -41,16 +41,21 @@ def measured(tmp_path, qtbot):
         yield window, tmp_path, saved
 
 
-def _choose(window, solution):
+def _begin_switch(window, solution):
     window.set_workspace("register")
     solutions = window.register_panes.solutions_tab
     window.register_panes.tabs.setCurrentWidget(solutions.page)
     solutions.radios[solution].click()
+
+
+def _choose(window, qtbot, solution):
+    _begin_switch(window, solution)
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.set_workspace("measure")
 
 
 def _select(window, qtbot, solution, identity):
-    _choose(window, solution)
+    _choose(window, qtbot, solution)
     page = window.measure_page
     qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == identity,
                     timeout=15_000)
@@ -123,7 +128,7 @@ def test_failed_switch_can_recalculate_from_try_again(measured, qtbot, monkeypat
         return original(*args, **kwargs)
 
     monkeypatch.setattr(face_details, "refit_after_switch", calculate)
-    _choose(window, "s0002")
+    _choose(window, qtbot, "s0002")
     page = window.measure_page
     qtbot.waitUntil(page.retry_solution.isVisible)
 
@@ -150,6 +155,7 @@ def test_previous_width_stays_visible_until_the_new_fit_is_ready(measured, qtbot
         panes = window.register_panes
         panes.tabs.setCurrentWidget(panes.solutions_tab.page)
         panes.solutions_tab.radios["s0002"].click()
+        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
         window.set_workspace("measure")
         qtbot.waitUntil(begin.is_set)
         assert page.assembly.retained
@@ -202,11 +208,14 @@ def test_a_second_switch_uses_the_last_displayed_result(measured, qtbot, monkeyp
 
     monkeypatch.setattr(face_details, "refit_after_switch", hold_second)
     try:
-        _choose(window, "s0002")
+        _choose(window, qtbot, "s0002")
         qtbot.waitUntil(started.is_set)
-        _choose(window, "s0003")
+        _begin_switch(window, "s0003")
+        assert window.job_queue.sequence.busy
     finally:
         release.set()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+    window.set_workspace("measure")
     qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "third")
     page.choose_stage(MeasureStage.BUILD)
     comparison = page.assembly.build.comparison

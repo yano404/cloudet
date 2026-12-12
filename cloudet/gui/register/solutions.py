@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.data.files import project_writer
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.solutions import load_solutions
 from cloudet.gui.common.errors import UserError
@@ -355,15 +356,29 @@ class SolutionsTab:
         if sid == ACTIVE_SOLUTION:
             raise UserError("the solution in use is in use already")
         now = solution_store.solution_label(self.used, self.names) if self.used is not None else "none"
-        try:
-            solution_store.use_in_measure(root, sid)
-        except (OSError, ValueError) as e:
-            self.refresh()
-            raise UserError(f"not changed: {e}") from e
         chosen = solution_store.solution_label(sid, self.names)
         kept = "" if self.used is None else f' "{now}" was kept.'
-        self.window.status(f'Measure now uses "{chosen}".{kept}',
-                           workspace="register", details="The active result is in registration/transforms.json. "
+        title = f'Choosing "{chosen}" for Measure …'
+        self.window.status_now(title, workspace="register")
+        read = self.window.files.prepare_registration_read()
+        self.window.run_steps(title, self._switch_steps(root, sid, read, f'Measure now uses "{chosen}".{kept}'),
+                              workspace="register")
+
+    def _switch_steps(self, root, identity, read, message):
+        try:
+            registration = yield partial(_switch_registration, root, identity, read)
+        except (OSError, ValueError) as error:
+            self.refresh()
+            self.window.status(f"Solution could not be changed: {error}", workspace="register")
+            return
+        self.window.files.publish_registration(registration)
+        self.window.status(message, workspace="register", details="The active result is in registration/transforms.json. "
                            "The previous result is kept in Solutions and registration/previous/.")
-        self.window.files.reload_registration()
         self.refresh()
+
+
+
+def _switch_registration(root, identity, read):
+    with project_writer(root):
+        solution_store.use_in_measure(root, identity)
+        return read()

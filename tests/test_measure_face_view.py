@@ -283,9 +283,11 @@ def test_a_delayed_fit_does_not_replace_the_new_solution(tmp_path, qtbot, monkey
             solutions = window.register_panes.solutions_tab
             window.register_panes.tabs.setCurrentWidget(solutions.page)
             solutions.radios["s0001"].click()
-            window.set_workspace("measure")
+            assert window.job_queue.sequence.busy
         finally:
             release.set()
+        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+        window.set_workspace("measure")
         details = window.measure_page.faces
         qtbot.waitUntil(lambda: details.record is not None and not window.job_queue.sequence.busy)
 

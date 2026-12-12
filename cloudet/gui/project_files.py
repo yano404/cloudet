@@ -7,15 +7,11 @@ from functools import partial
 from pathlib import Path
 from zipfile import BadZipFile
 
-import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
-from cloudet.data import registration_files
 from cloudet.data.previous_mark_records import MarkConversionRequired, require_mark_planes
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, transforms_path
-from cloudet.data.files import FileVersion
-from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot
 from cloudet.data.position_migration import load_position_catalog
 from cloudet.data.project_updates import InterruptedProjectUpdate
 from cloudet.data.references import load_references
@@ -30,6 +26,7 @@ from cloudet.register.tables import with_exact
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
+from cloudet.gui.registration_read import read_registration_view
 
 
 class ProjectFiles:
@@ -41,7 +38,7 @@ class ProjectFiles:
         self.presence = ProjectPresence()
         self._display_records = {}
         self._read_problems = {}
-        self._covariance_version = None
+        self._covariance = None
 
     def open_project(self, project_dir) -> bool:
         """Read or recover the project before publishing the open document."""
@@ -138,44 +135,28 @@ class ProjectFiles:
         if precheck and self.window.register_panes.precheck.stale():
             self.window.register_panes.precheck.after_reload()
 
-    def reload_registration(self, **values) -> None:
-        """Publish the registration in use and any related project changes."""
-
+    def prepare_registration_read(self, *, scans=None):
+        """Capture the inputs for reading the active pose on the record queue."""
         view = self.state.view
+        return partial(read_registration_view, view.root, view.scans if scans is None else scans, self._covariance)
 
-        def read_poses():
-            registration = registration_files.load_registration(view.root)
-            return registration, active_adjustment_id(view.root, registration, values.get("scans", view.scans))
-
-        registration, identity = self.read_for_view("transforms.json", read_poses, default=(None, None))
-        doc = registration or {}
-        self._check_covariance(view.root, doc, identity)
-        transforms = {scan: np.asarray(matrix, float) for scan, matrix in (doc.get("transforms") or {}).items()}
-        previous = view.adjustment_id if identity != view.adjustment_id else view.previous_adjustment_id
-        self.state.update(registration=registration, transforms=transforms, adjustment_id=identity,
+    def publish_registration(self, result, **values):
+        """Adopt a validated registration, keeping the last pose on a failed read."""
+        view = self.state.view
+        self.note_read_problem("transforms.json", result.error)
+        if result.error is not None:
+            self.state.update(**values)
+            return
+        self._covariance = result.covariance
+        error = None if result.covariance is None else result.covariance.error
+        self.note_read_problem(covariance_path(view.root).name, error, blocks_adjust=False)
+        previous = view.adjustment_id if result.identity != view.adjustment_id else view.previous_adjustment_id
+        self.state.update(registration=result.document, transforms=result.transforms, adjustment_id=result.identity,
                           previous_adjustment_id=previous, **values)
 
-    def _check_covariance(self, root, registration, identity):
-
-        path = covariance_path(root)
-        if not registration or registration.get("converged") is False or not path.is_file():
-            self._covariance_version = None
-            self.note_read_problem(path.name, None)
-            return
-        try:
-            version = identity, FileVersion.from_stat(path.stat())
-        except OSError as error:
-            self._covariance_version = None
-            self.note_read_problem(path.name, error, blocks_adjust=False)
-            return
-        if version == self._covariance_version:
-            return
-        self._covariance_version = version
-
-        def validate():
-            read_pose_snapshot(root)
-
-        self.read_for_view(path.name, validate, blocks_adjust=False)
+    def reload_registration(self, **values) -> None:
+        """Publish the registration in use and any related project changes."""
+        self.publish_registration(self.prepare_registration_read(scans=values.get("scans"))(), **values)
 
     def shown_doc(self) -> tuple[dict | None, str]:
         """Return the displayed solution and the label used in the summary.

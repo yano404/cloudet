@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt
 
 from .errors import UserError, report_exception
 from .input_gate import InputGate
-from .jobs import Job, JobName, JobPurpose
+from .jobs import Job, JobAccess, JobName, JobPurpose
 from .one_at_a_time import OneAtATime
 from .work_activity import ProgressLabels, WorkActivity, computing_title
 from .work_sequence import WorkSequence
@@ -191,7 +191,7 @@ class JobQueue:
         self._edit_depth = 0
         self.activity = WorkActivity(parent)
         self.sequence = WorkSequence(parent, project, InputGate(parent, on_input_blocked),
-                                     partial(self.launch, JobPurpose.OPERATION_STEP), self.accepts,
+                                     partial(self.launch, JobPurpose.OPERATION_STEP, access=JobAccess.PROJECT_RECORDS), self.accepts,
                                      self.activity, status)
         self.sequence.finished.connect(self.flush)
 
@@ -207,7 +207,7 @@ class JobQueue:
     def _closed(self):
         return self._retired or self._window_closed()
 
-    def latest(self, purpose, calculate, adopt, *, current=None, began=None, discarded=None,
+    def latest(self, purpose, calculate, adopt, *, access=JobAccess.INDEPENDENT, current=None, began=None, discarded=None,
                remember=None, finished=None, report_as=None, label=None, retained=None, progress_labels=None):
         """Create a request lane with shared replacement, validation and delivery rules."""
         def start(inputs, compute, done):
@@ -216,7 +216,7 @@ class JobQueue:
                 return None
             title = label(inputs) if label is not None else None
             labels = progress_labels(inputs) if progress_labels is not None else None
-            return self.launch(purpose, compute, done, report_as=report_as, label=title, progress_labels=labels)
+            return self.launch(purpose, compute, done, access=access, report_as=report_as, label=title, progress_labels=labels)
 
         lane = JobRequests(
             start, lambda: self._project.project_generation,
@@ -236,7 +236,7 @@ class JobQueue:
         lane = self._named.get(name)
         if lane is None:
             lane = self.latest(
-                JobPurpose.REQUEST, lambda request: request.calculate, self._publish,
+                JobPurpose.REQUEST, lambda request: request.calculate, self._publish, access=JobAccess.PROJECT_RECORDS,
                 current=self._named_current, discarded=self._named_discarded,
                 finished=self._named_finished, report_as=rejection_label, label=lambda request: request.label,
                 retained=lambda request: request.saved,
@@ -289,7 +289,8 @@ class JobQueue:
             request.on_error(job.error)
         raise UserError(f"{request.error_label}: {job.error}") from job.error
 
-    def launch(self, purpose: JobPurpose, calculate, done, *, report_as=None, label=None, progress_labels=None):
+    def launch(self, purpose: JobPurpose, calculate, done, *, access=JobAccess.INDEPENDENT, report_as=None,
+               label=None, progress_labels=None):
         """Start a task and deliver its completion on the window's thread."""
         worker = Job(calculate, self._parent)
         token = self.activity.begin(label, progress_labels=progress_labels) if label is not None else None
@@ -299,7 +300,7 @@ class JobQueue:
             lambda: self._worker_finished(worker, partial(self._deliver_result, worker, done, report_as, token), purpose),
             Qt.QueuedConnection,
         )
-        if purpose is JobPurpose.PROJECT_RECORDS:
+        if access is JobAccess.PROJECT_RECORDS:
             self._project_workers.append(worker)
             if len(self._project_workers) == 1:
                 worker.start()
