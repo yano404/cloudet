@@ -4,21 +4,33 @@ import numpy as np
 import pytest
 from cloudet.core.picking import PickParams
 from cloudet.register.face_descriptions import words
-from cloudet.register.face_plot import legend_rows
+from cloudet.register.face_plot import legend_entries, legend_rows
 from cloudet.register.face_sampling import pick_face
 from cloudet.register.face_sections import point_section
 from face_gap_testbed import DOWN, NORTH, compare_to_reference, compare_two_scans, sample_plane, scene
 
 
-def test_parallel_tilt_and_step_come_back(scene):
-    S, s, face = scene
+def test_reference_face_uses_the_expected_axes(scene):
+    _, _, face = scene
     assert face.n == pytest.approx([0, 0, 1], abs=1e-4) and face.u == pytest.approx([1, 0, 0], abs=1e-4)
     assert face.n_points > 150_000 and len(face.bins_i) > 3000
+
+
+def test_parallel_faces_report_the_uniform_gap(scene):
+    S, s, face = scene
     par = compare_to_reference(face, S, s["par"], "par")
     assert par.summary["median_um"] == pytest.approx(400.0, abs=3.0) and par.summary["words"] == "in front (nearer)"
     assert par.summary["spread_um"] < 10.0
+
+
+def test_face_tilt_is_reported_about_the_expected_axis(scene):
+    S, s, face = scene
     tilt = compare_to_reference(face, S, s["tilt"], "tilt")
     assert tilt.summary["tilt_v_urad"] == pytest.approx(200.0, abs=5.0) and abs(tilt.summary["tilt_u_urad"]) < 5.0
+
+
+def test_section_shows_the_step_between_plateaus(scene):
+    S, s, face = scene
     step = compare_to_reference(face, S, s["step"], "step")
     sec = point_section(face, [step], along="u", at_mm=0.0)
     gs, gm = sec.smooth["step"]
@@ -26,24 +38,33 @@ def test_parallel_tilt_and_step_come_back(scene):
     assert np.nanmedian(gm[gs > 60]) == pytest.approx(400.0, abs=5.0)
 
 
-def test_a_scans_own_points_show_its_unevenness_and_the_legend_says_what_d_is():
-    """A scan's points keep its own unevenness (here a 150 µm bump on a part of the face) in its
-    section; the legend gives each scan's d (its height minus the other scans' median) with its bins,
-    and its one-to-one gaps on hovering."""
-    from cloudet.register.face_plot import legend_entries
-
+@pytest.fixture(scope="module")
+def compared_bump():
     rng = np.random.default_rng(16)
     S = sample_plane(rng, 200_000)
     bump = (S[:, 0] > 40) & (S[:, 0] < 80)
     S[bump, 2] += 0.15
     face = pick_face(S, np.arange(len(S)), [0, 0, 0], DOWN, NORTH, PickParams(), scan="S")
     s_gap, ref = compare_two_scans(face, S, S + [0, 0, 0.3], "s")
+    return face, s_gap, ref
+
+
+def test_section_keeps_the_scans_own_surface_bump(compared_bump):
+    face, _, ref = compared_bump
     sec = point_section(face, [ref], along="u", at_mm=0.0, band_mm=2.0)
     gs, gm = sec.smooth["S"]
     on, off = gm[(gs > 50) & (gs < 70)], gm[((gs > 20) & (gs < 35)) | ((gs > 85) & (gs < 100))]  # both sides
     assert np.nanmedian(on) - np.nanmedian(off) == pytest.approx(150.0, abs=10.0)
+
+
+def test_gaps_are_reciprocal_between_scans(compared_bump):
+    _, s_gap, ref = compared_bump
     assert s_gap.summary["median_um"] == pytest.approx(300.0, abs=5.0)
     assert ref.summary["median_um"] == pytest.approx(-300.0, abs=5.0)  # the same gap, seen from S
+
+
+def test_legend_explains_the_displayed_gap(compared_bump):
+    face, s_gap, ref = compared_bump
     rows = legend_rows(face, [ref, s_gap])
     assert rows[0][0] == "S" and "median of its gaps to the other scans" in rows[1][1] and "vs S +300 µm" in rows[1][1]
     entries, unseen = legend_entries(face, [ref, s_gap])
@@ -53,13 +74,22 @@ def test_a_scans_own_points_show_its_unevenness_and_the_legend_says_what_d_is():
     assert "vs S: +300 µm" in entries[1].detail and "minus the median of the other scans' heights" in entries[1].detail
 
 
-def test_the_camera_on_the_other_side_turns_the_sign_and_the_words(scene):
+@pytest.fixture(scope="module")
+def gaps_from_opposite_views(scene):
     S, s, face = scene
     below = pick_face(S, np.arange(len(S)), [0, 0, 0], -DOWN, NORTH, PickParams(), scan="S")
     assert below.n == pytest.approx([0, 0, -1], abs=1e-4)
-    a, b = compare_to_reference(face, S, s["par"], "par"), compare_to_reference(below, S, s["par"], "par")
-    assert b.summary["median_um"] == pytest.approx(-a.summary["median_um"], abs=1.0)
-    assert a.summary["words"] != b.summary["words"] and b.summary["words"] == words(-1.0)
+    return compare_to_reference(face, S, s["par"], "par"), compare_to_reference(below, S, s["par"], "par")
+
+
+def test_camera_direction_reverses_the_gap_sign(gaps_from_opposite_views):
+    above, below = gaps_from_opposite_views
+    assert below.summary["median_um"] == pytest.approx(-above.summary["median_um"], abs=1.0)
+
+
+def test_gap_description_follows_the_camera_direction(gaps_from_opposite_views):
+    above, below = gaps_from_opposite_views
+    assert above.summary["words"] != below.summary["words"] and below.summary["words"] == words(-1.0)
 
 
 def test_adding_a_scan_leaves_the_others_as_they_are(scene):
@@ -71,14 +101,26 @@ def test_adding_a_scan_leaves_the_others_as_they_are(scene):
         np.testing.assert_array_equal(one.smooth["par"][k], two.smooth["par"][k])
 
 
-def test_a_crossing_wall_is_not_counted_and_a_scan_off_the_face_says_so(scene):
+@pytest.fixture(scope="module")
+def clouds_near_and_away_from_the_face(scene):
     rng = np.random.default_rng(12)
-    S, s, face = scene
+    _, clouds, _ = scene
     wall = np.c_[rng.normal(0, 0.01, 150_000), rng.uniform(-150, 150, 150_000), rng.uniform(0, 100, 150_000)]
-    g = compare_to_reference(face, S, np.vstack([s["par"][::5], wall]), "w")
+    return np.vstack([clouds["par"][::5], wall]), sample_plane(rng, 1000, z=50.0)
+
+
+def test_crossing_wall_does_not_enter_the_face_gap(scene, clouds_near_and_away_from_the_face):
+    S, _, face = scene
+    crossing, _ = clouds_near_and_away_from_the_face
+    g = compare_to_reference(face, S, crossing, "w")
     near = g.has & (np.abs((face.bins_i + 0.5) * face.bin_mm) < 10)
     assert np.all(np.abs(g.d[near] * 1e3 - 400.0) < 30.0)
-    off = compare_to_reference(face, S, sample_plane(rng, 1000, z=50.0), "off")
+
+
+def test_scan_without_points_on_the_face_is_reported(scene, clouds_near_and_away_from_the_face):
+    S, _, face = scene
+    _, away = clouds_near_and_away_from_the_face
+    off = compare_to_reference(face, S, away, "off")
     assert off.summary["n_bins"] == 0 and off.summary["note"] == "this scan does not see this face"
 
 

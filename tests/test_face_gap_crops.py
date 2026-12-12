@@ -12,7 +12,9 @@ from cloudet.register.face_sampling import band_points, pick_face
 from face_gap_testbed import DOWN, NORTH, compare_two_scans, sample_plane, write_placed_clouds, provide_pose_snapshot
 
 
-def test_the_crop_reads_only_the_cube_and_keeps_vertex_numbers(tmp_path):
+@pytest.fixture(scope="module")
+def cube_sample(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("cube-sample")
     rng = np.random.default_rng(14)
     pts = rng.uniform(-3000, 3000, (400_000, 3))
     write_ply_xyz(tmp_path / "c.ply", pts)
@@ -21,10 +23,23 @@ def test_the_crop_reads_only_the_cube_and_keeps_vertex_numbers(tmp_path):
     c = read_crop(tmp_path / "c.ply", "s", T, [600.0, 0.0, 0.0], 1500.0)
     reg = pts + [100.0, 0.0, 0.0]
     want = np.flatnonzero(np.all(np.abs(reg - [600.0, 0.0, 0.0]) <= 750.0, axis=1))
+    return c, T, pts, reg, want
+
+
+def test_crop_keeps_the_original_vertex_numbers(cube_sample):
+    c, _, _, _, want = cube_sample
     np.testing.assert_array_equal(c.index, want)
+
+
+def test_crop_coordinates_match_the_file_in_both_frames(cube_sample):
+    c, T, pts, reg, want = cube_sample
     assert c.points.dtype == np.float32 and c.via == "file"
     np.testing.assert_allclose(c.exported(), pts[want], rtol=0, atol=1e-4)  # float32 about the centre: < 0.1 µm
     np.testing.assert_allclose(c.registered(T), reg[want], rtol=0, atol=1e-4)
+
+
+def test_crop_reports_which_registered_points_it_contains(cube_sample):
+    c, *_ = cube_sample
     assert c.holds([700.0, 100.0, 0.0]) and not c.holds([1000.0, 0.0, 0.0])
 
 
@@ -61,13 +76,13 @@ def test_the_block_cache_gives_the_same_crop_as_the_file(tmp_path):
         np.testing.assert_allclose(via_blocks.registered(T)[o], via_file.registered(T), rtol=0, atol=1e-4)
 
 
-def test_the_block_cache_is_stale_when_the_cloud_changes_and_a_stopped_build_leaves_nothing(tmp_path, monkeypatch):
+@pytest.fixture
+def changed_cached_cloud(tmp_path, monkeypatch):
     import os
     from types import SimpleNamespace
 
-    from cloudet.data.osfiles import list_dir
     from cloudet.data import cloud_identity
-    from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
+    from cloudet.data.block_cache import build_blocks
 
     rng = np.random.default_rng(32)
     path = tmp_path / "c.ply"
@@ -79,7 +94,21 @@ def test_the_block_cache_is_stale_when_the_cloud_changes_and_a_stopped_build_lea
         assert build_blocks(tmp_path, "s", path) is not None
     write_ply_xyz(path, rng.uniform(-500, 500, (50_000, 3)))  # the same size, the old mtime
     os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    return path
+
+
+def test_cache_detects_changed_points_with_the_old_mtime(tmp_path, changed_cached_cloud):
+    from cloudet.data.block_cache import load_blocks
+
+    path = changed_cached_cloud
     assert load_blocks(tmp_path, "s", path) is None
+
+
+@pytest.fixture
+def stopped_block_rebuild(tmp_path, changed_cached_cloud):
+    from cloudet.data.block_cache import build_blocks
+
+    path = changed_cached_cloud
     calls = []
 
     def stop():
@@ -87,16 +116,32 @@ def test_the_block_cache_is_stale_when_the_cloud_changes_and_a_stopped_build_lea
         return len(calls) > 3  # during the second pass
 
     assert build_blocks(tmp_path, "s", path, chunk=10_000, should_stop=stop) is None
+    return path
+
+
+def test_cancelled_block_build_leaves_no_staging_files(tmp_path, stopped_block_rebuild):
+    from cloudet.data.osfiles import list_dir
+    from cloudet.data.block_cache import blocks_dir, load_blocks
+
+    path = stopped_block_rebuild
     left = sorted(p.name for p in list_dir(blocks_dir(tmp_path, "s")))
     assert not any(n.endswith(".writing") for n in left), left
     assert load_blocks(tmp_path, "s", path) is None  # the old header still names the old cloud
+
+
+def test_rebuilding_the_cache_removes_earlier_block_data(tmp_path, stopped_block_rebuild):
+    from cloudet.data.osfiles import list_dir
+    from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
+
+    path = stopped_block_rebuild
     b = build_blocks(tmp_path, "s", path)
     assert b is not None and load_blocks(tmp_path, "s", path) is not None
     npy = [p.name for p in list_dir(blocks_dir(tmp_path, "s")) if p.name.endswith(".npy")]
     assert len(npy) == 2, npy  # the first build's data files went
 
 
-def test_the_cache_reuses_a_crop_and_drops_the_oldest(tmp_path, monkeypatch):
+@pytest.fixture
+def crop_cache_with_an_entry(tmp_path, monkeypatch):
     rng = np.random.default_rng(15)
     write_ply_xyz(tmp_path / "c.ply", rng.uniform(-3000, 3000, (200_000, 3)))
     import cloudet.register.face_crops as pd
@@ -104,6 +149,16 @@ def test_the_cache_reuses_a_crop_and_drops_the_oldest(tmp_path, monkeypatch):
     monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / "c.ply")
     cache = CropCache(max_points=5_000)
     a = cache.get(tmp_path, "s", np.eye(4), [0, 0, 0])
+    return cache, a
+
+
+def test_nearby_request_reuses_the_same_crop(tmp_path, crop_cache_with_an_entry):
+    cache, a = crop_cache_with_an_entry
+    assert cache.get(tmp_path, "s", np.eye(4), [100, 0, 0]) is a
+
+
+def test_cache_evicts_an_unused_crop_at_its_limit(tmp_path, crop_cache_with_an_entry):
+    cache, a = crop_cache_with_an_entry
     assert cache.get(tmp_path, "s", np.eye(4), [100, 0, 0]) is a
     cache.begin()  # a new computation: the first crop is no longer in use
     b = cache.get(tmp_path, "s", np.eye(4), [2000, 0, 0])
@@ -135,14 +190,25 @@ def test_crops_in_use_are_never_dropped(tmp_path, monkeypatch):
     assert reads == scans  # each read once
 
 
-def test_a_crop_is_reused_only_with_the_same_file_and_transform_and_holding_the_whole_face(tmp_path, monkeypatch):
+@pytest.fixture
+def cache_with_face_box(tmp_path, monkeypatch):
     cache, reads = _counting_cache(tmp_path, monkeypatch, ["s"], max_points=10_000_000)
     T = np.eye(4)
     left = cache.get(tmp_path, "s", T, [-370.0, 0, 0])  # left by an earlier pick
     face_box = (np.array([-705.0, -50, -3]), np.array([700.0, 50, 3]))
+    return cache, reads, T, left, face_box
+
+
+def test_cache_expands_the_crop_to_hold_the_whole_face(tmp_path, cache_with_face_box):
+    cache, reads, T, left, face_box = cache_with_face_box
     c = cache.get(tmp_path, "s", T, need=face_box)
     assert c is not left and c.covers(*face_box) and len(reads) == 2  # the old one does not hold the face
     assert cache.get(tmp_path, "s", T, need=face_box) is c and len(reads) == 2
+
+
+def test_alignment_change_requires_a_different_crop(tmp_path, cache_with_face_box):
+    cache, reads, T, _, face_box = cache_with_face_box
+    c = cache.get(tmp_path, "s", T, need=face_box)
     T2 = T.copy()
     T2[0, 3] = 0.5  # a new adjustment
     assert cache.get(tmp_path, "s", T2, need=face_box) is not c and len(reads) == 3
@@ -229,10 +295,9 @@ def test_the_face_slab_from_the_blocks_gives_the_gap_of_the_whole_crop(tmp_path,
     assert a.summary["median_um"] == pytest.approx(b.summary["median_um"], abs=1e-3)
 
 
-def test_a_build_sweeps_what_crashed_builds_left_and_stops_while_hashing(tmp_path):
-    from cloudet.data.osfiles import list_dir
-    from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
-
+@pytest.fixture
+def cloud_with_abandoned_blocks(tmp_path):
+    from cloudet.data.block_cache import blocks_dir
     rng = np.random.default_rng(36)
     path = tmp_path / "c.ply"
     write_ply_xyz(path, rng.uniform(-500, 500, (20_000, 3)))
@@ -242,16 +307,41 @@ def test_a_build_sweeps_what_crashed_builds_left_and_stops_while_hashing(tmp_pat
                  "xyz.78d9bb.npy", "index.78d9bb.npy"):  # a crashed build's temporaries and unnamed data
         (d / junk).write_bytes(b"x" * 100)
     (d / "._xyz.78d9bb.npy").write_bytes(b"x")  # the OS's AppleDouble file: not ours
+    return path, d
+
+
+def test_cancelling_during_hashing_leaves_no_index(tmp_path, cloud_with_abandoned_blocks):
+    from cloudet.data.block_cache import build_blocks
+
+    path, d = cloud_with_abandoned_blocks
     assert build_blocks(tmp_path, "s", path, should_stop=lambda: True) is None  # stopped in the hash
     assert not (d / "blocks.json").exists()
+
+
+@pytest.fixture
+def rebuilt_blocks(tmp_path, cloud_with_abandoned_blocks):
+    from cloudet.data.block_cache import build_blocks
+
+    path, d = cloud_with_abandoned_blocks
     b = build_blocks(tmp_path, "s", path)
+    return path, d, b
+
+
+def test_block_rebuild_removes_abandoned_cache_files(rebuilt_blocks):
+    from pathlib import Path
+    from cloudet.data.osfiles import list_dir
+
+    _, d, b = rebuilt_blocks
     # The build lock remains available to serialize later writers.
     names = sorted(p.name for p in list_dir(d) if p.name != ".building.lock")
-    from pathlib import Path
-
     assert names == sorted(["blocks.json", Path(b.xyz.filename).name, Path(b.index.filename).name]), names
     assert (d / "._xyz.78d9bb.npy").exists()
-    # read only: nothing written, not even the hash memo
+
+
+def test_reading_blocks_can_leave_the_digest_memo_unwritten(tmp_path, rebuilt_blocks):
+    from cloudet.data.block_cache import load_blocks
+
+    path, d, _ = rebuilt_blocks
     memo = d.parent / "cloud_identity.json"
     memo.unlink()
     assert load_blocks(tmp_path, "s", path, write_memo=False) is not None and not memo.exists()
