@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialog, QInputDialog, QListWidget
+from PySide6.QtWidgets import QComboBox, QDialog, QInputDialog, QListWidget
 
 from cloudet.data.object_storage import load_objects
 from cloudet.data.markers import load_markers, save_markers
@@ -75,7 +75,13 @@ def test_moves_existing_face_to_the_chosen_object(objects_window, monkeypatch):
     """RG-005: Move to object changes the face owner and preserves its assigned points."""
     window = objects_window
     choose_row(window, "Objects", ("face", "front"))
-    choose_text(monkeypatch, window, "Rail")
+
+    def choose_rail(dialog):
+        choices = dialog.findChild(QComboBox)
+        choices.setCurrentIndex(choices.findData("rail"))
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window.dialogs, "run", choose_rail)
     button(window, "Move to object…").click()
     saved = load_objects(window.project_state.view.root)
     assert saved.owner("front").id == "rail"

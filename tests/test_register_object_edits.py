@@ -11,6 +11,60 @@ from photo_testbed import make_photo_window
 from register_view_testbed import window
 
 
+def choose_object(dialog, identity):
+    """Select the visible object row with the requested saved ID."""
+    from PySide6.QtWidgets import QComboBox, QDialog
+
+    combo = dialog.findChild(QComboBox)
+    first = combo.findData("north")
+    second = combo.findData("south")
+    assert first >= 0 and second >= 0
+    assert combo.itemText(first) != combo.itemText(second)
+    combo.setCurrentIndex(combo.findData(identity))
+    return QDialog.Accepted
+
+
+@pytest.fixture
+def same_named_objects(window):
+    pane = window.register_panes.objects_tab
+    pane.edit("new object", "north", "North")
+    pane.edit("new object", "south", "South")
+    pane.edit("rename object", "south", "North")
+    return window
+
+
+@pytest.mark.rendering
+@pytest.mark.parametrize("identity", ["north", "south"])
+def test_new_face_uses_the_selected_object_id(same_named_objects, identity):
+    from PySide6.QtWidgets import QDialog, QInputDialog
+
+    window = same_named_objects
+
+    def answer(dialog):
+        if isinstance(dialog, QInputDialog):
+            dialog.setTextValue("End")
+            return QDialog.Accepted
+        return choose_object(dialog, identity)
+
+    window.dialogs.run = answer
+    face = window.register_panes.objects_tab.new_face()
+    assert load_objects(window.project_state.view.root).owner(face).id == identity
+
+
+@pytest.mark.rendering
+@pytest.mark.parametrize("identity", ["north", "south"])
+def test_move_face_uses_the_selected_object_id(same_named_objects, identity):
+    window = same_named_objects
+    pane = window.register_panes.objects_tab
+    pane.edit("new face", None, "Start")
+    face, = load_objects(window.project_state.view.root).unassigned
+    window.dialogs.run = lambda dialog: choose_object(dialog, identity)
+
+    pane.ask_move_face(face.id)
+
+    assert load_objects(window.project_state.view.root).owner(face.id).id == identity
+
+
 def accept_dialog(**values):
     """A run_dialog that fills a dialog and accepts it (QInputDialog: text / item)."""
     from PySide6.QtWidgets import QDialog, QInputDialog
@@ -44,7 +98,7 @@ def test_the_cones_are_the_last_section_of_the_objects_tree(qtbot, window, qapp)
 
 @pytest.mark.rendering
 def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window, qapp):
-    from PySide6.QtWidgets import QInputDialog
+    from PySide6.QtWidgets import QComboBox, QInputDialog
 
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
     from cloudet.data.settings import load_settings
@@ -61,8 +115,11 @@ def test_objects_are_created_from_the_names_and_edited_in_the_tab(qtbot, window,
     assert load_objects(w.project_state.view.root).object("Rail").name == "Rail"
 
     def answer_face(dlg):
-        assert isinstance(dlg, QInputDialog)
-        dlg.setTextValue("Rail (Rail)" if dlg.comboBoxItems() else "Rail bracket")
+        if isinstance(dlg, QInputDialog):
+            dlg.setTextValue("Rail bracket")
+        else:
+            choices = dlg.findChild(QComboBox)
+            choices.setCurrentIndex(choices.findData("Rail"))
         return 1
 
     w.name_rules.edit()

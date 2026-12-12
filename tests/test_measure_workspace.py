@@ -240,6 +240,7 @@ def test_a_return_to_measure_checks_attachments_again(project, qtbot, monkeypatc
 
 
 def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtbot, monkeypatch):
+    from cloudet.gui.common.object_dialogs import Destination
     from cloudet.gui.measure import object_operations, page as measure_page
 
     window = measuring
@@ -256,10 +257,10 @@ def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtb
         return read_objects(root)
 
     def select_base(*args):
-        return "base"
+        return Destination("base", "Unassigned › Base")
 
     monkeypatch.setattr(measure_page, "load_object_listing", paused_read)
-    monkeypatch.setattr(object_operations, "ask_face", select_base)
+    monkeypatch.setattr(object_operations, "ask_destination", select_base)
     try:
         window.set_workspace("measure")
         qtbot.waitUntil(started.is_set)

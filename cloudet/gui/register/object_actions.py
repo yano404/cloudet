@@ -7,7 +7,7 @@ from cloudet.data import object_storage, photogrammetry
 from cloudet.data.objects import Objects
 from cloudet.register import mark_assignments, matching, object_edits, photo_matching
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_item, ask_mark_faces, ask_new_face, ask_text
+from cloudet.gui.common.object_dialogs import ask_destination, ask_mark_faces, ask_new_face, ask_text, object_options
 
 from .match_dialog import ChangeMatchDialog
 
@@ -74,11 +74,10 @@ class ObjectActions:
             self.edit("move photo", dlg.selected(), dlg.faces.currentData())
 
     def ask_move_face(self, fid: str) -> None:
-        choices = {o.name: o.id for o in self.objs.objects}
-        choices["Unassigned"] = None
-        got = ask_item(self.window, "Move a face", f"Object for {fid}:", choices)
-        if got:
-            self.edit("move face", fid, choices[got])
+        destination = ask_destination(self.window, "Move a face", f"Object for {fid}:",
+                                      object_options(self.objs.objects))
+        if destination is not None:
+            self.edit("move face", fid, destination.identity)
 
     def new_object(self) -> None:
         self.window.files.require_editable()

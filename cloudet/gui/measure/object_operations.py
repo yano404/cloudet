@@ -4,7 +4,7 @@ from functools import partial
 
 from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_face, ask_mark_faces, ask_new_face, ask_text, face_options
+from cloudet.gui.common.object_dialogs import ask_destination, ask_mark_faces, ask_new_face, ask_text, face_options
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.mark_assignments import apply_mark_choices, read_mark_choices
 from cloudet.register.object_edits import edit_objects
@@ -60,14 +60,14 @@ class ObjectOperations:
         root = self.window.project_state.view.root
         kind, origin, *selection = self.selection
         face = self.page.objects.face(origin)
-        candidates = [(identity, title) for identity, title in face_options(self.page.objects.faces())
-                      if identity != origin]
+        candidates = [option for option in face_options(self.page.objects.faces())
+                      if option.identity != origin]
         if not candidates:
             raise UserError("Make a destination face first.")
-        target = ask_face(self.window, "Move to face", "Move the selected points to:", candidates)
-        if target is None:
+        destination = ask_destination(self.window, "Move to face", "Move the selected points to:", candidates)
+        if destination is None:
             return
-        destination = dict(candidates)[target]
+        target = destination.identity
         if kind == "photogrammetry":
             edit = partial(edit_objects, root, "move photo", face.photo, target, from_face=origin,
                            expected_version=version)
@@ -75,8 +75,8 @@ class ObjectOperations:
             index = selection[0] if kind == "source" else None
             edit = partial(move_scan_sources, root, origin, target, source_index=index,
                            expected=tuple(map(source_to_record, face.sources)), expected_version=version)
-        self.page.run_edit("Moving the sources …", self._edit_steps(root, edit, f"Sources moved to {destination}.",
-                                                            selected=target, refit=True))
+        self.page.run_edit("Moving the sources …", self._edit_steps(
+            root, edit, f"Sources moved to {destination.label}.", selected=target, refit=True))
 
     def mark_faces(self):
         """Open the same Mark face choices as Register and measure the accepted assignment."""

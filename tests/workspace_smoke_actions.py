@@ -305,7 +305,7 @@ def apply_workspace_settings(qtbot, w, root):
 
 
 def check_open_name_rules(qtbot, w, answer):
-    from PySide6.QtWidgets import QDialog
+    from PySide6.QtWidgets import QDialog, QInputDialog
 
     w.rules_action.trigger()
     dialog = w.name_rules.dialog
@@ -313,9 +313,7 @@ def check_open_name_rules(qtbot, w, answer):
     settle_window(qtbot, w)
 
     def name_face(dlg):
-        if dlg.comboBoxItems():
-            dlg.setTextValue(dlg.comboBoxItems()[0])
-        else:
+        if isinstance(dlg, QInputDialog):
             dlg.setTextValue("Touch face")
         return QDialog.Accepted
 

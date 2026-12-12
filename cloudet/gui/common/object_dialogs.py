@@ -1,6 +1,7 @@
 """Collect project object and face names with the shared dialog entry point."""
 
 from collections import Counter
+from typing import NamedTuple
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -18,37 +19,49 @@ def ask_text(window, title, label, value=""):
     return dialog.textValue() if window.dialogs.run(dialog) == QDialog.Accepted else None
 
 
-def ask_item(window, title, label, items):
-    """Return one of the displayed alternatives, or None if dismissed."""
-    dialog = QInputDialog(window)
-    dialog.setWindowTitle(title)
-    dialog.setLabelText(label)
-    dialog.setComboBoxItems(list(items))
-    dialog.setComboBoxEditable(False)
-    return dialog.textValue() if window.dialogs.run(dialog) == QDialog.Accepted else None
+class Destination(NamedTuple):
+    """A choice of project entity, including the explicit Unassigned choice."""
+
+    identity: str | None
+    label: str
+
+
+def _distinct_destinations(choices):
+    labels = [option.label for option, _ in choices]
+    counts = Counter(labels)
+    reserved_labels = set(labels)
+    options = []
+    for option, qualified in choices:
+        identity, label = option
+        if counts[label] > 1:
+            label = qualified
+            while label in reserved_labels:
+                label = f"[{identity}] {label}"
+            reserved_labels.add(label)
+        options.append(Destination(identity, label))
+    return options
 
 
 def face_options(faces):
     """Pair display labels with face IDs, spelling out scope for ambiguous names."""
-    faces = tuple(faces)
-    labels = [f"{owner.name if owner is not None else 'Unassigned'} › {face.name}"
-              for owner, face in faces]
-    counts = Counter(labels)
-    reserved_labels = set(labels)
-    options = []
-    for (owner, face), label in zip(faces, labels):
-        if counts[label] > 1:
-            scope = f"Object: {owner.name}" if owner is not None else "Unassigned"
-            label = f"{scope} · Face: {face.name} [{face.id}]"
-            while label in reserved_labels:
-                label = f"Face {face.id}: {label}"
-            reserved_labels.add(label)
-        options.append((face.id, label))
-    return options
+    choices = []
+    for owner, face in faces:
+        name = owner.name if owner is not None else "Unassigned"
+        scope = f"Object: {name}" if owner is not None else name
+        choices.append((Destination(face.id, f"{name} › {face.name}"),
+                        f"{scope} · Face: {face.name} [{face.id}]"))
+    return _distinct_destinations(choices)
 
 
-def ask_face(window, title, label, options):
-    """Return the face ID stored on the selected row."""
+def object_options(objects):
+    """List object IDs and the option to leave the face unassigned."""
+    choices = [(Destination(obj.id, obj.name), f"{obj.name} [{obj.id}]") for obj in objects]
+    choices.append((Destination(None, "Unassigned"), "Unassigned (no object)"))
+    return _distinct_destinations(choices)
+
+
+def ask_destination(window, title, label, options):
+    """Return the selected entity choice, or None when the dialog is dismissed."""
     dialog = QDialog(window)
     dialog.setWindowTitle(title)
     layout = QVBoxLayout(dialog)
@@ -61,18 +74,19 @@ def ask_face(window, title, label, options):
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
-    return choices.currentData() if window.dialogs.run(dialog) == QDialog.Accepted else None
+    if window.dialogs.run(dialog) != QDialog.Accepted:
+        return None
+    return options[choices.currentIndex()]
 
 
 def ask_new_face(window, objects):
     """Choose the object's identity and a name for its new face."""
-    choices = {obj.name: obj.id for obj in objects.objects}
-    choices["Unassigned"] = None
-    owner = ask_item(window, "New face", "Object:", choices) if objects.objects else "Unassigned"
-    if owner is None:
+    options = object_options(objects.objects)
+    target = ask_destination(window, "New face", "Object:", options) if objects.objects else options[0]
+    if target is None:
         return None
     name = ask_text(window, "New face", "Face name:")
-    return (choices[owner], name.strip()) if name and name.strip() else None
+    return (target.identity, name.strip()) if name and name.strip() else None
 
 
 def ask_mark_faces(window, selection):
