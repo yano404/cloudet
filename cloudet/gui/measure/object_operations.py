@@ -15,6 +15,7 @@ from cloudet.measure.inspection_edits import apply_inspection_edit, move_measure
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.object_edits import edit_objects
 from cloudet.register.object_source_edits import move_scan_sources
+from cloudet.register.object_undo import reversible_object_edit
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,7 @@ class ObjectOperations:
             name = name.strip()
             root = self.window.project_state.view.root
             edit = partial(edit_objects, root, "new object", name.replace(" ", "_"), name)
-            self.page.run_edit("Saving the object …", self._edit_steps(root, edit, "Object saved."))
+            self.page.run_edit("Saving the object …", self._save_steps(root, edit, "Object saved."))
 
     def new_face(self):
         """Save an empty face and route the next Pick to it."""
@@ -71,7 +72,7 @@ class ObjectOperations:
         choice = (owner.id if owner is not None else None), name.strip()
         root = self.window.project_state.view.root
         edit = partial(edit_objects, root, "new face", *choice, expected_version=version)
-        self.page.run_edit("Saving the face …", self._edit_steps(root, edit, "Face saved.", route_to=choice))
+        self.page.run_edit("Saving the face …", self._save_steps(root, edit, "Face saved.", route_to=choice))
 
     def _guard(self, command):
         self.window.guard(command, workspace="measure")
@@ -120,7 +121,7 @@ class ObjectOperations:
             edit = partial(move_scan_sources, root, origin, target, source_index=index,
                            expected=tuple(map(source_to_record, face.sources)), expected_version=version)
         name = self.page.face_name(target)
-        self.page.run_edit("Moving the points …", self._edit_steps(
+        self.page.run_edit("Moving the points …", self._save_steps(
             root, edit, f"Points moved to {name}.", selected=target, refit=True))
         return True
 
@@ -166,7 +167,7 @@ class ObjectOperations:
 
     def _delete_face(self, identity):
         dialog = QMessageBox(QMessageBox.Warning, "Delete face",
-                             f"Delete {self.page.face_name(identity)} and its manual decisions? This cannot be undone.",
+                             f"Delete {self.page.face_name(identity)} and its manual decisions?",
                              QMessageBox.Yes | QMessageBox.Cancel, self.window)
         if self.window.dialogs.run(dialog) == QMessageBox.Yes:
             if self.only_face == identity:
@@ -177,7 +178,7 @@ class ObjectOperations:
         root = self.window.project_state.view.root
         version = self.page.require_object_listing()
         edit = partial(edit_objects, root, command, identity, value, expected_version=version)
-        self.page.run_edit("Saving the face …", self._edit_steps(root, edit, "Face catalogue saved.", refit=True))
+        self.page.run_edit("Saving the face …", self._save_steps(root, edit, "Face catalogue saved.", refit=True))
 
     def add_mark_plane(self):
         """Assign the indicated Mark plane to the selected object face."""
@@ -187,7 +188,7 @@ class ObjectOperations:
         version = self.page.require_object_listing()
         root = self.window.project_state.view.root
         edit = partial(assign_mark_guide, root, face, guide, version)
-        self.page.run_edit("Adding the Mark plane …", self._edit_steps(
+        self.page.run_edit("Adding the Mark plane …", self._save_steps(
             root, edit, f"Added the Mark plane to {self.page.face_name(face)}.", selected=face, refit=True))
 
     def set_photo_use(self, face_id, point, use, *, expected_record):
@@ -197,14 +198,15 @@ class ObjectOperations:
         edit = partial(edit_objects, root, "use photo point in face", face_id, (point, use), expected_version=version)
         edit = partial(apply_inspection_edit, root, expected_record, edit)
         result = f"{point} included in the face fit." if use else f"{point} excluded from the face fit."
-        self.page.run_edit("Saving photo point use and recalculating …", self._edit_steps(root, edit, result, refit=True))
+        self.page.run_edit("Saving photo point use and recalculating …", self._save_steps(root, edit, result, refit=True))
 
-    def _edit_steps(self, root, edit, message, *, selected=None, route_to=None, refit=False):
+    def _save_steps(self, root, edit, message, *, selected=None, route_to=None, refit=False):
         try:
-            objects = yield edit
+            objects, undo = yield partial(reversible_object_edit, root, edit)
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"Edit could not be saved: {error}", workspace="measure")
             return
+        self.window.catalogue_edits.remember("Face catalogue edit", root, undo, refit=refit)
         self.page.apply_objects(objects, refitting=refit)
         if route_to is not None:
             owner, name = route_to

@@ -331,8 +331,27 @@ class PlaneTree(QObject):
         plane = self.page.edits.get_plane(plane_id)
         if plane is None:
             return
-        with self.page.window().project_state.mark.transaction():
+        window = self.page.window()
+        model = window.project_state.mark
+        previous_name = plane["name"]
+        renamed = bool(new_name and new_name != previous_name)
+        with model.transaction():
             if visible != plane["visible"]:
-                self.page.window().project_state.mark.set_hidden([plane_id], not visible)
-            if new_name and new_name != plane["name"]:
-                self.page.window().project_state.mark.update_plane(plane_id, name=new_name)
+                model.set_hidden([plane_id], not visible)
+            if renamed:
+                model.update_plane(plane_id, name=new_name)
+        if renamed:
+            key = model.open_sid, plane_id
+            undo = partial(self._undo_plane_name, key, model.plane(plane_id).digest, previous_name)
+            window.edit_history.remember("Plane name", window.project_state.view.root, undo)
+
+    def _undo_plane_name(self, key, digest, previous_name):
+        model = self.page.window().project_state.mark
+        scan, plane_id = key
+        try:
+            current = model.plane(plane_id, scan)
+        except KeyError as error:
+            raise UserError("This plane was removed after it was renamed.") from error
+        if current.digest != digest:
+            raise UserError("This plane changed after it was renamed.")
+        model.update_plane(plane_id, sid=scan, name=previous_name)

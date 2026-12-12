@@ -8,6 +8,7 @@ import numpy as np
 from cloudet.data.face_decisions import FaceApproval, FaceDecisions, FaceExclusion
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.object_faces import Face, Source
+from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.measure.face_inputs import measured_faces, owned_faces
 from cloudet.measure.face_point_rows import select_point_rows
@@ -40,18 +41,51 @@ class InspectionUndo:
     def restore(self, current):
         """Restore only this edit's fields, keeping new exclusions added by a split."""
         previous = self.before
-        changes = {"approved": previous.approved}
-        if self.kind is InspectionChange.FIT_SCOPE:
+        applied = self.applied
+        changes = {"approved": previous.approved} if current.approved == applied.approved else {}
+        if self.kind is InspectionChange.APPROVAL:
+            _require_same_choice(current.approved, applied.approved)
+        elif self.kind is InspectionChange.FIT_SCOPE:
+            _require_same_choice((current.scope_photo, _regions(current.scope)),
+                                 (applied.scope_photo, _regions(applied.scope)))
             changes.update(scope=previous.scope, scope_photo=previous.scope_photo)
         elif self.kind is InspectionChange.SCAN_EXCLUSION:
-            changes["excluded_scans"] = previous.excluded_scans
+            changes["excluded_scans"] = _prior_scan_choices(current, previous, applied)
         elif self.kind is InspectionChange.MARK_EXCLUSION:
-            added = current.excluded_marks[len(self.applied.excluded_marks):]
-            changes["excluded_marks"] = (*previous.excluded_marks, *added)
+            count = len(applied.excluded_marks)
+            _require_same_choice(current.excluded_marks[:count], applied.excluded_marks)
+            changes["excluded_marks"] = (*previous.excluded_marks, *current.excluded_marks[count:])
         elif self.kind is InspectionChange.REGION_EXCLUSION:
-            added = current.excluded_regions[len(self.applied.excluded_regions):]
-            changes["excluded_regions"] = (*previous.excluded_regions, *added)
+            count = len(applied.excluded_regions)
+            _require_same_choice(_exclusions(current.excluded_regions[:count]), _exclusions(applied.excluded_regions))
+            changes["excluded_regions"] = (*previous.excluded_regions, *current.excluded_regions[count:])
         return replace(current, **changes)
+
+
+def _require_same_choice(current, applied):
+    if current != applied:
+        raise InvalidMeasurement("This inspection choice changed after it was saved.")
+
+
+def _regions(sources):
+    return None if sources is None else tuple(map(source_to_record, sources))
+
+
+def _exclusions(regions):
+    return tuple((source_to_record(source), reason) for source, reason in regions)
+
+
+def _prior_scan_choices(current, before, after):
+    revised = dict(current.excluded_scans)
+    for scan, reason in after.excluded_scans.items():
+        if before.excluded_scans.get(scan) == reason:
+            continue
+        _require_same_choice(revised.get(scan), reason)
+        if scan in before.excluded_scans:
+            revised[scan] = before.excluded_scans[scan]
+        else:
+            del revised[scan]
+    return revised
 
 
 @dataclass(frozen=True)

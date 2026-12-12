@@ -1,6 +1,5 @@
 """Route inspection choices to the saved face and refit only after a deliberate edit."""
 
-from collections import defaultdict
 from dataclasses import dataclass, replace
 from functools import partial
 
@@ -9,6 +8,8 @@ import numpy as np
 from cloudet.data.face_decisions import FaceExclusion
 from cloudet.data.files import project_writer
 from cloudet.data.object_storage import objects_version
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION
+from cloudet.gui.common.catalogue_edits import RestoredCatalogue
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.common.scene_content import PickTarget, Stroke
@@ -53,7 +54,6 @@ class InspectionOperations:
         self.previous_issues = None
         self.ready = False
         self.updating_text = ""
-        self.history = defaultdict(list)
         self.record = None
         self.panel = InspectionPanel(self.choose, (
             ("exclude", "Exclude from this face", self._guard(self.exclude_selected_scan)),
@@ -195,7 +195,7 @@ class InspectionOperations:
                 remaining = self.page.unfound_faces()
                 text = f"{remaining} faces still not found." if remaining else "No faces to inspect."
                 enabled = {"build"}
-            if self.history.get(self.target.face):
+            if self.window.edit_history.for_face(self.target.face):
                 enabled.add("undo")
         else:
             text = issue_detail(issue, self.page.face_name)
@@ -208,7 +208,7 @@ class InspectionOperations:
                     enabled.add("part")
                     if issue.kind is IssueKind.SPLIT:
                         enabled.add("split")
-            if self.history.get(self.target.face):
+            if self.window.edit_history.for_face(self.target.face):
                 enabled.add("undo")
         if self.window.files.read_only or not self.ready:
             enabled &= {"register", "build"}
@@ -301,7 +301,7 @@ class InspectionOperations:
             self._show(self.result)
             self.window.status(f"Face could not be checked: {error}", workspace="measure")
             return
-        self._remember(target.face, result)
+        self._register_choice(root, target.face, result, "Face approval")
         self.shown_inputs = (target.record, rules, saved_version)
         self._show(self.result.with_approval(target.face, rules.inspect_scan_faces))
         self.page.apply_objects(result.objects)
@@ -324,8 +324,8 @@ class InspectionOperations:
 
     def can_undo_region(self, identity):
         """Whether this window has an earlier supported fit scope for the face."""
-        history = self.history.get(identity, ())
-        return bool(history and history[-1].kind is InspectionChange.FIT_SCOPE)
+        entry = self.window.edit_history.for_face(identity)
+        return entry is not None and entry.kind is InspectionChange.FIT_SCOPE
 
     def undo_region(self, target):
         """Restore the preceding fit scope for the current face."""
@@ -335,27 +335,27 @@ class InspectionOperations:
     def undo(self, target=None):
         """Restore the last inspection choice made for this face in this window."""
         target = self._require_target(self.target if target is None else target)
-        history = self.history.get(target.face)
-        if history:
-            self._run(undo_inspection, (history[-1],), "Inspection choice undone.", target=target,
-                      on_saved=lambda _result: history.pop())
+        entry = self.window.edit_history.for_face(target.face)
+        if entry is not None:
+            self.window.edit_history.undo(entry)
 
-    def _run(self, action, args, message, *, target=None, on_saved=None):
+    def _run(self, action, args, message, *, target=None):
         target = self._require_target(self.target if target is None else target)
         version = self.page.require_object_listing()
         root = self.window.project_state.view.root
         action = partial(action, root, target.face, *args, expected_version=version)
         edit = partial(apply_inspection_edit, root, target.record, action)
-        adopt = on_saved if on_saved is not None else partial(self._remember, target.face)
-        self.page.run_edit(message, self._steps(root, edit, message, adopt))
+        self.page.run_edit(message, self._steps(root, target.face, edit, message))
 
-    def _remember(self, identity, result):
+    def _register_choice(self, root, identity, result, label):
         if result.undo is not None:
-            self.history[result.face_to_select or identity].append(result.undo)
+            face = result.face_to_select or identity
+            restore = partial(_restore_choice, root, face, result.undo)
+            self.window.catalogue_edits.remember_choice(label, root, restore, face=face, kind=result.undo.kind)
 
-    def _steps(self, root, edit, message, adopt):
+    def _steps(self, root, identity, edit, message):
         result = yield edit
-        adopt(result)
+        self._register_choice(root, identity, result, "Inspection choice")
         self.page.apply_objects(result.objects, refitting=result.requires_fit)
         if result.face_to_select is not None:
             self.page.browser.choose_face(result.face_to_select)
@@ -371,3 +371,8 @@ def _save_approval(root, target, version):
     with project_writer(root):
         result = accept_face(root, target.face, target.record, expected_version=version)
         return result, objects_version(root)
+
+
+def _restore_choice(root, face, undo):
+    result = undo_inspection(root, face, undo, expected_version=ANY_OBJECTS_VERSION)
+    return RestoredCatalogue(result.objects, result.requires_fit, result.face_to_select)

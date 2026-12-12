@@ -398,10 +398,6 @@ class ObjectSceneActions:
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"{label} could not be saved. {error}", workspace="register")
             return False
-        if undo is not None:
-            self.window.edit_history.remember(label, root, partial(self._undo, root, undo))
+        self.window.catalogue_edits.remember(label, root, undo)
         self.tab.publish_object_edit(objects, completed=f"{label} saved.")
         return True
-
-    def _undo(self, root, undo):
-        self.tab.publish_object_edit(undo.apply(root), completed="Catalogue edit undone.")

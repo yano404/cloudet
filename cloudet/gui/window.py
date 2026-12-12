@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 
 from cloudet.gui.project_state import ProjectState
 from cloudet.gui.common.docks import DockSet
+from cloudet.gui.common.catalogue_edits import CatalogueEdits
 from cloudet.gui.common.edit_history import EditHistory
 from cloudet.gui.common.frame import (
     CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceNavigation,
@@ -208,6 +209,7 @@ class ProjectWindow(QMainWindow):
         )
         self.project_menu.setToolTipsVisible(True)
         self.edit_history = EditHistory(self)
+        self.catalogue_edits = CatalogueEdits(self)
         self.view_controls = ViewMenu(self, self.dockset, lambda: self.guard(self.reset_layout))
         add_window_menu(self)
         self._update_workspace_menu(self.workspace)

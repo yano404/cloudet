@@ -4,6 +4,7 @@ from functools import partial
 
 from cloudet.register import object_edits
 from cloudet.register.matching import rematch_project
+from cloudet.register.object_undo import reversible_object_edit
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 
@@ -14,11 +15,14 @@ class ObjectActions:
     def edit(self, op: str, target, value=None) -> None:
         self.window.files.require_editable()
 
+        root = self.window.project_state.view.root
         try:
-            objects = object_edits.edit_objects(self.window.project_state.view.root, op, target, value)
+            command = partial(object_edits.edit_objects, root, op, target, value)
+            objects, undo = reversible_object_edit(root, command)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e
         self.window.status(f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)", workspace="register")
+        self.window.catalogue_edits.remember(op.capitalize(), root, undo)
         self.publish_object_edit(objects)
 
     def update_create_button(self) -> None:

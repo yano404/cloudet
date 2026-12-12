@@ -108,3 +108,28 @@ def test_approval_keeps_other_findings_visible(findings, qtbot, monkeypatch):
     assert panel.issues.count() == 1
     assert panel.issues.isEnabled()
     assert load_objects(root).face("left").decisions.approved is not None
+
+
+def test_menu_undo_uses_the_order_of_register_and_measure_edits(findings, qtbot):
+    from window_actions import wait_for_result
+
+    page, root = findings
+    window = page.window
+    window.set_workspace("register")
+    window.register_panes.objects_tab.edit("rename face", "right", "Right side")
+    window.set_workspace("measure")
+    panel = page.inspection.panel
+    wait_for_result(qtbot, lambda: page.inspection.ready and panel.issues.count() == 3)
+    panel.issues.setCurrentRow(0)
+    panel.buttons["exclude"].click()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    assert load_objects(root).face("left").decisions.excluded_scans
+
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    assert not load_objects(root).face("left").decisions.excluded_scans
+    assert load_objects(root).face("right").name == "Right side"
+
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    assert load_objects(root).face("right").name == "Right"

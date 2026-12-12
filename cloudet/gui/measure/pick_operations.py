@@ -14,6 +14,7 @@ from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import collect_pick, find_ray_surfaces
 from cloudet.measure.survey_workflow import refit_after_edit
+from cloudet.register.object_undo import reversible_object_edit
 
 
 @dataclass(frozen=True, eq=False)
@@ -119,8 +120,9 @@ class PickOperations:
             self.window.status("Reading nearby points in the visible scans …", workspace="measure")
             picked = yield partial(collect_pick, root, surface, tuple(view.display), view.display, ray.direction,
                                    ray.up, cancelled=lambda: self.window.closed, compute_backend=view.compute_backend)
-            assignment = yield partial(save_pick, root, picked, destination=destination, expected_version=version,
-                                       replace_pick=replacement)
+            save = partial(save_pick, root, picked, destination=destination, expected_version=version,
+                           replace_pick=replacement)
+            assignment, undo = yield partial(reversible_object_edit, root, save, catalogue=_picked_catalogue)
         except (OSError, ValueError) as error:
             self.window.status(f"Pick could not finish: {error}", workspace="measure")
             return
@@ -131,6 +133,7 @@ class PickOperations:
             self.window.status(f"{self.page.face_name(assignment.face_id)} · no new points", workspace="measure")
             return
         self.last_pick = (destination, assignment.edit) if assignment.edit is not None else None
+        self.window.catalogue_edits.remember("Picked points", root, undo, refit=True)
         self.page.apply_objects(assignment.objects, refitting=True)
         self.page.browser.choose_face(assignment.face_id)
         title = self.page.face_name(assignment.face_id)
@@ -145,3 +148,7 @@ class PickOperations:
         notices = (*assignment.notices, *(f"{scan} is hidden: its points were not picked" for scan in hidden))
         self.window.status(" · ".join((title, counts, "fitted and saved", *notices)),
                            workspace="measure")
+
+
+def _picked_catalogue(assignment):
+    return assignment.objects

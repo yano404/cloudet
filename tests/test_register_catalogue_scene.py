@@ -95,7 +95,7 @@ def test_undo_restores_an_automatic_link(qtbot, catalogue):
     wait_for_result(qtbot, lambda: objects.reads.worker is None)
 
     window.edit_history.action.trigger()
-    wait_for_result(qtbot, lambda: objects.reads.worker is None)
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and objects.reads.wanted is None)
 
     assert "Mark planes in 1 scan" in objects.items["face", "front"].toolTip(1)
 

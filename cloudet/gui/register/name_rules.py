@@ -11,6 +11,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.register.name_rules_dialog import NameRulesDialog
 from cloudet.gui.register.objects_ops import marker_rows
 from cloudet.register.object_edits import apply_marker_rows
+from cloudet.register.object_undo import reversible_object_edit
 
 
 class NameRules:
@@ -79,7 +80,10 @@ class NameRules:
                 raise UserError("Name rules were changed in another window. Close and reopen Name rules…")
             current = save_settings_changes(self.window.project_state.view.root, before, after, warn=partial(self.window.status, workspace="register"))
         rows = marker_rows(current.name_rules, names, objects or Objects())
-        count = apply_marker_rows(self.window.project_state.view.root, rows)
+        root = self.window.project_state.view.root
+        count, undo = reversible_object_edit(root, partial(apply_marker_rows, root, rows),
+                                             catalogue=lambda _count: object_storage.load_objects(root) or Objects())
+        self.window.catalogue_edits.remember("Name rule assignments", root, undo)
         self.window.files.inputs_changed()
         self.window.register_panes.objects_tab.update_create_button()
         self.window.status(f"{count} empty marker rows filled · existing assignments kept", workspace="register")

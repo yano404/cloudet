@@ -20,6 +20,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.survey_workflow import refit_after_edit, refit_after_switch, refit_stale
 from cloudet.register.object_edits import edit_objects
+from cloudet.register.object_undo import reversible_object_edit
 
 
 class FaceDetails:
@@ -287,10 +288,12 @@ class FaceDetails:
 
     def _assume_and_refit(self, root, face_id, sigma_mm, version):
         try:
-            objects = yield partial(edit_objects, root, "assume face error", face_id, sigma_mm, expected_version=version)
+            change = partial(edit_objects, root, "assume face error", face_id, sigma_mm, expected_version=version)
+            objects, undo = yield partial(reversible_object_edit, root, change)
         except (OSError, ValueError) as error:
             self.window.status(f"Could not save the assumption: {error}", workspace="measure")
             return
+        self.window.catalogue_edits.remember("Face uncertainty", root, undo, refit=True)
         self.page.apply_objects(objects, refitting=True)
         try:
             record = yield partial(refit_after_edit, root)
