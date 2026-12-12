@@ -213,7 +213,8 @@ class Positions:
             if current is not None:
                 with QSignalBlocker(self.tree):
                     item = self.index.select_overview()
-                self.selected(item)
+                if self.window.register_panes.tabs.currentWidget() is self.page:
+                    self.selected(item)
             return
         if current is None or not selection.matches(current):
             with QSignalBlocker(self.tree):

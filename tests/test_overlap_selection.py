@@ -92,6 +92,24 @@ def test_a_cone_selection_replaces_the_overlap(qtbot, network, device):
     assert window.placed_view.content.label.startswith("All positions")
 
 
+def test_leaving_positions_does_not_draw_its_overview(qtbot, network, monkeypatch):
+    window, panes, connection, pair = network
+    choose_line(connection, pair)
+    wait_for_result(qtbot, lambda: panes.scans_tab.look_result is not None)
+    original = window.placed_view.show_focus
+    scenes = []
+
+    def capture(content, **options):
+        if content is not None:
+            scenes.append(content.label)
+        original(content, **options)
+
+    monkeypatch.setattr(window.placed_view, "show_focus", capture)
+    tab(panes.tabs, "Objects")
+
+    assert all(not label.startswith("All positions") for label in scenes)
+
+
 def test_review_chooses_a_face_of_the_same_overlap(qtbot, network):
     window, panes, connection, pair = network
     choose_line(connection, pair)
