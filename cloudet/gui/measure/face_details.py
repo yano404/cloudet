@@ -228,7 +228,7 @@ class FaceDetails:
 
     def _map_done(self, request, worker):
         _, record, identity = request.selection
-        if record is not self.record or self.selection is None or identity != self.selection[0].id:
+        if record != self.record or self.selection is None or identity != self.selection[0].id:
             return
         if worker.error is not None:
             self.residuals.clear(str(worker.error))

@@ -15,7 +15,8 @@ from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.face_point_rows import rectangle_contains
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind, inspect_faces
 from cloudet.measure.inspection_edits import (
-    accept_face, apply_inspection_edit, change_inspection, exclude_mark, exclude_part, exclude_scan, fit_in_region, separate_face,
+    InspectionChange, accept_face, apply_inspection_edit, exclude_mark, exclude_part, exclude_scan, fit_in_region,
+    separate_face, undo_inspection,
 )
 from cloudet.measure.measure_records import RecordedSurvey
 from cloudet.measure.survey_workflow import refit_after_edit
@@ -245,18 +246,18 @@ class InspectionOperations:
     def fit_region(self, target, bounds):
         """Replace the fit using the shared residual rectangle."""
         target = self._require_target(target)
-        self._run(fit_in_region, (target.record, rectangle_contains(bounds)), "Fit replaced using the region.", scope=True,
+        self._run(fit_in_region, (target.record, rectangle_contains(bounds)), "Fit replaced using the region.",
                   target=target)
 
     def accept(self):
         """Approve this face only for the currently measured inputs."""
-        self._run(accept_face, (self.record,), "Face checked.", refit=False)
+        self._run(accept_face, (self.record,), "Face checked.")
 
     def split(self):
         """Create a sibling from the part clicked in the scene."""
         target = self.target
         if target.part_selected:
-            self._run(separate_face, (target.record, target.issue.patch.contains), "Separate face made.", remember=False,
+            self._run(separate_face, (target.record, target.issue.patch.contains), "Separate face made.",
                       target=target)
 
     def exclude_selected_part(self):
@@ -270,7 +271,7 @@ class InspectionOperations:
     def can_undo_region(self, identity):
         """Whether this window has an earlier supported fit scope for the face."""
         history = self.history.get(identity, ())
-        return bool(history and history[-1][0])
+        return bool(history and history[-1].kind is InspectionChange.FIT_SCOPE)
 
     def undo_region(self, target):
         """Restore the preceding fit scope for the current face."""
@@ -282,28 +283,29 @@ class InspectionOperations:
         target = self._require_target(self.target if target is None else target)
         history = self.history.get(target.face)
         if history:
-            _, previous, refit = history[-1]
-            self._run(change_inspection, (lambda _old: previous,), "Inspection choice undone.",
-                      refit=refit, remember=False, undone=True, target=target)
+            self._run(undo_inspection, (history[-1],), "Inspection choice undone.", target=target,
+                      on_saved=lambda _result: history.pop())
 
-    def _run(self, action, args, message, *, target=None, refit=True, remember=True, undone=False, scope=False):
+    def _run(self, action, args, message, *, target=None, on_saved=None):
         target = self._require_target(self.target if target is None else target)
         version = self.page.require_object_listing()
         root = self.window.project_state.view.root
         action = partial(action, root, target.face, *args, expected_version=version)
         edit = partial(apply_inspection_edit, root, target.record, action)
-        self.page.run_edit(message, self._steps(root, target.face, edit, message, refit, remember, undone, scope))
+        adopt = on_saved if on_saved is not None else partial(self._remember, target.face)
+        self.page.run_edit(message, self._steps(root, edit, message, adopt))
 
-    def _steps(self, root, identity, edit, message, refit, remember, undone, scope):
+    def _remember(self, identity, result):
+        if result.undo is not None:
+            self.history[identity].append(result.undo)
+
+    def _steps(self, root, edit, message, adopt):
         result = yield edit
-        if remember:
-            self.history[identity].append((scope, result.previous, refit))
-        if undone:
-            self.history[identity].pop()
-        self.page.apply_objects(result.objects, refitting=refit)
+        adopt(result)
+        self.page.apply_objects(result.objects, refitting=result.requires_fit)
         if result.created is not None:
             self.page.browser.choose_face(result.created)
-        if refit:
+        if result.requires_fit:
             record = yield partial(refit_after_edit, root)
             self.page.faces.show_record(record)
         else:

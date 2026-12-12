@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from cloudet.data.face_decisions import FaceExclusion
+from cloudet.data.face_decisions import FaceDecisions, FaceExclusion
 from cloudet.data.object_storage import load_objects, objects_version
 from cloudet.data.rules import RuleValues
 from cloudet.measure.face_inputs import measured_faces
@@ -11,6 +11,7 @@ from cloudet.measure.face_point_rows import rectangle_contains
 from cloudet.measure.face_residuals import FaceResiduals
 from cloudet.measure.inspection import InspectionIssue, IssueKind, group_scan_issues, inspect_faces, residual_patches, scan_issues
 from cloudet.measure.inspection_edits import accept_face, change_inspection, exclude_scan, fit_in_region, separate_face
+from cloudet.measure.inspection_edits import InspectionChange, InspectionUndo, undo_inspection
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey
 from cloudet.measure.survey_solution import SurveySolution
 from cloudet.measure.survey_workflow import run_survey
@@ -205,11 +206,25 @@ def test_splitting_a_scoped_fit_keeps_the_points_outside_its_scope(fitted_projec
     assert np.isin(outside, left).all()
     assert np.intersect1d(left, right).size == 0
 
-    change_inspection(root, "front", lambda previous: fit.previous, expected_version=objects_version(root))
+    undo_inspection(root, "front", fit.undo, expected_version=objects_version(root))
 
     effective = measured_faces(root, record.solution.identity, load_objects(root))
     rows = np.concatenate([face.picks()[0].region for _, face in effective])
     np.testing.assert_array_equal(np.sort(rows), np.arange(2500))
+
+
+def test_undoing_a_scope_leaves_exclusions_added_by_a_later_split():
+    from cloudet.data.object_faces import Source
+
+    scoped = FaceDecisions(scope=(Source("pick", "scan", region=np.arange(4)),))
+    undo = InspectionUndo(InspectionChange.FIT_SCOPE, FaceDecisions(), scoped)
+    removed = Source("pick", "scan", region=np.arange(2))
+    current = FaceDecisions(scope=scoped.scope, excluded_regions=((removed, FaceExclusion("Excluded Mark plane")),))
+
+    restored = undo.restore(current)
+
+    assert restored.scope is None
+    np.testing.assert_array_equal(restored.excluded_regions[0][0].region, removed.region)
 
 
 def test_splitting_keeps_an_excluded_mark_plane_out_of_the_fit(tmp_path):

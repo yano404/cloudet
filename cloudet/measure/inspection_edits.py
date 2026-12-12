@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from collections import defaultdict
+from enum import Enum, auto
 
 import numpy as np
 
@@ -18,16 +19,59 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.register.object_source_edits import append_scan_source
 
 
+class InspectionChange(Enum):
+    """The part of the face record changed by one deliberate operation."""
+
+    APPROVAL = auto()
+    FIT_SCOPE = auto()
+    SCAN_EXCLUSION = auto()
+    MARK_EXCLUSION = auto()
+    REGION_EXCLUSION = auto()
+    SPLIT = auto()
+
+
+@dataclass(frozen=True)
+class InspectionUndo:
+    """The before and after choices required to undo one operator decision."""
+
+    kind: InspectionChange
+    before: FaceDecisions
+    applied: FaceDecisions
+
+    def restore(self, current):
+        """Restore only this edit's fields, keeping new exclusions added by a split."""
+        previous = self.before
+        changes = {"approved": previous.approved}
+        if self.kind is InspectionChange.FIT_SCOPE:
+            changes.update(scope=previous.scope, scope_photo=previous.scope_photo)
+        elif self.kind is InspectionChange.SCAN_EXCLUSION:
+            changes["excluded_scans"] = previous.excluded_scans
+        elif self.kind is InspectionChange.MARK_EXCLUSION:
+            added = current.excluded_marks[len(self.applied.excluded_marks):]
+            changes["excluded_marks"] = (*previous.excluded_marks, *added)
+        elif self.kind is InspectionChange.REGION_EXCLUSION:
+            added = current.excluded_regions[len(self.applied.excluded_regions):]
+            changes["excluded_regions"] = (*previous.excluded_regions, *added)
+        return replace(current, **changes)
+
+
 @dataclass(frozen=True)
 class InspectionEdit:
     """The revised catalog and the preceding choices for one face."""
 
     objects: object
     previous: FaceDecisions
+    kind: InspectionChange | None
+    undo: InspectionUndo | None = None
     created: str | None = None
 
+    @property
+    def requires_fit(self):
+        """A face approval changes review status without changing any fit input."""
+        return self.kind is not InspectionChange.APPROVAL
 
-def change_inspection(root, identity, change, *, expected_version):
+
+def change_inspection(root, identity, change, *, expected_version, kind=None):
     """Apply a face decision against the object's current saved version."""
     with project_writer(root):
         objects = load_objects(root, expected_version=expected_version)
@@ -35,14 +79,22 @@ def change_inspection(root, identity, change, *, expected_version):
         previous = face.decisions
         face.decisions = change(previous)
         save_objects(root, objects)
-        return InspectionEdit(objects, previous)
+        undo = None if kind is None else InspectionUndo(kind, previous, face.decisions)
+        return InspectionEdit(objects, previous, kind, undo)
+
+
+def undo_inspection(root, identity, undo, *, expected_version):
+    """Undo one decision without creating a new Undo entry."""
+    edit = change_inspection(root, identity, undo.restore, expected_version=expected_version, kind=undo.kind)
+    return replace(edit, undo=None)
 
 
 def exclude_scan(root, identity, scan, reason, *, expected_version):
     """Record why this scan's contribution to the face is left out."""
     def change(previous):
         return replace(previous, excluded_scans={**previous.excluded_scans, scan: reason}, approved=None)
-    return change_inspection(root, identity, change, expected_version=expected_version)
+    return change_inspection(root, identity, change, expected_version=expected_version,
+                             kind=InspectionChange.SCAN_EXCLUSION)
 
 
 def exclude_mark(root, identity, mark, *, expected_version):
@@ -50,7 +102,8 @@ def exclude_mark(root, identity, mark, *, expected_version):
     def change(previous):
         keys = tuple(dict.fromkeys((*previous.excluded_marks, mark)))
         return replace(previous, excluded_marks=keys, approved=None)
-    return change_inspection(root, identity, change, expected_version=expected_version)
+    return change_inspection(root, identity, change, expected_version=expected_version,
+                             kind=InspectionChange.MARK_EXCLUSION)
 
 
 def _require_current_survey(root, record):
@@ -77,7 +130,8 @@ def accept_face(root, identity, record, *, expected_version):
         objects = load_objects(root, expected_version=expected_version)
         effective = _require_fit(root, objects, identity, record)
         approval = FaceApproval(record.solution.identity, face_point_digest(root, effective))
-        return change_inspection(root, identity, lambda old: replace(old, approved=approval), expected_version=expected_version)
+        return change_inspection(root, identity, lambda old: replace(old, approved=approval),
+                                 expected_version=expected_version, kind=InspectionChange.APPROVAL)
 
 
 def fit_in_region(root, identity, record, contains, *, expected_version):
@@ -91,7 +145,7 @@ def fit_in_region(root, identity, record, contains, *, expected_version):
         return change_inspection(
             root, identity,
             lambda old: replace(old, scope=selected.sources, scope_photo=selected.photogrammetry, approved=None),
-            expected_version=expected_version,
+            expected_version=expected_version, kind=InspectionChange.FIT_SCOPE,
         )
 
 
@@ -107,7 +161,7 @@ def exclude_part(root, identity, record, contains, reason, *, expected_version):
             root, identity,
             lambda old: replace(old, excluded_regions=(*old.excluded_regions,
                                                        *((source, reason) for source in selected.sources)), approved=None),
-            expected_version=expected_version,
+            expected_version=expected_version, kind=InspectionChange.REGION_EXCLUSION,
         )
 
 
@@ -145,7 +199,7 @@ def separate_face(root, identity, record, contains, *, expected_version):
                                     excluded_regions=(*previous.excluded_regions, *excluded),
                                     approved=None)
         save_objects(root, objects)
-        return InspectionEdit(objects, previous, sibling.id)
+        return InspectionEdit(objects, previous, InspectionChange.SPLIT, created=sibling.id)
 
 
 def _remaining_sources(root, ownership, moved, decisions):
