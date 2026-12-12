@@ -133,6 +133,24 @@ def test_finishing_an_earlier_conversion_moves_only_the_old_folder(previous_proj
     assert (root / MARK_CONVERSION_INDEX).read_bytes() == report
 
 
+def test_a_report_and_one_of_several_planes_cannot_archive_the_old_records(previous_project):
+    from cloudet.data.mark_planes.files import commit_planes
+
+    root, scan = previous_project
+    convert_mark_planes(root)
+    commit_planes(scan, lambda _staging: None, replaced={1, 2})
+    groups = scan / "groups"
+    archived = root / ".before-mark-plane-conversion" / groups.relative_to(root)
+    archived.replace(groups)
+    originals = {path.name: file_digest(path) for path in groups.iterdir()}
+
+    with pytest.raises(ValueError, match="cannot verify every previous fit"):
+        convert_mark_planes(root)
+
+    assert {path.name: file_digest(path) for path in groups.iterdir()} == originals
+    assert old_mark_work(root)
+
+
 def test_editing_converted_planes_does_not_require_conversion(previous_project):
     from cloudet.data.formats import MARK_PLANE
     from cloudet.data.mark_planes.files import commit_planes

@@ -151,7 +151,8 @@ def _scan_conversions(root, report):
                 raise ValueError(f"{directory.name}: the previous conversion has no remaining planes to verify.")
             sources[scan] = destination, rows
         elif not _previous_conversion_matches(scan, destination, rows, report):
-            raise ValueError(f"{directory.name}: saved planes already exist. Conversion was not applied.")
+            raise ValueError(f"{directory.name}: the existing planes cannot verify every previous fit. "
+                             "The old Groups are still in place.")
         archives.extend((folder, root / _BACKUP / folder.relative_to(root)) for folder in folders)
     return sources, tuple(archives)
 
@@ -161,20 +162,23 @@ def _has_reference_backup(root):
 
 
 def _previous_conversion_matches(scan, directory, rows, report):
-    """Require a record of every fit and evidence that a matching plane was published."""
+    """Verify every old fit against both the report and its published plane."""
     recorded = [entry for entry in report.get("converted", ()) if entry["scan"] == scan]
-    if recorded != _scan_mapping(scan, rows):
+    return recorded == _scan_mapping(scan, rows) and all(_matching_plane(directory, row) for row in rows)
+
+
+def _matching_plane(directory, row):
+    try:
+        plane = read_plane_record(directory, row.plane_id)
+    except (OSError, ValueError):
         return False
-    for row in rows:
-        try:
-            plane = read_plane_record(directory, row.plane_id)
-        except (OSError, ValueError):
-            continue
-        candidates = ((row.inliers, plane.inliers.get(("plane", None))), (row.indices, plane.indices))
-        if any(old is not None and saved is not None and file_digest(old) == file_digest(saved)
-               for old, saved in candidates):
-            return True
-    return False
+    if row.inliers is not None:
+        original, saved = row.inliers, plane.inliers.get(("plane", None))
+    elif row.indices is not None:
+        original, saved = row.indices, plane.indices
+    else:
+        original, saved = row.points, plane.ply
+    return original is not None and saved is not None and file_digest(original) == file_digest(saved)
 
 
 def _write_point_region(path, points):
