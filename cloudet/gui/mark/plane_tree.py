@@ -62,10 +62,12 @@ class PlaneTree(QObject):
                           self.page.state.settings.rules.mark_merge_opening_mm)
         self.page.window().status_now("Checking how far the planes open …", workspace="mark")
         self.page.run_mark_operation(self._check_merge(ids, planes, compare))
+        self.update_actions()
 
     def _check_merge(self, ids, planes, compare):
         opening = yield compare
         if self.selected_plane_ids() != ids:
+            self.page.window().status("The selected planes changed. Choose the planes to merge again.", workspace="mark")
             return
         if opening is not None:
             summary = f"The planes open by up to {opening.distance_mm:.3g} mm. Merge them?"

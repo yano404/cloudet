@@ -1,10 +1,10 @@
-"""Measure how far two planes open in the area observed by both."""
+"""Measure how far two fitted planes open over their observed points."""
 
 from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.core.block_plane_fit import FaceChart, MIN_SURFACE_POINTS, SURFACE_CELL_MM, fit_block_plane
+from cloudet.core.block_plane_fit import FaceChart, MIN_SURFACE_POINTS, fit_block_plane
 from cloudet.core.calculation_errors import CalculationRefused
 
 
@@ -25,7 +25,7 @@ class PlaneOpening:
 
 
 def plane_opening(first, second):
-    """Compare two fits at observed positions in cells occupied by both point sets."""
+    """Compare two supported fits at the observed positions of either surface."""
     if min(len(first), len(second)) < MIN_SURFACE_POINTS:
         return None
     try:
@@ -40,29 +40,21 @@ def plane_opening(first, second):
         return None
 
 
-def _shared_points(first, second):
-    # Requiring coverage on both sides avoids evaluating the fits across unobserved holes.
-    first_cells, second_cells = (np.floor(points / SURFACE_CELL_MM).astype(np.int64)
-                                 for points in (first, second))
-    lower = np.minimum(first_cells.min(axis=0), second_cells.min(axis=0))
-    width = int(max(first_cells[:, 1].max(), second_cells[:, 1].max()) - lower[1] + 1)
-    first_keys, second_keys = (((cells - lower) @ np.array([width, 1])) for cells in (first_cells, second_cells))
-    common = np.intersect1d(first_keys, second_keys)
-    return first[np.isin(first_keys, common)], second[np.isin(second_keys, common)]
-
-
 def _opening_at_observed_points(common, left, right, first, second):
-    first_uv, second_uv = _shared_points((first - common.origin) @ common.axes, (second - common.origin) @ common.axes)
-    if min(len(first_uv), len(second_uv)) < MIN_SURFACE_POINTS:
-        return None
     left_value, left_derivative, _, _ = common.project_chart(left.chart)
     right_value, right_derivative, _, _ = common.project_chart(right.chart)
     delta = left_value - right_value
     left_covariance = left_derivative @ left.covariance @ left_derivative.T
     right_covariance = right_derivative @ right.covariance @ right_derivative.T
-    combined = np.vstack((first_uv, second_uv))
-    heights = np.abs(delta[0] + combined @ delta[1:])
-    extreme = int(np.argmax(heights))
-    jacobian = np.r_[1., combined[extreme]]
+    extremes = (_largest_at_points(common, delta, points) for points in (first, second))
+    distance, position = max(extremes, key=lambda extreme: extreme[0])
+    jacobian = np.r_[1., position]
     variance = jacobian @ (left_covariance + right_covariance) @ jacobian
-    return PlaneOpening(float(heights[extreme]), float(np.sqrt(max(0., variance))))
+    return PlaneOpening(distance, float(np.sqrt(max(0., variance))))
+
+
+def _largest_at_points(chart, delta, points):
+    coordinates = (points - chart.origin) @ chart.axes
+    heights = np.abs(delta[0] + coordinates @ delta[1:])
+    extreme = int(np.argmax(heights))
+    return float(heights[extreme]), coordinates[extreme]

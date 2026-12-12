@@ -1,4 +1,4 @@
-"""Compare fitted surfaces only where both have adequate measured support."""
+"""Compare fitted surfaces at the points observed on either surface."""
 
 import numpy as np
 import pytest
@@ -38,21 +38,22 @@ def test_crossing_planes_open_toward_the_edges(panel_coordinates):
     assert opening.distance_mm == pytest.approx(0.34, abs=0.001)
 
 
-def test_the_opening_does_not_extend_beyond_shared_coverage(panel_coordinates):
+def test_the_opening_uses_observed_points_from_both_surfaces(panel_coordinates):
     first = panel(panel_coordinates, 0.)
     second_uv = panel_coordinates[np.abs(panel_coordinates[:, 0]) <= 80.]
     second = panel(second_uv, 0.002 * second_uv[:, 0])
 
     opening = plane_opening(first, second)
 
-    assert opening.distance_mm == pytest.approx(0.16, abs=0.012)
+    assert opening.distance_mm == pytest.approx(0.34, abs=0.001)
 
 
-def test_disjoint_surfaces_have_no_common_opening(panel_coordinates):
+@pytest.mark.parametrize("separation_mm", [0., 1., 60.])
+def test_neighbouring_surfaces_are_compared_at_their_observed_points(panel_coordinates, separation_mm):
     first = panel(panel_coordinates, 0.)
-    second = panel(panel_coordinates + np.array([400., 0.]), 1.)
+    second = panel(panel_coordinates + np.array([340. + separation_mm, 0.]), 1.)
 
-    assert plane_opening(first, second) is None
+    assert plane_opening(first, second).distance_mm == pytest.approx(1.)
 
 
 def test_a_sparse_strip_does_not_trigger_an_opening(panel_coordinates):

@@ -26,6 +26,7 @@ class Browser:
         self.plane_tree = PlaneTree(page, self.tree, self.sync_action_states)
         self.plane_actions = PlaneActions(page, self, self.cloud, save_pending_export)
         self.dock = self._build_dock(settings_widget)
+        page.window().job_queue.sequence.finished.connect(self.sync_action_states)
 
     def reset_scan_view(self):
         """Forget per-scan drawing state before another scan (or project) is shown.
@@ -61,13 +62,15 @@ class Browser:
 
     def sync_action_states(self):
         """Update the Browser commands for the selected scan and planes."""
+        if self.page.closed:
+            return
         plane_count = len(self.page.edits.planes)
         has_cloud = len(self.page.state.full_points) > 0
         active = self.page.edits.active_plane() is not None
         selected = len(self.plane_tree.selected_plane_ids())
         self.fit_btn.setEnabled(active and has_cloud)
         self.fit_all_btn.setEnabled(bool(plane_count) and has_cloud)
-        self.merge_btn.setEnabled(selected >= 2 and has_cloud)
+        self.merge_btn.setEnabled(selected >= 2 and has_cloud and not self.page.window().job_queue.sequence.busy)
         self.delete_btn.setEnabled(active)
         can_save = self.page.scans.has_dirty_planes() or self.page.sticker_recording.export_pending
         self.save_all_btn.setEnabled(can_save and not self.page.window().files.read_only)

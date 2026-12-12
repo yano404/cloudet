@@ -27,7 +27,6 @@ class PickSettings(QWidget):
             ("inspect_patch_fraction", "Inspect a patch if its fraction exceeds", "", 1.),
             ("inspect_patch_height_mm", "and its height exceeds", " mm", 999.),
             ("inspect_opening_mm", "Split if opening − 2σ exceeds", " mm", 999.),
-            ("mark_merge_opening_mm", "Confirm Merge if opening − 2σ exceeds", " mm", 999.),
         ):
             if isinstance(upper, int):
                 value = QSpinBox()
@@ -37,7 +36,10 @@ class PickSettings(QWidget):
                 value.setDecimals(3)
             value.setMaximum(upper)
             value.setSuffix(suffix)
-            value.setToolTip(f"Default {getattr(RuleValues(), name):g}{suffix}")
+            tip = f"Default {getattr(RuleValues(), name):g}{suffix}"
+            if name == "inspect_opening_mm":
+                tip += "\nThe uncertainty covers the fit from sampled points, without a surface roughness term."
+            value.setToolTip(tip)
             value.valueChanged.connect(self._changed)
             self.fields[name] = value
             form.addRow(label, value)

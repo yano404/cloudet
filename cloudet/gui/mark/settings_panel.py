@@ -56,6 +56,7 @@ class MarkSettings:
         self.detection = DetectionForm(settings.detection)
         self.s_radius = self.detection.search_radius
         self._add_marker_settings()
+        self._add_merge_setting()
         form_layout.addWidget(self.detection.card)
         form_layout.addStretch()
         self._build_help(layout)
@@ -101,6 +102,17 @@ class MarkSettings:
         self.settings_help_label = instructions
         layout.addWidget(card)
 
+    def _add_merge_setting(self):
+        value = self.page.state.settings.rules.mark_merge_opening_mm
+        default = CloudetSettings().rules.mark_merge_opening_mm
+        tip = (f"Default: {default:g} mm\n"
+               "The uncertainty covers the fit from sampled points, without a surface roughness term.")
+        self.merge_opening = decimal_spin_box(value, dec=3, tip_text=tip)
+        self.merge_opening.setSuffix(" mm")
+        label = settings_label("Confirm Merge if opening − 2σ exceeds", tip)
+        label.setWordWrap(True)
+        self.detection.layout.addRow(label, self.merge_opening)
+
     def _build_actions(self, layout):
         row = QHBoxLayout()
         self.restore_btn = QPushButton("Restore defaults")
@@ -117,7 +129,7 @@ class MarkSettings:
         layout.addLayout(row)
 
     def _observe_controls(self):
-        self.controls = (*self.detection.controls, self.feature_height, self.sticker_centre_warning)
+        self.controls = (*self.detection.controls, self.feature_height, self.sticker_centre_warning, self.merge_opening)
         for control in self.controls:
             if isinstance(control, QCheckBox):
                 changed = control.toggled
@@ -132,8 +144,10 @@ class MarkSettings:
         markers = replace(current.markers, centre_warning_mm=self.sticker_centre_warning.value())
         features = replace(current.features, height_mm=self.feature_height.value())
         sections = {"detection": self.detection.read(current.detection), "features": features, "markers": markers}
-        return {name: {field.name: getattr(values, field.name) for field in fields(values)}
-                for name, values in sections.items()}
+        fields_by_section = {name: {field.name: getattr(values, field.name) for field in fields(values)}
+                             for name, values in sections.items()}
+        fields_by_section["rules"] = {"mark_merge_opening_mm": self.merge_opening.value()}
+        return fields_by_section
 
     def changed(self, *_):
         """Show how many draft edits would be saved by Apply."""
@@ -146,6 +160,7 @@ class MarkSettings:
             self.detection.write(settings.detection)
             self.feature_height.setValue(settings.features.height_mm)
             self.sticker_centre_warning.setValue(settings.markers.centre_warning_mm)
+            self.merge_opening.setValue(settings.rules.mark_merge_opening_mm)
 
     def write_form(self):
         """Replace the draft and record the new settings it was read from."""
@@ -165,6 +180,7 @@ class MarkSettings:
         summary = self._apply_detection(saved)
         page.state.settings.markers = saved.markers
         page.state.settings.features = saved.features
+        page.state.settings.rules = saved.rules
         if "features" in patch.sections:
             page.face.features.sync_feature_controls()
             height_message = f"default step height {saved.features.height_mm:g} mm"

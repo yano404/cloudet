@@ -250,3 +250,13 @@ def test_apply_saves_the_marker_setting_with_other_sections_intact(mark, project
     saved = load_settings(root)
     assert saved.markers == expected
     assert saved.registration == original.registration
+
+
+def test_merge_opening_is_saved_with_the_mark_settings(mark, project):
+    root, _ = project
+    original = load_settings(root)
+    mark.settings_panel.merge_opening.setValue(0.75)
+
+    mark.settings_panel.apply_btn.click()
+
+    assert load_settings(root).rules == replace(original.rules, mark_merge_opening_mm=0.75)

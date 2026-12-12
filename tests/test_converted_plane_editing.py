@@ -1,6 +1,7 @@
 """Refitting a converted group must preserve its separately picked surfaces."""
 
 import json
+from threading import Event
 
 import numpy as np
 import pytest
@@ -11,6 +12,7 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.mark_plane_conversion import convert_mark_planes
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.gui.mark import plane_tree
 from register_testbed import open_window
 from test_mark_behavior import tree_row
 from window_actions import wait_for_result
@@ -86,3 +88,32 @@ def test_cancelling_a_merge_keeps_the_planes(tmp_path, qtbot, monkeypatch):
 
         assert prompts == ["Merge planes"]
         assert len(mark.edits.planes) == 2
+
+
+def test_merge_cannot_be_pressed_during_the_opening_check(tmp_path, qtbot, monkeypatch):
+    write_parallel_surfaces(tmp_path)
+    convert_mark_planes(tmp_path)
+    began, release = Event(), Event()
+    original = plane_tree.merge_opening
+
+    def compare(*args):
+        began.set()
+        assert release.wait(10)
+        return original(*args)
+
+    monkeypatch.setattr(plane_tree, "merge_opening", compare)
+    with open_window(qtbot, tmp_path) as window:
+        try:
+            window.set_workspace("mark")
+            mark = window.mark_page
+            wait_for_result(qtbot, lambda: mark.state.open_scan == "a" and mark.state.base_display_xyz is not None)
+            monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QDialog.Rejected)
+            for plane_id in (0, 1):
+                tree_row(mark.browser.tree, ("plane", plane_id)).setSelected(True)
+            button = mark.browser.merge_btn
+            button.click()
+            qtbot.waitUntil(began.is_set)
+            assert not button.isEnabled()
+        finally:
+            release.set()
+        qtbot.waitUntil(button.isEnabled)
