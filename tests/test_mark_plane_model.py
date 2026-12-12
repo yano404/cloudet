@@ -3,11 +3,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from cloudet.mark.plane_model import PlaneRegion, ScanDoc, ScanView
-from mark_model_testbed import fit_record, group, plane_model
+from mark_model_testbed import fit_record, plane_region, plane_model
 
 
 def test_plane_is_deeply_immutable():
-    region = group(0, fit=fit_record())
+    region = plane_region(0, fit=fit_record())
     with pytest.raises(AttributeError):
         region.name = "x"
     with pytest.raises(ValueError):
@@ -21,7 +21,7 @@ def test_plane_is_deeply_immutable():
 
 
 def test_freeze_keeps_identity_of_frozen_parts():
-    region = group(0, fit=fit_record())
+    region = plane_region(0, fit=fit_record())
     fit = {**region.fit, "circles": [{"circle_index": 0}]}
     another = PlaneRegion(id=0, name="p0", indices=region.indices, fit=fit)
     assert another.fit["plane"] is region.fit["plane"]
@@ -29,7 +29,7 @@ def test_freeze_keeps_identity_of_frozen_parts():
 
 
 def test_to_dict_is_a_mutable_copy():
-    g = group(0, fit=fit_record())
+    g = plane_region(0, fit=fit_record())
     d = g.to_dict()
     d["fit"]["plane"]["name"] = "renamed"
     d["name"] = "x"
@@ -61,20 +61,20 @@ def test_group_roundtrip_drops_view_keys(loaded_group):
 
 
 def test_digest_ignores_extras():
-    base = group(0, fit=fit_record())
+    base = plane_region(0, fit=fit_record())
     with_timing = PlaneRegion(id=0, name="p0", indices=np.arange(3), fit=fit_record(), extras={"wall_s": 1.0})
     assert base.digest == with_timing.digest
 
 
 def test_digest_ignores_the_gui_cache():
-    base = group(0, fit=fit_record())
+    base = plane_region(0, fit=fit_record())
     fit = fit_record()
     fit["plane"]["residual_hist"] = np.arange(10)
     assert PlaneRegion(id=0, name="p0", indices=np.arange(3), fit=fit).digest == base.digest
 
 
 def test_digest_sees_saved_content():
-    base = group(0, fit=fit_record())
+    base = plane_region(0, fit=fit_record())
     assert PlaneRegion(id=0, name="other", indices=np.arange(3), fit=fit_record()).digest != base.digest
     assert PlaneRegion(id=0, name="p0", indices=np.arange(4), fit=fit_record()).digest != base.digest
     assert PlaneRegion(id=0, name="p0", indices=np.arange(3), fit=fit_record(0)).digest != base.digest
@@ -82,7 +82,7 @@ def test_digest_sees_saved_content():
 
 def test_scandoc_normalizes_view():
     d = ScanDoc.make(
-        [group(2), group(5, fit=fit_record(1))],
+        [plane_region(2), plane_region(5, fit=fit_record(1))],
         disk={},
         view=ScanView(active_plane_id=9, hidden=frozenset({2, 7}), focus="plane"),
     )
@@ -90,15 +90,15 @@ def test_scandoc_normalizes_view():
     assert d.view.hidden == {2}
     assert d.view.focus == "plane"
     assert d.next_plane_id == 6
-    d = ScanDoc.make([group(5, fit=fit_record(2, 1))], disk={}, view=ScanView(focus="circle"))
+    d = ScanDoc.make([plane_region(5, fit=fit_record(2, 1))], disk={}, view=ScanView(focus="circle"))
     assert (d.view.focus, d.view.circle_index) == ("circle", 0)
     with pytest.raises(ValueError):
-        ScanDoc.make([group(1), group(1)], disk={})
+        ScanDoc.make([plane_region(1), plane_region(1)], disk={})
 
 
 @pytest.fixture
 def model_after_reopening_edited_scan():
-    model, _ = plane_model(a=[group(0)], b=[group(0)])
+    model, _ = plane_model(a=[plane_region(0)], b=[plane_region(0)])
     model.open_scan("a")
     model.update_plane(0, name="edited")
     model.open_scan("b")
@@ -117,7 +117,7 @@ def test_changing_scan_keeps_only_the_edited_scan_dirty(model_after_reopening_ed
 
 @pytest.fixture
 def reopened_empty_scan():
-    model, repository = plane_model(a=[group(0), group(1)], b=[])
+    model, repository = plane_model(a=[plane_region(0), plane_region(1)], b=[])
     model.open_scan("a")
     model.delete_planes([0, 1])
     model.open_scan("b")
@@ -146,7 +146,7 @@ def test_reopening_a_scan_with_edits_keeps_its_memory_copy(reopened_empty_scan):
 
 @pytest.fixture
 def reopened_scan_with_a_selection():
-    model, _ = plane_model(a=[group(0), group(1, fit=fit_record(2))], b=[group(0)])
+    model, _ = plane_model(a=[plane_region(0), plane_region(1, fit=fit_record(2))], b=[plane_region(0)])
     model.open_scan("a")
     model.select(1, "plane")
     model.set_hidden([0])
@@ -169,7 +169,7 @@ def test_changing_the_view_does_not_edit_the_scan(reopened_scan_with_a_selection
 
 
 def test_add_group_ids_never_reused():
-    m, _ = plane_model(a=[group(0), group(4)])
+    m, _ = plane_model(a=[plane_region(0), plane_region(4)])
     m.open_scan("a")
     m.delete_planes([4])
     gid = m.add_plane(np.arange(2))
@@ -179,7 +179,7 @@ def test_add_group_ids_never_reused():
 
 @pytest.fixture
 def model_after_deleting_active_plane():
-    m, _ = plane_model(a=[group(0), group(1), group(2, fit=fit_record())])
+    m, _ = plane_model(a=[plane_region(0), plane_region(1), plane_region(2, fit=fit_record())])
     m.open_scan("a")
     m.select(2, "plane", 0)
     m.delete_planes([2])
@@ -195,7 +195,7 @@ def test_deleting_the_active_group_discards_plane_focus(model_after_deleting_act
 
 
 def test_focus_follows_entity_removal():
-    m, _ = plane_model(a=[group(0, fit=fit_record(n_planes=2, n_circles=2))])
+    m, _ = plane_model(a=[plane_region(0, fit=fit_record(n_planes=2, n_circles=2))])
     m.open_scan("a")
     m.select(0, "circle", 1)
     m.update_plane(0, fit=fit_record(n_planes=2, n_circles=1))
@@ -204,7 +204,7 @@ def test_focus_follows_entity_removal():
     assert m.view().focus == "plane"
 
 def test_selecting_plane_clears_circle_focus():
-    model, _ = plane_model(a=[group(0, fit=fit_record(n_circles=1))])
+    model, _ = plane_model(a=[plane_region(0, fit=fit_record(n_circles=1))])
     model.open_scan("a")
     model.select(0, "circle", 0)
     model.select(0)
@@ -219,7 +219,7 @@ def test_selecting_plane_clears_circle_focus():
     ("update_plane", (0,), {"id": 7}, TypeError),
 ])
 def test_invalid_commands_leave_the_model_unchanged(method, args, kwargs, error):
-    model, _ = plane_model(a=[group(0)])
+    model, _ = plane_model(a=[plane_region(0)])
     model.open_scan("a")
     before = model.doc()
     with pytest.raises(error):
@@ -229,7 +229,7 @@ def test_invalid_commands_leave_the_model_unchanged(method, args, kwargs, error)
 
 @pytest.fixture
 def model_with_two_edits():
-    model, _ = plane_model(a=[group(0)], b=[group(0)])
+    model, _ = plane_model(a=[plane_region(0)], b=[plane_region(0)])
     model.open_scan("b")
     model.update_plane(0, name="b-edit", sid="b")
     model.open_scan("a")
@@ -257,7 +257,7 @@ def test_discarding_both_scans_clears_the_dirty_list(model_with_two_edits):
 
 
 def test_revert_to_disk_content_is_clean():
-    m, _ = plane_model(a=[group(0)])
+    m, _ = plane_model(a=[plane_region(0)])
     m.open_scan("a")
     m.update_plane(0, name="x")
     m.update_plane(0, name="p0")
@@ -265,7 +265,7 @@ def test_revert_to_disk_content_is_clean():
 
 
 def test_queries_on_unread_scan_do_not_adopt():
-    m, repo = plane_model(a=[group(0)], b=[group(1)])
+    m, repo = plane_model(a=[plane_region(0)], b=[plane_region(1)])
     m.open_scan("a")
     assert [s.id for s in m.summaries("b")] == [1]
     assert m.planes("b") == ()
@@ -274,7 +274,7 @@ def test_queries_on_unread_scan_do_not_adopt():
 
 
 def test_summaries_follow_edits_of_loaded_scans():
-    m, _ = plane_model(a=[group(0, fit=fit_record(1, 2))])
+    m, _ = plane_model(a=[plane_region(0, fit=fit_record(1, 2))])
     m.open_scan("a")
     m.update_plane(0, name="renamed")
     (s,) = m.summaries("a")

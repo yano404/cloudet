@@ -6,7 +6,7 @@ import pytest
 from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel, ScanDoc, fingerprint
 from support import InMemoryRepository
 from support import read_project_json
-from mark_model_testbed import fit_record, group
+from mark_model_testbed import fit_record, plane_region
 
 
 def test_disk_repository_roundtrip(tmp_path):
@@ -30,7 +30,7 @@ def test_disk_repository_roundtrip(tmp_path):
 def test_disk_repository_rejects_out_of_range_indices(tmp_path):
     repo = DiskPlaneRepository(tmp_path, points_for=lambda sid: np.zeros((5, 3)))
     with pytest.raises(ValueError):
-        repo.save("s1", [group(0, n=10)])
+        repo.save("s1", [plane_region(0, n=10)])
     assert not (tmp_path / "scans" / "s1" / "planes").exists()
 
 
@@ -97,7 +97,7 @@ def test_save_deletes_only_groups_deleted_in_the_session():
             calls.append(sorted(delete))
             super().save(sid, groups, delete=delete)
 
-    m = ProjectModel(Recording({"a": (group(0), group(1), group(2))}))
+    m = ProjectModel(Recording({"a": (plane_region(0), plane_region(1), plane_region(2))}))
     m.open_scan("a")
     m.delete_planes([1])
     new = m.add_plane(np.arange(3))
@@ -221,7 +221,7 @@ def test_unreadable_highest_id_is_not_reused(tmp_path):
 
 def test_scandoc_refuses_ids_of_unreadable_groups():
     with pytest.raises(ValueError, match="unreadable"):
-        ScanDoc.make([group(1)], disk={}, unreadable={1: "broken"})
+        ScanDoc.make([plane_region(1)], disk={}, unreadable={1: "broken"})
 
 
 def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):

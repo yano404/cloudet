@@ -5,12 +5,12 @@ import numpy as np
 import pytest
 from cloudet.mark.plane_model import ProjectModel, fingerprint
 from support import InMemoryRepository
-from mark_model_testbed import fit_record, group, plane_model
+from mark_model_testbed import fit_record, plane_region, plane_model
 
 
 @pytest.fixture
 def saved_edit():
-    model, repository = plane_model(a=[group(0)])
+    model, repository = plane_model(a=[plane_region(0)])
     model.open_scan("a")
     model.update_plane(0, name="x")
     assert model.save() is True
@@ -33,7 +33,7 @@ def test_save_failure_leaves_state_dirty():
         def save(self, sid, groups, *, delete=()):
             raise OSError("disk full")
 
-    m = ProjectModel(Failing({"a": (group(0),)}))
+    m = ProjectModel(Failing({"a": (plane_region(0),)}))
     m.open_scan("a")
     m.update_plane(0, name="x")
     with pytest.raises(OSError):
@@ -42,7 +42,7 @@ def test_save_failure_leaves_state_dirty():
 
 
 def test_one_notification_per_command_after_commit():
-    m, _ = plane_model(a=[group(0)])
+    m, _ = plane_model(a=[plane_region(0)])
     seen = []
     m.subscribe(lambda c: seen.append((c, m.planes())))
     m.open_scan("a")
@@ -54,7 +54,7 @@ def test_one_notification_per_command_after_commit():
 
 
 def test_command_from_notification_raises():
-    m, _ = plane_model(a=[group(0)])
+    m, _ = plane_model(a=[plane_region(0)])
     errors = []
 
     def listener(_c):
@@ -69,7 +69,7 @@ def test_command_from_notification_raises():
 
 
 def test_failed_command_does_not_notify():
-    m, _ = plane_model(a=[group(0)])
+    m, _ = plane_model(a=[plane_region(0)])
     m.open_scan("a")
     seen = []
     m.subscribe(seen.append)
@@ -80,7 +80,7 @@ def test_failed_command_does_not_notify():
 
 @pytest.fixture
 def transaction_model():
-    model, _ = plane_model(a=[group(0), group(1)])
+    model, _ = plane_model(a=[plane_region(0), plane_region(1)])
     model.open_scan("a")
     return model
 
@@ -151,7 +151,7 @@ def _queries(m: ProjectModel) -> tuple:
 def test_random_sequences_keep_invariants(seed):
     rng = random.Random(seed)
     repo = InMemoryRepository({
-        sid: tuple(group(i, fit=fit_record(rng.randint(0, 2), rng.randint(0, 2))) for i in range(rng.randint(0, 3)))
+        sid: tuple(plane_region(i, fit=fit_record(rng.randint(0, 2), rng.randint(0, 2))) for i in range(rng.randint(0, 3)))
         for sid in "abc"
     })
     m = ProjectModel(repo)
@@ -219,7 +219,7 @@ def test_command_issued_while_saving_is_refused():
                 refused.append(str(e))
             super().save(sid, groups, delete=delete)
 
-    m = ProjectModel(Slow({"a": (group(0),), "b": (group(0),)}))
+    m = ProjectModel(Slow({"a": (plane_region(0),), "b": (plane_region(0),)}))
     m.open_scan("a")
     m.update_plane(0, name="edited")
     m.open_scan("b")
@@ -236,14 +236,14 @@ def test_command_issued_while_loading_is_refused():
                     m.add_plane(np.arange(3), sid="a")
             return super().load(sid)
 
-    m = ProjectModel(Reentrant({"a": (group(0),), "b": ()}))
+    m = ProjectModel(Reentrant({"a": (plane_region(0),), "b": ()}))
     m.open_scan("a")
     m.open_scan("b")
     assert m.doc("a").ids == (0,)
 
 
 def test_transaction_still_nests_commands():
-    m, _ = plane_model(a=[group(0)])
+    m, _ = plane_model(a=[plane_region(0)])
     m.open_scan("a")
     with m.transaction():
         m.update_plane(0, name="x")

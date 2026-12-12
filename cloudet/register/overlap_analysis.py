@@ -17,8 +17,6 @@ For a pair of scans (A, B) of a registered project (read only: the clouds, ``tra
   in-plane position) with its predicted 1σ (the same fit of the pose-induced differences), and the
   distribution of the ratio.
 
-The section (:func:`section`) gives the original points of A and B in a slab ±``half_mm`` about a
-line on the surface: along the line (mm) and along the local normal (µm) for a 2D plot.
 GUI-independent; ``cloudet check-overlap`` writes it as json, csv and a Markdown table.
 """
 
@@ -36,7 +34,7 @@ import numpy as np
 from cloudet.core.se3 import transform_rows
 from cloudet.core.pose_uncertainty import PoseCovariance, gap_pose_variance
 
-__all__ = ["OverlapCell", "OverlapResult", "check_overlap", "check_overlap_points", "local_planes", "section",
+__all__ = ["OverlapCell", "OverlapResult", "check_overlap", "check_overlap_points", "local_planes",
            "voxel_key", "write_overlap"]
 
 
@@ -290,28 +288,6 @@ def check_overlap(root: str | Path, a: str, b: str, *, params=None, clouds: dict
     kw.setdefault("overlap_mm", float(params.overlap_mm))
     kw.setdefault("face_gap_surface_sigma_mm", float(params.face_gap_surface_sigma_mm))
     return check_overlap_points(a, b, clouds[a], clouds[b], pose, **kw)
-
-
-def section(pts_a: np.ndarray, pts_b: np.ndarray, p0, direction, normal, *, length_mm: float = 300.0,
-            half_mm: float = 1.0, band_mm: float = 3.0) -> dict:
-    """Points of A and B (registered frame, original resolution) in the slab ±``half_mm`` about the
-    plane through ``p0`` spanned by ``direction`` (along the surface) and ``normal``, within
-    ±``length_mm``/2 along the line and ``band_mm`` of the surface: ``{"a": (s_mm, h_um), "b": ...}``
-    with s along the line and h along the normal from the plane through ``p0`` normal to ``normal``."""
-    p0 = np.asarray(p0, dtype=np.float64)
-    n = np.asarray(normal, dtype=np.float64)
-    n = n / np.linalg.norm(n)
-    d = np.asarray(direction, dtype=np.float64)
-    d = d - (d @ n) * n
-    d = d / np.linalg.norm(d)
-    w = np.cross(n, d)
-    out = {}
-    for name, pts in (("a", pts_a), ("b", pts_b)):
-        q = np.asarray(pts, dtype=np.float64) - p0
-        s, h, off = q @ d, q @ n, q @ w
-        m = (np.abs(off) <= half_mm) & (np.abs(s) <= length_mm / 2) & (np.abs(h) <= band_mm)
-        out[name] = (s[m], h[m] * 1e3)
-    return out
 
 
 _OVERLAP_COLUMNS = ("x_mm", "y_mm", "z_mm", "nx", "ny", "nz", "n_a", "n_b", "median_um", "spread_um",

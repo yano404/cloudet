@@ -128,9 +128,9 @@ class PlaneActions:
             depth_tag += " (> farther / < nearer)"
 
         # Depth cycling replaces the plane this Pick made, without consuming an ID.
-        reuse_gid = ray.replacement_plane if replacing else None
-        if reuse_gid is not None and self.page.edits.get_plane(reuse_gid) is None:
-            reuse_gid = None
+        reused_plane_id = ray.replacement_plane if replacing else None
+        if reused_plane_id is not None and self.page.edits.get_plane(reused_plane_id) is None:
+            reused_plane_id = None
 
         t_pick0 = time.perf_counter()
         depth_s = (t_pick0 - wall_t0) if wall_t0 is not None else None
@@ -148,14 +148,14 @@ class PlaneActions:
             )
         pick_s = time.perf_counter() - t_pick0
 
-        gid, action = self._store_picked(np.asarray(indices, dtype=np.int64), plane, world,
-                                         replacing=replacing, reuse_gid=reuse_gid)
-        yield from self._after_pick(gid, plane, action=action, depth_tag=depth_tag, pick_s=pick_s, depth_s=depth_s,
+        plane_id, action = self._store_picked(np.asarray(indices, dtype=np.int64), plane, world,
+                                         replacing=replacing, reused_plane_id=reused_plane_id)
+        yield from self._after_pick(plane_id, plane, action=action, depth_tag=depth_tag, pick_s=pick_s, depth_s=depth_s,
                          pick_detail=pick_detail, flow_t0=flow_t0)
 
     def _after_pick(self, plane_id: int, coarse_plane, *, action: str, depth_tag: str, pick_s: float, depth_s,
                     pick_detail: dict, flow_t0: float) -> None:
-        """After a pick stored plane ``gid``: its coarse spread in the status line, then the fit
+        """After a pick stored plane ``plane_id``: its coarse spread in the status line, then the fit
         (Auto-fit on) or the pick alone in fit.log, and what came out in the status line."""
         plane = self.page.edits.get_plane(plane_id)
         coarse_mad = float(mad_sigma(coarse_plane.signed_distances(self.page.state.full_points[plane["indices"]])))
@@ -195,7 +195,7 @@ class PlaneActions:
         self.page.window().status(f"{plane['name']}: {_fit_detail(plane.get('fit') or {})} "
                         f"[{compute}, {self.page.feedback.fit_timing_status(timing)}]  | {depth_tag}  |  fit.log", workspace="mark")
 
-    def _store_picked(self, indices, plane, world, *, replacing: bool, reuse_gid) -> tuple[int, str]:
+    def _store_picked(self, indices, plane, world, *, replacing: bool, reused_plane_id) -> tuple[int, str]:
         """Store picked points: appended to the active plane (Append), replacing the plane a depth
         step made, or as a new plane. Returns (plane id, what was done)."""
         if (
@@ -204,28 +204,28 @@ class PlaneActions:
             and self.page.edits.active_plane_id is not None
         ):
             old = self.page.edits.active_plane()
-            gid = old["id"]
+            plane_id = old["id"]
             merged = np.union1d(old["indices"], indices)
             self.page.window().project_state.mark.update_plane(
-                gid, indices=merged, clicked=world, coarse_plane=plane.as_array(), fit=None
+                plane_id, indices=merged, clicked=world, coarse_plane=plane.as_array(), fit=None
             )
             action = (
                 f"appended {len(merged) - len(old['indices']):,} pts to {old['name']} "
                 f"(total {len(merged):,})"
             )
             self._pick_ray = replace(self._pick_ray, replacement_plane=None)
-        elif reuse_gid is not None:
-            gid = reuse_gid
+        elif reused_plane_id is not None:
+            plane_id = reused_plane_id
             self.page.window().project_state.mark.update_plane(
-                gid, indices=indices, clicked=world, coarse_plane=plane.as_array(), fit=None
+                plane_id, indices=indices, clicked=world, coarse_plane=plane.as_array(), fit=None
             )
-            self.page.window().project_state.mark.select(gid)
-            action = f"replaced {self.page.edits.get_plane(gid)['name']} with {len(indices):,} points"
+            self.page.window().project_state.mark.select(plane_id)
+            action = f"replaced {self.page.edits.get_plane(plane_id)['name']} with {len(indices):,} points"
         else:
-            gid = self.page.window().project_state.mark.add_plane(indices, clicked=world, coarse_plane=plane.as_array())
-            self._pick_ray = replace(self._pick_ray, replacement_plane=gid)
-            action = f"added {self.page.edits.get_plane(gid)['name']} with {len(indices):,} points"
-        return gid, action
+            plane_id = self.page.window().project_state.mark.add_plane(indices, clicked=world, coarse_plane=plane.as_array())
+            self._pick_ray = replace(self._pick_ray, replacement_plane=plane_id)
+            action = f"added {self.page.edits.get_plane(plane_id)['name']} with {len(indices):,} points"
+        return plane_id, action
 
     def _separate_pick(self, plane):
         """Replace a picked region by separate fitted planes when several are found."""

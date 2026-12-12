@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.register.overlap_analysis import check_overlap_points, section, write_overlap
+from cloudet.register.overlap_analysis import check_overlap_points, write_overlap
 from cloudet.core.pose_uncertainty import PoseCovariance
 
 
@@ -79,17 +79,6 @@ def test_a_step_in_the_surface_does_not_mix_its_two_levels():
     assert res.summary["n_cells"] >= 25
     assert res.summary["median_um"] == pytest.approx(50.0, abs=3.0)
     assert all(c.spread_um < 25 for c in res.cells)
-
-
-def test_the_section_gives_both_scans_points_along_a_line():
-    rng = np.random.default_rng(4)
-    a = _plane_points(rng, 200_000, size=(400.0, 400.0))
-    b = _plane_points(rng, 200_000, size=(400.0, 400.0)) + [0, 0, 0.2]
-    cut = section(a, b, [0, 0, 0], [1, 0, 0], [0, 0, 1], length_mm=300.0, half_mm=1.0)
-    sa, ha = cut["a"]
-    sb, hb = cut["b"]
-    assert len(sa) > 300 and len(sb) > 300 and np.abs(sa).max() <= 150.0
-    assert np.median(hb) - np.median(ha) == pytest.approx(200.0, abs=5.0)  # µm
 
 
 @pytest.fixture

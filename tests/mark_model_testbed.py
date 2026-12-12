@@ -7,8 +7,8 @@ from cloudet.mark.plane_model import PlaneRegion, ProjectModel
 from support import InMemoryRepository
 
 
-def group(gid: int, name: str | None = None, n: int = 3, fit=None) -> PlaneRegion:
-    return PlaneRegion(id=gid, name=name or f"p{gid}", indices=np.arange(gid, gid + n), fit=fit)
+def plane_region(plane_id: int, name: str | None = None, n: int = 3, fit=None) -> PlaneRegion:
+    return PlaneRegion(id=plane_id, name=name or f"p{plane_id}", indices=np.arange(plane_id, plane_id + n), fit=fit)
 
 
 def fit_record(n_planes: int = 1, n_circles: int = 0) -> dict:

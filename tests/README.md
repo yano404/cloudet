@@ -8,10 +8,10 @@ builders when a case needs saved project records or more than one scan.
 | --- | --- |
 | [adjustment_window_testbed.py](adjustment_window_testbed.py) | A Register window with computed overlaps, Pre-check, and saved adjustments |
 | [face_gap_testbed.py](face_gap_testbed.py) | Plane comparison with known geometry, offsets and input points |
-| [group_storage_testbed.py](group_storage_testbed.py) | Inspecting complete group records and interrupted writes |
+| [plane_storage_testbed.py](plane_storage_testbed.py) | Inspecting complete plane records and interrupted writes |
 | [mark_export_testbed.py](mark_export_testbed.py) | Editing and saving stickers in Mark |
 | [mark_face_testbed.py](mark_face_testbed.py) | Selecting and rendering a fitted face in Mark |
-| [mark_model_testbed.py](mark_model_testbed.py) | Testing group edits with an in-memory repository |
+| [mark_model_testbed.py](mark_model_testbed.py) | Testing plane edits with an in-memory repository |
 | [overlap_testbed.py](overlap_testbed.py) | Known scan poses and repeatable inputs for ICP or Adjust |
 | [photo_network_testbed.py](photo_network_testbed.py) | Photogrammetry observations with known camera-frame and scan poses |
 | [photo_testbed.py](photo_testbed.py) | A small project with photogrammetry, reference points and shared Qt fixtures |
