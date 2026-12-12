@@ -34,6 +34,7 @@ class MatchLayout:
     photo: dict[str, np.ndarray]
     stickers: dict[str, np.ndarray]
     segments: dict[str, PairSegment]
+    matchable: frozenset[str]
     pair_owners: dict[str, frozenset[str]]
 
     @property
@@ -44,7 +45,8 @@ class MatchLayout:
     def can_pair(self, photo, sticker):
         """Allow a free sticker or one reserved only by this photo point."""
         paired = self.segments.get(photo)
-        return (paired is None or sticker != paired.sticker) and not self.pair_owners.get(sticker, set()) - {photo}
+        return (photo in self.matchable and (paired is None or sticker != paired.sticker)
+                and not self.pair_owners.get(sticker, set()) - {photo})
 
     def nearest(self, name):
         """Find the nearest placed sticker to a point with no current pair."""
@@ -90,12 +92,13 @@ def match_layout(photo, markers, matches, transforms, frame):
     if photo is None or markers is None or matches is None or not transforms:
         return None
     measured = llp_sticker_points(markers, transforms)
-    raw = {point.name: np.asarray(point.xyz, float) for point in photo.used()}
+    raw = {point.name: np.asarray(point.xyz, float) for point in photo.points}
+    matchable = frozenset(point.name for point in photo.used())
     placed = {name: photo_in_alignment(xyz, matches, frame) for name, xyz in raw.items()}
     segments = {}
     for pair in matches.used_pairs():
         name = pair.photo
-        if name not in raw or pair.marker not in measured:
+        if name not in matchable or pair.marker not in measured:
             continue
         if pair.photo_xyz is not None and np.max(np.abs(raw[name] - pair.photo_xyz)) > PHOTO_SAME_POINT_MM:
             continue
@@ -103,4 +106,4 @@ def match_layout(photo, markers, matches, transforms, frame):
     owners = {}
     for pair in matches.pairs:
         owners.setdefault(pair.marker, set()).add(pair.photo)
-    return MatchLayout(placed, measured, segments, {name: frozenset(values) for name, values in owners.items()})
+    return MatchLayout(placed, measured, segments, matchable, {name: frozenset(values) for name, values in owners.items()})

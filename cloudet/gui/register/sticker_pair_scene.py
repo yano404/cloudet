@@ -44,9 +44,9 @@ def pair_view_bounds(layout, names, minimum_half_mm=MINIMUM_PAIR_VIEW_HALF_MM):
 
 def pair_scene(scene, layout, names, selected, armed):
     """Add true correspondence lengths while retaining the Objects scene and its gestures."""
-    points, stickers, targets, strokes = [], [], [], list(scene.strokes)
-    targets.extend(target for target in scene.targets if target.key.kind is not ObjectTargetKind.PHOTO)
     visible = layout.photo.keys() & set(names)
+    points = [mark for mark in scene.points if mark.key[0] != "photo" or mark.key[1] not in visible]
+    stickers, targets, strokes = [], list(scene.targets), list(scene.strokes)
     for name in sorted(visible):
         position = layout.photo[name]
         active = name in selected
@@ -55,8 +55,6 @@ def pair_scene(scene, layout, names, selected, armed):
                                         size=SELECTED_PAIR_MARK_RADIUS, symbol="circle", front=True))
         points.append(LabelledPoint(("photo", name), position, PHOTO_COLOUR, name if active else "",
                                     size=PHOTO_MARK_RADIUS, symbol="filled_box", front=True))
-        targets.append(PickTarget(ObjectTarget(ObjectTargetKind.PHOTO, name), position[None],
-                                  priority=1, tooltip=name, region_selectable=True))
         segment = layout.segments.get(name)
         if segment is not None:
             _add_segment(points, strokes, segment, active)

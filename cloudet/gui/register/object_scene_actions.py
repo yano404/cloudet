@@ -76,7 +76,7 @@ class ObjectSceneActions:
         layout = self.browser.pairing
         names = self._visible_pair_names()
         if layout is not None and names is not None:
-            if self.pair_photo not in names or self.window.files.read_only:
+            if self.pair_photo not in layout.matchable or self.pair_photo not in names or self.window.files.read_only:
                 self.pair_photo = None
             scene = pair_scene(scene, layout, names, self.photos, self.pair_photo)
         else:
@@ -151,11 +151,10 @@ class ObjectSceneActions:
     def _set_photos(self, names, *, select_face=True, clicked=None):
         self.photos = names
         available = self._visible_pair_names()
-        if clicked is not None and available is not None and clicked in available:
-            self.pair_photo = clicked
-            self.photos = {clicked}
-        else:
-            self.pair_photo = None
+        matchable = self.browser.pairing.matchable if available is not None else ()
+        self.pair_photo = clicked if clicked in names and clicked in (available or ()) and clicked in matchable else None
+        if self.pair_photo is not None:
+            self.photos = {self.pair_photo}
         source = self._photo_source()
         if source is not None and select_face:
             self._select_face(source)

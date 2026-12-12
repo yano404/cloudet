@@ -54,6 +54,8 @@ def catalogue_scene(browser, scans, selection, photos, *, on_pick, on_context, o
     coordinates = browser.placed_photo
     if photo_frame and browser.photo is not None:
         coordinates = {point.name: np.asarray(point.xyz) for point in browser.photo.points}
+    elif browser.pairing is not None:
+        coordinates = browser.pairing.photo
     strokes, meshes, targets = [], [], []
     polygons = defaultdict(list)
     for guide in browser.guides:

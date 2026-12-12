@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QLabel, QMessageBox
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.markers import Observation, load_markers, save_markers
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
-from cloudet.data.photogrammetry import load_photogrammetry
+from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import transforms_path
 from cloudet.gui.register.object_scene import ObjectTarget, ObjectTargetKind
 from cloudet.gui.register.sticker_pair_scene import LINK_COLOUR, LONG_LINK_COLOUR
@@ -25,7 +25,10 @@ pytestmark = pytest.mark.rendering
 @pytest.fixture
 def pairing_project(objects_root):
     project = objects_root
-    photo = load_photogrammetry(project).get("P1")
+    photo_points = load_photogrammetry(project)
+    photo = photo_points.get("P1")
+    photo_points.points = [replace(point, use=False) if point.name == "P2" else point for point in photo_points.points]
+    save_photogrammetry(project, photo_points)
     first, second, distant = photo.xyz + np.array([(2.84, 0., 0.), (0.12, 0., 0.), (0., 3.46, 0.)])
     original = load_markers(project)
     measures = [Observation("a", name, tuple(dot), kind="sticker", normal=(0., 0., 1.), offset_mm=0., face_xyz=dot)
@@ -168,3 +171,15 @@ def test_the_tree_reports_the_distance_drawn_in_the_active_frame(face_view):
     drawn = np.linalg.norm(np.diff(link_stroke(window).points, axis=0))
 
     assert f"{drawn:.2f} mm" in photo.toolTip(0)
+
+
+def test_a_photo_point_left_out_of_adjust_can_still_be_selected(face_view):
+    window, browser = face_view
+    key = ObjectTarget(ObjectTargetKind.PHOTO, "P2")
+    target = next(target for target in window.placed_view.content.targets if target.key == key)
+    assert target.region_selectable
+
+    browser.scene_actions.select_photos((key,))
+
+    assert browser.scene_actions.photos == {"P2"}
+    assert browser.scene_actions.pair_photo is None
