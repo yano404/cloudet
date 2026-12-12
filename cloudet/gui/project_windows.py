@@ -81,15 +81,21 @@ class ProjectWindows:
         self._startup_cloud = None
 
     def show_settings(self):
-        """Keep one live Settings dialog for the active window."""
+        """Keep one application Settings dialog across project switches."""
         if self._settings_dialog is None:
-            dialog = PreferencesDialog(self.preferences, self.current)
+            dialog = PreferencesDialog(self.preferences, None)
+            dialog.setAttribute(Qt.WA_QuitOnClose, False)
             dialog.setAttribute(Qt.WA_DeleteOnClose)
             dialog.finished.connect(self._settings_closed)
             self._settings_dialog = dialog
         self._settings_dialog.show()
         self._settings_dialog.raise_()
         self._settings_dialog.activateWindow()
+
+    def close_settings(self):
+        """Close application preferences when the application is shutting down."""
+        if self._settings_dialog is not None:
+            self._settings_dialog.close()
 
     def _settings_closed(self, _result):
         self._settings_dialog = None
@@ -197,8 +203,6 @@ class ProjectWindows:
         self._open_startup_cloud()
 
     def _set_current(self, window):
-        if self._settings_dialog is not None:
-            self._settings_dialog.close()
         self.current = window
         root = window.project_state.view.root
         if root is not None:

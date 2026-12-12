@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton,
+    QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.common.widgets import UI_STYLE
@@ -34,9 +34,9 @@ class MarkersDock(QDockWidget):
         self.setObjectName("dockMarkers")
         self.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         self.setStyleSheet(UI_STYLE)
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 8, 0, 8)
+        content = QWidget(self)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(10, 0, 10, 8)
         layout.setSpacing(8)
         layout.addLayout(self._summary(commands))
         layout.addLayout(self._filters(commands))
@@ -44,16 +44,7 @@ class MarkersDock(QDockWidget):
                                         tooltip="Double-click a sticker to open its scan and circle.")
         self.table.model().layoutChanged.connect(commands.scan_filter_changed)
         layout.addWidget(self.table, stretch=1)
-        # Scroll the table and filters independently of the always available actions.
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setWidget(page)
-        content = QWidget(self)
-        sections = QVBoxLayout(content)
-        sections.setContentsMargins(10, 0, 10, 8)
-        sections.addWidget(scroll, 1)
-        sections.addLayout(self._buttons(commands))
+        layout.addLayout(self._buttons(commands))
         self.setWidget(content)
         self.setMinimumWidth(340)
 
@@ -92,7 +83,6 @@ class MarkersDock(QDockWidget):
         export_options.addWidget(self.sigma)
         self.include_warned = QCheckBox("include warned")
         self.include_warned.setToolTip("Also export circles whose fit has quality warnings.")
-        export_options.addWidget(self.include_warned)
         export_options.addStretch()
         filters.addLayout(export_options)
         display_options = QHBoxLayout()
@@ -107,8 +97,12 @@ class MarkersDock(QDockWidget):
         self.include_warned.toggled.connect(commands.options_changed)
         self.all_scans = QCheckBox("all scans")
         self.all_scans.toggled.connect(commands.scan_filter_changed)
-        display_options.addWidget(self.all_scans)
         filters.addLayout(display_options)
+        scope = QHBoxLayout()
+        scope.addWidget(self.all_scans)
+        scope.addWidget(self.include_warned)
+        scope.addStretch()
+        filters.addLayout(scope)
         return filters
 
     def _buttons(self, commands):

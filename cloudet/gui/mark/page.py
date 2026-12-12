@@ -227,18 +227,21 @@ class MarkPage(QWidget):
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if self.closed:
             return False
-        if self.browser.tooltip_event(watched, event) or self.face.display_key(watched, event):
+        kind = event.type()
+        if kind in (QEvent.ToolTip, QEvent.Leave):
+            return self.browser.tooltip_event(watched, event)
+        if kind not in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            return False
+        if self.face.display_key(watched, event):
             return True
-        if (watched in getattr(self, "_face_key_targets", ()) and self.window().workspace == "mark"
-                and self.face.uv_fit_circle_btn.isChecked()
-                and event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress) and event.key() == Qt.Key_Escape):
-            # A graphics view inside a nested dock may accept the shortcut
-            # override before Qt invokes the dock's own shortcut.
-            if event.type() == QEvent.KeyPress:
+        if (watched in self._face_key_targets and self.window().workspace == "mark"
+                and self.face.uv_fit_circle_btn.isChecked() and event.key() == Qt.Key_Escape):
+            # The graphics view can consume Escape before the dock's shortcut.
+            if kind == QEvent.KeyPress:
                 self.face.uv_fit_circle_btn.setChecked(False)
             event.accept()
             return True
-        return super().eventFilter(watched, event)
+        return False
 
     def confirm_leave(self) -> bool:
         """Apply the user's decision when leaving the Mark workspace."""

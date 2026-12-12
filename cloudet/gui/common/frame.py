@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Slot
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolBar, QWidget,
@@ -83,6 +83,21 @@ class WindowToolbar:
         window.addToolBar(Qt.TopToolBarArea, toolbar)
 
 
+class _PaneActionTitle(QObject):
+    """Keep the native dock action's label in sync over the action's lifetime."""
+
+    def __init__(self, action, title):
+        super().__init__(action)
+        self._title = title
+        action.toggled.connect(self.update_title)
+        self.update_title(action.isChecked())
+
+    @Slot(bool)
+    def update_title(self, visible):
+        verb = "Hide" if visible else "Show"
+        self.parent().setText(f"{verb} {self._title} Pane")
+
+
 class ViewMenu:
     """Offer dock visibility and a reset for the workspace on display."""
 
@@ -112,17 +127,11 @@ class ViewMenu:
         old_action = self.actions[name]
         dock = self.docks.docks[name]
         action = dock.toggleViewAction()
-        action.toggled.connect(lambda checked: self._label(action, title, checked))
-        self._label(action, title, action.isChecked())
+        _PaneActionTitle(action, title)
         self.menu.insertAction(old_action, action)
         self.menu.removeAction(old_action)
         old_action.deleteLater()
         self.actions[name] = action
-
-    @staticmethod
-    def _label(action, title, visible):
-        verb = "Hide" if visible else "Show"
-        action.setText(f"{verb} {title} Pane")
 
     def select(self, workspace):
         """Show all pane actions and enable those that belong to the current workspace."""

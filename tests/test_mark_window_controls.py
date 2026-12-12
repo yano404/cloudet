@@ -420,10 +420,10 @@ def test_browser_shows_a_dot_beside_each_scan(mark_window):
 
 
 def test_marker_actions_stay_outside_the_scrolling_table(mark_window):
-    from PySide6.QtWidgets import QPushButton, QScrollArea
+    from PySide6.QtWidgets import QPushButton
 
     dock = mark_window.mark_page.stickers.dock
-    table_area = dock.findChild(QScrollArea)
+    table_area = dock.table
     names = {"Refresh", "Measure marker points", "Export markers…"}
     actions = [button for button in dock.findChildren(QPushButton) if button.text() in names]
 

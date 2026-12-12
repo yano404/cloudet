@@ -428,5 +428,6 @@ def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
     try:
         return app.exec()
     finally:
+        projects.close_settings()
         if projects.current.project_state.view.root is not None:
             projects.current.finish_project_close()

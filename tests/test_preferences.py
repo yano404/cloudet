@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QToolBar
+from PySide6.QtWidgets import QApplication, QToolBar
 
 from cloudet.data.settings import ViewSettings
 from cloudet.gui.common.preferences import MacPreferences
@@ -19,11 +19,14 @@ def test_welcome_opens_settings_without_a_project(qtbot):
     projects.start(None)
     try:
         projects.current.settings_action.trigger()
-        dialog, = [child for child in projects.current.findChildren(PreferencesDialog) if child.isVisible()]
+        dialog, = [child for child in QApplication.topLevelWidgets() if isinstance(child, PreferencesDialog) and child.isVisible()]
         projects.current.settings_action.trigger()
-        assert [child for child in projects.current.findChildren(PreferencesDialog) if child.isVisible()] == [dialog]
+        assert [child for child in QApplication.topLevelWidgets() if isinstance(child, PreferencesDialog) and child.isVisible()] == [dialog]
         assert projects.current.project_state.view.root is None
     finally:
+        for dialog in QApplication.topLevelWidgets():
+            if isinstance(dialog, PreferencesDialog):
+                dialog.close()
         projects.current.close()
 
 

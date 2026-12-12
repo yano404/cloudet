@@ -191,6 +191,20 @@ def test_step_height_is_used_for_one_detection(make_face, monkeypatch):
     assert trial.mark.state.settings.features.height_mm == default
 
 
+@pytest.mark.parametrize("field", ["sticker_centre_warning", "feature_height"])
+def test_project_apply_retains_the_next_detection_height(make_face, field):
+    trial = make_face(sticker_face())
+    editor = trial.mark.face.features.feat_height_spin
+    editor.setValue(0.8)
+    form = trial.mark.settings_panel
+    setting = getattr(form, field)
+    setting.setValue(setting.value() + setting.singleStep())
+
+    form.apply_btn.click()
+
+    assert editor.value() == 0.8
+
+
 def test_sigma_below_the_lattice_step_is_an_upper_bound():
     assert sigma_text(0.0023) == "<10"
     assert sigma_text(0.0214) == "21"

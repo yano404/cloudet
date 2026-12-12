@@ -33,6 +33,26 @@ def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
     assert windows.current.workspace == "register"
 
 
+def test_application_settings_stay_open_across_projects(windows, tmp_path, monkeypatch):
+    from cloudet.gui.common.preferences_dialog import PreferencesDialog
+
+    first, second = (tmp_path / name for name in ("first", "second"))
+    for project in (first, second):
+        save_scans(project, ScanSet())
+    windows.start(first)
+    windows.current.settings_action.trigger()
+    dialog, = [widget for widget in QApplication.topLevelWidgets()
+               if isinstance(widget, PreferencesDialog) and widget.isVisible()]
+    try:
+        choose(windows, second, monkeypatch, "Open Project…")
+        assert dialog.isVisible()
+        windows.current.settings_action.trigger()
+        assert [widget for widget in QApplication.topLevelWidgets()
+                if isinstance(widget, PreferencesDialog) and widget.isVisible()] == [dialog]
+    finally:
+        dialog.close()
+
+
 def test_refuses_a_nonempty_folder_for_creation(windows, tmp_path, monkeypatch):
     windows.start(None)
     welcome = windows.current

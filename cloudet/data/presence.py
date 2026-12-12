@@ -16,7 +16,7 @@ from cloudet.data.records import record_document
 __all__ = ["PROJECT_ALREADY_OPEN", "ProjectPresence"]
 
 PROJECT_ALREADY_OPEN = (
-    "このプロジェクトは別の窓で編集中です。読み取り専用で開きました。"
+    "This project is open in another window. Opened read-only."
 )
 
 

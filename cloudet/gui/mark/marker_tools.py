@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QMessageBox,
@@ -68,6 +68,7 @@ class MarkerTools:
         self.execute_steps = execute_steps
         self.face = face
         self.page = page  # the main window: shared state and services
+        self._default_step_height = None
         self._feat_candidates: list[CircleFeatureFit] = []
         self._feat_highlight: int | None = None
         self._feat_overlay_items = []
@@ -97,13 +98,19 @@ class MarkerTools:
         return self.feat_height_spin, self.feat_detect_btn
 
     def sync_feature_controls(self) -> None:
-        if self.feat_height_spin is None:
+        """Refresh the saved default while retaining an override for the next Detect."""
+        editor = self.feat_height_spin
+        if editor is None:
             return
-        self.feat_height_spin.blockSignals(True)
-        self.feat_height_spin.setValue(float(self.page.state.settings.features.height_mm))
-        self.feat_height_spin.blockSignals(False)
+        follows_default = self._default_step_height is None or editor.value() == self._default_step_height
+        self._default_step_height = round(float(self.page.state.settings.features.height_mm), editor.decimals())
+        if follows_default:
+            self._restore_step_height()
         self.sync_feature_buttons()
-        self.detection_inputs_changed()
+
+    def _restore_step_height(self):
+        with QSignalBlocker(self.feat_height_spin):
+            self.feat_height_spin.setValue(self._default_step_height)
 
     def detection_inputs_changed(self, *_):
         """Refresh the live review when its detection parameters change."""
@@ -147,7 +154,6 @@ class MarkerTools:
     def _detection_steps(self):
         g, p = self._feature_target()
         params = replace(self._feature_params(), height_mm=float(self.feat_height_spin.value()))
-        self.sync_feature_controls()
         diam = self._feature_diameter()
         self._clear_feature_candidates()
         self.page.window().status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']} ...", workspace="mark")
@@ -161,7 +167,10 @@ class MarkerTools:
         centers = tuple(circle["center"] for circle in g["fit"].get("circles") or ())
         source = _DetectedFace(self.page.state.open_scan, g["id"], entity_signature(p),
                                cloud, indices, params, diam)
-        found, side = yield lambda: detect_markers(cloud[indices], plane, basis, centers, diam, params)
+        try:
+            found, side = yield lambda: detect_markers(cloud[indices], plane, basis, centers, diam, params)
+        finally:
+            self._restore_step_height()
         if not found:
             self.page.window().status(f"no circular features found on {g['name']}", workspace="mark")
             return

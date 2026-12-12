@@ -416,6 +416,32 @@ def test_register_settings_save_the_selected_object_id(window, monkeypatch):
 
 
 @pytest.mark.rendering
+def test_photo_exclusion_choices_omit_objects_without_points(window, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QListWidget
+
+    from cloudet.data.object_faces import Face, Obj
+    from cloudet.data.objects import Objects
+    from cloudet.data.object_storage import save_objects
+
+    root = window.project_state.view.root
+    save_objects(root, Objects([Obj("fixture", "Fixture", faces=[Face("side", "Side", photo=("P1",))]),
+                                Obj("blank", "Blank")]))
+    seen = []
+
+    def inspect(dialog):
+        choices = dialog.findChild(QListWidget)
+        seen.extend(choices.item(index).text() for index in range(choices.count()))
+        return QDialog.Rejected
+
+    monkeypatch.setattr(window.dialogs, "run", inspect)
+    tabs = window.register_panes.tabs
+    settings_index = next(index for index in range(tabs.count()) if tabs.tabText(index) == "Settings")
+    tabs.setCurrentIndex(settings_index)
+    window.register_panes.register_settings.photo_exclusions.add.click()
+    assert seen == ["Fixture"]
+
+
+@pytest.mark.rendering
 def test_removing_an_excluded_object_remains_a_draft_until_apply(window):
     from dataclasses import replace
 
