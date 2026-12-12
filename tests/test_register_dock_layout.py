@@ -9,56 +9,83 @@ from photo_testbed import make_photo_window
 from register_view_testbed import window
 
 
+@pytest.fixture
+def visible_register(qtbot, window, qapp):
+    window.show()
+    qtbot.waitUntil(lambda: window.windowHandle().isExposed())
+    return window
+
+
 @pytest.mark.rendering
-def test_the_panes_are_docks_closed_and_opened_again_and_the_layout_reset(qtbot, window, qapp):
-    from PySide6.QtCore import Qt
+def test_register_panes_are_configured_as_docks(visible_register):
     from PySide6.QtWidgets import QDockWidget
 
-    w = window
-    w.show()
-    qtbot.waitUntil(lambda: w.windowHandle().isExposed())
-    size = (w.width(), w.height())
-    ds = w.dockset
-    assert set(ds.docks) == {"browser", "observations", "review", "precheck", "compare", "registration"}
-    for name, d in ds.docks.items():
-        assert d.windowTitle()
-        assert d.features() & QDockWidget.DockWidgetClosable
-        assert d.features() & QDockWidget.DockWidgetFloatable
-    assert "QMainWindow::separator { width: 7px" in w.styleSheet() and "separator:hover" in w.styleSheet()
-    acts = w.view_controls.actions
-    assert all(acts[name].isEnabled() for name in ds.docks)
-    assert w.view_controls.reset_action.text() == "Reset Workspace Layout"
-    ds.raise_("review")
-    assert ds.docks["review"].close()
-    assert not acts["review"].isChecked()
-    acts["review"].trigger()
-    qtbot.waitUntil(lambda: ds.docks["review"].isVisibleTo(w))
-    assert ds.docks["review"].isVisibleTo(w)
-    ds.docks["compare"].close()
-    acts["compare"].trigger()
-    qtbot.waitUntil(lambda: ds.docks["compare"].isVisibleTo(w))
-    assert ds.docks["compare"].isVisibleTo(w)
-    w.removeDockWidget(ds.docks["registration"])  # Move the dock before resetting the layout.
-    w.addDockWidget(Qt.LeftDockWidgetArea, ds.docks["registration"])
-    ds.docks["registration"].show()
-    w.view_controls.reset_action.trigger()
-    qtbot.waitUntil(lambda: w.dockWidgetArea(ds.docks["registration"]) == Qt.RightDockWidgetArea)
-    assert w.dockWidgetArea(ds.docks["registration"]) == Qt.RightDockWidgetArea
-    assert w.dockWidgetArea(ds.docks["browser"]) == Qt.LeftDockWidgetArea and w.centralWidget() is w.pages
-    assert abs(ds.docks["browser"].width() - 320) <= 20 and abs(ds.docks["registration"].width() - 280) <= 20
-    tabbed = {d.objectName() for d in w.tabifiedDockWidgets(ds.docks["observations"])}
-    assert tabbed == {"n2_dock_review", "n2_dock_precheck", "n2_dock_compare"}  # tabbed, never stacked
-    for ws in ("measure", "register", "mark", "register"):  # 1240×700 kept whatever is shown
-        if ws != "register":
-            w.status("Photogrammetry: Register status", workspace="register")
-        w.set_workspace(ws)
-        qtbot.waitUntil(lambda: w.ws_buttons[ws].isChecked())
-        assert (w.width(), w.height()) == size, ws
-        if ws != "register":
-            status = w.statusBar().currentMessage()
-            assert "Photogrammetry" not in status
-            w.status("Late Register result", workspace="register")
-            assert w.statusBar().currentMessage() == status
+    window = visible_register
+    docks = window.dockset.docks
+    assert set(docks) == {"browser", "observations", "review", "precheck", "compare", "registration"}
+    for dock in docks.values():
+        assert dock.windowTitle()
+        assert dock.features() & QDockWidget.DockWidgetClosable
+        assert dock.features() & QDockWidget.DockWidgetFloatable
+    assert "QMainWindow::separator { width: 7px" in window.styleSheet() and "separator:hover" in window.styleSheet()
+    assert all(window.view_controls.actions[name].isEnabled() for name in docks)
+    assert window.view_controls.reset_action.text() == "Reset Workspace Layout"
+
+
+@pytest.mark.rendering
+@pytest.mark.parametrize("name", ["review", "compare"])
+def test_view_menu_reopens_a_closed_dock(qtbot, visible_register, name):
+    window = visible_register
+    window.dockset.raise_(name)
+    dock = window.dockset.docks[name]
+    action = window.view_controls.actions[name]
+    assert dock.close()
+    assert not action.isChecked()
+    action.trigger()
+    qtbot.waitUntil(lambda: dock.isVisibleTo(window))
+    assert dock.isVisibleTo(window)
+
+
+@pytest.mark.rendering
+def test_reset_layout_returns_register_panes_to_their_default_areas(qtbot, visible_register):
+    from PySide6.QtCore import Qt
+
+    window = visible_register
+    docks = window.dockset.docks
+    registration = docks["registration"]
+    window.removeDockWidget(registration)
+    window.addDockWidget(Qt.LeftDockWidgetArea, registration)
+    registration.show()
+    window.view_controls.reset_action.trigger()
+    qtbot.waitUntil(lambda: window.dockWidgetArea(registration) == Qt.RightDockWidgetArea)
+    assert window.dockWidgetArea(registration) == Qt.RightDockWidgetArea
+    assert window.dockWidgetArea(docks["browser"]) == Qt.LeftDockWidgetArea and window.centralWidget() is window.pages
+    assert abs(docks["browser"].width() - 320) <= 20 and abs(registration.width() - 280) <= 20
+    tabbed = {dock.objectName() for dock in window.tabifiedDockWidgets(docks["observations"])}
+    assert tabbed == {"n2_dock_review", "n2_dock_precheck", "n2_dock_compare"}
+
+
+@pytest.mark.rendering
+def test_window_size_is_preserved_across_workspaces(qtbot, visible_register):
+    window = visible_register
+    size = (window.width(), window.height())
+    for workspace in ("measure", "register", "mark", "register"):
+        window.set_workspace(workspace)
+        qtbot.waitUntil(lambda: window.ws_buttons[workspace].isChecked())
+        assert (window.width(), window.height()) == size, workspace
+
+
+@pytest.mark.rendering
+@pytest.mark.parametrize("workspace", ["measure", "mark"])
+def test_register_status_does_not_show_in_another_workspace(qtbot, visible_register, workspace):
+    window = visible_register
+    window.status("Photogrammetry: Register status", workspace="register")
+    window.set_workspace(workspace)
+    qtbot.waitUntil(lambda: window.ws_buttons[workspace].isChecked())
+    status = window.statusBar().currentMessage()
+    assert "Photogrammetry" not in status
+    window.status("Late Register result", workspace="register")
+    assert window.statusBar().currentMessage() == status
 
 
 @pytest.mark.rendering

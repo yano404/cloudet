@@ -1,31 +1,44 @@
 from __future__ import annotations
 
-from cloudet.gui.common.jobs import JobName
 from dataclasses import replace
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
+from cloudet.data.registration_files import transforms_path
+from cloudet.data.settings import load_settings
+from cloudet.gui.common.jobs import JobName
+from cloudet.register.precheck import precheck
+from cloudet.register.results import adjust_project
 from overlap_testbed import OVERLAP_SETTINGS
 from window_actions import wait_for_result
 from adjustment_window_testbed import project, qapp, walls, window
 
 
-def test_precheck_says_how_each_scan_is_tied_and_stops_on_an_undetermined_one(project):
-    from cloudet.data.settings import load_settings
-    from cloudet.register.precheck import precheck
+@pytest.fixture
+def precheck_with_overlaps(project):
+    return precheck(project, load_settings(project).registration)
 
-    params = load_settings(project).registration
-    pc = precheck(project, params)
-    assert pc.ok and {r.scan for r in pc.scans} == {"a", "b", "c"}
-    rows = {r.scan: r for r in pc.scans}
+
+def test_precheck_reports_each_scans_connection(precheck_with_overlaps):
+    result = precheck_with_overlaps
+    assert result.ok and {row.scan for row in result.scans} == {"a", "b", "c"}
+    rows = {row.scan: row for row in result.scans}
     assert rows["a"].world == "the reference (fixed)" and rows["a"].t_std_um is None
     assert rows["b"].world == "via a" and rows["b"].links == {"overlaps": ["a", "c"]}
     assert rows["b"].t_std_um > 0 and rows["b"].t_dir
-    assert len(pc.overlaps) == 3 and all(len(o.sigmas_um) == 3 for o in pc.overlaps)
-    off = precheck(project, replace(params, use_edges=False))
-    assert not off.ok and set(off.undetermined) == {"b", "c"} and "not linked" in off.reason
+
+
+def test_precheck_reports_three_sigmas_for_each_overlap(precheck_with_overlaps):
+    overlaps = precheck_with_overlaps.overlaps
+    assert len(overlaps) == 3 and all(len(overlap.sigmas_um) == 3 for overlap in overlaps)
+
+
+def test_precheck_stops_when_scans_have_no_connection(project):
+    params = load_settings(project).registration
+    result = precheck(project, replace(params, use_edges=False))
+    assert not result.ok and set(result.undetermined) == {"b", "c"} and "not linked" in result.reason
 
 
 @pytest.mark.rendering
@@ -37,21 +50,37 @@ def test_positions_explains_stale_icp(window):
     assert "ICP settings have changed. Run Compute overlaps." in window.register_panes.scans_tab.summary.text()
 
 
-@pytest.mark.rendering
-def test_turning_the_overlaps_off_runs_the_precheck_again_and_stops_adjust(qtbot, window, qapp):
-    from cloudet.data.settings import load_settings
+@pytest.fixture
+def window_with_overlaps_turned_off(qtbot, window):
+    panes = window.register_panes
+    assert panes.precheck.result.ok and panes.summary.buttons["Adjust"].isEnabled()
+    panes.summary.boxes["use_edges"].setChecked(False)
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    return window
 
-    w = window
-    assert w.register_panes.precheck.result.ok and w.register_panes.summary.buttons["Adjust"].isEnabled()
-    w.register_panes.summary.boxes["use_edges"].setChecked(False)  # the settings row
-    assert load_settings(w.project_state.view.root).registration.use_edges is False  # saved in the project's settings
-    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert not w.register_panes.precheck.result.ok and set(w.register_panes.precheck.result.undetermined) == {"b", "c"}
-    assert not w.register_panes.summary.buttons["Adjust"].isEnabled()
-    assert "not linked" in w.register_panes.summary.buttons["Adjust"].toolTip()
-    w.register_panes.summary.boxes["use_edges"].setChecked(True)
-    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert w.register_panes.precheck.result.ok and w.register_panes.summary.buttons["Adjust"].isEnabled()
+
+@pytest.mark.rendering
+def test_switching_off_overlaps_saves_the_setting(window_with_overlaps_turned_off):
+    root = window_with_overlaps_turned_off.project_state.view.root
+    assert load_settings(root).registration.use_edges is False
+
+
+@pytest.mark.rendering
+def test_switching_off_overlaps_stops_adjust_for_disconnected_scans(window_with_overlaps_turned_off):
+    panes = window_with_overlaps_turned_off.register_panes
+    assert not panes.precheck.result.ok and set(panes.precheck.result.undetermined) == {"b", "c"}
+    button = panes.summary.buttons["Adjust"]
+    assert not button.isEnabled()
+    assert "not linked" in button.toolTip()
+
+
+@pytest.mark.rendering
+def test_switching_overlaps_back_on_enables_adjust(qtbot, window_with_overlaps_turned_off):
+    window = window_with_overlaps_turned_off
+    panes = window.register_panes
+    panes.summary.boxes["use_edges"].setChecked(True)
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    assert panes.precheck.result.ok and panes.summary.buttons["Adjust"].isEnabled()
 
 
 @pytest.mark.rendering
@@ -68,33 +97,49 @@ def test_leaving_overlaps_out_runs_the_precheck_again(qtbot, window, qapp):
     assert w.register_panes.precheck.result.ok
 
 
-@pytest.mark.rendering
-def test_adjust_in_the_window_is_the_current_computation_and_saves_nothing(qtbot, window, qapp):
-    from cloudet.data.settings import load_settings
-    from cloudet.data.registration_files import transforms_path
-    from cloudet.register.results import adjust_project
+@pytest.fixture
+def window_with_pending_adjustment(qtbot, window):
+    assert not transforms_path(window.project_state.view.root).exists()
+    window.register_panes.summary.buttons["Adjust"].click()
+    assert window.registration.busy()
+    assert window.statusBar().currentMessage() == "Adjusting …"
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    return window
 
-    w = window
-    assert not transforms_path(w.project_state.view.root).exists()
-    w.register_panes.summary.buttons["Adjust"].click()
-    assert w.registration.busy()  # off the UI thread
-    assert w.statusBar().currentMessage() == "Adjusting …"
-    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    pending = w.project_state.view.pending
-    ref = adjust_project(w.project_state.view.root, load_settings(w.project_state.view.root).registration, save=False)
-    for s, T in ref.adjustment.transforms.items():
-        np.testing.assert_array_equal(pending.result.adjustment.transforms[s], T)
-    assert {k: c.weight_scale for k, c in pending.result.adjustment.classes.items()} == \
-        {k: c.weight_scale for k, c in ref.adjustment.classes.items()}
-    assert not transforms_path(w.project_state.view.root).exists()  # nothing saved by Adjust
-    assert "adjusted, not saved" in w.register_panes.summary.solution.text()
-    overall = w.register_panes.summary.cards["overall_fit"].text()
+
+@pytest.mark.rendering
+def test_window_adjust_matches_the_current_calculation(window_with_pending_adjustment):
+    state = window_with_pending_adjustment.project_state.view
+    pending = state.pending.result.adjustment
+    reference = adjust_project(state.root, load_settings(state.root).registration, save=False).adjustment
+    for scan, transform in reference.transforms.items():
+        np.testing.assert_array_equal(pending.transforms[scan], transform)
+    assert {kind: values.weight_scale for kind, values in pending.classes.items()} == {
+        kind: values.weight_scale for kind, values in reference.classes.items()}
+
+
+@pytest.mark.rendering
+def test_adjust_does_not_publish_the_pending_result(window_with_pending_adjustment):
+    state = window_with_pending_adjustment.project_state.view
+    assert not transforms_path(state.root).exists()
+    assert state.pending.versions["scans"]["sha256"]
+
+
+@pytest.mark.rendering
+def test_the_pending_fit_is_labelled_as_unsaved(window_with_pending_adjustment):
+    panes = window_with_pending_adjustment.register_panes
+    assert "adjusted, not saved" in panes.summary.solution.text()
+    assert "adjusted, not saved · residuals of the fit" in panes.table.table.horizontalHeader().toolTip()
+
+
+@pytest.mark.rendering
+def test_pending_fit_has_the_uncertainty_summary(window_with_pending_adjustment):
+    summary = window_with_pending_adjustment.register_panes.summary
+    overall = summary.cards["overall_fit"].text()
     assert "OVERALL FIT" in overall and "χ²/dof" in overall
     assert "largest error (1σ)" in overall and "µm</td></tr>" in overall
-    assert ("below p 0.01" in w.register_panes.summary.cards["findings"].text()
-            or "No solution yet" in w.register_panes.summary.cards["findings"].text())
-    assert "adjusted, not saved · residuals of the fit" in w.register_panes.table.table.horizontalHeader().toolTip()
-    assert pending.versions["scans"]["sha256"]
+    assert ("below p 0.01" in summary.cards["findings"].text()
+            or "No solution yet" in summary.cards["findings"].text())
 
 
 @pytest.mark.rendering
