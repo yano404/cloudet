@@ -4,6 +4,7 @@ from cloudet.data.checks import leave_one_out_path
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobName
+from cloudet.gui.common.work_activity import ProgressLabels
 from cloudet.gui.project_state import PendingAdjustment
 from cloudet.mark.sticker_export import pending_export_message
 from cloudet.register import loo, results, solution_comparison
@@ -62,8 +63,8 @@ class RegistrationCommands:
             return self.window.project_state.view.solution
         return ACTIVE_SOLUTION if self.window.project_state.view.registration is not None else None
 
-    def check(self) -> None:
-        """Run the selected solution's exact leave-one-out tests on a worker."""
+    def check(self, *, mode=loo.CheckMode.SCREEN) -> None:
+        """Check the selected saved solution on a worker."""
         self.window.files.require_editable()
 
         name = self.check_target()
@@ -79,20 +80,27 @@ class RegistrationCommands:
                 self.window.status("check cancelled: nothing saved", workspace="register")
                 return
             threshold = self.window.project_state.view.settings.rules.suspect_p
-            n = sum(1 for k in ("photogrammetry", "observations", "edges") for t in res[k].values()
-                    if t["p"] < threshold)
-
-            self.window.status(f"checked (each observation left out, adjusted again, VCE again): {n} with p < {threshold:g} · saved "
-                        f"in {leave_one_out_path(root, res['adjustment_id']).name} with the solution's id; the solution unchanged", workspace="register")
+            tests = [test for section in ("photogrammetry", "observations", "edges") for test in res[section].values()]
+            exact = sum(test.get("exact") is True for test in tests)
+            flagged = sum(test.get("exact") is True and test["p"] < threshold for test in tests)
+            count = f"{exact} exact"
+            if approximate := len(tests) - exact:
+                count += f", {approximate} approximate"
+            self.window.status(
+                f"Check: {count} · {flagged} below p {threshold:g} · saved in "
+                f"{leave_one_out_path(root, res['adjustment_id']).name}", workspace="register",
+            )
             self.window.files.reload_registration()
 
         def calculate(cancelled, report):
-            return loo.leave_one_out(root, params, cancelled=cancelled, name=name, workers=MAX_CHECK_WORKERS, completed=report)
+            return loo.leave_one_out(root, params, cancelled=cancelled, name=name, workers=MAX_CHECK_WORKERS,
+                                     completed=report, mode=mode)
 
+        screening = "fixed weights" if mode is loo.CheckMode.SCREEN else ""
         self.window.job_queue.submit(
             JobName.CHECK, calculate, done,
             inputs=self.window.project_state.request(JobName.CHECK, (name,), key), reject_if_running=True,
-            reports_progress=True,
+            reports_progress=True, progress_labels=ProgressLabels(screening, "exact"),
         )
 
     def compare_pair(self):

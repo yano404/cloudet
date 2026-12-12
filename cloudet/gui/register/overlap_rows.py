@@ -29,6 +29,7 @@ class OverlapRow:
     test_p: float | None = None
     by_rule: bool = False  # left out by the acceptance rule (blocks, inliers) or ICP's result
     setting_off: bool = False  # ICP overlaps are off in the settings
+    approximate_check: bool = False
 
     @property
     def pair(self) -> tuple[str, str]:
@@ -50,7 +51,8 @@ class OverlapRow:
             return f"rule: {self.why}"
         if self.setting_off:
             return "not used (setting)"
-        return "✓" + (f" · {self.test_p:.2g}" if self.test_p is not None else "")
+        approximate = "≈" if self.approximate_check else ""
+        return "✓" + (f" · {approximate}{self.test_p:.2g}" if self.test_p is not None else "")
 
     def adjust_now(self) -> str:
         """What Adjust now (the settings and the uses as they are) does with it, in words."""
@@ -85,5 +87,5 @@ def overlap_rows(edges, params, exclusions, doc: dict | None, *, positions=None)
             is_excluded, (bool(d["used"]) if d else None), str(d.get("reason", "")),
             (d["chi2"] / d["dof"]) if d.get("dof") else None,
             None if not t else float(t["chi2"]), None if not t else int(t["dof"]), None if not t else float(t["p"]),
-            by_rule=by_rule, setting_off=setting_off))
+            by_rule=by_rule, setting_off=setting_off, approximate_check=bool(t and t.get("exact") is False)))
     return out

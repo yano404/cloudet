@@ -1,8 +1,8 @@
-"""The exact leave-one-out check of the adjustment in use (Check): each observation left out,
-adjusted again, judged against that prediction, and saved with the adjustment ID."""
+"""Check a saved adjustment by leaving observations out of the fit."""
 
 from __future__ import annotations
 
+from enum import Enum, auto
 from pathlib import Path
 from typing import Callable
 
@@ -16,13 +16,24 @@ from cloudet.register.adjustment_types import AdjustmentCancelled
 from cloudet.data.checks import check_for_adjustment, leave_one_out_path
 from cloudet.data.registration_files import load_registration, registration_dir, registration_provenance
 from cloudet.register.adjustment_inputs import inputs_in_use
-from cloudet.register.check_refits import CheckRefits, refit_observations, testable_observations
+from cloudet.register.check_refits import CheckRefits, fixed_weight_tests, refit_observations, testable_observations
+from cloudet.register.registration_serialization import saved_test
 from cloudet.data.formats import CHECK, TRANSFORMS, load_payload, store_payload
 
 __all__ = [
     "leave_one_out",
     "load_leave_one_out",
+    "CheckMode",
 ]
+
+_REFIT_BELOW_P = 0.05  # Re-estimate weights for rows below this fixed-weight probability.
+
+
+class CheckMode(Enum):
+    """Choose which observations require a full refit."""
+
+    SCREEN = auto()
+    EXACT = auto()
 
 
 # ---------------------------------------------------------------- the leave-one-out check (exact)
@@ -36,12 +47,13 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
                   kinds=("photogrammetry", "cones", "stickers", "edges"),
                   progress: Callable[[str, float], None] | None = None,
                   cancelled: Callable[[], bool] | None = None, save: bool = True, name: str = ACTIVE_SOLUTION,
-                  workers: int = 1, completed: Callable[[int, int], None] | None = None) -> dict | None:
-    """The exact leave-one-out test of every observation of the adjustment in use (its settings and
-    scans left out, :func:`in_use`): adjusted again without it, variance components estimated again.
-    Returns {"adjustment_id", "photogrammetry": {point: test}, "observations": {"scan/marker": test},
-    "edges": {"source/target": test}} (tests as saved: chi2, dof, p, level, "exact": true) and saves it;
-    Returns None when cancelled. Specify a saved solution name to check it instead of the one in use.
+                  workers: int = 1, completed: Callable[[int, int], None] | None = None,
+                  mode: CheckMode = CheckMode.EXACT) -> dict | None:
+    """Test a saved solution against its other observations.
+
+    Screen mode preserves fixed-weight tests above the refit threshold. Exact
+    mode refits every testable observation and re-estimates its weights. Each
+    saved row records whether a refit was used. Cancellation returns None.
     ``completed(done, total)`` counts finished refits, including rows that could not be tested."""
     root = Path(root)
     cancelled = cancelled or _nothing_cancelled
@@ -60,7 +72,7 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
         raise ValueError("device positions changed since this solution was made (Adjust again)")
     snapshot.require(provenance, observations=doc.get("observation_versions"))
     try:
-        out = _test_observations(inp, used, doc, kinds, progress, cancelled, workers, completed)
+        out = _test_observations(inp, used, doc, kinds, progress, cancelled, workers, completed, mode)
     except AdjustmentCancelled:
         return None
     if cancelled():
@@ -80,25 +92,39 @@ def _nothing_cancelled():
     return False
 
 
-def _test_observations(inputs, used, document, kinds, progress, cancelled, workers, completed):
+def _test_observations(inputs, used, document, kinds, progress, cancelled, workers, completed, mode):
     full = inputs.adjust(used, cancelled=cancelled)
     refits = CheckRefits.from_adjustment(inputs, used, full)
-    omissions = list(testable_observations(inputs, full, kinds))
+    omissions = tuple(testable_observations(inputs, full, kinds))
+    approximate = _screen(full, omissions) if mode is CheckMode.SCREEN else {}
+    selected = tuple(omission for omission in omissions if omission not in approximate)
 
     def started(index, omission):
         if progress is not None:
-            progress(f"{omission.label} left out", index / len(omissions))
+            progress(f"{omission.label} left out", index / len(selected))
 
-    results = refit_observations(refits, omissions, workers=workers, cancelled=cancelled,
-                                 started=started, completed=completed or _ignore_progress)
+    results = refit_observations(refits, selected, workers=workers, cancelled=cancelled,
+                                started=started, completed=completed or _ignore_progress)
+    checks = {**approximate, **dict(zip(selected, results))}
     output = {"version": CHECK.version, "adjustment_id": document.get("adjustment_id"),
               "adjustment_created": document.get("created"), "photogrammetry": {}, "observations": {}, "edges": {}}
-    for omission, result in zip(omissions, results):
+    for omission in omissions:
+        result = checks[omission]
         if result is not None:
             output[omission.section][omission.key] = result
     if progress is not None:
         progress("done", 1.0)
     return output
+
+
+def _screen(adjustment, omissions):
+    tests = fixed_weight_tests(adjustment)
+    approximate = {}
+    for omission in omissions:
+        test = tests.get((omission.section, omission.key))
+        if test is not None and test.p >= _REFIT_BELOW_P:
+            approximate[omission] = {**saved_test(test), "exact": False}
+    return approximate
 
 
 def _ignore_progress(_done, _total):

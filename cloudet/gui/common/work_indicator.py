@@ -109,7 +109,7 @@ def _running_title(operations):
         return f"{len(operations)} jobs: {', '.join(_operation_title(operation) for operation in operations)}"
     operation = operations[0]
     title = _operation_title(operation)
-    if not operation.total:
+    if not operation.total and operation.progress_labels is None:
         title += "…"
     if operation.title.split(maxsplit=1)[0].endswith("ing"):
         return f"{title[0].upper()}{title[1:]}"
@@ -118,8 +118,13 @@ def _running_title(operations):
 
 def _operation_title(operation):
     title = operation.title
+    labels = operation.progress_labels
     if operation.total:
-        return f"{title}… {operation.completed} / {operation.total}"
+        unit = f" {labels.count_unit}" if labels is not None and labels.count_unit else ""
+        return f"{title}… {operation.completed} / {operation.total}{unit}"
+    if labels is not None:
+        caption = labels.before_count if operation.total is None else ""
+        return f"{title}… {caption}".rstrip()
     return title
 
 

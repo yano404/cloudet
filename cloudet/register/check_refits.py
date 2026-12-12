@@ -134,6 +134,18 @@ def _block_diagonal(covariance):
     return not np.any(off_diagonal)
 
 
+def fixed_weight_tests(adjustment: Adjustment):
+    """Index the full fit's linear leave-one-out tests by their saved names."""
+    tests = {("observations", f"{row.scan}/{row.marker}"): row.test
+             for row in adjustment.observations if row.test is not None}
+    tests.update({("edges", f"{row.source}/{row.target}"): row.test
+                  for row in adjustment.edges if row.test is not None})
+    photo = adjustment.photogrammetry
+    if photo is not None:
+        tests.update({("photogrammetry", row.name): row.test for row in photo.residuals if row.test is not None})
+    return tests
+
+
 def refit_observations(refits, omissions, *, workers, cancelled, started, completed):
     """Return results in input order while reporting each completed refit."""
     total = len(omissions)

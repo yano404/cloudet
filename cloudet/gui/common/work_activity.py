@@ -17,6 +17,14 @@ class WorkResult:
 
 
 @dataclass(frozen=True)
+class ProgressLabels:
+    """Describe work before its count is known and what the count measures."""
+
+    before_count: str
+    count_unit: str
+
+
+@dataclass(frozen=True)
 class RunningWork:
     """Progress of one running operation, with a rate measured since counts began."""
 
@@ -26,6 +34,7 @@ class RunningWork:
     total: int | None = None
     began_counting: float | None = None
     remaining_seconds: float | None = None
+    progress_labels: ProgressLabels | None = None
 
 
 class WorkActivity(QObject):
@@ -48,10 +57,10 @@ class WorkActivity(QObject):
         entry = self._running.get(token)
         return None if entry is None else entry.title
 
-    def begin(self, title):
+    def begin(self, title, *, progress_labels=None):
         """Start one operation and replace the previous completion notice."""
         token = object()
-        self._running[token] = RunningWork(title, monotonic())
+        self._running[token] = RunningWork(title, monotonic(), progress_labels=progress_labels)
         self.result = None
         self.changed.emit()
         return token

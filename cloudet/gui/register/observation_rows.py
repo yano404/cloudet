@@ -50,6 +50,7 @@ class ObsRow:
     source: str = ""
     position_ids: tuple[str, ...] = ()
     photogrammetry: str = ""
+    approximate_check: bool = False
 
 
 def _um(v) -> str:
@@ -58,11 +59,17 @@ def _um(v) -> str:
     return f"{float(np.linalg.norm(v)) * 1e3:.0f} µm"
 
 
-def _test(t: dict | None) -> tuple[str, float | None]:
+def _test(t: dict | None) -> tuple[str, float | None, bool]:
     if not t:
-        return "", None
-    method = "Check: this observation was left out and the adjustment recalculated" if t.get("exact") else "Baarda"
-    return f"{method} ({t['dof']} dof)", float(t["p"])
+        return "", None, False
+    approximate = t.get("exact") is False
+    if approximate:
+        method = "Approximate Check: linear test with weights kept fixed"
+    elif t.get("exact"):
+        method = "Check: this observation was left out and the adjustment recalculated"
+    else:
+        method = "Baarda"
+    return f"{method} ({t['dof']} dof)", float(t["p"]), approximate
 
 
 def photo_sigma(p, file_sigma, params) -> str:
@@ -124,7 +131,7 @@ def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_
         pid = owner.position
         fit_key = (owner.adjustment_scan or owner.storage_scan, o.marker)
         f = fitted.get(fit_key, {})
-        test, p = _test(f.get("test"))
+        test, p, approximate = _test(f.get("test"))
         if o.kind == "sticker":
             kind, used = "sticker", params.use_stickers
             sigma = f"{params.sticker_sigma_normal_mm:g} / {params.sticker_sigma_tangent_mm:g} (setting)"
@@ -162,7 +169,7 @@ def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_
         rows.append(ObsRow(kind, shown_scans, f"{o.marker} · xyz", sigma, status, owner.record_key,
                            _um(f.get("residual_mm")), test, p, use=use, switchable=switchable, note=o.note,
                            note_editable=note_editable, differs=bool(doc) and in_doc != bool(use and used), source=o.source,
-                           position_ids=keys, photogrammetry=photo))
+                           position_ids=keys, photogrammetry=photo, approximate_check=approximate))
 
     return rows, seen
 
@@ -189,7 +196,7 @@ def _photo_rows(params, doc, seen, position_ids, points, matches, photo_exclusio
         else:
             status = "use"
         f = fitted_photo.get(pt.name, {})
-        test, p = _test(f.get("test"))
+        test, p, approximate = _test(f.get("test"))
         excl = excl_pairs.get(pt.name)
         target = f"{pt.name} · xyz" + (f" ↔ {marker or (excl.marker if excl else '')}" if (marker or excl) else "")
         # switched here: its pair with a sticker (used / excluded); a point without a pair, set use: false in the
@@ -203,7 +210,7 @@ def _photo_rows(params, doc, seen, position_ids, points, matches, photo_exclusio
                                                                        and pair is not None),
                            switchable=bool(switchable), note=note,
                            differs=bool(doc) and (pt.name in fitted_photo) != (status == "use"),
-                           position_ids=position_ids(*scans_of)))
+                           position_ids=position_ids(*scans_of), approximate_check=approximate))
 
     return rows
 
@@ -217,7 +224,7 @@ def _overlap_rows(root, params, doc, scans, positions, position_ids, exclusions)
         if rec.status == "no_overlap":
             continue
         d = in_doc.get((a, b), {})
-        test, p = _test(d.get("test") if d.get("used") else None)
+        test, p, approximate = _test(d.get("test") if d.get("used") else None)
         x = left.get(frozenset((a, b)))
         by_rule = False
         if x is not None:
@@ -233,5 +240,6 @@ def _overlap_rows(root, params, doc, scans, positions, position_ids, exclusions)
         rows.append(ObsRow("ICP overlap", pair_text(a, b), "6 dof (overlap)", "—", status, ("overlap", a, b),
                            chi, test, p, use=x is None and not by_rule, switchable=not by_rule,
                            note=x.reason if x is not None else "", note_editable=x is not None,
-                           differs=bool(doc) and bool(d.get("used")) != next_use, position_ids=position_ids(a, b)))
+                           differs=bool(doc) and bool(d.get("used")) != next_use, position_ids=position_ids(a, b),
+                           approximate_check=approximate))
     return rows

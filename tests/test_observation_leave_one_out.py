@@ -354,6 +354,29 @@ def test_parallel_refits_preserve_results_in_input_order(checked_reference):
     assert json.dumps(after) == json.dumps(before)
 
 
+@pytest.fixture
+def screened_photo_checks(adjusted_with_a_moved_photo_point):
+    from cloudet.register.loo import CheckMode, leave_one_out
+
+    root, name, _ = adjusted_with_a_moved_photo_point
+    options = dict(kinds=("photogrammetry",), save=False)
+    exact = leave_one_out(root, HELD, **options)
+    screened = leave_one_out(root, HELD, mode=CheckMode.SCREEN, **options)
+    return exact["photogrammetry"], screened["photogrammetry"], name
+
+
+def test_screening_refits_the_suspect_observation(screened_photo_checks):
+    exact, screened, suspect = screened_photo_checks
+    assert screened[suspect] == exact[suspect]
+    assert screened[suspect]["exact"] is True
+
+
+def test_screening_labels_other_observations_as_approximate(screened_photo_checks):
+    _, screened, suspect = screened_photo_checks
+    approximations = [test for name, test in screened.items() if name != suspect and not test["exact"]]
+    assert approximations and all(test["p"] >= 0.05 for test in approximations)
+
+
 @pytest.mark.parametrize("stop_at", ["launch", "first result", "last result"])
 def test_cancelling_parallel_refits_leaves_no_record(checked_reference, stop_at):
     from cloudet.register.loo import leave_one_out

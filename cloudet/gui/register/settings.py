@@ -333,6 +333,6 @@ def _effect_readers(root, scans, doc):
     def tests(reg, rules):
         return {row.key: rules.test_level(row.p)
                 for row in observation_rows.observation_rows(root, reg, doc, scans=scans)
-                if row.p is not None and row.status == "use"}
+                if row.p is not None and not row.approximate_check and row.status == "use"}
 
     return dict(pairings=pairings, flags=flags, planes=planes, splits=splits, overlaps=overlaps, tests=tests)

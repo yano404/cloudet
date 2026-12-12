@@ -52,18 +52,19 @@ def judgement(test: dict | None) -> tuple[str, str, tuple]:
 
 
 def with_exact(doc: dict | None, loo: dict | None) -> dict | None:
-    """``doc`` (transforms.json's) with the exact check's tests (:func:`cloudet.register.loo.leave_one_out`)
-    in place of the update formula's, where it has them. A check of another adjustment (``loo["stale"]``,
+    """Attach the Check results, preserving each row's exact or approximate method.
+
+    A check of another adjustment (``loo["stale"]``,
     :func:`cloudet.register.loo.load_leave_one_out` with ``old``) gives its tests marked stale,
     with the adjustment's own quick test kept beside as ``now``."""
     if not doc or not loo:
         return doc
     stale = bool(loo.get("stale"))
 
-    def pick(exact: dict | None, quick: dict | None) -> dict | None:
-        if exact is None:
+    def pick(checked: dict | None, quick: dict | None) -> dict | None:
+        if checked is None:
             return quick
-        return {**exact, "stale": True, "now": quick} if stale else exact
+        return {**checked, "stale": True, "now": quick} if stale else checked
 
     out = dict(doc)
     ph = doc.get("photogrammetry")

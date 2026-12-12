@@ -67,9 +67,13 @@ class OverlapCard:
         if row.differs:
             state += " · the solution " + ("used it" if row.in_use else "left it out")
         chi = row.test_chi2 / row.test_dof if row.test_p is not None and row.test_dof else None
-        level = self.window.project_state.view.settings.rules.test_level(row.test_p) if row.test_p is not None else None
+        level = (self.window.project_state.view.settings.rules.test_level(row.test_p)
+                 if row.test_p is not None and not row.approximate_check else None)
         mark = f"<span style='color:{test_colour(level).name()}'>● {level}</span>" if level else "—"
-        test = f"χ²/dof {chi:.2f}, p {row.test_p:.2g}" if chi is not None else f"p {row.test_p:.2g}" if level else ""
+        if row.approximate_check:
+            mark = "approximate · fixed weights"
+        test = (f"χ²/dof {chi:.2f}, p {row.test_p:.2g}" if chi is not None else
+                f"p {row.test_p:.2g}" if row.test_p is not None else "")
         parts = [f"<b>OVERLAP {row.label()}</b> · {state}",
                  (f"ICP: {row.inliers:,} inliers · RMS {row.rms_um:.0f} µm"
                   if row.inliers is not None and row.rms_um is not None else f"ICP: {row.status} {row.why}"),

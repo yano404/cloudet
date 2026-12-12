@@ -24,14 +24,14 @@ def checked_saved_run(qtbot, adjusted, qapp):
     window.registration.check()
     assert window.statusBar().currentMessage() == "Checking the solution …"
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=120_000)
-    return root, run, original, kept
+    return window, root, run, original, kept
 
 
 @pytest.mark.rendering
 def test_check_is_saved_for_selected_run(checked_saved_run):
     from cloudet.data.checks import leave_one_out_path
 
-    root, _, original, kept = checked_saved_run
+    _, root, _, original, kept = checked_saved_run
     identity = json.loads(kept)["body"]["adjustment_id"]
     document = read_project_json(leave_one_out_path(root, identity))
     assert document["adjustment_id"] == identity and document["edges"]
@@ -43,9 +43,18 @@ def test_check_is_saved_for_selected_run(checked_saved_run):
 def test_check_keeps_saved_transforms(checked_saved_run):
     from cloudet.data.registration_files import transforms_path
 
-    root, run, original, kept = checked_saved_run
+    _, root, run, original, kept = checked_saved_run
     assert transforms_path(root).read_bytes() == original
     assert transforms_path(root, run).read_bytes() == kept
+
+
+@pytest.mark.rendering
+def test_check_discloses_approximate_probabilities(checked_saved_run):
+    window, *_ = checked_saved_run
+    observations = window.register_panes.table
+    table = observations.table
+    tooltips = [table.item(row, observations.P).toolTip() for row in range(table.rowCount())]
+    assert any("Approximate Check" in tip for tip in tooltips)
 
 
 @pytest.mark.rendering
@@ -64,7 +73,7 @@ def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project)
     try:
         wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
         assert window.registration.check_target() == ""
-        window.register_panes.summary.buttons["Check"].click()
+        window.register_panes.summary.check_exact.trigger()
         wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=120_000)
         identity = load_registration(project)["adjustment_id"]
         path = leave_one_out_path(project, identity)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from html import escape
 from math import floor
+from typing import NamedTuple
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush
@@ -16,11 +17,13 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +31,7 @@ from PySide6.QtWidgets import (
 from cloudet.gui.register.cone_shifts import ConeShiftCard
 from cloudet.gui.register.observations import summary_lines
 from cloudet.gui.common.probability_marks import test_colour, test_probability_text
+from cloudet.register.loo import CheckMode
 
 __all__ = ["SETTING_BOXES", "SummaryPanel", "single_tests"]
 
@@ -41,24 +45,34 @@ SETTING_BOXES = {
 }
 
 
-def single_tests(doc: dict) -> list[tuple[str, str, float, tuple]]:
-    """Every quick test of the adjustment ``doc``: (kind, what, p), smallest p first."""
+class _ObservationTest(NamedTuple):
+    kind: str
+    what: str
+    p: float
+    key: tuple
+    approximate: bool
+
+
+def single_tests(doc: dict) -> list[_ObservationTest]:
+    """List observation tests in probability order, with their approximation flag."""
     out = []
     for o in doc.get("observations", []):
         t = o.get("test")
         if t:
             kind = "sticker" if o.get("kind") == "sticker" else "cone"
-            out.append((kind, f"{o['marker']} in {o['scan']}", t["p"], (kind, o["scan"], o["marker"])))
+            out.append(_ObservationTest(kind, f"{o['marker']} in {o['scan']}", t["p"],
+                                        (kind, o["scan"], o["marker"]), t.get("exact") is False))
     for p in (doc.get("photogrammetry") or {}).get("points", []):
         t = p.get("test")
         if t:
-            out.append(("photogrammetry", p["name"], t["p"], ("photo", p["name"])))
+            out.append(_ObservationTest("photogrammetry", p["name"], t["p"], ("photo", p["name"]),
+                                        t.get("exact") is False))
     for e in doc.get("edges", []):
         t = e.get("test") if e.get("used") else None
         if t:
-            out.append(("ICP overlap", f"{e['source']}–{e['target']}".replace("scan_", ""), t["p"],
-                        ("overlap", e["source"], e["target"])))
-    return sorted(out, key=lambda r: r[2])
+            out.append(_ObservationTest("ICP overlap", f"{e['source']}–{e['target']}".replace("scan_", ""), t["p"],
+                                        ("overlap", e["source"], e["target"]), t.get("exact") is False))
+    return sorted(out, key=lambda row: row.p)
 
 
 def _overall_fit(doc: dict | None, *, scans=None) -> tuple[str, list[tuple[str, float]]]:
@@ -108,12 +122,22 @@ class SummaryPanel:
         for text, tip in (("Pre-check", "Does the next Adjust's network hold together, is every unknown determined? "
                                         "(runs again by itself when a setting or an overlap changes)"),
                           ("Adjust", "The joint adjustment with the settings below (the current computation)"),
-                          ("Check", "Each observation left out, adjusted again (VCE again): the exact test; the "
-                                    "solution unchanged, saved with its id")):
+                          ("Check", "Use fixed-weight tests to find observations to recalculate with new weights.")):
             b = QPushButton(text)
             b.setToolTip(tip)
             row.addWidget(b)
             self.buttons[text] = b
+        self.check_options = QToolButton()
+        self.check_options.setText("…")
+        self.check_options.setAccessibleName("Check options")
+        self.check_options.setToolTip("Choose how to check the solution.")
+        menu = QMenu(self.check_options)
+        self.check_exact = menu.addAction("Check all exactly")
+        self.check_exact.setToolTip("Leave out each observation and adjust again with new weights.")
+        self.check_exact.triggered.connect(lambda: self.window.guard(lambda: self.window.registration.check(mode=CheckMode.EXACT)))
+        self.check_options.setMenu(menu)
+        self.check_options.setPopupMode(QToolButton.InstantPopup)
+        row.addWidget(self.check_options)
         lay.addLayout(row)
         self.buttons["Save solution…"] = QPushButton("Save solution…")
         self.buttons["Save solution…"].setToolTip("Keep this adjustment as a solution (only its name is asked); Measure "
@@ -273,9 +297,9 @@ class SummaryPanel:
 
     def _fill_findings(self, doc, rules):
         tests = single_tests(doc or {})
-        rows = [row for row in tests if row[2] < rules.suspect_p]
+        rows = [row for row in tests if not row.approximate and row.p < rules.suspect_p]
         if tests:
-            strong = sum(p < rules.strong_p for _, _, p, _ in rows)
+            strong = sum(row.p < rules.strong_p for row in rows)
             text = f"{len(rows)} of {len(tests)} below p {rules.suspect_p:g} · {strong} below p {rules.strong_p:g}"
             expected = floor(len(tests) * rules.suspect_p + 0.5)
             chance = f"about {expected} expected by chance at p {rules.suspect_p:g}"
@@ -292,7 +316,7 @@ class SummaryPanel:
         self.findings.setVisible(bool(rows))
         self._layout.setStretchFactor(self.findings_card, int(bool(rows)))
         self._layout.setStretch(self._layout.count() - 1, int(not rows))
-        for i, (kind, what, p, key) in enumerate(rows):
+        for i, (kind, what, p, key, _) in enumerate(rows):
             label = {"ICP overlap": "ICP", "photogrammetry": "photo"}.get(kind, kind)
             for j, value in enumerate((label, what, test_probability_text(p))):
                 item = QTableWidgetItem(value)
@@ -334,6 +358,8 @@ class SummaryPanel:
         self.buttons["Adjust"].setEnabled(writable and not busy and ok)
         self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or window.register_panes.precheck.stale() else
                                                           f"stopped by the Pre-check: {pc.reason}"))
-        self.buttons["Check"].setEnabled(writable and not busy and window.registration.check_target() is not None)
+        can_check = writable and not busy and window.registration.check_target() is not None
+        self.buttons["Check"].setEnabled(can_check)
+        self.check_options.setEnabled(can_check)
         self.buttons["Save solution…"].setVisible(window.project_state.view.pending is not None)
         self.buttons["Save solution…"].setEnabled(writable and not busy)

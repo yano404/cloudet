@@ -73,8 +73,9 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
         SimpleNamespace(pair="blocks", used_next=params.min_blocks <= 10),
         SimpleNamespace(pair="inliers", used_next=params.min_inliers <= 3000)])
     monkeypatch.setattr(observations, "observation_rows", lambda *a, **kw: [
-        SimpleNamespace(key="suspect", p=.015, status="use"),
-        SimpleNamespace(key="strong", p=.0015, status="use")])
+        SimpleNamespace(key="suspect", p=.015, status="use", approximate_check=False),
+        SimpleNamespace(key="strong", p=.0015, status="use", approximate_check=False),
+        SimpleNamespace(key="approximate", p=.015, status="use", approximate_check=True)])
 
     lines = settings_effects(tmp_path, ScanSet(), None, before, after).splitlines()
     assert len(lines) == 14

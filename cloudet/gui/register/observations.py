@@ -95,7 +95,9 @@ class ObservationsTable:
         t.setHorizontalHeaderLabels(self.HEADERS)
         t.horizontalHeaderItem(self.P).setToolTip(
             "Baarda's test compares this observation against all the others. Degrees of freedom: "
-            "cone 3, ICP overlap 6, sticker normal 1, sticker in face 2.")
+            "cone 3, ICP overlap 6, sticker normal 1, sticker in face 2. "
+            "Check can show approximate p values from the fixed-weight test. "
+            "Hover a value for its method or choose Check all exactly to refit every observation.")
         t.verticalHeader().setVisible(False)
         t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -191,7 +193,7 @@ class ObservationsTable:
                     it.setToolTip(f"p = {r.p:g} · {r.test}")
                     it.setData(Qt.UserRole, r.p)
                     level = window.project_state.view.settings.rules.test_level(r.p)
-                    if level != "ok":
+                    if level != "ok" and not r.approximate_check:
                         it.setForeground(QBrush(test_colour(level)))
                 if r.status != "use" and c != self.P:
                     it.setForeground(QBrush(GREY))
