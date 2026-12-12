@@ -1,7 +1,9 @@
 """Keep the current Mark selection's merge preview ready beside the action."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from html import escape
+
+import numpy as np
 
 from PySide6.QtCore import Qt
 
@@ -11,11 +13,12 @@ from cloudet.gui.common.jobs import JobPurpose
 from cloudet.mark.plane_merge import MergeOpenings, measure_openings, merge_supports
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class _OpeningRequest:
-    identity: tuple
-    points: object = field(compare=False)
-    supports: tuple = field(compare=False)
+    scan: str
+    plane_versions: tuple
+    points: np.ndarray
+    supports: tuple
 
 
 class MergePreview:
@@ -63,12 +66,13 @@ class MergePreview:
             self._error = None
             return
         revisions = tuple((plane_id, model.plane(plane_id).digest) for plane_id in selected)
-        identity = self.page.state.open_scan, id(cloud), revisions
-        if self._request is not None and self._request.identity == identity:
+        scan = self.page.state.open_scan
+        current = self._request
+        if current is not None and current.scan == scan and current.points is cloud and current.plane_versions == revisions:
             return
         fits = [self.page.edits.get_plane(plane_id) for plane_id in selected]
         supports = merge_supports(fits)
-        self._request = _OpeningRequest(identity, cloud, supports)
+        self._request = _OpeningRequest(scan, revisions, cloud, supports)
         self._error = None
         if len(supports) < 2:
             self._reads.cancel(stop_running=True)
@@ -82,7 +86,7 @@ class MergePreview:
         return lambda work: measure_openings(request.points, request.supports, work.cancelled)
 
     def _complete(self, request, worker):
-        if self._request != request:
+        if self._request is not request:
             return
         self.result = worker.result if worker.error is None else None
         self._error = (str(worker.error) or type(worker.error).__name__) if worker.error is not None else None

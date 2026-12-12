@@ -1,10 +1,8 @@
-"""Register's Objects tab, read only: object › face › photogrammetry point (with the sticker it is matched to) ›
-the scans that observe that sticker. Built from the project object view and its matches.
+"""Build the catalogue tree from saved objects and their current measurements.
 
-A point matched to a sticker shows the sticker and the match distance, marked when it is near the 2 mm limit
-(1.5 mm or more); a point with no sticker shows the nearest sticker (the registration's stickers, the point moved
-by the matching's similarity: information only); a face with a split proposed, not applied, is marked (a person
-applies it; nothing here changes it).
+Use the project's matching distance and near-limit warning settings. Distances
+in the tree describe the active alignment; the match record retains the values
+recorded when the pairs were made.
 """
 
 from __future__ import annotations

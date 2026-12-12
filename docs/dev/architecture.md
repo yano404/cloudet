@@ -68,3 +68,14 @@ A **scan** is a point cloud in its exported frame. A device **position** groups 
 Named calculations use the same request-lane rules as view-owned reads. Either can begin when a selection changes.
 Every worker callback receives one `JobContext`. The callback may query `cancelled()` and report counts with
 `report_progress(done, total)`. A request lane checks the same input revision before showing partial and final results.
+
+
+## Shared edits and selections
+
+- Register and Measure draw a Mark plane from the same saved outline and invoke the same assignment command. The command checks the selected plane's saved version before changing its object face. Register updates the catalogue scene. Measure also refits affected results.
+- The Objects scene uses the active alignment for the tree, the photograph-to-sticker lines and confirmation of a new pair. Moving photo points between faces does not depend on whether Adjust uses those points. Use and exclusion are checked when a pair is saved.
+- The Pre-check diagram, Positions, Observations and Review share one overlap and face identity. The last diagram and table are disabled together while their input versions are out of date.
+- The opening used by Inspect and Mark compares locally fitted planes over the points observed on either side. A Merge preview prepares each supported face once, then uses the same fit and covariance across its pairwise comparisons.
+- Re-exporting stickers checks the old and new dot coordinates to retain use and exclusions. Refit can retain a name for the same physical sticker when its centre moves by less than its radius.
+- A saved edit registers its guarded inverse with Edit › Undo. Inspection's face controls use the same history. An inverse checks the affected records and is removed from the history after it is saved.
+- A worker that accesses project records declares `JobAccess.PROJECT_RECORDS`. These workers and the steps of a project operation run in request order. Display preparation that does not read or write those records can run independently.

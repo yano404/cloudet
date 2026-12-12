@@ -296,9 +296,9 @@ def merge_stickers(
     centers = np.array([c.center for c in circles], dtype=np.float64).reshape(-1, 3)
     points = [_sticker_point(circle) for circle in circles]
     matches = correspond_stickers([StickerPoint(o.scan, o.xyz, o.circle_key) for o in previous], points)
-    inherited = {index: previous[old] for index, old in matches.previous_by_current.items()}
+    inherited = {index: previous[old] for index, old in matches.previous_measurement_rows.items()}
     previous_names = [None] * len(circles)
-    for index, old in matches.names_by_current.items():
+    for index, old in matches.previous_name_rows.items():
         previous_names[index] = previous[old].marker
     names = _previous_names(circles, names, previous_names, centers, match_mm)
     _name_new_stickers(circles, names, auto, centers, used_names, warnings, match_mm=match_mm, warn_mm=warn_mm,
@@ -311,7 +311,7 @@ def merge_stickers(
     observations, by_name = _sticker_observation_list(circles, names, inherited, sigma_mm, warnings)
     rows = _sticker_rows(circles, by_name, centers, auto, warnings, match_mm=match_mm)
     sigma_default = None if existing is None else existing.sigma_mm
-    matched = set(matches.previous_by_current.values())
+    matched = set(matches.previous_measurement_rows.values())
     for index, observation in enumerate(previous):
         if index in matches.ambiguous_previous:
             warnings.append(f"{observation.scan} {observation.marker}: several observations give the same point; "
@@ -320,7 +320,7 @@ def merge_stickers(
             warnings.append(f"{observation.scan} {observation.marker}: was not used ({observation.note}); no circle "
                             "gives the same point any more, so it is no longer set not used")
     by_circle = {o.circle_key: o for o in observations if o.circle_key is not None}
-    names_kept = {old for new, old in matches.names_by_current.items() if names[new] == previous[old].marker}
+    names_kept = {old for new, old in matches.previous_name_rows.items() if names[new] == previous[old].marker}
     displaced = tuple(sorted({(row.scan, row.marker) for index, row in enumerate(previous) if index not in names_kept}))
     changed_slots = tuple(sorted({(old.scan, old.marker, by_circle[old.circle_key].marker)
                                  for old in previous if old.circle_key in by_circle

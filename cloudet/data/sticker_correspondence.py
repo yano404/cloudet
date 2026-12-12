@@ -21,11 +21,11 @@ class StickerPoint:
 
 @dataclass(frozen=True)
 class StickerCorrespondence:
-    """Unique matches indexed by current row, with the ambiguous previous rows."""
+    """Map current rows to earlier measurements for use flags and earlier stickers for names."""
 
-    previous_by_current: dict[int, int]
+    previous_measurement_rows: dict[int, int]
     ambiguous_previous: frozenset[int]
-    names_by_current: dict[int, int]
+    previous_name_rows: dict[int, int]
 
 
 def correspond_stickers(previous, current):

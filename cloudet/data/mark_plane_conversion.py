@@ -302,14 +302,14 @@ def _move_marker_refs(observations, sources, circles):
                            circle_key(row["scan"], row.get("plane_id"), row.get("circle_index")))
               for row in previous]
     matches = correspond_stickers(points, [circle.point for circle in circles])
-    for current, old in matches.previous_by_current.items():
+    for current, old in matches.previous_measurement_rows.items():
         circle, row = circles[current], previous[old]
         row.update(plane_id=circle.plane_id, circle_index=circle.circle_index)
         for field in ("source", "note"):
             label, separator, comment = str(row.get(field) or "").partition(";")
             if label == circle.old_label:
                 row[field] = circle.new_label + separator + comment
-    matched = set(matches.previous_by_current.values())
+    matched = set(matches.previous_measurement_rows.values())
     unresolved = []
     for index, row in enumerate(previous):
         if index not in matched:
