@@ -4,9 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-from cloudet.data.formats import GROUP, MARK_PLANE_CONVERSION, OBJECTS, load_payload
+from cloudet.data.formats import GROUP, OBJECTS, load_payload
 from cloudet.data.layout import SCANS_SUBDIR
-from cloudet.data.mark_planes.paths import planes_dir
 from cloudet.data.object_face_records import face_source_records, stored_object_faces
 from cloudet.data.object_storage import objects_path
 from cloudet.data.osfiles import glob_files, list_dir
@@ -30,21 +29,22 @@ class PreviousMarkRecord:
     inliers: dict
 
 
-def _record_folder(scan):
-    groups = scan / "groups"
-    return groups if groups.is_dir() else scan / ".groups-old"
-
-
-def has_previous_mark_records(scan):
-    """Detect saved groups or an unfinished group write without opening them."""
-    folder = _record_folder(scan)
-    return (next(glob_files(folder, "group_*.json"), None) is not None
+def _has_records(folder):
+    return (any(_RECORD.fullmatch(path.name) for path in glob_files(folder, "group_*.json"))
             or next(glob_files(folder, "group_*_s*.json.tmp"), None) is not None)
+
+
+def previous_mark_folders(scan):
+    """Find the active group folders, including files left by an interrupted save."""
+    return tuple(folder for name in ("groups", ".groups-old") if _has_records(folder := Path(scan) / name))
 
 
 def previous_mark_records(scan):
     """Read the saved records without repairing or removing the original files."""
-    folder = _record_folder(scan)
+    folders = previous_mark_folders(scan)
+    if not folders:
+        return ()
+    folder = folders[0]
     documents = sorted(path for path in glob_files(folder, "group_*.json") if _RECORD.fullmatch(path.name))
     _require_committed(folder, documents)
     return tuple(_record(path) for path in documents)
@@ -112,19 +112,12 @@ class MarkConversionRequired(ValueError):
 def old_mark_work(root, *, scan=None):
     """Detect unconverted Mark records in a whole project or in one scan."""
     root = Path(root)
-    if scan is None and _has_previous_object_sources(root):
-        return True
     if scan is None:
         scan_folders = root / SCANS_SUBDIR
         folders = (root, *list_dir(scan_folders)) if scan_folders.is_dir() else (root,)
     else:
         folders = (Path(scan),)
-    saved_groups = tuple(folder for folder in folders if has_previous_mark_records(folder))
-    if not saved_groups:
-        return False
-    converted = _converted_scans(root)
-    return any(not planes_dir(folder).is_dir() or ("" if folder == root else folder.name) not in converted
-               for folder in saved_groups)
+    return any(previous_mark_folders(folder) for folder in folders)
 
 
 def _has_previous_object_sources(root):
@@ -138,15 +131,12 @@ def _has_previous_object_sources(root):
         return False
 
 
-def _converted_scans(root):
-    try:
-        report = load_payload(root / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION)
-        return {entry["scan"] for entry in report["converted"] if "plane" in entry}
-    except (OSError, ValueError, TypeError, KeyError):
-        return set()
-
-
 def require_mark_planes(root, *, scan=None):
     """Distinguish a project needing conversion from one with no marked planes."""
     if old_mark_work(root, scan=scan):
         raise MarkConversionRequired(CONVERSION_REQUIRED)
+    if scan is None and _has_previous_object_sources(root):
+        raise MarkConversionRequired(
+            "The object assignments refer to old Groups. Restore the Objects file that matches these planes, "
+            "or run cloudet convert-project on the original project with its Groups."
+        )

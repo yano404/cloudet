@@ -17,6 +17,7 @@ from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
 from cloudet.data.object_storage import objects_path
 from cloudet.data.previous_mark_records import MARK_CONVERSION_INDEX, old_mark_work
+from cloudet.data.project_updates import recover_project_update
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from survey_testbed import fixed_adjustment, picked_project
 
@@ -94,12 +95,16 @@ def test_object_link_fingerprint_follows_the_converted_record(previous_project):
 
 def test_conversion_keeps_original_records(previous_project):
     root, scan = previous_project
-    original = {path: path.read_bytes() for path in (scan / "groups").iterdir()}
+    group_folder = scan / "groups"
+    original = {path.name: path.read_bytes() for path in group_folder.iterdir()}
     markers = markers_path(root)
     contents = markers.read_bytes()
     convert_mark_planes(root)
-    assert all(path.read_bytes() == value for path, value in original.items())
-    assert (root / ".before-mark-plane-conversion" / markers.relative_to(root)).read_bytes() == contents
+    backup = root / ".before-mark-plane-conversion"
+    assert not group_folder.exists()
+    archived = backup / group_folder.relative_to(root)
+    assert {path.name: path.read_bytes() for path in archived.iterdir()} == original
+    assert (backup / markers.relative_to(root)).read_bytes() == contents
 
 
 def test_converted_project_is_left_alone(previous_project):
@@ -109,6 +114,47 @@ def test_converted_project_is_left_alone(previous_project):
     assert convert_mark_planes(root) == ()
     assert not old_mark_work(root)
     assert all(entry.stat().st_mtime_ns == stamp for entry, stamp in records.items())
+
+
+def test_finishing_an_earlier_conversion_moves_only_the_old_folder(previous_project):
+    root, scan = previous_project
+    convert_mark_planes(root)
+    groups = scan / "groups"
+    archived = root / ".before-mark-plane-conversion" / groups.relative_to(root)
+    archived.replace(groups)
+    originals = {path: path.read_bytes() for path in (scan / "planes").iterdir()}
+    report = (root / MARK_CONVERSION_INDEX).read_bytes()
+
+    assert convert_mark_planes(root) == ()
+
+    assert archived.is_dir()
+    assert not groups.exists()
+    assert all(path.read_bytes() == contents for path, contents in originals.items())
+    assert (root / MARK_CONVERSION_INDEX).read_bytes() == report
+
+
+def test_editing_converted_planes_does_not_require_conversion(previous_project):
+    from cloudet.data.formats import MARK_PLANE
+    from cloudet.data.mark_planes.files import commit_planes
+
+    root, scan = previous_project
+    convert_mark_planes(root)
+    plane = scan / "planes" / "plane_001.json"
+    renamed = load_payload(plane, MARK_PLANE)
+    renamed["name"] = "Renamed"
+    store_payload(plane, MARK_PLANE, renamed, root=root)
+    commit_planes(scan, lambda _staging: None, replaced={0, 2})
+
+    assert not old_mark_work(root)
+
+
+def test_a_group_added_after_conversion_requires_conversion(previous_project):
+    root, scan = previous_project
+    convert_mark_planes(root)
+
+    _old_group(scan, 7, [13.])
+
+    assert old_mark_work(root)
 
 
 @pytest.mark.parametrize("flags", [(), ("--estimate-delta",)])
@@ -205,12 +251,49 @@ conversion.convert_mark_planes(sys.argv[1])
     assert not old_mark_work(root)
 
 
-def test_copying_the_conversion_report_does_not_convert_saved_groups(previous_project):
+def test_copying_the_conversion_report_does_not_convert_saved_groups(previous_project, capsys):
     root, scan = previous_project
+    (scan / "planes").mkdir()
+    objects_path(root).unlink()
     store_payload(root / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION,
                   {"converted": [{"scan": "a", "group": "G2", "fit": 0, "plane": "p0"}]})
 
     assert old_mark_work(root, scan=scan)
+    assert main(["evaluate-faces", str(root)]) == 1
+    assert "cloudet convert-project" in capsys.readouterr().err
+
+
+def test_an_interrupted_archive_move_restores_the_active_groups(previous_project):
+    root, scan = previous_project
+    groups = scan / "groups"
+    original = {path.name: file_digest(path) for path in groups.iterdir()}
+    interrupt = """
+import os
+import sys
+from pathlib import Path
+from cloudet.data import project_updates
+from cloudet.data.mark_plane_conversion import convert_mark_planes
+
+publish = project_updates.publish_generation
+
+def stop_after_move(staged):
+    moves = tuple(staged)
+    publish(moves)
+    if any(Path(source).name == "groups" for source, _ in moves):
+        os._exit(73)
+
+project_updates.publish_generation = stop_after_move
+convert_mark_planes(sys.argv[1])
+"""
+    process = subprocess.run([sys.executable, "-B", "-c", interrupt, str(root)], check=False)
+    assert process.returncode == 73
+    assert not groups.exists()
+
+    recover_project_update(root)
+
+    assert {path.name: file_digest(path) for path in groups.iterdir()} == original
+    assert old_mark_work(root)
+    assert not list((scan / "planes").glob("plane_*.json"))
 
 
 def test_replacing_objects_with_an_old_record_prompts_conversion(previous_project, capsys):

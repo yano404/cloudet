@@ -11,16 +11,18 @@ from cloudet.core.multiplane import plane_region_rows
 from cloudet.core.plyio import read_ply_xyz_rows, write_ply_xyz
 from cloudet.data.files import copy_atomic, file_digest, project_writer, write_atomic, write_npy_atomic
 from cloudet.data.formats import MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
-from cloudet.data.layout import scan_dir
+from cloudet.data.layout import SCANS_SUBDIR
 from cloudet.data.mark_planes.paths import file_name, plane_record_name, planes_dir
+from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.marker_types import marker_point
 from cloudet.data.markers import markers_path
 from cloudet.data.object_face_records import stored_object_faces
 from cloudet.data.object_storage import objects_path
-from cloudet.data.osfiles import glob_files
-from cloudet.data.previous_mark_records import MARK_CONVERSION_INDEX, old_mark_work, previous_mark_records
+from cloudet.data.osfiles import glob_files, list_dir
+from cloudet.data.previous_mark_records import (
+    MARK_CONVERSION_INDEX, old_mark_work, previous_mark_folders, previous_mark_records, require_mark_planes,
+)
 from cloudet.data.project_updates import project_update, recover_project_update
-from cloudet.data.scans import load_scans
 
 
 _BACKUP = ".before-mark-plane-conversion"
@@ -107,27 +109,72 @@ def convert_mark_planes(root):
     with project_writer(root):
         recover_project_update(root)
         if not old_mark_work(root):
+            require_mark_planes(root)
             return ()
-        sources = _scan_conversions(root)
+        report = _conversion_report(root)
+        sources, archives = _scan_conversions(root, report)
+        if not sources:
+            with project_update(root, (), move_folders=archives):
+                pass
+            return ()
         planes = [_plan_plane(directory, row) for directory, rows in sources.values() for row in rows]
-        mapping = tuple({"scan": scan, "group": row.old_name, "fit": row.old_fit_index, "plane": row.name}
-                        for scan, (_, rows) in sources.items() for row in rows)
-        _publish_conversion(root, sources, planes, mapping)
+        mapping = tuple(entry for scan, (_, rows) in sources.items() for entry in _scan_mapping(scan, rows))
+        _publish_conversion(root, sources, planes, mapping, archives, report)
     return mapping
 
 
-def _scan_conversions(root):
-    scans = load_scans(root)
-    folders = (("", root),) if scans is None else tuple((scan.id, scan_dir(root, scan.id)) for scan in scans.scans)
-    sources = {}
-    for scan, directory in folders:
+def _conversion_report(root):
+    try:
+        return load_payload(root / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION)
+    except FileNotFoundError:
+        return {}
+
+
+def _scan_mapping(scan, rows):
+    return [{"scan": scan, "group": row.old_name, "fit": row.old_fit_index, "plane": row.name} for row in rows]
+
+
+def _scan_conversions(root, report):
+    scan_root = root / SCANS_SUBDIR
+    directories = (root, *list_dir(scan_root)) if scan_root.is_dir() else (root,)
+    sources, archives = {}, []
+    for directory in directories:
+        folders = previous_mark_folders(directory)
         records = previous_mark_records(directory)
-        if records:
-            destination = planes_dir(directory)
-            if next(glob_files(destination, "plane_*.json"), None) is not None:
-                raise ValueError(f"{scan}: saved planes already exist. Conversion was not applied.")
-            sources[scan] = destination, partition_fitted_groups(records)
-    return sources
+        if not records:
+            continue
+        scan = "" if directory == root else directory.name
+        destination = planes_dir(directory)
+        rows = partition_fitted_groups(records)
+        if next(glob_files(destination, "plane_*.json"), None) is None:
+            if any(item["scan"] == scan for item in report.get("converted", ())) and _has_reference_backup(root):
+                raise ValueError(f"{directory.name}: the previous conversion has no remaining planes to verify.")
+            sources[scan] = destination, rows
+        elif not _previous_conversion_matches(scan, destination, rows, report):
+            raise ValueError(f"{directory.name}: saved planes already exist. Conversion was not applied.")
+        archives.extend((folder, root / _BACKUP / folder.relative_to(root)) for folder in folders)
+    return sources, tuple(archives)
+
+
+def _has_reference_backup(root):
+    return any((root / _BACKUP / path.relative_to(root)).is_file() for path in (markers_path(root), objects_path(root)))
+
+
+def _previous_conversion_matches(scan, directory, rows, report):
+    """Require a record of every fit and evidence that a matching plane was published."""
+    recorded = [entry for entry in report.get("converted", ()) if entry["scan"] == scan]
+    if recorded != _scan_mapping(scan, rows):
+        return False
+    for row in rows:
+        try:
+            plane = read_plane_record(directory, row.plane_id)
+        except (OSError, ValueError):
+            continue
+        candidates = ((row.inliers, plane.inliers.get(("plane", None))), (row.indices, plane.indices))
+        if any(old is not None and saved is not None and file_digest(old) == file_digest(saved)
+               for old, saved in candidates):
+            return True
+    return False
 
 
 def _write_point_region(path, points):
@@ -270,24 +317,27 @@ def _move_source(source, ids, names):
         if source.get("fingerprint") and source["fingerprint"] == file_digest(row.old_record):
             source["fingerprint"] = file_digest(new_record)
     for reference in source.get("refs", ()):
+        if "group" not in reference:
+            continue
         name = str(reference.pop("group"))
         index = int(reference.pop("plane_index", 0))
         key = scan, name, index
         reference["plane"] = names.get(key, f"{name}/p{index}")
 
 
-def _publish_conversion(root, sources, planes, mapping):
+def _publish_conversion(root, sources, planes, mapping, archives, report):
     attachments = {destination: source for _, _, copies, _ in planes for destination, source in copies.items()}
     generated = {destination: operation for _, _, _, writes in planes for destination, operation in writes.items()}
     references = tuple(path for path in (markers_path(root), objects_path(root)) if path.is_file())
-    backups = {root / _BACKUP / path.relative_to(root): path for path in references}
+    backups = {root / _BACKUP / path.relative_to(root): path for path in references
+               if not (root / _BACKUP / path.relative_to(root)).is_file()}
     mapping_path = root / MARK_CONVERSION_INDEX
-    new_files = (*attachments, *generated, *(path for path, _, _, _ in planes), *backups, mapping_path)
+    new_files = (*attachments, *generated, *(path for path, _, _, _ in planes), *backups)
     for path in new_files:
         if path.exists() or path.is_symlink():
             raise FileExistsError(f"{path.name} already exists. Conversion was not applied.")
-    destinations = (*new_files, *references)
-    with project_update(root, destinations):
+    destinations = (*new_files, *references, mapping_path)
+    with project_update(root, destinations, move_folders=archives):
         for destination, source in {**attachments, **backups}.items():
             destination.parent.mkdir(parents=True, exist_ok=True)
             copy_atomic(source, destination)
@@ -300,5 +350,7 @@ def _publish_conversion(root, sources, planes, mapping):
         updated, unresolved = _converted_references(root, sources)
         for path, (kind, document) in updated.items():
             store_payload(path, kind, document, root=root)
+        earlier = [entry for entry in report.get("converted", ()) if entry["scan"] not in sources]
+        unresolved[:0] = [entry for entry in report.get("unassigned_markers", ()) if entry["scan"] not in sources]
         store_payload(mapping_path, MARK_PLANE_CONVERSION,
-                      {"converted": list(mapping), "unassigned_markers": unresolved}, root=root)
+                      {"converted": [*earlier, *mapping], "unassigned_markers": unresolved}, root=root)
