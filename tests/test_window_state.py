@@ -2,11 +2,11 @@
 
 import pytest
 
+from cloudet.gui.mark.state import MarkState
+from cloudet.gui.project_state import ProjectState
+
 
 def _view_state(log):
-    from cloudet.gui.project_state import ProjectState
-    from cloudet.gui.mark.state import MarkState
-
     w = MarkState(ProjectState())
     w.set_view_listener(prepare=lambda: log.append("prepare"), sync=lambda: log.append("sync"))
     return w
@@ -27,7 +27,7 @@ def test_view_notifications_inside_a_batch_sync_once_at_its_end_then_what_waited
     assert log == ["labels"]
 
 
-def test_a_notification_during_a_sync_syncs_again_and_none_nests():
+def test_input_changes_during_sync_run_after_the_current_sync():
     log = []
     w = _view_state(log)
     n = {"sync": 0}
@@ -46,23 +46,40 @@ def test_a_notification_during_a_sync_syncs_again_and_none_nests():
     assert log == ["prepare", "sync1-start", "sync1-end", "prepare", "sync2-start", "sync2-end", "after"]
 
 
-def test_a_failed_sync_drops_what_waited_for_it_and_a_batch_raises_its_own_error():
+@pytest.fixture
+def failing_view():
     log = []
-    w = _view_state(log)
+    state = _view_state(log)
 
     def broken():
         raise RuntimeError("drawing failed")
 
-    w.set_view_listener(prepare=None, sync=broken)
+    state.set_view_listener(prepare=None, sync=broken)
+    return state, log
+
+
+def test_a_failed_sync_discards_the_work_waiting_for_it(failing_view):
+    state, log = failing_view
     with pytest.raises(RuntimeError, match="drawing failed"):
-        with w.batch_view_updates():
-            w.view_inputs_changed()
-            w.after_view_sync(lambda: log.append("camera"))
-    assert not w._view_running and w._view_after == () and "camera" not in log
-    with pytest.raises(KeyError, match="the batch's own"):  # not the sync's failure
-        with w.batch_view_updates():
-            w.view_inputs_changed()
+        with state.batch_view_updates():
+            state.view_inputs_changed()
+            state.after_view_sync(lambda: log.append("camera"))
+    assert not state._view_running and state._view_after == ()
+    assert "camera" not in log
+
+
+def test_the_error_inside_a_batch_is_reported_over_a_sync_failure(failing_view):
+    state, _ = failing_view
+    with pytest.raises(KeyError, match="the batch's own"):
+        with state.batch_view_updates():
+            state.view_inputs_changed()
             raise KeyError("the batch's own")
-    w.set_view_listener(prepare=None, sync=lambda: log.append("sync"))
-    w.view_inputs_changed()  # still works
+
+
+def test_a_failed_sync_does_not_block_later_updates(failing_view):
+    state, log = failing_view
+    with pytest.raises(RuntimeError, match="drawing failed"):
+        state.view_inputs_changed()
+    state.set_view_listener(prepare=None, sync=lambda: log.append("sync"))
+    state.view_inputs_changed()
     assert log[-1] == "sync"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import shutil
+from dataclasses import dataclass, replace
 from unittest.mock import patch
 
 import numpy as np
@@ -12,13 +13,17 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QDialog
 
+from cloudet.data.overlap_exclusions import add_edge_exclusion
 from cloudet.data.registration_files import ACTIVE_SOLUTION, load_registration, load_transforms, transforms_path
+from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solutions import load_solutions
 from cloudet.gui.register.solutions import INPUTS_MARK, NAME
-from cloudet.register.solution_store import measure_solution, solution_names
+from cloudet.register.results import adjust_project, adjustment_with_inputs
+from cloudet.register.solution_store import keep_solution, measure_solution, solution_names
 
 from window_actions import wait_for_result
 from adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
+from register_testbed import open_window
 
 
 @dataclass(frozen=True)
@@ -26,24 +31,41 @@ class SavedAlternatives:
     base: str
     without_overlap: str
     active_before: bytes
-    active_after_base: bytes
-    rows_after_base: frozenset[str]
+
+
+@pytest.fixture(scope="module")
+def solution_catalog(walls, tmp_path_factory):
+    """Build the two saved inputs once; each window opens its own copy."""
+    root = tmp_path_factory.mktemp("comparison") / "project"
+    shutil.copytree(walls, root)
+    settings = load_settings(root)
+    adjust_project(root, settings.registration)
+    save_settings(root, replace(settings, detection=replace(settings.detection, local_radius_mm=30.0)))
+    active = transforms_path(root).read_bytes()
+
+    def save(name):
+        result, versions = adjustment_with_inputs(root, settings.registration)
+        solution, warning = keep_solution(root, result, versions, name=name)
+        assert not warning
+        return solution.id
+
+    base = save("base")
+    add_edge_exclusion(root, "a", "c", "a solution without it")
+    alternative = save("no a–c")
+    return root, SavedAlternatives(base, alternative, active)
 
 
 @pytest.fixture
-def saved_alternatives(adjusted, qtbot):
-    window = adjusted
-    active = transforms_path(window.project_state.view.root)
-    before = active.read_bytes()
-    base = adjust_and_save(window, qtbot, "base")
-    after_base = active.read_bytes()
-    panes = window.register_panes
-    panes.tabs.setCurrentWidget(panes.solutions_tab.page)
-    rows = frozenset(panes.solutions_tab.items)
-    panes.scans_tab.exclude(("a", "c"), "a solution without it")
-    wait_for_result(qtbot, lambda: not window.job_queue.active and not panes.precheck.stale(), timeout=60_000)
-    alternative = adjust_and_save(window, qtbot, "no a–c")
-    return SavedAlternatives(base, alternative, before, after_base, rows)
+def saved_alternatives(solution_catalog):
+    return solution_catalog[1]
+
+
+@pytest.fixture
+def comparison_window(qtbot, solution_catalog, tmp_path):
+    root = tmp_path / "comparison"
+    shutil.copytree(solution_catalog[0], root)
+    with open_window(qtbot, root) as window:
+        yield window
 
 
 def _choose_solutions(window, *ids):
@@ -56,8 +78,8 @@ def _choose_solutions(window, *ids):
 
 
 @pytest.fixture
-def compared_alternatives(adjusted, qtbot, saved_alternatives):
-    window = adjusted
+def compared_alternatives(comparison_window, qtbot, saved_alternatives):
+    window = comparison_window
     saved = saved_alternatives
     _choose_solutions(window, saved.base, saved.without_overlap)
     assert window.registration.compare_pair() == (saved.base, saved.without_overlap)
@@ -68,25 +90,32 @@ def compared_alternatives(adjusted, qtbot, saved_alternatives):
 
 
 @pytest.mark.rendering
-def test_saving_alternatives_keeps_the_active_solution(adjusted, saved_alternatives):
-    saved = saved_alternatives
-    root = adjusted.project_state.view.root
-    assert saved.active_after_base == saved.active_before
-    assert transforms_path(root).read_bytes() == saved.active_before
-    assert {ACTIVE_SOLUTION, saved.base} <= saved.rows_after_base
+def test_saving_alternatives_keeps_the_active_solution(adjusted, qtbot):
+    window = adjusted
+    active = transforms_path(window.project_state.view.root)
+    before = active.read_bytes()
+    base = adjust_and_save(window, qtbot, "base")
+    assert active.read_bytes() == before
+    panes = window.register_panes
+    panes.tabs.setCurrentWidget(panes.solutions_tab.page)
+    assert {ACTIVE_SOLUTION, base} <= panes.solutions_tab.items.keys()
+    panes.scans_tab.exclude(("a", "c"), "a solution without it")
+    wait_for_result(qtbot, lambda: not window.job_queue.active and not panes.precheck.stale(), timeout=60_000)
+    adjust_and_save(window, qtbot, "no a–c")
+    assert active.read_bytes() == before
 
 
 @pytest.mark.rendering
-def test_list_describes_alternative_solutions(adjusted, saved_alternatives):
+def test_list_describes_alternative_solutions(comparison_window, saved_alternatives):
     saved = saved_alternatives
-    root = adjusted.project_state.view.root
+    root = comparison_window.project_state.view.root
     records = {record.id: record for record in load_solutions(root)}
     record = records[saved.without_overlap]
     assert not hasattr(record, "parent") and "parent" not in record.to_json()
     assert solution_names(root) == {saved.base: "base", saved.without_overlap: "no a–c"}
     assert record.extra["excluded_edges"][0]["scans"] == ["a", "c"]
 
-    solutions = adjusted.register_panes.solutions_tab
+    solutions = comparison_window.register_panes.solutions_tab
     solutions.refresh()
     item = solutions.items[saved.without_overlap]
     assert item.parent() is None and item.data(NAME, INPUTS_MARK) == ""
@@ -118,13 +147,13 @@ def test_weights_identify_their_solutions(compared_alternatives):
 
 
 @pytest.mark.rendering
-def test_comparison_marks_select_a_scan_without_uploading_points(adjusted, qtbot, compared_alternatives):
+def test_comparison_marks_select_a_scan_without_uploading_points(comparison_window, qtbot, compared_alternatives):
     compare = compared_alternatives
-    _inspect_comparison_marks(adjusted, qtbot, compare, compare.moved)
+    _inspect_comparison_marks(comparison_window, qtbot, compare, compare.moved)
 
 
 @pytest.mark.rendering
-def test_aligning_by_the_fixed_scan_keeps_the_selected_scan(adjusted, compared_alternatives):
+def test_aligning_by_the_fixed_scan_keeps_the_selected_scan(comparison_window, compared_alternatives):
     compare = compared_alternatives
     other_scan = compare.moved.item(1, 0).data(Qt.UserRole)
     compare.picked(other_scan)
@@ -132,19 +161,19 @@ def test_aligning_by_the_fixed_scan_keeps_the_selected_scan(adjusted, compared_a
     compare.align.setCurrentText("the fixed scan")
     assert compare.align.currentText() == "the fixed scan" and "axes of base" in compare.moved_head.text()
     assert compare.tabs.currentIndex() == 2
-    assert compare.chosen() == other_scan and adjusted.placed_view.content.selected_scan == other_scan
+    assert compare.chosen() == other_scan and comparison_window.placed_view.content.selected_scan == other_scan
     assert compare.moved.item(compare.moved.currentRow(), 0).data(Qt.UserRole) == other_scan
 
 
 @pytest.mark.rendering
-def test_comparison_marks_results_from_another_pair_as_stale(adjusted, saved_alternatives, compared_alternatives):
-    panes = adjusted.register_panes
+def test_comparison_marks_results_from_another_pair_as_stale(comparison_window, saved_alternatives, compared_alternatives):
+    panes = comparison_window.register_panes
     saved = saved_alternatives
     compared_alternatives.align.setCurrentText("the fixed scan")
     compared_alternatives.align.setCurrentText("all scans")
     assert "base and no a–c" in panes.compare_dock.toolTip()
     assert "From the previous selection." not in panes.compare_dock.toolTip()
-    _choose_solutions(adjusted, saved.without_overlap)
+    _choose_solutions(comparison_window, saved.without_overlap)
     assert "From the previous selection." in panes.compare_dock.toolTip()
     assert not compared_alternatives.isEnabled()
     panes.solutions_tab.items[saved.base].setSelected(True)
@@ -153,8 +182,8 @@ def test_comparison_marks_results_from_another_pair_as_stale(adjusted, saved_alt
 
 
 @pytest.mark.rendering
-def test_comparison_scan_changes_leave_the_positions_scene_alone(adjusted, saved_alternatives, compared_alternatives):
-    window = adjusted
+def test_comparison_scan_changes_leave_the_positions_scene_alone(comparison_window, saved_alternatives, compared_alternatives):
+    window = comparison_window
     panes = window.register_panes
     saved = saved_alternatives
     compare = compared_alternatives
@@ -176,11 +205,12 @@ def test_comparison_scan_changes_leave_the_positions_scene_alone(adjusted, saved
 
 
 @pytest.mark.rendering
-def test_choosing_a_solution_for_measure_saves_the_previous_one(adjusted, saved_alternatives):
-    window = adjusted
+def test_choosing_a_solution_for_measure_saves_the_previous_one(comparison_window, saved_alternatives):
+    window = comparison_window
     root = window.project_state.view.root
     saved = saved_alternatives
     solutions = window.register_panes.solutions_tab
+    window.register_panes.tabs.setCurrentWidget(solutions.page)
     asked = []
     window.dialogs.run = lambda dialog: asked.append(dialog) or QDialog.Accepted
     solutions.radios[saved.without_overlap].click()
@@ -198,13 +228,14 @@ def test_choosing_a_solution_for_measure_saves_the_previous_one(adjusted, saved_
 
 
 @pytest.mark.rendering
-def test_one_selected_solution_is_compared_with_the_active_one(adjusted, saved_alternatives):
+def test_one_selected_solution_is_compared_with_the_active_one(comparison_window, saved_alternatives):
     saved = saved_alternatives
-    solutions = adjusted.register_panes.solutions_tab
+    solutions = comparison_window.register_panes.solutions_tab
+    comparison_window.register_panes.tabs.setCurrentWidget(solutions.page)
     solutions.radios[saved.base].click()
-    _choose_solutions(adjusted, saved.without_overlap)
+    _choose_solutions(comparison_window, saved.without_overlap)
     solutions.tree.setCurrentItem(solutions.items[saved.without_overlap])
-    assert adjusted.registration.compare_pair() == (saved.base, saved.without_overlap)
+    assert comparison_window.registration.compare_pair() == (saved.base, saved.without_overlap)
 
 
 def _assert_comparison_table(cv):

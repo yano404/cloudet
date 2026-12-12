@@ -8,14 +8,24 @@ from support import InMemoryRepository
 from mark_model_testbed import fit_record, group, group_model
 
 
-def test_save_marks_clean_and_writes_repository():
-    m, repo = group_model(a=[group(0)])
-    m.open_scan("a")
-    m.update_group(0, name="x")
-    assert m.save() is True
-    assert not m.is_dirty()
-    assert [g.name for g in repo.data["a"]] == ["x"]
-    assert m.save() is False
+@pytest.fixture
+def saved_edit():
+    model, repository = group_model(a=[group(0)])
+    model.open_scan("a")
+    model.update_group(0, name="x")
+    assert model.save() is True
+    return model, repository
+
+
+def test_save_records_the_edited_group(saved_edit):
+    _, repository = saved_edit
+    assert [group.name for group in repository.data["a"]] == ["x"]
+
+
+def test_saving_again_has_no_pending_edits(saved_edit):
+    model, _ = saved_edit
+    assert not model.is_dirty()
+    assert model.save() is False
 
 
 def test_save_failure_leaves_state_dirty():
@@ -68,24 +78,41 @@ def test_failed_command_does_not_notify():
     assert seen == []
 
 
-def test_transaction_batches_and_rolls_back():
-    m, _ = group_model(a=[group(0), group(1)])
-    m.open_scan("a")
-    seen = []
-    m.subscribe(seen.append)
-    with m.transaction():  # merge = add + delete
-        gid = m.add_group(np.arange(6))
-        m.delete_groups([0, 1])
-    assert len(seen) == 1 and m.doc().ids == (gid,)
-    before = m.doc()
+@pytest.fixture
+def transaction_model():
+    model, _ = group_model(a=[group(0), group(1)])
+    model.open_scan("a")
+    return model
+
+
+def test_a_transaction_publishes_one_change(transaction_model):
+    model = transaction_model
+    changes = []
+    model.subscribe(changes.append)
+    with model.transaction():
+        merged = model.add_group(np.arange(6))
+        model.delete_groups([0, 1])
+    assert len(changes) == 1
+    assert model.doc().ids == (merged,)
+
+
+def test_a_failed_transaction_rolls_back_without_publishing(transaction_model):
+    model = transaction_model
+    changes = []
+    model.subscribe(changes.append)
+    before = model.doc()
     with pytest.raises(KeyError):
-        with m.transaction():
-            m.add_group(np.arange(2))
-            m.delete_groups([99])
-    assert m.doc() is before and len(seen) == 1
+        with model.transaction():
+            model.add_group(np.arange(2))
+            model.delete_groups([99])
+    assert model.doc() is before
+    assert not changes
+
+
+def test_pending_transaction_cannot_be_saved(transaction_model):
     with pytest.raises(RuntimeError):
-        with m.transaction():
-            m.save()
+        with transaction_model.transaction():
+            transaction_model.save()
 
 
 def _check_invariants(m: ProjectModel, repo: InMemoryRepository) -> None:

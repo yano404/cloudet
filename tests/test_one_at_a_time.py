@@ -15,12 +15,17 @@ def _queue():
     return q, started
 
 
-def test_idle_request_starts_and_its_result_is_delivered():
-    q, started = _queue()
-    q.request("a")
-    assert started == ["a"] and q.running == "a"
-    assert q.done("a") is True
-    assert q.running is None and q.wanted is None
+def test_an_idle_queue_starts_the_request():
+    queue, started = _queue()
+    queue.request("a")
+    assert started == ["a"] and queue.running == "a"
+
+
+def test_completing_the_requested_job_delivers_its_result():
+    queue, _ = _queue()
+    queue.request("a")
+    assert queue.done("a") is True
+    assert queue.running is None and queue.wanted is None
 
 
 def test_cancel_does_not_start_another_build_while_one_runs():
@@ -36,7 +41,7 @@ def test_cancel_does_not_start_another_build_while_one_runs():
     assert started == ["a", "c"]
 
 
-def test_cancelled_result_is_dropped_and_nothing_follows():
+def test_cancelled_work_is_not_delivered_or_restarted():
     q, started = _queue()
     q.request("a")
     q.cancel()
