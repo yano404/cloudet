@@ -3,7 +3,7 @@ and test are of) and the solution's state and weights lines the right-hand summa
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -109,6 +109,8 @@ class ObservationsTable:
         self.notes: dict = {}  # a note typed for a row whose note is saved with its use change (kept till then)
         t.itemChanged.connect(lambda it: self.window.guard(lambda: self._changed(it)))
         t.itemSelectionChanged.connect(self._remember_selection)
+        t.itemClicked.connect(self._choose_overlap)
+        t.itemActivated.connect(self._choose_overlap)
         self._sync_buttons()
 
     def _sync_buttons(self) -> None:
@@ -201,6 +203,7 @@ class ObservationsTable:
         t.setSortingEnabled(True)
         t.blockSignals(False)
         t.resizeColumnsToContents()
+        self.reflect_overlap(window.project_state.overlap)
 
     def row_of(self, key):
         return next((r for r in self.rows if r.key == key), None)
@@ -263,5 +266,25 @@ class ObservationsTable:
                 for ix in self.table.selectionModel().selectedRows() if self.table.item(ix.row(), 0) is not None]
 
     def _remember_selection(self) -> None:
-        keys = tuple(self.selected_keys())
+        keys = tuple(key for key in self.selected_keys() if key[0] != "overlap")
         self.window.project_state.select("observations", keys or None)
+
+    def _choose_overlap(self, item):
+        key = item.data(Qt.UserRole + 1)
+        if key and key[0] == "overlap":
+            self.window.guard(lambda: self.window.register_panes.select_overlap(key[1:], switch_filter=False))
+
+    def reflect_overlap(self, selection, *, ensure_visible=False):
+        """Select the observation with the same overlap identity when visible."""
+        if ensure_visible and selection is not None:
+            self.set_position(None)
+            if self.kind not in (None, "ICP overlap"):
+                self.set_kind("ICP overlap")
+        picks = self.selected_keys()
+        if selection is None and not any(key[0] == "overlap" for key in picks):
+            return
+        keys = [row.key for row in self.rows if row.key[0] == "overlap" and selection is not None
+                and selection.matches(row.key[1:])]
+        if keys != picks:
+            with QSignalBlocker(self.table):
+                self.select_keys(keys)

@@ -23,14 +23,15 @@ class PositionTree:
         self.colour = colour
         self.items = {}
         self.nodes = {}
+        self.overlap_items = {}
 
-    def fill(self, scans, membership, rows, read_only, is_visible):
+    def fill(self, scans, membership, rows, read_only, is_visible, overlap):
         """Rebuild the tree and select the matching position, scan or overlap."""
-        pair = self.current_pair()
         selected_key = current_tree_key(self.tree)
         with rebuild_tree(self.tree):
             self.items.clear()
             self.nodes.clear()
+            self.overlap_items.clear()
             overview = QTreeWidgetItem(["All positions", ""])
             overview.setData(0, Qt.UserRole, ALL_POSITIONS)
             self.tree.addTopLevelItem(overview)
@@ -39,16 +40,13 @@ class PositionTree:
             self._fill_scans(scans, rows, parents)
             self._fill_cones(scans, membership.files, parents)
             self._fill_stickers(membership, parents)
-        found = self._overlap_item(pair) if pair is not None else None
-        items = {selected_key: found} if found is not None else self.nodes
+        if overlap is not None:
+            return self.select_overlap(overlap.pair) is not None
+        items = self.nodes
         item = items.get(selected_key)
         if item is not None:
             self._reveal(item)
         return select_tree_key(self.tree, items, selected_key) is not None
-
-    def _overlap_item(self, pair):
-        key = frozenset(pair)
-        return next((item for (_, ids), item in self.items.items() if frozenset(ids) == key), None)
 
     @staticmethod
     def _reveal(item):
@@ -59,7 +57,7 @@ class PositionTree:
 
     def select_overlap(self, pair):
         """Reveal and choose an overlap in the tree."""
-        self._select_visible(self._overlap_item(pair))
+        return self._select_visible(self.overlap_items.get(frozenset(pair)))
 
     def select_scan(self, scan_id):
         """Reveal and select a scan under its measuring position."""
@@ -70,6 +68,7 @@ class PositionTree:
             self._reveal(item)
             self.tree.setCurrentItem(item)
             self.tree.scrollToItem(item)
+        return item
 
     def current_pair(self):
         it = self.tree.currentItem()
@@ -116,6 +115,7 @@ class PositionTree:
                         ch.setForeground(c, QBrush(GREY))
                 top.addChild(ch)
                 self.items[(s.id, r.pair)] = ch
+                self.overlap_items.setdefault(frozenset(r.pair), ch)
             parents.get(s.position_key, parents[""]).addChild(top)
 
     def _fill_cones(self, scans, files, parents):

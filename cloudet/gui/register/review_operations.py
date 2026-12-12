@@ -66,11 +66,10 @@ class ReviewOperations:
 
     def open_face(self, look, index, placement):
         """Open a face of the active overlap after its data is ready."""
-        selection = None if look is None else (look.source, look.target, index, placement)
-        self.window.project_state.select("review", selection)
         face = self._face(look, index)
-        if self.positions.same_look(look):
-            self.positions.highlight(index)
+        if not self.positions.is_current(look):
+            raise UserError("Choose an overlap face in Positions first.")
+        self.window.project_state.select_overlap_face((look.source, look.target), index, placement)
         request = self._prepare(look, index, placement, face)
         if request is None:
             self.window.register_panes.review_left_behind()
@@ -154,7 +153,9 @@ class ReviewOperations:
         view.mark_current(current)
 
     def _selected_is_current(self, request):
-        return (self.window.project_state.selections.get("review") == request.selection
+        selection = self.window.project_state.overlap
+        return (selection is not None and selection.matches((request.look.source, request.look.target))
+                and (selection.face, selection.placement) == (request.index, request.placement)
                 and self.positions.is_current(request.look))
 
     def _show_selected(self, request, result, transforms, notice, *, foreground):

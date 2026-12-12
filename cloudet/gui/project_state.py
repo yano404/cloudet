@@ -50,6 +50,19 @@ class WorkInputs:
     versions: tuple
 
 
+@dataclass(frozen=True)
+class OverlapSelection:
+    """The chosen overlap and its optional Review face."""
+
+    pair: tuple[str, str]
+    face: int | None = None
+    placement: str = "joint"
+
+    def matches(self, pair):
+        """Test identity independently of which scan's branch is showing."""
+        return frozenset(self.pair) == frozenset(pair)
+
+
 class ProjectState:
     """Publish one project's current view and link to its Mark editing session.
 
@@ -61,6 +74,7 @@ class ProjectState:
         self.view = ProjectView()
         self.mark: ProjectModel | None = None
         self.selections: dict[str, tuple] = {}
+        self.overlap: OverlapSelection | None = None
         self._opening = 0
         self._requests: dict[str, WorkInputs] = {}
         self._listeners: list[Callable[[frozenset[str]], None]] = []
@@ -82,12 +96,14 @@ class ProjectState:
         self._connect_mark(None)
         self._requests.clear()
         self.selections.clear()
+        self.overlap = None
 
     def open(self, root: Path | None) -> None:
         """Replace the view and invalidate requests from the previous project."""
         self._opening += 1
         self.view = ProjectView(root=root)
         self.selections.clear()
+        self.overlap = None
         self._requests.clear()
         self._connect_mark(None)
         self._notify("project", "mark")
@@ -117,6 +133,22 @@ class ProjectState:
         else:
             self.selections[area] = value
         self._notify(area)
+
+    def select_overlap(self, pair) -> None:
+        """Choose an overlap, preserving its face if the same pair is selected."""
+        if pair is not None and self.overlap is not None and self.overlap.matches(pair):
+            return
+        self._select_overlap(None if pair is None else OverlapSelection(tuple(pair)))
+
+    def select_overlap_face(self, pair, index, placement) -> None:
+        """Choose a face of the active overlap."""
+        if self.overlap is not None and self.overlap.matches(pair):
+            self._select_overlap(replace(self.overlap, face=index, placement=placement))
+
+    def _select_overlap(self, selection):
+        if selection != self.overlap:
+            self.overlap = selection
+            self._notify("overlap")
 
     def registration_versions(self) -> tuple:
         """Identify the settings and inputs used by the registration calculations."""

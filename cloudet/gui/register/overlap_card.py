@@ -5,6 +5,7 @@ from pathlib import Path
 from time import monotonic
 
 import numpy as np
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QColor
 
 from cloudet.gui.common.jobs import JobName
@@ -57,7 +58,6 @@ class OverlapCard:
         self.window.register_panes.set_card("<br>".join(self._summary), [], check=self._included, tip=self._tip)
         self.window.placed_view.show_focus(SceneContent(scans=(row.source, row.target), scan_opacity=GHOST_SCAN_OPACITY,
                                                 label=f"overlap {row.label()}"))
-        self.window.register_panes.table.set_kind("ICP overlap")
         if row.status == "ok":
             self.look(row.pair)
 
@@ -169,6 +169,9 @@ class OverlapCard:
         self.window.placed_view.show_focus(self.look_spec)
         self._show_point_counts(found)
         self._fill_card()
+        selection = self.window.project_state.overlap
+        if selection is not None and selection.matches((look.source, look.target)) and selection.face is not None:
+            self.highlight(selection.face)
         self.window.status(f"overlap {look.source} → {look.target}: {found.n_overlap:,} ICP points, {len(faces)} faces shown", workspace="register")
         self._started = monotonic()
         self._next_difference(look, 0)
@@ -277,11 +280,19 @@ class OverlapCard:
                           table=(("face", "kind and direction", "of the ICP's points", "d · Solution", "d · ICP only"),
                                  rows, lambda index: self.positions.review_face(index, "joint"),
                                  [face_colour(index) for index in range(len(rows))]))
+        selection = self.window.project_state.overlap
+        if selection is not None and selection.matches((look.source, look.target)) and selection.face is not None:
+            table = self.window.register_panes.card_table
+            with QSignalBlocker(table):
+                table.selectRow(selection.face)
 
     def highlight(self, index):
         """Emphasize the chosen face and keep the camera."""
         scene = self.look_spec
-        if scene is not None:
+        if scene is not None and 0 <= index < len(scene.targets):
+            table = self.window.register_panes.card_table
+            with QSignalBlocker(table):
+                table.selectRow(index)
             clouds = tuple(replace(cloud, size=HIGHLIGHT_POINT_SIZE) if cloud.key == index
                            else replace(cloud, colour=_dimmed(cloud.colour), size=FAINT_POINT_SIZE)
                            for cloud in scene.clouds)

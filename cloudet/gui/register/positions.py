@@ -5,7 +5,7 @@ from functools import partial
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QAbstractItemView, QGridLayout, QLabel, QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget
 
 from cloudet.gui.common.jobs import JobName
@@ -92,6 +92,7 @@ class Positions:
         self.summary.setObjectName("muted")
         lay.addWidget(self.summary)
         self.rows = []
+        self.by_pair = {}
         self.edges = None
         self.exclusions = []
         self.review = ReviewOperations(window, self)
@@ -127,13 +128,14 @@ class Positions:
         self.exclusions = files.read_for_view("excluded_edges.json", lambda: load_edge_exclusions(root), default=[])
         self.rows = overlap_rows(self.edges, self.window.project_state.view.settings.registration, self.exclusions,
                                  self.window.project_state.view.registration, positions=scans.position_representatives())
+        self.by_pair = {frozenset(row.pair): row for row in self.rows}
         markers = files.read_for_view("markers.json", lambda: load_markers(root))
         matches = files.read_for_view("photogrammetry_matches.json", lambda: load_matches(root))
         self.membership = PositionMembership.from_observations(scans, markers, matches)
         self.window.position_visibility.load(root)
         self._describe()
         if not self.index.fill(self.window.project_state.view.scans, self.membership, self.rows, self.window.files.read_only,
-                               self.window.position_visibility.includes):
+                               self.window.position_visibility.includes, self.window.project_state.overlap):
             self.selected(None)
 
     def _describe(self):
@@ -201,8 +203,23 @@ class Positions:
         self.edits.change_scans(position)
 
     def select_overlap(self, pair):
-        """Select an overlap in the Positions tree."""
-        self.index.select_overlap(pair)
+        """Reveal an overlap from any of the Register panels."""
+        self.window.register_panes.select_overlap(pair)
+
+    def reflect_overlap(self, selection):
+        """Reveal the shared overlap and apply any selected face to its marks."""
+        if selection is None:
+            return
+        current = self.index.current_pair()
+        if current is None or not selection.matches(current):
+            with QSignalBlocker(self.tree):
+                item = self.index.select_overlap(selection.pair)
+            if item is not None:
+                self.selected(item)
+        elif selection.face is not None:
+            look = self.look_result
+            if look is not None and selection.matches((look.source, look.target)):
+                self.overlap_card.highlight(selection.face)
 
     def select_scan(self, scan_id):
         """Show the scan's entry in Positions."""
@@ -220,7 +237,11 @@ class Positions:
 
     def current_pair(self):
         """Return the selected overlap, if any."""
-        return self.index.current_pair()
+        selection = self.window.project_state.overlap
+        if selection is None:
+            return None
+        overlap = self.row(selection.pair)
+        return overlap.pair if overlap is not None else None
 
     def same_look(self, look):
         """Whether the displayed ICP analysis describes this overlap."""
@@ -230,28 +251,22 @@ class Positions:
         """Whether the requested overlap is still selected."""
         return self.overlap_card.is_current(look)
 
-    def highlight(self, index):
-        """Emphasize the face selected on the overlap."""
-        self.overlap_card.highlight(index)
-
     def row(self, pair):
         """Return the overlap diagnostics for a pair."""
-        return next((r for r in self.rows if r.pair == tuple(pair)), None)
+        return self.by_pair.get(frozenset(pair))
 
     def selected(self, item) -> None:
         """Route the selected tree item to the appropriate card."""
         d = None if item is None else item.data(0, Qt.UserRole)
-        self.window.project_state.select("positions", tuple(d) if d else None)
+        pair = (d[1], d[2]) if d and d[0] == "overlap" else None
+        self.window.project_state.select("positions", tuple(d) if d and pair is None else None)
+        self.window.project_state.select_overlap(pair)
         self.move_button.setEnabled(not self.window.files.read_only and bool(d and d[0] in ("scan", "cone file")))
         if not d or d[0] not in ("position", "cone file", "cone", "stickers", "sticker"):
             self.window.register_panes.register_right.setCurrentWidget(self.window.register_panes.summary.widget)
             self.window.register_panes.table.set_position(None)
         if not d:
             return
-        pair = (d[1], d[2]) if d[0] == "overlap" else None
-        fr = self.window.register_panes.face_review
-        if fr.look is not None and (pair is None or (fr.look.source, fr.look.target) != pair):
-            self.window.register_panes.review_left_behind()  # a Review belongs to its overlap: another row chosen, it says so
         if d == ALL_POSITIONS:
             self.window.register_panes.set_card("")
             self.overview.show(self.membership, fit=CameraFit.SCENE)
@@ -269,7 +284,7 @@ class Positions:
                               tip=f"cloud: {s.cloud if s else ''}")
             self.window.placed_view.show_focus(SceneContent(scans=(d[1],), label=d[1]))
             return
-        r = self.row((d[1], d[2]))
+        r = self.row(pair)
         if r is None:
             return
         self.overlap_card.show_row(r)

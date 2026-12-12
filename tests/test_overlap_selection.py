@@ -1,0 +1,79 @@
+"""Share the chosen overlap between the network, diagnostic rows and 3D."""
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+
+from register_testbed import adjusted_template, overlap_root, overlap_window
+from window_actions import tab, wait_for_result
+
+
+pytestmark = pytest.mark.rendering
+
+
+@pytest.fixture
+def network(qtbot, overlap_window):
+    window = overlap_window
+    panes = window.register_panes
+    connection = panes.summary.connections
+    wait_for_result(qtbot, lambda: bool(connection.diagram.edges))
+    panes.summary.widget.ensureWidgetVisible(connection)
+    pair = ("a", "b")
+    return window, panes, connection, pair
+
+
+def choose_line(connection, pair):
+    position = connection.diagram.line_midpoint(pair).toPoint()
+    QTest.mouseClick(connection.diagram, Qt.LeftButton, pos=position)
+
+
+def test_a_connection_selects_its_positions_row(qtbot, network):
+    window, panes, connection, pair = network
+
+    choose_line(connection, pair)
+    wait_for_result(qtbot, lambda: panes.scans_tab.look_result is not None)
+
+    assert panes.tabs.currentWidget() is panes.scans_tab.page
+    item = panes.scans_tab.tree.currentItem()
+    assert tuple(item.data(0, Qt.UserRole)) == ("overlap", *pair)
+    assert item.parent().isExpanded()
+    assert window.placed_view.content.scans == pair
+
+
+def test_a_positions_row_selects_the_same_observation(network):
+    window, panes, connection, pair = network
+    tab(panes.tabs, "Positions")
+    item = panes.scans_tab.items[pair[0], pair]
+
+    panes.scans_tab.tree.setCurrentItem(item)
+
+    assert panes.table.selected_keys() == [("overlap", *pair)]
+    assert "a ↔ b" in connection.note.text()
+
+
+def test_the_observation_opens_the_same_overlap(qtbot, network):
+    window, panes, connection, pair = network
+    panes.table.set_kind("ICP overlap")
+    window.dockset.raise_("observations")
+    table = panes.table.table
+    item = table.item(0, 1)
+
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualItemRect(item).center())
+    wait_for_result(qtbot, lambda: panes.scans_tab.look_result is not None)
+
+    assert panes.scans_tab.current_pair() == pair
+    assert "a ↔ b" in connection.note.text()
+
+
+def test_review_chooses_a_face_of_the_same_overlap(qtbot, network):
+    window, panes, connection, pair = network
+    choose_line(connection, pair)
+    wait_for_result(qtbot, lambda: panes.card_table.rowCount() > 0)
+
+    panes.scans_tab.picked_in_3d(0)
+    wait_for_result(qtbot, lambda: panes.face_review.current)
+
+    selection = window.project_state.overlap
+    assert selection.matches(pair) and selection.face == 0
+    assert panes.card_table.currentRow() == 0 or panes.card_table.item(0, 0).isSelected()
+    assert "face A chosen" in window.view3d.caption.text()

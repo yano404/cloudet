@@ -369,8 +369,9 @@ def test_visibility_changes_do_not_read_a_failed_cloud_again(overview_root, qtbo
         attempts.append(scan.id)
         return read(root, scan, **options)
 
-    monkeypatch.setattr(scan_projects, "scan_display_xyz", record_read)
     with open_window(qtbot, overview_root) as window:
+        qtbot.waitUntil(lambda: window.placed_view.reads.wanted is None, timeout=10_000)
+        monkeypatch.setattr(scan_projects, "scan_display_xyz", record_read)
         positions = select_overview(window, qtbot)
         positions.nodes["position", "side"].setCheckState(1, Qt.Unchecked)
         qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
@@ -406,8 +407,9 @@ def test_visibility_changed_during_read_keeps_failed_scan_results(overview_root,
                 raise TimeoutError("test did not release the cloud read")
         return read(root, scan, **options)
 
-    monkeypatch.setattr(scan_projects, "scan_display_xyz", held_read)
     with open_window(qtbot, overview_root) as window:
+        qtbot.waitUntil(lambda: window.placed_view.reads.wanted is None, timeout=10_000)
+        monkeypatch.setattr(scan_projects, "scan_display_xyz", held_read)
         positions = window.register_panes.scans_tab
         window.register_panes.tabs.setCurrentWidget(positions.page)
         positions.tree.setCurrentItem(positions.tree.topLevelItem(0))

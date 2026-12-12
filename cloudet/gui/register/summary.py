@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.register.cone_shifts import ConeShiftCard
+from cloudet.gui.register.overlap_connections import OverlapConnections
 from cloudet.gui.register.observations import summary_lines
 from cloudet.gui.common.probability_marks import test_colour, test_probability_text
 from cloudet.register.loo import CheckMode
@@ -155,6 +156,8 @@ class SummaryPanel:
         self.precheck_line.setStyleSheet("color: #b00020")
         self.precheck_line.hide()
         lay.addWidget(self.precheck_line)
+        self.connections = OverlapConnections()
+        lay.addWidget(self.connections)
         self.solution = QLabel("")
         self.solution.setWordWrap(True)
         lay.addWidget(self.solution)
@@ -337,8 +340,7 @@ class SummaryPanel:
         kind, key = item.data(Qt.UserRole)
         window = self.window
         if kind == "ICP overlap":
-            window.register_panes.tabs.setCurrentWidget(window.register_panes.scans_tab.page)
-            window.register_panes.scans_tab.select_overlap(key[1:])
+            window.register_panes.select_overlap(key[1:])
             return
         window.register_panes.table.set_position(None)
         window.register_panes.table.set_kind(kind)

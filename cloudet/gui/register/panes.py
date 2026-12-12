@@ -58,6 +58,8 @@ class RegisterPanes:
                          ("Save solution…", self.window.files.save_solution)):
             self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.window.guard(f))
         self.precheck_view = PrecheckView()
+        for chooser in (self.precheck_view, self.summary.connections):
+            chooser.overlap_chosen.connect(lambda pair: self.window.guard(lambda: self.select_overlap(pair)))
         self.compare_view = CompareView(self.window)
         ds = self.window.dockset
         ds.add("browser", "Browser", left)
@@ -80,6 +82,8 @@ class RegisterPanes:
     def _project_changed(self, fields):
         if self.window.workspace != "register":
             return
+        if "overlap" in fields:
+            self._reflect_overlap()
         if fields & {"registration", "solution", "pending"}:
             self.summary.fill()
             self.table.fill()
@@ -89,6 +93,35 @@ class RegisterPanes:
                 self.objects_tab.refresh()
             elif page is self.scans_tab.page:
                 self.scans_tab.refresh()
+
+    def select_overlap(self, pair, *, switch_filter=True):
+        """Reveal the overlap chosen in a diagnostic pane or the 3D view."""
+        self.tabs.setCurrentWidget(self.scans_tab.page)
+        row = self.scans_tab.row(pair)
+        if row is None:
+            self.window.status("This overlap is no longer available in Positions.", workspace="register")
+            return
+        if switch_filter:
+            self.table.set_kind("ICP overlap")
+        self.window.project_state.select_overlap(row.pair)
+
+    def show_connections(self, result):
+        """Refresh the diagram and selected Pre-check row from the shared selection."""
+        selection = self.window.project_state.overlap
+        self.summary.connections.show_result(result)
+        self.summary.connections.choose(selection)
+        self.precheck_view.choose_overlap(selection)
+
+    def _reflect_overlap(self):
+        selection = self.window.project_state.overlap
+        self.summary.connections.choose(selection)
+        self.table.reflect_overlap(selection, ensure_visible=True)
+        self.precheck_view.choose_overlap(selection)
+        self.scans_tab.reflect_overlap(selection)
+        review = self.face_review
+        if review.look is not None and (selection is None or not selection.matches((review.look.source, review.look.target))
+                                        or (selection.face, selection.placement) != (review.face_index, review.placement)):
+            self.review_left_behind()
 
     def enter(self) -> None:
         """Refresh the active tab before showing results received while away."""
@@ -165,6 +198,8 @@ class RegisterPanes:
     def clear_tab_selection(self):
         """Clear selection-dependent panes when the active tab changes."""
         self.review_left_behind()
+        if self.tabs.currentWidget() is not self.scans_tab.page:
+            self.window.project_state.select_overlap(None)
         self.window.placed_view.show_focus(None)
         self.set_card("")
         self.register_right.setCurrentWidget(self.summary.widget)

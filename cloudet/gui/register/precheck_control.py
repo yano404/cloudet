@@ -84,6 +84,7 @@ class PrecheckControl:
             self.window.status(result.summary(), 10000, workspace="register")
         self.window.register_panes.summary.set_blocker("" if result.ok else result.reason)
         self.window.register_panes.precheck_view.show_result(result, self.previous, self.window.project_state.view.settings.registration)
+        self.window.register_panes.show_connections(result)
         self.window.dockset.mark("precheck", "before adjusting")
         self.window.register_panes.summary.fill()
 
