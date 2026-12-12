@@ -1,0 +1,92 @@
+"""Read and assign the placed outlines of saved Mark planes."""
+
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from cloudet.core.plane_geometry import Plane
+from cloudet.core.plane_outline import outline
+from cloudet.core.plyio import read_ply_xyz_rows
+from cloudet.core.se3 import transform_rows
+from cloudet.data.files import capture_reads, content_digest, project_writer
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.records import edit_timestamp
+from cloudet.register.assign import MarkPlane, assign_mark_planes
+from cloudet.register.object_edits import save_mark_assignments
+from cloudet.register.object_inputs_view import register_planes
+
+
+MAX_OUTLINE_SAMPLES = 2048  # Retain the extent without adding a second display cloud.
+
+
+@dataclass(frozen=True, eq=False)
+class MarkGuide:
+    """The displayed outline and version of a stored Mark plane."""
+
+    scan: str
+    plane_id: int
+    title: str
+    fingerprint: str
+    outline: np.ndarray
+    plane: Plane
+
+    @property
+    def key(self):
+        """Identify the Mark plane independently of its displayed name."""
+        return self.scan, self.plane_id
+
+
+def read_mark_guides(root, transforms):
+    """Read the footprints of saved, placed Mark planes."""
+    with capture_reads() as reads:
+        return tuple(_mark_guides(root, transforms, reads))
+
+
+def _mark_guides(root, transforms, records):
+    for scan, record in register_planes(root, plane_ids=dict.fromkeys(transforms)):
+        if record.ply is None or record.indices is None or not (record.doc.get("fit") or {}).get("plane"):
+            continue
+        count = len(np.load(record.indices, allow_pickle=False, mmap_mode="r"))
+        if not count:
+            continue
+        rows = np.linspace(0, count - 1, min(count, MAX_OUTLINE_SAMPLES), dtype=np.int64)
+        local = read_ply_xyz_rows(record.ply, rows)
+        contour = transform_rows(transforms[scan], outline(local))
+        digest = content_digest(records[record.source.resolve()])
+        fit = record.doc["fit"]["plane"]
+        local_plane = Plane(fit["normal"], fit["d"])
+        transform = transforms[scan]
+        normal = transform[:3, :3] @ local_plane.normal
+        placed = Plane(normal, local_plane.d - normal @ transform[:3, 3])
+        yield MarkGuide(scan, record.plane_id, record.doc["name"], digest, contour, placed)
+
+
+def assign_mark_guide(root, face_id, guide, expected_version):
+    """Save the Mark plane indicated in the scene if its record still matches."""
+    with project_writer(root), capture_reads() as reads:
+        objects = load_objects(root, expected_version=expected_version)
+        _require_current_guide(root, guide, reads)
+        mark = MarkPlane(guide.scan, guide.plane_id, guide.title, fingerprint=guide.fingerprint)
+        previous = assign_mark_planes(objects, [mark]).given
+        return save_mark_assignments(root, [mark], previous, {mark.key: face_id})
+
+
+def remove_mark_guide(root, face_id, guide, expected_version):
+    """Leave this Mark plane out of a face even if its photo links still agree."""
+    with project_writer(root), capture_reads() as reads:
+        objects = load_objects(root, expected_version=expected_version)
+        _require_current_guide(root, guide, reads)
+        face = objects.face(face_id)
+        face.sources = [source for source in face.sources if source.mark_key != guide.key]
+        excluded = tuple(dict.fromkeys((*face.decisions.excluded_marks, guide.key)))
+        face.decisions = replace(face.decisions, excluded_marks=excluded, approved=None)
+        objects.edits.append({"at": edit_timestamp(), "op": "remove Mark plane", "target": list(guide.key),
+                              "before": face_id, "after": None})
+        save_objects(root, objects)
+        return objects
+
+
+def _require_current_guide(root, guide, reads):
+    records = tuple(register_planes(root, plane_ids={guide.scan: {guide.plane_id}}))
+    if len(records) != 1 or content_digest(reads[records[0][1].source.resolve()]) != guide.fingerprint:
+        raise ValueError("The Mark plane has changed. Select its current outline.")

@@ -11,7 +11,8 @@ from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
-from cloudet.measure.find_faces import find_faces, mark_links
+from cloudet.measure.find_faces import find_faces
+from cloudet.register.assign import mark_links
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
 from cloudet.register.assign import MarkPlane
 from survey_testbed import photogrammetry_search_project

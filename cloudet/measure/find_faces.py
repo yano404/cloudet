@@ -14,7 +14,9 @@ from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
-from cloudet.measure.face_guides import MAX_OUTLINE_SAMPLES, outline
+from cloudet.core.plane_outline import outline
+from cloudet.register.assign import mark_links
+from cloudet.register.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.measure.face_point_claims import FacePointClaims
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
@@ -52,22 +54,6 @@ def _read_inputs(root, records):
         if (path := surface.files.inliers.get(("plane", None))) is not None
     }
     return _Inputs(objects, solution, transforms, settings, acquisition, placed, indices)
-
-
-def mark_links(objects, marks):
-    """Link only Mark planes whose paired stickers all name the same assigned face."""
-    owners = {name: face.id for _, face in objects.faces() for name in face.photo if name not in face.excluded_photo}
-    manual = {source.mark_key for _, face in objects.faces() for source in face.sources if source.kind == "mark"}
-    by_face, ambiguous = defaultdict(list), []
-    for mark in marks:
-        if mark.key in manual:
-            continue
-        matching = {owners[name] for name in mark.photo if name in owners}
-        if len(matching) == 1:
-            by_face[next(iter(matching))].append(mark)
-        elif len(matching) > 1:
-            ambiguous.append(f"{mark.scan} › {mark.plane} has paired stickers on {len(matching)} faces.")
-    return by_face, tuple(ambiguous)
 
 
 def _mark_source(mark):

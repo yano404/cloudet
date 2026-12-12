@@ -1,0 +1,99 @@
+"""Choose object assignments by pointing at the registered geometry."""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+
+from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
+from cloudet.data.layout import scan_dir
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.object_storage import load_objects
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+from cloudet.data.registration_files import transforms_path
+from register_testbed import objects_root, open_window, root
+from support import save_plane
+from window_actions import screen_point, tab, wait_for_result
+
+
+pytestmark = pytest.mark.rendering
+
+
+@pytest.fixture
+def catalogue(qtbot, objects_root):
+    project = objects_root
+    registration = transforms_path(project)
+    document = load_payload(registration, TRANSFORMS)
+    identity = Similarity(np.eye(3), np.zeros(3))
+    document["photogrammetry"] = {"similarity": {"rotation": identity.rotation.tolist(),
+                                               "translation": identity.translation.tolist()}}
+    store_payload(registration, TRANSFORMS, document, root=project)
+    circles = [{"circle_index": 0, "normal": [0., 0., 1.], "center": [110., 120., 30.],
+                "diameter_mm": 20.32}]
+    for plane_id, x in enumerate((90., 30.)):
+        points = np.array([[x, 90., 30.], [x + 35., 90., 30.], [x + 35., 140., 30.], [x, 140., 30.]])
+        fit = {"plane": {"normal": [0., 0., 1.], "d": -30.}, "circles": circles if plane_id == 0 else []}
+        save_plane(scan_dir(project, "a"), plane_id, f"Panel {plane_id}", points, np.arange(4), None, None,
+                   fit_summary=fit)
+    markers = load_markers(project)
+    sticker = Observation("a", "S1", (110., 120., 30.), kind="sticker", plane_id=0, circle_index=0)
+    save_markers(project, MarkerSet([*markers.observations, sticker], sigma_mm=markers.sigma_mm))
+    save_matches(project, MatchResult(identity, [MatchPair("P1", "S1")], 2.))
+    with open_window(qtbot, project) as window:
+        tab(window.register_panes.tabs, "Objects")
+        objects = window.register_panes.objects_tab
+        wait_for_result(qtbot, lambda: objects.reads.worker is None and objects.scene_actions.browser is not None
+                        and window.placed_view.reads.worker is None and window.placed_view.content is not None)
+        plotter = window.view3d.plotter
+        plotter.camera_position = [(85., 114., 550.), (85., 114., 30.), (0., 1., 0.)]
+        plotter.reset_camera_clipping_range()
+        yield window, objects
+
+
+def test_paired_stickers_show_a_link_without_saving(catalogue):
+    window, objects = catalogue
+
+    assert objects.items["face", "front"].text(1) == "Mark planes in 1 scan"
+    assert not load_objects(window.project_state.view.root).face("front").sources
+
+
+def choose_menu(qtbot, window, point, mouse_button, text):
+    from PySide6.QtWidgets import QApplication
+
+    viewport = window.view3d.plotter
+    QTest.mouseClick(viewport, mouse_button, pos=screen_point(viewport, point))
+    qtbot.waitUntil(lambda: QApplication.activePopupWidget() is not None)
+    menu = QApplication.activePopupWidget()
+    command = next(action for action in menu.actions() if action.text() == text)
+    command.trigger()
+    menu.close()
+
+
+def test_clicking_an_unlinked_plane_assigns_it(qtbot, catalogue):
+    window, objects = catalogue
+    objects.tree.setCurrentItem(objects.items["face", "front"])
+
+    choose_menu(qtbot, window, (47., 110., 30.), Qt.LeftButton, "Add this Mark plane to Frame › Front")
+
+    source, = load_objects(window.project_state.view.root).face("front").sources
+    assert source.mark_key == ("a", 1)
+
+
+def test_removing_an_automatic_link_survives_a_catalogue_reload(qtbot, catalogue):
+    window, objects = catalogue
+
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Remove from Frame › Front")
+    wait_for_result(qtbot, lambda: objects.reads.worker is None)
+
+    assert objects.items["face", "front"].text(1) == "No Mark plane · click one in 3D"
+
+
+def test_undo_restores_an_automatic_link(qtbot, catalogue):
+    window, objects = catalogue
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Remove from Frame › Front")
+    wait_for_result(qtbot, lambda: objects.reads.worker is None)
+
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: objects.reads.worker is None)
+
+    assert objects.items["face", "front"].text(1) == "Mark planes in 1 scan"

@@ -1,6 +1,7 @@
 """Apply edits to objects from current project records."""
 
 from pathlib import Path
+from dataclasses import replace
 
 from cloudet.data.files import project_writer
 from cloudet.data.object_faces import Face, Source
@@ -73,8 +74,11 @@ def save_mark_assignments(root, marks, before, assignments, *, at=None):
                 source_face = objs.face(before[key])
                 source_face.sources = [s for s in source_face.sources if s.mark_key != key]
             if fid is not None:
-                objs.face(fid).sources.append(Source("mark", mark.scan, mark.plane_id,
-                                                    plane=mark.plane or None, fingerprint=mark.fingerprint))
+                face = objs.face(fid)
+                face.sources.append(Source("mark", mark.scan, mark.plane_id,
+                                           plane=mark.plane or None, fingerprint=mark.fingerprint))
+                face.decisions = replace(face.decisions, excluded_marks=tuple(
+                    excluded for excluded in face.decisions.excluded_marks if excluded != key))
             objs.edits.append({"at": at or edit_timestamp(), "op": "assign Mark plane", "target": list(key),
                                "before": before.get(key), "after": fid})
         if changes:

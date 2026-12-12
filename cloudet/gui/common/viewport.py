@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QLabel, QToolTip, QVBoxLayout, QWidget
 
 from .render_surface import mount_render_view
@@ -285,13 +285,18 @@ class View3D(QWidget):
         return False
 
     def _selection_target(self):
-        return self._displayed if self._displayed is not None and self._displayed.on_pick is not None else None
+        shown = self._displayed
+        return shown if shown is not None and (shown.on_pick is not None or shown.on_context is not None) else None
 
-    def _click(self, position, focus):
+    def _click(self, position, focus, button):
         if self._selection_target() is not focus or self._receive_mark is None:
             return
         key = self._mark_at(position, focus.targets)
-        if key is not None:
+        open_actions = any(target.key == key and target.open_actions for target in focus.targets)
+        if key is not None and (button == Qt.RightButton or open_actions) and focus.on_context is not None:
+            global_point = self.plotter.mapToGlobal(position.toPoint())
+            self._receive_mark(lambda: focus.on_context(key, global_point))
+        elif key is not None and focus.on_pick is not None:
             self._receive_mark(lambda: focus.on_pick(key))
 
     def _mark_at(self, position, targets):

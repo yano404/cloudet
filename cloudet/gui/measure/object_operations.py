@@ -10,7 +10,7 @@ from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
-from cloudet.measure.face_guides import assign_mark_guide
+from cloudet.register.mark_guides import assign_mark_guide
 from cloudet.measure.inspection_edits import apply_inspection_edit, move_measured_face_points
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.object_edits import edit_objects

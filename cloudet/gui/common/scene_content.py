@@ -121,6 +121,7 @@ class PickTarget:
     filled: bool = False
     priority: int = 0
     tooltip: str = ""
+    open_actions: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -139,6 +140,7 @@ class SceneContent:
     lines: tuple[Stroke, ...] = ()
     targets: tuple[PickTarget, ...] = ()
     on_pick: Callable[[Hashable], None] | None = None
+    on_context: Callable[[Hashable, object], None] | None = None
     transforms: Mapping[str, np.ndarray] | None = None
     own_axes: bool = False
     uniform_scan_colour: str | None = None

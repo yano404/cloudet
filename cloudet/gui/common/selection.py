@@ -16,7 +16,7 @@ MARK_RADIUS_PIXELS = 10
 class MarkSelection(QObject):
     """Let VTK handle all pointer events before delivering a completed click."""
 
-    clicked = Signal(QPointF, object)
+    clicked = Signal(QPointF, object, object)
 
     def __init__(self, plotter, current_target, on_click):
         super().__init__(plotter)
@@ -33,16 +33,20 @@ class MarkSelection(QObject):
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         kind = event.type()
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
-            target = self.current_target() if event.button() == Qt.LeftButton else None
-            self._press = None if target is None else (event.position(), target)
+            target = self.current_target()
+            button = event.button()
+            supported = target is not None and (button == Qt.LeftButton or
+                                                 (button == Qt.RightButton and target.on_context is not None))
+            self._press = (event.position(), target, button) if supported else None
         elif kind == QEvent.MouseMove and self._press is not None:
             if (event.position() - self._press[0]).manhattanLength() > CLICK_MOVEMENT_PIXELS:
                 self.cancel()
-        elif kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+        elif kind == QEvent.MouseButtonRelease:
             press = self._press
             self.cancel()
-            if press is not None and (event.position() - press[0]).manhattanLength() <= CLICK_MOVEMENT_PIXELS:
-                self.clicked.emit(event.position(), press[1])
+            if press is not None and event.button() == press[2] and (
+                    event.position() - press[0]).manhattanLength() <= CLICK_MOVEMENT_PIXELS:
+                self.clicked.emit(event.position(), press[1], press[2])
         return super().eventFilter(watched, event)
 
 

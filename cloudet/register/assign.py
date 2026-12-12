@@ -1,6 +1,7 @@
 """Resolve the saved assignments of Mark planes to object faces."""
 
 from dataclasses import dataclass, field
+from collections import defaultdict
 
 from cloudet.data.objects import Objects
 from cloudet.data.object_faces import Source
@@ -48,3 +49,22 @@ def mark_sources(objs: Objects, marks: list[MarkPlane], a: MarkAssignment) -> di
         m = by_key[key]
         out.setdefault(fid, []).append(saved.get(key) or Source("mark", m.scan, m.plane_id, plane=m.plane or None))
     return out
+
+
+def mark_links(objects, marks):
+    """Link only Mark planes whose paired stickers all name the same assigned face."""
+    owners = {name: face.id for _, face in objects.faces() for name in face.photo if name not in face.excluded_photo}
+    manual = {source.mark_key for _, face in objects.faces() for source in face.sources if source.kind == "mark"}
+    refused = {face.id: set(face.decisions.excluded_marks) for _, face in objects.faces()}
+    by_face, ambiguous = defaultdict(list), []
+    for mark in marks:
+        if mark.key in manual:
+            continue
+        matching = {owners[name] for name in mark.photo if name in owners}
+        if len(matching) == 1:
+            face = next(iter(matching))
+            if mark.key not in refused[face]:
+                by_face[face].append(mark)
+        elif len(matching) > 1:
+            ambiguous.append(f"{mark.scan} › {mark.plane} has paired stickers on {len(matching)} faces.")
+    return by_face, tuple(ambiguous)

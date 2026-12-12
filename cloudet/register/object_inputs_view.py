@@ -85,14 +85,6 @@ def mark_planes(root: Path, *, values=None) -> list[MarkPlane]:
             read_mark_surfaces(root, load_markers(root), load_matches(root), values or RuleValues())]
 
 
-def assigned_mark_planes(root, planes_by_scan, scans, markers, matches, values):
-    """Resolve only the marked planes referred to by saved object faces."""
-    if not planes_by_scan:
-        return []
-    return [surface.mark for surface in
-            read_mark_surfaces(root, markers, matches, values, plane_ids=planes_by_scan, scans=scans)]
-
-
 @dataclass(frozen=True)
 class MarkSurface:
     """A saved plane's attachments and its pairs, read at the same version."""

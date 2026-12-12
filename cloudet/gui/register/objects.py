@@ -36,6 +36,8 @@ from cloudet.gui.common.tree_updates import (
     append_tree_row, clear_tree, current_tree_key, rebuild_tree, reveal_tree_key,
 )
 from cloudet.gui.register.objects_ops import proposal_flag, proposal_text
+from cloudet.gui.register.object_scene import link_counts
+from cloudet.gui.register.object_scene_actions import ObjectSceneActions
 from cloudet.gui.register.observation_rows import photo_sigma
 from cloudet.register import reference_points
 from cloudet.register.object_inputs_view import photogrammetry_similarity
@@ -112,6 +114,7 @@ class ObjectsTab(ObjectActions):
         self._serial = 0
         self.items: dict = {}  # data tuple -> item (tests find rows)
         self.photo_pick = set()
+        self.scene_actions = ObjectSceneActions(self)
 
     def _selection_changed(self, item, _previous):
         return self.window.guard(partial(self.selected, item))
@@ -166,6 +169,7 @@ class ObjectsTab(ObjectActions):
     def _display(self, browser):
         same = browser is self._loaded
         self._loaded = browser
+        self.scene_actions.load(browser)
         self.objs, self.refs = browser.objects, browser.references
         self.window.name_rules.refresh_from_inputs(browser.photo, browser.objects)
         if same:
@@ -179,6 +183,7 @@ class ObjectsTab(ObjectActions):
         current_key = current_tree_key(t)
         self.items = {}
         self.levels = {}
+        counts = link_counts(self._loaded.mark_links)
 
         def add(parent, node):
             info = node.info
@@ -186,6 +191,9 @@ class ObjectsTab(ObjectActions):
                 self.levels[node.proposal['face']] = node.proposal
                 old = proposal_words(node.proposal)[0]
                 info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
+            if node.data and node.data[0] == "face" and node.label != "(no photogrammetry)":
+                count = counts.get(node.data[1], 0)
+                info = f"Mark planes in {count} {'scan' if count == 1 else 'scans'}" if count else "No Mark plane · click one in 3D"
             item = append_tree_row(t, [node.label, info], node.data, parent=parent)
             set_scan_dot(item, node.scan, self.window.placed_view.colour)
             item.setToolTip(0, node.tip or node.label)
@@ -194,6 +202,8 @@ class ObjectsTab(ObjectActions):
             if colour is not None:
                 for c in (0, 1):
                     item.setForeground(c, QBrush(colour))
+            if info.startswith("No Mark plane"):
+                item.setForeground(1, QBrush(QColor("#a52626")))
             if node.data is not None:
                 self.items.setdefault(tuple(node.data), item)
             for ch in node.children:
@@ -210,7 +220,7 @@ class ObjectsTab(ObjectActions):
         self.summary.setToolTip(summary.text())
         with QSignalBlocker(t):
             current = reveal_tree_key(t, self.items, tuple(current_key) if current_key is not None else None)
-        if current is not None and self._is_active():
+        if self._is_active():
             self.selected(current)
 
     # ---------------------------------------------------------------- REFERENCE POINTS (the cones)
@@ -333,6 +343,8 @@ class ObjectsTab(ObjectActions):
             except KeyError:
                 self.window.register_panes.set_card("the reference points are being read again …")
             return
+        if not data or data[0] in ("face", "object", "unassigned photo"):
+            self.scene_actions.show(data[1] if data and data[0] == "face" else None)
         if not data or self.objs is None:
             return
         try:

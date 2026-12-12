@@ -35,8 +35,9 @@ from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_transforms, transforms_path
 from cloudet.data.scans import load_scans, scans_path
 from cloudet.data.settings import load_settings
-from cloudet.register.assign import assign_mark_planes, mark_sources
-from cloudet.register.object_inputs_view import assigned_mark_planes
+from cloudet.register.assign import assign_mark_planes, mark_links
+from cloudet.register.mark_guides import read_mark_guides
+from cloudet.register.object_inputs_view import photogrammetry_similarity, read_mark_surfaces
 from cloudet.register.plane_levels import level_proposals
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
@@ -211,8 +212,11 @@ class ObjectsBrowser:
     matches: MatchResult | None
     references: ReferenceState | None
     reference_error: str
-    groups: dict[str, set[int]]
+    scans: tuple[str, ...]
     versions: tuple[tuple[Path, FileVersion | None], ...]
+    guides: tuple
+    mark_links: dict
+    placed_photo: dict
 
 
 def _file_version(path: Path) -> FileVersion | None:
@@ -224,61 +228,63 @@ def _file_version(path: Path) -> FileVersion | None:
     return FileVersion.from_stat(info, identity_only=S_ISDIR(info.st_mode))
 
 
-def _browser_versions(root, groups):
+def _browser_versions(root, scans):
     objects_file = objects_path(root)
     paths = [objects_file, photogrammetry_path(root), markers_path(root), matches_path(root),
              references_path(root), transforms_path(root), scans_path(root), root / "settings.json"]
     picks = objects_file.parent / "picks"
     if objects_file.is_file() and picks.is_dir():
         paths.extend(path for path in list_dir(picks) if path.suffix == ".npy")
-    for scan, group_ids in sorted(groups.items()):
+    for scan in scans:
         folder = planes_dir(scan_dir(root, scan))
         paths.append(folder)
         for path in list_dir(folder) if folder.is_dir() else ():
             name = parse_name(path.name)
-            if name is not None and name.plane_id in group_ids:
+            if name is not None:
                 paths.append(path)
     return tuple((path, _file_version(path)) for path in paths)
-
-
-def _browser_groups(objects):
-    groups: dict[str, set[int]] = {}
-    for _, face in objects.faces():
-        for source in face.sources:
-            if source.mark_key is not None:
-                scan, plane_id = source.mark_key
-                groups.setdefault(scan, set()).add(plane_id)
-    return groups
 
 
 def load_objects_browser(root: str | Path, previous: ObjectsBrowser | None = None) -> ObjectsBrowser:
     """Read each browser input once and reuse the previous view while its inputs match."""
     root = Path(root).resolve()
     with project_reader(root):
-        if previous is not None and previous.root == root and _browser_versions(root, previous.groups) == previous.versions:
+        if previous is not None and previous.root == root and _browser_versions(root, previous.scans) == previous.versions:
             return previous
         objects = load_objects(root) or Objects()
-        groups = _browser_groups(objects)
-        versions = _browser_versions(root, groups)
-        result = _read_objects_browser(root, objects, groups, versions)
-        if _browser_versions(root, groups) != versions:
+        catalog = load_scans(root)
+        scans = tuple(scan.id for scan in catalog.enabled()) if catalog is not None else ()
+        versions = _browser_versions(root, scans)
+        result = _read_objects_browser(root, objects, catalog, scans, versions)
+        if _browser_versions(root, scans) != versions:
             raise CalculationRefused("The objects changed while being read. Open the Objects tab again.")
         return result
 
 
-def _read_objects_browser(root, objects, groups, versions):
+def _read_objects_browser(root, objects, catalog, scans, versions):
     photo = load_photogrammetry(root)
     markers = load_markers(root)
     matches = load_matches(root)
     settings = load_settings(root)
-    scans = load_scans(root) if groups else None
     coordinates = {} if photo is None else {point.name: np.asarray(point.xyz, float) for point in photo.points}
-    marks = assigned_mark_planes(root, groups, scans, markers, matches, settings.rules)
-    assigned_sources = mark_sources(objects, marks, assign_mark_planes(objects, marks))
+    surfaces = read_mark_surfaces(root, markers, matches, settings.rules, scans=catalog) if scans else ()
+    marks = tuple(surface.mark for surface in surfaces)
+    hand = assign_mark_planes(objects, marks).given
+    automatic, _ = mark_links(objects, marks)
+    links = {mark.key: face_id for face_id, marks in automatic.items() for mark in marks}
+    links.update({key: face_id for key, face_id in hand.items()
+                  if key not in objects.face(face_id).decisions.excluded_marks})
     try:
         transforms = load_transforms(root)
     except (OSError, ValueError, KeyError):
         transforms = None
+    guides = read_mark_guides(root, transforms) if transforms else ()
+    similarity = photogrammetry_similarity(root) if transforms else None
+    if similarity is not None:
+        linear, offset = similarity
+        placed_photo = {name: linear @ point + offset for name, point in coordinates.items()}
+    else:
+        placed_photo = {} if transforms else coordinates
     try:
         references = reference_points_from_markers(root, markers)
         reference_error = ""
@@ -286,9 +292,9 @@ def _read_objects_browser(root, objects, groups, versions):
         references = None
         reference_error = f"Reference points cannot be read: {error}"
     proposals = level_proposals(objects, coordinates, settings.rules, name_rules=settings.name_rules)
-    tree, summary = objects_tree(objects, coordinates, assigned_sources=assigned_sources, matches=matches,
+    tree, summary = objects_tree(objects, coordinates, matches=matches,
                                  markers=markers, transforms=transforms, show_unassigned_photo=True,
                                  near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
                                  proposals=proposals)
     return ObjectsBrowser(root, tree, summary, objects, photo, markers, matches, references,
-                          reference_error, groups, versions)
+                          reference_error, scans, versions, guides, links, placed_photo)

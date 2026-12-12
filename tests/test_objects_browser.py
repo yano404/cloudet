@@ -30,17 +30,7 @@ def assign_plate(root, group):
     save_objects(root, Objects([Obj("stand", "Stand", faces=[face])]))
 
 
-def test_without_assignments_no_groups_are_read(saved_groups, monkeypatch):
-    root, _, _ = saved_groups
-
-    def unexpected(*_args, **_kwargs):
-        pytest.fail("a Mark group was read without an assignment")
-
-    monkeypatch.setattr(group_files, "read_plane_record", unexpected)
-    load_objects_browser(root)
-
-
-def test_only_the_assigned_group_is_read(saved_groups, monkeypatch):
+def test_unassigned_plane_records_are_available_for_the_scene(saved_groups, monkeypatch):
     root, _, assigned = saved_groups
     assign_plate(root, assigned)
     read_plane_record = group_files.read_plane_record
@@ -53,7 +43,7 @@ def test_only_the_assigned_group_is_read(saved_groups, monkeypatch):
     monkeypatch.setattr(group_files, "read_plane_record", record)
     load_objects_browser(root)
 
-    assert group_ids == [assigned]
+    assert set(group_ids) == {assigned, assigned + 1}
 
 
 def test_unchanged_inputs_keep_the_same_browser(saved_groups):
@@ -68,9 +58,9 @@ def test_deleting_the_assigned_group_removes_the_mark_source(saved_groups):
     root, model, assigned = saved_groups
     assign_plate(root, assigned)
     first = load_objects_browser(root)
-    assert first.tree[0].children[0].info == "Mark: side"
+    assert first.mark_links == {("side", assigned): "plate"}
 
     model.delete_planes([assigned])
     model.save("side")
 
-    assert load_objects_browser(root, first).tree[0].children[0].info == ""
+    assert load_objects_browser(root, first).mark_links == {}
