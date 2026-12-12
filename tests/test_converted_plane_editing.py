@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QDialog
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.layout import scan_dir
-from cloudet.data.mark_plane_conversion import convert_mark_planes
+from cloudet.migrate.mark_plane_conversion import convert_mark_planes
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.gui.mark import merge_preview

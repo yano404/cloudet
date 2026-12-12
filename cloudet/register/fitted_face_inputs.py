@@ -8,7 +8,7 @@ import numpy as np
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.mark_planes.files import scan_plane_files, warn_unreadable
 from cloudet.data.layout import scan_dir
-from cloudet.data.previous_mark_records import require_mark_planes
+from cloudet.data.mark_planes.availability import require_mark_planes
 from cloudet.data.scans import load_scans
 
 

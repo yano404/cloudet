@@ -20,9 +20,8 @@ from cloudet.data.markers import markers_path
 from cloudet.data.object_face_records import stored_object_faces
 from cloudet.data.object_storage import objects_path
 from cloudet.data.osfiles import glob_files, list_dir
-from cloudet.data.previous_mark_records import (
-    MARK_CONVERSION_INDEX, old_mark_work, previous_mark_folders, previous_mark_records, require_mark_planes,
-)
+from cloudet.data.mark_planes.availability import old_mark_work, previous_mark_folders, require_mark_planes
+from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX, previous_mark_records
 from cloudet.data.project_updates import project_update, recover_project_update
 
 

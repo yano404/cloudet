@@ -13,7 +13,7 @@ from pathlib import Path
 
 from cloudet.data.files import publish_generation
 from cloudet.data.layout import SCANS_SUBDIR
-from cloudet.data.previous_mark_records import require_mark_planes
+from cloudet.data.mark_planes.availability import require_mark_planes
 from cloudet.data.osfiles import list_dir
 from cloudet.data.formats import MARK_PLANE, load_payload
 from cloudet.data.records import record_document

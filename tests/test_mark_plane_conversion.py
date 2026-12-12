@@ -12,11 +12,12 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.files import file_digest
 from cloudet.data.formats import MARKERS, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
-from cloudet.data.mark_plane_conversion import convert_mark_planes, unassigned_markers
+from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
 from cloudet.data.object_storage import load_objects, objects_path
-from cloudet.data.previous_mark_records import MARK_CONVERSION_INDEX, old_mark_work
+from cloudet.data.mark_planes.availability import old_mark_work
+from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
 from cloudet.data.project_updates import recover_project_update
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.register.object_inputs_view import mark_planes
@@ -319,7 +320,7 @@ def test_conversion_can_resume_after_its_first_generated_cloud(previous_project)
     interrupt = """
 import os
 import sys
-from cloudet.data import mark_plane_conversion as conversion
+from cloudet.migrate import mark_plane_conversion as conversion
 
 write = conversion.write_atomic
 
@@ -362,7 +363,7 @@ import os
 import sys
 from pathlib import Path
 from cloudet.data import project_updates
-from cloudet.data.mark_plane_conversion import convert_mark_planes
+from cloudet.migrate.mark_plane_conversion import convert_mark_planes
 
 publish = project_updates.publish_generation
 

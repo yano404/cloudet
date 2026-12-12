@@ -16,7 +16,8 @@ ALLOWED = {
     "mark": {"core", "data", "mark"},
     "register": {"core", "data", "mark", "register"},
     "measure": {"core", "data", "mark", "register", "measure"},
-    "gui": {"core", "data", "mark", "register", "measure", "gui"},
+    "migrate": {"core", "data", "migrate"},
+    "gui": {"core", "data", "mark", "register", "measure", "migrate", "gui"},
 }
 GUI = ("PySide6", "pyvistaqt", "pyqtgraph", "shiboken6")
 

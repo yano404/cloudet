@@ -20,7 +20,7 @@ def build_convert_project_parser() -> argparse.ArgumentParser:
 
 def run_convert_project(args) -> int:
     """Convert the project and print its old-to-new plane table."""
-    from cloudet.data.mark_plane_conversion import convert_mark_planes, unassigned_markers
+    from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
 
     converted = convert_mark_planes(args.project)
     if not converted:
@@ -112,7 +112,7 @@ def build_convert_parser() -> argparse.ArgumentParser:
 
 def run_migrate(args) -> int:
     project = Path(args.project_dir)
-    from cloudet.data.schema import MigrationError, migrate_project
+    from cloudet.migrate.project_formats import MigrationError, migrate_project
 
     if not project.is_dir():
         print(f"error: project directory not found: {project}", file=sys.stderr)

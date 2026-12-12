@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import read_ply_xyz
-from cloudet.data.mark_plane_conversion import convert_mark_planes
+from cloudet.migrate.mark_plane_conversion import convert_mark_planes
 from cloudet.data.mark_planes.files import read_plane_record
-from cloudet.data.previous_mark_records import previous_mark_records
-from cloudet.data.schema import migrate_project
+from cloudet.migrate.previous_mark_records import previous_mark_records
+from cloudet.migrate.project_formats import migrate_project
 from test_mark_plane_conversion import _old_group
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects

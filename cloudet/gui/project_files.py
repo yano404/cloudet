@@ -10,7 +10,7 @@ from zipfile import BadZipFile
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
-from cloudet.data.previous_mark_records import MarkConversionRequired, require_mark_planes
+from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, transforms_path
 from cloudet.data.position_migration import load_position_catalog
 from cloudet.data.project_updates import InterruptedProjectUpdate
@@ -52,12 +52,11 @@ class ProjectFiles:
             self.state.open(None)
             self.window.status(f"Could not recover the project records: {error}", workspace="register")
             return False
-        try:
-            require_mark_planes(root)
-        except MarkConversionRequired as error:
+        notice = project_conversion_notice(root)
+        if notice is not None:
             self.presence.close()
             self.state.open(None)
-            self.window.status(str(error), workspace="register")
+            self.window.status(notice, workspace="register")
             return False
         self.state.open(root)
         self._check_saved_solutions(root)

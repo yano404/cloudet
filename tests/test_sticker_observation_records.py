@@ -127,7 +127,7 @@ def test_loading_older_markers_leaves_original_bytes(older_marker_file):
 
 
 def test_marker_dry_run_reports_file_without_writing(older_marker_file):
-    from cloudet.data.schema import migrate_project
+    from cloudet.migrate.project_formats import migrate_project
 
     root, path, version = older_marker_file
     assert migrate_project(root, dry_run=True) == [str(path)]
@@ -136,7 +136,7 @@ def test_marker_dry_run_reports_file_without_writing(older_marker_file):
 
 @pytest.fixture
 def migrated_marker_file(older_marker_file):
-    from cloudet.data.schema import migrate_project
+    from cloudet.migrate.project_formats import migrate_project
 
     root, path, version = older_marker_file
     original = path.read_bytes()
@@ -161,7 +161,7 @@ def test_marker_migration_matches_in_memory_conversion(migrated_marker_file):
 
 
 def test_migrated_markers_need_no_further_changes(migrated_marker_file):
-    from cloudet.data.schema import migrate_project
+    from cloudet.migrate.project_formats import migrate_project
 
     root, _, _, _, _ = migrated_marker_file
     assert migrate_project(root) == []
@@ -191,7 +191,7 @@ def test_current_sticker_without_silver_dot_is_unused(tmp_path):
 
 
 def test_migration_reads_groups_from_the_scan_folder(tmp_path):
-    from cloudet.data.schema import migrate_project
+    from cloudet.migrate.project_formats import migrate_project
 
     (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
         {"id": "a", "cloud": "a.ply", "fixed": True}]}))
@@ -228,7 +228,7 @@ def project_with_unreadable_group(tmp_path):
 
 
 def test_dry_run_identifies_unreadable_group(project_with_unreadable_group):
-    from cloudet.data.schema import MigrationError, migrate_project
+    from cloudet.migrate.project_formats import MigrationError, migrate_project
 
     root, unreadable, _ = project_with_unreadable_group
     with pytest.raises(MigrationError) as error:
@@ -260,7 +260,7 @@ def test_migrate_updates_readable_files_after_error(incomplete_migration):
 
 
 def test_cloudet_migrate_leaves_a_markers_file_of_the_wrong_shape_as_it_is(tmp_path):
-    from cloudet.data.schema import MigrationError, migrate_project
+    from cloudet.migrate.project_formats import MigrationError, migrate_project
     from cloudet.data.markers import markers_path
 
     (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
