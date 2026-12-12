@@ -1,6 +1,9 @@
 """Keep the current Mark selection's merge preview ready beside the action."""
 
 from dataclasses import dataclass, field
+from html import escape
+
+from PySide6.QtCore import Qt
 
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
@@ -24,6 +27,10 @@ class MergePreview:
         self.label.setObjectName("muted")
         self.label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.label.setMinimumHeight(self.label.fontMetrics().height())
+        self.label.setTextFormat(Qt.RichText)
+        self.label.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
+        self.label.linkActivated.connect(self._retry)
+        self._error = None
         self._request = None
         self.result = MergeOpenings()
         self._reads = page.window().job_queue.latest(
@@ -33,6 +40,10 @@ class MergePreview:
     def refresh(self, selected):
         """Reuse the previous preview until the point cloud, selection or fits change."""
         self._set_request(selected)
+        if self._error is not None:
+            self.label.setText('Opening check failed · <a href="retry">Try again</a>')
+            self.label.setToolTip(escape(self._error))
+            return
         if len(selected) < 2:
             self.label.clear()
         elif self.result is None:
@@ -49,6 +60,7 @@ class MergePreview:
         if len(selected) < 2 or model is None or not len(cloud):
             self._reads.cancel(stop_running=True)
             self._request, self.result = None, MergeOpenings()
+            self._error = None
             return
         revisions = tuple((plane_id, model.plane(plane_id).digest) for plane_id in selected)
         identity = self.page.state.open_scan, id(cloud), revisions
@@ -57,6 +69,7 @@ class MergePreview:
         fits = [self.page.edits.get_plane(plane_id) for plane_id in selected]
         supports = merge_supports(fits)
         self._request = _OpeningRequest(identity, cloud, supports)
+        self._error = None
         if len(supports) < 2:
             self._reads.cancel(stop_running=True)
             self.result = MergeOpenings()
@@ -71,8 +84,20 @@ class MergePreview:
     def _complete(self, request, worker):
         if self._request != request:
             return
-        self.result = worker.result if worker.error is None else MergeOpenings()
+        self.result = worker.result if worker.error is None else None
+        self._error = (str(worker.error) or type(worker.error).__name__) if worker.error is not None else None
         self.page.browser.sync_action_states()
+
+    def _retry(self, _link):
+        if self._error is None:
+            return
+        window = self.page.window()
+
+        def check_again():
+            self._request = None
+            self.page.browser.sync_action_states()
+
+        window.guard(check_again, workspace="mark")
 
     def close(self):
         """Stop an outstanding opening calculation as the page closes."""

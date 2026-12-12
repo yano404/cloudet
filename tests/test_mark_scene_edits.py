@@ -138,3 +138,37 @@ def test_renaming_a_red_ring_is_undoable(qtbot, duplicate_warning, monkeypatch):
     window.edit_history.action.trigger()
 
     assert [model.plane(plane).entity("circle", 0)["name"] for plane in (0, 1)] == ["S001", "S001"]
+
+
+@pytest.fixture
+def failed_opening(qtbot, mark_scene, monkeypatch):
+    from cloudet.gui.mark import merge_preview
+
+    measure = merge_preview.measure_openings
+
+    def fail(*_args):
+        raise OSError("Could not measure the opening")
+
+    monkeypatch.setattr(merge_preview, "measure_openings", fail)
+    for index in (0, 1):
+        tree_row(mark_scene.browser.tree, ("plane", index)).setSelected(True)
+    wait_for_result(qtbot, lambda: "Opening check failed" in mark_scene.merge_preview.label.text(), timeout=5_000)
+    monkeypatch.setattr(merge_preview, "measure_openings", measure)
+    return mark_scene
+
+
+def test_a_failed_opening_cannot_merge(failed_opening):
+    assert not failed_opening.browser.merge_btn.isEnabled()
+
+    failed_opening.browser.plane_tree.merge_selected()
+
+    assert len(failed_opening.edits.planes) == 2
+
+
+def test_a_failed_opening_can_be_retried(qtbot, failed_opening):
+    label = failed_opening.merge_preview.label
+    assert "Could not measure the opening" in label.toolTip()
+    label.linkActivated.emit("retry")
+    wait_for_result(qtbot, failed_opening.browser.merge_btn.isEnabled, timeout=5_000)
+
+    assert "max opening" in label.text()
