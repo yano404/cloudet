@@ -5,8 +5,8 @@ from functools import partial
 import numpy as np
 from PySide6.QtCore import QSignalBlocker
 
+from cloudet.data.files import project_writer
 from cloudet.data.object_storage import objects_path
-from cloudet.data.photo_edits import set_point_use
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.object_dialogs import ask_text
@@ -17,6 +17,7 @@ from cloudet.register.mark_guides import assign_mark_guide, remove_mark_guide
 from cloudet.register.object_edits import edit_objects, photo_owners
 from cloudet.register.object_tree import require_browser_inputs
 from cloudet.register.object_undo import reversible_object_edit
+from cloudet.register.photo_inclusion import exclude_points_and_pairs
 
 
 class ObjectSceneActions:
@@ -118,6 +119,9 @@ class ObjectSceneActions:
 
     def context(self, target, position):
         """Present the applicable assignment commands beside the clicked plane."""
+        if self.tab.reads.wanted is not None:
+            self._updating()
+            return
         face = self._target_face(target)
         commands = []
         if self.photos:
@@ -150,7 +154,12 @@ class ObjectSceneActions:
             commands.append(("Select points from one object to create a face", None))
         if any(self.browser.photo.get(name).use for name in names):
             exclude = partial(self._exclude_photo, self.browser, names)
-            commands.append(("Leave them out of the adjustment",
+            matches = self.browser.matches
+            paired = sum(pair.photo in names for pair in matches.used_pairs()) if matches is not None else 0
+            label = "Leave them out of the adjustment"
+            if paired:
+                label += f" · {paired} paired with stickers, so those pairs are left out too"
+            commands.append((label,
                              self._guard(exclude) if not self.window.files.read_only else None))
         return commands
 
@@ -159,22 +168,36 @@ class ObjectSceneActions:
         root = browser.root
         if root != self.window.project_state.view.root:
             return
-        version = dict(browser.versions)[photogrammetry_path(root)]
-        previous, saved = set_point_use(root, dict.fromkeys(names, False), expected_version=version)
-        if previous != saved:
+        if self.tab.reads.wanted is not None:
+            self._updating()
+            return
+        try:
+            with project_writer(root):
+                require_browser_inputs(browser)
+                version = dict(browser.versions)[photogrammetry_path(root)]
+                result = exclude_points_and_pairs(root, names, expected_version=version)
+        except (OSError, KeyError, ValueError) as error:
+            self.window.status(f"Points could not be left out. {error}", workspace="register")
+            return
+        if result.changed:
             self.window.edit_history.remember("Photogrammetry exclusion", root,
-                                             partial(self._restore_photo_use, root, previous, saved))
-        self._reload_photo_use()
-        self.window.status(f"{len(names)} photogrammetry points left out of the next adjustment.", workspace="register")
+                                             partial(self._restore_photo_use, root, result))
+        self._reload_photo_use(f"{len(names)} photogrammetry points left out of the next adjustment.")
 
-    def _restore_photo_use(self, root, previous, saved):
-        set_point_use(root, {name: point.use for name, point in previous.items()}, expected_points=saved)
-        self._reload_photo_use()
-        self.window.status("Photogrammetry exclusion undone.", workspace=self.window.workspace)
+    def _restore_photo_use(self, root, result):
+        result.undo(root)
+        self._reload_photo_use("Photogrammetry exclusion undone.")
 
-    def _reload_photo_use(self):
-        self.window.files.inputs_changed()
-        self.tab.refresh()
+    def _reload_photo_use(self, message):
+        self.window.files.inputs_changed(precheck=False)
+        if self.window.workspace == "register":
+            self.tab.refresh(completed=message, precheck=True)
+        else:
+            self.window.status(message, workspace=self.window.workspace)
+            self.window.register_panes.precheck.after_reload()
+
+    def _updating(self):
+        self.window.status("Updating… try again in a moment.", workspace="register")
 
     def _new_face(self, browser, names, owner):
         sources = {browser.objects.face_of_photo(name).id for name in names
@@ -207,8 +230,22 @@ class ObjectSceneActions:
 
     def _move_face_to(self, destination):
         browser, face = self.moving_face
-        owner = self.browser.objects.owner(destination)
-        if self.browser.objects.owner(face) == owner:
+        if self.tab.reads.wanted is not None:
+            self._updating()
+            return
+        if browser is not self.browser:
+            self.cancel_move()
+            self.window.status("The object scene changed. Choose the face to move again.", workspace="register")
+            return
+        objects = self.browser.objects
+        owner = objects.owner(destination)
+        if objects.owner(face) == owner:
+            self.window.status("Choose a face of another object.", workspace="register")
+            return
+        name = objects.face(face).name
+        if objects.face_name_taken(name, owner):
+            label = owner.name if owner is not None else "Unassigned"
+            self.window.status(f"{label} already has a face named {name}. Choose another object.", workspace="register")
             return
         self.moving_face = None
         self._save_catalogue(browser, "Face move", "move face", face, owner.id if owner is not None else None)
@@ -222,8 +259,8 @@ class ObjectSceneActions:
         if root != self.window.project_state.view.root:
             return
         version = dict(browser.versions)[objects_path(root)]
-        self.save(browser, label, partial(edit_objects, root, operation, target, value, expected_version=version))
-        self.photos.clear()
+        if self.save(browser, label, partial(edit_objects, root, operation, target, value, expected_version=version)):
+            self.photos.clear()
 
     def _mark_commands(self, guide):
         linked = self.browser.mark_links.get(guide.key)
@@ -272,18 +309,24 @@ class ObjectSceneActions:
         self.window.files.require_editable()
         root = browser.root
         if root != self.window.project_state.view.root:
-            return
+            return False
+        if self.tab.reads.wanted is not None:
+            self._updating()
+            return False
 
         def save_current():
             require_browser_inputs(browser)
             return command()
 
-        objects, undo = reversible_object_edit(root, save_current)
+        try:
+            objects, undo = reversible_object_edit(root, save_current)
+        except (OSError, KeyError, ValueError) as error:
+            self.window.status(f"{label} could not be saved. {error}", workspace="register")
+            return False
         if undo is not None:
             self.window.edit_history.remember(label, root, partial(self._undo, root, undo))
-        self.tab.publish_object_edit(objects)
-        self.window.status(f"{label} saved.", workspace="register")
+        self.tab.publish_object_edit(objects, completed=f"{label} saved.")
+        return True
 
     def _undo(self, root, undo):
-        self.tab.publish_object_edit(undo.apply(root))
-        self.window.status("Catalogue edit undone.", workspace=self.window.workspace)
+        self.tab.publish_object_edit(undo.apply(root), completed="Catalogue edit undone.")

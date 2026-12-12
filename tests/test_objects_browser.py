@@ -54,6 +54,17 @@ def test_unchanged_inputs_keep_the_same_browser(saved_groups):
     assert load_objects_browser(root, first) is first
 
 
+def test_editing_an_object_reuses_the_loaded_mark_sources(saved_groups):
+    root, _, assigned = saved_groups
+    assign_plate(root, assigned)
+    first = load_objects_browser(root)
+    save_objects(root, Objects())
+
+    second = load_objects_browser(root, first)
+
+    assert second.surfaces is first.surfaces
+
+
 def test_deleting_the_assigned_group_removes_the_mark_source(saved_groups):
     root, model, assigned = saved_groups
     assign_plate(root, assigned)

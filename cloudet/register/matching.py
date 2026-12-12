@@ -30,7 +30,7 @@ def change_match(res: MatchResult, op: str, photo: str, *, reason: str, marker: 
         raise ValueError(f"unknown change {op!r}")
     note = _note(op, reason, reason_required)
     pairs = list(res.pairs)
-    mine = [p for p in pairs if p.photo == photo]
+    mine = [p for p in pairs if p.photo == photo and (op == "link" or marker is None or p.marker == marker)]
     res = _recorded(res, op, photo, marker, mine, reason)
     if op == "link":
         if not marker:

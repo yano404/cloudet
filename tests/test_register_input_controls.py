@@ -74,6 +74,55 @@ def test_catalogue_command_refuses_changed_photo_coordinates(two_photo_points):
 
 
 @pytest.fixture
+def paired_photo_points(two_photo_points):
+    from cloudet.data.markers import MarkerSet, Observation, save_markers
+    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+
+    root = two_photo_points
+    save_markers(root, MarkerSet([
+        Observation("scan", name, xyz, kind="sticker", normal=(0., 0., 1.), offset_mm=0., face_xyz=xyz)
+        for name, xyz in (("first", (1., 2., 3.)), ("second", (4., 5., 6.)))
+    ]))
+    identity = Similarity(np.eye(3), np.zeros(3))
+    save_matches(root, MatchResult(identity, [MatchPair("A", "first"), MatchPair("B", "second")], 2.))
+    return root
+
+
+def _exclude_point(root, name):
+    from cloudet.data.files import FileVersion
+    from cloudet.data.photogrammetry import photogrammetry_path
+    from cloudet.register.photo_inclusion import exclude_points_and_pairs
+
+    version = FileVersion.from_stat(photogrammetry_path(root).stat())
+    return exclude_points_and_pairs(root, (name,), expected_version=version)
+
+
+def test_leaving_out_a_paired_point_keeps_the_other_adjustment_observation(paired_photo_points):
+    from cloudet.data.markers import load_markers
+    from cloudet.data.settings import RegistrationParams
+    from cloudet.register.photo_matching import photogrammetry_observations
+
+    root = paired_photo_points
+    _exclude_point(root, "A")
+
+    observations = photogrammetry_observations(root, RegistrationParams(use_photogrammetry=True), load_markers(root))
+    assert observations.names == ("B",)
+
+
+def test_two_exclusions_restore_their_pairs_in_reverse_order(paired_photo_points):
+    from cloudet.data.photo_matches import load_matches
+    from cloudet.data.photogrammetry import load_photogrammetry
+
+    root = paired_photo_points
+    first, second = _exclude_point(root, "A"), _exclude_point(root, "B")
+    second.undo(root)
+    first.undo(root)
+
+    assert {pair.photo for pair in load_matches(root).used_pairs()} == {"A", "B"}
+    assert {point.name for point in load_photogrammetry(root).used()} == {"A", "B"}
+
+
+@pytest.fixture
 def window(make_photo_window, monkeypatch):
     from cloudet.register import overlaps as edges_mod
 

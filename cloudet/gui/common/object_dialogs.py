@@ -3,7 +3,7 @@
 from collections import Counter
 from typing import NamedTuple
 
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog, QLabel
 
 from cloudet.gui.common.button_colours import follow_button_colours
 
@@ -17,7 +17,19 @@ def ask_text(window, title, label, value="", *, write_button=None):
     if write_button is not None:
         dialog.setOkButtonText(write_button)
         buttons = dialog.findChild(QDialogButtonBox)
-        follow_button_colours(dialog, writes=(buttons.button(QDialogButtonBox.Ok),))
+        confirm = buttons.button(QDialogButtonBox.Ok)
+        follow_button_colours(dialog, writes=(confirm,))
+        hint = QLabel("Enter a name")
+        layout = dialog.layout()
+        layout.insertWidget(layout.indexOf(buttons), hint)
+
+        def validate(text):
+            blank = not text.strip()
+            hint.setText("Enter a name" if blank else "")
+            confirm.setEnabled(not blank)
+
+        dialog.textValueChanged.connect(validate)
+        validate(value)
     return dialog.textValue() if window.dialogs.run(dialog) == QDialog.Accepted else None
 
 

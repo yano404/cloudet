@@ -274,9 +274,9 @@ class ProjectFiles:
             pass
         return f"adjustment of {str(doc.get('created', '?'))[:16]}"
 
-    def inputs_changed(self, *, saved_settings=None) -> None:
+    def inputs_changed(self, *, saved_settings=None, precheck=True) -> None:
         """Refresh the project view and notify readers that an input was saved."""
-        self.refresh_from_disk(saved_settings=saved_settings, input_revision=self.state.view.input_revision + 1)
+        self.refresh_from_disk(precheck=precheck, saved_settings=saved_settings, input_revision=self.state.view.input_revision + 1)
 
 
 

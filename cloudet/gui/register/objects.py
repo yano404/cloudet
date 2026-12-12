@@ -116,26 +116,26 @@ class ObjectsTab(ObjectActions):
     def shown(self) -> None:
         self.refresh()
 
-    def refresh(self) -> None:
+    def refresh(self, *, completed=None, precheck=False) -> None:
         """Refresh the browser from a single set of saved inputs."""
         root = self.window.project_state.view.root
         if root is None:
             return
         self.update_create_button()
         self._serial += 1
-        request = (root, self._serial)
-        self.window.status("Reading the objects …", owner=request, workspace="register")
+        request = (root, self._serial, completed, precheck)
+        self.window.status("Updating Objects…" if completed else "Reading the objects …", owner=request, workspace="register")
         self.reads.request(request)
 
-    def publish_object_edit(self, objects) -> None:
+    def publish_object_edit(self, objects, *, completed=None) -> None:
         """Use the saved object records immediately while the tree updates."""
         self.objs = objects
         if self._loaded is not None:
             self.window.name_rules.refresh_from_inputs(self._loaded.photo, objects)
-        self.refresh()
+        self.refresh(completed=completed)
 
     def _read_objects(self, request):
-        root, _ = request
+        root = request[0]
         previous = self._cached
         return lambda _job: load_objects_browser(root, previous)
 
@@ -153,7 +153,9 @@ class ObjectsTab(ObjectActions):
         self.window.files.note_read_problem("Objects", None)
         self._display(worker.result)
         if self._is_active():
-            self.window.status("Objects ready", after=request, workspace="register")
+            self.window.status(request[2] or "Objects ready", after=request, workspace="register")
+        if request[3]:
+            self.window.register_panes.precheck.after_reload()
 
     def _is_active(self):
         return self.window.workspace == "register" and self.window.register_panes.tabs.currentWidget() is self.page

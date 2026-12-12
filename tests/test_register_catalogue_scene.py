@@ -174,3 +174,44 @@ def test_clicking_a_destination_moves_the_face_to_its_object(qtbot, catalogue):
     QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (50., 59., 30.)))
     project = window.project_state.view.root
     qtbot.waitUntil(lambda: load_objects(project).owner("front").id == "rail")
+
+
+@pytest.fixture
+def duplicate_face_name(side_destination, objects_root):
+    objects = load_objects(objects_root)
+    objects.rename_face("side", "Front")
+    save_objects(objects_root, objects)
+
+
+@pytest.mark.usefixtures("duplicate_face_name")
+def test_a_duplicate_name_keeps_the_destination_choice_open(qtbot, catalogue):
+    window, objects = catalogue
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
+                "Move this face to the object I click next")
+
+    plotter = window.view3d.plotter
+    QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (50., 59., 30.)))
+
+    qtbot.waitUntil(lambda: "Rail already has a face named Front" in window.statusBar().currentMessage())
+    assert objects.scene_actions.moving_face is not None
+
+
+@pytest.mark.usefixtures("photo_destination")
+def test_blank_face_name_leaves_create_disabled(qtbot, catalogue, monkeypatch):
+    from PySide6.QtWidgets import QDialogButtonBox, QLabel
+
+    window, _objects = catalogue
+    select_unassigned_points(qtbot, window)
+    messages = []
+
+    def inspect(dialog):
+        buttons = dialog.findChild(QDialogButtonBox)
+        assert not buttons.button(QDialogButtonBox.Ok).isEnabled()
+        messages.extend(label.text() for label in dialog.findChildren(QLabel))
+        return dialog.DialogCode.Rejected
+
+    monkeypatch.setattr(window.dialogs, "run", inspect)
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
+                "New face under Unassigned from these 3 points…")
+
+    assert "Enter a name" in messages

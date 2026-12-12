@@ -109,11 +109,15 @@ class Objects:
         name = str(name).strip()
         if not name:
             raise ValueError("a face needs a name")
-        faces = owner.faces if owner is not None else self.unassigned
-        if any(face.name == name and face.id not in but for face in faces):
+        if self.face_name_taken(name, owner, excluding=but):
             where = f"{owner.name} ({owner.id})" if owner is not None else "Unassigned"
             raise ValueError(f"a face named {name!r} already exists in {where}")
         return name
+
+    def face_name_taken(self, name, owner, *, excluding=()):
+        """Check a name in its one owning object or the Unassigned group."""
+        faces = owner.faces if owner is not None else self.unassigned
+        return any(face.name == name and face.id not in excluding for face in faces)
 
     def problems(self) -> list[str]:
         """What must hold across the faces and does not: ids unique ignoring case (objects, faces), face names

@@ -24,7 +24,7 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 from cloudet.data.files import FileVersion, project_reader
 from cloudet.data.mark_planes.paths import parse_name, planes_dir
-from cloudet.data.layout import scan_dir
+from cloudet.data.layout import SCANS_SUBDIR, scan_dir
 from cloudet.data.markers import MarkerSet, load_markers, markers_path
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, objects_path
@@ -214,6 +214,7 @@ class ObjectsBrowser:
     reference_error: str
     scans: tuple[str, ...]
     versions: tuple[tuple[Path, FileVersion | None], ...]
+    surfaces: tuple
     guides: tuple
     mark_links: dict
     placed_photo: dict
@@ -255,7 +256,9 @@ def load_objects_browser(root: str | Path, previous: ObjectsBrowser | None = Non
         catalog = load_scans(root)
         scans = tuple(scan.id for scan in catalog.enabled()) if catalog is not None else ()
         versions = _browser_versions(root, scans)
-        result = _read_objects_browser(root, objects, catalog, scans, versions)
+        if previous is not None and previous.root != root:
+            previous = None
+        result = _read_objects_browser(root, objects, catalog, scans, versions, previous)
         if _browser_versions(root, scans) != versions:
             raise CalculationRefused("The objects changed while being read. Open the Objects tab again.")
         return result
@@ -267,13 +270,28 @@ def require_browser_inputs(browser):
         raise CalculationRefused("The object scene changed. Open Objects and choose the geometry again.")
 
 
-def _read_objects_browser(root, objects, catalog, scans, versions):
+def _same_plane_inputs(root, before, after, *, include):
+    locations = {scans_path(root), *include}
+    scans = root / SCANS_SUBDIR
+
+    def relevant(versions):
+        return tuple((path, version) for path, version in versions if path in locations or path.is_relative_to(scans))
+
+    return relevant(before) == relevant(after)
+
+
+def _read_objects_browser(root, objects, catalog, scans, versions, previous):
     photo = load_photogrammetry(root)
     markers = load_markers(root)
     matches = load_matches(root)
     settings = load_settings(root)
     coordinates = {} if photo is None else {point.name: np.asarray(point.xyz, float) for point in photo.points}
-    surfaces = read_mark_surfaces(root, markers, matches, settings.rules, scans=catalog) if scans else ()
+    reused_surfaces = previous is not None and _same_plane_inputs(
+        root, previous.versions, versions, include=(markers_path(root), matches_path(root), root / "settings.json"))
+    if reused_surfaces:
+        surfaces = previous.surfaces
+    else:
+        surfaces = tuple(read_mark_surfaces(root, markers, matches, settings.rules, scans=catalog)) if scans else ()
     marks = tuple(surface.mark for surface in surfaces)
     hand = assign_mark_planes(objects, marks).given
     automatic, _ = mark_links(objects, marks)
@@ -284,7 +302,10 @@ def _read_objects_browser(root, objects, catalog, scans, versions):
         transforms = load_transforms(root)
     except (OSError, ValueError, KeyError):
         transforms = None
-    guides = read_mark_guides(root, transforms, surfaces=surfaces) if transforms else ()
+    if previous is not None and _same_plane_inputs(root, previous.versions, versions, include=(transforms_path(root),)):
+        guides = previous.guides
+    else:
+        guides = read_mark_guides(root, transforms, surfaces=surfaces) if transforms else ()
     similarity = photogrammetry_similarity(root) if transforms else None
     if similarity is not None:
         linear, offset = similarity
@@ -303,4 +324,4 @@ def _read_objects_browser(root, objects, catalog, scans, versions):
                                  near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
                                  proposals=proposals)
     return ObjectsBrowser(root, tree, summary, objects, photo, markers, matches, references,
-                          reference_error, scans, versions, guides, links, placed_photo)
+                          reference_error, scans, versions, surfaces, guides, links, placed_photo)
