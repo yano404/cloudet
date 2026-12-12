@@ -4,8 +4,12 @@ from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 import math
 
+import numpy as np
+
 from cloudet.measure.dimension_recipe import OPPOSITE_SIDES, SIDE_NAMES
-from cloudet.measure.editable_recipe import GeometryChoice, add_operation, bind_choice, operation_identity
+from cloudet.measure.editable_recipe import (
+    GeometryChoice, add_operation, bind_choice, operation_dependents, operation_identity,
+)
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.ops import RECIPE_OPERAND_KEYS
 
@@ -39,6 +43,15 @@ def _replace_previous(recipe, owner):
     existing = shortcuts.get(owner, {})
     axes = existing.get("axes", ())
     commands = {identity for row in axes for identity in row.get("operations", ())}
+    commands.update(existing.get("operations", ()))
+    auto = recipe.get("automatic_dimensions", {})
+    defaults = set(auto.get(owner, ()))
+    outside = {dependent for name in defaults for dependent in operation_dependents(recipe, name)} - defaults
+    if not outside:
+        commands.update(defaults)
+        auto.pop(owner, None)
+        if not auto:
+            recipe.pop("automatic_dimensions", None)
     commands.update(operation_identity(row["size"], measurement=True) for row in axes if row.get("size"))
     for storage in ("construct", "measures"):
         recipe[storage] = [step for step in recipe[storage] if step["id"] not in commands]
@@ -97,9 +110,60 @@ def add_centre_sizes(recipe, owner, name, pairs):
         for choice in (pair.first, pair.second):
             if choice is not None:
                 bind_choice(recipe, choice)
-    shortcuts[owner] = {"object": name, "axes": [_build_axis(recipe, f"centre:{owner}:{pair.axis}", pair) for pair in pairs]}
+    axes = [_build_axis(recipe, f"centre:{owner}:{pair.axis}", pair) for pair in pairs]
+    shortcuts[owner] = {"object": name, "axes": axes}
+    if all("center" in axis for axis in axes):
+        prefix = f"centre:{owner}"
+        before = len(recipe["construct"])
+        planes = [_mid_plane(recipe, prefix, pair, axis) for pair, axis in zip(pairs, axes)]
+        center = _op(recipe, _id(prefix, "point"), "intersect_three_planes",
+                     dict(zip(("plane_a", "plane_b", "plane_c"), planes)))
+        shortcuts[owner].update(center=center, operations=[step["id"] for step in recipe["construct"][before:]])
     _order_constructions(recipe)
     return recipe
+
+
+def _mid_plane(recipe, prefix, pair, axis):
+    plane = pair.first or pair.second
+    point = GeometryChoice(axis["center"], "", "point")
+    identity = _op(recipe, f"{prefix}:{pair.axis}:midplane", "plane_from_plane_point", {"plane": plane, "point": point})
+    return GeometryChoice(identity, "", "plane")
+
+
+def _opposing_candidates(record, faces, choices):
+    """Pair unambiguously named sides, then match unlabelled aligned planes."""
+    named = named_sides(faces)
+    chosen = set(named.values())
+    for choice in choices:
+        if choice.face_id in chosen:
+            continue
+        fit = record.face(choice.face_id)
+        anchor = np.asarray(record.body["faces"][choice.face_id].get("anchor_xyz_mm", fit.chart.origin))
+        axis = int(np.argmax(np.abs(fit.plane.normal)))
+        signed_axis = fit.plane.normal[axis]
+        column = anchor[axis]
+        if abs(signed_axis) >= MIN_AXIS_ALIGNMENT:
+            yield axis, column, choice
+
+
+MIN_AXIS_ALIGNMENT = math.cos(math.radians(15))  # Skip planes far from an orthogonal width axis.
+
+
+def opposite_face_pairs(record, faces, choices):
+    """Choose low and high fitted planes for the three widths of an object."""
+    identities = {face.id for face in faces}
+    choices = tuple(choice for choice in choices if choice.face_id in identities)
+    available = {choice.face_id: choice for choice in choices}
+    names = named_sides(faces)
+    candidates = tuple(_opposing_candidates(record, faces, choices))
+    pairs = []
+    for index, (axis, negative, positive) in enumerate(OPPOSITE_SIDES):
+        lower, upper = available.get(names.get(negative)), available.get(names.get(positive))
+        ordered = sorted((entry for entry in candidates if entry[0] == index), key=lambda entry: entry[1])
+        if len(ordered) >= 2 and lower is None and upper is None:
+            lower, upper = ordered[0][2], ordered[-1][2]
+        pairs.append(OppositeFaces(axis, lower, upper))
+    return tuple(pairs)
 
 
 def _order_constructions(recipe):

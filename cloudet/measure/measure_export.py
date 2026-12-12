@@ -1,15 +1,15 @@
 """Write the selected measured dimensions and constructions for a reader."""
 
 from pathlib import Path
-import re
 
 import cloudet
 from cloudet.data.registration_files import ACTIVE_SOLUTION
-from cloudet.data.exports import write_export
+from cloudet.data.exports import check_export_destination, write_export
 from cloudet.data.files import project_reader
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
 from cloudet.data.solutions import load_solutions
+from cloudet.data.schema import RECIPE_VERSION
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.frame import is_aligned_id
 from cloudet.measure.measure_records import load_active_survey, read_recorded_survey
@@ -37,11 +37,7 @@ def _solution(project, record):
     return {"name": label, "adjustment_id": identity, "solved_at": solved_at}, registration
 
 
-def default_measure_export_name(project, result):
-    """Name a new export after the project and its measured solution."""
-    solution, _ = _solution(project, result)
-    prefix = f"{Path(project).name}_{solution['name']}"
-    return re.sub(r"[/\\\x00-\x1f]", "_", prefix) + "_measure.json"
+GEOMETRY_EXPORT_NAME = "geometry.json"
 
 
 class _MeasurementCoverage:
@@ -126,36 +122,77 @@ def _result_values(row):
     return values
 
 
-def _export_body(project, record, selected):
-    rows = _selected_rows(record, selected)
-    solution, registration = _solution(project, record)
+def measure_requirements(record, rows):
+    """Compare recorded dimensional uncertainty with the survey requirements."""
+    if record is None or not record.is_current:
+        return {}
     coverage = _MeasurementCoverage(record.body)
-    dimensions, constructions = [], []
-    warnings = list(dict.fromkeys((*record.body["warnings"], *record.body["assembly"]["warnings"])))
-    if registration is not None and registration.get("converged") is False:
-        warnings.append("The adjustment did not converge.")
-    for row in rows:
-        values = _result_values(row)
-        if row.measurement:
-            scope = coverage.scope(row.identity)
-            dimensions.append({**values, "between": list(row.sources), "value": row.values[0], "unit": row.unit,
-                               "requirement": _requirement(row, scope, record.body["frame"])})
-        else:
-            constructions.append({**values, **row.geometry})
-        if "combined" not in row.uncertainty:
-            warnings.append(f"{row.name}: no combined uncertainty is available.")
+    return {row.identity: _requirement(row, coverage.scope(row.identity), record.body["frame"])
+            for row in rows if row.measurement}
+
+
+def _geometry_body(project, record, rows, *, aligned):
+    assembly = record.body["assembly"]
+    groups = {kind: {} for kind in ("planes", "lines", "points")}
+    selected = {row.identity: row for row in rows}
+    for category, values in groups.items():
+        for identity, saved in assembly[category].items():
+            if identity in selected:
+                values[identity] = {**saved, **_result_values(selected[identity])}
+    requirements = measure_requirements(record, rows)
+    measures = []
+    for saved in assembly["measurements"]:
+        if saved["id"] in selected:
+            row = selected[saved["id"]]
+            measures.append({**saved, **_result_values(row), "requirement": requirements[row.identity]})
+    solution, registration = _solution(project, record)
     frame = {"kind": record.body["frame"]}
     reference = (registration or {}).get("reference") or {}
-    if record.body["frame"] != "photogrammetry" and reference.get("scan"):
+    if frame["kind"] != "photogrammetry" and reference.get("scan"):
         frame["scan"] = reference["scan"]
-    return {"project": Path(project).name, "solution": solution, "frame": frame,
-            "units": {"length": "mm", "angle": "°", "position_sigma": "µm", "angle_sigma": "µrad"},
-            "cloudet_version": cloudet.__version__, "warnings": warnings,
-            "measurements": dimensions, "constructions": constructions}
+    body = {"version": RECIPE_VERSION, "units": "mm", "source_project": Path(project).name,
+            "recipe": assembly["recipe"], "export": list(selected), "solution": solution,
+            "survey_frame": frame, "cloudet_version": cloudet.__version__,
+            "warnings": list(dict.fromkeys((*record.body["warnings"], *assembly["warnings"]))),
+            **groups, "measures": measures}
+    if registration is not None and registration.get("converged") is False:
+        body["warnings"].append("The adjustment did not converge.")
+    for row in rows:
+        if "combined" not in row.uncertainty:
+            body["warnings"].append(f"{row.name}: no combined uncertainty is available.")
+    if aligned:
+        if not assembly.get("aligned"):
+            raise InvalidMeasurement("Align the view before requesting aligned-frame coordinates.")
+        body["frame"] = assembly["frame"]
+        body["aligned"] = {category: {identity: values[identity] for identity in group if identity in values}
+                           for category, group in groups.items() for values in [assembly["aligned"][category]]}
+    return body
 
 
-def export_measure(project, destination, *, solution=ACTIVE_SOLUTION, chosen=None, expected=None):
-    """Export the displayed saved results without changing the project records."""
+def _summary(body):
+    chosen = body.get("aligned") or body
+    relevant = {"planes": ("normal", "d"), "lines": ("point", "direction"), "points": ("xyz",)}
+    entities = {}
+    for category, fields in relevant.items():
+        entities[category] = {
+            identity: {**{field: row[field] for field in fields},
+                       **{key: body[category][identity][key] for key in ("name", "uncertainty", "uncertainty_units")}}
+            for identity, row in chosen[category].items()
+        }
+    measures = [{key: row[key] for key in ("name", "value", "unit", "uncertainty", "uncertainty_units", "requirement")}
+                for row in body["measures"]]
+    return {"units": "mm", "frame": "aligned" if "aligned" in body else "survey", "uncertainty_frame": "survey",
+            "solution": body["solution"], **entities, "measures": measures}
+
+
+def geometry_summary_path(destination):
+    """Name the compact companion to the complete geometry file."""
+    path = Path(destination)
+    return path.with_name(f"{path.stem}_summary.json")
+
+
+def export_measure(project, destination, *, solution=ACTIVE_SOLUTION, chosen=None, expected=None, aligned=False):
+    """Write the geometry and its summary from the same unchanged saved result."""
     root = Path(project).resolve(strict=True)
     with project_reader(root):
         record = read_recorded_survey(root, solution) if solution else load_active_survey(root)
@@ -164,4 +201,13 @@ def export_measure(project, destination, *, solution=ACTIVE_SOLUTION, chosen=Non
         if not record.is_current or (expected is not None and expected != record):
             raise InvalidMeasurement("The measured inputs changed. Measure the current faces and export again.")
         protected = tuple(root / entry["path"] for entry in record.inputs)
-        return write_export(destination, "measure", _export_body(root, record, chosen), project=root, protected=protected)
+        summary = geometry_summary_path(destination)
+        complete_target = check_export_destination(destination, "measure", root, protected)
+        summary_target = check_export_destination(summary, "geometry_summary", root, protected)
+        if summary_target == complete_target:
+            raise InvalidMeasurement("Choose different paths for the geometry and its summary.")
+        rows = _selected_rows(record, chosen)
+        body = _geometry_body(root, record, rows, aligned=aligned)
+        write_export(destination, "measure", body, project=root, protected=protected)
+        write_export(summary, "geometry_summary", _summary(body), project=root, protected=protected)
+        return Path(destination)

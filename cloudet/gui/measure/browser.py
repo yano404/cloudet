@@ -56,7 +56,7 @@ class MeasureBrowser(QTabWidget):
         actions = QHBoxLayout(self.actions)
         actions.setContentsMargins(0, 0, 0, 0)
         self.new_object = self._action("New object…", actions)
-        self.move = self._action("Move to face…", actions)
+        self.move = self._action("Move points to…", actions)
         layout.addWidget(self.actions)
         self.card = QLabel("")
         self.card.setObjectName("card")
@@ -74,6 +74,10 @@ class MeasureBrowser(QTabWidget):
         action.setEnabled(False)
         layout.addWidget(action, 1)
         return action
+
+    def mount_build_actions(self, controls):
+        """Place the construction controls above the object tree in Build."""
+        self.objects_layout.insertWidget(0, controls)
 
     def mount_inspection(self, panel):
         """Allow the Inspect list to occupy the catalog's space."""

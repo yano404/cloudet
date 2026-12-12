@@ -21,7 +21,7 @@ def move_scan_sources(project, source_face, target_face, *, source_index=None, e
             raise ValueError("The selected sources changed. Select them again.")
         selected = source.sources if source_index is None else [source.sources[source_index]]
         for entry in selected:
-            _append_source(target, entry)
+            append_scan_source(target, entry)
         source.sources = [entry for entry in source.sources if entry not in selected]
         objects.edits.append({"at": edit_timestamp(), "op": "move scan sources", "target": target_face,
                               "before": source_face, "after": [entry.label() for entry in selected]})
@@ -29,7 +29,8 @@ def move_scan_sources(project, source_face, target_face, *, source_index=None, e
         return objects
 
 
-def _append_source(target, source):
+def append_scan_source(target, source):
+    """Append a scan assignment, uniting two point regions from the same scan."""
     previous = next(iter(target.picks(source.scan)), None) if source.kind == "pick" else None
     if previous is None:
         target.sources.append(source)

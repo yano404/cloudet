@@ -7,9 +7,10 @@ from pathlib import Path
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.formats import RECIPE, store_payload
+from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
-from cloudet.measure.recipe_files import load_recipe
+from cloudet.measure.recipe_files import load_recipe, scoped_face_recipe
 from cloudet.measure.measure_records import load_active_survey, save_measure_results
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -50,6 +51,12 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
         selected = root / SURVEY_RECIPE if recipe_path is None else Path(recipe_path)
         location = RecipeLocation.capture(selected)
         recipe = _assembly_recipe(location, optional=recipe_path is None)
+        if recipe is not None and any(not isinstance(spec, dict) or "face_id" not in spec
+                                      for spec in recipe.get("faces", {}).values()):
+            objects = load_objects(root)
+            if objects is None:
+                raise InvalidMeasurement("Create objects and faces before loading this recipe.")
+            recipe = scoped_face_recipe(recipe, objects)
         measured = measure_survey(root, solution=solution)
         comparisons = compare_survey(measured)
         if required_face is not None and not any(face.face_id == required_face for face, _ in comparisons):

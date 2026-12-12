@@ -6,7 +6,8 @@ import re
 
 from cloudet.measure.frame import ALIGNED_KIND, ALIGNED_LABELS, is_aligned_id
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_checks import check_recipe
+from cloudet.measure.recipe_checks import check_recipe, frame_ref_ids
+from cloudet.measure.ops import RECIPE_OPERAND_KEYS
 
 
 @dataclass(frozen=True)
@@ -96,3 +97,74 @@ def add_operation(recipe, *, action, name, choices, values=(), measurement=False
     recipe["measures" if measurement else "construct"].append(operation)
     check_recipe(deepcopy(recipe))
     return recipe
+
+
+def operation_dependents(recipe, identity):
+    """List all steps that refer to the construction directly or indirectly."""
+    dependent = {identity}
+    steps = (*recipe["construct"], *recipe["measures"])
+    frame = recipe.get("frame")
+    while True:
+        frame_removed = frame is not None and bool(frame_ref_ids(frame) & dependent)
+        extra = {step["id"] for step in steps if any(
+            operand in dependent or (frame_removed and is_aligned_id(operand))
+            for operand in (step[field] for field in RECIPE_OPERAND_KEYS if field in step)
+        )}
+        if extra <= dependent:
+            return tuple(step["id"] for step in steps if step["id"] in dependent and step["id"] != identity)
+        dependent.update(extra)
+
+
+def change_operation(recipe, identity, *, rename=None, remove=()):
+    """Change a geometry identifier while updating its recorded references."""
+    keys = set(remove)
+    if rename is None:
+        keys.add(identity)
+    replacement = None
+    groups = ("construct", "measures")
+    if rename is not None:
+        if not rename.strip():
+            raise InvalidMeasurement("Enter a nonempty name.")
+        measuring = any(step["id"] == identity for step in recipe["measures"])
+        replacement = operation_identity(rename, measurement=measuring)
+        if is_aligned_id(replacement) or (replacement != identity and replacement in _used_ids(recipe)):
+            raise InvalidMeasurement(f"{rename} is already used.")
+    for group in groups:
+        recipe[group] = [step for step in recipe[group] if step["id"] not in keys]
+        for step in recipe[group]:
+            if replacement is not None:
+                if step["id"] == identity:
+                    step["id"] = replacement
+                    if group == "measures":
+                        step["label"] = rename.strip()
+                for field in RECIPE_OPERAND_KEYS:
+                    if step.get(field) == identity:
+                        step[field] = replacement
+    frame = recipe.get("frame") or {}
+    for key in ("axis", "origin", "yaw_plane", "yaw_line"):
+        if frame.get(key) in keys:
+            recipe.pop("frame", None)
+        elif replacement is not None and frame.get(key) == identity:
+            frame[key] = replacement
+    if "export" in recipe:
+        recipe["export"] = [replacement if name == identity and replacement is not None else name
+                            for name in recipe["export"] if name not in keys]
+    _edit_centre_references(recipe.get("centre_sizes", {}), identity, keys, replacement)
+    for owner, names in recipe.get("automatic_dimensions", {}).items():
+        recipe["automatic_dimensions"][owner] = [
+            replacement if name == identity and replacement is not None else name for name in names if name not in keys
+        ]
+    return recipe
+
+
+def _edit_centre_references(centres, identity, removed, replacement):
+    for shortcut in centres.values():
+        for group in (shortcut, *shortcut["axes"]):
+            for field in ("center", "size"):
+                if group.get(field) in removed:
+                    group.pop(field)
+                elif replacement is not None and group.get(field) == identity:
+                    group[field] = replacement
+            if "operations" in group:
+                group["operations"] = [replacement if name == identity and replacement is not None else name
+                                       for name in group["operations"] if name not in removed]

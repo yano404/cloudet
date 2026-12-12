@@ -5,7 +5,6 @@ from threading import Event
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QDialog
 
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
@@ -83,16 +82,8 @@ def test_move_uses_the_selected_face_id(qtbot, colliding_face_names, monkeypatch
                         and measure.object_reads.worker is None)
         measure.browser.tree.setCurrentItem(measure.browser.items["photogrammetry", "top"])
 
-        def choose_face(dialog):
-            choices = dialog.findChild(QComboBox)
-            index = choices.findData(face_id)
-            assert index >= 0
-            assert choices.findData(other_id) >= 0
-            choices.setCurrentIndex(index)
-            return QDialog.Accepted
-
-        monkeypatch.setattr(window.dialogs, "run", choose_face)
         measure.browser.move.click()
+        measure.choose_scene_item(face_id)
         wait_for_result(qtbot, lambda: load_objects(project).face(face_id).photo == ("P1", "P2", "P3"))
         assert load_objects(project).face(other_id).photo == ()
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
@@ -236,8 +227,7 @@ def test_a_return_to_measure_checks_attachments_again(project, qtbot, monkeypatc
 
 
 def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtbot, monkeypatch):
-    from cloudet.gui.common.object_dialogs import Destination
-    from cloudet.gui.measure import object_operations, page as measure_page
+    from cloudet.gui.measure import page as measure_page
 
     window = measuring
     page = window.measure_page
@@ -252,11 +242,7 @@ def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtb
         assert release.wait(timeout=10)
         return read_objects(root)
 
-    def select_base(*args):
-        return Destination("base", "Unassigned › Base")
-
     monkeypatch.setattr(measure_page, "load_object_listing", paused_read)
-    monkeypatch.setattr(object_operations, "ask_destination", select_base)
     try:
         window.set_workspace("measure")
         qtbot.waitUntil(started.is_set)

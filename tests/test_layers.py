@@ -86,9 +86,6 @@ UNUSED_PUBLIC = {
     # Geometry, reduction and project operations covered without the window.
     ("register/reference_points.py", "edit_note"),
     ("measure/geometry.py", "axis_arrow_points"),
-    ("measure/geometry.py", "line_segment_points"),
-    ("measure/geometry.py", "plane_patch_corners"),
-    ("measure/geometry.py", "project_point_to_line"),
     ("register/tables.py", "judgement"),
     # Explicit recovery can restore to a caller-selected folder.
     ("data/record_backups.py", "restore_record_backup"),

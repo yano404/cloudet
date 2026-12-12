@@ -105,6 +105,7 @@ class FaceDetails:
                                            if source.comparison.disagrees))
         self.card.present(title, saved, can_edit=not self.window.files.read_only,
                           disagreeing=disagreement, unavailable=note)
+        self.card.setVisible(self.page.stage is MeasureStage.INSPECT)
         if saved is None or saved.plane is None or self.page.stage is not MeasureStage.INSPECT:
             self.residuals.clear("No residual map for this face.")
             return

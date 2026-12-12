@@ -4,11 +4,11 @@ import json
 
 import pytest
 import numpy as np
-from PySide6.QtWidgets import QDialog
 
 from cloudet.cli import main
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.common.viewport import PointerRay
+from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
 from register_testbed import open_window
@@ -27,27 +27,27 @@ def assembly(tmp_path, qtbot):
         page = window.measure_page
         qtbot.waitUntil(lambda: ("object", "housing") in page.browser.items)
         page.browser.tree.setCurrentItem(page.browser.items["object", "housing"])
-        window.dockset.raise_("measure_build")
-        qtbot.waitUntil(page.assembly.build.centre.isEnabled)
+        page.choose_stage(MeasureStage.BUILD)
+        qtbot.waitUntil(page.assembly.actions.commands["centre"].isEnabled)
         yield window, tmp_path
 
 
-def _build(window, qtbot, monkeypatch):
-    monkeypatch.setattr(window.dialogs, "run", lambda dialog: QDialog.Accepted)
-    window.measure_page.assembly.build.centre.click()
+def _build(window, qtbot):
+    page = window.measure_page
+    page.assembly.actions.commands["centre"].click()
+    page.choose_scene_item("left")
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
-
-def test_the_shortcut_builds_the_axes_that_have_faces(assembly, qtbot, monkeypatch):
+def test_the_shortcut_builds_the_axes_that_have_faces(assembly, qtbot):
     window, root = assembly
-    _build(window, qtbot, monkeypatch)
+    _build(window, qtbot)
 
     build = window.measure_page.assembly.build
-    assert build.table.item(0, 0).text() == "Housing centre x"
+    assert build.table.item(0, 1).text() == "Housing centre x"
     assert load_active_survey(root).body["assembly"]["measurements"][0]["value"] == pytest.approx(30., abs=.001)
 
 
-def test_dimensions_show_the_object_name_instead_of_its_internal_identity(tmp_path, qtbot, monkeypatch):
+def test_dimensions_show_the_object_name_instead_of_its_internal_identity(tmp_path, qtbot):
     opposing_faces_project(tmp_path)
     objects = load_objects(tmp_path)
     objects.objects[0].id = "internal housing"
@@ -58,47 +58,43 @@ def test_dimensions_show_the_object_name_instead_of_its_internal_identity(tmp_pa
         page = window.measure_page
         qtbot.waitUntil(lambda: ("object", "internal housing") in page.browser.items)
         page.browser.tree.setCurrentItem(page.browser.items["object", "internal housing"])
-        qtbot.waitUntil(page.assembly.build.centre.isEnabled)
+        page.choose_stage(MeasureStage.BUILD)
+        qtbot.waitUntil(page.assembly.actions.commands["centre"].isEnabled)
 
-        _build(window, qtbot, monkeypatch)
+        _build(window, qtbot)
 
-        assert page.assembly.dimensions.table.item(0, 0).text() == "Housing width x"
+        assert page.assembly.dimensions.table.item(0, 1).text() == "Housing width x"
 
 
-def test_the_construction_menu_uses_the_shared_operands(assembly, qtbot, monkeypatch):
+def test_preview_is_visible_before_the_recipe_changes(assembly, qtbot):
     window, root = assembly
+    page = window.measure_page
+    action, *_ = page.assembly.actions.menus["plane"].menu().actions()
+    action.trigger()
+    page.browser.choose_face("left")
+    page.assembly.actions.name.setText("Inspection limit")
+    page.assembly.actions.parameters_by_key["distance_mm"].setValue(2.5)
 
-    def enter(dialog):
-        dialog.name.setText("Inspection limit")
-        dialog.operands["plane"].setCurrentIndex(1)
-        dialog.scalars["distance_mm"].setValue(2.5)
-        return QDialog.Accepted
-
-    monkeypatch.setattr(window.dialogs, "run", enter)
-    actions = window.measure_page.assembly.build.construct.menu().actions()
-    actions[0].trigger()
+    assert page.assembly.preview is not None
+    assert "Inspection limit" not in load_active_survey(root).body["assembly"]["planes"]
+    assert any(mark.key == ("operand", 1) for mark in page.placed.content.points)
+    page.assembly.actions.apply_button.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
-
     assert "Inspection limit" in load_active_survey(root).body["assembly"]["planes"]
 
 
-def _align(window, qtbot, monkeypatch):
-    def enter(dialog):
-        dialog.enabled.setChecked(True)
-        dialog.axis.setCurrentIndex(1)
-        dialog.origin.setCurrentIndex(1)
-        return QDialog.Accepted
-
-    monkeypatch.setattr(window.dialogs, "run", enter)
-    window.measure_page.assembly.build.frame.click()
+def _align(window, qtbot):
+    page = window.measure_page
+    page.assembly.actions.commands["align"].click()
+    page.choose_scene_item(("quantity", "centre:housing:x:axis"))
+    page.choose_scene_item(("quantity", "centre:housing:x:centre"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
-
-def test_the_display_frame_keeps_the_measured_distance(assembly, qtbot, monkeypatch):
+def test_the_display_frame_keeps_the_measured_distance(assembly, qtbot):
     window, root = assembly
-    _build(window, qtbot, monkeypatch)
+    _build(window, qtbot)
     before = load_active_survey(root).body["assembly"]["measurements"][0]["value"]
-    _align(window, qtbot, monkeypatch)
+    _align(window, qtbot)
 
     record = load_active_survey(root)
     assert record.body["assembly"]["aligned"] is not None
@@ -107,10 +103,10 @@ def test_the_display_frame_keeps_the_measured_distance(assembly, qtbot, monkeypa
 
 def test_picking_in_display_axes_uses_the_survey_ray(assembly, qtbot, monkeypatch):
     window, _ = assembly
-    _build(window, qtbot, monkeypatch)
-    _align(window, qtbot, monkeypatch)
+    _build(window, qtbot)
+    _align(window, qtbot)
     page = window.measure_page
-    frame = page.display_axes
+    frame = page.coordinates.frame
     origin, direction, up = np.array([12., 20., 30.]), np.array([1., 0., 0.]), np.array([0., 0., 1.])
     displayed = PointerRay(frame.apply_points(origin), frame.apply_direction(direction), frame.apply_direction(up))
     monkeypatch.setattr(window.view3d, "pointer_ray", lambda: displayed)
@@ -122,15 +118,16 @@ def test_picking_in_display_axes_uses_the_survey_ray(assembly, qtbot, monkeypatc
 
 def test_dimensions_exports_the_same_results_as_the_cli(assembly, qtbot, monkeypatch):
     window, root = assembly
-    _build(window, qtbot, monkeypatch)
+    _build(window, qtbot)
     window.dockset.raise_("measure_dimensions")
     from_window, from_cli = root / "measure-window.json", root / "measure-cli.json"
 
     def choose_file(_title, default, _filters):
-        assert default.name == f"{root.name}_scan-scan_measure.json"
+        assert default.name == "geometry.json"
         return str(from_window)
 
     monkeypatch.setattr(window.dialogs, "save_file", choose_file)
+    window.measure_page.choose_scene_item(("export", "centre:housing:x:size"))
     window.measure_page.assembly.dimensions.export.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.close()
@@ -146,12 +143,13 @@ def test_dimensions_cannot_replace_reference_points(assembly, qtbot, monkeypatch
     from cloudet.data.references import References, RefPoint, World, save_references
 
     window, root = assembly
-    _build(window, qtbot, monkeypatch)
+    _build(window, qtbot)
     target = save_references(root, References([RefPoint("datum", World((1., 2., 3.)))]))
     original = target.read_bytes()
     window.dockset.raise_("measure_dimensions")
     monkeypatch.setattr(window.dialogs, "save_file", lambda *_: str(target))
 
+    window.measure_page.choose_scene_item(("export", "centre:housing:x:size"))
     window.measure_page.assembly.dimensions.export.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 

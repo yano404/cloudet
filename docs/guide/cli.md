@@ -74,7 +74,7 @@ cloudet measure faces project
 cloudet measure compare project --face f0001
 cloudet measure build project --recipe recipe.json
 cloudet measure diff project s0001 s0002
-cloudet measure export project dimensions.json
+cloudet measure export project geometry.json
 ```
 
 | Command | Prerequisite and result |
@@ -84,7 +84,7 @@ cloudet measure export project dimensions.json
 | `measure compare` | Compares source fits within each face; use `--face` to report just one |
 | `measure build` | Fits faces, evaluates the saved or supplied recipe and records the constructed geometry and quantities |
 | `measure diff` | Reads recorded results for both saved solutions and compares common quantities |
-| `measure export` | Writes previously built quantities; repeat `--item ID` to select specific rows |
+| `measure export` | Writes geometry and a companion summary. Repeat `--item ID` to select quantities, or add `--aligned` to include aligned coordinates |
 
 For `faces`, `compare`, `build` and `export`, omit `--solution` to use the current adjustment, or supply the ID or name of a saved solution. After input changes, rebuild before exporting.
 

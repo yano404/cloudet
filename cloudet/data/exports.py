@@ -13,7 +13,7 @@ def _export_format(kind: str) -> RecordFormat:
     return RecordFormat(f"cloudet.export.{kind}", 1)
 
 
-def _export_destination(path: Path, project: Path, protected: Sequence[Path]) -> Path:
+def export_destination(path: Path, project: Path, protected: Sequence[Path]) -> Path:
     """Resolve once and reserve the project records for their own writers."""
     target = path.resolve()
     if target.is_relative_to(project):
@@ -37,6 +37,13 @@ def _require_same_export(target: Path, kind: RecordFormat) -> None:
         raise CalculationRefused(f"{target.name} is not an existing {kind.name} export. Choose a new file.") from error
 
 
+def check_export_destination(path, kind, project, protected=()):
+    """Check that a user-chosen export can replace only a file of the same kind."""
+    target = export_destination(Path(path), Path(project), protected)
+    _require_same_export(target, _export_format(kind))
+    return target
+
+
 def write_export(path: str | Path, kind: str, body: dict, *, inputs: Sequence[dict] = (),
                  project: Path | None = None, protected: Sequence[Path] = ()) -> Path:
     """Write a versioned export with optional protection of project and input records."""
@@ -46,8 +53,7 @@ def write_export(path: str | Path, kind: str, body: dict, *, inputs: Sequence[di
     if project is None:
         write_json_atomic(path.resolve(), document, mkdir=False)
         return path
-    target = _export_destination(path, project, protected)
-    _require_same_export(target, record_format)
+    target = check_export_destination(path, kind, project, protected)
     with track_publications(lambda _staged, destination: _require_same_export(destination, record_format)):
         write_json_atomic(target, document, mkdir=False)
     return path

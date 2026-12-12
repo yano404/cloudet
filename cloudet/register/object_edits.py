@@ -96,6 +96,8 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face):
         objs.rename_object(target, value, at=at)
     elif op == "rename face":
         objs.rename_face(target, value, at=at)
+    elif op == "delete face":
+        objs.delete_face(target, at=at)
     elif op == "move photo":
         from cloudet.data.photogrammetry import load_photogrammetry
 

@@ -17,7 +17,7 @@ Measure uses the solution selected in **Register › Solutions**. A face can com
 
 ## Recipes and CLI
 
-A recipe binds aliases to object face IDs. Construction and measurement steps use those aliases and names of earlier results. Offsets in mm follow the plane normal. Rotations in degrees follow the right-hand rule about the specified line. Distances are unsigned. A line parallel to a plane has an angle of 0° with the plane.
+A project recipe binds aliases to its object face IDs. Save recipe… records the object and face names in a portable recipe. Construction and measurement steps use those aliases and names of earlier results. Offsets in mm follow the plane normal. Rotations in degrees follow the right-hand rule about the specified line. Distances are unsigned. A line parallel to a plane has an angle of 0° with the plane.
 
 An optional frame can use an axis line and an origin point. The source checkout has recipes under `examples/recipes/`; adapt the IDs to the faces in your project.
 
@@ -26,7 +26,7 @@ cloudet measure faces project
 cloudet measure compare project --face f0001
 cloudet measure build project --recipe recipe.json
 cloudet measure diff project s0001 s0002
-cloudet measure export project dimensions.json
+cloudet measure export project geometry.json
 ```
 
-Use `--solution` with `faces`, `compare`, `build` or `export` to select a saved adjustment. `build` uses the project's recipe when `--recipe` is omitted. The commands record results by solution under `objects/measure_results/`. `export` writes a `cloudet.export.measure` record with solution, frame and selected values with their available uncertainty. Use `--item ID` for each quantity to include. See the [CLI reference](cli.md#measure) for the prerequisites of each command.
+Use `--solution` with `faces`, `compare`, `build` or `export` to select a saved adjustment. `build` uses the project's recipe when `--recipe` is omitted. The commands record results by solution under `objects/measure_results/`. `export` writes a `cloudet.export.measure` record and a companion `geometry_summary.json` with the selected values, solution and available uncertainty. Use `--aligned` to also write aligned coordinates. The uncertainty stays in the survey frame. Use `--item ID` for each quantity to include. See the [CLI reference](cli.md#measure) for the prerequisites of each command.

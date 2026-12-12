@@ -40,7 +40,7 @@ def test_default_writes_only_the_dimensions(dimensions):
 
     assert document["format"] == "cloudet.export.measure"
     assert document["inputs"] == []
-    assert document["body"]["constructions"] == []
+    assert not document["body"]["points"]
     assert saved.read_bytes() == before
 
 
@@ -48,7 +48,7 @@ def test_dimension_uncertainty_is_the_saved_combination(dimensions):
     project, saved, destination = dimensions
     export_measure(project, destination)
     recorded = json.loads(saved.read_text())["body"]["assembly"]["measurements"][0]
-    exported, = json.loads(destination.read_text())["body"]["measurements"]
+    exported, = json.loads(destination.read_text())["body"]["measures"]
 
     assert exported["value"] == recorded["value"]
     assert exported["uncertainty"]["combined"] == [recorded["uncertainty"]["combined"]["sigma"][0] * 1000]
@@ -59,19 +59,19 @@ def test_marking_a_point_excludes_unmarked_dimensions(dimensions):
     project, _, destination = dimensions
     export_measure(project, destination, chosen=("centre:housing:x:centre",))
     record = json.loads(destination.read_text())["body"]
-    point, = record["constructions"]
+    point, = record["points"].values()
 
-    assert record["measurements"] == []
+    assert record["measures"] == []
     assert point["kind"] == "point"
     assert point["name"] == "Housing centre x"
-    assert len(point["xyz_mm"]) == 3
+    assert len(point["xyz"]) == 3
 
 
 def test_plane_export_uses_microradians_for_largest_tilt(dimensions):
     project, saved, destination = dimensions
     name = "raised"
     export_measure(project, destination, chosen=(name,))
-    plane, = json.loads(destination.read_text())["body"]["constructions"]
+    plane, = json.loads(destination.read_text())["body"]["planes"].values()
     recorded = json.loads(saved.read_text())["body"]["assembly"]["planes"][name]
     covariance = np.asarray(recorded["uncertainty"]["combined"]["covariance"])
     tilt_rad = np.sqrt(np.linalg.eigvalsh(covariance[:3, :3])[-1])
@@ -118,4 +118,13 @@ def test_an_export_can_replace_an_earlier_export(dimensions):
 
     export_measure(project, destination, chosen=("centre:housing:x:centre",))
 
-    assert json.loads(destination.read_bytes())["body"]["constructions"][0]["kind"] == "point"
+    assert list(json.loads(destination.read_bytes())["body"]["points"]) == ["centre:housing:x:centre"]
+
+
+def test_geometry_summary_has_only_the_marked_dimensions(dimensions):
+    project, _, destination = dimensions
+    export_measure(project, destination, chosen=("centre:housing:x:size",))
+
+    summary = json.loads(destination.with_name("dimensions_summary.json").read_bytes())["body"]
+    assert [value["name"] for value in summary["measures"]] == ["Housing width x"]
+    assert not summary["points"]

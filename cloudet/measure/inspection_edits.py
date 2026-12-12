@@ -11,6 +11,7 @@ from cloudet.measure.face_point_rows import select_point_rows
 from cloudet.measure.face_scope import face_point_digest
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.register.object_source_edits import append_scan_source
 
 
 @dataclass(frozen=True)
@@ -123,3 +124,31 @@ def separate_face(root, identity, record, contains, *, expected_version):
         current.decisions = replace(previous, excluded_regions=removed, approved=None)
         save_objects(root, objects)
         return InspectionEdit(objects, previous, sibling.id)
+
+
+def move_measured_face_points(root, identity, destination, record, *, expected_version):
+    """Move the points used for a face, keeping the original scan vertices."""
+    if identity == destination:
+        raise InvalidMeasurement("Choose a different face.")
+    with project_writer(root):
+        objects = load_objects(root, expected_version=expected_version)
+        effective = _require_fit(root, objects, identity, record)
+        if not effective.sources:
+            raise InvalidMeasurement("This face has no scan points to move.")
+        origin, target = objects.face(identity), objects.face(destination)
+        moved_marks, removed = set(), []
+        reason = FaceExclusion(f"Moved to {target.name}")
+        for source in effective.sources:
+            append_scan_source(target, source)
+            if source.kind == "mark":
+                moved_marks.add(source.mark_key)
+            elif source.region is not None:
+                removed.append((source, reason))
+        origin.sources = [source for source in origin.sources if source.mark_key not in moved_marks]
+        decisions = origin.decisions
+        origin.decisions = replace(decisions, excluded_regions=(*decisions.excluded_regions, *removed),
+                                   excluded_marks=tuple(dict.fromkeys((*decisions.excluded_marks, *sorted(moved_marks)))),
+                                   approved=None)
+        target.decisions = replace(target.decisions, approved=None)
+        save_objects(root, objects)
+        return objects

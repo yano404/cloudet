@@ -47,7 +47,7 @@ def _add_face_region(identity, title, polygons, colour, selected, to_display, *,
     return strokes, meshes, targets
 
 
-def face_marks(objects, record, search, shown_scans, selected, to_display):
+def face_marks(objects, record, search, shown_scans, selected, to_display, *, only=None):
     """Show fitted footprints in object colours and photo guides on unfitted faces."""
     outlines, points, meshes, targets = [], [], [], []
     shown = set(shown_scans)
@@ -56,6 +56,8 @@ def face_marks(objects, record, search, shown_scans, selected, to_display):
     photos = search.guides.photos
     for owner, face in objects.faces():
         identity = face.id
+        if only is not None and identity != only:
+            continue
         value = saved.get(identity, {})
         active = identity == selected
         title = f"{owner.name} › {face.name}" if owner is not None else face.name

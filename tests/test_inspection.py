@@ -121,3 +121,22 @@ def test_approval_applies_only_to_its_saved_adjustment(fitted_project):
 
     current = load_active_survey(root)
     assert not inspect_faces(root, current, RuleValues(), cancelled=lambda: False).approved
+
+
+def test_moving_the_measured_points_keeps_the_original_scan_rows(fitted_project):
+    from cloudet.data.object_faces import Face
+    from cloudet.data.object_storage import save_objects
+    from cloudet.measure.inspection_edits import move_measured_face_points
+
+    root = fitted_project
+    objects = load_objects(root)
+    objects.add_face(Face("other", "Other"))
+    save_objects(root, objects)
+    run_survey(root)
+    record = load_active_survey(root)
+
+    move_measured_face_points(root, "front", "other", record, expected_version=objects_version(root))
+
+    faces = {face.id: face for _, face in measured_faces(root, record.solution.identity, load_objects(root))}
+    assert not faces["front"].sources
+    np.testing.assert_array_equal(faces["other"].picks()[0].region, np.arange(2500))

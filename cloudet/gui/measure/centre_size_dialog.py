@@ -1,13 +1,22 @@
 """Choose measured opposing faces and explicitly opt into any nominal dimensions."""
 
-from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout, QLabel, QVBoxLayout
 
-from cloudet.gui.measure.build_forms import geometry_menu
 from cloudet.measure.centre_size_recipe import OppositeFaces, named_sides
 from cloudet.measure.dimension_recipe import OPPOSITE_SIDES
 
 
 MAX_NOMINAL_OFFSET_MM = 1.0e6  # Keep a signed nominal offset editable with millimetre precision.
+
+
+def _choose_face(choices, current, placeholder):
+    combo = QComboBox()
+    combo.addItem(placeholder, None)
+    for choice in choices:
+        combo.addItem(choice.label, choice)
+        if choice.identity == current:
+            combo.setCurrentIndex(combo.count() - 1)
+    return combo
 
 
 class CentreSizeDialog(QDialog):
@@ -27,8 +36,8 @@ class CentreSizeDialog(QDialog):
         for index, (axis, first, second) in enumerate(OPPOSITE_SIDES, 1):
             old = previous_by_axis.get(axis, {})
             left, right = old.get("faces", (self.fallbacks.get(first), self.fallbacks.get(second)))
-            near = geometry_menu(choices, current=left, placeholder=f"{first} · no face")
-            far = geometry_menu(choices, current=right, placeholder=f"{second} · no face")
+            near = _choose_face(choices, current=left, placeholder=f"{first} · no face")
+            far = _choose_face(choices, current=right, placeholder=f"{second} · no face")
             use = QCheckBox()
             use.setChecked("nominal_offset_mm" in old)
             offset = QDoubleSpinBox()

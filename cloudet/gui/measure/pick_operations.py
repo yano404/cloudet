@@ -10,6 +10,7 @@ from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.gui.common.depth_candidates import DepthCandidates
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.viewport import PointerRay
+from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import collect_pick, find_ray_surfaces
 from cloudet.measure.survey_workflow import refit_after_edit
@@ -68,6 +69,8 @@ class PickOperations:
     def start(self, *, replace_depth=False):
         """Read the active viewport and begin one input-owning Pick."""
         self.window.files.require_editable()
+        if self.page.stage is not MeasureStage.FACES:
+            raise UserError("Open Faces to add scan points with P.")
         ray = self.view.ray if replace_depth else self.page.survey_ray()
         placed = self.page.placed
         revision = self.window.project_state.view

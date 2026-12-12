@@ -2,10 +2,14 @@
 
 from functools import partial
 
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QMenu, QMessageBox
+
 from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_destination, ask_text, face_options
+from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.measure.face_guides import assign_mark_guide
+from cloudet.measure.inspection_edits import move_measured_face_points
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.register.object_edits import edit_objects
 from cloudet.register.object_source_edits import move_scan_sources
@@ -18,6 +22,15 @@ class ObjectOperations:
         self.page = page
         self.window = page.window
         self.selection = None
+        self.pending = None
+        self.only_face = None
+        tree = page.browser.tree
+        tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        tree.customContextMenuRequested.connect(self._face_menu)
+        self.window.keys.add_view_keys("measure", self.window.view3d.plotter, {
+            "v": lambda: self._guard(lambda: self.show_only(self.page.selected_face)),
+            "Escape": self.cancel_move,
+        })
         for button, action in ((page.browser.new_object, self.new_object), (page.next_pick.new_face, self.new_face),
                                (page.browser.move, self.move), (page.add_mark_plane, self.add_mark_plane)):
             button.clicked.connect(lambda _checked=False, command=action: self.window.guard(command, workspace="measure"))
@@ -61,31 +74,106 @@ class ObjectOperations:
         edit = partial(edit_objects, root, "new face", *choice, expected_version=version)
         self.page.run_edit("Saving the face …", self._edit_steps(root, edit, "Face saved.", route_to=choice))
 
+    def _guard(self, command):
+        self.window.guard(command, workspace="measure")
+
     def move(self):
-        """Move the selected source or face's scan sources to a chosen face."""
+        """Ask the operator to indicate the destination face in the scene."""
         if not self.selection or self.selection[0] in ("object", "unassigned"):
             raise UserError("Select a face or one of its sources.")
         version = self.page.require_object_listing()
-        root = self.window.project_state.view.root
-        kind, origin, *selection = self.selection
-        face = self.page.objects.face(origin)
-        candidates = [option for option in face_options(self.page.objects.faces())
-                      if option.identity != origin]
-        if not candidates:
+        kind, origin, *picked = self.selection
+        if not any(face.id != origin for _, face in self.page.objects.faces()):
             raise UserError("Make a destination face first.")
-        destination = ask_destination(self.window, "Move to face", "Move the selected points to:", candidates)
-        if destination is None:
-            return
-        target = destination.identity
+        self.pending = (kind, origin, tuple(picked), version)
+        self.only_face = None
+        self.page.assembly.cancel()
+        self.window.status("Click another face in 3D to move the points. Esc cancels.", workspace="measure")
+
+    def cancel_move(self):
+        """Cancel choosing a destination without saving."""
+        if self.pending is not None:
+            self.pending = None
+            self.window.status("Move cancelled.", workspace="measure")
+
+    def finish_move(self, target):
+        """Save a move to the face deliberately indicated in the view."""
+        if self.pending is None:
+            return False
+        kind, origin, picked, version = self.pending
+        if target == origin:
+            return True
+        self.pending = None
+        root = self.window.project_state.view.root
+        face = self.page.objects.face(origin)
         if kind == "photogrammetry":
             edit = partial(edit_objects, root, "move photo", face.photo, target, from_face=origin,
                            expected_version=version)
+        elif kind == "face" and self.page.faces.record is not None and self.page.faces.record.is_current:
+            edit = partial(move_measured_face_points, root, origin, target, self.page.faces.record, expected_version=version)
         else:
-            index = selection[0] if kind == "source" else None
+            index = picked[0] if kind == "source" else None
             edit = partial(move_scan_sources, root, origin, target, source_index=index,
                            expected=tuple(map(source_to_record, face.sources)), expected_version=version)
-        self.page.run_edit("Moving the sources …", self._edit_steps(
-            root, edit, f"Sources moved to {destination.label}.", selected=target, refit=True))
+        name = self.page.face_name(target)
+        self.page.run_edit("Moving the points …", self._edit_steps(
+            root, edit, f"Points moved to {name}.", selected=target, refit=True))
+        return True
+
+    def show_only(self, identity):
+        """Toggle the visibility of all other object face marks."""
+        if identity is not None:
+            self.only_face = None if self.only_face == identity else identity
+            self.page.refresh_face_guides()
+            self.window.status("Showing all faces." if self.only_face is None else f"Showing only {self.page.face_name(identity)}.",
+                               workspace="measure")
+
+    def _face_menu(self, point):
+        tree = self.page.browser.tree
+        row = tree.itemAt(point)
+        if row is None:
+            return
+        key = row.data(0, Qt.UserRole)
+        if not key or key[0] != "face":
+            return
+        identity = key[1]
+        tree.setCurrentItem(row)
+        menu = QMenu(tree)
+        rename = menu.addAction("Rename")
+        delete = menu.addAction("Delete face")
+        move = menu.addAction("Move points to…")
+        visibility = menu.addAction("Show all faces (V)" if self.only_face == identity else "Show only this face (V)")
+        for action in (rename, delete, move):
+            action.setEnabled(not self.window.files.read_only)
+        chosen = menu.exec(tree.viewport().mapToGlobal(point))
+        if chosen is rename:
+            self._guard(partial(self._rename_face, identity))
+        elif chosen is delete:
+            self._guard(partial(self._delete_face, identity))
+        elif chosen is move:
+            self._guard(self.move)
+        elif chosen is visibility:
+            self.show_only(identity)
+
+    def _rename_face(self, identity):
+        name = ask_text(self.window, "Rename face", self.page.face_name(identity), self.page.objects.face(identity).name)
+        if name and name.strip():
+            self._save_face_edit("rename face", identity, name)
+
+    def _delete_face(self, identity):
+        dialog = QMessageBox(QMessageBox.Warning, "Delete face",
+                             f"Delete {self.page.face_name(identity)} and its manual decisions? This cannot be undone.",
+                             QMessageBox.Yes | QMessageBox.Cancel, self.window)
+        if self.window.dialogs.run(dialog) == QMessageBox.Yes:
+            if self.only_face == identity:
+                self.only_face = None
+            self._save_face_edit("delete face", identity)
+
+    def _save_face_edit(self, command, identity, value=None):
+        root = self.window.project_state.view.root
+        version = self.page.require_object_listing()
+        edit = partial(edit_objects, root, command, identity, value, expected_version=version)
+        self.page.run_edit("Saving the face …", self._edit_steps(root, edit, "Face catalogue saved.", refit=True))
 
     def add_mark_plane(self):
         """Assign the indicated Mark plane to the selected object face."""

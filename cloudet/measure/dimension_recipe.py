@@ -48,6 +48,7 @@ def dimension_recipe(owners):
             warnings.append(f"{name}: cannot compute center and sizes. Missing or ambiguous faces: {', '.join(missing)}.")
             continue
         faces, construction, measurements = _object_recipe(f"object-{index}", sides, name)
+        recipe.setdefault("automatic_dimensions", {})[object_id] = [step["id"] for step in (*construction, *measurements)]
         recipe["faces"].update(faces)
         recipe["construct"].extend(construction)
         recipe["measures"].extend(measurements)

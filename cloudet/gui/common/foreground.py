@@ -44,7 +44,7 @@ class Foreground:
         else:
             self.plotter.remove_actor(name, render=False)
 
-    def labelled_mark(self, name, point, colour, label, symbol, radius):
+    def labelled_mark(self, name, point, colour, label, symbol, radius, offset=None):
         """Draw a fixed-size glyph with a label offset from its world position."""
         # Geometry bindings are only needed once a view draws these marks.
         from pyvista import Color, PolyData, lines_from_points
@@ -56,6 +56,15 @@ class Foreground:
             path = radius * np.array([[-1., -1., 0.], [1., 1., 0.], [-1., 1., 0.], [1., -1., 0.]])
             shape = PolyData(path, lines=[2, 0, 1, 2, 2, 3])
             self._glyph(shape, point, f"{name}-outline", white, width + 3)
+        elif symbol in ("box", "checked_box"):
+            square = radius * np.array([[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]])
+            self._glyph(PolyData(square, faces=[4, 0, 1, 2, 3]), point, f"{name}-outline", white, 1)
+            path, lines = square, [5, 0, 1, 2, 3, 0]
+            if symbol == "checked_box":
+                tick = radius * np.array([[-.65, .05, 0.], [-.22, -.42, 0.], [.71, .61, 0.]])
+                path = np.vstack((path, tick))
+                lines.extend((3, 4, 5, 6))
+            shape = PolyData(path, lines=lines)
         else:
             angle = np.linspace(0, 2 * np.pi, GLYPH_SEGMENTS, endpoint=False)
             ring = np.column_stack((np.cos(angle), np.sin(angle), np.zeros_like(angle)))
@@ -65,7 +74,7 @@ class Foreground:
             shape = (PolyData(radius * ring, faces=face) if symbol == "filled_circle"
                      else lines_from_points(radius * ring, close=True))
         self._glyph(shape, point, name, rgb, width)
-        self.label(f"{name}-label", point, label, (int(radius) + 3, int(radius) // 2))
+        self.label(f"{name}-label", point, label, offset or (int(radius) + 3, int(radius) // 2))
 
     def _glyph(self, shape, point, name, colour, width):
         # Keep the VTK actor dependency within the drawing path.

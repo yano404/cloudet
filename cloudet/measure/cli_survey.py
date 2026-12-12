@@ -6,7 +6,7 @@ import sys
 import numpy as np
 
 from cloudet.measure.face_covariance import FACE_COMPONENTS, covariance_parts_of_source, face_standard_errors
-from cloudet.measure.measure_export import export_measure
+from cloudet.measure.measure_export import export_measure, geometry_summary_path
 from cloudet.measure.measure_records import compare_measure_results
 from cloudet.measure.source_comparison import SIGNIFICANCE
 from cloudet.measure.survey_workflow import run_survey
@@ -140,6 +140,7 @@ def build_measure_parser() -> argparse.ArgumentParser:
     export.add_argument("output", help="destination JSON file")
     export.add_argument("--solution", default="", help="export this saved adjustment instead of the current one")
     export.add_argument("--item", action="append", help="include this quantity ID; may be repeated")
+    export.add_argument("--aligned", action="store_true", help="also write aligned-frame coordinates")
     return parser
 
 
@@ -150,8 +151,9 @@ def run_measure(args) -> int:
             _print_differences(args.project, args.first, args.second)
             return 0
         if args.command == "export":
-            output = export_measure(args.project, args.output, solution=args.solution, chosen=args.item)
-            print(f"Exported: {output}")
+            output = export_measure(args.project, args.output, solution=args.solution, chosen=args.item,
+                                    aligned=args.aligned)
+            print(f"Exported: {output} and {geometry_summary_path(output)}")
             return 0
         run = run_survey(args.project, solution=args.solution, recipe_path=getattr(args, "recipe", None),
                          required_face=getattr(args, "face", None))

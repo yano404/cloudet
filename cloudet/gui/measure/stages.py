@@ -36,7 +36,10 @@ class MeasureStages(QWidget):
         action_row = QWidget()
         actions = QHBoxLayout(action_row)
         actions.setContentsMargins(0, 0, 0, 0)
-        actions.addStretch(1)
+        self.build_hint = QLabel()
+        self.build_hint.setTextFormat(Qt.PlainText)
+        self.build_hint.setWordWrap(True)
+        actions.addWidget(self.build_hint, 1)
         self.prompt = QFrame()
         self.prompt.setObjectName("card")
         self.prompt.setAutoFillBackground(True)
@@ -62,7 +65,13 @@ class MeasureStages(QWidget):
             actions.addWidget(action)
         action_row.setMinimumHeight(self.find_again.sizeHint().height())
         layout.addWidget(action_row)
+        self.show_build_hint("")
         self.show_context(MeasureStage.FACES, "", None, False, False)
+
+    def show_build_hint(self, text):
+        """Describe the next operand above the viewport while building."""
+        self.build_hint.setText(text)
+        self.build_hint.setVisible(bool(text))
 
     def show_counts(self, found, total, issues=0, *, inspected=False):
         """Show the number found and the number still requiring inspection."""

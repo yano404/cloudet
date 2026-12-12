@@ -26,7 +26,7 @@ from cloudet.gui.measure.object_operations import ObjectOperations
 from cloudet.gui.measure.pick_operations import PickOperations
 from cloudet.gui.measure.pick_settings import PickSettings
 from cloudet.gui.measure.stages import MeasureStage, MeasureStages
-from cloudet.measure.frame import RigidFrame
+from cloudet.gui.measure.view_coordinates import ViewCoordinates
 
 
 REVIEW_POINT_SIZE = 4  # Show coverage without obscuring the surrounding scan.
@@ -41,8 +41,7 @@ class MeasurePage(QWidget):
         self.placed = placed
         self.objects = Objects()
         self._object_listing = None
-        self.display_axes = None
-        self._display_signature = None
+        self.coordinates = ViewCoordinates(window.view3d, self._redraw_coordinates)
         self.selected_face = None
         self.mark_guide = None
         self.stage = MeasureStage.FACES
@@ -60,6 +59,7 @@ class MeasurePage(QWidget):
         self.edits = ObjectOperations(self)
         self.picks = PickOperations(self)
         self.assembly = BuildOperations(self)
+        self.browser.mount_build_actions(self.assembly.actions)
         self.inspection = InspectionOperations(self)
         self.browser.mount_inspection(self.inspection.panel)
         queue = window.job_queue
@@ -97,7 +97,7 @@ class MeasurePage(QWidget):
         self.selection.hide()
         layout.addWidget(self.selection)
         self.nominal = QPushButton("Use nominal size…")
-        self.nominal.clicked.connect(self.assembly.build.centre_and_size)
+        self.nominal.clicked.connect(lambda: self.window.guard(self.assembly.use_nominal_size, workspace="measure"))
         self.nominal.hide()
         layout.addWidget(self.nominal)
         layout.addWidget(self.faces.card)
@@ -218,7 +218,7 @@ class MeasurePage(QWidget):
             points = residuals.scan_points.get(source.index)
             if points is not None:
                 colour = self.placed.colour(source.scan)
-                clouds.append(CloudMark(source.index, self._display_points(points.xyz), colour, REVIEW_POINT_SIZE,
+                clouds.append(CloudMark(source.index, self.coordinates.points(points.xyz), colour, REVIEW_POINT_SIZE,
                                         front=True))
                 region = points, colour
         elif residuals is not None:
@@ -230,7 +230,7 @@ class MeasurePage(QWidget):
                 if points is not None:
                     selected = name == selected_point
                     colour = SELECTED_PHOTO_MARK_COLOUR if selected else PHOTO_MARK_COLOUR
-                    labels.append(LabelledPoint(name, self._display_points(points.xyz[0]), colour, name if selected else "",
+                    labels.append(LabelledPoint(name, self.coordinates.points(points.xyz[0]), colour, name if selected else "",
                                                 size=7 if selected else 4, symbol="circle", front=True))
                     photo_marks.append((points.uv[0], colour))
         self.faces.residuals.highlight_points(region, photo_marks)
@@ -250,9 +250,9 @@ class MeasurePage(QWidget):
         fit = CameraFit.SCENE if self.placed.content is None else CameraFit.KEEP
         prefix = "scan's own axes · " if fixed else "registered · "
         transforms = None
-        if self.display_axes is not None:
+        if self.coordinates.frame is not None:
             prefix = "display axes · "
-            transforms = self.display_axes.place_transforms(poses)
+            transforms = self.coordinates.frame.place_transforms(poses)
         content = SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit,
                                own_axes=fixed and transforms is None, transforms=transforms, caption_prefix=prefix,
                                uniform_scan_colour=SCAN_CONTEXT_COLOUR)
@@ -260,28 +260,47 @@ class MeasurePage(QWidget):
 
     def _with_face_marks(self, content, record):
         marks = face_marks(self.objects, record, self.face_search, content.scans, self.selected_face,
-                           self._display_points)
-        other = tuple(point for point in content.points
-                      if not isinstance(point.key, tuple) or point.key[0] != "face")
-        outlines, targets = self.inspection.patch_marks(self._display_points)
-        targets = (*marks.targets, *targets)
-        return replace(content, strokes=(*marks.strokes, *outlines), points=(*other, *marks.points), meshes=marks.meshes,
-                       targets=targets, on_pick=self.choose_scene_item if targets else None)
+                           self.coordinates.points, only=self.edits.only_face)
+        mark_keys = {"face", "quantity", "export", "operand"}
+        rest = tuple(point for point in content.points if point.key is not None
+                     and (not isinstance(point.key, tuple) or point.key[0] not in mark_keys))
+        outlines, targets = self.inspection.patch_marks(self.coordinates.points)
+        built = self.assembly.scene(self.coordinates.points)
+        draft = self.assembly.draft
+        face_targets = marks.targets if draft is None or "plane" in draft.possible_kinds() else ()
+        targets = (*face_targets, *targets, *built.targets)
+        return replace(content, strokes=(*marks.strokes, *outlines, *built.strokes),
+                       points=(*rest, *marks.points, *built.points), meshes=(*marks.meshes, *built.meshes),
+                       arrows=tuple(built.arrows), targets=targets, on_pick=self.choose_scene_item if targets else None)
 
     def choose_scene_item(self, identity):
-        """Select an object face or offer to assign the Mark plane indicated in 3D."""
+        """Route a deliberate click to the stage's selected geometry."""
         if not isinstance(identity, tuple):
+            if self.edits.finish_move(identity):
+                return
+            current = self.selected_face
             self.browser.choose_face(identity)
+            if current == identity:
+                self.assembly.choose_face(identity)
             return
-        if identity[0] == "inspect part":
-            self.inspection.choose_part(identity[1])
+        kind, *key = identity
+        if kind == "quantity":
+            self.assembly.choose_quantity(*key)
+        elif kind == "export":
+            self.assembly.toggle_export(*key)
+        elif kind == "inspect part":
+            self.inspection.choose_part(*key)
+        else:
+            self._choose_mark_guide(tuple(key))
+
+    def _choose_mark_guide(self, key):
+        if self.stage is not MeasureStage.FACES:
             return
-        _, scan, plane = identity
-        self.mark_guide = next((guide for guide in self.face_search.guides.marks if guide.key == (scan, plane)), None)
+        self.mark_guide = next((guide for guide in self.face_search.guides.marks if guide.key == key), None)
         self.add_mark_plane.setVisible(self.mark_guide is not None and self.selected_face is not None)
         self.add_mark_plane.setEnabled(not self.window.files.read_only)
         if self.mark_guide is not None:
-            self.window.status(f"Mark plane {self.mark_guide.title} on {scan} selected.", workspace="measure")
+            self.window.status(f"Mark plane {self.mark_guide.title} on {self.mark_guide.scan} selected.", workspace="measure")
 
     def open_register(self, pane):
         """Take the operator to the requested prerequisite in Register."""
@@ -299,7 +318,13 @@ class MeasurePage(QWidget):
 
     def choose_stage(self, stage):
         """Keep the main view and show only the panes used in the chosen stage."""
-        self.stage = stage
+        before, self.stage = self.stage, stage
+        if before is MeasureStage.BUILD and stage is not before:
+            self.assembly.cancel()
+            self.assembly.toggle_axes(False)
+        self.assembly.actions.setVisible(stage is MeasureStage.BUILD)
+        self.next_pick.setVisible(stage is MeasureStage.FACES)
+        self.add_mark_plane.hide()
         names = self.stage_panes()
         self.browser.show_inspection(stage is MeasureStage.INSPECT)
         for name in self.window.dockset.names_of("measure"):
@@ -361,61 +386,23 @@ class MeasurePage(QWidget):
         fixed = lone_scan(view.root, view.scans)
         return {fixed: make_transform()} if fixed else {}
 
-    def _display_points(self, points):
-        return points if self.display_axes is None else self.display_axes.apply_points(points)
-
     def focus(self, point):
         """Focus on a point specified in the measured survey coordinates."""
-        self.window.view3d.focus_at(self._display_points(point))
+        self.window.view3d.focus_at(self.coordinates.points(point))
 
     def show_display_axes(self, enabled):
-        """Display the assembled coordinate frame with the same physical geometry."""
+        """Use aligned coordinates when the displayed assembly has a frame."""
         saved = self.faces.record
         frame = saved.body["assembly"].get("frame") if enabled and saved is not None else None
-        signature = None if frame is None else (tuple(frame["origin_xyz"]), tuple(map(tuple, frame["rotation"])))
-        if self._display_signature == signature:
-            return
-        previous = self.display_axes
-        self._display_signature = signature
-        self.display_axes = None if frame is None else RigidFrame(*signature)
-        viewport = self.window.view3d
-        camera = viewport.camera_state()
-        with viewport.rendering_held():
-            self._show_scans(self.window.project_state.view)
-            self.show_review_marks(self.faces.map, *self.faces.review.highlighted())
-            if camera is not None:
-                viewport.restore_camera(replace(camera, position=self._camera_position(camera.position, previous)))
+        self.coordinates.use(frame)
 
-    def _camera_position(self, position, previous):
-        eye, focus, up = position
-        if previous is not None:
-            eye, focus, up = previous.inverse_points(eye), previous.inverse_points(focus), previous.inverse_direction(up)
-        frame = self.display_axes
-        if frame is not None:
-            eye, focus, up = frame.apply_points(eye), frame.apply_points(focus), frame.apply_direction(up)
-        return tuple(map(tuple, (eye, focus, up)))
+    def _redraw_coordinates(self):
+        self._show_scans(self.window.project_state.view)
+        self.show_review_marks(self.faces.map, *self.faces.review.highlighted())
 
     def survey_ray(self):
         """Return the shared pointer ray expressed in the saved survey frame."""
-        ray = self.window.view3d.pointer_ray()
-        frame = self.display_axes
-        if ray is None or frame is None:
-            return ray
-        return replace(ray, origin=frame.inverse_points(ray.origin), direction=frame.inverse_direction(ray.direction),
-                       up=frame.inverse_direction(ray.up))
-
-    def show_construction(self, row):
-        """Label the selected constructed point or geometry anchor in the shared scene."""
-        content = self.placed.content
-        if content is None:
-            return
-        marks = ()
-        if row is not None and row.geometry:
-            point = row.geometry.get("xyz_mm", row.geometry.get("point_xyz_mm"))
-            marks = (LabelledPoint(row.identity, self._display_points(point), PHOTO_MARK_COLOUR, row.name,
-                                   size=7, symbol="circle", front=True),)
-        update = replace(content, clouds=(), points=marks, uniform_scan_colour=None, fit=CameraFit.KEEP)
-        self.placed.restyle(self._with_face_marks(update, self.faces.record))
+        return self.coordinates.survey_ray()
 
     def run_edit(self, status, steps):
         """Start a saved Measure edit with the shared input guard."""
@@ -439,8 +426,8 @@ class MeasurePage(QWidget):
     def show_fit_usage(self, record):
         """Mark the assigned sources represented in the current result."""
         self.browser.show_fit_usage(self.objects, record)
-        self.refresh_face_guides()
         self.assembly.show_record(record)
+        self.refresh_face_guides()
         self._update_nominal()
 
     def face_name(self, identity):
@@ -473,6 +460,8 @@ class MeasurePage(QWidget):
                 text = "Unassigned"
             else:
                 face = self.objects.face(key[0])
+                owner = self.objects.owner(face.id)
+                owner_id = owner.id if owner is not None else None
                 title = self.face_name(face.id)
                 text = f"{title}\n{face_sources_text(face)}"
                 if kind == "source":
@@ -484,6 +473,8 @@ class MeasurePage(QWidget):
         self._update_nominal()
         previous = self.selected_face
         self.selected_face = face.id if face is not None else None
+        if self.selected_face is not None and self.selected_face != previous:
+            self.assembly.choose_face(self.selected_face)
         acquisition = self.face_search.result(face.id) if face is not None else None
         if self.selected_face != previous and acquisition is not None and acquisition.sticker_names:
             names = ", ".join(acquisition.sticker_names)
@@ -495,7 +486,7 @@ class MeasurePage(QWidget):
         self.refresh_face_guides()
 
     def _update_nominal(self):
-        self.nominal.setVisible(self.stage is MeasureStage.BUILD and self.assembly.build.centre.isEnabled())
+        self.nominal.setVisible(self.stage is MeasureStage.BUILD and self.assembly.owner is not None and not self.window.files.read_only)
         description = self.assembly.describe_object()
         if description:
             self.selection.setText(description)

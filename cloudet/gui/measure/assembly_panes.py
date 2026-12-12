@@ -2,15 +2,15 @@
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QCheckBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem,
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.measure.assembly_comparison import AssemblyComparisonPicker, AssemblyComparisonTable
-from cloudet.measure.ops import MEASURE_OPS, CONSTRUCTION_OPS
+from cloudet.gui.common.button_colours import follow_button_colours
 
 
-COLUMNS = ("quantity", "from", "value", "1σ", "connection", "fit", "photo", "σ relative to")
+COLUMNS = ("export", "quantity", "from", "value", "1σ", "connection", "fit", "photo", "σ relative to")
 
 
 def _values(values):
@@ -25,6 +25,7 @@ class AssemblyTable(QTableWidget):
     """Show a table of read-only values in their measured coordinate frame."""
 
     quantity_chosen = Signal(object)
+    export_changed = Signal(str)
 
     def __init__(self):
         super().__init__(0, len(COLUMNS))
@@ -35,9 +36,10 @@ class AssemblyTable(QTableWidget):
         self.verticalHeader().hide()
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.currentCellChanged.connect(self._select)
+        self.cellClicked.connect(self._toggle_export)
         self.rows = ()
 
-    def fill(self, rows, assumed_visible):
+    def fill(self, rows, assumed_visible, marked=(), approved=()):
         """Show values and standard errors already expressed in physical units."""
         selected = self.rows[self.currentRow()].identity if 0 <= self.currentRow() < len(self.rows) else None
         self.rows = tuple(rows)
@@ -46,27 +48,40 @@ class AssemblyTable(QTableWidget):
         self.setRowCount(len(self.rows))
         self.setCurrentCell(-1, -1)
         for index, row in enumerate(self.rows):
-            self._write_row(row, index)
+            self._write_row(row, index, row.identity in marked, row.identity in approved)
             if row.identity == selected:
                 self.setCurrentCell(index, 0)
         self.blockSignals(False)
         self.setToolTip("Hover a 1σ value for all retained components, including assumed error."
                         if assumed_visible else "")
 
-    def _write_row(self, row, index):
+    def _write_row(self, row, index, marked, approved):
         value = f"{_values(row.values)} {row.unit}" if row.values else "Cannot compute"
         if row.nominal:
             value += " · nominal"
         components = ("combined", "connection", "fit", "photogrammetry")
         errors = [_standard_error(row.uncertainty.get(name), row.sigma_units) for name in components]
-        values = (row.name, ", ".join(row.sources), value, *errors, row.relative_to)
+        if approved:
+            value += " ✓"
+        export = ("☑" if marked else "☐") if row.values else ""
+        values = (export, row.name, ", ".join(row.sources), value, *errors, row.relative_to)
         tip = "\n".join(f"{name.replace('_', ' ')}: {_standard_error(part, row.sigma_units)}"
                         for name, part in row.uncertainty.items())
         for column, text in enumerate(values):
             item = QTableWidgetItem(text)
-            item.setTextAlignment(Qt.AlignVCenter | (Qt.AlignRight if 2 <= column <= 6 else Qt.AlignLeft))
-            item.setToolTip((row.warning or tip) if 2 <= column <= 6 and (row.warning or tip) else text)
+            item.setTextAlignment(Qt.AlignVCenter | (Qt.AlignRight if 3 <= column <= 7 else Qt.AlignLeft))
+            item.setToolTip((row.warning or tip) if 3 <= column <= 7 and (row.warning or tip) else text)
             self.setItem(index, column, item)
+
+    def choose(self, identity):
+        """Highlight a geometry selected in the viewport."""
+        with QSignalBlocker(self):
+            row = next((index for index, row in enumerate(self.rows) if row.identity == identity), -1)
+            self.setCurrentCell(row, 1)
+
+    def _toggle_export(self, row, column):
+        if column == 0 and self.rows[row].values:
+            self.export_changed.emit(self.rows[row].identity)
 
     def _select(self, row, *_):
         self.quantity_chosen.emit(self.rows[row] if 0 <= row < len(self.rows) else None)
@@ -75,10 +90,6 @@ class AssemblyTable(QTableWidget):
 class BuildPane(QWidget):
     """The scene's constructions and the operations that produce them."""
 
-    operation = Signal(object, bool)
-    configure_frame = Signal()
-    display_frame = Signal(bool)
-    centre_and_size = Signal()
     measure_faces = Signal()
 
     def __init__(self):
@@ -90,19 +101,11 @@ class BuildPane(QWidget):
         self.history = AssemblyComparisonPicker()
         layout.addWidget(self.history)
         actions = QHBoxLayout()
-        self.construct = self._menu("Construct", CONSTRUCTION_OPS, False)
-        self.measure = self._menu("Measure", MEASURE_OPS, True)
         self.fit = QPushButton("Measure faces")
         self.fit.clicked.connect(self.measure_faces)
-        self.centre = QPushButton("Centre and size…")
-        self.centre.clicked.connect(self.centre_and_size)
-        self.frame = QPushButton("Define assembly axes…")
-        self.frame.clicked.connect(self.configure_frame)
-        self.axes = QPushButton("Use display axes")
-        self.axes.setCheckable(True)
-        self.axes.toggled.connect(self.display_frame)
-        self.axes.setToolTip("Change the 3D coordinates. The measured values and their uncertainties stay in the survey frame.")
-        for button in (self.fit, self.construct, self.measure, self.centre, self.frame, self.axes):
+        self.save_recipe = QPushButton("Save recipe…")
+        self.load_recipe = QPushButton("Load recipe…")
+        for button in (self.fit, self.save_recipe, self.load_recipe):
             actions.addWidget(button)
         actions.addStretch(1)
         layout.addLayout(actions)
@@ -117,31 +120,14 @@ class BuildPane(QWidget):
         self.warning.setWordWrap(True)
         layout.addWidget(self.warning)
 
-    def _menu(self, title, definitions, measurement):
-        button = QPushButton(title)
-        menu = QMenu(button)
-        for definition in definitions:
-            action = menu.addAction(definition.menu_label)
-            action.setData(definition)
-            action.triggered.connect(lambda _checked=False, entry=definition: self.operation.emit(entry, measurement))
-        button.setMenu(menu)
-        return button
-
-    def present(self, record, rows, geometry, *, editable, object_has_faces):
-        """Keep commands available only when their required operands can be used."""
+    def present(self, record, rows, *, editable, marked, approved):
+        """Present the measures and constructions of the adopted result."""
         current = record is not None and record.is_current
         self.fit.setVisible(not current)
         self.fit.setEnabled(editable)
-        for button in (self.construct, self.measure):
-            button.setEnabled(bool(geometry) and editable)
-            for action in button.menu().actions():
-                required = action.data().operands
-                action.setEnabled(all(any(choice.kind == field.kind for choice in geometry) for field in required))
-        self.centre.setEnabled(object_has_faces and editable)
-        self.axes.setEnabled(current and bool(record.body["assembly"].get("aligned")))
-        self.frame.setEnabled(editable and current and (self.axes.isEnabled() or
-                              {"point", "line"} <= {choice.kind for choice in geometry}))
-        frame = "photogrammetry" if current and record.body["frame"] == "photogrammetry" else "laser only — for diagnosis"
+        self.save_recipe.setEnabled(current and bool(record.body["assembly"]["recipe"].get("faces")))
+        self.load_recipe.setEnabled(current and editable)
+        frame = "survey frame" if current and record.body["frame"] == "photogrammetry" else "survey frame (laser only)"
         self.heading.setText(f"Built from faces · {frame}" if current else "Measure the assigned faces to start building.")
         warnings = () if not current else tuple(message for message in record.body["assembly"]["warnings"]
                                                if message != "laser only — for diagnosis")
@@ -149,12 +135,7 @@ class BuildPane(QWidget):
         if warnings:
             self.warning.setText(warnings[0] if len(warnings) == 1 else f"{len(warnings)} assembly warnings (hover for details)")
             self.warning.setToolTip("\n".join(warnings))
-        self.table.fill(rows, any("assumed_error" in row.uncertainty for row in rows))
-
-    def display_axes_checked(self, enabled):
-        """Reflect the adopted coordinate display without triggering another operation."""
-        with QSignalBlocker(self.axes):
-            self.axes.setChecked(enabled)
+        self.table.fill(rows, any("assumed_error" in row.uncertainty for row in rows), marked, approved)
 
     def show_comparison(self, active):
         """Show the chosen saved result alongside the active one."""
@@ -171,16 +152,24 @@ class DimensionsPane(QWidget):
         self.heading.setWordWrap(True)
         toolbar = QHBoxLayout()
         toolbar.addWidget(self.heading, 1)
-        self.export = QPushButton("Export…")
+        self.export = QPushButton("Export geometry…")
+        self.export.setToolTip("Mark the quantities to write in the 3D view or the export column.")
+        self.aligned = QCheckBox("Also write aligned-frame coordinates")
+        toolbar.addWidget(self.aligned)
         self.export.setEnabled(False)
         toolbar.addWidget(self.export)
         layout.addLayout(toolbar)
+        follow_button_colours(self, writes=(self.export,))
         self.table = AssemblyTable()
         layout.addWidget(self.table, 1)
 
-    def present(self, record, rows):
+    def present(self, record, rows, marked=(), approved=()):
         """Show only the measured distances and angles."""
         dimensions = [row for row in rows if row.measurement]
-        self.table.fill(dimensions, any("assumed_error" in row.uncertainty for row in dimensions))
+        self.table.fill(dimensions, any("assumed_error" in row.uncertainty for row in dimensions), marked, approved)
         self.heading.setText("Measured distances and angles" if dimensions else "Choose a measurement in Build.")
-        self.export.setEnabled(any(row.measurement or row.geometry is not None for row in rows))
+        self.export.setEnabled(bool(marked) and record is not None and record.is_current)
+        aligned = bool(record is not None and record.body["assembly"].get("aligned"))
+        self.aligned.setEnabled(aligned)
+        if not aligned:
+            self.aligned.setChecked(False)

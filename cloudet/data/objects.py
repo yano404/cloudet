@@ -154,6 +154,13 @@ class Objects:
         self._edit("rename face", fid, f.name, name, at)
         f.name = name
 
+    def delete_face(self, fid: str, *, at: str | None = None) -> None:
+        """Remove the selected face and its assignments from the catalogue."""
+        face, owner = self.face(fid), self.owner(fid)
+        (owner.faces if owner is not None else self.unassigned).remove(face)
+        self.proposals = [proposal for proposal in self.proposals if proposal.get("face") != fid]
+        self._edit("delete face", fid, face.name, None, at)
+
     def move_face(self, fid: str, oid: str | None, *, at: str | None = None) -> None:
         """Face ``fid`` to object ``oid`` (None: unassigned)."""
         f, src = self.face(fid), self.owner(fid)

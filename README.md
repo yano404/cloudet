@@ -35,7 +35,7 @@ cloudet convert scan_1.txt scan_2.txt -o clouds/
 cloudet register project --adjust-only
 cloudet measure faces project
 cloudet measure build project
-cloudet measure export project dimensions.json
+cloudet measure export project geometry.json
 ```
 
 The registration example uses saved overlaps. The measurement commands use the faces assigned in the project. For a recipe with explicit face IDs, see [sample recipes](examples/recipes/). For other commands and options, see the [CLI reference](docs/guide/cli.md).

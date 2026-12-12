@@ -76,7 +76,9 @@ def _geometry_row(identity, result, kind, relative_to):
         geometry = {"xyz_mm": result["xyz"]}
         unit, components, sigma_units = "mm", (0, 1, 2), ("µm", "µm", "µm")
         values = tuple(result["xyz"])
-    return AssemblyRow(identity, identity, kind, tuple(result.get("parents", ())), values, unit,
+    parents = result.get("parents", ())
+    sources = (parents,) if isinstance(parents, str) else tuple(parents)
+    return AssemblyRow(identity, identity, kind, sources, values, unit,
                        _geometry_errors(kind, result, components), sigma_units, relative_to, geometry=geometry)
 
 
@@ -93,7 +95,7 @@ def _measurement_row(result, *, name=None, sources=None, nominal=False):
 
 def _centre_geometry_labels(shortcut):
     names = {}
-    suffixes = {"near": "near point", "far": "far point", "axis": "axis", "nominal": "nominal face"}
+    suffixes = {"near": "near point", "far": "far point", "axis": "axis", "nominal": "nominal face", "midplane": "mid-plane"}
     for axis in shortcut["axes"]:
         label = f"{shortcut['object']} {axis['axis']}"
         for identity in axis.get("operations", ()):
@@ -104,18 +106,19 @@ def _centre_geometry_labels(shortcut):
 
 
 def _centre_rows(shortcut, points, measures, frame):
-    hidden = set()
+    hidden = set(shortcut.get("operations", ())) - {shortcut.get("center")}
     rows = []
+    has_centre = shortcut.get("center") in points
     for axis in shortcut["axes"]:
         letter = axis["axis"]
         quantity = f"{shortcut['object']} centre {letter}"
         origin = tuple(axis["from"])
         point = points.get(axis.get("center"))
         nominal = "nominal_offset_mm" in axis
-        if point is None:
+        if not has_centre and point is None:
             rows.append(AssemblyRow(axis.get("center", quantity), quantity, "centre", origin, (), "mm", {}, ("µm",),
                                     frame, warning=axis.get("reason", "opposite face geometry unavailable")))
-        else:
+        elif not has_centre:
             component = "xyz".index(letter)
             rows.append(AssemblyRow(axis["center"], quantity, "centre", origin, (point["xyz"][component],), "mm",
                                     _scalar_errors(point, MICROMETRES_PER_MILLIMETRE, component), ("µm",), frame,
@@ -125,7 +128,7 @@ def _centre_rows(shortcut, points, measures, frame):
         if size is not None:
             hidden.add(size["id"])
             rows.append(_measurement_row(size, name=f"{shortcut['object']} width {letter}", sources=origin, nominal=nominal))
-        hidden.update(axis.get("operations", ()))
+        hidden.update(identity for identity in axis.get("operations", ()) if not identity.endswith(":axis"))
     return rows, hidden
 
 
@@ -140,8 +143,15 @@ def assembly_rows(record, *, include_helpers=False):
     rows = []
     hidden = set()
     names = {}
+    for alias, spec in recipe.get("faces", {}).items():
+        face = record.body["faces"].get(spec.get("face_id"))
+        if face is not None:
+            owner = face.get("object")
+            names[alias] = f"{owner} › {face['name']}" if owner else face["name"]
     for shortcut in recipe.get("centre_sizes", {}).values():
         names.update(_centre_geometry_labels(shortcut))
+        if "center" in shortcut:
+            names[shortcut["center"]] = f"{shortcut['object']} centre"
         centres, used = _centre_rows(shortcut, assembly["points"], estimates, frame)
         rows.extend(centres)
         hidden.update(used)
