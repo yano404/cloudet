@@ -65,29 +65,14 @@ def _width(record):
     return record.body["assembly"]["measurements"][0]["value"]
 
 
-def test_switching_adjustments_remeasures_the_width(measured, qtbot):
-    window, root, _ = measured
-    before = _width(load_active_survey(root))
-
-    _select(window, qtbot, "s0002", "second")
-
-    assert _width(load_active_survey(root)) == pytest.approx(before + 1, abs=1e-5)
-
-
-def test_switching_keeps_the_previous_result(measured, qtbot):
-    window, _, saved = measured
-    original = saved.read_bytes()
-
-    _select(window, qtbot, "s0002", "second")
-
-    assert saved.read_bytes() == original
-
-
 def test_returning_to_the_same_adjustment_recovers_the_same_value(measured, qtbot):
     window, root, _ = measured
     original = _width(load_active_survey(root))
     data = measured[2].read_bytes()
     _select(window, qtbot, "s0002", "second")
+    assert _width(load_active_survey(root)) == pytest.approx(original + 1, abs=1e-5)
+    assert measured[2].read_bytes() == data
+
     _select(window, qtbot, "s0001", "first")
 
     assert _width(load_active_survey(root)) == original

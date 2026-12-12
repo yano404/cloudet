@@ -160,19 +160,12 @@ def test_parse_without_header_reads_every_column_in_order():
     assert (o.use, o.sigma_mm, o.note, o.kind) == (True, None, "", "cone")
 
 
-@pytest.mark.parametrize("text,msg", [
-    ("s1,T1,1,2,3,yes,0.1,n,cone,extra\n", r"row 1: value\(s\) 'extra' in no known column.*without a header"),
-    ("scan,marker,x,y,z,residual\ns,m,1,2,3,0.1\n", "header column.*not understood: residual"),
-    ("scan,marker,x,y,z\ns,m,1,2,3,0.1\n", r"row 2: value\(s\) '0.1' in no known column.*header"),
-])
-def test_parse_never_drops_a_value_silently(text, msg):
-    with pytest.raises(ValueError, match=msg):
-        parse_markers_text(text)
-
-
 @pytest.mark.parametrize(
     "text,msg",
     [
+        ("s1,T1,1,2,3,yes,0.1,n,cone,extra\n", r"row 1: value\(s\) 'extra' in no known column.*without a header"),
+        ("scan,marker,x,y,z,residual\ns,m,1,2,3,0.1\n", "header column.*not understood: residual"),
+        ("scan,marker,x,y,z\ns,m,1,2,3,0.1\n", r"row 2: value\(s\) '0.1' in no known column.*header"),
         ("", "no data rows"),
         ("# only comments\n", "no data rows"),
         ("scan,marker,x,y\ns,m,1,2\n", "missing column.*z"),
@@ -185,7 +178,7 @@ def test_parse_never_drops_a_value_silently(text, msg):
         ("scan,marker,x,y,z,use\ns,m,1,2,3,maybe\n", "row 2.*yes/no"),
     ],
 )
-def test_parse_errors_name_the_row(text, msg):
+def test_invalid_rows_report_the_reason(text, msg):
     with pytest.raises(ValueError, match=msg):
         parse_markers_text(text)
 

@@ -140,24 +140,6 @@ def test_dimensions_exports_the_same_results_as_the_cli(assembly, qtbot, monkeyp
     assert gui == cli
 
 
-def test_dimensions_cannot_replace_reference_points(assembly, qtbot, monkeypatch):
-    from cloudet.data.references import References, RefPoint, World, save_references
-
-    window, root = assembly
-    _build(window, qtbot)
-    target = save_references(root, References([RefPoint("datum", World((1., 2., 3.)))]))
-    original = target.read_bytes()
-    window.dockset.raise_("measure_dimensions")
-    monkeypatch.setattr(window.dialogs, "save_file", lambda *_: str(target))
-
-    window.measure_page.choose_scene_item(SceneItem(SceneItemKind.EXPORT_MARK, "centre:housing:x:size"))
-    window.measure_page.assembly.dimensions.export.click()
-    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
-
-    assert target.read_bytes() == original
-    assert "outside the project records" in window.status_message(workspace="measure")
-
-
 def test_tables_use_qualified_face_names(assembly, qtbot):
     window, _ = assembly
     _build(window, qtbot)

@@ -65,12 +65,20 @@ def link_stroke(window):
     return next(line for line in window.placed_view.content.strokes if line.key == ("pair", "P1"))
 
 
-def test_long_line_is_drawn_in_the_saved_alignment(face_view):
+def test_pair_distance_agrees_across_the_scene_and_catalogue(face_view):
     window, browser = face_view
+    stroke = link_stroke(window)
+    distance = np.linalg.norm(stroke.points[1] - stroke.points[0])
 
-    assert link_stroke(window).colour == LONG_LINK_COLOUR
-    assert np.linalg.norm(np.diff(link_stroke(window).points, axis=0)) == pytest.approx(2.84)
-    assert browser.items["face", "front"].text(1) == "1 pair · max 2.84 mm"
+    assert stroke.colour == LONG_LINK_COLOUR
+    assert distance == pytest.approx(2.84)
+    assert browser.items["face", "front"].text(1) == f"1 pair · max {distance:.2f} mm"
+    photo = browser.items["photo", "P1", "S1"]
+    assert f"{distance:.2f} mm" in photo.toolTip(0)
+
+    browser.tree.setCurrentItem(photo)
+
+    assert f"{distance:.2f} mm" in window.register_panes.card.text()
 
 
 def click(window, kind, name):
@@ -166,14 +174,6 @@ def test_excluding_a_pair_asks_for_a_reason(face_view, monkeypatch):
 
 
 
-def test_the_tree_reports_the_distance_drawn_in_the_active_frame(face_view):
-    window, browser = face_view
-    photo = browser.items["photo", "P1", "S1"]
-    drawn = np.linalg.norm(np.diff(link_stroke(window).points, axis=0))
-
-    assert f"{drawn:.2f} mm" in photo.toolTip(0)
-
-
 def test_a_photo_point_left_out_of_adjust_can_still_be_selected(face_view):
     window, browser = face_view
     key = ObjectTarget(ObjectTargetKind.PHOTO, "P2")
@@ -203,14 +203,6 @@ def test_check_feedback_survives_a_replaced_objects_read(qtbot, face_view):
                     timeout=5_000)
 
     assert not window.register_panes.precheck.stale()
-
-
-def test_the_photo_card_reports_the_current_distance(face_view):
-    window, browser = face_view
-
-    browser.tree.setCurrentItem(browser.items["photo", "P1", "S1"])
-
-    assert "2.84 mm" in window.register_panes.card.text()
 
 
 def test_matching_runs_off_the_window_thread(qtbot, face_view, monkeypatch):

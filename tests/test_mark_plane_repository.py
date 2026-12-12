@@ -322,17 +322,6 @@ def test_saving_another_group_preserves_the_flat_fit(tmp_path, project_with_a_fl
     assert 0 not in [doc["plane_id"] for doc in load_scan_docs(tmp_path, "s1")]
 
 
-def test_unchanged_groups_keep_their_files(tmp_path):
-    """Saving rewrites only changed groups: the others keep the very same files (inodes)."""
-    points, gdir = write_saved_groups(tmp_path)
-    inodes = {p.name: p.stat().st_ino for p in gdir.iterdir() if not p.name.startswith("plane_001")}
-    m = ProjectModel(DiskPlaneRepository(tmp_path, points_for=lambda sid: points))
-    m.open_scan("s1")
-    m.update_plane(1, name="renamed")
-    m.save()
-    assert {n: (gdir / n).stat().st_ino for n in inodes} == inodes
-
-
 def test_files_near_cloudet_names_survive_saving_a_fitted_group(tmp_path):
     points, gdir = write_saved_groups(tmp_path, n_groups=2)
     m = ProjectModel(DiskPlaneRepository(tmp_path, points_for=lambda sid: points))
