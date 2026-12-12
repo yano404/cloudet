@@ -234,7 +234,7 @@ def rim_fit_from_detect(group_points: np.ndarray, plane, center, diameter_mm: fl
     n = np.asarray(plane.normal, dtype=np.float64)
     d = np.asarray(cir_res.circle.center, dtype=np.float64) - np.asarray(center, dtype=np.float64)
     moved = float(np.linalg.norm(d - (d @ n) * n))
-    if not moved <= max_move_mm:
+    if moved > max_move_mm:
         return RimRefit(None, moved, f"the rim fit moved {moved:.2f} mm from Detect's centre "
                                      f"(more than {max_move_mm:g} mm: it did not hold to this sticker's edge)")
     entry = rim_circle_entry(cir_res, group_points, sel, plane_index=plane_index, how="rim_detect",
@@ -255,7 +255,7 @@ def _finish_saved_rim(circle, points, group_indices, plane_index, plane, how, fe
     except ValueError as error:
         return {"dot": measure_marker_point(circle, points),
                 "rim_finish": {"failed": f"no narrow-band rim fit ({error})", "moved_mm": None}}
-    if moved > max_move_mm:
+    if not moved <= max_move_mm:
         return {
             "dot": measure_marker_point(circle, points),
             "rim_finish": {

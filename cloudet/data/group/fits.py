@@ -78,14 +78,15 @@ def _group_index_lookup(group_indices):
     """Build a lazy lookup of source indices in a group, using the last repeated row."""
     indices = np.asarray(group_indices, dtype=np.int64)
     sorter = None
+    ordered = None
 
     def local_of(source):
-        nonlocal sorter
-        if sorter is None:
+        nonlocal sorter, ordered
+        if ordered is None:
             # Picks and merges usually already store ascending point indices.
             ascending = len(indices) < 2 or bool(np.all(indices[1:] > indices[:-1]))
             sorter = slice(None) if ascending else np.argsort(indices, kind="stable")
-        ordered = indices[sorter]
+            ordered = indices[sorter]
         positions = np.searchsorted(ordered, source, side="right") - 1
         if len(source) and (positions.min() < 0 or not np.array_equal(ordered[np.maximum(positions, 0)], source)):
             return None

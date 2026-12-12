@@ -93,18 +93,18 @@ def groups_without_generation_names(tmp_path):
     gdir = tmp_path / "scans" / "s1" / "groups"
     write_ungenerated_group(gdir, 0, np.arange(10), circle_inliers=np.arange(4))
     write_ungenerated_group(gdir, 1, np.arange(10, 20))
-    return gdir, open_saved_scan(tmp_path)
+    inodes = {item.name: item.stat().st_ino for item in gdir.iterdir() if item.name.startswith("group_001")}
+    return gdir, open_saved_scan(tmp_path), inodes
 
 
 def test_old_group_names_keep_the_inliers(groups_without_generation_names):
-    _, m = groups_without_generation_names
+    _, m, _ = groups_without_generation_names
     assert m.doc().ids == (0, 1)
     np.testing.assert_array_equal(m.doc().group(0).fit["circles"][0]["inlier_source"], np.arange(4))
 
 
 def test_saving_upgrades_only_the_edited_group(groups_without_generation_names):
-    gdir, m = groups_without_generation_names
-    inodes = {p.name: p.stat().st_ino for p in gdir.iterdir() if p.name.startswith("group_001")}
+    gdir, m, inodes = groups_without_generation_names
     m.update_group(0, name="renamed")
     m.save()
     assert group_record(gdir, 0)["ply_file"] == "group_000_s1.ply"

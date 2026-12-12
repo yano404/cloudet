@@ -305,8 +305,8 @@ def test_retrying_save_keeps_only_the_new_pick_generation(tmp_path, interrupted_
                                   np.union1d(np.arange(500, 503), np.arange(20, 30)))
 
 
-def test_loading_refuses_a_changed_region_file(tmp_path, edited_regions):
-    objs, _ = edited_regions
+def test_loading_refuses_a_changed_region_file(tmp_path, interrupted_regions):
+    objs, _ = interrupted_regions
     save_objects(tmp_path, objs)
     f = next((tmp_path / "objects" / "picks").glob("*.npy"))
     np.save(f, np.arange(3))

@@ -322,9 +322,10 @@ def test_cancelling_during_hashing_leaves_no_index(tmp_path, cloud_with_abandone
 def rebuilt_blocks(tmp_path, cloud_with_abandoned_blocks):
     from cloudet.data.block_cache import build_blocks
 
-    path, d = cloud_with_abandoned_blocks
-    b = build_blocks(tmp_path, "s", path)
-    return path, d, b
+    path, directory = cloud_with_abandoned_blocks
+    build_blocks(tmp_path, "s", path, should_stop=lambda: True)
+    blocks = build_blocks(tmp_path, "s", path)
+    return path, directory, blocks
 
 
 def test_block_rebuild_removes_abandoned_cache_files(rebuilt_blocks):
