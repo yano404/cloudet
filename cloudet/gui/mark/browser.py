@@ -306,14 +306,14 @@ class Browser:
         toolbar.addWidget(self.fit_all_btn, 0, 1)
         self.merge_btn = QPushButton("Merge")
         self.merge_btn.setObjectName("secondaryBtn")
-        self.merge_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.merge_selected, workspace="mark"))
+        self.merge_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.edits.merge_selected, workspace="mark"))
         toolbar.addWidget(self.merge_btn, 0, 2)
         self.delete_btn = QPushButton("Delete")
         self.delete_btn.setObjectName("dangerBtn")
         self.delete_btn.setToolTip(
             "Delete the selected planes. Backspace does the same. Double-click a name to rename it."
         )
-        self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.delete_active_selection, workspace="mark"))
+        self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.edits.delete_active_selection, workspace="mark"))
         toolbar.addWidget(self.delete_btn, 0, 3)
         layout.addLayout(toolbar)
         layout.addWidget(self.page.merge_preview.label)

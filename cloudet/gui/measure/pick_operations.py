@@ -84,7 +84,7 @@ class PickOperations:
         destination = self.page.selected_face
         if destination is None:
             raise UserError("Select a face in the Objects tree or make a New face before pressing P.")
-        objects_version = self.page.require_object_listing() if not replace_depth else None
+        objects_version = self.page.catalogue.require_version() if not replace_depth else None
         hidden = tuple(scan for scan in self.page.survey_poses() if scan not in display)
         survey_poses = self.page.survey_poses()
         poses = {scan: survey_poses[scan] for scan in display}

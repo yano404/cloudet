@@ -13,7 +13,11 @@ from cloudet.gui.common.object_dialogs import ask_text
 
 
 class ObjectActions:
-    """Collect the requested edit and hand it to the project's write functions."""
+    """Run the Objects Browser's explicit catalogue and matching commands."""
+
+    def __init__(self, tab):
+        self.tab = tab
+        self.window = tab.window
 
     def edit(self, op: str, target, value=None) -> None:
         self.window.files.require_editable()
@@ -26,16 +30,7 @@ class ObjectActions:
             raise UserError(f"{op}: {e}") from e
         self.window.status(f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)", workspace="register")
         self.window.catalogue_edits.remember(op.capitalize(), root, undo)
-        self.publish_object_edit(objects)
-
-    def update_create_button(self) -> None:
-        for button in self.edit_buttons:
-            button.setEnabled(not self.window.files.read_only)
-        settings = self.window.project_state.view.settings
-        enabled = settings is not None and settings.name_rules.configured
-        self.create_btn.setEnabled(enabled and not self.window.files.read_only)
-        self.create_btn.setToolTip("Preview additions from the project's naming rules." if enabled else
-                                   "No name rules yet: Name rules… first.")
+        self.tab.publish_object_edit(objects)
 
     def create(self) -> None:
         self.window.files.require_editable()
@@ -68,9 +63,9 @@ class ObjectActions:
             return
         self.window.edit_history.record(UndoRecord(
             "Match to stickers", root, restore,
-            lambda _result, _workspace: self.after_stickers_saved("Sticker matching undone."),
+            lambda _result, _workspace: self.tab.after_stickers_saved("Sticker matching undone."),
         ))
-        self.after_stickers_saved(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
+        self.tab.after_stickers_saved(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
                                f"{len(result.unmatched_photo)} without a counterpart · Undo")
 
 

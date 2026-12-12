@@ -194,7 +194,7 @@ def test_current_solution_heading_names_the_previous_one(measured, qtbot):
 
 
 def test_new_findings_open_inspect_for_the_selected_solution(measured, qtbot, monkeypatch):
-    from cloudet.gui.measure import inspection_operations
+    from cloudet.gui.measure import inspection_view
     from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
 
     window, _, _ = measured
@@ -205,7 +205,7 @@ def test_new_findings_open_inspect_for_the_selected_solution(measured, qtbot, mo
     def inspect(_root, record, *_args, **_kwargs):
         return InspectionResult((issue,)) if record.solution.identity == "second" else InspectionResult()
 
-    monkeypatch.setattr(inspection_operations, "inspect_faces", inspect)
+    monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
     _select(window, qtbot, "s0002", "second")
 
     qtbot.waitUntil(lambda: page.stage is MeasureStage.INSPECT)

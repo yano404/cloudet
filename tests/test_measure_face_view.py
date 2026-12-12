@@ -176,7 +176,7 @@ def test_zero_removes_a_position_assumption(fitted, qtbot, monkeypatch):
     monkeypatch.setattr(window.dialogs, "run", reply)
     button = window.measure_page.faces.card.assume
     for _ in range(2):
-        qtbot.waitUntil(lambda: window.measure_page.object_reads.worker is None)
+        qtbot.waitUntil(lambda: window.measure_page.catalogue.objects.worker is None)
         button.click()
         qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
@@ -344,7 +344,7 @@ def inspected_region(fitted, qtbot):
     page = window.measure_page
     page.choose_stage(MeasureStage.INSPECT)
     qtbot.waitUntil(lambda: page.faces.map is not None and page.inspection.ready)
-    qtbot.waitUntil(lambda: page.object_reads.worker is None)
+    qtbot.waitUntil(lambda: page.catalogue.objects.worker is None)
     view = page.faces.residuals
     view.select_region(-200., 0., -200., 200.)
     view.fit_region.click()
@@ -361,7 +361,7 @@ def test_fitting_a_marked_region_keeps_the_face_id(inspected_region):
 
 def test_undo_restores_the_fit_scope(inspected_region, qtbot):
     root, page = inspected_region
-    qtbot.waitUntil(lambda: page.object_reads.worker is None and page.faces.residuals.undo.isEnabled())
+    qtbot.waitUntil(lambda: page.catalogue.objects.worker is None and page.faces.residuals.undo.isEnabled())
     page.faces.residuals.undo.click()
     qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
 

@@ -21,7 +21,7 @@ def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_f
     host = window.mark_page
     recording = host.sticker_recording
     gid = save_sticker(window)
-    host.browser.plane_tree.delete_circles([(gid, 0)])
+    host.browser.plane_tree.edits.delete_circles([(gid, 0)])
     export = sticker_export.export_markers
     prompts = []
 
@@ -83,7 +83,7 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: QMessageBox.Ok)
     host.window().project_state.mark.discard("scan_1")
     assert broken_id in host.window().project_state.mark.doc("scan_1").unreadable
-    host.browser.plane_tree.delete_circles([(gid, 0)])
+    host.browser.plane_tree.edits.delete_circles([(gid, 0)])
     monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QMessageBox.Save)
 
     window.actions.raise_errors = False
@@ -120,7 +120,7 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
-    host.browser.plane_tree.delete_circles([(gid, 0)])
+    host.browser.plane_tree.edits.delete_circles([(gid, 0)])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
@@ -171,7 +171,7 @@ def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_ex
     host = window.mark_page
     gid = save_sticker(window)
     assert len(host.edits.planes) == 1
-    host.browser.plane_tree.delete_planes([gid])
+    host.browser.plane_tree.edits.delete_planes([gid])
 
     def fail_export(*args, **kwargs):
         raise PermissionError("registration not writable")
@@ -198,7 +198,7 @@ def closing_with_a_deleted_sticker(mark_window, monkeypatch):
     window = mark_window
     page = window.mark_page
     plane_id = save_sticker(window)
-    page.browser.plane_tree.delete_circles([(plane_id, 0)])
+    page.browser.plane_tree.edits.delete_circles([(plane_id, 0)])
     decisions = iter((QMessageBox.Cancel, QMessageBox.Save))
     monkeypatch.setattr(window.dialogs, "run", lambda box: next(decisions))
     return window, plane_id

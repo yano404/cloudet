@@ -80,7 +80,7 @@ def test_move_uses_the_selected_face_id(qtbot, colliding_face_names, monkeypatch
         window.set_workspace("measure")
         measure = window.measure_page
         wait_for_result(qtbot, lambda: ("face", "loose_end") in measure.browser.items
-                        and measure.object_reads.worker is None)
+                        and measure.catalogue.objects.worker is None)
         measure.browser.tree.setCurrentItem(measure.browser.items["photogrammetry", "top"])
 
         measure.browser.move.click()
@@ -162,7 +162,7 @@ def test_visibility_is_shared_with_register(qtbot, project):
 
 def test_leaving_discards_an_object_listing(project, qtbot, monkeypatch):
     from cloudet.data.object_storage import load_object_listing
-    from cloudet.gui.measure import page as measure_page
+    from cloudet.gui.measure import catalogue_loading
 
     started, release = Event(), Event()
 
@@ -172,7 +172,7 @@ def test_leaving_discards_an_object_listing(project, qtbot, monkeypatch):
         assert release.wait(timeout=10)
         return objects
 
-    monkeypatch.setattr(measure_page, "load_object_listing", paused_read)
+    monkeypatch.setattr(catalogue_loading, "load_object_listing", paused_read)
     with open_window(qtbot, project) as window:
         try:
             window.set_workspace("measure")
@@ -181,7 +181,7 @@ def test_leaving_discards_an_object_listing(project, qtbot, monkeypatch):
         finally:
             release.set()
         page = window.measure_page
-        qtbot.waitUntil(lambda: page.object_reads.worker is None)
+        qtbot.waitUntil(lambda: page.catalogue.objects.worker is None)
 
         assert ("face", "top") not in page.browser.items
 
@@ -203,9 +203,9 @@ def test_unreadable_pick_keeps_the_browser_notice(project, qtbot):
 
 
 def test_a_return_to_measure_checks_attachments_again(project, qtbot, monkeypatch):
-    from cloudet.gui.measure import page as measure_page
+    from cloudet.gui.measure import catalogue_loading
 
-    validate = measure_page.validate_object_attachments
+    validate = catalogue_loading.validate_object_attachments
     started, release = Event(), Event()
     calls = []
 
@@ -216,7 +216,7 @@ def test_a_return_to_measure_checks_attachments_again(project, qtbot, monkeypatc
             assert release.wait(timeout=10)
         validate(root, cancelled=cancelled)
 
-    monkeypatch.setattr(measure_page, "validate_object_attachments", validate_after_switch)
+    monkeypatch.setattr(catalogue_loading, "validate_object_attachments", validate_after_switch)
     with open_window(qtbot, project) as window:
         try:
             window.set_workspace("measure")
@@ -229,14 +229,14 @@ def test_a_return_to_measure_checks_attachments_again(project, qtbot, monkeypatc
 
 
 def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtbot, monkeypatch):
-    from cloudet.gui.measure import page as measure_page
+    from cloudet.gui.measure import catalogue_loading
 
     window = measuring
     page = window.measure_page
     page.browser.tree.setCurrentItem(page.browser.items["photogrammetry", "top"])
     window.set_workspace("register")
-    window.register_panes.objects_tab.edit("move photo", "P1", "side")
-    read_objects = measure_page.load_object_listing
+    window.register_panes.objects_tab.actions.edit("move photo", "P1", "side")
+    read_objects = catalogue_loading.load_object_listing
     started, release = Event(), Event()
 
     def paused_read(root):
@@ -244,7 +244,7 @@ def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtb
         assert release.wait(timeout=10)
         return read_objects(root)
 
-    monkeypatch.setattr(measure_page, "load_object_listing", paused_read)
+    monkeypatch.setattr(catalogue_loading, "load_object_listing", paused_read)
     try:
         window.set_workspace("measure")
         qtbot.waitUntil(started.is_set)

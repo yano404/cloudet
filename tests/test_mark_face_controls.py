@@ -198,7 +198,7 @@ def test_editing_a_marker_changes_its_own_name(qtbot, marker_with_an_export_name
 def test_removing_a_circle_updates_the_face_table(face_with_named_markers):
     host, plane_id = face_with_named_markers
     table = host.face.face_markers
-    host.browser.plane_tree.delete_circles([(plane_id, 0)])
+    host.browser.plane_tree.edits.delete_circles([(plane_id, 0)])
     assert {table.item(row, 1).text() for row in range(table.rowCount())} == {"High", "Missing"}
 
 
@@ -310,7 +310,7 @@ def test_edit_menu_skips_the_region_fit_of_a_deleted_plane(qtbot, mark_window, f
     wait_for_result(qtbot, lambda: not mark_window.job_queue.sequence.busy)
     assert "selection_refit" in face.active_plane_entry()["reasons"]
 
-    page.browser.plane_tree.delete_planes([fitted])
+    page.browser.plane_tree.edits.delete_planes([fitted])
     mark_window.edit_history.action.trigger()
 
     assert model.plane(other).name == "Side"

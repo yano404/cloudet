@@ -10,7 +10,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose
 from cloudet.gui.measure.face_card import FaceCard
 from cloudet.gui.measure.face_review import FaceReview
-from cloudet.gui.measure.inspection_operations import InspectionTarget
+from cloudet.gui.measure.inspection_view import InspectionTarget
 from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_history import assembly_names
@@ -32,7 +32,7 @@ class FaceDetails:
         self.project = window.project_state
         self.card = FaceCard()
         self.residuals = ResidualView()
-        self.review = FaceReview(window, lambda choice: self.page.inspection.source_actions(self.map_target, choice))
+        self.review = FaceReview(window, lambda choice: self.page.inspection.edits.source_actions(self.map_target, choice))
         self.record = None
         self.retained = None
         self.map = self.map_target = None
@@ -42,9 +42,9 @@ class FaceDetails:
         self.card.assume.clicked.connect(lambda: window.guard(self.assume_error, workspace="measure"))
         self.review.selection_changed.connect(self._highlight_review)
         self.residuals.fit_requested.connect(
-            lambda bounds: window.guard(lambda: self.page.inspection.fit_region(self.map_target, bounds), workspace="measure"))
+            lambda bounds: window.guard(lambda: self.page.inspection.edits.fit_region(self.map_target, bounds), workspace="measure"))
         self.residuals.undo_requested.connect(
-            lambda: window.guard(lambda: self.page.inspection.undo_region(self.map_target), workspace="measure"))
+            lambda: window.guard(lambda: self.page.inspection.edits.undo_region(self.map_target), workspace="measure"))
         queue = window.job_queue
         self.record_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _job: load_active_survey(request.selection[0]),
@@ -249,7 +249,7 @@ class FaceDetails:
             self.map = worker.result.residuals
             self.map_target = InspectionTarget(identity, record)
             self.residuals.present(choice.face_title, self.map, can_edit=not self.window.files.read_only,
-                                   undo_available=self.page.inspection.can_undo_region(identity))
+                                   undo_available=self.page.inspection.edits.can_undo_region(identity))
             self.review.present(choice.face_title, identity, worker.result.review)
 
     def _highlight_review(self, *_):
@@ -261,7 +261,7 @@ class FaceDetails:
         if choice is None or choice.face is None:
             return
         self.window.files.require_editable()
-        objects_version = self.page.require_object_listing()
+        objects_version = self.page.catalogue.require_version()
         face, title = choice.face, choice.face_title
         dialog = QInputDialog(self.window)
         dialog.setWindowTitle("Assume an error")

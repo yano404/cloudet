@@ -165,7 +165,7 @@ class MarkPage(QWidget):
         keys.add("mark", {
             "Ctrl+S": lambda: self.window().guard(self.browser.plane_actions.save_all_planes, workspace="mark"),
             "F": lambda: self.window().guard(self.browser.plane_actions.fit_active_plane, workspace="mark"),
-            "Backspace": lambda: self.window().guard(self.browser.plane_tree.delete_active_selection, workspace="mark"),
+            "Backspace": lambda: self.window().guard(self.browser.plane_tree.edits.delete_active_selection, workspace="mark"),
             "M": self.browser.append_cb.toggle,
             "V": self.browser.solo_cb.toggle,
         })

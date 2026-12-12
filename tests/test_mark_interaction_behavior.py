@@ -77,7 +77,7 @@ def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
     group = put_sticker(mark, points, name="RETRY_ME")
     mark.browser.save_all_btn.click()
     assert [entry.marker for entry in load_markers(root).observations] == ["RETRY_ME"]
-    mark.browser.plane_tree.delete_circles([(group, 0)])
+    mark.browser.plane_tree.edits.delete_circles([(group, 0)])
 
     def reject_export(*args, **kwargs):
         raise PermissionError("destination is not writable")
@@ -212,7 +212,7 @@ def test_export_previews_changes_before_writing_stickers(mark, project, monkeypa
     save_markers(root, MarkerSet([Observation("sample", "A1", (1.0, 2.0, 3.0), kind="cone")]))
     group = put_sticker(mark, points, name="Before")
     mark.browser.save_all_btn.click()
-    mark.browser.plane_tree.rename_circle("After", group, 0)
+    mark.browser.plane_tree.edits.rename_circle("After", group, 0)
     previews = []
 
     def confirm(dialog):

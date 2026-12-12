@@ -441,7 +441,7 @@ def test_from_the_vendor_file_to_the_objects_in_the_new_window_alone(window, tmp
     w.register_panes.inputs.read_photogrammetry_file(csv)
     save_settings(w.project_state.view.root, CloudetSettings(name_rules=sample_name_rules()))
     w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
-    w.register_panes.objects_tab.create()
+    w.register_panes.objects_tab.actions.create()
     dlg = w.name_rules.dialog
     assert isinstance(dlg, NameRulesDialog) and dlg.preview_table.rowCount()
     dlg.apply_button.click()

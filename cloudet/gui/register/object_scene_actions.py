@@ -2,29 +2,22 @@
 
 from functools import partial
 
-import numpy as np
 from PySide6.QtCore import QSignalBlocker
 
-from cloudet.data.files import project_writer
-from cloudet.data.object_storage import objects_path
-from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.gui.common.action_menu import action_menu
-from cloudet.gui.common.edit_history import UndoRecord
-from cloudet.gui.common.mark_assignment import face_title, mark_assignment_commands
-from cloudet.gui.common.object_dialogs import ask_text
+from cloudet.gui.common.mark_assignment import face_title
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.text import counted
 from cloudet.gui.common.tree_updates import reveal_tree_key
+from cloudet.gui.register.face_placement import FacePlacement
 from cloudet.gui.register.object_scene import (
     ObjectTargetKind, catalogue_scene,
 )
+from cloudet.gui.register.object_scene_edits import ObjectSceneEdits
 from cloudet.gui.register.sticker_pair_edits import StickerPairEdits
 from cloudet.gui.register.sticker_pair_scene import pair_scene, pair_view_bounds
 from cloudet.register.constants import FOCUS_HALF_MM
-from cloudet.register.object_edits import edit_objects, photo_owners
-from cloudet.register.object_tree import require_browser_inputs
-from cloudet.register.object_undo import reversible_object_edit
-from cloudet.register.photo_inclusion import exclude_points_and_pairs
+from cloudet.register.object_edits import photo_owners
 
 
 class ObjectSceneActions:
@@ -39,8 +32,9 @@ class ObjectSceneActions:
         self.photo_frame = False
         self.show_unassigned_pairs = False
         self.pair_photo = None
+        self.edits = ObjectSceneEdits(tab, lambda: self.photos.clear())
         self.pair_edits = StickerPairEdits(tab)
-        self.moving_face = None
+        self.face_moves = FacePlacement(tab, self.edits)
 
     def bind_keys(self):
         """Use Escape to cancel the armed face transfer."""
@@ -52,7 +46,7 @@ class ObjectSceneActions:
             self.pair_photo = None
         if self.browser is not None and self.browser.root != browser.root:
             self.photos.clear()
-            self.moving_face = None
+            self.face_moves.reset()
             self.photo_frame = False
             self.show_unassigned_pairs = False
         self.browser = browser
@@ -122,13 +116,13 @@ class ObjectSceneActions:
     def pick(self, target, _modifiers=None):
         """Select the exact indicated plane's face or one photogrammetry point."""
         if target.kind is ObjectTargetKind.STICKER:
-            if self.moving_face is None and self.pair_photo is not None:
+            if not self.face_moves.pending and self.pair_photo is not None:
                 self.pair_edits.link(self.browser, self.pair_photo, target.identity)
             return
         face = self._target_face(target)
-        if self.moving_face is not None:
+        if self.face_moves.pending:
             if face is not None:
-                self._move_face_to(face)
+                self.face_moves.complete(self.browser, face)
             return
         if target.kind is ObjectTargetKind.PHOTO:
             self._set_photos(self.photos ^ {target.identity}, clicked=target.identity)
@@ -137,7 +131,7 @@ class ObjectSceneActions:
 
     def select_photos(self, targets):
         """Highlight the photogrammetry points inside the completed rectangle."""
-        if self.moving_face is None:
+        if not self.face_moves.pending:
             self._set_photos({target.identity for target in targets})
 
     def show_photo(self, name=None):
@@ -189,21 +183,21 @@ class ObjectSceneActions:
     def context(self, target, position):
         """Present the applicable assignment commands beside the clicked plane."""
         if self.tab.reads.wanted is not None:
-            self._updating()
+            self.edits.show_updating()
             return
         face = self._target_face(target)
         commands = []
         if self.photos:
             commands.extend(self._photo_commands(face))
         elif face is not None:
-            commands.append(("Move this face to the object I click next", self._guard(partial(self._start_move, face))
+            commands.append(("Move this face to the object I click next", self._guard(lambda: self.face_moves.begin(self.browser, face))
                              if not self.window.files.read_only else None))
         if target.kind is ObjectTargetKind.PHOTO:
             commands.extend(self.pair_edits.commands(self.browser, target.identity))
         if target.kind is ObjectTargetKind.MARK:
             guide = next((guide for guide in self.browser.guides if guide.key == target.identity), None)
             if guide is not None:
-                commands.extend(self._mark_commands(guide))
+                commands.extend(self.edits.mark_commands(self.browser, self.face, guide))
         action_menu(self.window.view3d.plotter, position, commands)
 
     def _photo_commands(self, face):
@@ -218,13 +212,13 @@ class ObjectSceneActions:
         if len(owners) == 1:
             owner = owners.pop()
             title = objects.object(owner).name if owner is not None else "Unassigned"
-            edit = partial(self._new_face, self.browser, names, title)
+            edit = partial(self.edits.new_face, self.browser, names, title)
             commands.append((f"New face under {title} from these {len(names)} points…",
                              self._guard(edit) if not self.window.files.read_only else None))
         else:
             commands.append(("Select points from one object to create a face", None))
         if any(self.browser.photo.get(name).use for name in names):
-            exclude = partial(self._exclude_photo, self.browser, names)
+            exclude = partial(self.edits.exclude_photo, self.browser, names)
             matches = self.browser.matches
             paired = sum(pair.photo in names for pair in matches.used_pairs()) if matches is not None else 0
             label = "Leave them out of the adjustment"
@@ -234,113 +228,16 @@ class ObjectSceneActions:
                              self._guard(exclude) if not self.window.files.read_only else None))
         return commands
 
-    def _exclude_photo(self, browser, names):
-        self.window.files.require_editable()
-        root = browser.root
-        if root != self.window.project_state.view.root:
-            return
-        if self.tab.reads.wanted is not None:
-            self._updating()
-            return
-        selected = [name for name in names if browser.photo.get(name).use]
-        try:
-            with project_writer(root):
-                require_browser_inputs(browser)
-                version = dict(browser.versions)[photogrammetry_path(root)]
-                restore = exclude_points_and_pairs(root, selected, expected_version=version)
-        except (OSError, KeyError, ValueError) as error:
-            self.window.status(f"Points could not be left out. {error}", workspace="register")
-            return
-        if restore is not None:
-            self.window.edit_history.record(UndoRecord(
-                "Photogrammetry exclusion", root, restore,
-                lambda _result, _workspace: self.tab.after_stickers_saved(
-                    "Photogrammetry exclusion undone.", include_precheck=True),
-            ))
-        self.tab.after_stickers_saved(f"{counted(len(selected), 'point')} left out · Undo", include_precheck=True)
-
-    def _updating(self):
-        self.window.status("Updating… try again in a moment.", workspace="register")
-
-    def _new_face(self, browser, names, owner):
-        sources = {browser.objects.face_of_photo(name).id for name in names
-                   if browser.objects.face_of_photo(name) is not None}
-        counts = [f"{face_title(browser.objects, face)}: {len(set(browser.objects.face(face).photo) - set(names))} points remain"
-                  for face in sorted(sources)]
-        details = "\n".join([f"Move {len(names)} selected photogrammetry points.", *counts, "Face name"])
-        name = ask_text(self.window, f"New face under {owner}", details, write_button="Create")
-        if name and name.strip():
-            self._save_catalogue(browser, "New face", "new face from photo", names, name)
-
-    def new_empty_face(self, owner):
-        """Name an empty face directly in the object chosen in the Browser."""
-        self.window.files.require_editable()
-        browser = self.browser
-        name = browser.objects.object(owner).name
-        face = ask_text(self.window, f"New face under {name}", "Face name", write_button="Create")
-        if face and face.strip():
-            self._save_catalogue(browser, "New face", "new face", owner, face)
-
-    def _start_move(self, face):
-        self.moving_face = (self.browser, face)
-        self.window.status("Click a face of the destination object, or press Esc to cancel.", workspace="register")
-
     def cancel_move(self):
         """Return to ordinary selection without writing."""
-        if self.moving_face is not None:
-            self.moving_face = None
-            self.window.status("Face move cancelled.", workspace="register")
-        elif self.pair_photo is not None:
+        if not self.face_moves.cancel() and self.pair_photo is not None:
             self.pair_photo = None
             self.show(self.face, unassigned=self.show_unassigned_pairs)
             self.window.status("Sticker pairing cancelled.", workspace="register")
 
-    def _move_face_to(self, destination):
-        browser, face = self.moving_face
-        if self.tab.reads.wanted is not None:
-            self._updating()
-            return
-        if browser is not self.browser:
-            self.cancel_move()
-            self.window.status("The object scene changed. Choose the face to move again.", workspace="register")
-            return
-        objects = self.browser.objects
-        owner = objects.owner(destination)
-        if objects.owner(face) == owner:
-            self.window.status("Choose a face of another object.", workspace="register")
-            return
-        name = objects.face(face).name
-        if objects.face_name_taken(name, owner):
-            label = owner.name if owner is not None else "Unassigned"
-            self.window.status(f"{label} already has a face named {name}. Choose another object.", workspace="register")
-            return
-        self.moving_face = None
-        self._save_catalogue(browser, "Face move", "move face", face, owner.id if owner is not None else None)
-
     def _catalogue_command(self, label, operation, target, value):
-        edit = partial(self._save_catalogue, self.browser, label, operation, target, value)
+        edit = partial(self.edits.save_catalogue, self.browser, label, operation, target, value)
         return self._guard(edit) if not self.window.files.read_only else None
-
-    def _save_catalogue(self, browser, label, operation, target, value):
-        root = browser.root
-        if root != self.window.project_state.view.root:
-            return
-        version = dict(browser.versions)[objects_path(root)]
-        if self.save(browser, label, partial(edit_objects, root, operation, target, value, expected_version=version)):
-            self.photos.clear()
-
-    def _mark_commands(self, guide):
-        browser = self.browser
-        linked = browser.mark_links.get(guide.key)
-        face = self.face
-        if linked is None and face is not None:
-            photos = browser.objects.face(face).photo
-            points = [browser.placed_photo[name] for name in photos if name in browser.placed_photo]
-            if points:
-                distance = float(np.median(guide.plane.distances(points)))
-                title = face_title(browser.objects, face)
-                self.window.status(f"{guide.scan} · {distance:.3g} mm from {title} photogrammetry.", workspace="register")
-        return mark_assignment_commands(self.window, guide, face, linked, browser.objects, partial(self._edit_mark, browser))
 
     def _select_face(self, identity):
         with QSignalBlocker(self.tab.tree):
@@ -350,31 +247,3 @@ class ObjectSceneActions:
 
     def _guard(self, command):
         return lambda: self.window.guard(command, workspace="register")
-
-    def _edit_mark(self, browser, change):
-        root = browser.root
-        version = dict(browser.versions)[objects_path(root)]
-        self.save(browser, change.label, partial(change.save, root, version))
-
-    def save(self, browser, label, command):
-        """Save an edit and add its inverse to the window's Edit menu."""
-        self.window.files.require_editable()
-        root = browser.root
-        if root != self.window.project_state.view.root:
-            return False
-        if self.tab.reads.wanted is not None:
-            self._updating()
-            return False
-
-        def save_current():
-            require_browser_inputs(browser)
-            return command()
-
-        try:
-            objects, undo = reversible_object_edit(root, save_current)
-        except (OSError, KeyError, ValueError) as error:
-            self.window.status(f"{label} could not be saved. {error}", workspace="register")
-            return False
-        self.window.catalogue_edits.remember(label, root, undo)
-        self.tab.publish_object_edit(objects, completed=f"{label} saved.")
-        return True

@@ -419,7 +419,7 @@ class PlaneMarkers(QTableWidget):
         box.deleteLater()
         if reply == QMessageBox.Yes and self.face == face and not self.page.closed:
             targets = [(face[1], marker.index) for marker in markers]
-            self.page.window().guard(lambda: self.page.browser.plane_tree.delete_circles(targets), workspace="mark")
+            self.page.window().guard(lambda: self.page.browser.plane_tree.edits.delete_circles(targets), workspace="mark")
 
     def _select_circle(self, index):
         if self.face is None:
@@ -446,4 +446,4 @@ class PlaneMarkers(QTableWidget):
     @Slot(object, int, str)
     def _rename_current(self, face, index, text):
         if self.face == face and face is not None and not self.page.closed:
-            self.page.window().guard(lambda: self.page.browser.plane_tree.rename_circle(text, face[1], index), workspace="mark")
+            self.page.window().guard(lambda: self.page.browser.plane_tree.edits.rename_circle(text, face[1], index), workspace="mark")

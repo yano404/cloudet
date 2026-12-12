@@ -7,20 +7,19 @@ from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.core.se3 import make_transform
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_object_listing, objects_version, validate_object_attachments
 from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.frame import PANE_TITLES
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobAccess, JobPurpose
 from cloudet.gui.common.mark_assignment import face_title
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.measure.browser import MeasureBrowser, face_sources_text
 from cloudet.gui.measure.build_operations import BuildOperations
+from cloudet.gui.measure.catalogue_loading import MeasureCatalogue
 from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
 from cloudet.gui.measure.face_details import FaceDetails
 from cloudet.gui.measure.face_marks import face_marks
 from cloudet.gui.measure.face_search import FaceSearch
-from cloudet.gui.measure.inspection_operations import InspectionOperations
+from cloudet.gui.measure.inspection_view import InspectionView
 from cloudet.gui.measure.next_pick import NextPick
 from cloudet.gui.measure.object_operations import ObjectOperations
 from cloudet.gui.measure.pick_operations import PickOperations
@@ -38,7 +37,6 @@ class MeasurePage(QWidget):
         self.window = window
         self.placed = placed
         self.objects = Objects()
-        self._object_listing = None
         self.coordinates = ViewCoordinates(window.view3d, self._redraw_coordinates)
         self.catalogue_selection = None
         self.scan_scene = None
@@ -60,18 +58,9 @@ class MeasurePage(QWidget):
         self.picks = PickOperations(self)
         self.assembly = BuildOperations(self)
         self.browser.mount_build_actions(self.assembly.actions)
-        self.inspection = InspectionOperations(self)
+        self.inspection = InspectionView(self)
         self.browser.mount_inspection(self.inspection.panel)
-        queue = window.job_queue
-        self.object_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _job: load_object_listing(request.selection[0]),
-            self._show_object_listing, access=JobAccess.PROJECT_RECORDS, current=self._objects_current,
-        )
-        self.attachment_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda job: validate_object_attachments(
-                request.selection[0], cancelled=job.cancelled),
-            self._attachments_read, access=JobAccess.PROJECT_RECORDS, current=self._objects_current,
-        )
+        self.catalogue = MeasureCatalogue(window, self._show_objects, self.browser.show_notice, self.faces.reload)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.browser)
@@ -136,72 +125,16 @@ class MeasurePage(QWidget):
         view = self.window.project_state.view
         self.window.position_visibility.load(view.root)
         self.faces.prepare_reload(entering=True)
-        self._read_objects()
+        self.catalogue.refresh()
         self.settings.load(view.settings)
         self._show_scans(view)
         self.face_search.refresh()
         self.choose_stage(self.stage)
 
-    def _read_objects(self):
-        project = self.window.project_state
-        root = project.view.root
-        self.browser.show_notice("")
-        # A return to the same project must not reuse a cancelled attachment check.
-        self.object_reads.request(project.request("measure objects", (root, object()), self._objects_version()))
-
-    def _objects_version(self):
-        view = self.window.project_state.view
-        return view.input_revision, objects_version(view.root)
-
-    def require_object_listing(self):
-        """Return the adopted record version or let its replacement finish first."""
-        listing = self._object_listing
-        if listing is not None and self.window.job_queue.accepts(listing, self._objects_version):
-            return listing.versions[1]
-        if self.object_reads.wanted is None:
-            self._read_objects()
-        raise UserError("The object list is being read again. Wait for it to update, then try again.")
-
-    def _objects_current(self, request):
-        return self.window.workspace == "measure" and self.window.project_state.accepts(request)
-
-    def _show_object_listing(self, request, worker):
-        if request.versions != self._objects_version():
-            self._read_objects()
-            return
-        if worker.error is not None:
-            self._object_read_error(worker.error)
-            self.faces.reload()
-            return
-        self._object_listing = request
-        self._show_objects(worker.result or Objects())
-        project = self.window.project_state
-        self.attachment_reads.request(project.request("measure Pick files", request.selection, request.versions))
-
-    def _attachments_read(self, request, worker):
-        if request.versions != self._objects_version():
-            self._read_objects()
-            return
-        if worker.error is not None:
-            self._object_read_error(worker.error)
-        self.faces.reload()
-
-    def _object_read_error(self, error):
-        if not isinstance(error, (OSError, ValueError, KeyError)):
-            raise error
-        self._cancel_object_reads()
-        self._object_listing = None
-        self._show_objects(Objects())
-        self.browser.show_notice(f"Could not read objects: {error}")
-
-    def _cancel_object_reads(self):
-        self.object_reads.cancel()
-        self.attachment_reads.cancel(stop_running=True)
-
     def leave(self):
         """Stop adopting read results when another workspace takes over."""
         self.placed.pause_loading()
-        self._cancel_object_reads()
+        self.catalogue.cancel()
         self.faces.cancel_pending_reads()
         self.assembly.history.cancel()
 
@@ -413,11 +346,11 @@ class MeasurePage(QWidget):
 
     def apply_objects(self, objects, *, refitting=False):
         """Refresh assignments and clear the displayed fit when these inputs will be refitted."""
-        self._cancel_object_reads()
+        self.catalogue.cancel()
         if refitting:
             self.faces.show_record(None)
         self._show_objects(objects)
-        self._read_objects()
+        self.catalogue.refresh()
 
     def _restore_catalogue(self, restored, _message):
         self.apply_objects(restored.objects, refitting=restored.refit)

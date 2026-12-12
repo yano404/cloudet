@@ -126,4 +126,4 @@ class DuplicateStickers:
             return
         name = ask_text(self.page.window(), "Rename sticker", "Sticker name", row.name or row.export_name or "")
         if name is not None and name.strip():
-            self.page.browser.plane_tree.rename_circle(name, row.plane_id, row.circle_index)
+            self.page.browser.plane_tree.edits.rename_circle(name, row.plane_id, row.circle_index)

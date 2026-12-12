@@ -6,7 +6,7 @@ import pytest
 
 from cloudet.data.face_acquisition import load_face_acquisition
 from cloudet.data.object_storage import load_objects
-from cloudet.gui.measure import face_search, inspection_operations
+from cloudet.gui.measure import face_search, inspection_view
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
 from cloudet.measure.survey_workflow import run_survey
@@ -56,7 +56,7 @@ def test_find_waits_for_the_inspection(tmp_path, qtbot, monkeypatch):
         acquiring.set()
         return original_find(*args, **kwargs)
 
-    monkeypatch.setattr(inspection_operations, "inspect_faces", inspect)
+    monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
     monkeypatch.setattr(face_search, "find_faces", find)
     with open_window(qtbot, tmp_path) as window:
         try:
@@ -83,7 +83,7 @@ def test_finding_retains_the_inspection_rows(tmp_path, qtbot, monkeypatch):
         assert release.wait(10)
         return original_find(*args, **kwargs)
 
-    monkeypatch.setattr(inspection_operations, "inspect_faces", lambda *_args, **_kw: InspectionResult((issue,)))
+    monkeypatch.setattr(inspection_view, "inspect_faces", lambda *_args, **_kw: InspectionResult((issue,)))
     monkeypatch.setattr(face_search, "find_faces", find)
     with open_window(qtbot, tmp_path) as window:
         try:
@@ -138,7 +138,7 @@ def test_inspection_keeps_the_previous_count_while_checking_found_faces(tmp_path
         assert release.wait(10)
         return InspectionResult()
 
-    monkeypatch.setattr(inspection_operations, "inspect_faces", inspect)
+    monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page

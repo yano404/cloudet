@@ -66,7 +66,7 @@ class ObjectOperations:
 
     def new_face(self):
         """Save an empty face and route the next Pick to it."""
-        version = self.page.require_object_listing()
+        version = self.page.catalogue.require_version()
         selection = self.page.catalogue_selection
         owner = selection.owner if selection is not None else None
         title = "Unassigned" if owner is None else owner.name
@@ -86,7 +86,7 @@ class ObjectOperations:
         selection = self.page.catalogue_selection
         if selection is None or selection.face is None:
             raise UserError("Select a face or one of its sources.")
-        version = self.page.require_object_listing()
+        version = self.page.catalogue.require_version()
         if not any(face.id != selection.face_id for _, face in self.page.objects.faces()):
             raise UserError("Make a destination face first.")
         self.pending = _Move(selection, version)
@@ -180,7 +180,7 @@ class ObjectOperations:
 
     def _save_face_edit(self, command, identity, value=None):
         root = self.window.project_state.view.root
-        version = self.page.require_object_listing()
+        version = self.page.catalogue.require_version()
         edit = partial(edit_objects, root, command, identity, value, expected_version=version)
         self.page.run_edit("Saving the face …", self._save_steps(root, edit, "Face catalogue saved.", refit=True))
 
@@ -220,7 +220,7 @@ class ObjectOperations:
         return None
 
     def _save_mark_plane(self, change):
-        version = self.page.require_object_listing()
+        version = self.page.catalogue.require_version()
         root = self.window.project_state.view.root
         title = self.page.face_name(change.face)
         active = "Adding the Mark plane …" if change.assign else "Removing the Mark plane …"
@@ -230,7 +230,7 @@ class ObjectOperations:
 
     def set_photo_use(self, face_id, point, use, *, expected_record):
         """Refit after retaining or excluding one of this face's photo points."""
-        version = self.page.require_object_listing()
+        version = self.page.catalogue.require_version()
         root = self.window.project_state.view.root
         edit = partial(edit_objects, root, "use photo point in face", face_id, (point, use), expected_version=version)
         edit = partial(apply_inspection_edit, root, expected_record, edit)

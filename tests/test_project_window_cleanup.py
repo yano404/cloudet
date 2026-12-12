@@ -123,7 +123,7 @@ def test_measured_face_rows_do_not_follow_a_project_switch(windows, tmp_path, qt
     choose(windows, target, monkeypatch, "Open Project…")
 
     measure = windows.current.measure_page
-    qtbot.waitUntil(lambda: measure.object_reads.worker is None)
+    qtbot.waitUntil(lambda: measure.catalogue.objects.worker is None)
     assert ("face", "front") not in measure.browser.items
     assert measure.faces.review.legend is None
 

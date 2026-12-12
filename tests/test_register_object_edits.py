@@ -61,7 +61,7 @@ def test_creating_from_names_requires_a_rule(window, objects_without_name_rules)
 @pytest.fixture
 def named_rail(window, objects_without_name_rules):
     window.dialogs.run = accept_dialog(text="Rail")
-    objects_without_name_rules.new_object()
+    objects_without_name_rules.actions.new_object()
     return objects_without_name_rules
 
 
@@ -99,7 +99,7 @@ def test_a_new_face_appears_in_the_open_rule_dialog(rail_in_the_name_rule_dialog
 def rail_with_manually_placed_photo_points(window, rail_in_the_name_rule_dialog):
     tab, dialog = rail_in_the_name_rule_dialog
     photos = ("ZBOXL12", "ZBOXL13")
-    tab.edit("move photo", photos, "Rail_bracket")
+    tab.actions.edit("move photo", photos, "Rail_bracket")
     return tab, dialog, photos
 
 
@@ -144,7 +144,7 @@ def test_applying_name_rules_places_points_on_the_proposed_faces(objects_from_ru
 def test_renaming_a_proposed_face_updates_the_project(window, objects_from_rules):
     tab, root = objects_from_rules
     window.dialogs.run = accept_dialog(text="BOX inside")
-    tab.ask_rename("face", "BOX_L", "left")
+    tab.actions.ask_rename("face", "BOX_L", "left")
     assert load_objects(root).face("BOX_L").name == "BOX inside"
 
 

@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from cloudet.core.plane_opening import PlaneOpening
 from cloudet.data.object_storage import load_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
-from cloudet.gui.measure import inspection_operations
+from cloudet.gui.measure import inspection_edits, inspection_view
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.inspection import FacePatch, InspectionIssue, InspectionResult, IssueKind
 from cloudet.measure.survey_workflow import run_survey
@@ -31,7 +31,7 @@ def findings(tmp_path, qtbot, monkeypatch):
         InspectionIssue(IssueKind.SPLIT, ("left",), patch=patch),
         InspectionIssue(IssueKind.PATCH, ("right",), patch=patch),
     )
-    monkeypatch.setattr(inspection_operations, "inspect_faces", lambda *_, **__: InspectionResult(issues))
+    monkeypatch.setattr(inspection_view, "inspect_faces", lambda *_, **__: InspectionResult(issues))
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
@@ -85,14 +85,14 @@ def test_undo_on_the_new_part_joins_the_face(findings, qtbot):
 def test_approval_keeps_other_findings_visible(findings, qtbot, monkeypatch):
     saving, release = Event(), Event()
     page, root = findings
-    original = inspection_operations._save_approval
+    original = inspection_edits._save_approval
 
     def save(*args):
         saving.set()
         assert release.wait(10)
         return original(*args)
 
-    monkeypatch.setattr(inspection_operations, "_save_approval", save)
+    monkeypatch.setattr(inspection_edits, "_save_approval", save)
     panel = page.inspection.panel
     panel.issues.setCurrentRow(1)
     try:
@@ -116,7 +116,7 @@ def test_menu_undo_uses_the_order_of_register_and_measure_edits(findings, qtbot)
     page, root = findings
     window = page.window
     window.set_workspace("register")
-    window.register_panes.objects_tab.edit("rename face", "right", "Right side")
+    window.register_panes.objects_tab.actions.edit("rename face", "right", "Right side")
     window.set_workspace("measure")
     panel = page.inspection.panel
     wait_for_result(qtbot, lambda: page.inspection.ready and panel.issues.count() == 3)
@@ -131,7 +131,7 @@ def test_menu_undo_uses_the_order_of_register_and_measure_edits(findings, qtbot)
     assert load_objects(root).face("right").name == "Right side"
 
     window.edit_history.action.trigger()
-    wait_for_result(qtbot, lambda: page.object_reads.wanted is None and page.attachment_reads.wanted is None
+    wait_for_result(qtbot, lambda: page.catalogue.objects.wanted is None and page.catalogue.attachments.wanted is None
                     and page.faces.record_reads.wanted is None and not window.job_queue.sequence.busy)
     assert load_objects(root).face("right").name == "Right"
 
@@ -151,7 +151,7 @@ def test_approving_a_face_restores_the_remaining_individual_finding(tmp_path, qt
               InspectionIssue(IssueKind.SCAN, ("right",), "scan", .25, .001),
               InspectionIssue(IssueKind.PATCH, ("left",), patch=patch))
     initial = InspectionResult(group_scan_issues(issues, 2), individual=issues)
-    monkeypatch.setattr(inspection_operations, "inspect_faces", lambda *_, **__: initial)
+    monkeypatch.setattr(inspection_view, "inspect_faces", lambda *_, **__: initial)
 
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")

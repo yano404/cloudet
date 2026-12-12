@@ -59,7 +59,7 @@ class FaceSearch(QObject):
     def start(self):
         """Find the current objects' faces without replacing their edits."""
         self.window.files.require_editable()
-        self.page.require_object_listing()
+        self.page.catalogue.require_version()
         if self.running:
             raise UserError("Finding faces is already in progress.")
         self.previews = {}

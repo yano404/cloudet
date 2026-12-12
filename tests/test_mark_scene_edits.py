@@ -196,7 +196,7 @@ def failed_opening(qtbot, mark_scene, monkeypatch):
 def test_a_failed_opening_cannot_merge(failed_opening):
     assert not failed_opening.browser.merge_btn.isEnabled()
 
-    failed_opening.browser.plane_tree.merge_selected()
+    failed_opening.browser.plane_tree.edits.merge_selected()
 
     assert len(failed_opening.edits.planes) == 2
 

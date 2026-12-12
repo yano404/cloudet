@@ -210,7 +210,7 @@ def test_a_duplicate_name_keeps_the_destination_choice_open(qtbot, catalogue):
     QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (50., 59., 30.)))
 
     qtbot.waitUntil(lambda: "Rail already has a face named Front" in window.statusBar().currentMessage())
-    assert objects.scene_actions.moving_face is not None
+    assert objects.scene_actions.face_moves.pending
 
 
 @pytest.mark.usefixtures("photo_destination")
