@@ -116,3 +116,19 @@ def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
     assert again.edits == back.edits  # matching again (pairs given by hand) keeps the history
     p3 = next(p for p in again.pairs if p.photo == "P3")
     assert p3.note.endswith("include: checked again")  # and the note of the same pair
+
+
+def test_undo_of_first_matching_removes_the_matches(tmp_path, monkeypatch):
+    from cloudet.data.settings import RegistrationParams
+    from cloudet.register import photo_matching
+    from cloudet.register.matching import rematch_project
+
+    def match(root, _params, **_kwargs):
+        result = matched_photo_points()
+        save_matches(root, result)
+        return result
+
+    monkeypatch.setattr(photo_matching, "match_project", match)
+    rematch_project(tmp_path, RegistrationParams()).undo(tmp_path)
+
+    assert load_matches(tmp_path) is None

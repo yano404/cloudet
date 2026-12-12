@@ -82,11 +82,11 @@ class FaceDetails:
         self.retained = self.record or self.retained
         self.show_record(None)
 
-    def reload(self):
+    def reload(self, *, after_find=False):
         """Refresh the read-only result for the adjustment in use."""
         self.prepare_reload()
         view = self.project.view
-        request = self.project.request("measure results", (view.root, view.adjustment_id), (view.input_revision,))
+        request = self.project.request("measure results", (view.root, view.adjustment_id, after_find), (view.input_revision,))
         self.record_reads.request(request)
 
     def _record_current(self, request):
@@ -153,7 +153,7 @@ class FaceDetails:
         if self._switch_from is not None and self.page.objects.faces():
             self._measure_switch(request.selection[1], record)
             return
-        self.show_record(record)
+        self.show_record(record, checking_found=request.selection[2])
         if record is None or record.is_current or self.window.files.read_only:
             return
         root = self.project.view.root
@@ -166,7 +166,7 @@ class FaceDetails:
         previous = self._switch_from
         names = assembly_names(root)
         before, current = names.get(previous, previous), names.get(identity, identity)
-        change = f"Measure now uses {current} (was {before})."
+        change = f'Measure now uses "{current}". "{before}" was kept.'
         self.page.show_previous_solution(before)
         if self.window.files.read_only:
             if existing is None or not existing.is_current:
@@ -224,14 +224,14 @@ class FaceDetails:
         if record is not None and record.is_current:
             self.window.status("Measure recalculated for the current inputs.", workspace="measure")
 
-    def show_record(self, record):
+    def show_record(self, record, *, checking_found=False):
         """Refresh the current selection after new results have been adopted."""
         self.record_reads.cancel()
         self.record = record
         if record is not None:
             self.retained = None
         self.page.show_fit_usage(record, retained=self.retained)
-        self.page.inspection.refresh(record, retain=self.retained is not None)
+        self.page.inspection.refresh(record, retain=self.retained is not None, checking_found=checking_found)
         if self.page.catalogue_selection is not None:
             self.select(self.page.catalogue_selection)
 

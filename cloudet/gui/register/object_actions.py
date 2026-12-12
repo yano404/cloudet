@@ -1,6 +1,9 @@
 """Apply object, face and photogrammetry assignment commands."""
 
-from cloudet.register import object_edits, photo_matching
+from functools import partial
+
+from cloudet.register import object_edits
+from cloudet.register.matching import rematch_project
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 
@@ -47,11 +50,25 @@ class ObjectActions:
 
         self.window.status_now("Matching photogrammetry points to stickers …", workspace="register")
         self.window.files.refresh_from_disk(precheck=False)
+        view = self.window.project_state.view
         try:
-            res = photo_matching.match_project(self.window.project_state.view.root, self.window.project_state.view.settings.registration,
-                                near_mm=self.window.project_state.view.settings.rules.photo_near_mm)
+            edit = rematch_project(view.root, view.settings.registration, near_mm=view.settings.rules.photo_near_mm)
         except (OSError, ValueError) as e:
             raise UserError(f"not matched: {e}") from e
-        self.refresh()
-        self.window.status(f"photogrammetry: {len(res.used_pairs())} matched, RMS {res.rms_mm * 1e3:.0f} µm, "
-                        f"{len(res.unmatched_photo)} without a counterpart; pairs by hand kept", workspace="register")
+        self.window.edit_history.remember("Match to stickers", view.root, partial(self._undo_matching, view.root, edit))
+        result = edit.after
+        self.refresh_matching(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
+                               f"{len(result.unmatched_photo)} without a counterpart · Undo")
+
+    def _undo_matching(self, root, edit):
+        edit.undo(root)
+        self.refresh_matching("Sticker matching undone.")
+
+    def refresh_matching(self, message):
+        """Reload observations and refresh the scene after a matching edit."""
+        self.window.files.inputs_changed(precheck=False)
+        self.window.register_panes.precheck.after_reload(announce=False)
+        if self.window.workspace == "register":
+            self.refresh(completed=message)
+        else:
+            self.window.status(message, workspace=self.window.workspace)

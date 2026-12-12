@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLabel, QMessageBox
 
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.markers import Observation, load_markers, save_markers
@@ -25,10 +26,10 @@ pytestmark = pytest.mark.rendering
 def pairing_project(objects_root):
     project = objects_root
     photo = load_photogrammetry(project).get("P1")
-    first, second = photo.xyz + np.array([(2.84, 0., 0.), (0.12, 0., 0.)])
+    first, second, distant = photo.xyz + np.array([(2.84, 0., 0.), (0.12, 0., 0.), (0., 3.46, 0.)])
     original = load_markers(project)
     measures = [Observation("a", name, tuple(dot), kind="sticker", normal=(0., 0., 1.), offset_mm=0., face_xyz=dot)
-                for name, dot in (("S1", first), ("S2", second))]
+                for name, dot in (("S1", first), ("S2", second), ("S3", distant))]
     save_markers(project, replace(original, observations=[*original.observations, *measures]))
 
     registration = transforms_path(project)
@@ -37,7 +38,7 @@ def pairing_project(objects_root):
     store_payload(registration, TRANSFORMS, document, root=project)
     preceding_frame = Similarity(np.eye(3), np.array([200., 0., 0.]))
     save_matches(project, MatchResult(preceding_frame, [MatchPair("P1", "S1", photo.xyz, 2.84)], 3.,
-                                      unmatched_markers=["S2"]))
+                                      unmatched_markers=["S2", "S3"]))
     return project
 
 
@@ -93,7 +94,7 @@ def test_clicking_the_hollow_sticker_records_a_manual_pair(corrected_pair, pairi
 
     pair, = matches.used_pairs()
     assert (pair.marker, pair.fixed, pair.distance_mm) == ("S2", True, pytest.approx(0.12))
-    assert matches.unmatched_markers == ["S1"]
+    assert matches.unmatched_markers == ["S1", "S3"]
 
 
 def test_the_repaired_line_reports_the_distance_change(corrected_pair):
@@ -120,3 +121,41 @@ def test_selecting_the_photo_row_only_focuses_its_pair(face_view):
     browser.tree.setCurrentItem(browser.items["photo", "P1", "S1"])
 
     assert not any(target.key.kind is ObjectTargetKind.STICKER for target in window.placed_view.content.targets)
+
+
+def test_cancelling_a_distant_pair_keeps_the_matches(qtbot, face_view, pairing_project, monkeypatch):
+    window, _ = face_view
+    original = load_matches(pairing_project)
+    prompts = []
+
+    def cancel(dialog):
+        prompts.append(dialog.text())
+        return QMessageBox.Cancel
+
+    monkeypatch.setattr(window.dialogs, "run", cancel)
+    click(window, ObjectTargetKind.PHOTO, "P1")
+    key = ObjectTarget(ObjectTargetKind.STICKER, "S3")
+    wait_for_result(qtbot, lambda: any(target.key == key for target in window.placed_view.content.targets))
+    click(window, ObjectTargetKind.STICKER, "S3")
+    wait_for_result(qtbot, lambda: prompts, timeout=5_000)
+
+    assert prompts == ["This sticker is 3.5 mm away. Pair anyway?"]
+    assert load_matches(pairing_project) == original
+
+
+def test_excluding_a_pair_asks_for_a_reason(face_view, monkeypatch):
+    window, browser = face_view
+    labels = []
+
+    def cancel(dialog):
+        labels.extend((dialog.windowTitle(), dialog.labelText()))
+        labels.extend(label.text() for label in dialog.findChildren(QLabel))
+        return 0
+
+    monkeypatch.setattr(window.dialogs, "run", cancel)
+    _, command = browser.scene_actions.pair_edits.commands(browser.scene_actions.browser, "P1")[0]
+    command()
+
+    assert "Leave this sticker pair out of Adjust" in labels
+    assert "Why?" in labels
+    assert "Enter a reason" in labels

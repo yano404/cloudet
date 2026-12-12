@@ -120,3 +120,36 @@ def test_a_return_opens_the_last_measure_stage(tmp_path, qtbot):
         window.set_workspace("measure")
 
         assert page.stages.buttons[MeasureStage.INSPECT].isChecked()
+
+
+def test_inspection_keeps_the_previous_count_while_checking_found_faces(tmp_path, qtbot, monkeypatch):
+    checking, release = Event(), Event()
+    photogrammetry_search_project(tmp_path)
+    run_survey(tmp_path)
+    issue = InspectionIssue(IssueKind.SCAN, ("top",), "first", .2, .001)
+    first = True
+
+    def inspect(*_args, **_kwargs):
+        nonlocal first
+        if first:
+            first = False
+            return InspectionResult((issue,))
+        checking.set()
+        assert release.wait(10)
+        return InspectionResult()
+
+    monkeypatch.setattr(inspection_operations, "inspect_faces", inspect)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        try:
+            qtbot.waitUntil(lambda: page.inspection.ready and page.stages.find.isEnabled())
+            page.stages.find.click()
+            qtbot.waitUntil(checking.is_set, timeout=10_000)
+            page.choose_stage(MeasureStage.INSPECT)
+
+            assert page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · 1 to look at…"
+            assert page.inspection.panel.details.text() == "Checking the found faces…"
+        finally:
+            release.set()
+        qtbot.waitUntil(lambda: page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · done")

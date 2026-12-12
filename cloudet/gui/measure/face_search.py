@@ -97,7 +97,7 @@ class FaceSearch(QObject):
         if self.work.wanted is None and self.window.project_state.accepts(request):
             self.refresh()
             if self.window.workspace == "measure":
-                self.page.faces.reload()
+                self.page.faces.reload(after_find=True)
         self.page.update_face_stage()
 
     def _preview(self, request, identity, result, outlines):

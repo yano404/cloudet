@@ -154,10 +154,12 @@ class ObjectsTab(ObjectActions):
             return
         self.window.files.note_read_problem("Objects", None)
         self._display(worker.result)
+        completed, precheck = request[2:]
         if self._is_active():
-            self.window.status(request[2] or "Objects ready", after=request, workspace="register")
-        if request[3]:
-            self.window.register_panes.precheck.after_reload()
+            self.window.status(completed or "Objects ready", owner=request if precheck else None,
+                               after=request, workspace="register")
+        if precheck:
+            self.window.register_panes.precheck.after_reload(announce=False, following=(completed, request))
 
     def _is_active(self):
         return self.window.workspace == "register" and self.window.register_panes.tabs.currentWidget() is self.page

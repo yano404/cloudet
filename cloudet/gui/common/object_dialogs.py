@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog, QLabel
 from cloudet.gui.common.button_colours import follow_button_colours
 
 
-def ask_text(window, title, label, value="", *, write_button=None):
+def ask_text(window, title, label, value="", *, write_button=None, empty_hint="Enter a name"):
     """Return the entered text, or None if the dialog was dismissed."""
     dialog = QInputDialog(window)
     dialog.setWindowTitle(title)
@@ -19,13 +19,13 @@ def ask_text(window, title, label, value="", *, write_button=None):
         buttons = dialog.findChild(QDialogButtonBox)
         confirm = buttons.button(QDialogButtonBox.Ok)
         follow_button_colours(dialog, writes=(confirm,))
-        hint = QLabel("Enter a name")
+        hint = QLabel(empty_hint)
         layout = dialog.layout()
         layout.insertWidget(layout.indexOf(buttons), hint)
 
         def validate(text):
             blank = not text.strip()
-            hint.setText("Enter a name" if blank else "")
+            hint.setText(empty_hint if blank else "")
             confirm.setEnabled(not blank)
 
         dialog.textValueChanged.connect(validate)

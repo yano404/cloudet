@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.files import project_writer
-from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, save_matches
+from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, matches_path, save_matches
 
-__all__ = ["OPS", "change_match", "change_project_match", "edit_project_match"]
+__all__ = ["OPS", "change_match", "change_project_match", "edit_project_match", "rematch_project"]
 
 OPS = ("link", "exclude", "include", "unlink")
 
@@ -93,9 +93,9 @@ def _recorded(res: MatchResult, op: str, photo: str, marker, mine, reason: str) 
 class StickerMatchEdit:
     """The matching records immediately before and after an edit."""
 
-    before: MatchResult
+    before: MatchResult | None
     after: MatchResult
-    photo: str
+    photo: str | None = None
 
     def undo(self, root):
         """Restore the previous pairing, keeping the history of actions."""
@@ -103,9 +103,22 @@ class StickerMatchEdit:
             current = load_matches(root)
             if current is None or replace(current, edits=[]) != replace(self.after, edits=[]):
                 raise ValueError("The sticker matching changed after this edit.")
+            if self.before is None:
+                matches_path(root).unlink()
+                return
             history = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "op": "undo",
-                       "photo": self.photo, "reason": "Undid a manual sticker match edit"}
+                       "photo": self.photo, "reason": "Undid a sticker match edit"}
             save_matches(root, replace(self.before, edits=[*current.edits, history]))
+
+
+def rematch_project(root, params, *, near_mm=None) -> StickerMatchEdit:
+    """Run automatic matching and keep the preceding matches for Undo."""
+    from cloudet.register.photo_matching import match_project
+
+    with project_writer(root):
+        before = load_matches(root)
+        after = match_project(root, params, near_mm=near_mm)
+    return StickerMatchEdit(before, after)
 
 
 def edit_project_match(root, op, photo, *, reason, marker=None, reason_required=True) -> StickerMatchEdit:

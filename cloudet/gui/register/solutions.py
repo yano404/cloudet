@@ -360,7 +360,9 @@ class SolutionsTab:
         except (OSError, ValueError) as e:
             self.refresh()
             raise UserError(f"not changed: {e}") from e
-        self.window.status(f"Measure now uses {solution_store.solution_label(sid, self.names)}. {now} was kept.",
+        chosen = solution_store.solution_label(sid, self.names)
+        kept = "" if self.used is None else f' "{now}" was kept.'
+        self.window.status(f'Measure now uses "{chosen}".{kept}',
                            workspace="register", details="The active result is in registration/transforms.json. "
                            "The previous result is kept in Solutions and registration/previous/.")
         self.window.files.reload_registration()

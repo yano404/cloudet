@@ -52,6 +52,7 @@ class InspectionOperations:
         self.approved = frozenset()
         self.previous_issues = None
         self.ready = False
+        self.updating_text = ""
         self.history = defaultdict(list)
         self.record = None
         self.panel = InspectionPanel(self.choose, (
@@ -75,7 +76,7 @@ class InspectionOperations:
         """Remember which findings were already shown for the previous solution."""
         self.previous_issues = {issue.key for issue in self.issues}
 
-    def refresh(self, record, *, retain=False):
+    def refresh(self, record, *, retain=False, checking_found=False):
         """Review a current result or clear obsolete issues while its fit is being read."""
         project = self.window.project_state
         view = project.view
@@ -93,6 +94,8 @@ class InspectionOperations:
             self.reads.cancel(stop_running=True)
             self._show(InspectionResult())
             return
+        if checking_found:
+            self._set_updating(self.issues, "Checking the found faces…")
         request = project.request("inspection", (view.root, *inputs))
         self.reads.request(request)
 
@@ -123,19 +126,22 @@ class InspectionOperations:
         self.result = result
         self.issues = result.issues
         self.approved = result.approved
+        self.updating_text = ""
         self.panel.issues.setEnabled(True)
         if self.page.stage is MeasureStage.INSPECT:
             chosen = self.panel.show_issues(self.issues, self.page.face_name)
             if chosen is None:
                 self.select_face(self.page.selected_face)
+            self.page.update_face_stage()
             return
         self.page.refresh_face_guides()
 
-    def _set_updating(self, remaining):
+    def _set_updating(self, remaining, text="Updating the list…"):
+        self.updating_text = text
         self.panel.issues.setEnabled(False)
         if self.page.stage is MeasureStage.INSPECT:
             self.panel.show_issues(remaining, self.page.face_name)
-        self.panel.show_details("Updating the list…", ())
+        self.panel.show_details(self.updating_text, ())
         self.page.update_face_stage()
 
     def enter(self):
@@ -174,7 +180,7 @@ class InspectionOperations:
     def show_actions(self):
         """Keep the actions available only for the chosen type of issue."""
         if not self.panel.issues.isEnabled():
-            self.panel.show_details("Updating the list…", ())
+            self.panel.show_details(self.updating_text, ())
             return
         issue = self.target.issue
         record = self.record

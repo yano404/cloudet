@@ -2,8 +2,11 @@
 
 from functools import partial
 
+from PySide6.QtWidgets import QMessageBox
+
 from cloudet.data.files import project_writer
 from cloudet.gui.common.object_dialogs import ask_text
+from cloudet.register.match_layout import LONG_PAIR_MM, PairSegment
 from cloudet.register.matching import edit_project_match
 from cloudet.register.object_tree import require_browser_inputs
 
@@ -17,6 +20,11 @@ class StickerPairEdits:
 
     def link(self, browser, photo, sticker):
         """Pair a clicked photo point with the clicked free sticker."""
+        layout = browser.pairing
+        distance = PairSegment(photo, sticker, layout.photo[photo], layout.stickers[sticker]).distance_mm
+        if distance > LONG_PAIR_MM and not self._confirm_distant_pair(distance):
+            return
+
         def outcome(edit):
             pair = next(pair for pair in edit.after.used_pairs() if pair.photo == photo)
             prior = browser.pairing.segments.get(photo)
@@ -24,6 +32,14 @@ class StickerPairEdits:
             return f"{photo} paired with the sticker {pair.distance_mm:.2f} mm away{before} · Undo"
 
         self._edit(browser, "link", photo, sticker, "Paired in the 3D view", outcome)
+
+    def _confirm_distant_pair(self, distance):
+        box = QMessageBox(QMessageBox.Question, "Pair with this sticker",
+                          f"This sticker is {distance:.1f} mm away. Pair anyway?",
+                          QMessageBox.Yes | QMessageBox.Cancel, self.window)
+        box.button(QMessageBox.Yes).setText("Pair anyway")
+        box.setDefaultButton(QMessageBox.Cancel)
+        return self.window.dialogs.run(box) == QMessageBox.Yes
 
     def commands(self, browser, photo):
         """Offer actions on the displayed pair without presenting a target list."""
@@ -42,10 +58,10 @@ class StickerPairEdits:
 
     def _ask(self, browser, pair, operation, title):
         def apply():
-            why = ask_text(self.window, title, "Reason", write_button="Apply")
+            why = ask_text(self.window, title, "Why?", write_button="Apply", empty_hint="Enter a reason")
             if why and why.strip():
                 self._edit(browser, operation, pair.photo, pair.marker, why,
-                           lambda _edit: f"{title} · {pair.photo} · Undo")
+                           partial(_pair_outcome, operation, pair.photo))
         self.window.guard(apply, workspace="register")
 
     def _edit(self, browser, operation, photo, sticker, reason, outcome):
@@ -63,16 +79,17 @@ class StickerPairEdits:
             self.window.status(f"Pair could not be changed. {error}", workspace="register")
             return
         self.window.edit_history.remember("Sticker pair", browser.root, partial(self._undo, browser.root, result))
-        self._refresh(outcome(result))
+        self.tab.refresh_matching(outcome(result))
 
     def _undo(self, root, result):
         result.undo(root)
-        self._refresh("Sticker pairing undone.")
+        self.tab.refresh_matching("Sticker pairing undone.")
 
-    def _refresh(self, message):
-        self.window.files.inputs_changed(precheck=False)
-        self.window.register_panes.precheck.after_reload(announce=False)
-        if self.window.workspace == "register":
-            self.tab.refresh(completed=message)
-        else:
-            self.window.status(message, workspace=self.window.workspace)
+
+
+def _pair_outcome(operation, photo, edit):
+    if operation == "exclude":
+        excluded = sum(pair.excluded for pair in edit.after.pairs)
+        return f"{photo}'s pair left out of Adjust ({excluded} left out) · Undo"
+    result = "used again in Adjust" if operation == "include" else "unlinked"
+    return f"{photo}'s pair {result} · Undo"

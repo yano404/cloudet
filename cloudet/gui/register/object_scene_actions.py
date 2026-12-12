@@ -241,18 +241,19 @@ class ObjectSceneActions:
         if self.tab.reads.wanted is not None:
             self._updating()
             return
+        selected = [name for name in names if browser.photo.get(name).use]
         try:
             with project_writer(root):
                 require_browser_inputs(browser)
                 version = dict(browser.versions)[photogrammetry_path(root)]
-                result = exclude_points_and_pairs(root, names, expected_version=version)
+                result = exclude_points_and_pairs(root, selected, expected_version=version)
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"Points could not be left out. {error}", workspace="register")
             return
         if result.changed:
             self.window.edit_history.remember("Photogrammetry exclusion", root,
                                              partial(self._restore_photo_use, root, result))
-        self._reload_photo_use(f"{len(names)} photogrammetry points left out of the next adjustment.")
+        self._reload_photo_use(f"{len(selected)} points left out · Undo")
 
     def _restore_photo_use(self, root, result):
         result.undo(root)
