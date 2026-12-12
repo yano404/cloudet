@@ -41,6 +41,11 @@ class WorkSequence(QObject):
         """Whether an operation still owns the window's input."""
         return self._sequence is not None
 
+    @property
+    def work_title(self):
+        """Give the status bar the same title as the input-owning operation."""
+        return self._activity.title_for(self._work)
+
     def start(self, name, steps, *, snapshot, apply):
         """Take input ownership until the operation ends."""
         if self.busy:

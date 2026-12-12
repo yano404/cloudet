@@ -27,7 +27,6 @@ from cloudet.gui.common.work_indicator import WorkIndicator
 from cloudet.gui.common.workspace_layout import WorkspaceLayout
 from cloudet.gui.mark.scene import MarkScene
 from cloudet.gui.common.job_queue import JobQueue
-from cloudet.gui.common.input_gate import BUSY_MESSAGE
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.project_windows import ProjectWindows, add_project_actions
 from cloudet.gui.register.commands import RegistrationCommands
@@ -345,7 +344,8 @@ class ProjectWindow(QMainWindow):
             yield
 
     def _show_busy(self):
-        self.status_now(BUSY_MESSAGE, workspace=self.workspace)
+        self.status_line.show_busy(self.job_queue.sequence.work_title)
+        self.statusBar().repaint()
 
     def ask_open_file(self, title: str, filters: str) -> str:
         """A file to read ("" when none is chosen); tests answer it."""

@@ -21,7 +21,6 @@ _USER_INPUT = frozenset({
     QEvent.TouchUpdate,
     QEvent.Close,
 })
-BUSY_MESSAGE = "busy: wait for the current step to finish (input ignored)"
 
 
 class InputGate(QObject):

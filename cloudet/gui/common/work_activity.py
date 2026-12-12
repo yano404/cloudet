@@ -31,6 +31,11 @@ class WorkActivity(QObject):
         """Titles of the work currently in progress, in start order."""
         return tuple(title for title, _ in self._running.values())
 
+    def title_for(self, token):
+        """Return the label belonging to a particular running operation."""
+        entry = self._running.get(token)
+        return None if entry is None else entry[0]
+
     def begin(self, title):
         """Start one operation and replace the previous completion notice."""
         token = object()

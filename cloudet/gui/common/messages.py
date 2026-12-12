@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from time import monotonic
 import traceback
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QLabel, QMessageBox
 
 from .errors import UserError, report_exception
+
+
+_BUSY_NOTICE_MS = 3000  # Time to show that one click was refused.
 
 
 def show_status(bar, message, timeout=0):
@@ -25,10 +29,16 @@ class WindowStatus:
         self.owner = None
         self._read_warning = None
         self._publication = 0
+        self._expires_at = None
+        self._before_busy = None
+        self._busy_notice = QTimer(bar)
+        self._busy_notice.setSingleShot(True)
+        self._busy_notice.timeout.connect(self.restore_message)
 
     def snapshot(self):
         """Identify the current status even when two operations publish the same text."""
-        return self._publication, self.bar.currentMessage()
+        message = self.bar.currentMessage() if self._before_busy is None else self._before_busy[0]
+        return self._publication, message
 
     def show_read_problems(self, problems) -> None:
         """Keep file read problems visible while operation messages come and go."""
@@ -46,16 +56,46 @@ class WindowStatus:
         """Publish a message, optionally replacing only the indicated job's message."""
         if after is not None and self.owner is not after:
             return False
+        self._stop_busy_notice()
         self.owner = owner
+        self._expires_at = monotonic() + timeout / 1000 if timeout else None
         self._publication += 1
         show_status(self.bar, message, timeout)
         return True
 
+    def show_busy(self, title):
+        """Temporarily report a refused input while retaining the work's status."""
+        if self._before_busy is None:
+            self._before_busy = self.bar.currentMessage(), self.bar.toolTip()
+        subject = title or "the current step"
+        show_status(self.bar, f"busy: input ignored until {subject} finishes")
+        self._busy_notice.start(_BUSY_NOTICE_MS)
+
+    def restore_message(self):
+        """Restore the message if it has not been replaced or expired meanwhile."""
+        before = self._before_busy
+        self._stop_busy_notice()
+        if before is None:
+            return
+        message, tooltip = before
+        remaining = None if self._expires_at is None else round((self._expires_at - monotonic()) * 1000)
+        if remaining is not None and remaining <= 0:
+            show_status(self.bar, "")
+        else:
+            self.bar.setToolTip(tooltip)
+            self.bar.showMessage(message, remaining or 0)
+
+    def _stop_busy_notice(self):
+        self._busy_notice.stop()
+        self._before_busy = None
+
     def clear(self):
         """Clear the previous workspace's message and its owner."""
+        self._stop_busy_notice()
         self.owner = None
+        self._expires_at = None
         self._publication += 1
-        self.bar.clearMessage()
+        show_status(self.bar, "")
 
 
 class WindowActions:

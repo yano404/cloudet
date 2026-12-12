@@ -4,7 +4,6 @@ from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
-_ICON_SIZE = 16  # Logical pixels for the result and activity marks.
 _SPINNER_FRAME_MS = 75  # Keep the animation legible without repainting the window.
 _SPINNER_STEP_DEG = 30
 
@@ -12,7 +11,6 @@ _SPINNER_STEP_DEG = 30
 class _WorkMark(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
-        self.setFixedSize(_ICON_SIZE, _ICON_SIZE)
         self.state = ""
         self.angle = 0
         self.timer = QTimer(self)
@@ -35,12 +33,17 @@ class _WorkMark(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         colour = {"done": QColor("#28764c"), "failed": QColor("#b52828")}.get(self.state, self.palette().text().color())
-        painter.setPen(QPen(colour, 1.5))
-        rim = QRectF(self.rect()).adjusted(2.5, 2.5, -2.5, -2.5)
+        pen_width = self.width() / 10.0
+        painter.setPen(QPen(colour, pen_width))
+        bounds = QRectF(self.rect())
+        rim = bounds.adjusted(pen_width, pen_width, -pen_width, -pen_width)
         if self.state == "running":
             painter.drawArc(rim, self.angle * 16, 270 * 16)
         elif self.state in ("done", "failed"):
             painter.drawEllipse(rim)
+            glyph_font = self.font()
+            glyph_font.setPixelSize(round(self.height() * 0.65))
+            painter.setFont(glyph_font)
             painter.drawText(self.rect(), Qt.AlignCenter, "✓" if self.state == "done" else "!")
 
 
@@ -81,6 +84,8 @@ class WorkIndicator(QWidget):
         self.label.setText(self.fontMetrics().elidedText(text, Qt.ElideRight, width))
         self.setToolTip(f"{text}\n{detail}" if detail else text)
         self.setAccessibleName(text)
+        extent = self.label.fontMetrics().capHeight()
+        self.mark.setFixedSize(extent, extent)
         self.mark.show_state(state)
         self.setVisible(bool(state))
 
