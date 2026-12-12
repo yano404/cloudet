@@ -1,7 +1,7 @@
 """Preserve the Register solution and Review operations."""
 
 from dataclasses import replace
-import math
+import re
 from threading import Event
 
 import pytest
@@ -125,11 +125,16 @@ def test_reanalysed_faces_are_calculated_again(qtbot, overlap_window):
 def test_review_reports_gap_uncertainty_from_the_joint_poses(qtbot, overlap_window):
     """RG-034: A shared face has a finite gap and pose uncertainty for both scan directions."""
     review = show_review(qtbot, overlap_window)
-    assert {"a", "b"} <= set(review.gaps)
-    rows = [review.gaps[scan].summary for scan in ("a", "b")]
-    assert all(math.isfinite(result["median_um"]) and result["sigma_um"] > 0 for result in rows)
-    assert rows[0]["sigma_um"] == pytest.approx(rows[1]["sigma_um"])
-    assert rows[0]["median_um"] == pytest.approx(-rows[1]["median_um"])
+    rows = {item.data(Qt.UserRole): item for item in
+            (review.legend_list.item(index) for index in range(review.legend_list.count()))}
+    differences, uncertainties = [], []
+    for scan in ("a", "b"):
+        row = rows[scan]
+        differences.append(int(re.match(rf"{scan}\s+([+-]\d+) µm", row.text())[1]))
+        uncertainties.append(int(re.search(r"Predicted 1σ from the poses .*?: (\d+) µm", row.toolTip())[1]))
+
+    assert differences[0] == -differences[1]
+    assert uncertainties[0] == uncertainties[1] > 0
 
 
 def test_saving_an_adjustment_leaves_the_measure_solution_in_use(qtbot, register, monkeypatch):
