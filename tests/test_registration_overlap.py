@@ -97,7 +97,7 @@ def exported_overlap(tmp_path):
     rng = np.random.default_rng(5)
     points = _plane_points(rng, 50_000, size=(500.0, 500.0))
     result = check_overlap_points("a", "b", points, points + [0, 0, 0.05], _pose())
-    return tmp_path, write_overlap([result], tmp_path)
+    return tmp_path, write_overlap([result], tmp_path, project=tmp_path / "project")
 
 
 def test_overlap_json_contains_the_cells(exported_overlap):
@@ -176,3 +176,15 @@ def test_a_surface_crossing_a_s_does_not_count_near_their_intersection():
     res = check_overlap_points("a", "b", floor_a, np.vstack([floor_b, *walls]), _pose())
     assert res.summary["n_cells"] >= 4
     assert max(abs(c.median_um - 50.0) for c in res.cells) < 15.0
+
+
+def test_overlap_exports_refuse_a_project_records_folder(project_with_registered_plane, capsys):
+    from cloudet.cli import main
+
+    root = project_with_registered_plane
+    destination = root / "registration"
+    previous = set(destination.iterdir())
+
+    assert main(["check-overlap", str(root), "--pair", "a", "b", "--out", str(destination)]) == 1
+    assert "outside the project records" in capsys.readouterr().err
+    assert set(destination.iterdir()) == previous

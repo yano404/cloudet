@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 from cloudet.data.registration_files import transforms_path
-from cloudet.data.exports import write_export
+from cloudet.data.exports import identified_export, json_export, publish_exports
 from cloudet.data.files import capture_reads
 from cloudet.data.records import record_inputs
 
@@ -451,13 +451,16 @@ def _write_register_report(project: Path, params, path: str, *, computed: bool =
     try:
         with capture_reads() as reads:
             rep = registration_report(project, params)
+        out = Path(path)
+        inputs = record_inputs(project, reads)
+        body = json.loads(json.dumps(rep, default=float))
+        report = identified_export(out, lambda target: target.write_text(format_report(rep), encoding="utf-8"),
+                                   prefix=b"Registration report (transforms.json ")
+        document = json_export(out.with_suffix(".json"), "registration_report", body, inputs=inputs)
+        publish_exports((report, document), project=project, inputs=inputs)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    out = Path(path)
-    out.write_text(format_report(rep), encoding="utf-8")
-    body = json.loads(json.dumps(rep, default=float))
-    write_export(out.with_suffix(".json"), "registration_report", body, inputs=record_inputs(project, reads))
     if not computed:
         print(f"nothing was computed: the report of the saved registration "
               f"(transforms.json of {rep.get('transforms_created', '?')})")

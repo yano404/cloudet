@@ -222,3 +222,17 @@ def test_replacing_objects_with_an_old_record_prompts_conversion(previous_projec
 
     assert main(["evaluate-faces", str(root)]) == 1
     assert "cloudet convert-project" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flags", [(), ("--estimate-delta",)])
+def test_face_export_cannot_replace_scan_records(tmp_path, capsys, flags):
+    from cloudet.data.scans import scans_path
+
+    picked_project(tmp_path)
+    fixed_adjustment(tmp_path, "empty")
+    destination = scans_path(tmp_path)
+    original = destination.read_bytes()
+
+    assert main(["evaluate-faces", str(tmp_path), *flags, "--json", str(destination)]) == 1
+    assert "outside the project records" in capsys.readouterr().err
+    assert destination.read_bytes() == original

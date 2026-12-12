@@ -104,7 +104,7 @@ def _draw_section(ax, sec: PointSection, colours: dict, order, *, rotated: bool,
             ax.plot(gs, gm, "-", color=colours[name], lw=1.8, label=name)
 
 
-def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along: str = "u", at_mm: float | None = None,
+def save_pictures(face: Face, gaps, out_dir: str | Path, *, project, colours: dict, along: str = "u", at_mm: float | None = None,
                   band_mm: float = SECTION_BAND_MM, smooth_mm: float = SMOOTH_MM, k: int = 100,
                   stem: str | None = None, shown_points: int = 60_000, inputs=()) -> list[Path]:
     """The pictures of the GUI's Review: the zoomed points (every scan's, S's included, heights × k), the
@@ -113,13 +113,12 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
     (default: through the pick)."""
     import matplotlib
 
-    from cloudet.data.exports import write_export
+    from cloudet.data.exports import export_directory, identified_export, json_export, publish_exports
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    out = export_directory(out_dir, project)
     stem = stem or f"face_{face.scan}"
     gaps = list(gaps)
     if at_mm is None:
@@ -138,10 +137,7 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
     projection_path = out / f"{stem}_projection.png"
     record_path = out / f"{stem}.json"
     limits = _face_limits(face)
-    _save_zoom(plt, zoom_path, gaps, order, sec.extent, along, at_mm, limits, colours, k, shown_points, legend)
-    _save_projection(plt, projection_path, face, gaps, order, sec, along, at_mm, limits, colours,
-                     band_mm, smooth_mm, legend)
-    write_export(record_path, "face_gap", {
+    document = json_export(record_path, "face_gap", {
         "scan": face.scan, "seed": face.seed.tolist(), "origin": face.origin.tolist(), "n": face.n.tolist(),
         "u": face.u.tolist(), "v": face.v.tolist(), "bin_mm": face.bin_mm, "n_points": face.n_points, "mad_um": face.mad_um,
         "beyond_the_range_read": face.beyond, "n_range_bins": int(len(face.bins_i)),
@@ -152,7 +148,14 @@ def save_pictures(face: Face, gaps, out_dir: str | Path, *, colours: dict, along
                                                                              for x in v[1]]}
                                          for s, v in sec.smooth.items()}},
     }, inputs=inputs)
-    return [zoom_path, projection_path, record_path]
+    png_header = b"\x89PNG\r\n\x1a\n"
+    zoom = identified_export(zoom_path, lambda path: _save_zoom(
+        plt, path, gaps, order, sec.extent, along, at_mm, limits, colours, k, shown_points, legend,
+    ), prefix=png_header, companion=document)
+    projection = identified_export(projection_path, lambda path: _save_projection(
+        plt, path, face, gaps, order, sec, along, at_mm, limits, colours, band_mm, smooth_mm, legend,
+    ), prefix=png_header, companion=document)
+    return list(publish_exports((zoom, projection, document), project=project, inputs=inputs))
 
 
 def _face_limits(face):

@@ -44,7 +44,7 @@ def test_face_gap_picture_data_uses_the_export_header(scene, tmp_path):
 
     S, scans, face = scene
     step, ref = compare_two_scans(face, S, scans["step"], "step")
-    paths = save_pictures(face, [ref, step], tmp_path, colours={"S": "blue", "step": "orange"}, shown_points=400)
+    paths = save_pictures(face, [ref, step], tmp_path, project=tmp_path / "project", colours={"S": "blue", "step": "orange"}, shown_points=400)
     exported = json.loads(paths[-1].read_bytes())
     assert exported["format"] == "cloudet.export.face_gap"
     assert exported["body"]["scan"] == "S"

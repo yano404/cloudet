@@ -110,3 +110,22 @@ def test_register_report_describes_the_saved_registration_without_changing_it(tm
     assert doc["common_stickers"] == 0  # every sticker of this network is seen by one scan only
     assert main(["register", str(tmp_path / "none"), "--report", str(out)]) == 1
     capsys.readouterr()
+
+
+def test_registration_report_preserves_both_outputs_when_its_companion_is_unrelated(tmp_path, capsys):
+    from cloudet.cli import main
+
+    project, _ = write_photo_network(tmp_path / "project")
+    assert main(["register", str(project), "--adjust-only", "--no-edges"]) == 0
+    report = tmp_path / "report.txt"
+    command = ["register", str(project), "--report", str(report)]
+    assert main(command) == 0
+    before = report.read_bytes()
+    companion = report.with_suffix(".json")
+    unrelated = b'{"unrelated":"keep"}'
+    companion.write_bytes(unrelated)
+
+    assert main(command) == 1
+
+    assert report.read_bytes() == before
+    assert companion.read_bytes() == unrelated

@@ -62,7 +62,7 @@ def run_check_overlap(args) -> int:
                 results.append(r)
                 for s in [s for s in clouds if s not in {x for pr in pairs[len(results):] for x in pr}]:
                     del clouds[s]  # keep only the clouds still needed
-        write_overlap(results, args.out, inputs=record_inputs(root, reads))
+        write_overlap(results, args.out, project=root, inputs=record_inputs(root, reads))
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -159,7 +159,7 @@ def run_face_gap(args) -> int:
         dt = time.perf_counter() - t0
         colours = {s: scan_colour(s, ids) for s in gaps}
         along, at = ("v", args.col) if args.col is not None else ("u", args.row)
-        files = save_pictures(face, gaps.values(), args.out, colours=colours, along=along, at_mm=at, band_mm=args.band,
+        files = save_pictures(face, gaps.values(), args.out, project=args.project_dir, colours=colours, along=along, at_mm=at, band_mm=args.band,
                               smooth_mm=args.smooth, k=args.k, inputs=record_inputs(args.project_dir, reads),
                               stem=f"face_{args.scan}_{'_'.join(s for s, g in gaps.items() if s != args.scan and 'median_um' in g.summary)}")
     except (OSError, ValueError, KeyError) as e:
@@ -235,6 +235,9 @@ def _run_estimate_delta(args) -> int:
         with (capture_reads() if args.json else nullcontext()) as reads:
             est = estimate_delta(args.project_dir, max_angle_deg=args.max_angle_deg,
                                  max_gap_mm=args.max_gap_mm, grid=args.grid)
+        if args.json:
+            write_export(args.json, "face_surface_error", est.to_json(), project=args.project_dir,
+                         inputs=record_inputs(args.project_dir, reads))
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -255,7 +258,6 @@ def _run_estimate_delta(args) -> int:
     for n in est.notes:
         print(f"  note: {n}")
     if args.json:
-        write_export(args.json, "face_surface_error", est.to_json(), inputs=record_inputs(args.project_dir, reads))
         print(f"wrote {args.json}")
     return 0
 
@@ -269,6 +271,9 @@ def run_evaluate_faces(args) -> int:
         with (capture_reads() if args.json else nullcontext()) as reads:
             res = evaluate_faces(args.project_dir, limit_um=args.limit_um,
                                  face_sigma_mm=args.face_sigma_mm)
+        if args.json:
+            write_export(args.json, "face_evaluation", res.to_json(), project=args.project_dir,
+                         inputs=record_inputs(args.project_dir, reads))
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -283,7 +288,6 @@ def run_evaluate_faces(args) -> int:
     for n in res.notes:
         print(f"  note: {n}")
     if args.json:
-        write_export(args.json, "face_evaluation", res.to_json(), inputs=record_inputs(args.project_dir, reads))
         print(f"wrote {args.json}")
     return 0
 

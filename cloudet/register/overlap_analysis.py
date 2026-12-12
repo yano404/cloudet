@@ -26,8 +26,9 @@ from __future__ import annotations
 
 import csv
 
-from cloudet.data.exports import write_export
+from cloudet.data.exports import export_directory, identified_export, json_export, publish_exports
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -313,23 +314,36 @@ def section(pts_a: np.ndarray, pts_b: np.ndarray, p0, direction, normal, *, leng
     return out
 
 
-def write_overlap(results: list[OverlapResult], out_dir: str | Path, *, inputs=()) -> list[Path]:
-    """Per pair ``overlap_<a>_<b>.json`` (summary + cells) and ``.csv`` (cells), and ``summary.md``."""
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    written = []
-    for r in results:
-        stem = out_dir / f"overlap_{r.a}_{r.b}"
-        write_export(stem.with_suffix(".json"), "overlap", r.to_json(), inputs=inputs)
-        with open(stem.with_suffix(".csv"), "w", newline="", encoding="utf-8") as f:
-            wr = csv.writer(f)
-            wr.writerow(["x_mm", "y_mm", "z_mm", "nx", "ny", "nz", "n_a", "n_b", "median_um", "spread_um",
-                         "sigma_um", "ratio", "sigma_delta_um", "ratio_delta"])
-            for c in r.cells:
-                wr.writerow([*(f"{x:.3f}" for x in c.center), *(f"{x:.5f}" for x in c.normal), c.n_a, c.n_b,
-                             f"{c.median_um:.1f}", f"{c.spread_um:.1f}", f"{c.sigma_um:.1f}", f"{c.ratio:.2f}",
-                             f"{c.sigma_delta_um:.1f}", f"{c.ratio_delta:.2f}"])
-        written += [stem.with_suffix(".json"), stem.with_suffix(".csv")]
+_OVERLAP_COLUMNS = ("x_mm", "y_mm", "z_mm", "nx", "ny", "nz", "n_a", "n_b", "median_um", "spread_um",
+                    "sigma_um", "ratio", "sigma_delta_um", "ratio_delta")
+
+
+def _write_overlap_csv(result, destination):
+    with destination.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(_OVERLAP_COLUMNS)
+        for cell in result.cells:
+            writer.writerow([*(f"{value:.3f}" for value in cell.center), *(f"{value:.5f}" for value in cell.normal),
+                             cell.n_a, cell.n_b, f"{cell.median_um:.1f}", f"{cell.spread_um:.1f}",
+                             f"{cell.sigma_um:.1f}", f"{cell.ratio:.2f}", f"{cell.sigma_delta_um:.1f}", f"{cell.ratio_delta:.2f}"])
+
+
+def write_overlap(results: list[OverlapResult], out_dir: str | Path, *, project, inputs=()) -> list[Path]:
+    """Publish the measured overlap cells and a summary without replacing project data."""
+    output = export_directory(out_dir, project)
+    exports = []
+    for result in results:
+        stem = output / f"overlap_{result.a}_{result.b}"
+        exports.append(json_export(stem.with_suffix(".json"), "overlap", result.to_json(), inputs=inputs))
+        exports.append(identified_export(stem.with_suffix(".csv"), partial(_write_overlap_csv, result),
+                                         prefix=",".join(_OVERLAP_COLUMNS).encode("ascii")))
+    summary = _overlap_summary(results)
+    exports.append(identified_export(output / "summary.md", lambda path: path.write_text(summary, encoding="utf-8"),
+                                     prefix=b"| pair | edge "))
+    return list(publish_exports(exports, project=project, inputs=inputs))
+
+
+def _overlap_summary(results):
     lines = ["| pair | edge χ²/dof | cells | median µm | RMS µm | mean σ µm | |ratio| median (p90) | >3σ | "
              "|ratio| with surface error median (p90) | >3σ with surface error | tilt µrad | tilt σ µrad (with surface error) |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -346,6 +360,4 @@ def write_overlap(results: list[OverlapResult], out_dir: str | Path, *, inputs=(
                      f"{s['mean_sigma_um']:.0f} | {s['ratio_abs_median']:.2f} ({s['ratio_abs_p90']:.1f}) | "
                      f"{s['frac_ratio_over_3'] * 100:.0f}% | {s['ratio_delta_abs_median']:.2f} ({s['ratio_delta_abs_p90']:.1f}) | "
                      f"{s['frac_ratio_delta_over_3'] * 100:.0f}% | {tilt} | {tsig} |")
-    md = out_dir / "summary.md"
-    md.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return written + [md]
+    return "\n".join(lines) + "\n"

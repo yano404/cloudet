@@ -166,3 +166,16 @@ def test_the_per_scan_fit_uses_the_photogrammetry_scale(tmp_path):
     assert scaled.scale == pytest.approx(base.scale / 1.01, rel=1e-4)
     for sid, x in base.per_scan.items():
         assert scaled.per_scan[sid]["rim"]["face_rms_um"] == pytest.approx(x["rim"]["face_rms_um"], rel=0.05)
+
+
+def test_centres_export_refuses_a_saved_input(compared_marker_centres, capsys):
+    from cloudet.cli import main
+    from cloudet.data.markers import markers_path
+
+    root, _ = compared_marker_centres
+    destination = markers_path(root)
+    previous = destination.read_bytes()
+
+    assert main(["photogrammetry", str(root), "compare-centres", "--json", str(destination)]) == 1
+    assert "outside the project records" in capsys.readouterr().err
+    assert destination.read_bytes() == previous
