@@ -381,8 +381,7 @@ class MarkerTools:
         if self.face.map_plot is None:
             return
         self.remove_feature_overlay()
-        view = self.face.data
-        if view is None or view.get("kind") != "plane":
+        if self.face.displayed_map is None:
             return
         g = self.page.edits.active_plane()
         p = self.face.active_plane_entry()

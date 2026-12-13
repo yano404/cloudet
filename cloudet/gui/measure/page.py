@@ -266,7 +266,7 @@ class MeasurePage(QWidget):
 
     def survey_ray(self):
         """Return the pointer ray in the saved survey frame."""
-        return self.viewport.coordinates.survey_ray()
+        return self.viewport.survey_ray()
 
     def run_edit(self, status, steps):
         """Start a saved Measure edit with the shared input guard."""

@@ -43,7 +43,7 @@ def show_measured_face(qtbot, measured_input, trial):
             mark.scans.open_cloud_now(scan)
         wait_for_result(qtbot, lambda: mark.state.open_scan == scan and mark.state.base_display_xyz is not None, timeout=120_000)
         mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("plane", measured_input["group"], measured_input["plane"])))
-        wait_for_result(qtbot, lambda: mark.face.data is not None and mark.face.features.feat_detect_btn.isEnabled(),
+        wait_for_result(qtbot, lambda: mark.face.displayed_map is not None and mark.face.features.feat_detect_btn.isEnabled(),
                         timeout=120_000)
         yield mark
 

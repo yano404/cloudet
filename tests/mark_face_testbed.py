@@ -100,7 +100,7 @@ class FaceTrial:
 
     def coordinates(self, xyz):
         """Project a scan point onto the currently displayed axes."""
-        basis = self.mark.edits.aux_peek(self.mark.face.data["plane_entry"])["uv_basis"]
+        basis = self.mark.edits.aux_peek(self.mark.face.displayed_map.plane_entry)["uv_basis"]
         relative = np.asarray(xyz, dtype=float) - basis["center"]
         return float(relative @ basis["u"]), float(relative @ basis["v"])
 

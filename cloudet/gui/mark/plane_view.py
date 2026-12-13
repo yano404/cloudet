@@ -85,9 +85,9 @@ class PlaneView(QObject):
         return self.residual_map.cache
 
     @property
-    def data(self):
-        """Data shown in the current residual plots."""
-        return self.residual_map.data
+    def displayed_map(self):
+        """The grid currently drawn in the residual plots."""
+        return self.residual_map.displayed
 
     @property
     def has_current_map(self):
@@ -127,12 +127,27 @@ class PlaneView(QObject):
     def sync_controls(self):
         """Synchronize the edit controls with the current plots."""
         undo = self.edits.can_undo_region_plane()
-        view = self.data or {}
-        histogram = view.get("hist")
+        histogram = self.region_selection.histogram
         count = histogram["n_used"] if histogram is not None else None
         self.controls.sync(current=self.has_current_map, region=self.region_bounds,
-                           count=count, error=view.get("region_error"), can_undo=undo)
+                           count=count, error=self.region_selection.error, can_undo=undo)
         self.features.sync_feature_buttons()
+
+    def map_drawn(self, displayed, *, redrawn):
+        """Adopt the map in the region tool and refresh its annotations."""
+        self.region_selection.map_drawn(displayed, redrawn=redrawn)
+        self.features.draw_feature_overlay()
+        self.refresh_markers()
+        self.page.state.view_inputs_changed()
+
+    def map_cleared(self):
+        """Remove plots, selections and annotations for the previous map."""
+        self.region_selection.clear_map()
+        self.features.remove_feature_overlay()
+        self.plots.clear()
+        self.sync_controls()
+        self.refresh_markers()
+        self.page.state.view_inputs_changed()
 
     @property
     def region_fit_pending(self):
@@ -158,7 +173,7 @@ class PlaneView(QObject):
             self._display_requested.emit()
 
     def _change_range(self, display):
-        if self.data is not None:
+        if self.displayed_map is not None:
             self.plots.set_range(display.range_mm)
         self.request_display()
 

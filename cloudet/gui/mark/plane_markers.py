@@ -187,8 +187,7 @@ class PlaneMarkers(QTableWidget):
 
     def _current_markers(self):
         page = self.page
-        view = self.panel.data
-        if view is None or view.get("kind") != "plane" or not self.panel.has_current_map:
+        if not self.panel.has_current_map:
             return None, ()
         region = page.edits.active_plane()
         geometry = self.panel.active_plane_entry()

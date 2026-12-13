@@ -72,7 +72,7 @@ def face(qtbot, face_window):
              "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(mark.state.full_points), "status": "ok"}
     group = mark.window().project_state.mark.add_plane(np.arange(len(mark.state.full_points)), fit={"plane": plane})
     mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("plane", group)))
-    wait_for_result(qtbot, lambda: mark.face.data is not None and mark.face.features.feat_detect_btn.isEnabled())
+    wait_for_result(qtbot, lambda: mark.face.displayed_map is not None and mark.face.features.feat_detect_btn.isEnabled())
     return mark
 
 
@@ -83,7 +83,7 @@ def marker_circles(face):
 
 def face_coordinates(face, xyz):
     """Project a scan point onto the face's local axes."""
-    basis = face.edits.aux(face.face.data["plane_entry"])["uv_basis"]
+    basis = face.edits.aux(face.face.displayed_map.plane_entry)["uv_basis"]
     offset = np.asarray(xyz) - basis["center"]
     return float(offset @ basis["u"]), float(offset @ basis["v"])
 
@@ -282,7 +282,7 @@ def test_delete_key_requests_confirmation_for_the_selected_circle(qtbot, face_wi
 def test_selecting_a_group_clears_the_face_target(face):
     """MK-003"""
     plane_id = face.edits.active_plane_id
-    assert face.face.data is not None
+    assert face.face.displayed_map is not None
     face.browser.tree.setCurrentItem(tree_row(face.browser.tree, ("plane", plane_id)))
     assert face.edits.active_plane_id == plane_id
     assert not face.face.fit_region_btn.isEnabled()
@@ -294,11 +294,11 @@ def test_display_gear_applies_the_new_bin_on_commit(qtbot, face):
     panel = face.face
     panel.display_settings.click()
     assert panel.display_settings.popup.isVisible()
-    before = face.face.data["uv"]["bin_mm"]
+    before = face.face.displayed_map.uv["bin_mm"]
     panel.uv_bin_mm_spin.setValue(1.75)
-    assert face.face.data["uv"]["bin_mm"] == before
+    assert face.face.displayed_map.uv["bin_mm"] == before
     QTest.keyClick(panel.uv_bin_mm_spin.lineEdit(), Qt.Key_Return)
-    wait_for_result(qtbot, lambda: face.face.data["uv"]["bin_mm"] == pytest.approx(1.75))
+    wait_for_result(qtbot, lambda: face.face.displayed_map.uv["bin_mm"] == pytest.approx(1.75))
 
 
 def test_map_display_applies_after_an_ongoing_edit(face, qtbot):
@@ -317,8 +317,8 @@ def test_map_display_applies_after_an_ongoing_edit(face, qtbot):
     try:
         qtbot.waitUntil(started.is_set)
         face.face.uv_range_spin.setValue(850)
-        assert face.face.data["uv"]["vlim_mm"] != 0.85
+        assert face.face.displayed_map.uv["vlim_mm"] != 0.85
     finally:
         release.set()
 
-    qtbot.waitUntil(lambda: face.face.data["uv"]["vlim_mm"] == pytest.approx(0.85))
+    qtbot.waitUntil(lambda: face.face.displayed_map.uv["vlim_mm"] == pytest.approx(0.85))

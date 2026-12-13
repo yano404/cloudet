@@ -36,7 +36,7 @@ def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
     face.uv_range_spin.setValue(800)
     qtbot.waitUntil(lambda: len(sizes) == 1)
     assert sizes == [(0.5, 800)]
-    assert host.face.data["uv"]["vlim_mm"] == 0.8
+    assert host.face.displayed_map.uv["vlim_mm"] == 0.8
     QTest.keyClick(face.uv_bin_mm_spin.lineEdit(), Qt.Key_Return)
     qtbot.waitUntil(lambda: len(sizes) == 2)
     assert sizes[-1] == (2.0, 800) and len(sizes) == 2
