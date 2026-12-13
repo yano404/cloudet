@@ -30,7 +30,7 @@ from cloudet.gui.mark.browser import Browser
 from cloudet.gui.mark.render_panel import RenderPanel
 from cloudet.gui.mark.scans import MarkScans
 from cloudet.gui.mark.scan_import import ScanImport
-from cloudet.gui.mark.scan_markers import ScanMarkers
+from cloudet.gui.mark.scan_markers import ScanMarkers, StickerTarget
 from cloudet.gui.mark.sticker_panel import StickerPanel
 from cloudet.mark.sticker_export import StickerRecording
 
@@ -213,7 +213,7 @@ class MarkPage(QWidget):
         warnings, distances, duplicates = self.duplicate_stickers.scene()
         self.window().mark_view.update(SceneContent(
             clouds=clouds + contacts, meshes=outlines + regions + marks, labels=labels,
-            strokes=strokes + warnings, points=centres + distances, targets=targets + duplicates,
+            strokes=strokes + warnings, points=centres + distances, targets=targets + duplicates + self.scan_markers.targets(centres),
             on_pick=self._pick_scene_mark, on_region=self._pick_scene_region, on_escape=self._escape_scene,
             fit=CameraFit.KEEP,
         ), camera=camera)
@@ -221,6 +221,8 @@ class MarkPage(QWidget):
     def _pick_scene_mark(self, identity, modifiers):
         if isinstance(identity, int):
             self.browser.plane_tree.pick_planes((identity,), modifiers)
+        elif isinstance(identity, StickerTarget):
+            self.edits.select_marker(identity.marker)
         else:
             self.duplicate_stickers.rename(identity)
 

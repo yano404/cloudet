@@ -437,3 +437,16 @@ def test_warning_counts_region_points(face_with_refittable_region, mark_window, 
     face.uv_refit_btn.click()
 
     assert f"within the residual band ({count:,}; need ≥ 50)" in mark_window.statusBar().currentMessage()
+
+
+@pytest.mark.rendering
+def test_table_replaces_previous_sticker(face_with_named_markers):
+    page, _ = face_with_named_markers
+    table = page.face.face_markers
+    tree = page.browser.tree
+    for name in ("High", "Low"):
+        table.selectRow(_marker_row(table, name))
+
+        assert tree.currentItem().text(0) == name
+        _, _, _, centres = page.scan_markers.scene_geometry()
+        assert [point.label for point in centres if point.size is not None] == [name]

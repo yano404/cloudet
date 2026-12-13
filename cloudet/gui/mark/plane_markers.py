@@ -223,7 +223,8 @@ class PlaneMarkers(QTableWidget):
 
     def refresh(self):
         face, markers = self._current_markers()
-        selected = self.page.edits.selected_circle
+        marker = self.page.edits.selected_marker
+        selected = marker[2] if marker is not None and marker[:2] == face else None
         self.highlight.hide()
         with QSignalBlocker(self):
             request = self._view_request(face, markers) if markers else None
@@ -411,11 +412,9 @@ class PlaneMarkers(QTableWidget):
         self.page.window().guard(lambda: edits.confirm_delete_circles(face[0], targets), workspace="mark")
 
     def _select_circle(self, index):
-        if self.face is None:
-            return
-        if self.page.edits.selected_circle == index:
-            return
-        self.page.window().guard(lambda: self.page.window().project_state.mark.select(self.face[1], "circle", index), workspace="mark")
+        if self.face is not None:
+            marker = (*self.face, index)
+            self.page.window().guard(lambda: self.page.edits.select_marker(marker), workspace="mark")
 
     def choose_at(self, u, v):
         if not self.markers:

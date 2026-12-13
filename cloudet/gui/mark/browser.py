@@ -287,7 +287,6 @@ class Browser:
         self.tree.viewport().setMouseTracking(True)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.itemChanged.connect(self.plane_tree.edit_item)
-        self.tree.currentItemChanged.connect(self.plane_tree.select_item)
         layout.addWidget(self.tree, stretch=1)
         self.tree.setRootIsDecorated(True)
         self.tree.setExpandsOnDoubleClick(False)

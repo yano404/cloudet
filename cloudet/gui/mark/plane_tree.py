@@ -204,9 +204,7 @@ class PlaneTree(QObject):
         if model is None:
             return
         view = model.view()
-        circle = self.page.edits.selected_circle
-        selection = circle_key(model.open_sid, view.active_plane_id, circle)
-        sticker = self.sticker_rows.get(selection) if circle is not None else None
+        sticker = self.sticker_rows.get(self.page.edits.selected_marker)
         active = sticker[0] if sticker is not None else None
         for item, _circle in self.sticker_rows.values():
             item.setSelected(item is active)
@@ -230,7 +228,7 @@ class PlaneTree(QObject):
         with QSignalBlocker(self.tree):
             self._restore_tree_selection(reveal_sticker=True)
 
-    def select_item(self, *_items):
+    def select_item(self):
         """Publish one tree selection, keeping Qt rows alive during the event."""
         model = self.page.window().project_state.mark
         if model is None or model.open_sid is None:
@@ -240,21 +238,24 @@ class PlaneTree(QObject):
         current = self.tree.currentItem()
         key = current.data(0, Qt.UserRole) if current is not None else None
         if key and current.isSelected() and key[0] in ("sticker", "disk_sticker"):
-            self._select_sticker(key, open_scan=bool(_items))
+            self._select_sticker(key)
         elif key and key[0] == "plane" and key[1] in rows:
             model.select_planes(rows, key[1])
         else:
             model.select_planes(rows)
 
-    def _select_sticker(self, key, *, open_scan):
-        kind, scan, plane_id, index = key
-        model = self.page.window().project_state.mark
+    def _select_sticker(self, key):
+        kind, *parts = key
+        marker = tuple(parts)
         if kind == "sticker":
-            model.select(plane_id, "circle", index, sid=scan)
-        elif open_scan:
-            self.edit_requested.emit(
-                lambda: self.page.scans.open_scan(scan, lambda: model.select(plane_id, "circle", index, sid=scan))
-            )
+            self.page.edits.select_marker(marker)
+        else:
+            self.edit_requested.emit(lambda: self._open_sticker_scan(key, marker))
+
+    def _open_sticker_scan(self, key, marker):
+        current = self.tree.currentItem()
+        if current is not None and current.isSelected() and current.data(0, Qt.UserRole) == key:
+            self.page.scans.open_scan(marker[0], lambda: self.page.edits.select_marker(marker))
 
     def edit_item(self, item, column):
         """Edits in the tree become model commands after the signal returns.

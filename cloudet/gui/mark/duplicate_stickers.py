@@ -109,7 +109,7 @@ class DuplicateStickers:
                     strokes.append(Stroke(row.circle_key, points, DUPLICATE_COLOUR, DUPLICATE_RING_WIDTH,
                                           front=True, closed=True))
                     targets.append(PickTarget(row.circle_key, np.vstack((points, points[0])), connected=True,
-                                              filled=True, priority=0, tooltip=f"Rename {name}"))
+                                              filled=True, priority=1, tooltip=f"Rename {name}"))
             for first, second in combinations(group, 2):
                 key = first.circle_key, second.circle_key
                 line = np.asarray((first.center, second.center))

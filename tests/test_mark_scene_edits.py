@@ -5,7 +5,7 @@ from threading import Event
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QLabel, QToolButton
 
@@ -465,3 +465,58 @@ def test_sticker_uses_shared_centre(sticker_rows):
     np.testing.assert_allclose(centres[0].position, expected.position)
     assert (centres[0].symbol, centres[0].colour, centres[0].point_size) == (
         expected.symbol, expected.colour, expected.point_size)
+
+
+@pytest.fixture
+def selectable_stickers(tmp_path, qtbot):
+    count = write_mark_scene(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("mark")
+        page = window.mark_page
+        wait_for_result(qtbot, lambda: page.state.base_display_xyz is not None)
+        add_mark_regions(page, count, "First")
+        model = window.project_state.mark
+        page.edits.edit_entity(1, "circle", 0, name="Second")
+        model.select(0, "circle", 0)
+        wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentItem() is not None)
+        plotter = window.view3d.plotter
+        plotter.camera_position = [(0., 0., 310.), (0., 0., 12.), (0., 1., 0.)]
+        plotter.reset_camera_clipping_range()
+        yield page
+
+
+def _assert_sticker_selection(page, identity, name):
+    current = page.browser.tree.currentItem()
+    assert current.isSelected() and current.text(0) == name
+    assert page.edits.selected_marker == ("sample", identity, 0)
+    assert page.face.face_markers.currentItem().text() == name
+    _, _, _, centres = page.scan_markers.scene_geometry()
+    assert [point.label for point in centres if point.size is not None] == [name]
+
+
+def test_browser_replaces_previous_sticker(selectable_stickers, qtbot):
+    page = selectable_stickers
+    tree = page.browser.tree
+    for identity, name in ((1, "Second"), (0, "First")):
+        plane = tree_row(tree, ("plane", identity))
+        plane.setExpanded(True)
+        row = plane.child(0)
+        tree.scrollToItem(row)
+        y = tree.visualItemRect(row).center().y()
+        qtbot.mouseClick(tree.viewport(), Qt.LeftButton, pos=QPoint(tree.columnWidth(0) // 2, y))
+        wait_for_result(qtbot, lambda: page.edits.selected_marker == ("sample", identity, 0), timeout=5_000)
+        wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentItem() is not None)
+
+        _assert_sticker_selection(page, identity, name)
+
+
+def test_view_replaces_previous_sticker(selectable_stickers, qtbot):
+    page = selectable_stickers
+    plotter = page.window().view3d.plotter
+    for index, name in ((1, "Second"), (0, "First")):
+        point = screen_point(plotter, CENTRES[index])
+        qtbot.mouseClick(plotter, Qt.LeftButton, pos=point)
+        wait_for_result(qtbot, lambda: page.edits.selected_marker == ("sample", index, 0), timeout=5_000)
+        wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentItem() is not None)
+
+        _assert_sticker_selection(page, index, name)
