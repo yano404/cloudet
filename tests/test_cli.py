@@ -101,7 +101,8 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("command", ["pair-diff", "reduce", "faces"])
-def test_removed_command_refuses_to_open_project(tmp_path, monkeypatch, capsys, command):
+def test_removed_command_refuses_project(tmp_path, monkeypatch, capsys, command):
+    """Removed command refuses to open project."""
     import cloudet.cli as cli
 
     monkeypatch.chdir(tmp_path)

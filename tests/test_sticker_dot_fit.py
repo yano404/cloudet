@@ -7,10 +7,13 @@ from cloudet.core.circle import Circle
 from sticker_testbed import STICKER_RADIUS_MM, sticker_circle, dot_record
 
 
-def test_marker_point_is_the_top_of_the_silver_dot():
+def test_marker_xyz_is_silver_dot_top():
     """face_xyz + h_dot · normal (either sign of the normal); the black-print
     height (normal_offset_mm) is not used. No dot record, no face or no dot
-    height: no marker point."""
+    height: no marker point.
+
+    Marker point is the top of the silver dot.
+    """
     from cloudet.data.marker_types import marker_point
 
     up = sticker_circle(0, (1.0, 2.0, 0.0), dot=dot_record((1.0, 2.0, 0.25), 0.2), normal_offset_mm=0.3)
@@ -23,7 +26,8 @@ def test_marker_point_is_the_top_of_the_silver_dot():
     assert [marker_point(c) for c in (old, no_dot, no_face)] == [None, None, None]
 
 
-def test_dot_warnings_say_why_a_sticker_is_not_exported_or_less_certain():
+def test_warnings_explain_dot_quality():
+    """Dot warnings say why a sticker is not exported or less certain."""
     from cloudet.mark.stickers import (
         FEW_DOT_POINTS,
         dot_warnings,
@@ -75,7 +79,8 @@ def _dot_cloud(rng, center=(5.0, -3.0), tilt_deg=1.0, face_z=0.25, dot_h=0.2, bl
     return pts + rng.normal(scale=noise, size=pts.shape), p0, n
 
 
-def test_marker_dot_measures_the_silver_dot_on_the_local_face():
+def test_dot_is_measured_above_local_face():
+    """Marker dot measures the silver dot on the local face."""
     from cloudet.core.circle import marker_dot
 
     pts, p0, n = _dot_cloud(np.random.default_rng(0))
@@ -103,7 +108,8 @@ def small_dot_scene():
     return points, circle
 
 
-def test_narrow_dot_settings_exclude_printed_ring(small_dot_scene):
+def test_narrow_dot_band_excludes_print(small_dot_scene):
+    """Narrow dot settings exclude printed ring."""
     from cloudet.core.circle import marker_dot
 
     points, circle = small_dot_scene
@@ -118,14 +124,16 @@ def test_narrow_dot_settings_exclude_printed_ring(small_dot_scene):
     assert result["params"]["dot_radius_mm"] == 1.4
 
 
-def test_default_dot_radius_includes_printed_ring(small_dot_scene):
+def test_default_radius_includes_print(small_dot_scene):
+    """Default dot radius includes printed ring."""
     from cloudet.core.circle import marker_dot
 
     points, circle = small_dot_scene
     assert marker_dot(points, circle, up=circle.normal)["height_mm"] > 0.21
 
 
-def test_marker_dot_says_what_it_could_not_measure():
+def test_unmeasured_dot_explains_why():
+    """Marker dot says what it could not measure."""
     from cloudet.core.circle import marker_dot
 
     pts, _, _ = _dot_cloud(np.random.default_rng(0))
@@ -150,11 +158,14 @@ def test_marker_dot_says_what_it_could_not_measure():
     assert half["ring_coverage"] == pytest.approx(0.5, abs=0.09) and half["height_mm"] == pytest.approx(0.2, abs=0.005)
 
 
-def test_marker_dot_drops_what_is_not_the_face_or_the_dot():
+def test_dot_fit_discards_unrelated_points():
     """A neighbouring sticker (0.3 mm high) in part of the ring is dropped from
     the face fit (3 MAD); points more than 2 mm off the face (other structure)
     are not dot points; a ring tilted more than 60° from the circle is not
-    the sticker's face."""
+    the sticker's face.
+
+    Marker dot drops what is not the face or the dot.
+    """
     from cloudet.core.circle import marker_dot
 
     rng = np.random.default_rng(0)
@@ -180,7 +191,8 @@ def test_marker_dot_drops_what_is_not_the_face_or_the_dot():
     assert steep["face_xyz"] is None and steep["reason"] == "face_tilted"
 
 
-def test_marker_dot_reports_the_ring_outlier_share():
+def test_reports_ring_outlier_share():
+    """Marker dot reports the ring outlier share."""
     from cloudet.core.circle import marker_dot
     from cloudet.mark.stickers import RING_OUTLIERS_WARNING, dot_warnings
 

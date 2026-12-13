@@ -16,10 +16,13 @@ def step_comparison(scene):
     return face, step, reference_gap
 
 
-def test_every_picture_comes_from_the_same_points(step_comparison):
+def test_pictures_use_same_points(step_comparison):
     """The zoomed view draws each scan's points (u, v, h); the section's points are those of them
     near its line, its lines their moving median; the bins' medians and the legend's number (the
-    median of d over the bins) come from the same points."""
+    median of d over the bins) come from the same points.
+
+    Every picture comes from the same points.
+    """
     face, g, ref = step_comparison
     both = np.isfinite(g.h) & np.isfinite(ref.h)
     np.testing.assert_array_equal(g.d[both], (g.h - ref.h)[both])  # two scans: d is the one minus the other
@@ -44,7 +47,8 @@ def test_every_picture_comes_from_the_same_points(step_comparison):
     assert g.h[q] == pytest.approx(float(np.median(g.uvh[inb, 2])))
 
 
-def test_face_gap_picture_data_uses_the_export_header(step_comparison, tmp_path):
+def test_picture_data_has_export_header(step_comparison, tmp_path):
+    """Face gap picture data uses the export header."""
     import json
 
     from cloudet.register.face_plot import save_pictures
@@ -57,7 +61,8 @@ def test_face_gap_picture_data_uses_the_export_header(step_comparison, tmp_path)
     assert exported["body"]["scans"]["step"]["median_um"] == step.summary["median_um"]
 
 
-def test_contour_spacing_uses_the_readable_steps():
+def test_contours_use_readable_spacing():
+    """Contour spacing uses the readable steps."""
     from cloudet.core.surface_sections import PLANE_STEPS_UM
     from cloudet.core.surface_sections import plane_step_um
 
@@ -79,31 +84,38 @@ def test_moving_median_tracks_a_step():
     assert np.all(median[grid < 47] == 0.0) and np.all(median[grid > 53] == 400.0)
 
 
-def test_moving_median_leaves_bins_below_the_point_minimum_empty():
+def test_median_skips_sparse_bins():
+    """Moving median leaves bins below the point minimum empty."""
     grid, median = moving_median(np.array([0.0, 1.0, 50.0]), np.zeros(3), 5.0, min_points=2)
     assert np.isfinite(median[grid == 0.0]).all() and np.isnan(median[grid == 50.0]).all()
 
 
-def test_thinning_selects_a_repeatable_ordered_subset():
+def test_thinning_is_repeatable():
+    """Thinning selects a repeatable ordered subset."""
     indices = thin(1_000_000, 300_000, "scan_8")
     assert len(indices) == 300_000 and np.all(np.diff(indices) > 0)
     np.testing.assert_array_equal(indices, thin(1_000_000, 300_000, "scan_8"))
 
 
-def test_thinning_keeps_every_point_below_the_limit():
+def test_below_limit_keeps_every_point():
+    """Thinning keeps every point below the limit."""
     np.testing.assert_array_equal(thin(10, 300_000, "x"), np.arange(10))
 
 
-def test_stepping_the_line_stays_on_the_range(scene):
+def test_line_step_stays_in_range(scene):
+    """Stepping the line stays on the range."""
     _S, _s, face = scene
     top = (face.bins_j.max() + 1) * face.bin_mm
     assert step_line(face, "u", 0.3, 1) == pytest.approx(5.3) and step_line(face, "u", top - 1, 1) == top
     assert step_line(face, "v", 0.0, -1) == -5.0
 
 
-def test_the_zoomed_view_draws_each_scans_pick_or_its_band_points(tmp_path, monkeypatch):
+def test_zoom_shows_each_scans_support(tmp_path, monkeypatch):
     """The zoomed view and the sections draw a scan's pick (the points its plane was fitted to), and a
-    scan without a pick its band points; the legend says which."""
+    scan without a pick its band points; the legend says which.
+
+    The zoomed view draws each scans pick or its band points.
+    """
     from cloudet.register.face_plot import legend_entries
     from cloudet.register.face_sections import shown_points
 

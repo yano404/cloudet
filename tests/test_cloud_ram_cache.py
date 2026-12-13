@@ -30,7 +30,8 @@ def test_max_entries_one():
     assert got is not None and got["n_points"] == 10
 
 
-def test_point_budget_rejects_oversized_cloud():
+def test_rejects_cloud_over_budget():
+    """Point budget rejects oversized cloud."""
     cache = CloudRamCache(max_entries=1, max_points=100)
     k = CloudCacheKey("big.ply", 1, 1)
     assert not cache.put("s1", _slot(101, key=k), key=k)

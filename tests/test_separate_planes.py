@@ -6,7 +6,8 @@ from cloudet.mark.plane_fitting import separate_planes
 from cloudet.mark.plane_state import PlaneRegion
 
 
-def test_parallel_sheets_have_disjoint_plane_indices():
+def test_parallel_sheets_have_disjoint_ids():
+    """Parallel sheets have disjoint plane indices."""
     xy = np.indices((81, 81)).reshape(2, -1).T * 0.5
     random = np.random.default_rng(3)
     points = np.vstack([np.column_stack((xy, height + random.normal(0, 0.01, len(xy))))

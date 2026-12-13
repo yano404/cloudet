@@ -90,7 +90,8 @@ def test_axis_sigmas_are_read_from_tsv():
     np.testing.assert_allclose(np.diag(point.covariance), [0.01, 0.04, 0.09])
 
 
-def test_headerless_coordinates_can_be_in_metres():
+def test_headerless_import_accepts_metres():
+    """Headerless coordinates can be in metres."""
     point, = parse_photogrammetry_text("D,1.5,2.5,3.5\n", units="m")
     assert point.xyz == (1500.0, 2500.0, 3500.0)
 
@@ -122,18 +123,21 @@ def labelled_table(tmp_path):
     return read_photogrammetry_csv(path), xyz, sig
 
 
-def test_point_label_header_reads_the_coordinates(labelled_table):
+def test_point_label_header_reads_xyz(labelled_table):
+    """Point label header reads the coordinates."""
     points, xyz, _ = labelled_table
     assert len(points) == 80 and points[0].name == "ZPN1L10"
     np.testing.assert_allclose([point.xyz for point in points], np.round(xyz, 3))
 
 
-def test_sigma_axis_headers_read_each_points_sigma(labelled_table):
+def test_axis_headers_read_point_sigmas(labelled_table):
+    """Sigma axis headers read each points sigma."""
     points, _, sigmas = labelled_table
     np.testing.assert_allclose([np.sqrt(np.diag(point.covariance)) for point in points], np.round(sigmas, 3))
 
 
-def test_summary_counts_points_with_their_own_sigma(labelled_table):
+def test_summary_counts_own_sigma(labelled_table):
+    """Summary counts points with their own sigma."""
     points, _, _ = labelled_table
     assert describe_photogrammetry(points, units="mm", default_sigma_mm=0.2) == ["80 points (mm), all with their own sigma"]
 
@@ -161,13 +165,15 @@ def test_tsv_with_byte_order_mark(tmp_path):
     np.testing.assert_allclose([np.sqrt(np.diag(p.covariance)) for p in pts], np.round(sig, 3))
 
 
-def test_pasting_tsv_with_byte_order_mark_keeps_point_names():
+def test_pasted_bom_keeps_point_names():
+    """Pasting tsv with byte order mark keeps point names."""
     text, _, _ = _real_like(6, sep="\t")
     pasted = parse_photogrammetry_text("﻿" + text)
     assert [p.name for p in pasted] == [p.name for p in parse_photogrammetry_text(text)]
 
 
-def test_missing_name_error_describes_the_available_columns():
+def test_missing_name_lists_known_columns():
+    """Missing name error describes the available columns."""
     with pytest.raises(ValueError) as e:
         parse_photogrammetry_text("Nr.,X,Y,Z,Sigma X\n1,1,2,3,0.1\n")
     msg = str(e.value)
@@ -177,7 +183,8 @@ def test_missing_name_error_describes_the_available_columns():
 
 
 @pytest.mark.parametrize("text", ["", "name,x,y,z\n", ",,,\n"])
-def test_empty_import_preserves_the_saved_points(tmp_path, capsys, text):
+def test_empty_import_keeps_saved_points(tmp_path, capsys, text):
+    """Empty import preserves the saved points."""
     from cloudet.cli import main
     from cloudet.data.photogrammetry import photogrammetry_path
 
@@ -195,7 +202,8 @@ def test_empty_import_preserves_the_saved_points(tmp_path, capsys, text):
     assert not target.with_suffix(".json.bak").exists()
 
 
-def test_replacing_imported_points_backs_up_the_previous_record(tmp_path):
+def test_replacement_backs_up_record(tmp_path):
+    """Replacing imported points backs up the previous record."""
     from cloudet.cli import main
     from cloudet.data.photogrammetry import photogrammetry_path
 
@@ -231,16 +239,19 @@ def test_reading_keeps_nearby_measurements(points_with_a_close_pair):
     assert len(points_with_a_close_pair) == 4
 
 
-def test_distance_warning_names_the_nearby_pair(points_with_a_close_pair):
+def test_distance_warning_names_pair(points_with_a_close_pair):
+    """Distance warning names the nearby pair."""
     warning, = photogrammetry_warnings(points_with_a_close_pair)
     assert "ZBOXR17 and ZBOXU15" in warning and "0.17 mm" in warning
 
 
-def test_lower_distance_threshold_leaves_the_pair_unflagged(points_with_a_close_pair):
+def test_lower_threshold_clears_warning(points_with_a_close_pair):
+    """Lower distance threshold leaves the pair unflagged."""
     assert photogrammetry_warnings(points_with_a_close_pair, same_point_mm=0.1) == []
 
 
-def test_summary_includes_nearby_point_warning(points_with_a_close_pair):
+def test_summary_reports_nearby_points(points_with_a_close_pair):
+    """Summary includes nearby point warning."""
     warning, = photogrammetry_warnings(points_with_a_close_pair)
     lines = describe_photogrammetry(points_with_a_close_pair, default_sigma_mm=0.2)
     assert lines[0] == "4 points, 3 with their own sigma; 1 take the default sigma (0.2 mm)"

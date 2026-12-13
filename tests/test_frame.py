@@ -43,7 +43,8 @@ def frame_aligned_to_y():
     return origin, direction, RigidFrame.align_z(direction, origin, axis_id="ax", origin_id="o")
 
 
-def test_alignment_maps_the_chosen_origin_to_zero(frame_aligned_to_y):
+def test_origin_maps_to_zero(frame_aligned_to_y):
+    """Alignment maps the chosen origin to zero."""
     origin, _, frame = frame_aligned_to_y
     assert np.allclose(frame.apply_points(origin), [0.0, 0.0, 0.0])
 
@@ -57,7 +58,8 @@ def test_alignment_maps_the_chosen_axis_to_z(frame_aligned_to_y):
     assert point[2] == pytest.approx(5.0)
 
 
-def test_inverse_alignment_restores_the_point_on_the_axis(frame_aligned_to_y):
+def test_inverse_restores_axis_point(frame_aligned_to_y):
+    """Inverse alignment restores the point on the axis."""
     origin, direction, frame = frame_aligned_to_y
     along = origin + 5.0 * direction / np.linalg.norm(direction)
     assert np.allclose(frame.inverse_points(frame.apply_points(along)), along)
@@ -178,7 +180,8 @@ def test_aligned_axis_lines_match_view_triad():
     assert np.allclose(frame.apply_direction(z.direction), [0.0, 0.0, 1.0])
 
 
-def test_aligned_axis_lines_keep_view_positive_after_rotation():
+def test_rotated_axes_stay_positive():
+    """Aligned axis lines keep view positive after rotation."""
     frame = RigidFrame.align_z([1.0, 0.0, 0.0], [0.0, 0.0, 0.0])
     x = aligned_axis_line(frame, "aligned.x")
     y = aligned_axis_line(frame, "aligned.y")
@@ -194,7 +197,8 @@ def translated_frame():
     return origin, RigidFrame.align_z([0.0, 0.0, 1.0], origin)
 
 
-def test_aligned_origin_is_the_view_triads_origin(translated_frame):
+def test_triad_starts_at_aligned_origin(translated_frame):
+    """Aligned origin is the view triads origin."""
     origin, frame = translated_frame
     assert np.allclose(aligned_origin_point(frame), origin)
 
@@ -204,7 +208,8 @@ def test_aligned_origin_is_the_view_triads_origin(translated_frame):
     ("aligned.yz", [1.0, 0.0, 0.0]),
     ("aligned.zx", [0.0, 1.0, 0.0]),
 ])
-def test_aligned_plane_passes_through_the_triad(translated_frame, face, normal):
+def test_aligned_plane_crosses_triad(translated_frame, face, normal):
+    """Aligned plane passes through the triad."""
     origin, frame = translated_frame
     plane = aligned_plane(frame, face)
     assert np.allclose(plane.normal, normal)
@@ -212,7 +217,8 @@ def test_aligned_plane_passes_through_the_triad(translated_frame, face, normal):
     assert np.allclose(frame.apply_direction(plane.normal), normal)
 
 
-def test_transform_record_rewrites_segment_ends():
+def test_transforms_segment_endpoints():
+    """Transform record rewrites segment ends."""
     origin = np.array([1.0, 2.0, 3.0])
     frame = RigidFrame.align_z([0.0, 0.0, 1.0], origin)
     rec = transform_record(

@@ -24,7 +24,8 @@ def overlap_row_examples():
     return {row.pair: row for row in overlap_rows(overlaps, RegistrationParams(), exclusions, document)}
 
 
-def test_no_row_is_shown_for_scans_without_overlap(overlap_row_examples):
+def test_no_row_without_overlap(overlap_row_examples):
+    """No row is shown for scans without overlap."""
     assert ("scan_1", "scan_9") not in overlap_row_examples
 
 
@@ -34,27 +35,31 @@ def test_used_overlap_shows_the_saved_fit(overlap_row_examples):
     assert row.chi2_dof == pytest.approx(23 / 6) and row.blocks == 40
 
 
-def test_excluded_overlap_distinguishes_the_next_adjustment(overlap_row_examples):
+def test_exclusion_shows_next_adjustment(overlap_row_examples):
+    """Excluded overlap distinguishes the next adjustment."""
     row = overlap_row_examples["scan_13", "scan_12"]
     assert row.excluded and not row.used_next and row.differs and row.flag() == "✗ left out"
     assert row.why == "excluded 2026-11-28: target cell"
 
 
-def test_overlap_below_the_acceptance_threshold_explains_the_rule(overlap_row_examples):
+def test_card_explains_acceptance_rule(overlap_row_examples):
+    """Overlap below the acceptance threshold explains the rule."""
     row = overlap_row_examples["scan_5", "scan_13"]
     assert not row.used_next and not row.excluded and row.flag() == "rule: " + row.why
     assert "blocks" in row.why
 
 
 @pytest.mark.rendering
-def test_the_solution_label_includes_the_frame_in_its_help(window):
+def test_solution_help_names_frame(window):
+    """The solution label includes the frame in its help."""
     assert "adjustment of 2026-12-01" in window.solution_label.text()
     assert "scan_1 fixed" in window.solution_label.toolTip()
     assert window.frame_label.isHidden()
 
 
 @pytest.mark.rendering
-def test_summary_names_the_solution_without_repeating_its_inputs(window):
+def test_summary_does_not_repeat_inputs(window):
+    """Summary names the solution without repeating its inputs."""
     summary = window.register_panes.summary
     assert summary.convergence.isHidden()
     assert "uses:" not in summary.solution.toolTip()
@@ -63,21 +68,24 @@ def test_summary_names_the_solution_without_repeating_its_inputs(window):
 
 
 @pytest.mark.rendering
-def test_fit_card_lists_weight_scales_in_its_help(window):
+def test_fit_card_help_lists_weights(window):
+    """Fit card lists weight scales in its help."""
     fit = window.register_panes.summary.cards["overall_fit"]
     assert "OVERALL FIT" in fit.text()
     assert "cones 1.030" in fit.toolTip() and "ICP overlaps 0.890" in fit.toolTip()
 
 
 @pytest.mark.rendering
-def test_unfiltered_table_shows_each_observation_type(window):
+def test_unfiltered_table_shows_all_types(window):
+    """Unfiltered table shows each observation type."""
     table = window.register_panes.table.table
     kinds = [table.item(row, 1).text() for row in range(table.rowCount())]
     assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
 
 
 @pytest.mark.rendering
-def test_overlap_filter_shows_the_pair_without_a_point_sigma(window):
+def test_overlap_pair_has_no_point_sigma(window):
+    """Overlap filter shows the pair without a point sigma."""
     observations = window.register_panes.table
     observations.set_kind("ICP overlap")
     table = observations.table
@@ -99,19 +107,22 @@ def test_cone_filter_shows_the_default_sigma(window):
     ("photogrammetry", {"Edit table…", "Read file…"}),
     ("sticker", set()),
 ])
-def test_input_buttons_match_the_observation_filter(window, kind, labels):
+def test_input_buttons_follow_filter(window, kind, labels):
+    """Input buttons match the observation filter."""
     observations = window.register_panes.table
     observations.set_kind(kind)
     assert {label for label, (button, _) in observations.input_buttons.items() if button.isVisibleTo(window)} == labels
 
 
 @pytest.mark.rendering
-def test_observation_header_explains_the_post_adjustment_sigma(window):
+def test_header_explains_posterior_sigma(window):
+    """Observation header explains the post adjustment sigma."""
     assert "σ obs / √(weight scale)" in window.register_panes.table.table.horizontalHeader().toolTip()
 
 
 @pytest.mark.rendering
-def test_returning_from_mark_restores_the_register_docks(window):
+def test_return_from_mark_restores_docks(window):
+    """Returning from mark restores the register docks."""
     window.set_workspace("mark")
     assert window.pages.currentWidget() is window.view3d
     assert window.mark_page.isVisibleTo(window)
@@ -160,7 +171,8 @@ def window_with_findings(window):
 
 
 @pytest.mark.rendering
-def test_significant_observations_are_listed_in_p_order(window_with_findings):
+def test_findings_sort_by_probability(window_with_findings):
+    """Significant observations are listed in p order."""
     window = window_with_findings
     summary = window.register_panes.summary
     table = summary.findings
@@ -176,7 +188,8 @@ def test_significant_observations_are_listed_in_p_order(window_with_findings):
 
 
 @pytest.mark.rendering
-def test_findings_keep_the_full_p_column_visible(window_with_findings):
+def test_findings_show_full_probability(window_with_findings):
+    """Findings keep the full p column visible."""
     from PySide6.QtWidgets import QHeaderView
 
     header = window_with_findings.register_panes.summary.findings.horizontalHeader()
@@ -193,7 +206,8 @@ def _choose_finding(window, kind):
 
 
 @pytest.mark.rendering
-def test_choosing_a_cone_finding_selects_its_observation(window_with_findings):
+def test_cone_finding_selects_observation(window_with_findings):
+    """Choosing a cone finding selects its observation."""
     window = window_with_findings
     _choose_finding(window, "cone")
     observations = window.register_panes.table
@@ -202,7 +216,8 @@ def test_choosing_a_cone_finding_selects_its_observation(window_with_findings):
 
 
 @pytest.mark.rendering
-def test_choosing_an_overlap_finding_selects_its_pair(window_with_findings):
+def test_overlap_finding_selects_pair(window_with_findings):
+    """Choosing an overlap finding selects its pair."""
     window = window_with_findings
     _choose_finding(window, "ICP overlap")
     panes = window.register_panes
@@ -211,7 +226,8 @@ def test_choosing_an_overlap_finding_selects_its_pair(window_with_findings):
 
 
 @pytest.mark.rendering
-def test_solution_with_no_test_values_has_only_the_explanation(window):
+def test_no_tests_show_explanation(window):
+    """Solution with no test values has only the explanation."""
     doc = window.project_state.view.registration
     for row in doc["observations"] + doc["edges"]:
         row.pop("test")
@@ -225,7 +241,8 @@ def test_solution_with_no_test_values_has_only_the_explanation(window):
 
 
 @pytest.mark.rendering
-def test_cone_shifts_show_all_estimated_positions_on_request(window):
+def test_cone_table_shows_all_estimates(window):
+    """Cone shifts show all estimated positions on request."""
     from PySide6.QtCore import Qt
 
     doc = window.project_state.view.registration

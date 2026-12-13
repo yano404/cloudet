@@ -19,7 +19,8 @@ def panel(coordinates, heights):
 
 
 @pytest.mark.parametrize(("difference", "flag"), [(0.030, False), (0.080, True)])
-def test_parallel_planes_use_the_opening_limit(panel_coordinates, difference, flag):
+def test_parallel_uses_opening_limit(panel_coordinates, difference, flag):
+    """Parallel planes use the opening limit."""
     first = panel(panel_coordinates, 0.)
     second = panel(panel_coordinates, difference)
 
@@ -29,7 +30,8 @@ def test_parallel_planes_use_the_opening_limit(panel_coordinates, difference, fl
     assert (opening.lower_mm > RuleValues().inspect_opening_mm) is flag
 
 
-def test_crossing_planes_open_toward_the_edges(panel_coordinates):
+def test_crossing_opens_toward_edges(panel_coordinates):
+    """Crossing planes open toward the edges."""
     first = panel(panel_coordinates, 0.)
     second = panel(panel_coordinates, 0.002 * panel_coordinates[:, 0])
 
@@ -38,7 +40,8 @@ def test_crossing_planes_open_toward_the_edges(panel_coordinates):
     assert opening.distance_mm == pytest.approx(0.34, abs=0.001)
 
 
-def test_the_opening_uses_observed_points_from_both_surfaces(panel_coordinates):
+def test_opening_uses_both_surfaces(panel_coordinates):
+    """The opening uses observed points from both surfaces."""
     first = panel(panel_coordinates, 0.)
     second_uv = panel_coordinates[np.abs(panel_coordinates[:, 0]) <= 80.]
     second = panel(second_uv, 0.002 * second_uv[:, 0])
@@ -49,14 +52,16 @@ def test_the_opening_uses_observed_points_from_both_surfaces(panel_coordinates):
 
 
 @pytest.mark.parametrize("separation_mm", [0., 1., 60.])
-def test_neighbouring_surfaces_are_compared_at_their_observed_points(panel_coordinates, separation_mm):
+def test_comparison_uses_observed_points(panel_coordinates, separation_mm):
+    """Neighbouring surfaces are compared at their observed points."""
     first = panel(panel_coordinates, 0.)
     second = panel(panel_coordinates + np.array([340. + separation_mm, 0.]), 1.)
 
     assert plane_opening(first, second).distance_mm == pytest.approx(1.)
 
 
-def test_a_sparse_strip_does_not_trigger_an_opening(panel_coordinates):
+def test_sparse_strip_does_not_count(panel_coordinates):
+    """A sparse strip does not trigger an opening."""
     first = panel(panel_coordinates, 0.)
     strip_uv = panel_coordinates[np.abs(panel_coordinates[:, 0]) <= 5.4]
     assert len(strip_uv) < MIN_SURFACE_POINTS
@@ -64,14 +69,16 @@ def test_a_sparse_strip_does_not_trigger_an_opening(panel_coordinates):
     assert plane_opening(first, panel(strip_uv, 1.)) is None
 
 
-def test_the_opening_limit_subtracts_two_standard_deviations():
+def test_opening_limit_subtracts_two_sigmas():
+    """The opening limit subtracts two standard deviations."""
     from cloudet.core.plane_opening import PlaneOpening
 
     assert PlaneOpening(0.080, 0.020).lower_mm < RuleValues().inspect_opening_mm
 
 
 
-def test_merge_fits_each_selected_surface_only_once(monkeypatch):
+def test_merge_fits_each_surface_once(monkeypatch):
+    """Merge fits each selected surface only once."""
     from cloudet.core import plane_opening as openings
     from cloudet.mark.plane_merge import measure_openings
 

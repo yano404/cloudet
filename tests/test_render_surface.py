@@ -7,7 +7,8 @@ import pytest
 from cloudet.gui.common.render_surface import CocoaSurfaceBinding
 
 
-def test_does_not_draw_without_a_native_surface():
+def test_no_native_surface_skips_draw():
+    """Does not draw without a native surface."""
     plotter = Mock()
     plotter.internalWinId.return_value = 1
     binding = CocoaSurfaceBinding(plotter)
@@ -17,7 +18,8 @@ def test_does_not_draw_without_a_native_surface():
     plotter.GetRenderWindow.assert_not_called()
 
 
-def test_releases_the_context_before_binding_a_replaced_surface():
+def test_rebind_releases_previous_context():
+    """Releases the context before binding a replaced surface."""
     plotter = Mock()
     plotter.internalWinId.return_value = 1
     binding = CocoaSurfaceBinding(plotter)

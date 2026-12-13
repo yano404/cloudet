@@ -76,7 +76,8 @@ def test_changed_edit_discards_completion(qtbot):
     assert results == []
 
 
-def test_an_operation_can_wait_for_the_pick_index(qtbot):
+def test_operation_waits_for_pick_index(qtbot):
+    """An operation can wait for the pick index."""
     queue, start, _, _ = _operations(qtbot)
     completed = []
     index = object()
@@ -106,7 +107,8 @@ def test_double_click_keeps_the_open_cloud(qtbot, window, project):
 
 
 @pytest.mark.rendering
-def test_spatial_index_cache_is_written_off_the_ui_thread(window, project, qtbot, monkeypatch):
+def test_index_cache_write_runs_in_worker(window, project, qtbot, monkeypatch):
+    """Spatial index cache is written off the ui thread."""
     from cloudet.gui.mark import cloud_access
 
     host = add_second_scan(qtbot, window, project)

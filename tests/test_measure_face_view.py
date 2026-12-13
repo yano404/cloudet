@@ -47,7 +47,8 @@ def test_card_shows_the_cli_uncertainty(fitted):
     assert tuple(label.text() for label in labels) == expected
 
 
-def test_card_shows_saved_tilts_in_microradians(fitted):
+def test_card_shows_tilt_in_microradians(fitted):
+    """Card shows saved tilts in microradians."""
     window, root, _ = fitted
     face = load_active_survey(root).face("front")
     tilt = np.sqrt(np.diag(face.covariance["combined"])[1:])
@@ -66,7 +67,8 @@ def test_residual_map_shows_the_saved_fit(fitted, qtbot):
     assert "distance from the fitted plane" in view.headline.text()
 
 
-def test_short_click_on_a_measured_face_selects_its_row(fitted, qtbot):
+def test_click_selects_measured_face(fitted, qtbot):
+    """Short click on a measured face selects its row."""
     window, _, _ = fitted
     page = window.measure_page
     page.browser.tree.clearSelection()
@@ -98,7 +100,8 @@ def show_review(details, qtbot):
     return review
 
 
-def test_review_source_stays_selected_when_returning_from_register(fitted, qtbot):
+def test_review_keeps_selection_on_return(fitted, qtbot):
+    """Review source stays selected when returning from register."""
     window, _, _ = fitted
     details = window.measure_page.faces
     review = show_review(details, qtbot)
@@ -113,7 +116,8 @@ def test_review_source_stays_selected_when_returning_from_register(fitted, qtbot
     assert review.highlighted()[0].comparison.label == source.comparison.label
 
 
-def test_excluding_the_highlighted_source_does_not_highlight_its_replacement(tmp_path, qtbot):
+def test_excluding_source_clears_highlight(tmp_path, qtbot):
+    """Excluding the highlighted source does not highlight its replacement."""
     from cloudet.data.object_faces import Face, Source
     from cloudet.data.object_storage import save_objects
     from cloudet.data.objects import Objects
@@ -137,7 +141,8 @@ def test_excluding_the_highlighted_source_does_not_highlight_its_replacement(tmp
         assert review.highlighted() == (None, None)
 
 
-def test_assumed_error_is_saved_in_the_result(fitted, qtbot, monkeypatch):
+def test_assumed_error_is_saved(fitted, qtbot, monkeypatch):
+    """Assumed error is saved in the result."""
     window, root, _ = fitted
 
     def enter(dialog):
@@ -183,7 +188,8 @@ def test_zero_removes_a_position_assumption(fitted, qtbot, monkeypatch):
     assert load_objects(root).face("front").assumed_error_mm is None
 
 
-def test_a_position_assumption_above_the_limit_is_refused(fitted, monkeypatch):
+def test_refuses_excessive_assumption(fitted, monkeypatch):
+    """A position assumption above the limit is refused."""
     window, root, _ = fitted
 
     def reply(dialog):
@@ -197,7 +203,8 @@ def test_a_position_assumption_above_the_limit_is_refused(fitted, monkeypatch):
     assert "0 to 100 mm" in window.status_message(workspace="measure")
 
 
-def test_stale_fit_is_labelled_while_recalculating(fitted, qtbot, monkeypatch):
+def test_stale_fit_is_labelled(fitted, qtbot, monkeypatch):
+    """Stale fit is labelled while recalculating."""
     window, root, _ = fitted
     window.set_workspace("register")
     edit_objects(root, "assume face error", "front", 0.05)
@@ -220,7 +227,8 @@ def test_stale_fit_is_labelled_while_recalculating(fitted, qtbot, monkeypatch):
         qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
 
-def test_reopening_refits_changed_inputs_of_the_same_solution(fitted, qtbot):
+def test_reopen_refits_changed_inputs(fitted, qtbot):
+    """Reopening refits changed inputs of the same solution."""
     window, root, _ = fitted
     identity = load_active_survey(root).solution.identity
     window.set_workspace("register")
@@ -235,7 +243,8 @@ def test_reopening_refits_changed_inputs_of_the_same_solution(fitted, qtbot):
     assert load_active_survey(root).is_current
 
 
-def test_leaving_measure_before_read_finishes_does_not_refit(fitted, qtbot, monkeypatch):
+def test_early_exit_skips_refit(fitted, qtbot, monkeypatch):
+    """Leaving measure before read finishes does not refit."""
     window, root, _ = fitted
     window.set_workspace("register")
     edit_objects(root, "assume face error", "front", 0.125)
@@ -259,7 +268,8 @@ def test_leaving_measure_before_read_finishes_does_not_refit(fitted, qtbot, monk
     assert not load_active_survey(root).is_current
 
 
-def test_a_delayed_fit_does_not_replace_the_new_solution(tmp_path, qtbot, monkeypatch):
+def test_late_fit_keeps_new_solution(tmp_path, qtbot, monkeypatch):
+    """A delayed fit does not replace the new solution."""
     picked_project(tmp_path)
     fixed_adjustment(tmp_path, "first")
     fixed_adjustment(tmp_path, "second", name="s0001", height=2.)
@@ -304,7 +314,8 @@ def test_review_marks_the_scan_support(fitted, qtbot):
     assert len(page.faces.residuals.highlight.points()) == len(page.placed.content.clouds[0].points)
 
 
-def test_review_opens_the_source_in_positions(fitted, qtbot):
+def test_review_opens_positions(fitted, qtbot):
+    """Review opens the source in positions."""
     window, _, _ = fitted
     review = show_review(window.measure_page.faces, qtbot)
     dict(review.commands("source 0"))["Open in Register"]()
@@ -313,7 +324,8 @@ def test_review_opens_the_source_in_positions(fitted, qtbot):
 
 
 @pytest.mark.parametrize("fitted", [True], indirect=True)
-def test_excluding_a_photo_point_preserves_its_assignment(fitted, qtbot):
+def test_photo_exclusion_keeps_assignment(fitted, qtbot):
+    """Excluding a photo point preserves its assignment."""
     window, root, _ = fitted
     review = show_review(window.measure_page.faces, qtbot)
     record = load_active_survey(root)
@@ -327,7 +339,8 @@ def test_excluding_a_photo_point_preserves_its_assignment(fitted, qtbot):
 
 
 @pytest.mark.parametrize("fitted", [True], indirect=True)
-def test_review_shows_the_saved_photo_point_test(fitted, qtbot):
+def test_review_shows_saved_photo_test(fitted, qtbot):
+    """Review shows the saved photo point test."""
     window, root, _ = fitted
     review = show_review(window.measure_page.faces, qtbot)
     record = load_active_survey(root)
@@ -352,7 +365,8 @@ def inspected_region(fitted, qtbot):
     return root, page
 
 
-def test_fitting_a_marked_region_keeps_the_face_id(inspected_region):
+def test_region_fit_keeps_face_id(inspected_region):
+    """Fitting a marked region keeps the face id."""
     root, _ = inspected_region
     face = load_objects(root).face("front")
     region, = face.decisions.scope
@@ -368,7 +382,8 @@ def test_undo_restores_the_fit_scope(inspected_region, qtbot):
     assert load_objects(root).face("front").decisions.scope is None
 
 
-def test_saved_build_tabs_do_not_hide_the_inspection_plots(fitted, qtbot):
+def test_saved_tabs_keep_inspection_visible(fitted, qtbot):
+    """Saved build tabs do not hide the inspection plots."""
     window, _, _ = fitted
     page = window.measure_page
     docks = window.dockset.docks

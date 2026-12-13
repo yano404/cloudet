@@ -69,7 +69,8 @@ def previous_project(tmp_path):
     return tmp_path, scan
 
 
-def test_additional_fits_follow_the_primary_planes(previous_project):
+def test_extra_fits_follow_primary_planes(previous_project):
+    """Additional fits follow the primary planes."""
     root, scan = previous_project
     assert old_mark_work(root)
     mapping = convert_mark_planes(root)
@@ -82,7 +83,8 @@ def test_additional_fits_follow_the_primary_planes(previous_project):
     np.testing.assert_array_equal(np.load(planes[2].inliers["plane", None]), [1])
 
 
-def test_marker_links_follow_the_supporting_plane(previous_project):
+def test_links_track_supporting_plane(previous_project):
+    """Marker links follow the supporting plane."""
     root, _ = previous_project
     convert_mark_planes(root)
     marker, = load_payload(markers_path(root), MARKERS)["observations"]
@@ -111,7 +113,8 @@ def test_report_lists_inherited_names(named_groups, capsys):
     assert "a\tSurvey fit D\t1\tSurvey fit D p1" in capsys.readouterr().out
 
 
-def test_the_measure_source_label_inherits_the_group_name(named_groups):
+def test_measure_label_keeps_group_name(named_groups):
+    """The measure source label inherits the group name."""
     root, _ = named_groups
     convert_mark_planes(root)
 
@@ -119,14 +122,16 @@ def test_the_measure_source_label_inherits_the_group_name(named_groups):
     assert source.label() == "a: Mark plane Survey fit D p1"
 
 
-def test_the_register_plane_listing_inherits_group_names(named_groups):
+def test_register_list_keeps_group_names(named_groups):
+    """The register plane listing inherits group names."""
     root, _ = named_groups
     convert_mark_planes(root)
 
     assert [mark.plane for mark in mark_planes(root)] == ["Survey fit D", "Panel edge", "Survey fit D p1"]
 
 
-def test_default_like_group_names_follow_the_new_plane_number(named_groups):
+def test_default_names_use_plane_number(named_groups):
+    """Default like group names follow the new plane number."""
     root, scan = named_groups
     record = scan / "groups" / "group_002.json"
     record.write_text(json.dumps(dict(json.loads(record.read_bytes()), name="G7")))
@@ -136,7 +141,8 @@ def test_default_like_group_names_follow_the_new_plane_number(named_groups):
     ]
 
 
-def test_conversion_report_disambiguates_repeated_plane_names(repeated_marker_names, capsys):
+def test_report_distinguishes_repeated_names(repeated_marker_names, capsys):
+    """Conversion report disambiguates repeated plane names."""
     root = repeated_marker_names
     assert main(["convert-project", str(root)]) == 0
 
@@ -145,7 +151,8 @@ def test_conversion_report_disambiguates_repeated_plane_names(repeated_marker_na
     assert "a\tsame\t0\tsame (2)" in capsys.readouterr().out
 
 
-def test_object_link_fingerprint_follows_the_converted_record(previous_project):
+def test_object_fingerprint_tracks_record(previous_project):
+    """Object link fingerprint follows the converted record."""
     root, scan = previous_project
     convert_mark_planes(root)
     source, = load_payload(objects_path(root), OBJECTS)["unassigned"][0]["sources"]
@@ -176,7 +183,8 @@ def test_converted_project_is_left_alone(previous_project):
     assert all(entry.stat().st_mtime_ns == stamp for entry, stamp in records.items())
 
 
-def test_a_converted_plane_keeps_its_edited_name(named_groups):
+def test_converted_edit_keeps_name(named_groups):
+    """A converted plane keeps its edited name."""
     from cloudet.data.formats import MARK_PLANE
 
     root, scan = named_groups
@@ -189,7 +197,8 @@ def test_a_converted_plane_keeps_its_edited_name(named_groups):
     assert load_payload(plane, MARK_PLANE)["name"] == "Edited panel"
 
 
-def test_finishing_an_earlier_conversion_moves_only_the_old_folder(previous_project):
+def test_finishing_archives_only_old_folder(previous_project):
+    """Finishing an earlier conversion moves only the old folder."""
     root, scan = previous_project
     convert_mark_planes(root)
     groups = scan / "groups"
@@ -206,7 +215,8 @@ def test_finishing_an_earlier_conversion_moves_only_the_old_folder(previous_proj
     assert (root / MARK_CONVERSION_INDEX).read_bytes() == report
 
 
-def test_a_report_and_one_of_several_planes_cannot_archive_the_old_records(previous_project):
+def test_partial_conversion_cannot_archive(previous_project):
+    """A report and one of several planes cannot archive the old records."""
     from cloudet.data.mark_planes.files import commit_planes
 
     root, scan = previous_project
@@ -224,7 +234,8 @@ def test_a_report_and_one_of_several_planes_cannot_archive_the_old_records(previ
     assert old_mark_work(root)
 
 
-def test_editing_converted_planes_does_not_require_conversion(previous_project):
+def test_converted_edits_need_no_conversion(previous_project):
+    """Editing converted planes does not require conversion."""
     from cloudet.data.formats import MARK_PLANE
     from cloudet.data.mark_planes.files import commit_planes
 
@@ -239,7 +250,8 @@ def test_editing_converted_planes_does_not_require_conversion(previous_project):
     assert not old_mark_work(root)
 
 
-def test_a_group_added_after_conversion_requires_conversion(previous_project):
+def test_late_group_requires_conversion(previous_project):
+    """A group added after conversion requires conversion."""
     root, scan = previous_project
     convert_mark_planes(root)
 
@@ -249,14 +261,16 @@ def test_a_group_added_after_conversion_requires_conversion(previous_project):
 
 
 @pytest.mark.parametrize("flags", [(), ("--estimate-delta",)])
-def test_cli_refuses_a_project_that_still_has_groups(previous_project, capsys, flags):
+def test_cli_refuses_active_groups(previous_project, capsys, flags):
+    """Cli refuses a project that still has groups."""
     root, _ = previous_project
 
     assert main(["evaluate-faces", str(root), *flags]) == 1
     assert "cloudet convert-project" in capsys.readouterr().err
 
 
-def test_cli_accepts_an_empty_plane_catalogue(tmp_path, capsys):
+def test_cli_accepts_empty_catalogue(tmp_path, capsys):
+    """Cli accepts an empty plane catalogue."""
     picked_project(tmp_path)
     fixed_adjustment(tmp_path, "empty")
 
@@ -287,7 +301,8 @@ def repeated_marker_names(tmp_path):
     return tmp_path
 
 
-def test_repeated_marker_names_use_the_measured_dot(repeated_marker_names):
+def test_repeated_names_match_measured_dot(repeated_marker_names):
+    """Repeated marker names use the measured dot."""
     root = repeated_marker_names
     convert_mark_planes(root)
 
@@ -295,7 +310,8 @@ def test_repeated_marker_names_use_the_measured_dot(repeated_marker_names):
     assert [(row["marker"], row.get("plane_id")) for row in rows] == [("S001", 0), ("S002", 1), ("S003", None)]
 
 
-def test_unmatched_marker_name_is_in_the_conversion_report(repeated_marker_names, capsys):
+def test_report_names_unmatched_marker(repeated_marker_names, capsys):
+    """Unmatched marker name is in the conversion report."""
     root = repeated_marker_names
     assert main(["convert-project", str(root)]) == 0
 
@@ -304,7 +320,8 @@ def test_unmatched_marker_name_is_in_the_conversion_report(repeated_marker_names
     assert "S003 · same/cir0: could not assign the marker by its centre" in capsys.readouterr().err
 
 
-def test_unresolved_observations_keep_their_exported_values(repeated_marker_names):
+def test_unresolved_observations_keep_values(repeated_marker_names):
+    """Unresolved observations keep their exported values."""
     path = markers_path(repeated_marker_names)
     before = load_payload(path, MARKERS)["observations"]
     convert_mark_planes(repeated_marker_names)
@@ -315,7 +332,8 @@ def test_unresolved_observations_keep_their_exported_values(repeated_marker_name
     assert "plane_id" not in after[2] and "circle_index" not in after[2]
 
 
-def test_conversion_can_resume_after_its_first_generated_cloud(previous_project):
+def test_resumes_after_first_cloud(previous_project):
+    """Conversion can resume after its first generated cloud."""
     root, scan = previous_project
     interrupt = """
 import os
@@ -342,7 +360,8 @@ conversion.convert_mark_planes(sys.argv[1])
     assert not old_mark_work(root)
 
 
-def test_copying_the_conversion_report_does_not_convert_saved_groups(previous_project, capsys):
+def test_copied_report_keeps_pending_groups(previous_project, capsys):
+    """Copying the conversion report does not convert saved groups."""
     root, scan = previous_project
     (scan / "planes").mkdir()
     objects_path(root).unlink()
@@ -354,7 +373,8 @@ def test_copying_the_conversion_report_does_not_convert_saved_groups(previous_pr
     assert "cloudet convert-project" in capsys.readouterr().err
 
 
-def test_an_interrupted_archive_move_restores_the_active_groups(previous_project):
+def test_interrupted_archive_restores_groups(previous_project):
+    """An interrupted archive move restores the active groups."""
     root, scan = previous_project
     groups = scan / "groups"
     original = {path.name: file_digest(path) for path in groups.iterdir()}
@@ -387,7 +407,8 @@ convert_mark_planes(sys.argv[1])
     assert not list((scan / "planes").glob("plane_*.json"))
 
 
-def test_replacing_objects_with_an_old_record_prompts_conversion(previous_project, capsys):
+def test_old_objects_trigger_conversion(previous_project, capsys):
+    """Replacing objects with an old record prompts conversion."""
     root, _ = previous_project
     objects = objects_path(root)
     previous = objects.read_bytes()
@@ -399,7 +420,8 @@ def test_replacing_objects_with_an_old_record_prompts_conversion(previous_projec
 
 
 @pytest.mark.parametrize("flags", [(), ("--estimate-delta",)])
-def test_face_export_cannot_replace_scan_records(tmp_path, capsys, flags):
+def test_face_export_preserves_scan_records(tmp_path, capsys, flags):
+    """Face export cannot replace scan records."""
     from cloudet.data.scans import scans_path
 
     picked_project(tmp_path)
@@ -412,7 +434,8 @@ def test_face_export_cannot_replace_scan_records(tmp_path, capsys, flags):
     assert destination.read_bytes() == original
 
 
-def test_reexport_retains_the_rounded_sticker_decision(repeated_marker_names):
+def test_reexport_keeps_rounded_decision(repeated_marker_names):
+    """Reexport retains the rounded sticker decision."""
     from dataclasses import replace
 
     from cloudet.data.markers import load_markers, save_markers

@@ -28,7 +28,8 @@ def choose_line(connection, pair):
     QTest.mouseClick(connection.diagram, Qt.LeftButton, pos=position)
 
 
-def test_a_connection_selects_its_positions_row(qtbot, network):
+def test_connection_opens_positions_row(qtbot, network):
+    """A connection selects its positions row."""
     window, panes, connection, pair = network
 
     choose_line(connection, pair)
@@ -41,7 +42,8 @@ def test_a_connection_selects_its_positions_row(qtbot, network):
     assert window.placed_view.content.scans == pair
 
 
-def test_a_positions_row_selects_the_same_observation(network):
+def test_positions_row_selects_observation(network):
+    """A positions row selects the same observation."""
     window, panes, connection, pair = network
     tab(panes.tabs, "Positions")
     item = panes.scans_tab.items[pair[0], pair]
@@ -52,7 +54,8 @@ def test_a_positions_row_selects_the_same_observation(network):
     assert "a ↔ b" in connection.note.text()
 
 
-def test_the_observation_opens_the_same_overlap(qtbot, network):
+def test_observation_selects_overlap(qtbot, network):
+    """The observation opens the same overlap."""
     window, panes, connection, pair = network
     panes.table.set_kind("ICP overlap")
     window.dockset.raise_("observations")
@@ -67,7 +70,8 @@ def test_the_observation_opens_the_same_overlap(qtbot, network):
 
 
 @pytest.mark.parametrize("device", ["mouse", "keyboard"])
-def test_a_cone_selection_replaces_the_overlap(qtbot, network, device):
+def test_cone_selection_replaces_overlap(qtbot, network, device):
+    """A cone selection replaces the overlap."""
     window, panes, connection, pair = network
     choose_line(connection, pair)
     wait_for_result(qtbot, lambda: panes.scans_tab.look_result is not None)
@@ -93,7 +97,8 @@ def test_a_cone_selection_replaces_the_overlap(qtbot, network, device):
     assert window.placed_view.content.label.startswith("All positions")
 
 
-def test_leaving_positions_does_not_draw_its_overview(qtbot, network, monkeypatch):
+def test_exit_positions_skips_late_overview(qtbot, network, monkeypatch):
+    """Leaving positions does not draw its overview."""
     window, panes, connection, pair = network
     choose_line(connection, pair)
     wait_for_result(qtbot, lambda: panes.scans_tab.look_result is not None)
@@ -111,7 +116,8 @@ def test_leaving_positions_does_not_draw_its_overview(qtbot, network, monkeypatc
     assert all(not label.startswith("All positions") for label in scenes)
 
 
-def test_review_chooses_a_face_of_the_same_overlap(qtbot, network):
+def test_review_selects_same_overlap_face(qtbot, network):
+    """Review chooses a face of the same overlap."""
     window, panes, connection, pair = network
     choose_line(connection, pair)
     wait_for_result(qtbot, lambda: panes.card_table.rowCount() > 0)
@@ -129,7 +135,8 @@ def test_review_chooses_a_face_of_the_same_overlap(qtbot, network):
 
 
 
-def test_previous_connections_are_disabled_until_precheck_finishes(qtbot, network):
+def test_stale_connections_are_disabled(qtbot, network):
+    """Previous connections are disabled until precheck finishes."""
     window, panes, connection, pair = network
     panes.precheck.run()
 
@@ -141,7 +148,8 @@ def test_previous_connections_are_disabled_until_precheck_finishes(qtbot, networ
     wait_for_result(qtbot, connection.diagram.isEnabled)
 
 
-def test_another_overlap_at_the_same_positions_replaces_a_late_review(qtbot, overlap_root, monkeypatch):
+def test_new_overlap_wins_over_late_review(qtbot, overlap_root, monkeypatch):
+    """Another overlap at the same positions replaces a late review."""
     from dataclasses import replace
     from threading import Event
 

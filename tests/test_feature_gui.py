@@ -34,7 +34,8 @@ def rim_face(centers=((0., 0.),), *, raise_face=0., missing=None):
 
 
 @pytest.mark.rendering
-def test_accept_assigns_names_to_fitted_circles(make_face):
+def test_accept_names_circles(make_face):
+    """Accept assigns names to fitted circles."""
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
     assert table.rowCount() == 2
@@ -44,7 +45,8 @@ def test_accept_assigns_names_to_fitted_circles(make_face):
 
 
 @pytest.mark.rendering
-def test_accept_measures_the_marker_from_its_rim(make_face):
+def test_accept_measures_dot_from_rim(make_face):
+    """Accept measures the marker from its rim."""
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
     trial.accept(dialog, table, checked={0, 1})
@@ -59,7 +61,8 @@ def test_accept_measures_the_marker_from_its_rim(make_face):
 
 
 @pytest.mark.rendering
-def test_detect_skips_previously_accepted_markers(make_face):
+def test_detect_skips_accepted_markers(make_face):
+    """Detect skips previously accepted markers."""
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
     trial.accept(dialog, table, checked={0})
@@ -79,7 +82,8 @@ def test_new_detection_keeps_its_review_open(make_face):
 
 
 @pytest.mark.rendering
-def test_selected_warning_has_a_contrasting_rim(make_face, monkeypatch):
+def test_warning_has_contrasting_rim(make_face, monkeypatch):
+    """Selected warning has a contrasting rim."""
     from cloudet.gui.mark import marker_tools
 
     detect = marker_tools.detect_markers
@@ -102,7 +106,8 @@ def test_selected_warning_has_a_contrasting_rim(make_face, monkeypatch):
 
 
 @pytest.mark.rendering
-def test_diameter_edit_removes_outdated_candidate_marks(make_face):
+def test_diameter_edit_clears_candidates(make_face):
+    """Diameter edit removes outdated candidate marks."""
     trial = make_face(sticker_face())
     review, _ = trial.detect()
 
@@ -119,7 +124,8 @@ def test_diameter_edit_removes_outdated_candidate_marks(make_face):
 
 @pytest.mark.parametrize("saved_side", [None, 1])
 @pytest.mark.rendering
-def test_detect_reads_a_sticker_below_the_plane(make_face, saved_side):
+def test_detect_finds_recessed_sticker(make_face, saved_side):
+    """Detect reads a sticker below the plane."""
     trial = make_face(sticker_face([(10., -5., -0.31), (-20., 15., -0.31)]))
     if saved_side is not None:
         trial.window.project_state.mark.update_plane(trial.plane_id, fit={"plane": {**trial.geometry, "feature_side": saved_side}})
@@ -132,7 +138,8 @@ def test_detect_reads_a_sticker_below_the_plane(make_face, saved_side):
 
 
 @pytest.mark.rendering
-def test_changing_the_selection_preserves_the_candidate_support(make_face):
+def test_selection_keeps_candidate_support(make_face):
+    """Changing the selection preserves the candidate support."""
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
     second = trial.add_plane({**trial.geometry, "d": 0.02})
@@ -162,7 +169,8 @@ def test_accept_closes_its_review(make_face, qtbot):
 
 
 @pytest.mark.rendering
-def test_accept_without_checked_rows_adds_no_circle(make_face):
+def test_unchecked_rows_are_not_accepted(make_face):
+    """Accept without checked rows adds no circle."""
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
     trial.accept(dialog, table, checked=set())
@@ -170,7 +178,8 @@ def test_accept_without_checked_rows_adds_no_circle(make_face):
 
 
 @pytest.mark.rendering
-def test_step_height_is_used_for_one_detection(make_face, monkeypatch):
+def test_height_applies_to_one_detection(make_face, monkeypatch):
+    """Step height is used for one detection."""
     from cloudet.gui.mark import marker_tools
 
     trial = make_face(sticker_face())
@@ -194,7 +203,8 @@ def test_step_height_is_used_for_one_detection(make_face, monkeypatch):
 
 @pytest.mark.rendering
 @pytest.mark.parametrize("field", ["sticker_centre_warning", "feature_height"])
-def test_project_apply_retains_the_next_detection_height(make_face, field):
+def test_apply_keeps_detection_height(make_face, field):
+    """Project apply retains the next detection height."""
     trial = make_face(sticker_face())
     editor = trial.mark.face.features.feat_height_spin
     editor.setValue(0.8)
@@ -207,7 +217,8 @@ def test_project_apply_retains_the_next_detection_height(make_face, field):
     assert editor.value() == 0.8
 
 
-def test_sigma_below_the_lattice_step_is_an_upper_bound():
+def test_sigma_floor_is_an_upper_bound():
+    """Sigma below the lattice step is an upper bound."""
     assert sigma_text(0.0023) == "<10"
     assert sigma_text(0.0214) == "21"
     assert sigma_text(None) == ""
@@ -234,7 +245,8 @@ def test_a_far_click_adds_a_warning(make_face):
 
 
 @pytest.mark.rendering
-def test_rim_fit_measures_the_dot_above_its_local_face(make_face):
+def test_rim_fit_measures_local_dot_height(make_face):
+    """Rim fit measures the dot above its local face."""
     trial = make_face(rim_face(raise_face=0.25))
     trial.fit_clicked_marker((1., 0., 0.))
     circle, = trial.circles
@@ -249,7 +261,8 @@ def test_rim_fit_measures_the_dot_above_its_local_face(make_face):
 
 @pytest.mark.parametrize("missing", ["face", "dot"])
 @pytest.mark.rendering
-def test_rim_fit_cannot_place_a_marker_without_its_support(make_face, missing):
+def test_missing_support_refuses_rim_fit(make_face, missing):
+    """Rim fit cannot place a marker without its support."""
     trial = make_face(rim_face(missing=missing))
     trial.fit_clicked_marker((1., 0., 0.))
     circle, = trial.circles
@@ -257,7 +270,8 @@ def test_rim_fit_cannot_place_a_marker_without_its_support(make_face, missing):
 
 
 @pytest.mark.rendering
-def test_click_chooses_the_nearer_of_two_markers(make_face):
+def test_click_picks_nearer_marker(make_face):
+    """Click chooses the nearer of two markers."""
     trial = make_face(rim_face(((0., 0.), (30., 0.))))
     trial.fit_clicked_marker((28., 1., 0.))
     circle, = trial.circles
@@ -265,7 +279,8 @@ def test_click_chooses_the_nearer_of_two_markers(make_face):
 
 
 @pytest.mark.rendering
-def test_click_near_an_existing_precise_rim_adds_no_circle(make_face):
+def test_precise_rim_is_not_duplicated(make_face):
+    """Click near an existing precise rim adds no circle."""
     trial = make_face(rim_face())
     trial.fit_clicked_marker((1., 0., 0.))
     trial.fit_clicked_marker((-2., 1., 0.))
@@ -281,7 +296,8 @@ def test_plain_click_does_not_fit_a_circle(make_face):
 
 
 @pytest.mark.rendering
-def test_successful_region_fit_clears_its_selection(make_face):
+def test_region_fit_clears_selection(make_face):
+    """Successful region fit clears its selection."""
     trial = make_face(sticker_face())
     trial.select_region(STICKERS[0])
     trial.fit_region_marker()
@@ -290,7 +306,8 @@ def test_successful_region_fit_clears_its_selection(make_face):
 
 @pytest.mark.parametrize("replace", [False, True])
 @pytest.mark.rendering
-def test_duplicate_region_fit_obeys_the_replacement_choice(make_face, monkeypatch, replace):
+def test_duplicate_respects_replace_choice(make_face, monkeypatch, replace):
+    """Duplicate region fit obeys the replacement choice."""
     trial = make_face(sticker_face())
     center = STICKERS[0]
     trial.select_region(center)
@@ -318,7 +335,8 @@ def test_duplicate_region_fit_obeys_the_replacement_choice(make_face, monkeypatc
 
 
 @pytest.mark.rendering
-def test_fit_discards_a_click_arriving_during_a_worker(make_face, qtbot, monkeypatch):
+def test_worker_ignores_late_click(make_face, qtbot, monkeypatch):
+    """Fit discards a click arriving during a worker."""
     from cloudet.gui.mark import plane_edits
 
     trial = make_face(sticker_face())
@@ -344,7 +362,8 @@ def test_fit_discards_a_click_arriving_during_a_worker(make_face, qtbot, monkeyp
 
 
 @pytest.mark.rendering
-def test_accept_leaves_a_candidate_that_wanders_during_refit_unstored(make_face, monkeypatch):
+def test_wandering_candidate_is_not_saved(make_face, monkeypatch):
+    """Accept leaves a candidate that wanders during refit unstored."""
     from cloudet.mark import sticker_measurements
 
     trial = make_face(sticker_face())
@@ -368,7 +387,8 @@ def test_accept_leaves_a_candidate_that_wanders_during_refit_unstored(make_face,
 
 
 @pytest.mark.rendering
-def test_click_adds_no_circle_if_refinement_lands_on_an_existing_one(make_face, monkeypatch):
+def test_refit_does_not_duplicate_rim(make_face, monkeypatch):
+    """Click adds no circle if refinement lands on an existing one."""
     from cloudet.mark import face_fitting
 
     trial = make_face(rim_face(((0., 0.), (30., 0.))))

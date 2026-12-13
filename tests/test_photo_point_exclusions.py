@@ -14,7 +14,8 @@ def two_photo_points(tmp_path):
     return tmp_path
 
 
-def test_sequential_exclusions_can_both_be_undone(two_photo_points):
+def test_exclusions_undo_in_sequence(two_photo_points):
+    """Sequential exclusions can both be undone."""
     from cloudet.data.photo_edits import set_point_use
     from cloudet.data.photogrammetry import load_photogrammetry
 
@@ -28,7 +29,8 @@ def test_sequential_exclusions_can_both_be_undone(two_photo_points):
     assert {point.name for point in load_photogrammetry(project).used()} == {"A", "B"}
 
 
-def test_undo_refuses_to_change_a_point_edited_after_exclusion(two_photo_points):
+def test_undo_preserves_later_point_edit(two_photo_points):
+    """Undo refuses to change a point edited after exclusion."""
     from cloudet.data.photo_edits import TableChangedMeanwhile, set_point_use
     from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
 
@@ -43,7 +45,8 @@ def test_undo_refuses_to_change_a_point_edited_after_exclusion(two_photo_points)
     assert load_photogrammetry(project).get("A") == photo.points[0]
 
 
-def test_catalogue_command_refuses_changed_photo_coordinates(two_photo_points):
+def test_catalogue_rejects_moved_photo_point(two_photo_points):
+    """Catalogue command refuses changed photo coordinates."""
     from cloudet.core.calculation_errors import CalculationRefused
     from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
     from cloudet.register.object_tree import load_objects_browser, require_browser_inputs
@@ -82,7 +85,8 @@ def _exclude_point(root, name):
     return exclude_points_and_pairs(root, (name,), expected_version=version)
 
 
-def test_leaving_out_a_paired_point_keeps_the_other_adjustment_observation(paired_photo_points):
+def test_exclude_keeps_other_observation(paired_photo_points):
+    """Leaving out a paired point keeps the other adjustment observation."""
     from cloudet.data.markers import load_markers
     from cloudet.data.settings import RegistrationParams
     from cloudet.register.photo_matching import photogrammetry_observations
@@ -94,7 +98,8 @@ def test_leaving_out_a_paired_point_keeps_the_other_adjustment_observation(paire
     assert observations.names == ("B",)
 
 
-def test_two_exclusions_restore_their_pairs_in_reverse_order(paired_photo_points):
+def test_undo_restores_pairs_in_reverse(paired_photo_points):
+    """Two exclusions restore their pairs in reverse order."""
     from cloudet.data.photo_matches import load_matches
     from cloudet.data.photogrammetry import load_photogrammetry
 

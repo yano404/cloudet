@@ -13,7 +13,8 @@ from project_menu_testbed import choose, windows
 pytestmark = pytest.mark.rendering
 
 
-def test_starting_without_a_directory_shows_the_two_buttons(windows, tmp_path, monkeypatch, qtbot):
+def test_no_project_offers_two_actions(windows, tmp_path, monkeypatch, qtbot):
+    """Starting without a directory shows the two buttons."""
     launch_folder = tmp_path / "launch"
     launch_folder.mkdir()
     monkeypatch.chdir(launch_folder)
@@ -35,7 +36,8 @@ def test_starting_without_a_directory_shows_the_two_buttons(windows, tmp_path, m
     assert not list(launch_folder.iterdir())
 
 
-def test_mark_browser_shows_the_project_location(windows, tmp_path, qtbot):
+def test_browser_shows_project_location(windows, tmp_path, qtbot):
+    """Mark browser shows the project location."""
     folder = tmp_path / "saved"
     save_scans(folder, ScanSet())
     windows.start(folder)
@@ -50,7 +52,8 @@ def test_mark_browser_shows_the_project_location(windows, tmp_path, qtbot):
     assert location.toolTip() == str(folder)
 
 
-def test_file_menu_puts_project_commands_first(windows, tmp_path):
+def test_file_menu_prioritizes_project(windows, tmp_path):
+    """File menu puts project commands first."""
     folder = tmp_path / "saved"
     save_scans(folder, ScanSet())
     windows.start(folder)
@@ -76,7 +79,8 @@ def test_recent_menu_opens_a_saved_project(windows, tmp_path):
     assert windows.recent.entries()[0].folder == folder
 
 
-def test_welcome_keeps_unavailable_recent_projects_visible(windows, tmp_path):
+def test_welcome_keeps_missing_projects(windows, tmp_path):
+    """Welcome keeps unavailable recent projects visible."""
     windows.recent.record(tmp_path / "disconnected")
     windows.start(None)
     tree = windows.current.centralWidget().findChild(QTreeWidget)
@@ -85,7 +89,8 @@ def test_welcome_keeps_unavailable_recent_projects_visible(windows, tmp_path):
     assert tree.topLevelItem(0).data(0, Qt.AccessibleDescriptionRole).endswith(" · folder not found")
 
 
-def test_unavailable_same_named_projects_keep_distinct_locations(windows, tmp_path):
+def test_missing_names_keep_distinct_paths(windows, tmp_path):
+    """Unavailable same named projects keep distinct locations."""
     for location in ("east", "west"):
         windows.recent.record(tmp_path / location / "reports" / "survey")
     windows.start(None)
@@ -96,7 +101,8 @@ def test_unavailable_same_named_projects_keep_distinct_locations(windows, tmp_pa
 
 
 @pytest.mark.parametrize("entry_point", ["welcome", "menu"])
-def test_opening_an_unavailable_recent_folder_shows_its_path(windows, tmp_path, entry_point):
+def test_missing_recent_project_shows_path(windows, tmp_path, entry_point):
+    """Opening an unavailable recent folder shows its path."""
     folder = tmp_path / "disconnected"
     windows.recent.record(folder)
     windows.start(None)
@@ -114,7 +120,8 @@ def test_opening_an_unavailable_recent_folder_shows_its_path(windows, tmp_path, 
     assert windows.recent.entries()[0].folder == folder
 
 
-def test_recent_menu_distinguishes_equal_folder_names(windows, tmp_path):
+def test_menu_distinguishes_equal_names(windows, tmp_path):
+    """Recent menu distinguishes equal folder names."""
     for parent in ("east", "west"):
         folder = tmp_path / parent / "survey"
         save_scans(folder, ScanSet())
@@ -128,7 +135,8 @@ def test_recent_menu_distinguishes_equal_folder_names(windows, tmp_path):
 
 
 @pytest.mark.parametrize("start_with_project", [True, False])
-def test_workspaces_share_the_project_window_menu(windows, tmp_path, monkeypatch, start_with_project):
+def test_shared_menu_survives_switch(windows, tmp_path, monkeypatch, start_with_project):
+    """Workspaces share the project window menu."""
     folder = tmp_path / "project"
     save_scans(folder, ScanSet())
     windows.start(folder if start_with_project else None)
@@ -144,7 +152,8 @@ def test_workspaces_share_the_project_window_menu(windows, tmp_path, monkeypatch
         assert [action.text() for action in bar.actions() if action.isVisible()] == ["Cloudet", "File", "Edit", "View", "Window"]
 
 
-def test_opening_reports_corrupt_pose_covariance_once(windows, tmp_path, qtbot):
+def test_reports_corrupt_covariance_once(windows, tmp_path, qtbot):
+    """Opening reports corrupt pose covariance once."""
     from cloudet.data.registration_files import covariance_path
     from survey_testbed import fixed_adjustment
 
@@ -162,7 +171,8 @@ def test_opening_reports_corrupt_pose_covariance_once(windows, tmp_path, qtbot):
     assert sum(label.text().count("covariance.npz") for label in notices()) == 1
 
 
-def test_opening_reports_the_unreadable_saved_solution(windows, tmp_path, qtbot):
+def test_reports_unreadable_saved_solution(windows, tmp_path, qtbot):
+    """Opening reports the unreadable saved solution."""
     from cloudet.data.registration_files import transforms_path
     from survey_testbed import fixed_adjustment
 
@@ -182,7 +192,8 @@ def test_opening_reports_the_unreadable_saved_solution(windows, tmp_path, qtbot)
 
 
 @pytest.mark.parametrize("entry_point", ["startup", "menu"])
-def test_opening_unconverted_mark_shows_a_warning(windows, tmp_path, monkeypatch, entry_point):
+def test_warns_before_unconverted_mark(windows, tmp_path, monkeypatch, entry_point):
+    """Opening unconverted mark shows a warning."""
     from cloudet.data.layout import scan_dir
     from cloudet.data.scans import Scan
 

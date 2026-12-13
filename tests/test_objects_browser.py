@@ -30,7 +30,8 @@ def assign_plate(root, group):
     save_objects(root, Objects([Obj("stand", "Stand", faces=[face])]))
 
 
-def test_unassigned_plane_records_are_available_for_the_scene(saved_groups, monkeypatch):
+def test_scene_includes_unassigned_planes(saved_groups, monkeypatch):
+    """Unassigned plane records are available for the scene."""
     root, _, assigned = saved_groups
     assign_plate(root, assigned)
     read_plane_record = group_files.read_plane_record
@@ -46,7 +47,8 @@ def test_unassigned_plane_records_are_available_for_the_scene(saved_groups, monk
     assert set(group_ids) == {assigned, assigned + 1}
 
 
-def test_unchanged_inputs_keep_the_same_browser(saved_groups):
+def test_unchanged_input_reuses_browser(saved_groups):
+    """Unchanged inputs keep the same browser."""
     root, _, assigned = saved_groups
     assign_plate(root, assigned)
     first = load_objects_browser(root)
@@ -54,7 +56,8 @@ def test_unchanged_inputs_keep_the_same_browser(saved_groups):
     assert load_objects_browser(root, first) is first
 
 
-def test_editing_an_object_reuses_the_loaded_mark_sources(saved_groups):
+def test_object_edit_reuses_mark_sources(saved_groups):
+    """Editing an object reuses the loaded mark sources."""
     root, _, assigned = saved_groups
     assign_plate(root, assigned)
     first = load_objects_browser(root)
@@ -65,7 +68,8 @@ def test_editing_an_object_reuses_the_loaded_mark_sources(saved_groups):
     assert second.surfaces is first.surfaces
 
 
-def test_deleting_the_assigned_group_removes_the_mark_source(saved_groups):
+def test_deleted_group_removes_mark_source(saved_groups):
+    """Deleting the assigned group removes the mark source."""
     root, model, assigned = saved_groups
     assign_plate(root, assigned)
     first = load_objects_browser(root)

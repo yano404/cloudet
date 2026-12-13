@@ -18,8 +18,11 @@ from plane_storage_testbed import (
 )
 
 
-def test_json_lost_in_the_middle_of_replacing_reads_the_complete_tmp(tmp_path):
-    """exFAT / Windows replace an existing name in two steps: the old json can be gone, the tmp still there."""
+def test_complete_pending_json_is_read(tmp_path):
+    """exFAT / Windows replace an existing name in two steps: the old json can be gone, the tmp still there.
+
+    Json lost in the middle of replacing reads the complete tmp.
+    """
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_plane(1, indices=np.arange(50, 70))
@@ -57,19 +60,22 @@ def incomplete_generation(tmp_path):
     return groups, open_saved_scan(tmp_path)
 
 
-def test_an_incomplete_temporary_record_is_not_a_group(incomplete_generation):
+def test_incomplete_temp_is_not_a_group(incomplete_generation):
+    """An incomplete temporary record is not a group."""
     _, model = incomplete_generation
     assert model.doc().ids == (0,) and not model.doc().unreadable
 
 
-def test_saving_clears_an_incomplete_temporary_record(incomplete_generation):
+def test_save_clears_incomplete_temp(incomplete_generation):
+    """Saving clears an incomplete temporary record."""
     groups, model = incomplete_generation
     model.update_plane(0, name="x")
     model.save()
     assert not list(groups.glob("plane_004*"))
 
 
-def test_deleted_plane_stays_deleted_when_cleanup_stops(tmp_path, monkeypatch):
+def test_deletion_survives_cleanup_failure(tmp_path, monkeypatch):
+    """Deleted plane stays deleted when cleanup stops."""
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.delete_planes([1, 2])
@@ -85,7 +91,8 @@ def test_deleted_plane_stays_deleted_when_cleanup_stops(tmp_path, monkeypatch):
     assert not any(plane_files.parse_name(p.name) for p in plane_directory.glob("plane_002*"))
 
 
-def test_a_json_beside_a_tombstone_means_the_group_is_still_there(tmp_path):
+def test_live_json_takes_precedence(tmp_path):
+    """A json beside a tombstone means the group is still there."""
     plane_directory = write_plane_records(tmp_path)
     (plane_directory / "plane_002_s9.deleted").write_text("{}", encoding="utf-8")
     m = open_saved_scan(tmp_path)
@@ -96,8 +103,11 @@ def test_a_json_beside_a_tombstone_means_the_group_is_still_there(tmp_path):
     assert_plane_complete(plane_directory, 2)
 
 
-def test_a_new_groups_tmp_left_by_a_failed_save_never_becomes_the_group(tmp_path, monkeypatch):
-    """A: a new group's whole tmp is written, a later group fails, the tmp cannot be removed (Windows)."""
+def test_failed_first_save_stays_unpublished(tmp_path, monkeypatch):
+    """A: a new group's whole tmp is written, a later group fails, the tmp cannot be removed (Windows).
+
+    A new groups tmp left by a failed save never becomes the group.
+    """
     from cloudet.data.mark_planes.storage import stage_plane
 
     plane_directory = write_plane_records(tmp_path, plane_count=2)
@@ -121,7 +131,8 @@ def test_a_new_groups_tmp_left_by_a_failed_save_never_becomes_the_group(tmp_path
     assert not list(plane_directory.glob("plane_009*")) and set(load_plane_regions(tmp_path)) == {0, 1}
 
 
-def test_a_new_groups_whole_tmp_without_json_is_garbage(tmp_path):
+def test_orphan_first_temp_is_ignored(tmp_path):
+    """A new groups whole tmp without json is garbage."""
     plane_directory = write_plane_records(tmp_path, plane_count=1)
     m = open_saved_scan(tmp_path)
     m.add_plane(np.arange(60, 70))
@@ -182,19 +193,22 @@ def generation_missing_its_predecessor(tmp_path):
     return groups, files, open_saved_scan(tmp_path)
 
 
-def test_the_missing_predecessor_makes_the_group_unreadable(generation_missing_its_predecessor):
+def test_missing_predecessor_is_unreadable(generation_missing_its_predecessor):
+    """The missing predecessor makes the group unreadable."""
     _, _, model = generation_missing_its_predecessor
     assert set(model.doc().unreadable) == {1}
 
 
-def test_saving_another_group_keeps_the_unreadable_generation(generation_missing_its_predecessor):
+def test_save_keeps_unreadable_generation(generation_missing_its_predecessor):
+    """Saving another group keeps the unreadable generation."""
     groups, files, model = generation_missing_its_predecessor
     model.update_plane(0, name="x")
     model.save()
     assert {path.name: path.read_bytes() for path in groups.glob("plane_001*")} == files
 
 
-def test_a_tmp_without_the_files_marker_is_no_save_of_this_kind(tmp_path):
+def test_temp_needs_pending_marker(tmp_path):
+    """A tmp without the files marker is no save of this kind."""
     plane_directory = write_plane_records(tmp_path)
     d = plane_record(plane_directory, 1) | {"replaces": 1}
     d.pop("files")

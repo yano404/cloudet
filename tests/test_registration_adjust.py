@@ -99,7 +99,8 @@ def test_so3_exp_log_roundtrip():
     assert np.allclose(so3_log(R), [0.0, 0.0, 1.2])
 
 
-def test_shift_information_preserves_quadratic_form():
+def test_shift_preserves_quadratic_form():
+    """Shift information preserves quadratic form."""
     rng = np.random.default_rng(0)
     pts = rng.uniform(-100, 100, size=(50, 3)) + BASE
     nrm = rng.normal(size=(50, 3))
@@ -110,7 +111,8 @@ def test_shift_information_preserves_quadratic_form():
     assert np.allclose(shift_information(Ha, a, b), Hb, rtol=1e-9, atol=1e-6)
 
 
-def test_point_to_plane_information_constrains_only_normal():
+def test_point_to_plane_holds_only_normal():
+    """Point to plane information constrains only normal."""
     pts = np.array([[x, y, 0.0] for x in range(-5, 6) for y in range(-5, 6)], dtype=float)
     nrm = np.tile([0.0, 0.0, 1.0], (len(pts), 1))
     H = point_to_plane_information(pts, nrm, 0.02)
@@ -138,7 +140,8 @@ def test_recovers_known_corrections(use_markers, use_edges):
             assert np.allclose(res.markers[m], X, atol=1e-6)
 
 
-def test_result_does_not_depend_on_origin_or_global_offset():
+def test_pose_is_invariant_to_origin():
+    """Result does not depend on origin or global offset."""
     ids, centers, truth, world = _chain(seed=5)
     markers = _markers(truth, world, noise=0.03)
     edges = _edges(ids, centers, truth, noise=True)
@@ -170,7 +173,8 @@ def test_result_does_not_depend_on_origin_or_global_offset():
 # --- statistics ----------------------------------------------------------------
 
 
-def test_variance_factors_near_one_with_correct_noise():
+def test_correct_noise_gives_unit_factors():
+    """Variance factors near one with correct noise."""
     ids, centers, truth, world = _chain(n_scans=8, markers_per_link=8, seed=11)
     res = adjust(
         _scanset(ids),
@@ -184,7 +188,8 @@ def test_variance_factors_near_one_with_correct_noise():
     assert res.classes["edges"].dof == 6 * 7
 
 
-def test_variance_components_reweights_underestimated_markers():
+def test_vce_reweights_optimistic_markers():
+    """Variance components reweights underestimated markers."""
     ids, centers, truth, world = _chain(n_scans=8, markers_per_link=8, seed=11)
     markers = _markers(truth, world, sigma=0.01, noise=0.03, seed=12)
     edges = _edges(ids, centers, truth, noise=True, seed=13)
@@ -219,7 +224,8 @@ def test_a_disabled_scan_has_no_transform(partly_disabled_chain):
     assert "scan_5" not in partly_disabled_chain.transforms
 
 
-def test_weak_direction_points_along_poorly_constrained_axis():
+def test_weak_direction_follows_loose_axis():
+    """Weak direction points along poorly constrained axis."""
     ids, centers, truth, _ = _chain(n_scans=2)
     edges = _edges(ids, centers, truth, weights=(1.0, 0.02, 1.0))  # few y-normal points
     res = adjust(_scanset(ids), None, edges, options=AdjustOptions(centers=centers))
@@ -229,7 +235,8 @@ def test_weak_direction_points_along_poorly_constrained_axis():
     assert res.scans["scan_1"].translation_std_max_mm == 0.0
 
 
-def test_point_covariance_matches_monte_carlo():
+def test_point_covariance_matches_sampling():
+    """Point covariance matches monte carlo."""
     ids, centers, truth, _ = _chain(n_scans=5, seed=21)
     far = centers["scan_5"] + np.array([400.0, 300.0, -200.0])
     errs, pred = [], None
@@ -245,7 +252,8 @@ def test_point_covariance_matches_monte_carlo():
     assert np.trace(emp) == pytest.approx(np.trace(pred), rel=0.3)
 
 
-def test_point_covariance_does_not_depend_on_origin():
+def test_point_covariance_ignores_origin():
+    """Point covariance does not depend on origin."""
     ids, centers, truth, world = _chain(seed=5)
     markers = _markers(truth, world, noise=0.03)
     edges = _edges(ids, centers, truth, noise=True)
@@ -255,7 +263,8 @@ def test_point_covariance_does_not_depend_on_origin():
     assert np.allclose(a.point_covariance("scan_4", x), b.point_covariance("scan_4", x), rtol=1e-6)
 
 
-def test_displacement_is_reported_at_scan_center():
+def test_displacement_uses_scan_centre():
+    """Displacement is reported at scan center."""
     ids, centers, truth, world = _chain()
     res = adjust(_scanset(ids), _markers(truth, world), options=AdjustOptions(centers=centers))
     for s in ids:
@@ -280,7 +289,8 @@ def test_unlinked_scan_is_reported():
         adjust(_scanset(ids), _markers(truth, world))
 
 
-def test_collinear_markers_leave_rotation_undetermined():
+def test_collinear_markers_leave_rotation():
+    """Collinear markers leave rotation undetermined."""
     ids, centers, truth, _ = _chain(n_scans=2)
     world = {
         f"L{j}": ("scan_1", "scan_2", BASE + np.array([100.0 * j, 0.0, 0.0])) for j in range(4)
@@ -320,10 +330,13 @@ def _sticker_markers(truth, world, noise_n, noise_t, *, sigma_n=None, sigma_t=No
     return MarkerSet(obs)
 
 
-def test_anisotropic_sticker_weights_estimate_the_poses_better():
+def test_anisotropic_weights_improve_poses():
     """Stickers good along their normal (0.03 mm) and poor in the face (0.2 mm):
     weighting them so beats one isotropic sigma (12 stickers per link: each
-    gives one precise direction, so a link needs well over 6 of them)."""
+    gives one precise direction, so a link needs well over 6 of them).
+
+    Anisotropic sticker weights estimate the poses better.
+    """
     iso, aniso = [], []
     for seed in range(8):
         ids, centers, truth, world = _chain(n_scans=4, markers_per_link=12, seed=seed)
@@ -336,7 +349,8 @@ def test_anisotropic_sticker_weights_estimate_the_poses_better():
     assert np.mean(aniso) < 0.65 * np.mean(iso)   # 0.50 on these seeds
 
 
-def test_variance_components_per_sticker_direction_recover_the_noise():
+def test_per_direction_vce_recovers_noise():
+    """Variance components per sticker direction recover the noise."""
     ids, centers, truth, world = _chain(n_scans=5, markers_per_link=25, seed=11)
     ms = _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.06, sigma_t=0.1, seed=12)  # a priori wrong
     res = adjust(_scanset(ids), ms, options=AdjustOptions(variance_components=True))
@@ -354,7 +368,8 @@ def test_variance_components_per_sticker_direction_recover_the_noise():
     assert 0.1 / np.sqrt(one.classes["markers:sticker:tangent"].weight_scale) == pytest.approx(0.2, rel=0.2)
 
 
-def test_stickers_without_a_normal_have_an_isotropic_class():
+def test_no_normal_means_isotropic_sticker():
+    """Stickers without a normal have an isotropic class."""
     ids, centers, truth, world = _chain(n_scans=3, markers_per_link=4, seed=3)
     plain = [Observation(o.scan, o.marker, o.xyz, kind="sticker", sigma_mm=0.1)
              for o in _markers(truth, world).observations]
@@ -362,13 +377,15 @@ def test_stickers_without_a_normal_have_an_isotropic_class():
     assert set(res.classes) == {"markers:sticker"}  # kinds not observed are not reported
     assert res.classes["markers:sticker"].dof == 3 * len(plain)
 
-def test_cones_have_the_default_isotropic_class():
+def test_cones_use_default_isotropic_class():
+    """Cones have the default isotropic class."""
     ids, _, truth, world = _chain(n_scans=3, markers_per_link=4, seed=3)
     cones = adjust(_scanset(ids), _markers(truth, world))
     assert set(cones.classes) == {"markers"}
 
 
-def test_sticker_residuals_use_the_oriented_covariance():
+def test_residual_uses_oriented_covariance():
+    """Sticker residuals use the oriented covariance."""
     ids, centers, truth, world = _chain(n_scans=3, markers_per_link=4, seed=4)
     res = adjust(_scanset(ids), _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.03, sigma_t=0.2))
     for o in res.observations:
@@ -384,7 +401,8 @@ def test_sticker_residuals_use_the_oriented_covariance():
     ({"normal": (0, 0, 1), "sigma_n_mm": 0.03}, "both"),
     ({"normal": (0, 0, 1), "sigma_n_mm": 0.0, "sigma_t_mm": 0.2}, "sigma_n_mm"),
 ], ids=["missing-normal", "missing-tangent", "zero-normal-sigma"])
-def test_invalid_sticker_uncertainty_is_refused(fields, message):
+def test_rejects_invalid_sticker_uncertainty(fields, message):
+    """Invalid sticker uncertainty is refused."""
     with pytest.raises(ValueError, match=message):
         Observation("s", "m", (0, 0, 0), kind="sticker", **fields)
 
@@ -405,7 +423,8 @@ def test_sticker_normals_turn_with_the_scan(adjustment_with_turned_scan):
         assert abs(float(o.normal @ mate.normal)) == pytest.approx(1.0, abs=1e-6)
 
 
-def test_chi_square_partitions_the_sticker_residual(adjustment_with_turned_scan):
+def test_chi_squared_partitions_residual(adjustment_with_turned_scan):
+    """Chi square partitions the sticker residual."""
     res, ids, _, truth, world = adjustment_with_turned_scan
     t = res.classes["markers:sticker:tangent"]
     assert t.chi2 == pytest.approx(sum(o.residual_tangent_mm**2 for o in res.observations) / 0.2**2, rel=1e-9)
@@ -417,7 +436,8 @@ def test_chi_square_partitions_the_sticker_residual(adjustment_with_turned_scan)
 
 
 
-def test_holding_the_cones_does_not_hold_the_stickers():
+def test_holding_cones_keeps_sticker_free():
+    """Holding the cones does not hold the stickers."""
     ids, centers, truth, world = _chain(n_scans=5, markers_per_link=25, seed=11)
     st = _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.06, sigma_t=0.1, seed=12)
     cones = _markers(truth, {k: v for k, v in list(world.items())[:20]}, sigma=0.05, noise=0.03)
@@ -428,16 +448,20 @@ def test_holding_the_cones_does_not_hold_the_stickers():
     assert res.classes["markers:sticker:tangent"].weight_scale != 1.0
 
 
-def test_an_anisotropic_residual_reports_the_sigma_it_was_weighted_with():
+def test_anisotropic_residual_reports_sigma():
+    """An anisotropic residual reports the sigma it was weighted with."""
     ids, centers, truth, world = _chain(n_scans=3, markers_per_link=6, seed=4)
     ms = _sticker_markers(truth, world, 0.03, 0.2, sigma_n=0.03, sigma_t=0.3, sigma=0.1, seed=5)
     for o in adjust(_scanset(ids), ms).observations:
         assert o.sigma_mm == pytest.approx(np.sqrt((0.03**2 + 2 * 0.3**2) / 3))  # not the unused 0.1
 
 
-def test_scans_the_data_do_not_determine_are_named():
+def test_names_undetermined_scans():
     """Not linked, or linked by collinear markers only (a rotation about their line is free): both raise
-    UndeterminedScans naming the scans, which the caller may leave out."""
+    UndeterminedScans naming the scans, which the caller may leave out.
+
+    Scans the data do not determine are named.
+    """
     from cloudet.register.adjust import UndeterminedScans
 
     line = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (250.0, 0.0, 0.0)]

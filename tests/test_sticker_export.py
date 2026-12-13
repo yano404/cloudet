@@ -37,7 +37,8 @@ def merged_stickers(tmp_path):
     return circles, merge_stickers(circles, cones)
 
 
-def test_unnamed_centres_share_a_name_with_matching_scans(merged_stickers):
+def test_unnamed_matches_share_names(merged_stickers):
+    """Unnamed centres share a name with matching scans."""
     _, out = merged_stickers
     names = {(o.scan, o.note): o.marker for o in out.markers if o.kind == "sticker"}
     assert names[("scan_b", "face/cir0")] == "M1"
@@ -46,35 +47,42 @@ def test_unnamed_centres_share_a_name_with_matching_scans(merged_stickers):
     assert not out.warnings
 
 
-def test_merging_stickers_preserves_the_cones(merged_stickers):
+def test_merging_preserves_cones(merged_stickers):
+    """Merging stickers preserves the cones."""
     _, out = merged_stickers
     assert [o.marker for o in out.markers if o.kind == "cone"] == ["T1", "S001"]
 
 
-def test_exported_sticker_uses_its_silver_dot(merged_stickers):
+def test_export_uses_silver_dot(merged_stickers):
+    """Exported sticker uses its silver dot."""
     _, out = merged_stickers
     m1 = next(o for o in out.markers if o.marker == "M1" and o.scan == "scan_a")
     assert (m1.fit_sigma_mm, m1.offset_mm, m1.sigma_mm) == (0.01, 0.3, 0.05)
     assert m1.xyz == pytest.approx((0.0, 0.0, 0.3))  # the silver dot, 0.3 mm above the face
 
 
-def test_sticker_spread_uses_the_exported_dot_centres(merged_stickers):
+def test_spread_uses_exported_dot_centres(merged_stickers):
+    """Sticker spread uses the exported dot centres."""
     _, out = merged_stickers
     row = next(r for r in out.rows if r["name"] == "M1")
     # scan_b's M1 has height 0: its surface is the face
     assert row["scans"] == ["scan_a", "scan_b"] and row["spread_mm"] == pytest.approx(np.sqrt(1 + 0.25 + 0.09))
 
 
-def test_exporting_again_replaces_the_same_observations(merged_stickers):
+def test_reexport_replaces_existing_rows(merged_stickers):
+    """Exporting again replaces the same observations."""
     circles, out = merged_stickers
     again = merge_stickers(circles, out.markers)  # re-export replaces, does not duplicate
     assert len(again.markers) == len(out.markers)
 
 
-def test_a_sticker_set_not_used_stays_so_while_its_measurement_is_unchanged(tmp_path):
+def test_unchanged_dot_stays_excluded(tmp_path):
     """Setting a sticker observation not used (with why, in its note) is a
     decision about that measurement: a re-export keeps it while the circle
-    gives the same point, and says when it drops it."""
+    gives the same point, and says when it drops it.
+
+    A sticker set not used stays so while its measurement is unchanged.
+    """
     from dataclasses import replace
 
     a = write_sticker_project(tmp_path / "a", [sticker_circle(0, (0, 0, 0), dot=dot_record((0, 0, 0), 0.3)),
@@ -112,7 +120,8 @@ def excluded_observation():
     return circle, MarkerSet([replace(prior.observations[0], use=False, note="Rejected by hand")])
 
 
-def test_exclusion_follows_the_same_dot_after_merge(excluded_observation):
+def test_merge_keeps_dot_exclusion(excluded_observation):
+    """Exclusion follows the same dot after merge."""
     circle, previous = excluded_observation
     merged = replace(circle, plane_id=2, circle_index=3, source="p2/cir3")
 
@@ -122,7 +131,8 @@ def test_exclusion_follows_the_same_dot_after_merge(excluded_observation):
     assert (observation.marker, observation.use, observation.note) == ("S001", False, "Rejected by hand")
 
 
-def test_moved_dot_does_not_inherit_the_previous_exclusion(excluded_observation):
+def test_moved_dot_drops_old_exclusion(excluded_observation):
+    """Moved dot does not inherit the previous exclusion."""
     circle, previous = excluded_observation
     moved = replace(circle, center=(0., 0.2, 0.3), face_xyz=(0., 0.2, 0.))
 
@@ -132,7 +142,8 @@ def test_moved_dot_does_not_inherit_the_previous_exclusion(excluded_observation)
     assert "no longer set not used" in " ".join(result.warnings)
 
 
-def test_refitting_a_known_sticker_preserves_its_automatic_name(excluded_observation):
+def test_refit_keeps_automatic_name(excluded_observation):
+    """Refitting a known sticker preserves its automatic name."""
     circle, previous = excluded_observation
     moved = replace(circle, center=(0.05, 0., 0.3), face_xyz=(0.05, 0., 0.), diameter_mm=20.32)
 
@@ -141,7 +152,8 @@ def test_refitting_a_known_sticker_preserves_its_automatic_name(excluded_observa
     assert result.by_circle[("a", 1, 0)].marker == "S001"
 
 
-def test_refitting_a_known_sticker_starts_a_new_use_decision(excluded_observation):
+def test_refit_requires_new_use_decision(excluded_observation):
+    """Refitting a known sticker starts a new use decision."""
     circle, previous = excluded_observation
     moved = replace(circle, center=(0.05, 0., 0.3), face_xyz=(0.05, 0., 0.), diameter_mm=20.32)
 
@@ -150,7 +162,8 @@ def test_refitting_a_known_sticker_starts_a_new_use_decision(excluded_observatio
     assert result.by_circle[("a", 1, 0)].use
 
 
-def test_coincident_new_circles_report_an_ambiguous_exclusion(excluded_observation):
+def test_coincident_dots_flag_ambiguity(excluded_observation):
+    """Coincident new circles report an ambiguous exclusion."""
     circle, previous = excluded_observation
     left = replace(circle, plane_id=2, circle_index=4, source="p2/cir4")
     right = replace(circle, plane_id=3, circle_index=5, source="p3/cir5")
@@ -161,7 +174,8 @@ def test_coincident_new_circles_report_an_ambiguous_exclusion(excluded_observati
     assert "S001: several observations give the same point" in " ".join(result.warnings)
 
 
-def test_same_circle_has_priority_when_two_circles_share_a_dot(excluded_observation):
+def test_same_circle_wins_shared_dot(excluded_observation):
+    """Same circle has priority when two circles share a dot."""
     circle, previous = excluded_observation
     second = replace(circle, plane_id=3, circle_index=4, source="p3/cir4")
 
@@ -171,8 +185,11 @@ def test_same_circle_has_priority_when_two_circles_share_a_dot(excluded_observat
     assert result.by_circle[("a", 3, 4)].use
 
 
-def test_a_sticker_of_an_older_file_is_not_kept_unused_by_the_export(tmp_path):
-    """Read as not used only because its file is older: the export replaces it."""
+def test_old_sticker_use_is_not_retained(tmp_path):
+    """Read as not used only because its file is older: the export replaces it.
+
+    A sticker of an older file is not kept unused by the export.
+    """
     a = write_sticker_project(tmp_path / "a", [sticker_circle(0, (0, 0, 0))])
     circles = sticker_observations(a, "scan_a")
     old = MarkerSet([Observation("scan_a", "S001", (0, 0, 0), use=False, kind="sticker",
@@ -181,10 +198,13 @@ def test_a_sticker_of_an_older_file_is_not_kept_unused_by_the_export(tmp_path):
     assert o.use
 
 
-def test_unnamed_stickers_keep_their_names_from_one_export_to_the_next(tmp_path):
+def test_reexport_keeps_automatic_names(tmp_path):
     """Photogrammetry pairs and decisions refer to sticker names: a circle
     added, measured again (moved < match_mm) or removed does not rename the
-    others, and a removed sticker's name is not given to another one."""
+    others, and a removed sticker's name is not given to another one.
+
+    Unnamed stickers keep their names from one export to the next.
+    """
     a = write_sticker_project(tmp_path / "a", [sticker_circle(0, (100, 0, 0)), sticker_circle(1, (200, 0, 0)), sticker_circle(2, (300, 0, 0))])
     b = write_sticker_project(tmp_path / "b", [sticker_circle(0, (200.5, 0, 0))])
     first = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
@@ -205,9 +225,12 @@ def test_unnamed_stickers_keep_their_names_from_one_export_to_the_next(tmp_path)
     assert not second.warnings
 
 
-def test_a_point_that_kept_two_names_gets_one_with_a_warning(tmp_path):
+def test_conflicting_names_warn(tmp_path):
     """Two circles of different scans that were two stickers and are now at
-    one point (measured again): one sticker, the smaller name, said."""
+    one point (measured again): one sticker, the smaller name, said.
+
+    A point that kept two names gets one with a warning.
+    """
     a = write_sticker_project(tmp_path / "a", [sticker_circle(0, (0, 0, 0))])
     b = write_sticker_project(tmp_path / "b", [sticker_circle(0, (10, 0, 0))])
     first = merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
@@ -232,12 +255,14 @@ def matching_manual_name(tmp_path):
     return second, na, nb
 
 
-def test_copying_a_previous_name_joins_the_sticker_observations(matching_manual_name):
+def test_reused_name_joins_observations(matching_manual_name):
+    """Copying a previous name joins the sticker observations."""
     second, na, _ = matching_manual_name
     assert second.by_circle[("scan_a", 0, 0)].marker == second.by_circle[("scan_b", 0, 0)].marker == na
 
 
-def test_only_the_renamed_observation_gets_a_name_change_warning(matching_manual_name):
+def test_warns_only_for_renamed_observation(matching_manual_name):
+    """Only the renamed observation gets a name change warning."""
     second, na, nb = matching_manual_name
     assert any(f"scan_b face/cir0: was {nb}, now {na}" in w for w in second.warnings)
     assert not any("scan_a face/cir0: was" in w for w in second.warnings)
@@ -250,14 +275,16 @@ def circles_farther_than_the_match_distance(tmp_path):
     return merge_stickers(sticker_observations(a, "scan_a") + sticker_observations(b, "scan_b"))
 
 
-def test_stickers_with_the_same_manual_name_match_at_a_distance(circles_farther_than_the_match_distance):
+def test_manual_names_match_at_distance(circles_farther_than_the_match_distance):
+    """Stickers with the same manual name match at a distance."""
     out = circles_farther_than_the_match_distance
     by = {(o.scan, o.note): o.marker for o in out.markers}
     assert by[("scan_a", "face/cir0")] == by[("scan_b", "face/cir0")] == "M1"  # 6 mm apart, same name
     assert "M1: centers 6.00 mm apart" in "\n".join(out.warnings)
 
 
-def test_nearby_unnamed_stickers_stay_separate_with_a_warning(circles_farther_than_the_match_distance):
+def test_nearby_unnamed_stickers_stay_apart(circles_farther_than_the_match_distance):
+    """Nearby unnamed stickers stay separate with a warning."""
     out = circles_farther_than_the_match_distance
     by = {(o.scan, o.note): o.marker for o in out.markers}
     assert by[("scan_a", "face/cir1")] != by[("scan_b", "face/cir1")]  # unnamed, 8 mm: not merged
@@ -274,7 +301,8 @@ def test_merge_warns_on_wrong_names(tmp_path):
     assert "apart across scans" in text
 
 
-def test_auto_names_do_not_override_position_matching(tmp_path):
+def test_auto_names_do_not_override_geometry(tmp_path):
+    """Auto names do not override position matching."""
     feat = {"reasons": ["circular_feature", "detect"], "status": "ok", "name_auto": True}
     a = write_sticker_project(tmp_path / "a", [sticker_circle(0, (0, 0, 0), "S001", **feat)])
     b = write_sticker_project(tmp_path / "b", [
@@ -288,7 +316,8 @@ def test_auto_names_do_not_override_position_matching(tmp_path):
     assert not out.warnings
 
 
-def test_select_features_keeps_clean_feature_circles_of_one_diameter(tmp_path):
+def test_filters_clean_circles_by_diameter(tmp_path):
+    """Select features keeps clean feature circles of one diameter."""
     feat = {"reasons": ["circular_feature", "click"], "status": "ok"}
     proj = write_sticker_project(tmp_path / "a", [
         sticker_circle(0, (0, 0, 0), **feat),
@@ -303,7 +332,8 @@ def test_select_features_keeps_clean_feature_circles_of_one_diameter(tmp_path):
     assert len(sticker_observations(proj, "s")) == 4
 
 
-def test_sticker_circles_carry_the_dot_record(tmp_path):
+def test_circles_keep_dot_record(tmp_path):
+    """Sticker circles carry the dot record."""
     proj = write_sticker_project(tmp_path / "a", [
         sticker_circle(0, (0, 0, 0), dot=dot_record((0, 0, 0.25), -0.2, normal=(0, 0, -1), n_dot=321)),
         {k: v for k, v in sticker_circle(1, (50, 0, 0)).items() if k != "dot"},   # not measured: left out
@@ -333,7 +363,8 @@ def independently_measured_sticker(sticker_with_displaced_centre):
     return {**sticker_with_displaced_centre, "rim_check": check}
 
 
-def test_rim_check_finds_the_independent_centre(independently_measured_sticker):
+def test_rim_check_finds_second_centre(independently_measured_sticker):
+    """Rim check finds the independent centre."""
     centre = independently_measured_sticker["rim_check"]["detect_center"]
     assert np.hypot(*centre[:2]) < 0.05
 
@@ -342,17 +373,20 @@ def _with_detect_centre(sticker, centre):
     return {**sticker, "rim_check": {**sticker["rim_check"], "detect_center": centre}}
 
 
-def test_only_the_in_face_displacement_moves_the_marker(independently_measured_sticker):
+def test_marker_moves_only_in_face(independently_measured_sticker):
+    """Only the in face displacement moves the marker."""
     sticker = _with_detect_centre(independently_measured_sticker, [0.1, 0.05, 0.7])
     assert detect_marker_point(sticker) == pytest.approx((0.1, 0.05, 0.2))
 
 
-def test_without_an_independent_centre_there_is_no_second_point(sticker_with_displaced_centre):
+def test_second_point_needs_second_centre(sticker_with_displaced_centre):
+    """Without an independent centre there is no second point."""
     assert detect_marker_point(sticker_with_displaced_centre) is None
 
 
 @pytest.mark.parametrize("max_move_mm, accepted", [(None, False), (2.0, True)])
-def test_independent_centre_must_be_within_the_move_limit(independently_measured_sticker, max_move_mm, accepted):
+def test_second_centre_respects_move_limit(independently_measured_sticker, max_move_mm, accepted):
+    """Independent centre must be within the move limit."""
     sticker = _with_detect_centre(independently_measured_sticker, [1.5, 0.0, 0.0])
     options = {} if max_move_mm is None else {"max_move_mm": max_move_mm}
     assert (detect_marker_point(sticker, **options) is not None) == accepted
@@ -368,6 +402,7 @@ def test_export_keeps_both_marker_points(tmp_path, independently_measured_sticke
     assert observation.xyz_detect == pytest.approx((0.1, 0.05, 0.2))
 
 
-def test_nonfinite_second_marker_point_is_rejected():
+def test_rejects_nonfinite_second_point():
+    """Nonfinite second marker point is rejected."""
     with pytest.raises(ValueError, match="xyz_detect"):
         Observation("scan_a", "S1", (0, 0, 0), xyz_detect=(0, float("nan"), 0))

@@ -28,7 +28,8 @@ def test_a_cylinder_grows_as_one_face(mixed_surfaces):
     assert cylinder.n_points > 0.9 * sum(face.n_points for face in mixed_surfaces.faces if face.kind != "plane")
 
 
-def test_cylinder_support_identifies_the_weak_axis(mixed_surfaces):
+def test_cylinder_reveals_weak_axis(mixed_surfaces):
+    """Cylinder support identifies the weak axis."""
     from cloudet.register.overlap_faces import directions
     from cloudet.register.precheck import OverlapHold
 
@@ -47,8 +48,11 @@ def _noisy(A, seed=1):
 
 
 @pytest.mark.parametrize("shape", ["fillet", "tangent", "crease"])
-def test_planes_joined_by_a_smooth_turn_are_split_again_not_one_curved_face(shape):
-    """One face, one shape: a part grown over smooth turns is split into its planes (and cylinder)."""
+def test_smooth_turn_separates_planes(shape):
+    """One face, one shape: a part grown over smooth turns is split into its planes (and cylinder).
+
+    Planes joined by a smooth turn are split again not one curved face.
+    """
     rng = np.random.default_rng(1)
     N = 60000
     if shape == "fillet":  # two perpendicular walls joined by an r 80 mm fillet
@@ -76,8 +80,11 @@ def test_planes_joined_by_a_smooth_turn_are_split_again_not_one_curved_face(shap
     assert all(got[k] == v for k, v in want.items()) and got["curved"] == 0, got
 
 
-def test_each_icp_point_s_label_is_its_own_face():
-    """The labels and the faces agree: a cylinder's label is on the cylinder's points, a plane's on the plane's."""
+def test_icp_points_have_own_face_labels():
+    """The labels and the faces agree: a cylinder's label is on the cylinder's points, a plane's on the plane's.
+
+    Each icp point s label is its own face.
+    """
     rng = np.random.default_rng(3)
     t = rng.uniform(0, np.pi, 40000)
     cyl = np.c_[1000 + 150 * np.cos(t), rng.uniform(0, 400, 40000), 150 * np.sin(t)]
@@ -130,13 +137,15 @@ def relocated_cylinder_review(tmp_path_factory):
     return before, after, placement
 
 
-def test_cylinder_radial_difference_is_invariant_to_placement(relocated_cylinder_review):
+def test_radial_gap_is_placement_invariant(relocated_cylinder_review):
+    """Cylinder radial difference is invariant to placement."""
     (_, original, _), (_, moved, _), _ = relocated_cylinder_review
     assert moved["s"].summary["median_um"] == pytest.approx(original["s"].summary["median_um"], abs=5)
     assert moved["s"].summary["median_um"] == pytest.approx(200, abs=20)
 
 
-def test_cylinder_map_points_follow_the_placement(relocated_cylinder_review):
+def test_cylinder_map_follows_placement(relocated_cylinder_review):
+    """Cylinder map points follow the placement."""
     (_, _, original), (_, _, moved), placement = relocated_cylinder_review
     for u, v in ((0.0, 0.0), (50.0, 30.0), (-80.0, 120.0)):
         assert np.allclose(moved(u, v), placement[:3, :3] @ original(u, v) + placement[:3, 3], atol=1e-6)

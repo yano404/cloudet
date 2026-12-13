@@ -40,7 +40,8 @@ def findings(tmp_path, qtbot, monkeypatch):
         yield page, tmp_path
 
 
-def test_clicking_another_face_changes_the_exclusion_target(findings):
+def test_click_changes_exclusion_target(findings):
+    """Clicking another face changes the exclusion target."""
     page, root = findings
     operations = page.inspection
     operations.panel.issues.setCurrentRow(0)
@@ -53,7 +54,8 @@ def test_clicking_another_face_changes_the_exclusion_target(findings):
     assert not load_objects(root).face("right").decisions.excluded_scans
 
 
-def test_a_part_does_not_remain_selected_when_the_face_changes(findings):
+def test_face_change_clears_part(findings):
+    """A part does not remain selected when the face changes."""
     page, root = findings
     operations = page.inspection
     operations.panel.issues.setCurrentRow(1)
@@ -82,7 +84,8 @@ def test_undo_on_the_new_part_joins_the_face(findings, qtbot):
     assert [face.id for _, face in load_objects(root).faces()] == ["left", "right"]
 
 
-def test_approval_keeps_other_findings_visible(findings, qtbot, monkeypatch):
+def test_approval_keeps_other_findings(findings, qtbot, monkeypatch):
+    """Approval keeps other findings visible."""
     saving, release = Event(), Event()
     page, root = findings
     original = inspection_edits._save_approval
@@ -110,7 +113,8 @@ def test_approval_keeps_other_findings_visible(findings, qtbot, monkeypatch):
     assert load_objects(root).face("left").decisions.approved is not None
 
 
-def test_menu_undo_uses_the_order_of_register_and_measure_edits(findings, qtbot):
+def test_undo_follows_cross_workspace_order(findings, qtbot):
+    """Menu undo uses the order of register and measure edits."""
     from window_actions import wait_for_result
 
     page, root = findings
@@ -136,7 +140,8 @@ def test_menu_undo_uses_the_order_of_register_and_measure_edits(findings, qtbot)
     assert load_objects(root).face("right").name == "Right"
 
 
-def test_approving_a_face_restores_the_remaining_individual_finding(tmp_path, qtbot, monkeypatch):
+def test_approval_restores_remaining_finding(tmp_path, qtbot, monkeypatch):
+    """Approving a face restores the remaining individual finding."""
     from dataclasses import replace
 
     from cloudet.data.settings import load_settings, save_settings

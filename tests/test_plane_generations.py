@@ -21,7 +21,8 @@ from plane_storage_testbed import (
 )
 
 
-def test_saved_json_names_the_generation_files(tmp_path):
+def test_json_names_generation_files(tmp_path):
+    """Saved json names the generation files."""
     plane_directory = write_plane_records(tmp_path)
     for plane_id in (0, 1, 2):
         d = plane_record(plane_directory, plane_id)
@@ -31,7 +32,8 @@ def test_saved_json_names_the_generation_files(tmp_path):
         assert_plane_complete(plane_directory, plane_id)
 
 
-def test_loading_uses_the_latest_group_generation(tmp_path):
+def test_loads_latest_generation(tmp_path):
+    """Loading uses the latest group generation."""
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_plane(1, indices=np.arange(40, 55))
@@ -42,7 +44,8 @@ def test_loading_uses_the_latest_group_generation(tmp_path):
     np.testing.assert_array_equal(load_plane_regions(tmp_path)[1], np.arange(40, 55))
 
 
-def test_generation_skips_numbers_left_by_a_stopped_save(tmp_path, monkeypatch):
+def test_skips_interrupted_generations(tmp_path, monkeypatch):
+    """Generation skips numbers left by a stopped save."""
     plane_directory = write_plane_records(tmp_path)
     (plane_directory / "plane_001_s5_indices.npy").write_bytes(b"left by a crash")
     m = open_saved_scan(tmp_path)
@@ -70,7 +73,8 @@ def test_unchanged_groups_keep_their_files(tmp_path):
     assert {n: ((plane_directory / n).stat().st_ino, (plane_directory / n).read_bytes()) for n in keep} == keep
 
 
-def test_saving_needs_neither_hard_links_nor_copies(tmp_path, monkeypatch):
+def test_save_needs_no_links_or_copies(tmp_path, monkeypatch):
+    """Saving needs neither hard links nor copies."""
     plane_directory = write_plane_records(tmp_path)
 
     def refuse(*a, **k):
@@ -87,7 +91,8 @@ def test_saving_needs_neither_hard_links_nor_copies(tmp_path, monkeypatch):
     assert_plane_complete(plane_directory, 0)
 
 
-def test_an_older_inlier_file_is_not_picked_up_after_saving_without_inliers(tmp_path):
+def test_no_inliers_ignores_old_file(tmp_path):
+    """An older inlier file is not picked up after saving without inliers."""
     plane_directory = tmp_path / "scans" / "s1" / "planes"
     circle = {"circle_index": 0, "center": [0, 0, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "inlier_local": np.arange(4)}
@@ -104,7 +109,8 @@ def test_an_older_inlier_file_is_not_picked_up_after_saving_without_inliers(tmp_
     assert "inlier_source" not in fit["circles"][0]
 
 
-def test_a_new_format_json_without_an_inlier_key_has_no_inliers(tmp_path):
+def test_missing_inlier_key_means_no_inliers(tmp_path):
+    """A new format json without an inlier key has no inliers."""
     plane_directory = tmp_path / "scans" / "s1" / "planes"
     m = open_saved_scan(tmp_path)
     circle = {"circle_index": 0, "center": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "diameter_mm": 20.32}
@@ -118,7 +124,8 @@ def test_a_new_format_json_without_an_inlier_key_has_no_inliers(tmp_path):
     assert "inlier_source" not in fit["circles"][0]
 
 
-def test_disk_file_names_do_not_enter_the_model(tmp_path):
+def test_model_excludes_disk_filenames(tmp_path):
+    """Disk file names do not enter the model."""
     plane_directory = tmp_path / "scans" / "s1" / "planes"
     circle = {"circle_index": 0, "center": [0, 0, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "inlier_local": np.arange(4)}
@@ -149,12 +156,14 @@ def damaged_generation(tmp_path, request):
     return plane_directory, open_saved_scan(tmp_path), files
 
 
-def test_a_broken_generation_marks_the_group_unreadable(damaged_generation):
+def test_broken_generation_is_unreadable(damaged_generation):
+    """A broken generation marks the group unreadable."""
     _, m2, _ = damaged_generation
     assert set(m2.doc().unreadable) == {1}
 
 
-def test_saving_another_group_keeps_the_unreadable_groups_files(damaged_generation):
+def test_save_keeps_unreadable_files(damaged_generation):
+    """Saving another group keeps the unreadable groups files."""
     plane_directory, m2, files = damaged_generation
     assert set(m2.doc().unreadable) == {1}
     m2.update_plane(0, name="other")
@@ -185,13 +194,15 @@ def completed_group_cleanup(tmp_path):
     return plane_directory, keep
 
 
-def test_cleanup_preserves_files_unrelated_to_completed_generations(completed_group_cleanup):
+def test_cleanup_keeps_unrelated_files(completed_group_cleanup):
+    """Cleanup preserves files unrelated to completed generations."""
     plane_directory, keep = completed_group_cleanup
     for name, data in keep.items():
         assert (plane_directory / name).read_bytes() == data, name
 
 
-def test_cleanup_removes_a_stopped_saves_orphan(completed_group_cleanup):
+def test_cleanup_removes_orphan(completed_group_cleanup):
+    """Cleanup removes a stopped saves orphan."""
     plane_directory, _ = completed_group_cleanup
     assert not (plane_directory / "plane_009_s3_indices.npy").exists()
 
@@ -199,7 +210,8 @@ def test_cleanup_removes_a_stopped_saves_orphan(completed_group_cleanup):
 @pytest.mark.parametrize("name", ["../x_indices.npy", "plane_002_s1_indices.npy", "sub/group_001_s1_indices.npy",
                                   "plane_001_indices.txt", "/tmp/group_001_s1_indices.npy",
                                   "plane_001_s9_indices.npy", "plane_001_s1_p0_indices.npy", "plane_001_s1.ply"])
-def test_a_json_naming_a_file_that_is_not_its_own_is_unreadable(tmp_path, name):
+def test_foreign_file_is_unreadable(tmp_path, name):
+    """A json naming a file that is not its own is unreadable."""
     plane_directory = write_plane_records(tmp_path)
     d = plane_record(plane_directory, 1)
     d["indices_file"] = name
@@ -208,7 +220,8 @@ def test_a_json_naming_a_file_that_is_not_its_own_is_unreadable(tmp_path, name):
     assert m.doc().ids == (0, 2) and set(m.doc().unreadable) == {1}
 
 
-def test_save_group_alone_is_one_group_saved_the_same_way(tmp_path):
+def test_single_save_uses_same_format(tmp_path):
+    """Save group alone is one group saved the same way."""
     save_plane(tmp_path, 4, "p4", points=PLANE_POINTS[:5], indices=np.arange(5), coarse_plane=None, clicked=None)
     plane_directory = tmp_path / "planes"
     assert plane_record(plane_directory, 4)["indices_file"] == "plane_004_s1_indices.npy"
@@ -217,8 +230,11 @@ def test_save_group_alone_is_one_group_saved_the_same_way(tmp_path):
     np.testing.assert_array_equal(load_plane_indices(tmp_path, 4), np.arange(3))
 
 
-def test_writing_over_an_unreadable_group_is_refused(tmp_path):
-    """5: save_plane on an id whose json cannot be read changes nothing."""
+def test_unreadable_group_cannot_be_replaced(tmp_path):
+    """5: save_plane on an id whose json cannot be read changes nothing.
+
+    Writing over an unreadable group is refused.
+    """
     plane_directory = write_plane_records(tmp_path)
     (plane_directory / "plane_001.json").write_text("{ broken", encoding="utf-8")
     before = file_snapshot(plane_directory)
@@ -228,8 +244,11 @@ def test_writing_over_an_unreadable_group_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize("damage", ["ply-truncated", "ply-count", "npy-short-payload"])
-def test_files_cut_short_or_of_the_wrong_size_make_the_group_unreadable(tmp_path, damage):
-    """6: what a power cut most often cuts is the largest file, the PLY."""
+def test_mismatched_size_is_unreadable(tmp_path, damage):
+    """6: what a power cut most often cuts is the largest file, the PLY.
+
+    Files cut short or of the wrong size make the group unreadable.
+    """
     from cloudet.core.plyio import write_ply_xyz
 
     plane_directory = write_plane_records(tmp_path)
@@ -250,7 +269,8 @@ def attached_file(plane_directory, plane_id, key):
     return plane_directory / plane_record(plane_directory, plane_id)[key]
 
 
-def test_a_json_naming_an_existing_file_of_another_generation_is_unreadable(tmp_path):
+def test_foreign_generation_is_unreadable(tmp_path):
+    """A json naming an existing file of another generation is unreadable."""
     plane_directory = write_plane_records(tmp_path)
     np.save(plane_directory / "plane_001_s9_indices.npy", np.arange(10, 20))  # there, of the right length
     d = plane_record(plane_directory, 1)
@@ -260,8 +280,11 @@ def test_a_json_naming_an_existing_file_of_another_generation_is_unreadable(tmp_
     assert set(m.doc().unreadable) == {1} and "generation" in m.doc().unreadable[1]
 
 
-def test_cleanup_leaves_groups_the_editor_cannot_take(tmp_path):
-    """Design 8: a readable group with an older flat fit is not editable: its leftovers stay too."""
+def test_cleanup_keeps_uneditable_groups(tmp_path):
+    """Design 8: a readable group with an older flat fit is not editable: its leftovers stay too.
+
+    Cleanup leaves groups the editor cannot take.
+    """
     plane_directory = write_plane_records(tmp_path)
     d = plane_record(plane_directory, 1)
     d["fit"] = {"normal": [0.0, 0.0, 1.0], "d": 0.0, "plane": None}
@@ -294,17 +317,20 @@ def occupied_generation(tmp_path, monkeypatch):
     return plane_directory, before
 
 
-def test_occupied_generation_is_never_overwritten(occupied_generation):
+def test_occupied_generation_is_protected(occupied_generation):
+    """Occupied generation is never overwritten."""
     plane_directory, _ = occupied_generation
     assert (plane_directory / "plane_001_s2.ply").read_bytes() == b"somebody wrote it meanwhile"  # not overwritten
 
 
-def test_occupied_generation_keeps_earlier_records(occupied_generation):
+def test_occupied_generation_keeps_records(occupied_generation):
+    """Occupied generation keeps earlier records."""
     plane_directory, before = occupied_generation
     assert {n: b for n, b in file_snapshot(plane_directory).items() if "_s2" not in n} == before
 
 
-def test_fit_record_skips_incomplete_circular_entries():
+def test_skips_incomplete_circles():
+    """Fit record skips incomplete circular entries."""
     from cloudet.data.mark_planes.fit_records import fit_summary_record
 
     circle = {"circle_index": 0, "center": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0],

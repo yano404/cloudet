@@ -21,14 +21,16 @@ def _pick(project, display):
                         np.array([0., 0., -1.]), np.array([0., 1., 0.]), cancelled=lambda: False)
 
 
-def test_one_pick_saves_rows_from_both_visible_scans(two_scans):
+def test_one_pick_keeps_both_scans(two_scans):
+    """One pick saves rows from both visible scans."""
     project, display = two_scans
     assignment = save_pick(project, _pick(project, display))
 
     assert {source.scan for source in assignment.objects.face(assignment.face_id).sources} == {"first", "second"}
 
 
-def test_existing_blocks_are_opened_without_hashing_the_source(two_scans, monkeypatch):
+def test_reuses_blocks_without_hashing(two_scans, monkeypatch):
+    """Existing blocks are opened without hashing the source."""
     from cloudet.data import cloud_identity
 
     project, display = two_scans
@@ -40,7 +42,8 @@ def test_existing_blocks_are_opened_without_hashing_the_source(two_scans, monkey
     assert _pick(project, display).face.regions.keys() == {"second"}
 
 
-def test_another_pick_of_the_same_rows_adds_nothing(two_scans):
+def test_same_rows_add_nothing(two_scans):
+    """Another pick of the same rows adds nothing."""
     project, display = two_scans
     picked = _pick(project, display)
     first = save_pick(project, picked)
@@ -50,7 +53,8 @@ def test_another_pick_of_the_same_rows_adds_nothing(two_scans):
     assert second.counts == {"first": 0, "second": 0}
 
 
-def test_same_rows_reuse_the_face_with_a_different_pick_normal(two_scans):
+def test_same_rows_ignore_pick_normal(two_scans):
+    """Same rows reuse the face with a different pick normal."""
     project, display = two_scans
     picked = _pick(project, display)
     first = save_pick(project, picked)
@@ -64,7 +68,8 @@ def test_same_rows_reuse_the_face_with_a_different_pick_normal(two_scans):
     assert second.counts == {"first": 0, "second": 0}
 
 
-def test_shared_rows_include_only_the_new_points(two_scans):
+def test_shared_rows_add_only_new_points(two_scans):
+    """Shared rows include only the new points."""
     project, display = two_scans
     picked = _pick(project, display)
     kept = picked.face.index[1:-1]
@@ -77,7 +82,8 @@ def test_shared_rows_include_only_the_new_points(two_scans):
     assert extended.counts == {"first": 2, "second": 0}
 
 
-def test_same_source_rows_reuse_the_face_after_switching_solution(two_scans):
+def test_switch_preserves_matching_source(two_scans):
+    """Same source rows reuse the face after switching solution."""
     project, display = two_scans
     first = save_pick(project, _pick(project, display))
     fixed_adjustment(project, "different", translations={name: (0., 0., 30.) for name in display})
@@ -90,7 +96,8 @@ def test_same_source_rows_reuse_the_face_after_switching_solution(two_scans):
     assert again.counts == {"first": 0, "second": 0}
 
 
-def test_a_pick_over_a_marked_face_does_not_duplicate_it(two_scans):
+def test_pick_does_not_duplicate_mark_face(two_scans):
+    """A pick over a marked face does not duplicate it."""
     project, display = two_scans
     picked = _pick(project, display)
     rows = picked.face.index
@@ -118,7 +125,8 @@ def test_surfaces_are_ordered_on_the_ray():
     assert [surface.scan for surface in surfaces] == ["front", "behind"]
 
 
-def test_automatic_pick_refuses_rows_already_on_more_than_one_face(two_scans):
+def test_refuses_rows_on_multiple_faces(two_scans):
+    """Automatic pick refuses rows already on more than one face."""
     from cloudet.data.object_faces import Face
     from cloudet.data.objects import Objects
     from cloudet.data.object_storage import save_objects

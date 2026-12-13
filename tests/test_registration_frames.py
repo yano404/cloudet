@@ -37,7 +37,8 @@ def adjustments_in_each_frame():
     return by_scan, by_photo
 
 
-def test_photogrammetry_datum_maps_scan_poses_to_photo_axes(adjustments_in_each_frame):
+def test_photo_datum_uses_photo_axes(adjustments_in_each_frame):
+    """Photogrammetry datum maps scan poses to photo axes."""
     by_scan, by_photo = adjustments_in_each_frame
     similarity = by_scan.photogrammetry.similarity
     to_scan = np.eye(4)
@@ -48,7 +49,8 @@ def test_photogrammetry_datum_maps_scan_poses_to_photo_axes(adjustments_in_each_
         np.testing.assert_allclose(to_scan @ by_photo.transforms[scan], by_scan.transforms[scan], atol=1e-4)
 
 
-def test_relative_poses_are_independent_of_datum(adjustments_in_each_frame):
+def test_relative_poses_ignore_datum(adjustments_in_each_frame):
+    """Relative poses are independent of datum."""
     by_scan, by_photo = adjustments_in_each_frame
     for first, second in (("a", "b"), ("b", "c"), ("a", "c")):
         relative_scan = np.linalg.inv(by_scan.transforms[first]) @ by_scan.transforms[second]
@@ -56,7 +58,8 @@ def test_relative_poses_are_independent_of_datum(adjustments_in_each_frame):
         np.testing.assert_allclose(relative_photo, relative_scan, atol=1e-4)
 
 
-def test_relative_pose_covariance_rotates_with_datum(adjustments_in_each_frame):
+def test_relative_covariance_rotates(adjustments_in_each_frame):
+    """Relative pose covariance rotates with datum."""
     by_scan, by_photo = adjustments_in_each_frame
     rotation = by_scan.photogrammetry.similarity.rotation
     probe = np.array([900.0, 1000.0, 700.0])
@@ -69,7 +72,8 @@ def test_relative_pose_covariance_rotates_with_datum(adjustments_in_each_frame):
         np.testing.assert_allclose(photo_covariance, scan_covariance, rtol=1e-4, atol=1e-5 * np.trace(scan_covariance))
 
 
-def test_centre_uncertainty_uses_the_registered_point(adjustments_in_each_frame):
+def test_centre_sigma_uses_placed_point(adjustments_in_each_frame):
+    """Centre uncertainty uses the registered point."""
     for result in adjustments_in_each_frame:
         for scan in result.scan_columns:
             diagnostics = result.scans[scan]
@@ -78,24 +82,28 @@ def test_centre_uncertainty_uses_the_registered_point(adjustments_in_each_frame)
             assert diagnostics.translation_std_max_mm == pytest.approx(sigma, rel=1e-8)
 
 
-def test_fit_by_observation_class_is_independent_of_datum(adjustments_in_each_frame):
+def test_class_fit_is_datum_invariant(adjustments_in_each_frame):
+    """Fit by observation class is independent of datum."""
     by_scan, by_photo = adjustments_in_each_frame
     for kind, result in by_scan.classes.items():
         assert by_photo.classes[kind].chi2 == pytest.approx(result.chi2, rel=1e-4)
 
 
-def test_photogrammetry_datum_leaves_reference_scan_uncertain(adjustments_in_each_frame):
+def test_photo_datum_keeps_fixed_scan_sigma(adjustments_in_each_frame):
+    """Photogrammetry datum leaves reference scan uncertain."""
     by_scan, by_photo = adjustments_in_each_frame
     assert by_scan.scans["a"].fixed and by_scan.scans["a"].translation_std_max_mm == 0.0
     assert not by_photo.scans["a"].fixed and by_photo.scans["a"].translation_std_max_mm > 0.0
 
 
-def test_photo_stickers_connect_each_scan_directly_to_datum(adjustments_in_each_frame):
+def test_stickers_tie_scans_to_photo_datum(adjustments_in_each_frame):
+    """Photo stickers connect each scan directly to datum."""
     _, by_photo = adjustments_in_each_frame
     assert all(scan.hops == 1 for scan in by_photo.scans.values())
 
 
-def test_precheck_names_one_direct_sticker_in_the_singular(tmp_path):
+def test_precheck_uses_singular_sticker(tmp_path):
+    """Precheck names one direct sticker in the singular."""
     root = saved_reference_project(tmp_path)
     matches = load_matches(root)
     pairs = [pair for pair in matches.pairs if not pair.marker.startswith("Sc") or pair.marker == "Sc0"]
@@ -107,7 +115,8 @@ def test_precheck_names_one_direct_sticker_in_the_singular(tmp_path):
     assert scan.world == "directly · photogrammetry (1 sticker)"
 
 
-def test_observation_tests_are_independent_of_datum(adjustments_in_each_frame):
+def test_observation_tests_ignore_datum(adjustments_in_each_frame):
+    """Observation tests are independent of datum."""
     by_scan, by_photo = adjustments_in_each_frame
     for scan_observation, photo_observation in zip(by_scan.observations, by_photo.observations):
         assert (scan_observation.test is None) == (photo_observation.test is None)
@@ -124,7 +133,8 @@ def test_photo_residuals_rotate_with_datum(adjustments_in_each_frame):
         np.testing.assert_allclose(rotation @ photo_residual.residual_mm, scan_residual.residual_mm, atol=1e-5)
 
 
-def test_the_photogrammetry_frame_needs_the_photogrammetry_with_its_scale_held():
+def test_photo_datum_requires_fixed_scale():
+    """The photogrammetry frame needs the photogrammetry with its scale held."""
     scans, markers, names, xyz, edges = observation_case()
     with pytest.raises(ValueError, match="photogrammetry points"):
         adjust(scans, markers, edges, options=AdjustOptions(photogrammetry_datum=True))
@@ -132,7 +142,8 @@ def test_the_photogrammetry_frame_needs_the_photogrammetry_with_its_scale_held()
         adjust(scans, markers, edges, photogrammetry=photo_observations(names, xyz), options=AdjustOptions(photogrammetry_datum=True))
 
 
-def test_a_project_adjusted_in_the_photogrammetry_frame_keeps_its_relative_result(tmp_path):
+def test_photo_datum_keeps_relative_result(tmp_path):
+    """A project adjusted in the photogrammetry frame keeps its relative result."""
     root = saved_reference_project(tmp_path)
     by_scan = adjust_project(root, HELD).adjustment
     photo = replace(HELD, reference="photogrammetry")
@@ -161,7 +172,8 @@ def test_a_project_adjusted_in_the_photogrammetry_frame_keeps_its_relative_resul
     np.testing.assert_allclose(rel[1], rel[0], atol=1e-4)
 
 
-def test_the_photogrammetry_frame_is_refused_with_the_reason(tmp_path):
+def test_refused_photo_datum_explains_why(tmp_path):
+    """The photogrammetry frame is refused with the reason."""
     root = saved_reference_project(tmp_path)
     for params, why in ((replace(HELD, photogrammetry_fixed_scale=False), "scale"),
                         (replace(HELD, use_photogrammetry=False), "not used"),
@@ -173,7 +185,8 @@ def test_the_photogrammetry_frame_is_refused_with_the_reason(tmp_path):
         adjust_project(root, replace(HELD, reference="zz"), save=False)
 
 
-def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_with_its_fixed_scan(tmp_path):
+def test_old_record_keeps_fixed_reference(tmp_path):
+    """An adjustment saved before the reference was a choice is read with its fixed scan."""
     root = saved_reference_project(tmp_path)
     path = root / "registration" / "transforms.json"
     import json
@@ -185,9 +198,12 @@ def test_an_adjustment_saved_before_the_reference_was_a_choice_is_read_with_its_
     assert in_use(root, replace(HELD, reference="photogrammetry"))[0].reference == "a"  # the scan it held fixed
 
 
-def test_an_anisotropic_photogrammetry_weighs_along_its_own_axes_whatever_its_frame():
+def test_anisotropy_uses_own_photo_axes():
     """The photogrammetry frame turned (points and covariance alike) changes nothing: the weight is
-    turned into the common frame with the points (before, the relative positions moved by 56 µm)."""
+    turned into the common frame with the points (before, the relative positions moved by 56 µm).
+
+    An anisotropic photogrammetry weighs along its own axes whatever its frame.
+    """
     from cloudet.core.se3 import so3_exp
 
     scans, markers, names, xyz, edges = observation_case()
@@ -209,7 +225,8 @@ def test_an_anisotropic_photogrammetry_weighs_along_its_own_axes_whatever_its_fr
             assert rb_.test.chi2 == pytest.approx(ra_.test.chi2, rel=1e-4, abs=1e-6)
 
 
-def test_marker_residuals_are_given_in_the_photogrammetry_frame_there():
+def test_photo_datum_reports_photo_residuals():
+    """Marker residuals are given in the photogrammetry frame there."""
     scans, markers, names, xyz, edges = observation_case()
     photo = photo_observations(names, xyz, fixed_scale=True)
     by_scan = adjust(scans, markers, edges, photogrammetry=photo)
@@ -222,9 +239,12 @@ def test_marker_residuals_are_given_in_the_photogrammetry_frame_there():
             assert o2.residual_normal_mm == pytest.approx(o1.residual_normal_mm, abs=1e-5)
 
 
-def test_an_old_adjustment_keeps_the_reference_it_was_made_with(tmp_path):
+def test_older_fit_keeps_original_reference(tmp_path):
     """Without a recorded reference, an adjustment is read with the scan it held fixed (its own
-    record), not with whatever scans.json marks now."""
+    record), not with whatever scans.json marks now.
+
+    An old adjustment keeps the reference it was made with.
+    """
     import json
 
     root = saved_reference_project(tmp_path)
@@ -237,9 +257,12 @@ def test_an_old_adjustment_keeps_the_reference_it_was_made_with(tmp_path):
     assert in_use(root, HELD)[0].reference == "b"
 
 
-def test_a_photogrammetry_matched_again_in_another_frame_starts_from_the_new_matching(tmp_path):
+def test_rematch_uses_new_frame(tmp_path):
     """Re-imported in another frame and matched again: the photogrammetry frame starts from the new
-    matching (not the old adjustment's similarity), so the scans are solved near their exported frames."""
+    matching (not the old adjustment's similarity), so the scans are solved near their exported frames.
+
+    A photogrammetry matched again in another frame starts from the new matching.
+    """
     from cloudet.data.photogrammetry import load_photogrammetry
     from cloudet.core.se3 import so3_exp
 

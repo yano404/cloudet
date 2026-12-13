@@ -14,7 +14,8 @@ def _other_window_saves_a_cone(root):
     save_markers(root, MarkerSet(ms.observations + [Observation("b", "T7", (7.0, 7.0, 7.0))], sigma_mm=ms.sigma_mm))
 
 
-def test_stale_export_preserves_cones_saved_meanwhile(project, tmp_path):
+def test_stale_export_keeps_new_cones(project, tmp_path):
+    """Stale export preserves cones saved meanwhile."""
     from cloudet.data.markers import load_markers
     from cloudet.mark.sticker_export import ExportPreviewChanged, StickerExportOptions, StickerRecording
 
@@ -28,7 +29,8 @@ def test_stale_export_preserves_cones_saved_meanwhile(project, tmp_path):
     assert "T7" in {obs.marker for obs in load_markers(root).observations}
 
 
-def test_publish_preserves_cones_in_the_preview(project, tmp_path):
+def test_publish_keeps_preview_cones(project, tmp_path):
+    """Publish preserves cones in the preview."""
     from cloudet.data.markers import load_markers
     from cloudet.mark.sticker_export import StickerExportOptions, StickerRecording
 

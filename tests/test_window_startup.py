@@ -24,7 +24,8 @@ def test_startup_reuses_inputs_for_precheck(root, qtbot, monkeypatch):
         assert reads == [root]
 
 
-def test_view_renders_in_response_to_a_scene_change(root, qtbot):
+def test_changed_scene_triggers_render(root, qtbot):
+    """View renders in response to a scene change."""
     with open_window(qtbot, root) as window:
         view = window.view3d
         draws = []
@@ -37,7 +38,8 @@ def test_view_renders_in_response_to_a_scene_change(root, qtbot):
             view.plotter.ren_win.RemoveObserver(observer)
 
 
-def test_an_input_edit_publishes_the_saved_view_once(root, qtbot):
+def test_input_edit_publishes_once(root, qtbot):
+    """An input edit publishes the saved view once."""
     with open_window(qtbot, root) as window:
         changes = []
         window.project_state.subscribe(changes.append)

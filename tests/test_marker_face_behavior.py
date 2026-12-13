@@ -124,8 +124,11 @@ def open_candidates(qtbot, face, *, timeout=15_000):
     return dialog, dialog.findChild(QTableWidget)
 
 
-def test_detect_opens_a_selectable_candidate_table(qtbot, face):
-    """MK-026"""
+def test_detect_shows_selectable_candidates(qtbot, face):
+    """MK-026
+
+    Detect opens a selectable candidate table.
+    """
     dialog, table = open_candidates(qtbot, face)
     assert table.rowCount() == len(MARKER_CENTRES_MM)
     assert not marker_circles(face)
@@ -148,7 +151,8 @@ def test_accept_uses_only_checked_candidates(qtbot, face):
                for center in MARKER_CENTRES_MM) < 0.05
 
 
-def test_accept_refuses_candidates_from_a_refitted_plane(face, qtbot):
+def test_refit_invalidates_candidates(face, qtbot):
+    """Accept refuses candidates from a refitted plane."""
     dialog, table = open_candidates(qtbot, face)
     table.item(0, 0).setCheckState(Qt.Checked)
     group = face.edits.active_plane()
@@ -162,8 +166,11 @@ def test_accept_refuses_candidates_from_a_refitted_plane(face, qtbot):
     assert not marker_circles(face)
 
 
-def test_fits_a_circle_at_the_selected_region(face, qtbot):
-    """MK-028"""
+def test_region_fits_circle(face, qtbot):
+    """MK-028
+
+    Fits a circle at the selected region.
+    """
     center = MARKER_CENTRES_MM[0]
     select_region(qtbot, face, center)
     face.face.fit_region_btn.click()
@@ -173,8 +180,11 @@ def test_fits_a_circle_at_the_selected_region(face, qtbot):
     assert circle["diameter_mm"] == pytest.approx(2 * MARKER_RADIUS_MM)
 
 
-def test_escape_cancels_a_pending_marker_click(face):
-    """MK-029"""
+def test_escape_cancels_armed_fit(face):
+    """MK-029
+
+    Escape cancels a pending marker click.
+    """
     control = face.face.uv_fit_circle_btn
     control.click()
     assert control.isChecked()
@@ -185,8 +195,11 @@ def test_escape_cancels_a_pending_marker_click(face):
     assert not marker_circles(face)
 
 
-def test_fit_marker_uses_the_clicked_location(qtbot, face):
-    """MK-029: Fit marker locates a sticker at the chosen map coordinate."""
+def test_fit_uses_clicked_location(qtbot, face):
+    """MK-029: Fit marker locates a sticker at the chosen map coordinate.
+
+    Fit marker uses the clicked location.
+    """
     center = MARKER_CENTRES_MM[0]
     face.face.uv_fit_circle_btn.click()
     QTest.mouseClick(face.face.plot_widget.viewport(), Qt.LeftButton, pos=screen_point(face, center))
@@ -195,7 +208,8 @@ def test_fit_marker_uses_the_clicked_location(qtbot, face):
     np.testing.assert_allclose(circle["center"][:2], center[:2], atol=0.3)
 
 
-def test_region_fit_replaces_the_active_plane(face, qtbot):
+def test_region_replaces_plane_fit(face, qtbot):
+    """Region fit replaces the active plane."""
     region = face.edits.active_plane()
     select_region(qtbot, face, (0.0, 30.0, 0.0))
     face.face.uv_refit_btn.click()
@@ -217,8 +231,11 @@ def test_undo_restores_previous_fit(face, qtbot):
     assert face.edits.active_plane()["fit"]["plane"] is original
 
 
-def test_clear_removes_only_the_region_selection(qtbot, face):
-    """MK-031"""
+def test_clear_keeps_plane_fit(qtbot, face):
+    """MK-031
+
+    Clear removes only the region selection.
+    """
     select_region(qtbot, face, (0.0, 30.0, 0.0))
     before = face.edits.active_plane()["fit"]["plane"]
     face.face.uv_clear_rect_btn.click()
@@ -226,8 +243,11 @@ def test_clear_removes_only_the_region_selection(qtbot, face):
     assert face.edits.active_plane()["fit"]["plane"] == before
 
 
-def test_modified_drag_enables_face_region_controls(qtbot, face):
-    """MK-024"""
+def test_modified_drag_enables_controls(qtbot, face):
+    """MK-024
+
+    Modified drag enables face region controls.
+    """
     assert not face.face.fit_region_btn.isEnabled()
     select_region(qtbot, face, (0.0, 30.0, 0.0))
     assert face.face.uv_refit_btn.isEnabled()
@@ -310,8 +330,11 @@ def test_deleting_marker_keeps_plane(qtbot, face_with_circle, monkeypatch, metho
     assert prompts and prompts[0].startswith("Delete ")
 
 
-def test_selecting_a_group_clears_the_face_target(face):
-    """MK-003"""
+def test_choosing_plane_clears_marker_focus(face):
+    """MK-003
+
+    Selecting a group clears the face target.
+    """
     plane_id = face.edits.active_plane_id
     assert face.face.displayed_map is not None
     face.browser.tree.setCurrentItem(tree_row(face.browser.tree, ("plane", plane_id)))
@@ -320,8 +343,11 @@ def test_selecting_a_group_clears_the_face_target(face):
     assert face.edits.selected_circle is None
 
 
-def test_display_gear_applies_the_new_bin_on_commit(qtbot, face):
-    """MK-023"""
+def test_gear_applies_bin_on_commit(qtbot, face):
+    """MK-023
+
+    Display gear applies the new bin on commit.
+    """
     panel = face.face
     panel.display_settings.click()
     assert panel.display_settings.popup.isVisible()
@@ -332,7 +358,8 @@ def test_display_gear_applies_the_new_bin_on_commit(qtbot, face):
     wait_for_result(qtbot, lambda: face.face.displayed_map.uv["bin_mm"] == pytest.approx(1.75))
 
 
-def test_map_display_applies_after_an_ongoing_edit(face, qtbot):
+def test_display_waits_for_current_edit(face, qtbot):
+    """Map display applies after an ongoing edit."""
     release = Event()
     started = Event()
 

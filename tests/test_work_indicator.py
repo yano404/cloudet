@@ -31,7 +31,8 @@ def test_shows_work_until_it_completes(indicator):
     assert display.mark.state == "done"
 
 
-def test_shows_the_failure_until_the_next_job(indicator):
+def test_failure_stays_until_next_job(indicator):
+    """Shows the failure until the next job."""
     activity, display = indicator
     job = activity.begin("Detect")
 
@@ -51,7 +52,8 @@ def test_shows_both_running_jobs(indicator):
     assert display.toolTip() == "2 jobs: ICP only, Pre-check"
 
 
-def test_a_cancelled_job_leaves_no_initial_result(indicator):
+def test_cancel_leaves_no_result(indicator):
+    """A cancelled job leaves no initial result."""
     activity, display = indicator
     job = activity.begin("Compare")
 

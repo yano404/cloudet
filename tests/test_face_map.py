@@ -13,7 +13,8 @@ from mark_face_testbed import STICKERS, make_face, sticker_face
 pytestmark = pytest.mark.rendering
 
 
-def test_map_generation_does_not_run_in_the_selection_event(make_face, monkeypatch):
+def test_selection_defers_map_generation(make_face, monkeypatch):
+    """Map generation does not run in the selection event."""
     ui_thread = get_ident()
     workers = []
     calculate = plane_map_cache.plane_uv_data
@@ -45,7 +46,8 @@ def test_unchanged_face_reuses_the_map(make_face, monkeypatch):
     assert calls == [True]
 
 
-def test_a_failed_map_is_reported_once_for_the_same_inputs(make_face, qtbot, monkeypatch, ui_errors):
+def test_same_failure_reported_once(make_face, qtbot, monkeypatch, ui_errors):
+    """A failed map is reported once for the same inputs."""
     calls = []
 
     def fail(*args, **kwargs):
@@ -61,7 +63,8 @@ def test_a_failed_map_is_reported_once_for_the_same_inputs(make_face, qtbot, mon
     assert calls == [True]
 
 
-def test_map_band_includes_points_above_the_plane_inliers(make_face):
+def test_includes_points_above_inliers(make_face):
+    """Map band includes points above the plane inliers."""
     trial = make_face(sticker_face([(-25., -20., 0.31)]))
     data = trial.mark.face.displayed_map.uv
     assert data["map_band_mm"] >= 0.31
@@ -90,7 +93,8 @@ def hold_region(monkeypatch):
     release.set()
 
 
-def test_region_shows_calculation_until_points_arrive(make_face, qtbot, hold_region):
+def test_region_reports_work_while_loading(make_face, qtbot, hold_region):
+    """Region shows calculation until points arrive."""
     trial = make_face(sticker_face([]))
     started, release, _ = hold_region
     try:
@@ -104,7 +108,8 @@ def test_region_shows_calculation_until_points_arrive(make_face, qtbot, hold_reg
     assert len(trial.view.region_indices()) > 0
 
 
-def test_fit_waits_for_the_requested_region_points(make_face, qtbot, hold_region):
+def test_fit_waits_for_region_points(make_face, qtbot, hold_region):
+    """Fit waits for the requested region points."""
     trial = make_face(sticker_face())
     started, release, requests = hold_region
     trial.select_region(STICKERS[0])
@@ -119,7 +124,8 @@ def test_fit_waits_for_the_requested_region_points(make_face, qtbot, hold_region
     assert requests == [True]
 
 
-def test_display_range_changes_the_histogram_threshold(make_face, qtbot):
+def test_range_controls_histogram_threshold(make_face, qtbot):
+    """Display range changes the histogram threshold."""
     trial = make_face(sticker_face([]))
     trial.view.display.range_um.setValue(200.)
     qtbot.waitUntil(lambda: trial.view.has_current_map
@@ -127,7 +133,8 @@ def test_display_range_changes_the_histogram_threshold(make_face, qtbot):
     assert trial.mark.face.displayed_map.uv["vlim_mm"] == pytest.approx(0.2)
 
 
-def test_map_ignores_region_input_while_the_new_map_is_pending(make_face, qtbot, monkeypatch):
+def test_pending_map_ignores_region_input(make_face, qtbot, monkeypatch):
+    """Map ignores region input while the new map is pending."""
     trial = make_face(sticker_face([]))
     calculate = plane_map_cache.plane_uv_data
     started, release = Event(), Event()
@@ -148,7 +155,8 @@ def test_map_ignores_region_input_while_the_new_map_is_pending(make_face, qtbot,
     trial.wait_for_map()
 
 
-def test_map_waiting_for_new_inputs_rejects_clicks(make_face):
+def test_pending_map_ignores_clicks(make_face):
+    """Map waiting for new inputs rejects clicks."""
     trial = make_face(sticker_face([]))
     trial.view.uv_fit_circle_btn.click()
     trial.view.display.range_um.setValue(200.)
@@ -157,7 +165,8 @@ def test_map_waiting_for_new_inputs_rejects_clicks(make_face):
     trial.wait_for_map()
 
 
-def test_without_points_the_map_asks_to_open_the_scan(make_face, qtbot):
+def test_missing_points_ask_to_open_scan(make_face, qtbot):
+    """Without points the map asks to open the scan."""
     trial = make_face(sticker_face([]))
     trial.mark.state.replace_cloud()
     trial.choose_plane()
@@ -175,14 +184,16 @@ def _refit_off_center(trial):
     return plane
 
 
-def test_refitted_plane_keeps_the_selection_coordinates(make_face):
+def test_refit_keeps_selection_coordinates(make_face):
+    """Refitted plane keeps the selection coordinates."""
     trial = make_face(sticker_face([]))
     before = trial.coordinates((12., -4., 0.))
     _refit_off_center(trial)
     np.testing.assert_allclose(trial.coordinates((12., -4., 0.)), before, atol=0.01)
 
 
-def test_retry_of_a_failed_map_keeps_the_refit_axes(make_face, qtbot, monkeypatch, ui_errors):
+def test_retry_keeps_refit_axes(make_face, qtbot, monkeypatch, ui_errors):
+    """Retry of a failed map keeps the refit axes."""
     trial = make_face(sticker_face([]))
     plane = _refit_off_center(trial)
     prior = trial.mark.edits.aux_peek(plane)["uv_basis"]
@@ -229,7 +240,8 @@ def test_map_key_changes_with_each_input(make_face, input_name, monkeypatch):
     assert cache.key(group, plane) != key
 
 
-def test_reselecting_a_face_does_not_start_a_second_pending_map(make_face, qtbot, monkeypatch):
+def test_reselection_reuses_pending_map(make_face, qtbot, monkeypatch):
+    """Reselecting a face does not start a second pending map."""
     calculate = plane_map_cache.plane_uv_data
     entered, release = Event(), Event()
     calls = []
@@ -251,7 +263,8 @@ def test_reselecting_a_face_does_not_start_a_second_pending_map(make_face, qtbot
     assert calls == [True]
 
 
-def test_closing_drops_the_waiting_map_request(make_face, qtbot, monkeypatch):
+def test_closing_cancels_pending_map(make_face, qtbot, monkeypatch):
+    """Closing drops the waiting map request."""
     calculate = plane_map_cache.plane_uv_data
     entered, release = Event(), Event()
     calls = []

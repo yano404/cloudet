@@ -65,7 +65,8 @@ def _width(record):
     return record.body["assembly"]["measurements"][0]["value"]
 
 
-def test_returning_to_the_same_adjustment_recovers_the_same_value(measured, qtbot):
+def test_switch_back_recovers_same_value(measured, qtbot):
+    """Returning to the same adjustment recovers the same value."""
     window, root, _ = measured
     original = _width(load_active_survey(root))
     data = measured[2].read_bytes()
@@ -92,7 +93,8 @@ def test_build_compares_with_the_kept_result(measured, qtbot):
     assert "covariance" in comparison.notice.text()
 
 
-def test_switching_before_opening_measure_uses_the_new_adjustment(tmp_path, qtbot):
+def test_entry_uses_new_solution(tmp_path, qtbot):
+    """Switching before opening measure uses the new adjustment."""
     opposing_scans_project(tmp_path)
     use_in_measure(tmp_path, "s0001")
     with open_window(qtbot, tmp_path) as window:
@@ -101,7 +103,8 @@ def test_switching_before_opening_measure_uses_the_new_adjustment(tmp_path, qtbo
         assert load_active_survey(tmp_path).solution.identity == "second"
 
 
-def test_failed_switch_can_recalculate_from_try_again(measured, qtbot, monkeypatch):
+def test_try_again_recovers_failed_switch(measured, qtbot, monkeypatch):
+    """Failed switch can recalculate from try again."""
     window, _, _ = measured
     original = face_details.refit_after_switch
     attempts = []
@@ -122,7 +125,8 @@ def test_failed_switch_can_recalculate_from_try_again(measured, qtbot, monkeypat
     qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "second")
 
 
-def test_failed_switch_releases_the_inspection_list(measured, qtbot, monkeypatch):
+def test_failed_switch_releases_inspection(measured, qtbot, monkeypatch):
+    """Failed switch releases the inspection list."""
     window, _, _ = measured
 
     def refuse(*_args, **_options):
@@ -162,7 +166,8 @@ def measuring_another_solution(measured, qtbot, monkeypatch):
         qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "second")
 
 
-def test_previous_width_stays_visible_until_the_new_fit_is_ready(measuring_another_solution):
+def test_old_width_stays_while_fitting(measuring_another_solution):
+    """Previous width stays visible until the new fit is ready."""
     (window, _, _), _resume = measuring_another_solution
     page = window.measure_page
 
@@ -171,7 +176,8 @@ def test_previous_width_stays_visible_until_the_new_fit_is_ready(measuring_anoth
     assert not page.assembly.dimensions.table.isEnabled()
 
 
-def test_build_uses_only_the_new_measurement_for_export(measuring_another_solution, qtbot, monkeypatch):
+def test_export_uses_new_measurements(measuring_another_solution, qtbot, monkeypatch):
+    """Build uses only the new measurement for export."""
     import json
 
     from PySide6.QtCore import Qt
@@ -202,7 +208,8 @@ def test_build_uses_only_the_new_measurement_for_export(measuring_another_soluti
     assert exported["value"] == pytest.approx(width + 1, abs=1e-5)
 
 
-def test_current_solution_heading_names_the_previous_one(measured, qtbot):
+def test_heading_names_previous_solution(measured, qtbot):
+    """Current solution heading names the previous one."""
     window, _, _ = measured
 
     _select(window, qtbot, "s0002", "second")
@@ -210,7 +217,8 @@ def test_current_solution_heading_names_the_previous_one(measured, qtbot):
     assert "(was Reference)" in window.solution_label.text()
 
 
-def test_new_findings_open_inspect_for_the_selected_solution(measured, qtbot, monkeypatch):
+def test_new_findings_open_inspect(measured, qtbot, monkeypatch):
+    """New findings open inspect for the selected solution."""
     from cloudet.gui.measure import inspection_view
     from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
 
@@ -229,7 +237,8 @@ def test_new_findings_open_inspect_for_the_selected_solution(measured, qtbot, mo
     assert page.inspection.target.issue == issue
 
 
-def test_a_second_switch_uses_the_last_displayed_result(measured, qtbot, monkeypatch):
+def test_second_switch_uses_last_result(measured, qtbot, monkeypatch):
+    """A second switch uses the last displayed result."""
     window, _, _ = measured
     page = window.measure_page
     started, release = Event(), Event()

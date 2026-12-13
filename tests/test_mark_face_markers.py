@@ -8,7 +8,8 @@ from photo_testbed import make_photo_window, mark_window, qapp  # noqa: F401 - f
 from window_actions import wait_for_result
 
 
-def test_view_sectors_keep_the_map_directions():
+def test_sectors_follow_map_axes():
+    """View sectors keep the map directions."""
     from cloudet.mark.marker_views import direction_counts
 
     distance, angle = np.meshgrid([0.65, 0.75, 0.85, 0.95], np.deg2rad(np.arange(-172.5, 180, 15)))
@@ -71,7 +72,8 @@ def crossed_marker_views(mark_window, qapp, qtbot, monkeypatch):
 
 
 @pytest.mark.rendering
-def test_marker_views_ignore_the_result_for_the_previous_face(crossed_marker_views):
+def test_views_discard_previous_face_result(crossed_marker_views):
+    """Marker views ignore the result for the previous face."""
     from PySide6.QtCore import Qt
 
     page, _, _, _, messages, before_release, after_first = crossed_marker_views
@@ -84,7 +86,8 @@ def test_marker_views_ignore_the_result_for_the_previous_face(crossed_marker_vie
 
 
 @pytest.mark.rendering
-def test_marker_views_reuse_the_geometry_after_renaming(crossed_marker_views):
+def test_rename_reuses_marker_geometry(crossed_marker_views):
+    """Marker views reuse the geometry after renaming."""
     from PySide6.QtCore import Qt
 
     page, group, put_marker, calls, *_ = crossed_marker_views
@@ -131,7 +134,8 @@ def marker_delete_prompts(saved_marker_face, mark_window, monkeypatch):
 
 
 @pytest.mark.rendering
-def test_marker_delete_shortcuts_respect_the_confirmation(marker_delete_prompts):
+def test_delete_shortcuts_confirm(marker_delete_prompts):
+    """Marker delete shortcuts respect the confirmation."""
     _, table, _, prompts = marker_delete_prompts
     assert prompts == ["Delete S0?", "Delete S0?"] and table.rowCount() == 3
 
@@ -160,7 +164,8 @@ def deleted_marker_batch(qtbot, qapp, marker_delete_prompts):
 
 
 @pytest.mark.rendering
-def test_delete_from_the_context_menu_removes_the_selected_batch(deleted_marker_batch):
+def test_menu_deletes_selected_markers(deleted_marker_batch):
+    """Delete from the context menu removes the selected batch."""
     page, group, prompts = deleted_marker_batch
     assert len(prompts) == 3 and prompts[-1].startswith("Delete 2 markers?")
     assert [circle["name"] for circle in page.edits.get_plane(group)["fit"]["circles"]] == ["S3"]
@@ -168,7 +173,8 @@ def test_delete_from_the_context_menu_removes_the_selected_batch(deleted_marker_
 
 
 @pytest.mark.rendering
-def test_switching_scans_keeps_the_unsaved_marker_deletion(deleted_marker_batch):
+def test_scan_switch_keeps_unsaved_deletion(deleted_marker_batch):
+    """Switching scans keeps the unsaved marker deletion."""
     page, group, _ = deleted_marker_batch
     assert page.scans.has_dirty_planes()
     page.scans.open_cloud_now("scan_2")

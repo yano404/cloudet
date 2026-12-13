@@ -60,7 +60,8 @@ def test_globbing_skips_os_junk(files_with_os_junk):
 # --- every place that lists a folder --------------------------------------------------------------
 
 
-def test_adding_scans_from_a_folder_skips_appledouble_clouds(tmp_path):
+def test_folder_import_skips_appledouble(tmp_path):
+    """Adding scans from a folder skips appledouble clouds."""
     from cloudet.data.scan_projects import ply_files_in
 
     xyz = np.zeros((3, 3), dtype=np.float32)
@@ -99,7 +100,8 @@ def group_files_with_junk(tmp_path):
     return group_dir, names, points
 
 
-def test_group_names_reject_appledouble_entries(group_files_with_junk):
+def test_group_names_reject_appledouble(group_files_with_junk):
+    """Group names reject appledouble entries."""
     from cloudet.data.mark_planes.files import parse_name
 
     _, names, _ = group_files_with_junk
@@ -130,7 +132,8 @@ def test_store_listings_ignore_junk(tmp_path):
     assert sorted(x.plane_id for x in groups) == [1, 2] and not bad
 
 
-def test_importing_a_single_scan_project_does_not_copy_junk(tmp_path):
+def test_single_scan_import_skips_junk(tmp_path):
+    """Importing a single scan project does not copy junk."""
     from cloudet.data.scan_projects import import_single_project
 
     src = tmp_path / "single"
@@ -147,7 +150,8 @@ def test_importing_a_single_scan_project_does_not_copy_junk(tmp_path):
     assert (dest / "planes" / "plane_001.json").is_file() and (dest / "cache" / "display" / "meta.json").is_file()
 
 
-def test_display_cache_save_preserves_other_files(tmp_path):
+def test_cache_save_keeps_other_files(tmp_path):
+    """Display cache save preserves other files."""
     import numpy as np
 
     from cloudet.core.plyio import write_ply_xyz
@@ -169,8 +173,11 @@ def test_display_cache_save_preserves_other_files(tmp_path):
         assert (cache / filename).is_file()
 
 
-def test_no_unfiltered_folder_listing_in_cloudet():
-    """Every glob / iterdir / listdir / scandir / walk / copytree in cloudet goes through osfiles."""
+def test_folder_listings_filter_os_files():
+    """Every glob / iterdir / listdir / scandir / walk / copytree in cloudet goes through osfiles.
+
+    No unfiltered folder listing in cloudet.
+    """
     import re
 
     root = Path(__file__).resolve().parents[1] / "cloudet"
@@ -185,7 +192,8 @@ def test_no_unfiltered_folder_listing_in_cloudet():
     assert hits == []
 
 
-def test_source_enumeration_ignores_appledouble_files(tmp_path):
+def test_source_listing_skips_appledouble(tmp_path):
+    """Source enumeration ignores appledouble files."""
     package = tmp_path / "package"
     package.mkdir()
     source = package / "module.py"

@@ -12,7 +12,8 @@ from adjustment_window_testbed import adjusted, project, qapp, walls
 
 
 @pytest.mark.rendering
-def test_overlap_faces_can_be_reviewed_in_both_placements(qtbot, adjusted, qapp, monkeypatch):
+def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
+    """Overlap faces can be reviewed in both placements."""
     from cloudet.data.settings import load_settings
     from cloudet.register import face_gap
     from cloudet.register.overlap_faces import named_faces
@@ -90,7 +91,8 @@ def test_overlap_faces_can_be_reviewed_in_both_placements(qtbot, adjusted, qapp,
 
 
 @pytest.mark.rendering
-def test_this_overlap_alone_places_the_source_by_the_icp(qtbot, adjusted, qapp, monkeypatch):
+def test_pair_uses_icp_placement(qtbot, adjusted, qapp, monkeypatch):
+    """This overlap alone places the source by the icp."""
     import numpy as np
 
     from cloudet.register import overlap_review
@@ -124,7 +126,8 @@ def test_this_overlap_alone_places_the_source_by_the_icp(qtbot, adjusted, qapp, 
 
 
 @pytest.mark.rendering
-def test_a_review_finishing_after_another_overlap_is_chosen_is_not_shown(qtbot, adjusted, qapp):
+def test_late_review_keeps_new_selection(qtbot, adjusted, qapp):
+    """A review finishing after another overlap is chosen is not shown."""
     w = adjusted
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
@@ -166,21 +169,24 @@ def cylinder_review_result(tmp_path_factory):
     return surface, *cylinder_review(root, look, surface, poses)
 
 
-def test_cylinder_review_reports_radial_differences(cylinder_review_result):
+def test_cylinder_reports_radial_gap(cylinder_review_result):
+    """Cylinder review reports radial differences."""
     _, _, gaps, _ = cylinder_review_result
     assert gaps["s"].summary["median_um"] == pytest.approx(200, abs=20)
     assert gaps["t"].summary["median_um"] == pytest.approx(-200, abs=20)
     assert not any(key.startswith("tilt_") for gap in gaps.values() for key in gap.summary)
 
 
-def test_cylinder_map_unrolls_the_circumference(cylinder_review_result):
+def test_map_unrolls_circumference(cylinder_review_result):
+    """Cylinder map unrolls the circumference."""
     surface, face, _, to_world = cylinder_review_result
     assert np.ptp(face.uvh[:, 0]) > 300
     point = to_world(0.0, 0.0)
     assert abs(np.hypot(point[0] - 1000.0, point[2]) - surface.radius_mm) < 0.5
 
 
-def test_cylinder_legend_describes_radial_directions(cylinder_review_result):
+def test_legend_names_radial_directions(cylinder_review_result):
+    """Cylinder legend describes radial directions."""
     from cloudet.register.face_plot import legend_entries
     from cloudet.register.face_sampling import datum_words
 
@@ -203,7 +209,8 @@ def test_review_displays_cylinder_sections(adjusted, qapp, cylinder_review_resul
 
 
 @pytest.mark.rendering
-def test_apply_refreshes_the_displayed_cylinder_with_the_saved_band(qtbot, adjusted, qapp, monkeypatch):
+def test_apply_refreshes_cylinder_band(qtbot, adjusted, qapp, monkeypatch):
+    """Apply refreshes the displayed cylinder with the saved band."""
     from cloudet.register import overlap_review
     from cloudet.data.settings import load_settings
     from cloudet.register.overlap_faces import FacesFound, OverlapFace
@@ -261,7 +268,8 @@ def reviewed_overlap(qtbot, adjusted, qapp):
 
 
 @pytest.mark.rendering
-def test_redrawing_the_current_overlap_keeps_its_section_lines(reviewed_overlap):
+def test_redraw_keeps_section_lines(reviewed_overlap):
+    """Redrawing the current overlap keeps its section lines."""
     window, _ = reviewed_overlap
     window.placed_view.redraw()
     if window.view3d.plotter is not None:
@@ -281,7 +289,8 @@ def window_with_previous_review(qtbot, reviewed_overlap):
 
 
 @pytest.mark.rendering
-def test_switching_overlaps_marks_the_review_as_previous(window_with_previous_review):
+def test_overlap_switch_marks_review_stale(window_with_previous_review):
+    """Switching overlaps marks the review as previous."""
     window = window_with_previous_review
     panes = window.register_panes
     assert window.placed_view.overlay_lines == [] and not panes.face_review.isEnabled()
@@ -290,14 +299,16 @@ def test_switching_overlaps_marks_the_review_as_previous(window_with_previous_re
 
 
 @pytest.mark.rendering
-def test_previous_review_cannot_draw_on_another_overlap(window_with_previous_review):
+def test_stale_review_cannot_draw_elsewhere(window_with_previous_review):
+    """Previous review cannot draw on another overlap."""
     window = window_with_previous_review
     window.register_panes.face_review.review.step("v", 1)
     assert window.placed_view.overlay_lines == []
 
 
 @pytest.mark.rendering
-def test_a_review_asked_for_just_before_a_use_switch_still_comes(qtbot, adjusted, qapp):
+def test_review_request_survives_use_switch(qtbot, adjusted, qapp):
+    """A review asked for just before a use switch still comes."""
     w = adjusted
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
@@ -311,7 +322,8 @@ def test_a_review_asked_for_just_before_a_use_switch_still_comes(qtbot, adjusted
 
 
 @pytest.mark.rendering
-def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_the_review(qtbot, adjusted, qapp, monkeypatch):
+def test_late_result_keeps_current_selection(qtbot, adjusted, qapp, monkeypatch):
+    """Results finishing after another row is chosen never take the card or the review."""
     from threading import Event
 
     from PySide6.QtCore import Qt
@@ -365,7 +377,8 @@ def test_results_finishing_after_another_row_is_chosen_never_take_the_card_or_th
 
 
 @pytest.mark.rendering
-def test_overlap_faces_are_presented_on_return_to_register(qtbot, adjusted, qapp, monkeypatch):
+def test_return_shows_completed_faces(qtbot, adjusted, qapp, monkeypatch):
+    """Overlap faces are presented on return to register."""
     from threading import Event
 
     from cloudet.gui.common.jobs import JobName

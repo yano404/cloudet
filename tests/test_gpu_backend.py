@@ -52,7 +52,8 @@ def test_auto_skips_gpu_for_small_clouds():
     assert resolve_compute_backend("auto", n_points=GPU_MIN_POINTS) == "cupy"
 
 
-def test_resolve_display_backend_includes_cupy_when_available():
+def test_display_offers_available_cupy():
+    """Resolve display backend includes cupy when available."""
     resolved = resolve_display_backend("auto")
     if HAS_CUPY:
         assert resolved == "cupy"
@@ -92,7 +93,8 @@ def test_residual_uv_map_cpu_gpu_parity():
 
 
 @pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")
-def test_voxel_downsample_indices_cpu_gpu_parity():
+def test_voxel_indices_match_cpu():
+    """Voxel downsample indices cpu gpu parity."""
     rng = np.random.default_rng(2)
     pts = rng.uniform(0, 100, size=(120_000, 3))
     cpu = voxel_downsample_indices(pts, voxel_size=2.0, compute_backend="numpy")
@@ -110,7 +112,8 @@ def test_display_indices_cupy_backend():
     assert 0 < len(idx) <= 20_000
 
 
-def test_forced_cupy_uses_gpu_on_small_clouds():
+def test_forced_cupy_runs_on_small_clouds():
+    """Forced cupy uses gpu on small clouds."""
     if not HAS_CUPY:
         pytest.skip("cupy not available")
     assert resolve_compute_backend("cupy", n_points=1000) == "cupy"
@@ -142,8 +145,11 @@ def test_robust_fit_fit_mask_matches_subset():
 
 
 @pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")
-def test_robust_fit_plane_adaptive_threshold_gpu():
-    """Adaptive threshold calls mad_sigma on masked CuPy residuals."""
+def test_adaptive_plane_threshold_on_gpu():
+    """Adaptive threshold calls mad_sigma on masked CuPy residuals.
+
+    Robust fit plane adaptive threshold gpu.
+    """
     pts, init = _synthetic_plane()
     gpu = robust_fit_plane(
         pts,
@@ -170,8 +176,11 @@ def test_extract_main_plane_gpu_connectivity():
     assert res.status in ("ok", "suspect")
 
 
-def test_robust_fit_subsample_matches_full_on_plane():
-    """Large clouds refit on a subsample then score once on the full input."""
+def test_subsample_fit_matches_full_fit():
+    """Large clouds refit on a subsample then score once on the full input.
+
+    Robust fit subsample matches full on plane.
+    """
     pts, init = _synthetic_plane(n_pts=800_000)
     options = PlaneFitOptions(threshold=0.2, min_inlier_fraction=0.0, seed=3)
     full = robust_fit_plane(pts, options=replace(options, max_fit_points=None), init=init, compute_backend="numpy")
@@ -181,7 +190,8 @@ def test_robust_fit_subsample_matches_full_on_plane():
 
 
 @pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")
-def test_extract_main_plane_skips_ransac_with_coarse_plane():
+def test_coarse_plane_bypasses_ransac():
+    """Extract main plane skips ransac with coarse plane."""
     from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
 
     pts, coarse = _synthetic_plane(n_pts=120_000)
@@ -213,7 +223,8 @@ def test_forced_cupy_without_install_raises():
         get_context("cupy", n_points=100_000)
 
 
-def test_cupy_unavailable_reason_when_not_usable():
+def test_unavailable_cupy_explains_why():
+    """Cupy unavailable reason when not usable."""
     if cupy_available():
         pytest.skip("cupy usable")
     reason = cupy_unavailable_reason()

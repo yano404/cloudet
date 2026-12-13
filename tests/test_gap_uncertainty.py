@@ -11,8 +11,9 @@ from cloudet.register.gap_uncertainty import median_reference_weights
     ((1, 3, 1), 0),
     ((1, 3, 1), 0.6),
 ])
-def test_reference_sigma_matches_simulated_pose_errors(scales, correlation):
+def test_reference_sigma_matches_simulation(scales, correlation):
     # Separate heights keep the local ordering under the simulated pose errors.
+    """Reference sigma matches simulated pose errors."""
     heights = np.array([[-100.0, 0.0, 100.0], [0.0, 100.0, 0.0], [100.0, -100.0, -100.0]])
     covariance = np.outer(scales, scales) * (np.eye(3) * (1 - correlation) + correlation)
     weights = median_reference_weights(heights)
@@ -22,7 +23,8 @@ def test_reference_sigma_matches_simulated_pose_errors(scales, correlation):
     assert reference.std() == pytest.approx(expected, rel=0.025)
 
 
-def test_even_median_shares_weight_between_its_middle_members():
+def test_even_median_splits_middle_weight():
+    """Even median shares weight between its middle members."""
     heights = np.array([[0.0, np.nan], [1.0, 0.0], [3.0, 2.0], [4.0, np.nan]])
     np.testing.assert_array_equal(median_reference_weights(heights), [0, 0.5, 0.5, 0])
 
@@ -33,7 +35,8 @@ def test_even_median_shares_weight_between_its_middle_members():
     ((1, 3, 1), 0),
     ((1, 3, 1), 0.6),
 ])
-def test_reported_gap_sigma_follows_the_simulated_median(scales, correlation):
+def test_gap_sigma_matches_median_simulation(scales, correlation):
+    """Reported gap sigma follows the simulated median."""
     from cloudet.core.pose_uncertainty import PoseCovariance
     from cloudet.register.constants import GAP_MIN_POINTS
     from cloudet.register.face_comparison import compare_scans

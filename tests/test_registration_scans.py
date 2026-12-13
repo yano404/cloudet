@@ -53,7 +53,8 @@ def test_saved_catalogue_restores_scan_order(saved_scans, tmp_path):
     assert restored.ids() == ["scan_1", "scan_2", "scan_16"]
 
 
-def test_enabled_scans_exclude_disabled_entries(saved_scans, tmp_path):
+def test_enabled_view_omits_disabled_scans(saved_scans, tmp_path):
+    """Enabled scans exclude disabled entries."""
     assert [scan.id for scan in load_scans(tmp_path).enabled()] == ["scan_1", "scan_2"]
 
 
@@ -143,7 +144,8 @@ def test_resolve_cloud_path(tmp_path):
     assert resolve_cloud_path("/elsewhere", absolute) == tmp_path / "x" / "b.ply"
 
 
-def test_scan_set_from_files_numbered_natural_order(tmp_path):
+def test_numbered_filenames_sort_naturally(tmp_path):
+    """Scan set from files numbered natural order."""
     files = [
         tmp_path / "ply" / f"survey_surface_scan_{n}.ply"
         for n in (10, 2, 1)
@@ -161,16 +163,19 @@ def catalogue_in_file_order(tmp_path):
     return scan_set_from_files(tmp_path, files, fixed_first=False, sort=False)
 
 
-def test_unsorted_catalogue_keeps_the_file_order(catalogue_in_file_order):
+def test_catalogue_keeps_file_order(catalogue_in_file_order):
+    """Unsorted catalogue keeps the file order."""
     assert catalogue_in_file_order.ids() == ["scan_2", "scan_1"]
 
 
-def test_catalogue_can_start_without_a_fixed_scan(catalogue_in_file_order):
+def test_catalogue_allows_no_fixed_scan(catalogue_in_file_order):
+    """Catalogue can start without a fixed scan."""
     assert not any(scan.fixed for scan in catalogue_in_file_order.scans)
 
 
-def test_scan_set_from_files_falls_back_to_stems(tmp_path):
+def test_file_import_uses_stem_as_id(tmp_path):
     # numbers collide (both end in 1) -> use sanitised stems instead
+    """Scan set from files falls back to stems."""
     ss = scan_set_from_files(tmp_path, [tmp_path / "up 1.ply", tmp_path / "down_1.ply"])
     assert sorted(ss.ids()) == ["down_1", "up_1"]
     # no numbers at all
@@ -178,14 +183,16 @@ def test_scan_set_from_files_falls_back_to_stems(tmp_path):
     assert ss.ids() == ["left", "right"]
 
 
-def test_scan_set_from_files_unique_ids_on_stem_collision(tmp_path):
+def test_stem_collision_gets_unique_id(tmp_path):
+    """Scan set from files unique ids on stem collision."""
     ss = scan_set_from_files(
         tmp_path, [tmp_path / "x" / "scan.ply", tmp_path / "y" / "scan.ply"]
     )
     assert ss.ids() == ["scan", "scan_2"]
 
 
-def test_scan_set_from_files_paths_outside_project_stay_usable(tmp_path):
+def test_external_cloud_paths_stay_usable(tmp_path):
+    """Scan set from files paths outside project stay usable."""
     proj = tmp_path / "proj"
     cloud = tmp_path / "data" / "s_1.ply"
     ss = scan_set_from_files(proj, [cloud])
@@ -202,7 +209,8 @@ def test_import_refuses_repeated_paths(tmp_path):
         scan_set_from_files(tmp_path, [tmp_path / "a_1.ply", tmp_path / "a_1.ply"])
 
 
-def test_relative_cloud_paths_resolve_on_windows():
+def test_relative_paths_resolve_on_windows():
+    """Relative cloud paths resolve on windows."""
     proj = PureWindowsPath(r"D:\survey\20261118\survey_project")
     for cloud in ("../ply/scan_5.ply", r"..\ply\scan_5.ply", "./../ply//scan_5.ply"):
         p = resolve_cloud_path(proj, Scan("scan_5", cloud), path_type=PureWindowsPath)
@@ -210,7 +218,8 @@ def test_relative_cloud_paths_resolve_on_windows():
         assert ntpath.normpath(str(p)) == r"D:\survey\20261118\ply\scan_5.ply", cloud
 
 
-def test_windows_relative_paths_resolve_on_posix(tmp_path):
+def test_windows_paths_resolve_on_posix(tmp_path):
+    """Windows relative paths resolve on posix."""
     proj = tmp_path / "survey_project"
     proj.mkdir()
     (tmp_path / "ply").mkdir()
@@ -219,7 +228,8 @@ def test_windows_relative_paths_resolve_on_posix(tmp_path):
     assert p == proj / ".." / "ply" / "scan_5.ply" and p.is_file()
 
 
-def test_absolute_cloud_paths_are_never_joined_to_the_project():
+def test_absolute_paths_stay_absolute():
+    """Absolute cloud paths are never joined to the project."""
     window = PureWindowsPath(r"D:\survey\survey_project")
     assert resolve_cloud_path(window, Scan("a", r"E:\ply\a.ply"), path_type=PureWindowsPath) == \
         PureWindowsPath(r"E:\ply\a.ply")
@@ -235,7 +245,8 @@ def test_absolute_cloud_paths_are_never_joined_to_the_project():
     assert "proj" not in str(p)
 
 
-def test_scans_added_on_windows_are_written_with_forward_slashes():
+def test_windows_paths_use_forward_slashes():
+    """Scans added on windows are written with forward slashes."""
     proj = r"D:\survey\20261118\survey_project"
     assert _relative_cloud_path(proj, r"D:\survey\20261118\ply\scan_5.ply", pathmod=ntpath) == "../ply/scan_5.ply"
     assert _relative_cloud_path(proj, r"D:\survey\20261118\survey_project\ply\a.ply", pathmod=ntpath) == "ply/a.ply"
@@ -243,8 +254,11 @@ def test_scans_added_on_windows_are_written_with_forward_slashes():
     assert _relative_cloud_path(proj, r"E:\ply\scan_5.ply", pathmod=ntpath) == "E:/ply/scan_5.ply"
 
 
-def test_relative_cloud_paths_survive_project_relocation(tmp_path):
-    """The move to an external disk: project and ply/ side by side keep working."""
+def test_relative_paths_allow_relocation(tmp_path):
+    """The move to an external disk: project and ply/ side by side keep working.
+
+    Relative cloud paths survive project relocation.
+    """
     a = tmp_path / "internal" / "20261118"
     (a / "ply").mkdir(parents=True)
     (a / "ply" / "scan_5.ply").write_bytes(b"ply\n")

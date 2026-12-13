@@ -50,7 +50,8 @@ def test_marker_links_chain():
     assert all(l.transverse_spread_mm > 50 for l in links)
 
 
-def test_unused_markers_do_not_make_a_link_rigid():
+def test_unused_markers_do_not_hold_link():
+    """Unused markers do not make a link rigid."""
     ms = chain_markers()
     ms.observations[0] = Observation("scan_1", "A", TRI["A"], use=False)
     (link,) = [l for l in marker_links(marker_positions(ms.used())) if (l.a, l.b) == ("scan_1", "scan_2")]
@@ -66,7 +67,8 @@ def test_links_ignore_disabled_scans():
 
 # --- check_markers -----------------------------------------------------------------
 
-def test_clean_chain_has_no_warnings_or_errors():
+def test_clean_chain_has_no_findings():
+    """Clean chain has no warnings or errors."""
     issues = check_markers(chain_markers(), _scans("scan_1", "scan_2", "scan_3"))
     assert [i for i in issues if i.severity != "info"] == []
     # D,E,F are measured by two scans, A,B,C by two; nothing is single-scan here
@@ -89,7 +91,8 @@ def test_inconsistent_marker_rows_are_errors(observation, diagnostic):
     assert issue.severity == "error"
 
 
-def test_unused_duplicate_observations_are_allowed():
+def test_allows_unused_marker_duplicates():
+    """Unused duplicate observations are allowed."""
     markers = chain_markers()
     markers.observations.append(Observation("scan_1", "A", TRI["A"], use=False))
     assert "duplicate_observation" not in codes(
@@ -108,13 +111,15 @@ def test_sparse_scan_is_identified(sparse_marker_network, diagnostic, scan):
     assert (diagnostic, scan) in {(issue.code, issue.scan) for issue in sparse_marker_network}
 
 
-def test_one_shared_marker_creates_a_weak_link(sparse_marker_network):
+def test_one_shared_marker_makes_weak_link(sparse_marker_network):
+    """One shared marker creates a weak link."""
     weak = [issue.message for issue in sparse_marker_network if issue.code == "weak_link"]
     assert len(weak) == 2  # s1-s3 and s2-s3 share one marker each
     assert not any("'s1' and 's2'" in message for message in weak)  # s1-s2 share three
 
 
-def test_single_scan_markers_are_reported_once_as_info():
+def test_single_scan_marker_reported_once():
+    """Single scan markers are reported once as info."""
     ms = chain_markers()
     ms.observations += [Observation("scan_3", "X1", (5, 5, 5)), Observation("scan_3", "X2", (6, 6, 6))]
     (issue,) = [i for i in check_markers(ms, _scans("scan_1", "scan_2", "scan_3"))
@@ -122,7 +127,8 @@ def test_single_scan_markers_are_reported_once_as_info():
     assert issue.severity == "info" and "X1" in issue.message and "2 marker" in issue.message
 
 
-def test_marker_disagreement_catches_mislabel_or_wrong_frame():
+def test_disagreement_flags_marker_identity():
+    """Marker disagreement catches mislabel or wrong frame."""
     ms = chain_markers()
     ms.observations[3] = Observation("scan_2", "A", (TRI["A"][0] + 5.0, 0.0, 0.0))
     (issue,) = [i for i in check_markers(ms, _scans("scan_1", "scan_2", "scan_3"))
@@ -139,7 +145,8 @@ def test_marker_disagreement_catches_mislabel_or_wrong_frame():
     ({"A": (0.0, 0.0, 0.0), "B": (100.0, 0.0, 0.0), "C": (200.0, 0.0, 0.0)}, "collinear_link"),
     ({"A": TRI["A"], "B": TRI["B"]}, "weak_link"),
 ])
-def test_shared_markers_must_determine_a_rigid_link(points, diagnostic):
+def test_shared_markers_need_rigid_link(points, diagnostic):
+    """Shared markers must determine a rigid link."""
     markers = MarkerSet(_obs("s1", points) + _obs("s2", points))
     assert diagnostic in codes(check_markers(markers, _scans("s1", "s2")))
 
@@ -157,7 +164,8 @@ def test_disconnected_groups_are_named():
     assert "disconnected" not in codes(check_markers(ms, ss))
 
 
-def test_markers_without_scans_skip_scan_dependent_checks():
+def test_no_scan_inputs_skip_scan_checks():
+    """Markers without scans skip scan dependent checks."""
     issues = check_markers(chain_markers())
     assert not [i for i in issues if i.code in ("unknown_scan", "scan_without_markers", "disconnected")]
 

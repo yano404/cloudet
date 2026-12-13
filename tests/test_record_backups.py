@@ -48,7 +48,8 @@ def test_restores_the_original_group_points(tmp_path):
     np.testing.assert_array_equal(np.load(plane.indices), indices)
 
 
-def test_restore_can_retry_a_failed_publication(tmp_path):
+def test_restore_retries_failed_publication(tmp_path):
+    """Restore can retry a failed publication."""
     from cloudet.data.files import track_publications
 
     root = tmp_path / "project"
@@ -73,7 +74,8 @@ def test_restore_can_retry_a_failed_publication(tmp_path):
     assert len(previous_mark_records(target.parent.parent)) == 1
 
 
-def test_imports_cones_with_a_previous_position_name(tmp_path):
+def test_old_position_name_can_import_cones(tmp_path):
+    """Imports cones with a previous position name."""
     from cloudet.data.markers import load_markers
     from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
     from cloudet.register.polyworks_cones import read_polyworks_cones

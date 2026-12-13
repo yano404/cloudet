@@ -39,7 +39,8 @@ def _build(window, qtbot):
     page.choose_scene_item(SceneItem(SceneItemKind.FACE, "left"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
-def test_the_shortcut_builds_the_axes_that_have_faces(assembly, qtbot):
+def test_shortcut_builds_supported_axes(assembly, qtbot):
+    """The shortcut builds the axes that have faces."""
     window, root = assembly
     _build(window, qtbot)
 
@@ -48,7 +49,8 @@ def test_the_shortcut_builds_the_axes_that_have_faces(assembly, qtbot):
     assert load_active_survey(root).body["assembly"]["measurements"][0]["value"] == pytest.approx(30., abs=.001)
 
 
-def test_dimensions_show_the_object_name_instead_of_its_internal_identity(tmp_path, qtbot):
+def test_dimensions_show_object_names(tmp_path, qtbot):
+    """Dimensions show the object name instead of its internal identity."""
     opposing_faces_project(tmp_path)
     objects = load_objects(tmp_path)
     objects.objects[0].id = "internal housing"
@@ -67,7 +69,8 @@ def test_dimensions_show_the_object_name_instead_of_its_internal_identity(tmp_pa
         assert page.assembly.dimensions.table.item(0, 1).text() == "Housing width x"
 
 
-def test_preview_is_visible_before_the_recipe_changes(assembly, qtbot):
+def test_preview_precedes_recipe_change(assembly, qtbot):
+    """Preview is visible before the recipe changes."""
     window, root = assembly
     page = window.measure_page
     action, *_ = page.assembly.actions.menus["plane"].menu().actions()
@@ -91,7 +94,8 @@ def _align(window, qtbot):
     page.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:centre"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
-def test_the_display_frame_keeps_the_measured_distance(assembly, qtbot):
+def test_display_frame_keeps_distance(assembly, qtbot):
+    """The display frame keeps the measured distance."""
     window, root = assembly
     _build(window, qtbot)
     before = load_active_survey(root).body["assembly"]["measurements"][0]["value"]
@@ -102,7 +106,8 @@ def test_the_display_frame_keeps_the_measured_distance(assembly, qtbot):
     assert record.body["assembly"]["measurements"][0]["value"] == before
 
 
-def test_picking_in_display_axes_uses_the_survey_ray(assembly, qtbot, monkeypatch):
+def test_display_pick_uses_survey_ray(assembly, qtbot, monkeypatch):
+    """Picking in display axes uses the survey ray."""
     window, _ = assembly
     _build(window, qtbot)
     _align(window, qtbot)
@@ -117,7 +122,8 @@ def test_picking_in_display_axes_uses_the_survey_ray(assembly, qtbot, monkeypatc
     np.testing.assert_allclose(np.stack((ray.origin, ray.direction, ray.up)), np.stack((origin, direction, up)), atol=1e-12)
 
 
-def test_dimensions_exports_the_same_results_as_the_cli(assembly, qtbot, monkeypatch):
+def test_export_matches_cli(assembly, qtbot, monkeypatch):
+    """Dimensions exports the same results as the cli."""
     window, root = assembly
     _build(window, qtbot)
     window.dockset.raise_("measure_dimensions")
@@ -151,7 +157,8 @@ def test_tables_use_qualified_face_names(assembly, qtbot):
         assert all("centre:" not in label and "face:" not in label for label in origins)
 
 
-def test_the_width_tooltip_explains_the_scan_limit(assembly, qtbot):
+def test_width_tip_explains_scan_limit(assembly, qtbot):
+    """The width tooltip explains the scan limit."""
     window, _ = assembly
     _build(window, qtbot)
     table = window.measure_page.assembly.dimensions.table

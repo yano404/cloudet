@@ -15,7 +15,8 @@ from cloudet.register.results import adjust_project
 from photo_network_testbed import PHOTO_SETTINGS, TRUE_PHOTO, TRUE_POSES, photo_network, photo_observations, write_photo_network
 
 
-def test_photogrammetry_ties_scans_whose_stickers_no_other_scan_sees():
+def test_photo_ties_unshared_stickers():
+    """Photogrammetry ties scans whose stickers no other scan sees."""
     scans, markers, names, xyz = photo_network()
     without = adjust(scans, markers)
     with_p = adjust(scans, markers, photogrammetry=photo_observations(names, xyz))
@@ -41,7 +42,8 @@ def test_photogrammetry_ties_scans_whose_stickers_no_other_scan_sees():
     assert abs(r.residual_normal_mm) <= np.linalg.norm(r.residual_mm) + 1e-12
 
 
-def test_the_photogrammetry_scale_can_be_held():
+def test_scale_can_be_fixed():
+    """The photogrammetry scale can be held."""
     scans, markers, names, xyz = photo_network()
     xyz = xyz * TRUE_PHOTO.scale  # same units as the scans: scale 1
     res = adjust(scans, markers, photogrammetry=photo_observations(names, xyz, fixed_scale=True))
@@ -51,7 +53,8 @@ def test_the_photogrammetry_scale_can_be_held():
     np.testing.assert_allclose(ph.similarity.rotation, TRUE_PHOTO.rotation, atol=1e-4)
 
 
-def test_the_photogrammetry_variance_class_is_estimated_or_held():
+def test_variance_class_can_be_fixed():
+    """The photogrammetry variance class is estimated or held."""
     scans, markers, names, xyz = photo_network(photo_sigma=0.3)
     est = adjust(scans, markers, photogrammetry=photo_observations(names, xyz, sigma=0.1), options=AdjustOptions(variance_components=True,
                  fixed_variance=("markers:sticker",)))  # the stickers' noise as given: the classes separate
@@ -62,8 +65,11 @@ def test_the_photogrammetry_variance_class_is_estimated_or_held():
     assert held.classes["photogrammetry"].weight_scale == 1.0
 
 
-def test_photogrammetry_alone_ties_a_scan_to_the_others():
-    """Scan c without cones: only the photogrammetry of its stickers ties it."""
+def test_photo_alone_ties_scan():
+    """Scan c without cones: only the photogrammetry of its stickers ties it.
+
+    Photogrammetry alone ties a scan to the others.
+    """
     scans, markers, names, xyz = photo_network()
     markers = MarkerSet([o for o in markers.observations if not (o.scan == "c" and o.kind == "cone")])
     with pytest.raises(ValueError, match="not linked"):
@@ -72,10 +78,13 @@ def test_photogrammetry_alone_ties_a_scan_to_the_others():
     assert res.scans["c"].hops == 1 and res.scans["c"].translation_std_max_mm < 0.5
 
 
-def test_the_scale_uncertainty_matches_its_scatter():
+def test_scale_sigma_matches_scatter():
     """The reported 1σ of the scale against the scatter of its estimate over
     repeated surveys (all noise drawn again: the scans' and the
-    photogrammetry's), so the covariance is checked, not only the solution."""
+    photogrammetry's), so the covariance is checked, not only the solution.
+
+    The scale uncertainty matches its scatter.
+    """
     scales, stds = [], []
     for seed in range(40):
         scans, markers, names, xyz = photo_network(seed=100 + seed)
@@ -85,7 +94,8 @@ def test_the_scale_uncertainty_matches_its_scatter():
     assert 0.7 < np.std(scales) / np.mean(stds) < 1.4
 
 
-def test_photogrammetry_points_of_unknown_stickers_are_left_out():
+def test_unknown_sticker_points_are_excluded():
+    """Photogrammetry points of unknown stickers are left out."""
     scans, markers, names, xyz = photo_network()
     photo = photo_observations(names, xyz)
     photo = PhotoObservations(names=photo.names + ("PX",), markers=photo.markers + ("NOPE",),
@@ -115,7 +125,8 @@ def matched_photo_network(photo_network_before_adjustment):
     return root, truth, first, matched
 
 
-def test_matching_records_the_pairs_in_the_project(matched_photo_network):
+def test_matching_saves_project_pairs(matched_photo_network):
+    """Matching records the pairs in the project."""
     root, truth, _, matched = matched_photo_network
     assert {pair.photo: pair.marker for pair in matched.pairs} == truth
     assert load_matches(root).pairs == matched.pairs
@@ -129,13 +140,15 @@ def fitted_photo_network(matched_photo_network):
     return root, prior.adjustment, fitted.adjustment
 
 
-def test_matching_photogrammetry_reduces_the_translation_uncertainty(fitted_photo_network):
+def test_matching_reduces_translation_sigma(fitted_photo_network):
+    """Matching photogrammetry reduces the translation uncertainty."""
     _, prior, fitted = fitted_photo_network
     for scan in ("b", "c"):
         assert fitted.scans[scan].translation_std_max_mm < prior.scans[scan].translation_std_max_mm
 
 
-def test_saved_adjustment_contains_its_photogrammetry_diagnostics(fitted_photo_network):
+def test_adjustment_saves_photo_diagnostics(fitted_photo_network):
+    """Saved adjustment contains its photogrammetry diagnostics."""
     root, _, _ = fitted_photo_network
     document = load_registration(root)
     photo = document["photogrammetry"]
@@ -146,7 +159,8 @@ def test_saved_adjustment_contains_its_photogrammetry_diagnostics(fitted_photo_n
     assert "photogrammetry" in document["classes"]
 
 
-def test_photogrammetry_settings_reach_the_adjustment(tmp_path):
+def test_settings_reach_adjustment(tmp_path):
+    """Photogrammetry settings reach the adjustment."""
     root, _ = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
     match_project(root, PHOTO_SETTINGS)
@@ -163,7 +177,8 @@ def test_photogrammetry_settings_reach_the_adjustment(tmp_path):
     np.testing.assert_allclose(ph.residuals[0].covariance, 0.25 * ph.similarity.scale ** 2 * np.eye(3), atol=1e-15)
 
 
-def test_an_adjustment_that_reaches_the_iteration_limit_is_saved_separately(tmp_path, monkeypatch):
+def test_nonconverged_adjustment_is_separate(tmp_path, monkeypatch):
+    """An adjustment that reaches the iteration limit is saved separately."""
     from cloudet.data.registration_files import transforms_path
     from cloudet.register.adjustment_inputs import AdjustmentInputs
     from cloudet.register.solution_store import use_in_measure
@@ -186,10 +201,13 @@ def test_an_adjustment_that_reaches_the_iteration_limit_is_saved_separately(tmp_
 
 
 @pytest.mark.parametrize("datum", [False, True])
-def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivity_times_the_points_noise(datum):
+def test_pose_covariance_follows_photo_noise(datum):
     """D71: Cov(pose, photogrammetry point) from the solution equals (dx/dy) · C, here checked against the
     adjustment solved again with one coordinate moved (finite differences), in the frame of the result
-    (the photogrammetry frame, or a fixed scan's)."""
+    (the photogrammetry frame, or a fixed scan's).
+
+    The poses covariance with the photogrammetry points is their sensitivity times the points noise.
+    """
     from cloudet.core.se3 import skew
 
     scans, markers, names, xyz = photo_network()
@@ -216,7 +234,8 @@ def test_the_poses_covariance_with_the_photogrammetry_points_is_their_sensitivit
             np.testing.assert_allclose(dp, predicted, atol=2e-4 + 2e-3 * np.abs(predicted).max())
 
 
-def test_observations_omit_only_points_assigned_to_the_excluded_objects(tmp_path):
+def test_only_excluded_objects_lose_points(tmp_path):
+    """Observations omit only points assigned to the excluded objects."""
     from cloudet.data.settings import RegistrationParams
     from cloudet.data.markers import MarkerSet, Observation
     from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
@@ -242,7 +261,8 @@ def test_observations_omit_only_points_assigned_to_the_excluded_objects(tmp_path
 
 
 
-def test_refitting_a_sticker_keeps_the_saved_photogrammetry_pair(matched_photo_network):
+def test_sticker_refit_keeps_photo_pair(matched_photo_network):
+    """Refitting a sticker keeps the saved photogrammetry pair."""
     from cloudet.data.markers import load_markers, save_markers
     from cloudet.mark.stickers import StickerCircle, merge_stickers
 

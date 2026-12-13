@@ -19,7 +19,8 @@ def object_project(tmp_path):
     return tmp_path
 
 
-def test_listing_displays_the_count_without_loading_the_pick(object_project, monkeypatch):
+def test_count_does_not_load_pick(object_project, monkeypatch):
+    """Listing displays the count without loading the pick."""
     def refuse(*args, **kwargs):
         pytest.fail("the object listing opened a Pick array")
 
@@ -29,7 +30,8 @@ def test_listing_displays_the_count_without_loading_the_pick(object_project, mon
     assert first.label() == "scan: P (8 points)"
 
 
-def test_moving_a_listed_pick_checks_its_current_identity(object_project):
+def test_move_checks_current_pick_identity(object_project):
+    """Moving a listed pick checks its current identity."""
     before = load_object_listing(object_project)
     expected = tuple(map(source_to_record, before.face("first").sources))
     current = load_objects(object_project)
@@ -40,7 +42,8 @@ def test_moving_a_listed_pick_checks_its_current_identity(object_project):
         move_scan_sources(object_project, "first", "second", expected=expected)
 
 
-def test_moving_a_listed_pick_resolves_its_points(object_project):
+def test_move_resolves_listed_pick_vertices(object_project):
+    """Moving a listed pick resolves its points."""
     before = load_object_listing(object_project)
     expected = tuple(map(source_to_record, before.face("first").sources))
     move_scan_sources(object_project, "first", "second", expected=expected)
@@ -49,7 +52,8 @@ def test_moving_a_listed_pick_resolves_its_points(object_project):
     np.testing.assert_array_equal(moved.region, np.arange(8))
 
 
-def test_move_requires_the_current_photo_points_to_belong_to_the_source(tmp_path):
+def test_move_requires_current_photo_owner(tmp_path):
+    """Move requires the current photo points to belong to the source."""
     objects = Objects(unassigned=[Face("source", "Source", photo=("P1",)),
                                  Face("other", "Other", photo=("P2",)), Face("target", "Target")])
     save_objects(tmp_path, objects)
@@ -60,7 +64,8 @@ def test_move_requires_the_current_photo_points_to_belong_to_the_source(tmp_path
     assert load_objects(tmp_path).face("target").photo == ()
 
 
-def test_edit_refuses_the_version_from_an_old_listing(object_project):
+def test_edit_refuses_stale_listing(object_project):
+    """Edit refuses the version from an old listing."""
     version = objects_version(object_project)
     edit_objects(object_project, "rename face", "first", "Current")
 

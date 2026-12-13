@@ -13,7 +13,8 @@ from support import read_project_json
 from overlap_testbed import OVERLAP_SETTINGS, keep_stickers, unadjusted_copy, project_with_stickers, project
 
 
-def test_stickers_are_weighted_with_the_sigmas_of_the_settings(project, tmp_path):
+def test_settings_supply_sticker_sigmas(project, tmp_path):
+    """Stickers are weighted with the sigmas of the settings."""
     from dataclasses import replace
 
     root = project_with_stickers(project, tmp_path)
@@ -23,10 +24,13 @@ def test_stickers_are_weighted_with_the_sigmas_of_the_settings(project, tmp_path
     assert set(got.values()) == {(0.12, 0.33)}
 
 
-def test_sticker_sigmas_written_by_an_older_export_do_not_override_the_settings(project, tmp_path):
+def test_old_export_does_not_override_sigma(project, tmp_path):
     """An earlier export wrote the then-settings (0.03 / 0.3) into every
     sticker; stickers come only from the export, so the settings are the one
-    source of their noise: those values are dropped on reading."""
+    source of their noise: those values are dropped on reading.
+
+    Sticker sigmas written by an older export do not override the settings.
+    """
     from dataclasses import replace
 
     from cloudet.data.markers import load_markers
@@ -44,7 +48,8 @@ def test_sticker_sigmas_written_by_an_older_export_do_not_override_the_settings(
 
 
 @pytest.mark.parametrize("hold_n, hold_t", [(False, False), (True, False), (False, True), (True, True)])
-def test_each_part_of_the_sticker_noise_is_held_or_estimated(project, tmp_path, hold_n, hold_t):
+def test_noise_parts_can_be_held_separately(project, tmp_path, hold_n, hold_t):
+    """Each part of the sticker noise is held or estimated."""
     from dataclasses import replace
 
     root = project_with_stickers(project, tmp_path)
@@ -70,19 +75,22 @@ def saved_sticker_residuals(project, tmp_path):
     return observation, record
 
 
-def test_transforms_record_sticker_residual_components(saved_sticker_residuals):
+def test_transforms_keep_residual_components(saved_sticker_residuals):
+    """Transforms record sticker residual components."""
     observation, record = saved_sticker_residuals
     assert record["residual_normal_mm"] == pytest.approx(observation.residual_normal_mm, abs=1e-5)
     assert record["residual_tangent_mm"] == pytest.approx(observation.residual_tangent_mm, abs=1e-5)
 
 
-def test_transforms_record_sticker_residual_uncertainties(saved_sticker_residuals):
+def test_transforms_keep_residual_sigmas(saved_sticker_residuals):
+    """Transforms record sticker residual uncertainties."""
     observation, record = saved_sticker_residuals
     assert (record["sigma_normal_mm"], record["sigma_tangent_mm"]) == (0.10, 0.21)
     assert record["normalized"] == pytest.approx(observation.normalized, abs=1e-3)
 
 
-def test_a_comparison_adjustment_is_saved_under_its_own_name(project, tmp_path):
+def test_comparison_saves_with_own_name(project, tmp_path):
+    """A comparison adjustment is saved under its own name."""
     from cloudet.data.registration_files import load_registration
     from cloudet.register.registration_serialization import save_registration
 
@@ -96,7 +104,8 @@ def test_a_comparison_adjustment_is_saved_under_its_own_name(project, tmp_path):
     assert load_registration(root, name="cones_edges")["transforms"].keys() == {"a", "b", "c"}
 
 
-def test_kinds_of_observation_left_out_are_not_used_nor_reported(project, tmp_path):
+def test_excluded_classes_are_omitted(project, tmp_path):
+    """Kinds of observation left out are not used nor reported."""
     from dataclasses import replace
 
     root = project_with_stickers(project, tmp_path)
@@ -120,7 +129,8 @@ def project_with_scan_connected_only_by_edges(project, tmp_path):
     return root
 
 
-def test_adjustment_names_undetermined_scan_without_writing(project_with_scan_connected_only_by_edges):
+def test_undetermined_scan_is_not_saved(project_with_scan_connected_only_by_edges):
+    """Adjustment names undetermined scan without writing."""
     from dataclasses import replace
 
     from cloudet.register.adjustment_types import UndeterminedScans
@@ -132,7 +142,8 @@ def test_adjustment_names_undetermined_scan_without_writing(project_with_scan_co
     assert not transforms_path(root).exists()
 
 
-def test_saved_adjustment_omits_excluded_scan(project_with_scan_connected_only_by_edges):
+def test_saved_fit_omits_excluded_scan(project_with_scan_connected_only_by_edges):
+    """Saved adjustment omits excluded scan."""
     from dataclasses import replace
 
     root = project_with_scan_connected_only_by_edges
@@ -143,7 +154,8 @@ def test_saved_adjustment_omits_excluded_scan(project_with_scan_connected_only_b
     assert document["used_observations"]["edges"] is False
 
 
-def test_overlaps_of_excluded_scan_are_explained(project_with_scan_connected_only_by_edges):
+def test_excluded_scan_explains_overlaps(project_with_scan_connected_only_by_edges):
+    """Overlaps of excluded scan are explained."""
     root = project_with_scan_connected_only_by_edges
     result = adjust_project(root, OVERLAP_SETTINGS, exclude=["c"], save=False)
     assert {pair: reason for pair, (_, reason) in result.edge_status.items() if "c" in pair} == {

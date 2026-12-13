@@ -25,14 +25,16 @@ def test_adjust_requires_computed_overlaps(tmp_path):
         adjust_project(tmp_path, save=False)
 
 
-def test_precheck_rejects_changed_icp_settings(tmp_path):
+def test_precheck_rejects_stale_icp(tmp_path):
+    """Precheck rejects changed icp settings."""
     two_scans(tmp_path)
     index = tmp_path / "registration" / "edges" / "index.json"
     store_payload(index, EDGES, {"params": edge_key(RegistrationParams(voxel_mm=3.0)), "pairs": []}, root=tmp_path)
     assert "ICP settings have changed" in precheck(tmp_path, RegistrationParams(voxel_mm=2.0)).reason
 
 
-def test_pose_reader_rejects_mixed_adjustments(tmp_path):
+def test_rejects_mixed_pose_adjustments(tmp_path):
+    """Pose reader rejects mixed adjustments."""
     transforms = transforms_path(tmp_path)
     store_payload(transforms, TRANSFORMS, {"adjustment_id": "one", "transforms": {"a": np.eye(4).tolist()}},
                   root=tmp_path)
@@ -41,7 +43,8 @@ def test_pose_reader_rejects_mixed_adjustments(tmp_path):
         read_pose_snapshot(tmp_path)
 
 
-def test_changed_observations_prevent_reproduction(tmp_path):
+def test_changed_observations_block_replay(tmp_path):
+    """Changed observations prevent reproduction."""
     relative = "registration/markers.json"
     path = tmp_path / relative
     provenance = [{"path": relative, "digest": content_digest(b"before")}]
@@ -61,7 +64,8 @@ def test_missing_observations_are_recorded(tmp_path):
     assert record_inputs(tmp_path, records)[0]["present"] is False
 
 
-def test_new_observations_prevent_reproduction(tmp_path):
+def test_added_observations_block_replay(tmp_path):
+    """New observations prevent reproduction."""
     relative = "registration/markers.json"
     from cloudet.data.markers import MarkerSet, Observation, save_markers
 
@@ -71,7 +75,8 @@ def test_new_observations_prevent_reproduction(tmp_path):
         snapshot.require([], observations={relative: None})
 
 
-def test_new_observations_prevent_publication(tmp_path):
+def test_added_observations_block_publish(tmp_path):
+    """New observations prevent publication."""
     path = tmp_path / "registration" / "markers.json"
     path.parent.mkdir()
     snapshot = InputSnapshot(tmp_path, {path: None})
@@ -80,7 +85,8 @@ def test_new_observations_prevent_publication(tmp_path):
         snapshot.require_current()
 
 
-def test_pose_reader_refuses_nonconverged_adjustment(tmp_path):
+def test_rejects_nonconverged_pose(tmp_path):
+    """Pose reader refuses nonconverged adjustment."""
     store_payload(transforms_path(tmp_path), TRANSFORMS, {"converged": False, "transforms": {}}, root=tmp_path)
     with pytest.raises(ValueError, match="did not converge"):
         read_pose_snapshot(tmp_path)

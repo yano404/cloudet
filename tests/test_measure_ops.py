@@ -33,7 +33,8 @@ def test_intersection_rejects_equal_planes():
         parse_construct_step(step, where="construct")
 
 
-def test_normal_intersection_converts_start_point():
+def test_normal_intersection_converts_start():
+    """Normal intersection converts start point."""
     step = {
         "op": "intersect_normal_plane", "id": "hit",
         "source_plane": "front", "destination_plane": "back", "through": ["1", 2, 3],

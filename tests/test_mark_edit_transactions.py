@@ -41,7 +41,8 @@ def test_save_failure_leaves_state_dirty():
     assert m.is_dirty() and m.plane(0).name == "x"
 
 
-def test_one_notification_per_command_after_commit():
+def test_signals_once_after_commit():
+    """One notification per command after commit."""
     m, _ = plane_model(a=[plane_region(0)])
     seen = []
     m.subscribe(lambda c: seen.append((c, m.planes())))
@@ -96,7 +97,8 @@ def test_a_transaction_publishes_one_change(transaction_model):
     assert model.doc().ids == (merged,)
 
 
-def test_a_failed_transaction_rolls_back_without_publishing(transaction_model):
+def test_failed_transaction_rolls_back(transaction_model):
+    """A failed transaction rolls back without publishing."""
     model = transaction_model
     changes = []
     model.subscribe(changes.append)
@@ -208,8 +210,11 @@ def test_random_sequences_keep_invariants(seed):
         _check_invariants(m, repo)
 
 
-def test_command_issued_while_saving_is_refused():
-    """A click handled while save reads the cloud must not run a nested command."""
+def test_rejects_commands_during_save():
+    """A click handled while save reads the cloud must not run a nested command.
+
+    Command issued while saving is refused.
+    """
     refused = []
 
     class Slow(InMemoryRepository):
@@ -229,7 +234,8 @@ def test_command_issued_while_saving_is_refused():
     assert m.plane(0, sid="a").name == "edited" and not m.is_dirty("a")
 
 
-def test_command_issued_while_loading_is_refused():
+def test_rejects_commands_during_load():
+    """Command issued while loading is refused."""
     class Reentrant(InMemoryRepository):
         def load(self, sid):
             if sid == "b":

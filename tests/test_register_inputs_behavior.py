@@ -41,8 +41,11 @@ def choose_row(window, page, key):
     return item
 
 
-def test_object_tree_places_assigned_point_under_face(objects_window):
-    """RG-001: Assigned points appear below their owning object and face."""
+def test_point_appears_under_its_face(objects_window):
+    """RG-001: Assigned points appear below their owning object and face.
+
+    Object tree places assigned point under face.
+    """
     window = objects_window
     item = choose_row(window, "Objects", ("photo", "P1", None))
     assert item.parent().text(0) == "Front"
@@ -51,8 +54,11 @@ def test_object_tree_places_assigned_point_under_face(objects_window):
     assert "on Front" in window.register_panes.card.text()
 
 
-def test_creates_first_object_without_preexisting_objects(register, monkeypatch):
-    """RG-002: New object can create the first object in a project."""
+def test_creates_first_object(register, monkeypatch):
+    """RG-002: New object can create the first object in a project.
+
+    Creates first object without preexisting objects.
+    """
     assert load_objects(register.project_state.view.root) is None
     choose_text(monkeypatch, register, "Stand")
     button(tab(register.register_panes.tabs, "Objects"), "New object…").click()
@@ -68,8 +74,11 @@ def test_rename_preserves_object_id(objects_window, monkeypatch):
     assert load_objects(window.project_state.view.root).object("frame").name == "Rack"
 
 
-def test_position_selection_filters_cones_for_fixed_scan(register):
-    """RG-019: Selecting a position with a fixed scan shows its inputs."""
+def test_position_filters_fixed_scan_cones(register):
+    """RG-019: Selecting a position with a fixed scan shows its inputs.
+
+    Position selection filters cones for fixed scan.
+    """
     choose_row(register, "Positions", ("position", "datum"))
     assert register.register_panes.register_right.currentWidget() is register.register_panes.scans_tab.position_card
     assert register.register_panes.table.position_caption.text() == "filtered: Datum"
@@ -81,7 +90,8 @@ def test_position_selection_filters_cones_for_fixed_scan(register):
     ("Objects", ("cone", "T1"), "T1 · a"),
     ("Positions", ("position", "datum"), "T1"),
 ])
-def test_same_named_cones_keep_both_positions(root, qtbot, page, selection, label):
+def test_same_name_cones_keep_both_positions(root, qtbot, page, selection, label):
+    """Same named cones keep both positions."""
     markers = load_markers(root)
     observation = next(row for row in markers.observations if (row.scan, row.marker) == ("a", "T1"))
     unused = replace(observation, xyz=(42., 101., 81.), use=False)
@@ -104,16 +114,22 @@ def test_new_position_is_saved_with_an_id(register, monkeypatch):
     assert position.history
 
 
-def test_move_to_position_reassigns_the_selected_scan(register, monkeypatch):
-    """RG-023: Move to position updates the selected scan's position ID."""
+def test_move_reassigns_selected_scan(register, monkeypatch):
+    """RG-023: Move to position updates the selected scan's position ID.
+
+    Move to position reassigns the selected scan.
+    """
     choose_row(register, "Positions", ("scan", "b"))
     choose_text(monkeypatch, register, "Datum (datum)")
     register.register_panes.scans_tab.move_button.click()
     assert load_scans(register.project_state.view.root).get("b").position_id == "datum"
 
 
-def test_change_scans_replaces_position_membership(register, monkeypatch):
-    """RG-024: The position card replaces membership with the checked scan set."""
+def test_change_scans_replaces_membership(register, monkeypatch):
+    """RG-024: The position card replaces membership with the checked scan set.
+
+    Change scans replaces position membership.
+    """
     choose_row(register, "Positions", ("position", "datum"))
 
     def choose_members(dialog):
@@ -130,8 +146,11 @@ def test_change_scans_replaces_position_membership(register, monkeypatch):
     assert scans.get("b").position_id == "datum"
 
 
-def test_compute_overlaps_stores_the_current_icp_conditions(qtbot, root):
-    """RG-025: Compute overlaps writes the result with its ICP input version."""
+def test_compute_records_icp_settings(qtbot, root):
+    """RG-025: Compute overlaps writes the result with its ICP input version.
+
+    Compute overlaps stores the current icp conditions.
+    """
     settings = load_settings(root)
     params = replace(settings.registration, use_edges=True, min_overlap_points=500, min_blocks=3,
                      min_inliers=400, icp_block_mm=50.0)
@@ -145,8 +164,11 @@ def test_compute_overlaps_stores_the_current_icp_conditions(qtbot, root):
         assert load_edges(root, required_for=params).records
 
 
-def test_observation_filter_preserves_sortable_cone_rows(register):
-    """RG-035: The Cones filter shows only cones and their targets can be sorted."""
+def test_filter_keeps_cone_sorting(register):
+    """RG-035: The Cones filter shows only cones and their targets can be sorted.
+
+    Observation filter preserves sortable cone rows.
+    """
     table = register.register_panes.table
     table.filter_buttons["cone"].click()
     target = headers(table.table).index("target · component")
@@ -157,8 +179,11 @@ def test_observation_filter_preserves_sortable_cone_rows(register):
     assert [row[target] for row in rows] == sorted((row[target] for row in rows), reverse=True)
 
 
-def test_cone_lists_scan_separately_from_position(register):
-    """RG-036: Cone rows distinguish the scan from the position name."""
+def test_table_names_member_scans(register):
+    """RG-036: Cone rows distinguish the scan from the position name.
+
+    Cone lists scan separately from position.
+    """
     panel = register.register_panes.table
     panel.filter_buttons["cone"].click()
     columns = headers(panel.table)
@@ -168,8 +193,11 @@ def test_cone_lists_scan_separately_from_position(register):
     }
 
 
-def test_rule_editor_can_add_a_face_to_a_selected_object(register):
-    """RG-064: Adding a face in Name rules puts it under the selected object rule."""
+def test_rule_editor_adds_face_to_object(register):
+    """RG-064: Adding a face in Name rules puts it under the selected object rule.
+
+    Rule editor can add a face to a selected object.
+    """
     register.rules_action.trigger()
     dialog = register.name_rules.dialog
     button(dialog, "Add object").click()

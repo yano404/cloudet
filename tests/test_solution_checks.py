@@ -49,7 +49,8 @@ def test_check_keeps_saved_transforms(checked_saved_run):
 
 
 @pytest.mark.rendering
-def test_check_discloses_approximate_probabilities(checked_saved_run):
+def test_check_discloses_approximation(checked_saved_run):
+    """Check discloses approximate probabilities."""
     window, *_ = checked_saved_run
     observations = window.register_panes.table
     table = observations.table
@@ -58,7 +59,8 @@ def test_check_discloses_approximate_probabilities(checked_saved_run):
 
 
 @pytest.mark.rendering
-def test_check_completion_summarizes_observations_in_the_status(checked_saved_run):
+def test_completion_summarizes_observations(checked_saved_run):
+    """Check completion summarizes observations in the status."""
     window, *_ = checked_saved_run
     bar = window.statusBar()
 
@@ -68,7 +70,8 @@ def test_check_completion_summarizes_observations_in_the_status(checked_saved_ru
 
 
 @pytest.mark.rendering
-def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project):
+def test_check_follows_its_solution(qtbot, adjusted, project):
+    """Check stays with the solution after switching."""
     from cloudet.cli import main
     from cloudet.data.checks import leave_one_out_path
     from cloudet.data.registration_files import load_registration
@@ -113,7 +116,8 @@ def test_check_stays_with_the_solution_after_switching(qtbot, adjusted, project)
 
 
 @pytest.mark.rendering
-def test_exact_probabilities_from_the_command_line_survive_check(qtbot, adjusted, project):
+def test_check_keeps_exact_cli_probabilities(qtbot, adjusted, project):
+    """Exact probabilities from the command line survive check."""
     from cloudet.cli import main
     from cloudet.data.checks import check_for_adjustment
     from cloudet.data.registration_files import load_registration

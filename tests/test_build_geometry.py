@@ -32,7 +32,8 @@ def fitted(tmp_path):
     return tmp_path, record, {choice.identity: choice for choice in available_geometry(record, {})}
 
 
-def test_offset_preview_is_the_plane_saved_by_apply(fitted):
+def test_saves_the_previewed_offset(fitted):
+    """Offset preview is the plane saved by apply."""
     root, record, choices = fitted
     recipe = add_operation(recipe_from_result(record), action="offset", name="limit", choices={"plane": choices["left"]},
                            values={"distance_mm": 2.5})
@@ -43,7 +44,8 @@ def test_offset_preview_is_the_plane_saved_by_apply(fitted):
     assert shape.value.d == pytest.approx(saved["d"], abs=1e-12)
 
 
-def test_measurement_chooses_operand_fields_by_type():
+def test_measurement_uses_operand_types():
+    """Measurement chooses operand fields by type."""
     plane = GeometryChoice("face", "Face", "plane", "face")
     point = GeometryChoice("datum", "Datum", "point")
 
@@ -53,7 +55,8 @@ def test_measurement_chooses_operand_fields_by_type():
     assert operands == {"plane": plane, "point": point}
 
 
-def test_portable_recipe_binds_scoped_names_in_a_different_project(fitted):
+def test_recipe_resolves_names_after_move(fitted):
+    """Portable recipe binds scoped names in a different project."""
     root, record, choices = fitted
     recipe = add_operation(recipe_from_result(record), action="offset", name="limit", choices={"plane": choices["left"]},
                            values={"distance_mm": 2.5})
@@ -70,7 +73,8 @@ def test_portable_recipe_binds_scoped_names_in_a_different_project(fitted):
     assert rebound["faces"]["face:left"]["face_id"] == "different"
 
 
-def test_removing_a_construction_lists_its_transitive_dependents():
+def test_lists_transitive_dependents():
+    """Removing a construction lists its transitive dependents."""
     recipe = {"faces": {"body": {"face_id": "first"}},
               "construct": [{"id": "a", "op": "offset", "plane": "body"}, {"id": "b", "op": "offset", "plane": "a"}],
               "measures": [{"id": "angle", "op": "angle_planes", "plane_a": "a", "plane_b": "b"}]}
@@ -122,7 +126,8 @@ def test_one_object_yields_three_widths(tmp_path):
     assert geometry.points["centre:box:point"]["xyz"] == pytest.approx([0., 0., 0.], abs=.01)
 
 
-def test_aligned_export_keeps_the_survey_point(fitted):
+def test_aligned_export_keeps_survey_point(fitted):
+    """Aligned export keeps the survey point."""
     root, record, choices = fitted
     faces = load_objects(root).object("housing").faces
     recipe = add_centre_sizes(recipe_from_result(record), "housing", "Housing", opposite_face_pairs(record, faces, choices.values()))
@@ -138,7 +143,8 @@ def test_aligned_export_keeps_the_survey_point(fitted):
     assert body["solution"]["adjustment_id"] == record.solution.identity
 
 
-def test_centre_operands_show_their_purpose_in_each_table(tmp_path):
+def test_explains_centre_operands(tmp_path):
+    """Centre operands show their purpose in each table."""
     faces = _measured_box(tmp_path)
     run_survey(tmp_path)
     record = load_active_survey(tmp_path)

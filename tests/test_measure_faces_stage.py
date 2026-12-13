@@ -30,7 +30,8 @@ def test_finding_faces_shows_acquired_scans(tmp_path, qtbot):
         assert not load_objects(tmp_path).face("top").sources
 
 
-def test_find_counts_agree_with_the_faces_stage(tmp_path, qtbot):
+def test_find_count_matches_stage(tmp_path, qtbot):
+    """Find counts agree with the faces stage."""
     photogrammetry_search_project(tmp_path)
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
@@ -41,7 +42,8 @@ def test_find_counts_agree_with_the_faces_stage(tmp_path, qtbot):
         assert page.stages.buttons[MeasureStage.FACES].text() == "1 Faces · 1 / 1"
 
 
-def test_first_inspection_shows_the_list_is_updating(tmp_path, qtbot, monkeypatch):
+def test_first_inspection_reports_update(tmp_path, qtbot, monkeypatch):
+    """First inspection shows the list is updating."""
     examining, release = Event(), Event()
     photogrammetry_search_project(tmp_path)
     run_survey(tmp_path)
@@ -123,7 +125,8 @@ def test_finding_retains_the_inspection_rows(tmp_path, qtbot, monkeypatch):
             release.set()
 
 
-def test_missing_objects_opens_register_objects(tmp_path, qtbot):
+def test_missing_objects_links_to_register(tmp_path, qtbot):
+    """Missing objects opens register objects."""
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         window.measure_page.stages.open_objects.click()
@@ -131,7 +134,8 @@ def test_missing_objects_opens_register_objects(tmp_path, qtbot):
         assert window.register_panes.tabs.currentWidget() is window.register_panes.objects_tab.page
 
 
-def test_a_return_opens_the_last_measure_stage(tmp_path, qtbot):
+def test_return_reopens_last_stage(tmp_path, qtbot):
+    """A return opens the last measure stage."""
     from cloudet.gui.measure.stages import MeasureStage
 
     photogrammetry_search_project(tmp_path)
@@ -145,7 +149,8 @@ def test_a_return_opens_the_last_measure_stage(tmp_path, qtbot):
         assert page.stages.buttons[MeasureStage.INSPECT].isChecked()
 
 
-def test_inspection_keeps_the_previous_count_while_checking_found_faces(tmp_path, qtbot, monkeypatch):
+def test_inspection_keeps_count_when_busy(tmp_path, qtbot, monkeypatch):
+    """Inspection keeps the previous count while checking found faces."""
     checking, release = Event(), Event()
     photogrammetry_search_project(tmp_path)
     run_survey(tmp_path)
@@ -178,7 +183,8 @@ def test_inspection_keeps_the_previous_count_while_checking_found_faces(tmp_path
         qtbot.waitUntil(lambda: page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · done")
 
 
-def test_cancelling_after_the_first_preview_keeps_the_saved_acquisition(tmp_path, qtbot, monkeypatch):
+def test_cancel_preview_keeps_saved_faces(tmp_path, qtbot, monkeypatch):
+    """Cancelling after the first preview keeps the saved acquisition."""
     from cloudet.data.face_acquisition import face_acquisition_path
     from cloudet.data.object_faces import Face
     from cloudet.data.object_storage import save_objects

@@ -84,14 +84,16 @@ def fifty_mm_circle():
     return 50.0, _circle_cloud(diameter_mm=50.0, seed=11)
 
 
-def test_free_circle_fit_estimates_the_diameter(fifty_mm_circle):
+def test_free_fit_estimates_diameter(fifty_mm_circle):
+    """Free circle fit estimates the diameter."""
     diameter, points = fifty_mm_circle
     fit = robust_fit_circle(points, threshold=0.5, seed=0, ransac_iterations=300)
     assert abs(fit.circle.diameter_mm - diameter) < 1.5
     assert abs(abs(fit.circle.normal[2]) - 1.0) < 0.1
 
 
-def test_fixed_circle_fit_respects_the_diameter(fifty_mm_circle):
+def test_fixed_fit_keeps_diameter(fifty_mm_circle):
+    """Fixed circle fit respects the diameter."""
     diameter, points = fifty_mm_circle
     fit = robust_fit_circle(points, threshold=0.5, seed=0, diameter_mm=diameter,
                             diameter_fixed=True, ransac_iterations=300)
@@ -100,8 +102,11 @@ def test_fixed_circle_fit_respects_the_diameter(fifty_mm_circle):
     assert np.linalg.norm(fit.circle.center[:2]) < 1.0
 
 
-def test_robust_fit_circle_locks_provided_plane():
-    """UV / Groups face: center must stay on the given plane (no plane re-fit)."""
+def test_robust_fit_keeps_given_plane():
+    """UV / Groups face: center must stay on the given plane (no plane re-fit).
+
+    Robust fit circle locks provided plane.
+    """
     from cloudet.core.plane import Plane
 
     true_d = 50.0

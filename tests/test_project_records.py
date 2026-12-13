@@ -70,7 +70,8 @@ def test_unknown_record_cannot_be_read(unknown_record):
         read_record(path, KIND)
 
 
-def test_unknown_record_cannot_be_overwritten(unknown_record):
+def test_refuses_overwrite_of_unknown_record(unknown_record):
+    """Unknown record cannot be overwritten."""
     path, original = unknown_record
     with pytest.raises(UnsupportedRecord):
         write_record(path, KIND, {"point_mm": [4, 5, 6]})
@@ -102,7 +103,8 @@ def legacy_payload(tmp_path, request):
     return path, kind, version, original
 
 
-def test_load_leaves_a_legacy_payload_untouched(legacy_payload):
+def test_load_keeps_legacy_bytes(legacy_payload):
+    """Load leaves a legacy payload untouched."""
     path, kind, _, original = legacy_payload
     before = path.stat().st_mtime_ns
     assert load_payload(path, kind)["note"] == "sample"
@@ -119,7 +121,8 @@ def saved_payload(legacy_payload):
     return path, kind, version, original, payload
 
 
-def test_saving_a_migrated_payload_writes_the_current_format(saved_payload):
+def test_migration_save_uses_current_format(saved_payload):
+    """Saving a migrated payload writes the current format."""
     path, kind, _, _, payload = saved_payload
     assert load_payload(path, kind) == payload
     stored = json.loads(path.read_bytes())
@@ -127,12 +130,14 @@ def test_saving_a_migrated_payload_writes_the_current_format(saved_payload):
     assert stored["body"]["note"] == "sample"
 
 
-def test_saving_a_migrated_payload_preserves_the_original_bytes(saved_payload):
+def test_migration_save_preserves_original(saved_payload):
+    """Saving a migrated payload preserves the original bytes."""
     path, _, version, original, _ = saved_payload
     assert path.with_name(f"record.v{version}.bak.json").read_bytes() == original
 
 
-def test_saving_a_payload_cannot_overwrite_a_future_version(saved_payload):
+def test_save_refuses_future_version(saved_payload):
+    """Saving a payload cannot overwrite a future version."""
     path, kind, _, _, payload = saved_payload
     stored = json.loads(path.read_bytes())
     stored["version"] += 1
@@ -162,7 +167,8 @@ def current_cache(cache_file):
     return path, name, payload, document
 
 
-def test_cache_keeps_source_separate_from_conditions(current_cache):
+def test_cache_separates_input_roles(current_cache):
+    """Cache keeps source separate from conditions."""
     path, name, payload, document = current_cache
     assert document["source"] == {"content_sha1": "hash"}
     assert document["conditions"] == {"voxel_mm": 0.5}

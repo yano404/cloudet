@@ -55,7 +55,8 @@ def test_mark_saves_when_3d_is_unavailable(qtbot, make_photo_window, monkeypatch
 
 
 @pytest.mark.rendering
-def test_switching_workspaces_restores_each_camera(mark_window):
+def test_workspace_switch_restores_camera(mark_window):
+    """Switching workspaces restores each camera."""
     view = mark_window.view3d
     view.plotter.camera_position = [(200., 50., 130.), (10., 15., 5.), (0., 0., 1.)]
     mark_camera = view.camera_state().position
@@ -70,7 +71,8 @@ def test_switching_workspaces_restores_each_camera(mark_window):
 
 
 @pytest.mark.rendering
-def test_returning_to_register_does_not_upload_the_previous_scene(mark_window, monkeypatch):
+def test_return_does_not_upload_old_scene(mark_window, monkeypatch):
+    """Returning to register does not upload the previous scene."""
     window = mark_window
     view = window.view3d
     window.set_workspace("register")
@@ -91,7 +93,8 @@ def test_returning_to_register_does_not_upload_the_previous_scene(mark_window, m
 
 
 @pytest.mark.rendering
-def test_inactive_display_read_cannot_replace_the_active_scene(make_photo_window, qtbot, monkeypatch):
+def test_inactive_read_keeps_active_scene(make_photo_window, qtbot, monkeypatch):
+    """Inactive display read cannot replace the active scene."""
     from cloudet.data import scan_projects
 
     window = make_photo_window()
@@ -157,13 +160,15 @@ def interrupted_measure_display(register, qtbot, monkeypatch):
 
 
 @pytest.mark.rendering
-def test_leaving_measure_stops_reading_at_the_next_scan(interrupted_measure_display):
+def test_measure_exit_stops_at_next_scan(interrupted_measure_display):
+    """Leaving measure stops reading at the next scan."""
     _, attempts = interrupted_measure_display
     assert attempts == ["a"]
 
 
 @pytest.mark.rendering
-def test_returning_to_measure_reuses_the_scan_already_read(interrupted_measure_display, qtbot):
+def test_measure_return_reuses_loaded_scan(interrupted_measure_display, qtbot):
+    """Returning to measure reuses the scan already read."""
     window, attempts = interrupted_measure_display
     scene = window.measure_page.placed
     first_scan = scene.points["a"]
@@ -175,7 +180,8 @@ def test_returning_to_measure_reuses_the_scan_already_read(interrupted_measure_d
 
 
 @pytest.mark.rendering
-def test_returning_to_mark_restores_the_pick_callback(make_photo_window, qtbot, monkeypatch):
+def test_mark_return_restores_pick_callback(make_photo_window, qtbot, monkeypatch):
+    """Returning to mark restores the pick callback."""
     from cloudet.gui.mark.plane_actions import PlaneActions
 
     hits = []

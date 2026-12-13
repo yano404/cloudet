@@ -7,7 +7,8 @@ pytest.importorskip("PySide6")
 import numpy as np
 
 
-def test_mark_hit_uses_projected_distance_including_a_segment():
+def test_hit_tests_projected_segments():
+    """Mark hit uses projected distance including a segment."""
     from cloudet.gui.common.selection import nearest_mark
 
     targets = [
@@ -19,7 +20,8 @@ def test_mark_hit_uses_projected_distance_including_a_segment():
         assert nearest_mark(targets, np.eye(4), (200, 200), where) == expected
 
 
-def test_returning_to_press_position_does_not_turn_a_drag_into_a_click(qtbot):
+def test_returning_drag_is_not_click(qtbot):
+    """Returning to press position does not turn a drag into a click."""
     from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
     from PySide6.QtGui import QMouseEvent
     from PySide6.QtWidgets import QApplication, QWidget
@@ -47,7 +49,8 @@ def test_returning_to_press_position_does_not_turn_a_drag_into_a_click(qtbot):
     assert not received
 
 
-def test_point_inside_a_projected_face_selects_it():
+def test_interior_click_selects_face():
+    """Point inside a projected face selects it."""
     from cloudet.gui.common.scene_content import PickTarget
     from cloudet.gui.common.selection import nearest_mark
 

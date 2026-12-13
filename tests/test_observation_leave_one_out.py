@@ -40,7 +40,8 @@ def _photo_prediction(a, k_name, p_xyz, C_k):
     return gap, C_k + J @ a.covariance @ J.T
 
 
-def test_the_photogrammetry_test_is_the_gap_to_the_adjustment_without_the_point():
+def test_photo_test_matches_omitted_gap():
+    """The photogrammetry test is the gap to the adjustment without the point."""
     scans, markers, names, xyz, edges = observation_case()
     xyz = xyz.copy()
     bad = 4
@@ -63,7 +64,8 @@ def test_the_photogrammetry_test_is_the_gap_to_the_adjustment_without_the_point(
     assert sum(r.test.level != "ok" for r in a.photogrammetry.residuals) <= 2  # the other 29: ~1 % chance each
 
 
-def test_a_cone_observations_test_is_its_gap_to_the_adjustment_without_it():
+def test_cone_test_matches_omitted_gap():
+    """A cone observations test is its gap to the adjustment without it."""
     scans, markers, names, xyz, edges = observation_case()
     obs = list(markers.observations)
     i = next(k for k, o in enumerate(obs) if o.scan == "b" and o.kind == "cone")
@@ -88,8 +90,11 @@ def test_a_cone_observations_test_is_its_gap_to_the_adjustment_without_it():
     assert r.test.level == "strong"
 
 
-def test_an_observation_nothing_else_checks_is_not_tested():
-    """A sticker seen by one scan, without photogrammetry: its observation decides its position alone."""
+def test_skips_unsupported_observations():
+    """A sticker seen by one scan, without photogrammetry: its observation decides its position alone.
+
+    An observation nothing else checks is not tested.
+    """
     scans, markers, names, xyz, edges = observation_case()
     a = adjust(scans, markers, edges)
     once = [r for r in a.observations if r.kind == "sticker"]
@@ -119,21 +124,24 @@ def adjusted_with_a_moved_photo_point(tmp_path, capsys):
     return root, bad.name, capsys.readouterr().out
 
 
-def test_adjust_command_reports_the_suspect_photo_point(adjusted_with_a_moved_photo_point):
+def test_adjust_reports_suspect_photo(adjusted_with_a_moved_photo_point):
+    """Adjust command reports the suspect photo point."""
     _, name, message = adjusted_with_a_moved_photo_point
     assert "reference: the photogrammetry frame" in message
     assert "leave-one-out, photogrammetry: 1 suspect (1 strongly) of 30 tested (quick" in message
     assert f"strongly suspect  {name} (sticker" in message
 
 
-def test_adjustment_records_the_suspect_photo_point(adjusted_with_a_moved_photo_point):
+def test_saved_fit_flags_suspect_photo(adjusted_with_a_moved_photo_point):
+    """Adjustment records the suspect photo point."""
     root, name, _ = adjusted_with_a_moved_photo_point
     document = load_registration(root)
     result = next(point["test"] for point in document["photogrammetry"]["points"] if point["name"] == name)
     assert result["level"] == "strong" and result["dof"] == 3 and result["p"] < 1e-3
 
 
-def test_exact_check_reports_the_suspect_photo_point(capsys, adjusted_with_a_moved_photo_point):
+def test_exact_check_flags_suspect_photo(capsys, adjusted_with_a_moved_photo_point):
+    """Exact check reports the suspect photo point."""
     from cloudet.cli import main
     from cloudet.data.checks import leave_one_out_path
 
@@ -148,7 +156,8 @@ def test_exact_check_reports_the_suspect_photo_point(capsys, adjusted_with_a_mov
     assert path.name in message and path.is_file()
 
 
-def test_exact_check_preserves_the_adjustment(adjusted_with_a_moved_photo_point):
+def test_exact_check_preserves_adjustment(adjusted_with_a_moved_photo_point):
+    """Exact check preserves the adjustment."""
     from cloudet.cli import main
 
     root, _, _ = adjusted_with_a_moved_photo_point
@@ -158,10 +167,13 @@ def test_exact_check_preserves_the_adjustment(adjusted_with_a_moved_photo_point)
     assert transforms.stat().st_mtime_ns == before
 
 
-def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
+def test_exact_tests_refit_each_omission(tmp_path):
     """Without variance components the exact check is the update formula Adjust saved; with them it
     re-estimates the factors without the observation. Saved with the adjustment's id: another
-    adjustment does not read it."""
+    adjustment does not read it.
+
+    The exact check adjusts again without each observation.
+    """
     from cloudet.register.loo import leave_one_out, load_leave_one_out
 
     root = saved_reference_project(tmp_path)
@@ -209,9 +221,12 @@ def _total_chi2(a):
     return sum(c.chi2 for c in a.classes.values())
 
 
-def test_the_quick_test_is_the_drop_in_chi2_when_the_point_gets_a_bias_of_its_own():
+def test_quick_test_matches_chi_squared_drop():
     """Baarda's group test, correlated points too: the test of point i is how much the fit improves
-    when point i alone is let go (its block's variance made huge): the same as freeing a bias for it."""
+    when point i alone is let go (its block's variance made huge): the same as freeing a bias for it.
+
+    The quick test is the drop in chi2 when the point gets a bias of its own.
+    """
     scans, markers, names, xyz, edges = observation_case()
     xyz = xyz.copy()
     xyz[4] += [0.9, -0.5, 0.3]
@@ -226,9 +241,12 @@ def test_the_quick_test_is_the_drop_in_chi2_when_the_point_gets_a_bias_of_its_ow
         assert a.photogrammetry.residuals[i].test.chi2 == pytest.approx(_total_chi2(a) - _total_chi2(b), rel=2e-3), i
 
 
-def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
+def test_changed_inputs_block_check(tmp_path):
     """Check adjusts the adjustment in use again: markers or matches changed since (a pair excluded,
-    a marker moved) would judge other data under its id. Nothing is saved; Adjust again."""
+    a marker moved) would judge other data under its id. Nothing is saved; Adjust again.
+
+    The check refuses inputs changed since the adjustment.
+    """
     from cloudet.data.markers import load_markers
     from cloudet.register.loo import leave_one_out
 
@@ -244,7 +262,8 @@ def test_the_check_refuses_inputs_changed_since_the_adjustment(tmp_path):
     assert not list((root / "registration" / "checks").glob("*.json"))
 
 
-def test_the_check_saves_nothing_when_the_registration_changes_meanwhile(tmp_path):
+def test_changed_registration_blocks_report(tmp_path):
+    """The check saves nothing when the registration changes meanwhile."""
     from cloudet.register.loo import leave_one_out
 
     root = saved_reference_project(tmp_path)
@@ -261,11 +280,14 @@ def test_the_check_saves_nothing_when_the_registration_changes_meanwhile(tmp_pat
     assert not list((root / "registration" / "checks").glob("*.json"))
 
 
-def test_the_exact_check_with_variance_components_keeps_its_values(tmp_path):
+def test_exact_vce_check_preserves_values(tmp_path):
     """The exact check's values with variance components (photogrammetry, stickers normal / in face,
     cones each weighed ≠ 1): the photogrammetry points, the stickers no other scan sees (predicted by
     their point, its weight scaled) and the cones. Pinned at the refactor of the observations
-    (decisions D56): a weight scale left out or a point's covariance not turned changes them."""
+    (decisions D56): a weight scale left out or a point's covariance not turned changes them.
+
+    The exact check with variance components keeps its values.
+    """
     from cloudet.register.loo import leave_one_out
 
     root = saved_reference_project(tmp_path)
@@ -283,9 +305,12 @@ def test_the_exact_check_with_variance_components_keeps_its_values(tmp_path):
         assert got[k] == pytest.approx(v, abs=2e-4), k
 
 
-def test_the_exact_check_turns_an_anisotropic_point_into_the_common_frame(tmp_path):
+def test_exact_check_rotates_photo_point(tmp_path):
     """The same with each photogrammetry point's σ different along its axes (as the delivered CSV): its
-    covariance must be turned into the common frame where it is compared (pinned, D56)."""
+    covariance must be turned into the common frame where it is compared (pinned, D56).
+
+    The exact check turns an anisotropic point into the common frame.
+    """
     from cloudet.register.loo import leave_one_out
 
     root = saved_reference_project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
@@ -300,7 +325,8 @@ def test_the_exact_check_turns_an_anisotropic_point_into_the_common_frame(tmp_pa
         assert got[k] == pytest.approx(v, abs=2e-4), k
 
 
-def test_exhausting_vce_keeps_the_solution_out_of_measure(tmp_path):
+def test_exhausted_vce_cannot_enter_measure(tmp_path):
+    """Exhausting vce keeps the solution out of measure."""
     from cloudet.register.solution_store import use_in_measure
 
     root = saved_reference_project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
@@ -313,7 +339,8 @@ def test_exhausting_vce_keeps_the_solution_out_of_measure(tmp_path):
     assert load_registration(root)["adjustment_id"] == active_id
 
 
-def test_matching_the_same_points_keeps_the_adjustment_current(tmp_path):
+def test_same_pairs_keep_adjustment_current(tmp_path):
+    """Matching the same points keeps the adjustment current."""
     from cloudet.register.photo_matching import match_project
     from cloudet.register.solution_store import keep_solution, solution_stale
 
@@ -328,7 +355,8 @@ def test_matching_the_same_points_keeps_the_adjustment_current(tmp_path):
     assert solution_stale(root, solution) == (False, [])
 
 
-def test_restoring_an_observations_use_restores_the_adjustments_inputs(tmp_path):
+def test_restoring_use_restores_inputs(tmp_path):
+    """Restoring an observations use restores the adjustments inputs."""
     from cloudet.data.markers import load_markers
     from cloudet.register.solution_store import keep_solution, solution_stale
     from cloudet.register.use_switch import set_use
@@ -353,7 +381,8 @@ def checked_reference(tmp_path):
     return root
 
 
-def test_parallel_refits_preserve_results_in_input_order(checked_reference):
+def test_parallel_refits_keep_input_order(checked_reference):
+    """Parallel refits preserve results in input order."""
     from cloudet.register.loo import leave_one_out
 
     options = CheckOptions(kinds=("photogrammetry", "cones"), save=False)
@@ -374,19 +403,22 @@ def screened_photo_checks(adjusted_with_a_moved_photo_point):
     return exact["photogrammetry"], screened["photogrammetry"], name
 
 
-def test_screening_refits_the_suspect_observation(screened_photo_checks):
+def test_screening_refits_suspect_point(screened_photo_checks):
+    """Screening refits the suspect observation."""
     exact, screened, suspect = screened_photo_checks
     assert screened[suspect] == exact[suspect]
     assert screened[suspect]["exact"] is True
 
 
-def test_screening_labels_other_observations_as_approximate(screened_photo_checks):
+def test_screening_labels_approximate_tests(screened_photo_checks):
+    """Screening labels other observations as approximate."""
     _, screened, suspect = screened_photo_checks
     approximations = [test for name, test in screened.items() if name != suspect and not test["exact"]]
     assert approximations and all(test["p"] >= 0.05 for test in approximations)
 
 
-def test_screening_uses_the_projects_suspect_threshold(adjusted_with_a_moved_photo_point, monkeypatch):
+def test_screening_uses_project_threshold(adjusted_with_a_moved_photo_point, monkeypatch):
+    """Screening uses the projects suspect threshold."""
     from cloudet.data.settings import load_settings, save_settings
     from cloudet.register import loo
 
@@ -409,7 +441,8 @@ def test_screening_uses_the_projects_suspect_threshold(adjusted_with_a_moved_pho
     assert row["p"] < 0.10
 
 
-def test_screening_preserves_saved_exact_probabilities(checked_reference, monkeypatch):
+def test_screening_keeps_exact_probabilities(checked_reference, monkeypatch):
+    """Screening preserves saved exact probabilities."""
     from cloudet.register import loo
 
     options = CheckOptions(kinds=("photogrammetry",))
@@ -425,7 +458,8 @@ def test_screening_preserves_saved_exact_probabilities(checked_reference, monkey
 
 
 @pytest.mark.parametrize("stop_at", ["launch", "first result", "last result"])
-def test_cancelling_parallel_refits_leaves_no_record(checked_reference, stop_at):
+def test_cancelled_refits_leave_no_record(checked_reference, stop_at):
+    """Cancelling parallel refits leaves no record."""
     from cloudet.register.loo import leave_one_out
 
     started, counts = [], []
@@ -458,7 +492,8 @@ def test_cancelling_parallel_refits_leaves_no_record(checked_reference, stop_at)
 
 
 @pytest.mark.skipif(not hasattr(os, "getpriority"), reason="Unix process priorities")
-def test_parallel_check_works_at_inherited_low_priority(checked_reference):
+def test_parallel_check_inherits_priority(checked_reference):
+    """Parallel check works at inherited low priority."""
     from cloudet.data.settings import CloudetSettings, save_settings
 
     save_settings(checked_reference, CloudetSettings(registration=HELD))

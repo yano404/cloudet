@@ -4,7 +4,8 @@ from cloudet.gui.common.jobs import JobName
 from cloudet.gui.project_state import ProjectState
 
 
-def test_opening_another_project_discards_the_previous_request(tmp_path):
+def test_new_project_drops_previous_request(tmp_path):
+    """Opening another project discards the previous request."""
     state = ProjectState()
     state.open(tmp_path / "first")
     request = state.request(JobName.REVIEW, ("a", "b", 1), ("solution",))
@@ -12,7 +13,8 @@ def test_opening_another_project_discards_the_previous_request(tmp_path):
     assert not state.accepts(request)
 
 
-def test_new_request_supersedes_the_previous_selection():
+def test_new_request_supersedes_selection():
+    """New request supersedes the previous selection."""
     state = ProjectState()
     first = state.request(JobName.REVIEW, ("a", "b", 1))
     second = state.request(JobName.REVIEW, ("a", "b", 2))
@@ -20,7 +22,8 @@ def test_new_request_supersedes_the_previous_selection():
     assert state.accepts(second)
 
 
-def test_notification_sees_the_published_view():
+def test_notification_sees_published_view():
+    """Notification sees the published view."""
     state = ProjectState()
     events = []
     state.subscribe(lambda fields: events.append((fields, state.view.solution)))
@@ -28,7 +31,8 @@ def test_notification_sees_the_published_view():
     assert events == [(frozenset({"solution"}), "s0002")]
 
 
-def test_closing_detaches_project_subscribers():
+def test_closing_detaches_subscribers():
+    """Closing detaches project subscribers."""
     state = ProjectState()
     changes = []
     unsubscribe = state.subscribe(changes.append)

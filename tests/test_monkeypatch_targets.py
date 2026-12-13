@@ -50,7 +50,8 @@ def _reaches(module_name: str) -> set[str]:
     return names
 
 
-def test_every_patch_reaches_code_that_reads_the_name():
+def test_patches_reach_runtime_readers():
+    """Every patch reaches code that reads the name."""
     missed = []
     for f in python_sources(TESTS, "*.py"):
         tree = ast.parse(f.read_text(encoding="utf-8"))

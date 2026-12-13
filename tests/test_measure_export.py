@@ -48,7 +48,8 @@ def test_default_writes_only_the_dimensions(dimensions):
     assert saved.read_bytes() == before
 
 
-def test_dimension_uncertainty_is_the_saved_combination(dimensions):
+def test_saved_combination_matches_sigma(dimensions):
+    """Dimension uncertainty is the saved combination."""
     project, saved, destination = dimensions
     export_measure(project, destination)
     recorded = json.loads(saved.read_text())["body"]["assembly"]["measurements"][0]
@@ -59,7 +60,8 @@ def test_dimension_uncertainty_is_the_saved_combination(dimensions):
     assert exported["requirement"] == {"scope": "one_scan", "status": "meets", "limit_um": 100.0}
 
 
-def test_marking_a_point_excludes_unmarked_dimensions(dimensions):
+def test_point_export_skips_unmarked_dims(dimensions):
+    """Marking a point excludes unmarked dimensions."""
     project, _, destination = dimensions
     export_measure(project, destination, chosen=("centre:housing:x:centre",))
     record = json.loads(destination.read_text())["body"]
@@ -71,7 +73,8 @@ def test_marking_a_point_excludes_unmarked_dimensions(dimensions):
     assert len(point["xyz"]) == 3
 
 
-def test_plane_export_uses_microradians_for_largest_tilt(dimensions):
+def test_plane_tilt_uses_microradians(dimensions):
+    """Plane export uses microradians for largest tilt."""
     project, saved, destination = dimensions
     name = "raised"
     export_measure(project, destination, chosen=(name,))
@@ -84,7 +87,8 @@ def test_plane_export_uses_microradians_for_largest_tilt(dimensions):
     assert plane["uncertainty"]["combined"][1] == pytest.approx(tilt_rad * 1e6)
 
 
-def test_export_does_not_overwrite_a_measurement_record(dimensions):
+def test_protects_saved_measurements(dimensions):
+    """Export does not overwrite a measurement record."""
     project, saved, _ = dimensions
     before = saved.read_bytes()
 
@@ -93,7 +97,8 @@ def test_export_does_not_overwrite_a_measurement_record(dimensions):
 
     assert saved.read_bytes() == before
 
-def test_cli_export_protects_existing_reference_points(dimensions, capsys):
+def test_cli_protects_reference_points(dimensions, capsys):
+    """Cli export protects existing reference points."""
     from cloudet.data.references import References, RefPoint, World, save_references
 
     project, _, _ = dimensions
@@ -105,7 +110,8 @@ def test_cli_export_protects_existing_reference_points(dimensions, capsys):
     assert target.read_bytes() == original
 
 
-def test_export_protects_an_existing_document_outside_the_project(dimensions):
+def test_protects_existing_external_document(dimensions):
+    """Export protects an existing document outside the project."""
     project, _, destination = dimensions
     original = b'{"note": "keep this"}\n'
     destination.write_bytes(original)
@@ -116,7 +122,8 @@ def test_export_protects_an_existing_document_outside_the_project(dimensions):
     assert destination.read_bytes() == original
 
 
-def test_an_export_can_replace_an_earlier_export(dimensions):
+def test_can_replace_own_export(dimensions):
+    """An export can replace an earlier export."""
     project, _, destination = dimensions
     export_measure(project, destination)
 
@@ -125,7 +132,8 @@ def test_an_export_can_replace_an_earlier_export(dimensions):
     assert list(json.loads(destination.read_bytes())["body"]["points"]) == ["centre:housing:x:centre"]
 
 
-def test_geometry_summary_has_only_the_marked_dimensions(dimensions):
+def test_summary_lists_marked_dimensions(dimensions):
+    """Geometry summary has only the marked dimensions."""
     project, _, destination = dimensions
     export_measure(project, destination, chosen=("centre:housing:x:size",))
 
@@ -134,7 +142,8 @@ def test_geometry_summary_has_only_the_marked_dimensions(dimensions):
     assert not summary["points"]
 
 
-def test_a_failed_summary_leaves_the_export_pair_at_its_previous_version(dimensions, monkeypatch):
+def test_failed_summary_keeps_export_pair(dimensions, monkeypatch):
+    """A failed summary leaves the export pair at its previous version."""
     project, _, destination = dimensions
     export_measure(project, destination)
     summary = destination.with_name("dimensions_summary.json")
@@ -160,7 +169,8 @@ def test_a_failed_summary_leaves_the_export_pair_at_its_previous_version(dimensi
     assert set(compact["planes"]) == {"raised"}
 
 
-def test_replacing_the_second_export_restores_the_first_on_failure(dimensions, monkeypatch):
+def test_failed_pair_replacement_rolls_back(dimensions, monkeypatch):
+    """Replacing the second export restores the first on failure."""
     project, _, destination = dimensions
     export_measure(project, destination)
     summary = destination.with_name("dimensions_summary.json")
@@ -187,7 +197,8 @@ def test_replacing_the_second_export_restores_the_first_on_failure(dimensions, m
     (("scan", None), "scan_and_photogrammetry", 200),
     ((None,), "photogrammetry_only", None),
 ])
-def test_the_distance_limit_depends_on_the_contributing_sources(dimensions, source_scans, scope, limit):
+def test_distance_limit_follows_sources(dimensions, source_scans, scope, limit):
+    """The distance limit depends on the contributing sources."""
     project, _, _ = dimensions
     record = load_active_survey(project)
     body = deepcopy(record.body)

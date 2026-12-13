@@ -21,7 +21,8 @@ from cloudet.core.plane import (
 SIGMA = 0.03  # mm, simulated measurement noise
 
 
-def test_fit_threshold_keyword_matches_options():
+def test_threshold_keyword_matches_options():
+    """Fit threshold keyword matches options."""
     points, _ = make_plane_points(np.random.default_rng(5), n=600)
 
     by_keyword = robust_fit_plane(points, threshold=0.12)
@@ -33,7 +34,8 @@ def test_fit_threshold_keyword_matches_options():
 
 @pytest.mark.parametrize("steps", [np.zeros(6), np.arange(6)])
 @pytest.mark.parametrize("device_entry", [False, True])
-def test_points_without_two_dimensions_are_refused(steps, device_entry):
+def test_refuses_rank_deficient_points(steps, device_entry):
+    """Points without two dimensions are refused."""
     from cloudet.core.array_backend import get_context
 
     points = np.array([8500, -2400, 3100]) + steps[:, None] * np.array([2, -3, 4])
@@ -171,7 +173,8 @@ def test_ransac_finds_the_dominant_plane(cloud_with_a_dominant_plane):
     assert np.count_nonzero(mask[50_000:]) < 1_000
 
 
-def test_refit_recovers_the_dominant_plane_offset(cloud_with_a_dominant_plane):
+def test_refit_recovers_dominant_offset(cloud_with_a_dominant_plane):
+    """Refit recovers the dominant plane offset."""
     cloud, true_plane, plane, _ = cloud_with_a_dominant_plane
     fit = robust_fit_plane(cloud, options=PlaneFitOptions(threshold=0.1), init=plane)
     assert abs(fit.plane.d - true_plane.d) < 3e-3
@@ -191,7 +194,8 @@ def test_degenerate_inputs():
 
 
 
-def test_narrow_far_away_plane_has_the_expected_normal():
+def test_distant_narrow_plane_keeps_normal():
+    """Narrow far away plane has the expected normal."""
     normal = np.array([0.37, -0.54, 0.75])
     normal /= np.linalg.norm(normal)
     along = np.cross(normal, [0., 0., 1.])

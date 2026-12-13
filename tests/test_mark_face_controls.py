@@ -114,7 +114,8 @@ def _click_marker(face, index):
 
 
 @pytest.mark.rendering
-def test_marker_rows_sort_by_their_quality_key(face_with_named_markers):
+def test_sorts_rows_by_quality(face_with_named_markers):
+    """Marker rows sort by their quality key."""
     host, _ = face_with_named_markers
     table = host.face.face_markers
     table.sortItems(0, Qt.AscendingOrder)
@@ -123,7 +124,8 @@ def test_marker_rows_sort_by_their_quality_key(face_with_named_markers):
 
 
 @pytest.mark.rendering
-def test_marker_row_explains_its_uncertainty_warning(face_with_named_markers):
+def test_marker_explains_uncertainty_warning(face_with_named_markers):
+    """Marker row explains its uncertainty warning."""
     host, _ = face_with_named_markers
     table = host.face.face_markers
     row = _marker_row(table, "High")
@@ -140,7 +142,8 @@ def test_selecting_a_row_focuses_its_circle(face_with_named_markers):
 
 
 @pytest.mark.rendering
-def test_clicking_the_marker_highlights_its_row(face_with_named_markers):
+def test_click_highlights_marker_row(face_with_named_markers):
+    """Clicking the marker highlights its row."""
     host, _ = face_with_named_markers
     table = host.face.face_markers
     table.selectRow(_marker_row(table, "High"))
@@ -178,13 +181,15 @@ def marker_with_an_export_name(face_with_named_markers):
 
 
 @pytest.mark.rendering
-def test_marker_row_shows_its_different_export_name(marker_with_an_export_name):
+def test_shows_distinct_export_name(marker_with_an_export_name):
+    """Marker row shows its different export name."""
     table = marker_with_an_export_name
     assert table.item(table.currentRow(), 1).text() == "Low → Saved name"
 
 
 @pytest.mark.rendering
-def test_editing_a_marker_changes_its_own_name(qtbot, marker_with_an_export_name):
+def test_rename_targets_its_marker(qtbot, marker_with_an_export_name):
+    """Editing a marker changes its own name."""
     table = marker_with_an_export_name
     table.editItem(table.item(table.currentRow(), 1))
     editor = table.findChild(QLineEdit)
@@ -195,7 +200,8 @@ def test_editing_a_marker_changes_its_own_name(qtbot, marker_with_an_export_name
 
 
 @pytest.mark.rendering
-def test_removing_a_circle_updates_the_face_table(face_with_named_markers):
+def test_remove_marker_updates_table(face_with_named_markers):
+    """Removing a circle updates the face table."""
     host, plane_id = face_with_named_markers
     table = host.face.face_markers
     host.browser.plane_tree.edits.delete_circles([(plane_id, 0)])
@@ -222,7 +228,8 @@ def _region_buttons(face):
 
 
 @pytest.mark.rendering
-def test_region_tools_are_visible_before_a_region_is_selected(face_with_refittable_region):
+def test_empty_region_shows_disabled_tools(face_with_refittable_region):
+    """Region tools are visible before a region is selected."""
     face = face_with_refittable_region
     assert all(button.isVisible() and not button.isEnabled() for button in _region_buttons(face))
     assert face.controls.region_hint.text() == "region: none · Cmd/Ctrl+drag on the map"
@@ -237,7 +244,8 @@ def face_with_selected_region(qtbot, face_with_refittable_region):
 
 
 @pytest.mark.rendering
-def test_selecting_a_region_enables_its_tools(face_with_selected_region):
+def test_region_enables_tools(face_with_selected_region):
+    """Selecting a region enables its tools."""
     face = face_with_selected_region
     assert all(button.isVisible() and button.isEnabled() for button in _region_buttons(face))
     assert face.controls.region_hint.text().endswith(" points")
@@ -252,7 +260,8 @@ def face_after_region_refit(qtbot, mark_window, face_with_selected_region):
 
 
 @pytest.mark.rendering
-def test_refitting_a_region_preserves_the_plane_markers(face_after_region_refit):
+def test_region_refit_keeps_markers(face_after_region_refit):
+    """Refitting a region preserves the plane markers."""
     face = face_after_region_refit
     assert "selection_refit" in face.active_plane_entry()["reasons"]
     assert face.face_markers.rowCount() == 4
@@ -292,7 +301,8 @@ def test_undo_preserves_selected_region(mark_window, face_after_region_refit):
 
 
 @pytest.mark.rendering
-def test_edit_menu_retires_an_undo_whose_plane_was_deleted(qtbot, mark_window, face_with_selected_region):
+def test_undo_drops_deleted_plane(qtbot, mark_window, face_with_selected_region):
+    """Edit menu retires an undo whose plane was deleted."""
     from test_mark_behavior import tree_row
 
     face = face_with_selected_region
@@ -324,7 +334,8 @@ def test_edit_menu_retires_an_undo_whose_plane_was_deleted(qtbot, mark_window, f
 
 
 @pytest.mark.rendering
-def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, photo_window, qapp):
+def test_review_gear_survives_dock_move(qtbot, photo_window, qapp):
+    """Review display gears keep controls live when the dock moves."""
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
@@ -361,7 +372,8 @@ def test_review_display_gears_keep_controls_live_when_the_dock_moves(qtbot, phot
 
 
 @pytest.mark.rendering
-def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(qtbot, photo_window, qapp):
+def test_long_heading_keeps_plots_visible(qtbot, photo_window, qapp):
+    """Long review heading leaves room for plots in a narrow dock."""
     from PySide6.QtCore import QPoint, QRect, Qt
 
     photo_window.show()
@@ -384,7 +396,8 @@ def test_long_review_heading_leaves_room_for_plots_in_a_narrow_dock(qtbot, photo
 
 
 @pytest.mark.rendering
-def test_mark_3d_gear_applies_only_point_sizes(qtbot, mark_window, qapp):
+def test_gear_changes_only_point_sizes(qtbot, mark_window, qapp):
+    """Mark 3d gear applies only point sizes."""
     host = mark_window.mark_page
     settings = host.settings_panel
     old_detection = host.state.settings.detection
@@ -414,7 +427,8 @@ def test_the_summary_uses_the_regional_fit(face_after_region_refit, qtbot):
 
 
 @pytest.mark.rendering
-def test_the_small_region_warning_names_its_point_population(face_with_refittable_region, mark_window, qtbot):
+def test_warning_counts_region_points(face_with_refittable_region, mark_window, qtbot):
+    """The small region warning names its point population."""
     face = face_with_refittable_region
     face.show_region((-1., 1., -1., 1.))
     qtbot.waitUntil(lambda: face.region_indices() is not None)

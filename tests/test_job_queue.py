@@ -23,7 +23,8 @@ def work(qtbot):
     queue.close()
 
 
-def test_delivers_only_the_latest_waiting_request(work, qtbot):
+def test_delivers_latest_waiting_request(work, qtbot):
+    """Delivers only the latest waiting request."""
     queue, _, _ = work
     started, release = Event(), Event()
     applied = []
@@ -51,7 +52,8 @@ def test_delivers_only_the_latest_waiting_request(work, qtbot):
     assert applied == ["third"]
 
 
-def test_rechecks_the_input_version_at_delivery(work, qtbot):
+def test_rechecks_inputs_before_delivery(work, qtbot):
+    """Rechecks the input version at delivery."""
     queue, state, _ = work
     applied = []
     versions = ["original"]
@@ -69,7 +71,8 @@ def test_rechecks_the_input_version_at_delivery(work, qtbot):
     assert applied == []
 
 
-def test_partial_updates_follow_the_same_request_version(work):
+def test_partial_updates_share_input_version(work):
+    """Partial updates follow the same request version."""
     queue, state, _ = work
     release = Event()
     lane = queue.latest(JobPurpose.REQUEST, lambda request: lambda _job: release.wait(10),
@@ -86,7 +89,8 @@ def test_partial_updates_follow_the_same_request_version(work):
         release.set()
 
 
-def test_passive_reads_do_not_replace_a_command_result(work, qtbot):
+def test_passive_read_keeps_command_result(work, qtbot):
+    """Passive reads do not replace a command result."""
     queue, _, _ = work
     results = []
     queue.submit(JobName.ADJUST, lambda _: 1, results.append)
@@ -103,7 +107,8 @@ def test_passive_reads_do_not_replace_a_command_result(work, qtbot):
     assert queue.activity.result.title == "Adjust"
 
 
-def test_stopping_a_worker_allows_the_same_request_to_restart(work, qtbot):
+def test_stopped_request_can_restart(work, qtbot):
+    """Stopping a worker allows the same request to restart."""
     queue, _, _ = work
     started, release = Event(), Event()
     cancelled_attempts, delivered = [], []
@@ -129,7 +134,8 @@ def test_stopping_a_worker_allows_the_same_request_to_restart(work, qtbot):
     assert delivered == ["read"]
 
 
-def test_reuses_adopted_results_for_recent_selections(work, qtbot):
+def test_reuses_recent_adopted_results(work, qtbot):
+    """Reuses adopted results for recent selections."""
     queue, state, _ = work
     applied = []
     computed = []
@@ -144,7 +150,8 @@ def test_reuses_adopted_results_for_recent_selections(work, qtbot):
     assert applied == ["first", "second", "first"]
 
 
-def test_result_reuse_checks_the_current_input_version(work, qtbot):
+def test_reuse_checks_input_version(work, qtbot):
+    """Result reuse checks the current input version."""
     queue, state, _ = work
     applied = []
     versions = ["original"]
@@ -167,7 +174,8 @@ def test_result_reuse_checks_the_current_input_version(work, qtbot):
     assert applied == [1]
 
 
-def test_read_result_waits_until_editing_ends(work, qtbot):
+def test_read_waits_for_edit(work, qtbot):
+    """Read result waits until editing ends."""
     queue, _, _ = work
     applied = []
     lane = queue.latest(JobPurpose.FACE_MAP, lambda value: lambda _: value,
@@ -181,7 +189,8 @@ def test_read_result_waits_until_editing_ends(work, qtbot):
     assert applied == ["map"]
 
 
-def test_drops_a_result_from_an_earlier_project(work, qtbot, tmp_path):
+def test_drops_results_from_previous_project(work, qtbot, tmp_path):
+    """Drops a result from an earlier project."""
     queue, state, _ = work
     applied = []
     lane = queue.latest(JobPurpose.FACE_MAP, lambda value: lambda _: value,
@@ -195,7 +204,8 @@ def test_drops_a_result_from_an_earlier_project(work, qtbot, tmp_path):
     assert applied == []
 
 
-def test_ending_a_job_cannot_replace_another_jobs_identical_status(qtbot):
+def test_ending_job_keeps_other_jobs_status(qtbot):
+    """Ending a job cannot replace another jobs identical status."""
     bar = QStatusBar()
     qtbot.addWidget(bar)
     status = WindowStatus(bar)
@@ -209,7 +219,8 @@ def test_ending_a_job_cannot_replace_another_jobs_identical_status(qtbot):
 
 
 
-def test_a_stale_failure_does_not_reach_the_request_callback(work, qtbot):
+def test_stale_failure_skips_callback(work, qtbot):
+    """A stale failure does not reach the request callback."""
     from cloudet.gui.common.errors import UserError
 
     queue, _, _ = work
@@ -231,7 +242,8 @@ def test_a_stale_failure_does_not_reach_the_request_callback(work, qtbot):
     assert seen == []
 
 
-def test_equal_inputs_keep_the_identity_of_the_running_request(work, qtbot):
+def test_equal_inputs_reuse_running_request(work, qtbot):
+    """Equal inputs keep the identity of the running request."""
     queue, _, _ = work
     first_inputs = ("scan", object())
     second_inputs = tuple(list(first_inputs))
@@ -244,7 +256,8 @@ def test_equal_inputs_keep_the_identity_of_the_running_request(work, qtbot):
     qtbot.waitUntil(lambda: lane.worker is None)
 
 
-def test_reused_result_waits_until_editing_ends(work, qtbot):
+def test_reused_result_waits_for_edit(work, qtbot):
+    """Reused result waits until editing ends."""
     queue, state, _ = work
     inputs = state.request(JobName.OVERLAP_FACES, versions=("original",))
     applied = []
@@ -258,7 +271,8 @@ def test_reused_result_waits_until_editing_ends(work, qtbot):
     assert applied == [1, 1]
 
 
-def test_reused_result_checks_version_after_editing_ends(work, qtbot):
+def test_reuse_rechecks_after_edit(work, qtbot):
+    """Reused result checks version after editing ends."""
     queue, state, _ = work
     versions = ["original"]
     inputs = state.request(JobName.OVERLAP_FACES, versions=tuple(versions))
@@ -277,7 +291,8 @@ def test_reused_result_checks_version_after_editing_ends(work, qtbot):
     assert applied == [1]
 
 
-def test_reused_result_is_not_delivered_after_close(work, qtbot):
+def test_closing_drops_reused_result(work, qtbot):
+    """Reused result is not delivered after close."""
     queue, state, closed = work
     inputs = state.request(JobName.OVERLAP_FACES)
     applied = []
@@ -292,7 +307,8 @@ def test_reused_result_is_not_delivered_after_close(work, qtbot):
     assert applied == [1]
 
 
-def test_delivers_worker_progress_through_activity(work, qtbot):
+def test_activity_delivers_worker_progress(work, qtbot):
+    """Delivers worker progress through activity."""
     from PySide6.QtCore import QThread
 
     queue, _, _ = work
@@ -318,7 +334,8 @@ def test_delivers_worker_progress_through_activity(work, qtbot):
     qtbot.waitUntil(lambda: not queue.active)
 
 
-def test_closing_queue_releases_the_stopped_workers_result(work, qtbot, monkeypatch):
+def test_closing_releases_worker_result(work, qtbot, monkeypatch):
+    """Closing queue releases the stopped workers result."""
     queue, _, _ = work
     started, stopped = Event(), Event()
     result = object()
@@ -362,7 +379,8 @@ def test_closed_lane_ignores_a_late_request(work):
 
 
 
-def test_a_record_read_and_an_edit_step_run_in_request_order(work, qtbot):
+def test_project_work_keeps_request_order(work, qtbot):
+    """A record read and an edit step run in request order."""
     queue, _, _ = work
     reading, release = Event(), Event()
     steps = []

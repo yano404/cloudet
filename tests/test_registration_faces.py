@@ -55,7 +55,8 @@ def _project(tmp_path, *, photo=False):
     return root
 
 
-def test_face_planes_are_read_from_saved_scan_groups(tmp_path):
+def test_loads_planes_from_saved_groups(tmp_path):
+    """Face planes are read from saved scan groups."""
     root = _project(tmp_path)
     planes = load_face_planes(root)
     assert sorted(p.label for p in planes) == ["a/F_a1", "a/F_a2", "b/F_b1", "c/F_c1"]
@@ -65,9 +66,12 @@ def test_face_planes_are_read_from_saved_scan_groups(tmp_path):
     assert np.ptp(p.corners[:, 0]) == pytest.approx(200.0, rel=0.1)
 
 
-def test_a_pair_in_one_scan_has_no_scan_connection_term_but_keeps_the_surface_error(tmp_path):
+def test_one_scan_keeps_only_surface_error(tmp_path):
     """Within one scan the pose cancels; the plane fits keep surface error (face_sigma_mm)
-    however many points they have."""
+    however many points they have.
+
+    A pair in one scan has no scan connection term but keeps the surface error.
+    """
     root = _project(tmp_path)
     res = evaluate_faces(root, params=PARAMS)
     pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1", "a/F_a2"})
@@ -78,7 +82,8 @@ def test_a_pair_in_one_scan_has_no_scan_connection_term_but_keeps_the_surface_er
     assert pair.photo_um is None
 
 
-def test_a_pair_across_scans_has_a_scan_connection_term_evaluated_at_the_worst_corner(tmp_path):
+def test_cross_scan_uses_worst_corner(tmp_path):
+    """A pair across scans has a scan connection term evaluated at the worst corner."""
     root = _project(tmp_path)
     res = evaluate_faces(root, params=PARAMS)
     pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1", "c/F_c1"})
@@ -90,7 +95,8 @@ def test_a_pair_across_scans_has_a_scan_connection_term_evaluated_at_the_worst_c
     assert pair.pose_um >= same.pose_um - 1e-9
 
 
-def test_pairs_over_the_limit_say_what_dominates(tmp_path):
+def test_reports_dominant_error_over_limit(tmp_path):
+    """Pairs over the limit say what dominates."""
     root = _project(tmp_path)
     res = evaluate_faces(root, params=PARAMS, limit_um=1.0)
     over = res.over_limit()
@@ -100,9 +106,12 @@ def test_pairs_over_the_limit_say_what_dominates(tmp_path):
     assert same.dominant == "plane fit"
 
 
-def test_the_photogrammetry_share_of_the_scan_connection(tmp_path):
+def test_photo_share_of_connection_error(tmp_path):
     """With photogrammetry in the registration, the share it leaves in the scan
-    connection (the difference from a perfect photogrammetry) is split out."""
+    connection (the difference from a perfect photogrammetry) is split out.
+
+    The photogrammetry share of the scan connection.
+    """
     root = _project(tmp_path, photo=True)
     res = evaluate_faces(root, params=PARAMS)
     pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1", "c/F_c1"})
@@ -111,7 +120,8 @@ def test_the_photogrammetry_share_of_the_scan_connection(tmp_path):
     assert all(r.photo_um is None for r in no_photo.pairs)
 
 
-def test_explicit_coordinate_convention_is_checked_in_plain_json(tmp_path):
+def test_checks_json_coordinate_convention(tmp_path):
+    """Explicit coordinate convention is checked in plain json."""
     from cloudet.data.registration_files import load_registration, transforms_path
 
     path = transforms_path(tmp_path)
@@ -140,7 +150,8 @@ def test_cli_evaluates_the_faces(tmp_path, capsys):
 # --- measuring surface error ---------------------------------------------------------------
 
 
-def test_delta_from_gaps_recovers_delta_beside_known_variances():
+def test_gap_delta_accounts_for_known_errors():
+    """Delta from gaps recovers delta beside known variances."""
     from cloudet.core.plane_uncertainty import delta_from_gaps
 
     rng = np.random.default_rng(0)
@@ -181,7 +192,8 @@ def _face_plane_of(pts, noise=0.03):
     return FacePlane("s", "F", 0, n, c, corners, len(pts), noise)
 
 
-def test_region_offsets_measure_the_surface_error_at_the_region_scale():
+def test_offsets_measure_local_surface_error():
+    """Region offsets measure the surface error at the region scale."""
     from cloudet.core.plane_uncertainty import region_offsets
 
     rng = np.random.default_rng(1)
@@ -250,7 +262,8 @@ def surface_error_estimate(tmp_path_factory):
     return estimate_delta(root, max_gap_mm=3.0)
 
 
-def test_delta_from_matching_faces_across_scans(surface_error_estimate):
+def test_matching_faces_estimate_delta(surface_error_estimate):
+    """Delta from matching faces across scans."""
     estimate = surface_error_estimate
     assert len(estimate.pairs) == 3 * 40
     assert all(pair.a.split("/")[1] == pair.b.split("/")[1] for pair in estimate.pairs)
@@ -266,7 +279,8 @@ def test_delta_from_regions_in_one_scan(surface_error_estimate):
     assert estimate.single_delta_um == pytest.approx(80.0, rel=0.12)  # K − 3 dof
 
 
-def test_delta_export_contains_estimates_with_sources(surface_error_estimate):
+def test_delta_export_includes_sources(surface_error_estimate):
+    """Delta export contains estimates with sources."""
     assert {"multi_delta_um", "single_delta_um", "pairs", "regions"} <= set(surface_error_estimate.surface_error_payload())
 
 
@@ -283,10 +297,13 @@ def test_cli_estimates_delta(tmp_path, capsys):
     assert exported["body"]["pairs"]
 
 
-def test_faces_an_edge_aligned_are_compared_without_that_edge(tmp_path, monkeypatch):
+def test_compare_omits_aligning_edge(tmp_path, monkeypatch):
     """An ICP edge between a and b aligns their overlapping faces, so in the
     registration their gaps are residuals; surface error comes from the adjustment
-    without the a–b edge (with it, surface error is too small)."""
+    without the a–b edge (with it, surface error is too small).
+
+    Faces an edge aligned are compared without that edge.
+    """
     import cloudet.register.surface_error as faces_mod
     import cloudet.register.adjustment_inputs as inputs_mod
     from cloudet.register.surface_error import estimate_delta
@@ -349,14 +366,18 @@ def test_region_requires_its_face_inliers(estimate_missing_face_inliers):
     assert len(estimate.regions) == 3 * 2 + 20 - 1
 
 
-def test_equal_faces_have_nonzero_delta_uncertainty(estimate_missing_face_inliers):
+def test_equal_faces_keep_delta_uncertainty(estimate_missing_face_inliers):
+    """Equal faces have nonzero delta uncertainty."""
     sigma = estimate_missing_face_inliers.multi_sigma_um
     assert sigma is not None and sigma > 0
 
 
-def test_the_photogrammetry_share_comes_from_the_covariance_saved_with_the_adjustment(tmp_path, monkeypatch):
+def test_photo_share_uses_saved_covariance(tmp_path, monkeypatch):
     """evaluate-faces adjusts nothing: it reads covariance_perfect_photogrammetry.npz; without it the
-    share is not given and the report says why."""
+    share is not given and the report says why.
+
+    The photogrammetry share comes from the covariance saved with the adjustment.
+    """
     import importlib
 
     import cloudet.register.adjustment_inputs as inputs_mod

@@ -29,8 +29,11 @@ def test_workspace_controls_switch_pages(register):
     assert register.mark_page is not None
 
 
-def test_current_solution_label_explains_frame(register):
-    """WN-002: The current solution identifies the frame and where to change it."""
+def test_solution_label_explains_frame(register):
+    """WN-002: The current solution identifies the frame and where to change it.
+
+    Current solution label explains frame.
+    """
     tooltip = register.solution_label.toolTip()
     assert register.solution_label.text().startswith("Measure uses:")
     assert "Frame:" in tooltip
@@ -136,8 +139,11 @@ def test_view_drag_keeps_selection(qtbot, marked_view):
     assert not picked
 
 
-def test_click_in_empty_space_keeps_selection(qtbot, marked_view):
-    """WN-007: A click away from selectable marks changes no selection."""
+def test_empty_click_keeps_selection(qtbot, marked_view):
+    """WN-007: A click away from selectable marks changes no selection.
+
+    Click in empty space keeps selection.
+    """
     plotter, picked = marked_view
     QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (0., 0., 0.)) + QPoint(32, 0))
     assert not picked
@@ -152,8 +158,11 @@ def test_mark_uses_foreground_renderer(marked_view):
                for renderer in renderers)
 
 
-def test_late_cloud_read_cannot_replace_the_current_target(qtbot, register, monkeypatch):
-    """WN-009: A previous target's display job leaves the current selection in place."""
+def test_late_read_cannot_replace_target(qtbot, register, monkeypatch):
+    """WN-009: A previous target's display job leaves the current selection in place.
+
+    Late cloud read cannot replace the current target.
+    """
     from cloudet.data import scan_projects
 
     waiting, release = Event(), Event()
@@ -181,7 +190,8 @@ def test_late_cloud_read_cannot_replace_the_current_target(qtbot, register, monk
     assert "Current target" in view.caption.text()
 
 
-def test_unexpected_point_read_failure_reaches_the_monitor(register, qtbot, monkeypatch, ui_errors):
+def test_point_read_error_reaches_monitor(register, qtbot, monkeypatch, ui_errors):
+    """Unexpected point read failure reaches the monitor."""
     from cloudet.gui.common import placed_scans
 
     register.placed_view.clear_project()
@@ -206,7 +216,8 @@ def test_precheck_reports_its_progress(qtbot, register):
     assert "determined" in register.statusBar().currentMessage()
 
 
-def test_adjustment_activity_stays_visible_when_leaving_register(register, qtbot, monkeypatch):
+def test_activity_survives_workspace_exit(register, qtbot, monkeypatch):
+    """Adjustment activity stays visible when leaving register."""
     from cloudet.register import results
 
     started, release = Event(), Event()
@@ -230,8 +241,11 @@ def test_adjustment_activity_stays_visible_when_leaving_register(register, qtbot
     assert register.work_indicator.accessibleName().startswith("Adjust done · ")
 
 
-def test_unavailable_create_button_stays_visible(register):
-    """WN-011: Create from names remains visible while no naming rule is configured."""
+def test_unavailable_create_remains_visible(register):
+    """WN-011: Create from names remains visible while no naming rule is configured.
+
+    Unavailable create button stays visible.
+    """
     page = tab(register.register_panes.tabs, "Objects")
     create = button(page, "Create from names…")
     assert create.isVisible()
@@ -239,8 +253,11 @@ def test_unavailable_create_button_stays_visible(register):
     assert create.toolTip()
 
 
-def test_name_rules_menu_reuses_the_modeless_window(register):
-    """WN-012: A second request raises the existing modeless Name rules window."""
+def test_name_rules_reuses_modeless_dialog(register):
+    """WN-012: A second request raises the existing modeless Name rules window.
+
+    Name rules menu reuses the modeless window.
+    """
     register.rules_action.trigger()
     dialog = register.name_rules.dialog
     assert dialog.isVisible()
@@ -249,8 +266,11 @@ def test_name_rules_menu_reuses_the_modeless_window(register):
     assert register.name_rules.dialog is dialog
 
 
-def test_second_window_cannot_edit_the_project(qtbot, register):
-    """WN-015: An already open project grants the second window read-only access."""
+def test_second_window_cannot_edit(qtbot, register):
+    """WN-015: An already open project grants the second window read-only access.
+
+    Second window cannot edit the project.
+    """
     with open_window(qtbot, register.project_state.view.root) as second:
         assert second.files.read_only
         assert not second.rules_action.isEnabled()
@@ -285,8 +305,11 @@ def test_close_waits_for_a_cancelled_job(qtbot, register, monkeypatch):
     assert not applied
 
 
-def test_close_releases_the_project_for_editing(register):
-    """WN-016: Closing the window releases the exclusive edit rights."""
+def test_close_releases_project_lock(register):
+    """WN-016: Closing the window releases the exclusive edit rights.
+
+    Close releases the project for editing.
+    """
     project = register.project_state.view.root
     assert register.close()
     presence = ProjectPresence()
@@ -309,12 +332,14 @@ def _fail_action(register, ui_errors):
     return register.actions.errors.pop()
 
 
-def test_action_exception_is_visible_in_the_window(register, ui_errors):
+def test_action_error_is_visible(register, ui_errors):
+    """Action exception is visible in the window."""
     assert _fail_action(register, ui_errors) == "RuntimeError: Unable to display this row"
     assert "Unable to display this row" in register.statusBar().currentMessage()
 
 
-def test_action_exception_leaves_its_traceback(register, ui_errors, capsys):
+def test_action_error_keeps_traceback(register, ui_errors, capsys):
+    """Action exception leaves its traceback."""
     _fail_action(register, ui_errors)
     stderr = capsys.readouterr().err
     assert "Traceback" in stderr
@@ -322,7 +347,8 @@ def test_action_exception_leaves_its_traceback(register, ui_errors, capsys):
 
 
 @pytest.mark.rendering
-def test_a_completed_cloud_read_keeps_a_newer_status(qtbot, register, monkeypatch):
+def test_late_cloud_keeps_newer_status(qtbot, register, monkeypatch):
+    """A completed cloud read keeps a newer status."""
     from cloudet.gui.common import placed_scans
 
     started, release = Event(), Event()
@@ -360,13 +386,15 @@ def assert_dock_checks(window):
             assert action.isChecked() == (not dock.isHidden()), name
 
 
-def test_view_checks_follow_workspace_switches(register):
+def test_view_checks_follow_workspace(register):
+    """View checks follow workspace switches."""
     for workspace in ("register", "mark", "register", "mark"):
         register.set_workspace(workspace)
         assert_dock_checks(register)
 
 
-def test_view_checks_follow_the_restored_layout(qtbot, root):
+def test_view_checks_follow_restored_layout(qtbot, root):
+    """View checks follow the restored layout."""
     with open_window(qtbot, root) as first:
         first.dockset.docks["compare"].hide()
         first.dockset.raise_("review")
@@ -378,7 +406,8 @@ def test_view_checks_follow_the_restored_layout(qtbot, root):
 
 
 @pytest.mark.parametrize("workspace", ("register", "mark"))
-def test_view_checks_follow_dock_actions_during_work(qtbot, register, workspace):
+def test_view_checks_follow_dock_during_work(qtbot, register, workspace):
+    """View checks follow dock actions during work."""
     from concurrent.futures import Future
 
     register.set_workspace(workspace)

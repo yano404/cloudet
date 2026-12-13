@@ -78,7 +78,8 @@ def test_intersect_line_plane_known_point():
     assert np.allclose(pt, [1.0, 2.0, 10.0])
 
 
-def test_intersect_line_plane_parallel_raises():
+def test_parallel_line_has_no_intersection():
+    """Intersect line plane parallel raises."""
     line = Line(np.array([0.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]))
     plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
     with pytest.raises(ValueError, match="parallel"):
@@ -94,7 +95,8 @@ def test_intersect_three_planes_corner():
     assert np.allclose(pt, [1.0, 2.0, 3.0])
 
 
-def test_intersect_three_planes_degenerate_raises():
+def test_degenerate_planes_do_not_intersect():
+    """Intersect three planes degenerate raises."""
     p1 = Plane(np.array([1.0, 0.0, 0.0]), 0.0)
     p2 = Plane(np.array([1.0, 0.0, 0.0]), -1.0)
     p3 = Plane(np.array([0.0, 1.0, 0.0]), 0.0)
@@ -109,13 +111,15 @@ def offset_walls():
     return offset_plane(left, 50.0), offset_plane(front, 20.0)
 
 
-def test_offset_walls_pass_through_the_origin(offset_walls):
+def test_offset_walls_cross_origin(offset_walls):
+    """Offset walls pass through the origin."""
     left_in, front_in = offset_walls
     assert abs(left_in.d) < 1e-12
     assert abs(front_in.d) < 1e-12
 
 
-def test_axis_follows_the_intersection_of_offset_walls(offset_walls):
+def test_axis_follows_offset_walls(offset_walls):
+    """Axis follows the intersection of offset walls."""
     axis = intersect_planes(*offset_walls)
     assert np.allclose(np.abs(axis.direction), [0, 0, 1])
     assert np.allclose(axis.point[:2], [0.0, 0.0])
@@ -128,7 +132,8 @@ def test_axis_hits_the_target_plane(offset_walls):
     assert np.allclose(hit, [0.0, 0.0, 100.0])
 
 
-def test_intersect_normal_plane_default_through():
+def test_normal_plane_uses_default_origin():
+    """Intersect normal plane default through."""
     src = Plane(np.array([0.0, 0.0, 1.0]), 0.0)  # z = 0
     # Destination: x + z = 10 → after normalisation n=(1,0,1)/√2, d=-10/√2
     dst = Plane(np.array([1.0, 0.0, 1.0]), -10.0)
@@ -149,7 +154,8 @@ def test_intersect_normal_plane_default_through():
         intersect_normal_plane(src_x, dst_z)
 
 
-def test_intersect_normal_plane_explicit_through():
+def test_normal_plane_uses_given_point():
+    """Intersect normal plane explicit through."""
     src = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
     dst = Plane(np.array([1.0, 0.0, 1.0]), -10.0)  # x + z = 10
     pt = intersect_normal_plane(src, dst, through=np.array([3.0, 4.0, 0.0]))
@@ -180,7 +186,8 @@ def test_line_from_two_points():
         line_from_two_points(a, a)
 
 
-def test_plane_patch_projects_its_center_onto_the_plane():
+def test_patch_centre_lies_on_plane():
+    """Plane patch projects its center onto the plane."""
     from cloudet.measure.geometry import plane_patch_corners
 
     p = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
@@ -189,7 +196,8 @@ def test_plane_patch_projects_its_center_onto_the_plane():
     assert np.allclose(corners[:, 2], 0.0)  # projected onto z=0
 
 
-def test_line_segment_points_straddle_the_center():
+def test_segment_straddles_centre():
+    """Line segment points straddle the center."""
     from cloudet.measure.geometry import line_segment_points
 
     line = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
@@ -210,7 +218,8 @@ def test_distance_to_a_plane_is_unsigned():
     assert distance_point_plane(np.array([0.0, 0.0, 8.0]), plane) == pytest.approx(2.0)
 
 
-def test_projection_to_a_plane_preserves_in_plane_coordinates():
+def test_projection_keeps_plane_coordinates():
+    """Projection to a plane preserves in plane coordinates."""
     plane = Plane(np.array([0.0, 0.0, 1.0]), -10.0)
     foot = project_point_to_plane(np.array([5.0, 6.0, 12.0]), plane)
     assert np.allclose(foot, [5.0, 6.0, 10.0])
@@ -221,7 +230,8 @@ def test_distance_to_a_line():
     assert distance_point_line(np.array([3.0, 4.0, 10.0]), line) == pytest.approx(5.0)
 
 
-def test_projection_to_an_axis_keeps_the_axial_coordinate():
+def test_projection_keeps_axial_coordinate():
+    """Projection to an axis keeps the axial coordinate."""
     line = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
     assert np.allclose(project_point_to_line(np.array([3.0, 4.0, 10.0]), line), [0, 0, 10])
 
@@ -277,7 +287,8 @@ def test_plane_from_two_lines_intersecting():
         assert abs(plane.signed_distances(p.reshape(1, 3))[0]) < 1e-12
 
 
-def test_plane_from_two_lines_parallel_coplanar():
+def test_parallel_lines_define_plane():
+    """Plane from two lines parallel coplanar."""
     a = Line(np.array([0.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]))
     b = Line(np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0]))
     plane = plane_from_two_lines(a, b)
@@ -312,7 +323,8 @@ def test_rotate_plane_about_offset_axis():
     assert abs(rotated.signed_distances(pt)[0]) < 1e-9
 
 
-def test_rotate_plane_about_normal_axis_is_identity():
+def test_normal_axis_rotation_has_no_effect():
+    """Rotate plane about normal axis is identity."""
     plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
     axis = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
     rotated = rotate_plane_about_line(plane, axis, 35.0)
@@ -358,7 +370,8 @@ def test_rotate_line_360_returns_original():
     assert np.allclose(rotated.direction, target.direction, atol=1e-12)
 
 
-def test_axis_arrow_points_from_origin_along_plus_direction():
+def test_arrow_follows_positive_axis():
+    """Axis arrow points from origin along plus direction."""
     line = Line.from_point_direction(
         np.array([10.0, 20.0, 30.0]),
         np.array([0.0, 0.0, 1.0]),

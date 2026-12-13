@@ -29,7 +29,8 @@ def find(root, *, cancelled=lambda: False):
     return find_faces(root, cancelled=cancelled, progress=lambda *_: None)
 
 
-def test_keeps_original_vertex_numbers_in_both_scans(tmp_path):
+def test_keeps_vertex_ids_in_both_scans(tmp_path):
+    """Keeps original vertex numbers in both scans."""
     photogrammetry_search_project(tmp_path)
 
     find(tmp_path)
@@ -111,7 +112,8 @@ def test_reacquiring_keeps_manual_points(tmp_path):
     assert np.isin(manual.region, face.picks("first")[0].region).all()
 
 
-def test_cancellation_keeps_the_previous_acquisition(tmp_path):
+def test_cancel_keeps_previous_acquisition(tmp_path):
+    """Cancellation keeps the previous acquisition."""
     photogrammetry_search_project(tmp_path)
     before = find(tmp_path)
 
@@ -125,12 +127,14 @@ def test_cancellation_keeps_the_previous_acquisition(tmp_path):
     ([(0, 0, 0), (1, 0, 0)], "fewer than 3 points"),
     ([(0, 0, 0), (1, 0, 0), (2, 0, 0)], "points in a line"),
 ])
-def test_weak_photogrammetry_has_a_specific_reason(points, message):
+def test_weak_photo_points_explain_refusal(points, message):
+    """Weak photogrammetry has a specific reason."""
     with pytest.raises(ValueError, match=message):
         photogrammetry_seed(points)
 
 
-def test_marks_with_stickers_on_two_faces_are_unassigned(tmp_path):
+def test_ambiguous_stickers_stay_unassigned(tmp_path):
+    """Marks with stickers on two faces are unassigned."""
     photogrammetry_search_project(tmp_path)
     objects = load_objects(tmp_path)
     face = objects.face("top")
@@ -154,7 +158,8 @@ def test_mark_link_uses_sticker_matches(tmp_path):
     assert linked == {"top": [mark]}
 
 
-def test_reassigning_photo_points_refuses_the_old_automatic_regions(tmp_path):
+def test_moving_photo_points_invalidates_fit(tmp_path):
+    """Reassigning photo points refuses the old automatic regions."""
     photogrammetry_search_project(tmp_path)
     objects = load_objects(tmp_path)
     face = objects.face("top")
@@ -178,7 +183,8 @@ def test_reassigning_photo_points_refuses_the_old_automatic_regions(tmp_path):
     assert saved.inputs["photo_points"]["P1"] == [-45., -45., .28]
 
 
-def test_renaming_a_face_keeps_its_automatic_regions(tmp_path):
+def test_rename_keeps_acquired_regions(tmp_path):
+    """Renaming a face keeps its automatic regions."""
     photogrammetry_search_project(tmp_path)
     find(tmp_path)
     objects = load_objects(tmp_path)
@@ -189,7 +195,8 @@ def test_renaming_a_face_keeps_its_automatic_regions(tmp_path):
     assert tuple(source.scan for source in current.sources) == ("first", "second")
 
 
-def test_changing_a_search_rule_invalidates_the_cached_fit(tmp_path):
+def test_search_rules_version_cached_fit(tmp_path):
+    """Changing a search rule invalidates the cached fit."""
     from cloudet.data.settings import load_settings, save_settings
     from cloudet.measure.measure_records import load_active_survey
     from cloudet.measure.survey_workflow import run_survey
@@ -205,7 +212,8 @@ def test_changing_a_search_rule_invalidates_the_cached_fit(tmp_path):
     assert load_active_survey(tmp_path).outdated_inputs == ("settings.json",)
 
 
-def test_refitting_a_paired_mark_plane_invalidates_only_its_face(tmp_path):
+def test_mark_refit_expires_only_its_face(tmp_path):
+    """Refitting a paired mark plane invalidates only its face."""
     from cloudet.core.plyio import read_ply_xyz
     from cloudet.data.layout import scan_dir
     from cloudet.data.markers import MarkerSet, Observation, save_markers
@@ -243,7 +251,8 @@ def test_refitting_a_paired_mark_plane_invalidates_only_its_face(tmp_path):
     assert current.fingerprint != original.fingerprint
 
 
-def test_preview_covers_acquired_points_outside_photo_extent(tmp_path):
+def test_preview_includes_acquired_extent(tmp_path):
+    """Preview covers acquired points outside photo extent."""
     photogrammetry_search_project(tmp_path)
     outlines = {}
     find_faces(tmp_path, cancelled=lambda: False, progress=lambda *_: None,

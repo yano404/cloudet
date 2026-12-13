@@ -9,7 +9,8 @@ from mark_export_testbed import close_without_retry, save_sticker, mark_export_w
 pytestmark = pytest.mark.rendering
 
 
-def test_save_all_saves_the_deletion_of_the_last_group(mark_export_window):
+def test_save_all_keeps_empty_scan(mark_export_window):
+    """Save all saves the deletion of the last group."""
     from support import load_plane_doc
 
     window = mark_export_window
@@ -60,14 +61,16 @@ def picked_in_first_scan(qapp, qtbot, tmp_path):
             close_without_retry(window)
 
 
-def test_save_all_is_available_when_another_scan_has_edits(picked_in_first_scan):
+def test_save_all_covers_other_scans(picked_in_first_scan):
+    """Save all is available when another scan has edits."""
     browser = picked_in_first_scan.browser
     assert browser.save_all_btn.isEnabled()
     browser.save_all_btn.click()
     assert not browser.save_all_btn.isEnabled()
 
 
-def test_unsaved_badge_stays_with_the_edited_scan(picked_in_first_scan):
+def test_dirty_badge_stays_with_scan(picked_in_first_scan):
+    """Unsaved badge stays with the edited scan."""
     tree = picked_in_first_scan.browser.tree
     badges = {tree.topLevelItem(row).text(0).split()[0] for row in range(tree.topLevelItemCount())
               if "unsaved" in tree.topLevelItem(row).text(1)}

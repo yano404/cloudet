@@ -62,7 +62,8 @@ def test_cone_rows_keep_their_provenance(saved_cones):
     assert st.references.point("T1").world is None and world_rows(st.references) == []
 
 
-def test_cone_rows_distinguish_missing_sigma_from_a_value(saved_cones):
+def test_cone_table_marks_absent_sigma(saved_cones):
+    """Cone rows distinguish missing sigma from a value."""
     st = saved_cones
     rows = {(r["scan"], r["id"]): r for r in reference_observation_rows(st.references)}
     assert rows[("scan_5", "T1")]["sigma"] == "" and rows[("scan_6", "T1")]["sigma"] == "0.02"
@@ -70,7 +71,8 @@ def test_cone_rows_distinguish_missing_sigma_from_a_value(saved_cones):
     assert t1.observations[0].covariance is None and np.allclose(t1.observations[1].covariance, np.eye(3) * 4e-4)
 
 
-def test_rows_edited_in_the_table_are_saved_to_both_files_with_their_provenance(tmp_path):
+def test_table_edit_updates_both_records(tmp_path):
+    """Rows edited in the table are saved to both files with their provenance."""
     root = _project(tmp_path, CONES)
     st = load_reference_points(root)
     rows = reference_observation_rows(st.references)
@@ -117,12 +119,14 @@ def reference_and_marker_exports(tmp_path):
     return a, b
 
 
-def test_mark_export_matches_the_reference_table_export(reference_and_marker_exports):
+def test_mark_export_matches_table(reference_and_marker_exports):
+    """Mark export matches the reference table export."""
     reference, marker = reference_and_marker_exports
     assert load_markers(reference).observations == load_markers(marker).observations
 
 
-def test_later_export_overrides_the_reference_table_coordinates(reference_and_marker_exports):
+def test_later_export_wins_over_table_xyz(reference_and_marker_exports):
+    """Later export overrides the reference table coordinates."""
     a, _ = reference_and_marker_exports
     moved = [Observation("scan_5", "T1", (1.0, 2.0, 3.5))] + list(CONES[1:])
     export_markers(a, sticker_table(a, [], manual=moved)[1])
@@ -184,7 +188,8 @@ def imported_world_points(tmp_path):
     return root, new
 
 
-def test_imported_world_points_are_not_used_in_adjustment(imported_world_points):
+def test_world_points_do_not_affect_adjust(imported_world_points):
+    """Imported world points are not used in adjustment."""
     root, new = imported_world_points
     rows = world_rows(new)
     assert [(r["id"], r["use"], r["sx"]) for r in rows] == [("T1", "none", "0.2"), ("ZBL1D11", "none", "")]
@@ -194,7 +199,8 @@ def test_imported_world_points_are_not_used_in_adjustment(imported_world_points)
     assert [e["op"] for e in again.references.edits] == ["set world", "set world"]
 
 
-def test_saving_anisotropic_cone_covariance_preserves_the_records(imported_world_points):
+def test_save_preserves_anisotropic_cones(imported_world_points):
+    """Saving anisotropic cone covariance preserves the records."""
     root, _ = imported_world_points
     before = (root / "registration" / "markers.json").read_bytes()
     bad = load_reference_points(root).references
@@ -233,7 +239,8 @@ def listed_reference_matches():
     return objects_tree(objs, pts, matches=matches, markers=markers, pairing=pairing)
 
 
-def test_paired_stickers_list_the_scans_that_observe_them(listed_reference_matches):
+def test_paired_stickers_list_observers(listed_reference_matches):
+    """Paired stickers list the scans that observe them."""
     top, _ = listed_reference_matches
     assert [n.label for n in top] == ["Block", "Box"]
     box_face = top[1].children[0]
@@ -242,38 +249,46 @@ def test_paired_stickers_list_the_scans_that_observe_them(listed_reference_match
         "scan_5", "scan_6"]
 
 
-def test_points_near_the_match_limit_show_their_distance(listed_reference_matches):
+def test_nearby_pair_shows_distance(listed_reference_matches):
+    """Points near the match limit show their distance."""
     top, _ = listed_reference_matches
     labels = {child.label: child for child in top[1].children[0].children}
     assert labels["ZBOXL12 ↔ S2"].flag == "near limit" and labels["ZBOXL12 ↔ S2"].info.startswith("⚠ 1.60 mm")
 
 
-def test_unpaired_point_shows_the_nearest_sticker(listed_reference_matches):
+def test_unpaired_point_names_nearest(listed_reference_matches):
+    """Unpaired point shows the nearest sticker."""
     top, _ = listed_reference_matches
     labels = {child.label: child for child in top[1].children[0].children}
     assert labels["ZBOXL13 — no marked sticker"].info == "nearest 200 mm (S2)"  # the registration's sticker S2
 
 
-def test_object_tree_lists_the_proposed_levels(listed_reference_matches):
+def test_object_tree_lists_proposed_levels(listed_reference_matches):
+    """Object tree lists the proposed levels."""
     top, _ = listed_reference_matches
     block_face = top[0].children[0]
     assert block_face.flag == "proposed" and block_face.info.startswith("2 levels proposed (24.0 mm)")
 
 
-def test_object_tree_marks_the_excluded_point(listed_reference_matches):
+def test_object_tree_flags_excluded_point(listed_reference_matches):
+    """Object tree marks the excluded point."""
     top, _ = listed_reference_matches
     assert "ZBL1D11 — excluded" in [child.label for child in top[0].children[0].children]
 
 
-def test_reference_summary_counts_points_by_match_state(listed_reference_matches):
+def test_summary_counts_by_match_state(listed_reference_matches):
+    """Reference summary counts points by match state."""
     _, summary = listed_reference_matches
     assert (summary.points, summary.matched, summary.unmatched, summary.near_limit, summary.excluded,
             summary.proposed) == (10, 2, 7, 1, 1, 1)
 
 
-def test_an_import_never_removes_the_observations_of_a_scan_left_out_of_registration(tmp_path):
+def test_import_keeps_disabled_scan_cones(tmp_path):
     """Review: the observations of a disabled scan are known (scans.json), kept by an import, and an import adds
-    or replaces, never removes; a row that did not pass the checks is refused, never read as deleted."""
+    or replaces, never removes; a row that did not pass the checks is refused, never read as deleted.
+
+    An import never removes the observations of a scan left out of registration.
+    """
     from cloudet.data.scans import known_scan_ids
     from cloudet.data.scans import load_scans
 
@@ -318,7 +333,8 @@ def test_reimporting_keeps_the_row_source(reimported_references):
     assert src[("scan_5", "T1")] == "c.csv:2"
 
 
-def test_a_later_marker_sigma_overrides_the_reference_table(reimported_references):
+def test_newer_marker_sigma_wins(reimported_references):
+    """A later marker sigma overrides the reference table."""
     root = reimported_references
     m = load_markers(root)  # Mark changes T1's σ only
     save_markers(root, MarkerSet([o if (o.scan, o.marker) != ("scan_5", "T1") else Observation(
@@ -329,7 +345,8 @@ def test_a_later_marker_sigma_overrides_the_reference_table(reimported_reference
 
 
 @pytest.mark.parametrize("published_markers", [False, True])
-def test_reopening_restores_the_references_before_an_interrupted_save(tmp_path, published_markers):
+def test_reopen_rolls_back_interrupted_save(tmp_path, published_markers):
+    """Reopening restores the references before an interrupted save."""
     import subprocess
     import sys
 
@@ -389,7 +406,8 @@ def _interrupted_references(root, *, keep_before):
     return store_payload(target, REFERENCES, {**reference_points_payload(current), "sync": {"before": before, "after": after}}, root=root)
 
 
-def test_an_older_interrupted_save_reads_the_prior_cones_without_writing(tmp_path):
+def test_interrupted_save_reads_prior_cones(tmp_path):
+    """An older interrupted save reads the prior cones without writing."""
     root = _project(tmp_path, CONES)
     target = _interrupted_references(root, keep_before=False)
     original = target.read_bytes()
@@ -403,7 +421,8 @@ def test_an_older_interrupted_save_reads_the_prior_cones_without_writing(tmp_pat
     assert target.read_bytes() == original
 
 
-def test_an_older_interrupted_save_uses_the_verified_reference_backup(tmp_path):
+def test_interrupted_save_reads_valid_backup(tmp_path):
+    """An older interrupted save uses the verified reference backup."""
     root = _project(tmp_path, CONES)
     _interrupted_references(root, keep_before=True)
 
@@ -412,7 +431,8 @@ def test_an_older_interrupted_save_uses_the_verified_reference_backup(tmp_path):
     assert restored.references.point("T1").world.xyz == (6., 7., 8.)
 
 
-def test_saving_keeps_the_interrupted_reference_file(tmp_path):
+def test_save_keeps_interrupted_reference(tmp_path):
+    """Saving keeps the interrupted reference file."""
     root = _project(tmp_path, CONES)
     target = _interrupted_references(root, keep_before=False)
     original = target.read_bytes()
@@ -423,7 +443,8 @@ def test_saving_keeps_the_interrupted_reference_file(tmp_path):
     assert target.with_name("references.json.interrupted").read_bytes() == original
 
 
-def test_a_saved_world_edit_cannot_be_replaced_by_an_older_table(tmp_path):
+def test_stale_table_keeps_newer_world_edit(tmp_path):
+    """A saved world edit cannot be replaced by an older table."""
     from cloudet.data.markers import ChangedMeanwhile
 
     root = _project(tmp_path, CONES)
@@ -439,7 +460,8 @@ def test_a_saved_world_edit_cannot_be_replaced_by_an_older_table(tmp_path):
     assert saved.stat().st_mtime_ns == before
 
 
-def test_an_enclosing_position_update_keeps_its_catalog_change(tmp_path):
+def test_nested_save_keeps_positions(tmp_path):
+    """An enclosing position update keeps its catalog change."""
     from cloudet.data.position_migration import position_record_paths
     from cloudet.data.project_updates import project_update
     from cloudet.data.scans import load_scans

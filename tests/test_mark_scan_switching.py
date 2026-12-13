@@ -28,14 +28,16 @@ def project_with_saved_sticker(open_mark, tmp_path):
 
 
 @pytest.mark.rendering
-def test_opening_a_project_loads_the_first_cloud(project_with_saved_sticker):
+def test_opening_loads_first_cloud(project_with_saved_sticker):
+    """Opening a project loads the first cloud."""
     window, _ = project_with_saved_sticker
     assert list(scan_rows(window)) == ["scan_5", "scan_6"]
     assert window.state.open_scan == "scan_5" and len(window.state.full_points) == 100
 
 
 @pytest.mark.rendering
-def test_reopening_the_first_scan_has_no_unsaved_edits(project_with_saved_sticker):
+def test_reopening_first_scan_is_clean(project_with_saved_sticker):
+    """Reopening the first scan has no unsaved edits."""
     window, root = project_with_saved_sticker
     open_scan(window, "scan_5")
     assert window.state.project_dir == scan_dir(root, "scan_5") and len(window.state.full_points) == 100
@@ -54,7 +56,8 @@ def project_with_a_live_sticker(project_with_saved_sticker):
 
 
 @pytest.mark.rendering
-def test_marker_table_includes_an_unsaved_sticker(project_with_a_live_sticker):
+def test_table_includes_unsaved_circle(project_with_a_live_sticker):
+    """Marker table includes an unsaved sticker."""
     window, _ = project_with_a_live_sticker
     assert window.stickers.table.rowCount() == 2
     assert window.scans.has_dirty_planes()
@@ -68,7 +71,8 @@ def project_after_scan_switch(project_with_a_live_sticker):
 
 
 @pytest.mark.rendering
-def test_switching_scans_keeps_unsaved_groups_in_memory(project_after_scan_switch):
+def test_switch_keeps_unsaved_groups(project_after_scan_switch):
+    """Switching scans keeps unsaved groups in memory."""
     window, root = project_after_scan_switch
     assert window.state.open_scan == "scan_6" and len(window.edits.planes) == 1
     assert load_scan_docs(root, "scan_5") == []
@@ -81,7 +85,8 @@ def test_switching_scans_keeps_unsaved_groups_in_memory(project_after_scan_switc
 
 
 @pytest.mark.rendering
-def test_save_all_persists_the_scan_edited_before_a_switch(project_after_scan_switch):
+def test_save_all_keeps_previous_scan_edits(project_after_scan_switch):
+    """Save all persists the scan edited before a switch."""
     window, root = project_after_scan_switch
     open_scan(window, "scan_5")
     window.stickers.save_all_scans()
@@ -91,7 +96,8 @@ def test_save_all_persists_the_scan_edited_before_a_switch(project_after_scan_sw
 
 
 @pytest.mark.rendering
-def test_save_all_persists_a_scan_cleared_after_a_switch(project_after_scan_switch):
+def test_save_all_keeps_cleared_scan(project_after_scan_switch):
+    """Save all persists a scan cleared after a switch."""
     window, root = project_after_scan_switch
     open_scan(window, "scan_5")
     window.stickers.save_all_scans()
@@ -158,8 +164,11 @@ def test_dirty_query_does_not_mutate_session(open_mark, tmp_path):
 
 
 @pytest.mark.rendering
-def test_scan_switch_reuses_cloud_from_ram_cache(open_mark, tmp_path):
-    """Switching back to a scan must not re-read its PLY."""
+def test_switch_reuses_memory_cache(open_mark, tmp_path):
+    """Switching back to a scan must not re-read its PLY.
+
+    Scan switch reuses cloud from ram cache.
+    """
     root = write_scan_project(tmp_path, ids=("scan_5", "scan_6"), n_points=50)
     window = open_mark(root)
     loads = {"n": 0}

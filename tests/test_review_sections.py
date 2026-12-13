@@ -58,7 +58,8 @@ def test_moving_section_updates_cross_line(moved_review_section):
     np.testing.assert_allclose(updated[:, 0], coordinate)
 
 
-def test_nonreviewable_face_supersedes_pending_selection(overlap_window, monkeypatch, qtbot):
+def test_new_unreviewable_face_wins(overlap_window, monkeypatch, qtbot):
+    """Nonreviewable face supersedes pending selection."""
     from dataclasses import replace
     from threading import Event
 
@@ -103,7 +104,8 @@ def displayed_review(overlap_window, qtbot):
     return overlap_window
 
 
-def test_placement_changes_when_its_result_arrives(displayed_review, qtbot, monkeypatch):
+def test_placement_waits_for_result(displayed_review, qtbot, monkeypatch):
+    """Placement changes when its result arrives."""
     window = displayed_review
     view = window.register_panes.face_review
     started, release = Event(), Event()
@@ -128,7 +130,8 @@ def test_placement_changes_when_its_result_arrives(displayed_review, qtbot, monk
     assert "ICP only =" in view.head.toolTip()
 
 
-def test_failed_placement_keeps_the_displayed_result(displayed_review, qtbot, monkeypatch):
+def test_failed_placement_keeps_result(displayed_review, qtbot, monkeypatch):
+    """Failed placement keeps the displayed result."""
     from cloudet.core.calculation_errors import CalculationRefused
 
     window = displayed_review
@@ -166,7 +169,8 @@ def _open_review_face(window, qtbot):
     qtbot.waitUntil(lambda: window.register_panes.face_review.current and not window.job_queue.active, timeout=120_000)
 
 
-def test_opening_review_prepares_missing_blocks(overlap_window, tmp_path, qtbot):
+def test_open_prepares_missing_blocks(overlap_window, tmp_path, qtbot):
+    """Opening review prepares missing blocks."""
     from cloudet.data.block_cache import has_source_blocks
 
     root = overlap_window.project_state.view.root
@@ -176,7 +180,8 @@ def test_opening_review_prepares_missing_blocks(overlap_window, tmp_path, qtbot)
     assert all(has_source_blocks(root, scan) for scan in ("a", "b"))
 
 
-def test_read_only_review_leaves_missing_blocks_unwritten(overlap_window, tmp_path, qtbot, monkeypatch):
+def test_read_only_leaves_blocks_unwritten(overlap_window, tmp_path, qtbot, monkeypatch):
+    """Read only review leaves missing blocks unwritten."""
     from cloudet.data.block_cache import blocks_dir
     from cloudet.gui.project_files import ProjectFiles
     from register_testbed import open_window
@@ -190,7 +195,8 @@ def test_read_only_review_leaves_missing_blocks_unwritten(overlap_window, tmp_pa
         assert not any(blocks_dir(root, scan).exists() for scan in ("a", "b"))
 
 
-def test_overlap_use_can_change_while_review_builds_blocks(overlap_window, tmp_path, qtbot, monkeypatch):
+def test_overlap_use_can_change_during_build(overlap_window, tmp_path, qtbot, monkeypatch):
+    """Overlap use can change while review builds blocks."""
     from cloudet.core import plyio
     from cloudet.data.overlap_exclusions import load_edge_exclusions
 
@@ -221,7 +227,8 @@ def test_overlap_use_can_change_while_review_builds_blocks(overlap_window, tmp_p
     qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
 
 
-def test_review_reads_point_files_when_blocks_will_not_fit(overlap_window, tmp_path, qtbot, monkeypatch):
+def test_review_falls_back_to_point_file(overlap_window, tmp_path, qtbot, monkeypatch):
+    """Review reads point files when blocks will not fit."""
     from types import SimpleNamespace
 
     from cloudet.data import block_cache
@@ -238,7 +245,8 @@ def test_review_reads_point_files_when_blocks_will_not_fit(overlap_window, tmp_p
     assert window.statusBar().currentMessage().count("not enough free space") == 1
 
 
-def test_closing_during_block_preparation_skips_the_point_file_read(overlap_window, tmp_path, qtbot, monkeypatch):
+def test_close_skips_late_point_read(overlap_window, tmp_path, qtbot, monkeypatch):
+    """Closing during block preparation skips the point file read."""
     from cloudet.register import face_crops, review_blocks
 
     window = overlap_window
@@ -332,7 +340,8 @@ def test_another_overlap_keeps_review_closed(overlap_root, qtbot):
         assert window.register_panes.review_dock.isHidden()
 
 
-def test_window_close_releases_the_hidden_review_canvas(displayed_review, qtbot):
+def test_close_releases_hidden_review(displayed_review, qtbot):
+    """Window close releases the hidden review canvas."""
     from vtkmodules.vtkCommonCore import vtkCommand
 
     window = displayed_review
@@ -376,12 +385,14 @@ def review_ready_while_in_mark(overlap_window, qtbot, monkeypatch):
     return window
 
 
-def test_review_does_not_render_while_mark_is_visible(review_ready_while_in_mark):
+def test_review_does_not_draw_in_mark(review_ready_while_in_mark):
+    """Review does not render while mark is visible."""
     face_review = review_ready_while_in_mark.register_panes.face_review
     assert face_review.review.face is None
 
 
-def test_returning_to_register_displays_the_waiting_review(review_ready_while_in_mark, qtbot):
+def test_return_shows_waiting_review(review_ready_while_in_mark, qtbot):
+    """Returning to register displays the waiting review."""
     window = review_ready_while_in_mark
     window.set_workspace("register")
 
@@ -389,7 +400,8 @@ def test_returning_to_register_displays_the_waiting_review(review_ready_while_in
     assert window.register_panes.face_review.review.face is not None
 
 
-def test_returning_to_register_drops_review_of_changed_inputs(review_ready_while_in_mark, qtbot):
+def test_return_drops_stale_review(review_ready_while_in_mark, qtbot):
+    """Returning to register drops review of changed inputs."""
     from dataclasses import replace
 
     from cloudet.data.settings import load_settings, save_settings

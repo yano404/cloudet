@@ -26,7 +26,8 @@ from cloudet.measure.survey_workflow import run_survey
 from survey_testbed import picked_project
 
 
-def test_measure_faces_uses_the_cli_entry_point(tmp_path, capsys):
+def test_uses_cli_entry_point(tmp_path, capsys):
+    """Measure faces uses the cli entry point."""
     picked_project(tmp_path)
     assert main(["measure", "faces", str(tmp_path)]) == 0
     report = capsys.readouterr().out
@@ -35,7 +36,8 @@ def test_measure_faces_uses_the_cli_entry_point(tmp_path, capsys):
     assert "unavailable" not in report
 
 
-def test_cli_reports_face_tilts_in_microradians(tmp_path, capsys):
+def test_cli_reports_tilt_in_microradians(tmp_path, capsys):
+    """Cli reports face tilts in microradians."""
     picked_project(tmp_path)
     assert main(["measure", "faces", str(tmp_path)]) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -46,7 +48,8 @@ def test_cli_reports_face_tilts_in_microradians(tmp_path, capsys):
     assert row.rsplit("|", 1)[1].strip() == f"{tilt[0] * 1e6:.3f} / {tilt[1] * 1e6:.3f}"
 
 
-def test_pick_provenance_is_the_selected_rows(tmp_path):
+def test_pick_records_selected_vertices(tmp_path):
+    """Pick provenance is the selected rows."""
     picked_project(tmp_path)
     result = measure_survey(tmp_path)
     assert len(result.point_samples[0]["sha256_points"]) == 64
@@ -64,7 +67,8 @@ def test_an_old_pick_needs_to_be_made_again(tmp_path):
 
 
 @pytest.mark.parametrize("has_values", [False, True])
-def test_an_empty_object_keeps_the_saved_fit_current(tmp_path, has_values):
+def test_empty_object_keeps_fit_current(tmp_path, has_values):
+    """An empty object keeps the saved fit current."""
     from cloudet.register.object_edits import edit_objects
 
     picked_project(tmp_path)
@@ -84,7 +88,8 @@ def test_an_empty_object_keeps_the_saved_fit_current(tmp_path, has_values):
     assert saved.read_bytes() == before
 
 
-def test_shared_pose_error_does_not_average_away():
+def test_shared_pose_error_does_not_average():
+    """Shared pose error does not average away."""
     chart = FaceChart.at(np.zeros(3), np.array([0., 0., 1.]))
     sources = [FaceSourceEstimate(name, name, np.zeros(3), np.eye(3), np.eye(3), np.zeros((3, 3)))
                for name in ("scan-a", "scan-b")]
@@ -106,11 +111,13 @@ def unequal_observations():
     return combine_face(Face("plane", "Plane"), chart, sources, [], shared)
 
 
-def test_correlated_offsets_use_their_covariance_weights(unequal_observations):
+def test_offsets_use_covariance_weights(unequal_observations):
+    """Correlated offsets use their covariance weights."""
     assert unequal_observations.value[0] == pytest.approx((8 * 3 + 3 * 14) / 11)
 
 
-def test_combined_variance_includes_the_shared_error(unequal_observations):
+def test_combined_variance_keeps_shared_term(unequal_observations):
+    """Combined variance includes the shared error."""
     np.testing.assert_allclose(unequal_observations.covariance["combined"], (35 / 11) * np.eye(3), atol=1e-12)
 
 
@@ -155,7 +162,8 @@ def _save_fixed_pose(root, adjustment_id):
              scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int))
 
 
-def test_solutions_keep_separate_measure_results(tmp_path, capsys):
+def test_measure_results_are_solution_scoped(tmp_path, capsys):
+    """Solutions keep separate measure results."""
     import json
 
     picked_project(tmp_path)
@@ -176,7 +184,8 @@ def test_solutions_keep_separate_measure_results(tmp_path, capsys):
     assert "Δ 1σ unavailable" in capsys.readouterr().out
 
 
-def test_editor_blocks_the_measure_result_write(tmp_path, capsys):
+def test_editor_blocks_result_write(tmp_path, capsys):
+    """Editor blocks the measure result write."""
     picked_project(tmp_path)
     with project_cli_writer(tmp_path):
         assert main(["measure", "faces", str(tmp_path)]) == 1
@@ -184,7 +193,8 @@ def test_editor_blocks_the_measure_result_write(tmp_path, capsys):
     assert not (tmp_path / "objects" / "measure_results").exists()
 
 
-def test_diff_compares_relative_distances_in_different_frames(tmp_path, capsys):
+def test_relative_diff_across_frames(tmp_path, capsys):
+    """Diff compares relative distances in different frames."""
     directory = tmp_path / "objects" / "measure_results"
     for name, frame, distance in (("photo", "photogrammetry", 9.0), ("laser", "scan", 9.75)):
         body = {"solution_id": name, "frame": frame, "faces": {}, "warnings": [], "point_samples": [],
@@ -196,7 +206,8 @@ def test_diff_compares_relative_distances_in_different_frames(tmp_path, capsys):
 
 
 
-def test_read_uses_the_previously_selected_adjustment(tmp_path):
+def test_read_uses_selected_adjustment(tmp_path):
+    """Read uses the previously selected adjustment."""
     picked_project(tmp_path)
     _save_fixed_pose(tmp_path, "first")
     assert main(["measure", "faces", str(tmp_path)]) == 0
@@ -218,7 +229,8 @@ def test_diff_reports_a_malformed_assembly(tmp_path, capsys):
     assert "assembly: expected an object" in capsys.readouterr().err
 
 
-def test_a_result_identifies_a_missing_source_comparison(tmp_path):
+def test_result_names_missing_comparison(tmp_path):
+    """A result identifies a missing source comparison."""
     picked_project(tmp_path)
     run = run_survey(tmp_path)
     body = json.loads(run.saved.read_text())["body"]
@@ -230,7 +242,8 @@ def test_a_result_identifies_a_missing_source_comparison(tmp_path):
 
 
 
-def test_an_editor_can_publish_a_survey_through_the_shared_entry(tmp_path):
+def test_editor_uses_shared_publisher(tmp_path):
+    """An editor can publish a survey through the shared entry."""
     picked_project(tmp_path)
 
     with project_cli_writer(tmp_path):
@@ -240,7 +253,8 @@ def test_an_editor_can_publish_a_survey_through_the_shared_entry(tmp_path):
 
 
 
-def test_an_external_recipe_change_refuses_publication(tmp_path, monkeypatch):
+def test_recipe_change_blocks_publication(tmp_path, monkeypatch):
+    """An external recipe change refuses publication."""
     project = tmp_path / "project"
     project.mkdir()
     picked_project(project)
@@ -277,7 +291,8 @@ def linked_recipe(tmp_path):
     return project, selected, retarget
 
 
-def test_retargeted_recipe_link_refuses_publication(linked_recipe, monkeypatch):
+def test_retargeted_recipe_blocks_publish(linked_recipe, monkeypatch):
+    """Retargeted recipe link refuses publication."""
     project, selected, retarget = linked_recipe
     build = survey_workflow.build_survey
 
@@ -292,7 +307,8 @@ def test_retargeted_recipe_link_refuses_publication(linked_recipe, monkeypatch):
     assert not list((project / "objects" / "measure_results").glob("*.json"))
 
 
-def test_retargeting_during_verification_preserves_the_saved_result(linked_recipe, monkeypatch):
+def test_retargeting_keeps_saved_result(linked_recipe, monkeypatch):
+    """Retargeting during verification preserves the saved result."""
     project, selected, retarget = linked_recipe
     saved = run_survey(project, recipe_path=selected).saved
     previous = saved.read_bytes()
@@ -310,7 +326,8 @@ def test_retargeting_during_verification_preserves_the_saved_result(linked_recip
     assert saved.read_bytes() == previous
 
 
-def test_edit_history_does_not_expire_the_measurement(tmp_path):
+def test_edit_history_keeps_result_current(tmp_path):
+    """Edit history does not expire the measurement."""
     from cloudet.data.object_storage import load_objects, save_objects
     from cloudet.measure.measure_records import load_active_survey
 
@@ -341,7 +358,8 @@ def test_a_face_changes_the_assembly_inputs(tmp_path, field, updated):
     assert load_active_survey(tmp_path).outdated_inputs == ("objects.json",)
 
 
-def test_renaming_an_object_expires_the_assembly(tmp_path):
+def test_object_rename_expires_assembly(tmp_path):
+    """Renaming an object expires the assembly."""
     from cloudet.measure.measure_records import load_active_survey
 
     picked_project(tmp_path)
@@ -357,7 +375,8 @@ def test_renaming_an_object_expires_the_assembly(tmp_path):
     assert load_active_survey(tmp_path).outdated_inputs == ("objects.json",)
 
 
-def test_refitting_a_survey_uses_its_selected_recipe(linked_recipe):
+def test_refit_reuses_selected_recipe(linked_recipe):
+    """Refitting a survey uses its selected recipe."""
     from cloudet.measure.measure_records import load_active_survey
     from cloudet.measure.survey_workflow import refit_stale
     from cloudet.register.object_edits import edit_objects
@@ -373,7 +392,8 @@ def test_refitting_a_survey_uses_its_selected_recipe(linked_recipe):
     assert after.is_current
 
 
-def test_cancelling_between_faces_keeps_the_previous_result(tmp_path):
+def test_cancel_between_faces_keeps_result(tmp_path):
+    """Cancelling between faces keeps the previous result."""
     from survey_testbed import opposing_faces_project
 
     opposing_faces_project(tmp_path)

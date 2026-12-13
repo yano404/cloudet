@@ -16,8 +16,11 @@ def test_radius_matches_bruteforce():
         assert np.array_equal(got, want)
 
 
-def test_large_radius_slabbed_matches_bruteforce():
-    """Query AABB larger than _MAX_QUERY_CELLS must not full-cloud allocate."""
+def test_large_radius_matches_brute_force():
+    """Query AABB larger than _MAX_QUERY_CELLS must not full-cloud allocate.
+
+    Large radius slabbed matches bruteforce.
+    """
     rng = np.random.default_rng(1)
     pts = rng.uniform(-50, 50, size=(80_000, 3)).astype(np.float32)
     grid = VoxelHashGrid(pts, cell_size=2.0)
@@ -61,7 +64,8 @@ def test_display_indices_cap():
     assert np.array_equal(idx, idx2)
 
 
-def test_depth_layers_along_ray_separates_overlapping_surfaces():
+def test_ray_layers_separate_surfaces():
+    """Depth layers along ray separates overlapping surfaces."""
     from cloudet.core.neighbors import depth_layers_along_ray
 
     rng = np.random.default_rng(0)
@@ -98,11 +102,13 @@ def test_depth_layers_along_ray_separates_overlapping_surfaces():
     assert abs(layers[2]["seed"][2] - 400) < 2
 
 
-def test_front_layer_wins_even_when_sparser_than_the_back():
+def test_sparse_front_layer_wins():
     """A click must land on the visible surface, not the denser one behind it.
 
     Point clouds render as isolated dots, so the VTK hit often slips through
     the gaps onto a back face; layer 0 must still be the near surface.
+
+    Front layer wins even when sparser than the back.
     """
     from cloudet.core.neighbors import depth_layers_along_ray
 
@@ -131,7 +137,8 @@ def test_front_layer_wins_even_when_sparser_than_the_back():
     assert layers[0]["n_points"] < layers[1]["n_points"]
 
 
-def test_points_behind_the_camera_are_ignored():
+def test_ignores_points_behind_camera():
+    """Points behind the camera are ignored."""
     from cloudet.core.neighbors import depth_layers_along_ray
 
     rng = np.random.default_rng(2)
@@ -167,8 +174,11 @@ def _oblique_surface(t_start, t_end, step, rng):
     ])
 
 
-def test_adaptive_gap_keeps_one_oblique_surface_whole():
-    """A fixed gap shatters a coarsely sampled surface into phantom layers."""
+def test_adaptive_gap_keeps_oblique_surface():
+    """A fixed gap shatters a coarsely sampled surface into phantom layers.
+
+    Adaptive gap keeps one oblique surface whole.
+    """
     from cloudet.core.neighbors import depth_layers_along_ray
 
     rng = np.random.default_rng(7)
@@ -185,7 +195,8 @@ def test_adaptive_gap_keeps_one_oblique_surface_whole():
     assert whole[0]["n_points"] == len(pts)
 
 
-def test_adaptive_gap_still_splits_genuinely_separated_surfaces():
+def test_adaptive_gap_splits_separate_faces():
+    """Adaptive gap still splits genuinely separated surfaces."""
     from cloudet.core.neighbors import depth_layers_along_ray
 
     rng = np.random.default_rng(8)
@@ -252,8 +263,11 @@ def test_grid_performance_smoke():
     assert q < 0.05
 
 
-def test_radius_large_query_uses_slabbed_cells():
-    """Fine grids + large radius must not meshgrid millions of cells."""
+def test_large_radius_uses_slabbed_cells():
+    """Fine grids + large radius must not meshgrid millions of cells.
+
+    Radius large query uses slabbed cells.
+    """
     import time
 
     rng = np.random.default_rng(4)
@@ -290,8 +304,11 @@ def test_from_arrays_rejects_stale_origin():
         VoxelHashGrid.from_arrays(pts, **arrays)
 
 
-def test_auto_display_backend_does_not_import_open3d():
-    """Resolving "auto" must not pay for ``import open3d`` (1-2 s on the first scan switch)."""
+def test_auto_display_avoids_open3d():
+    """Resolving "auto" must not pay for ``import open3d`` (1-2 s on the first scan switch).
+
+    Auto display backend does not import open3d.
+    """
     import subprocess
     import sys
 

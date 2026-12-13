@@ -56,7 +56,8 @@ def catalogue(qtbot, objects_root):
         yield window, objects
 
 
-def test_paired_stickers_show_a_link_without_saving(catalogue):
+def test_paired_link_needs_no_save(catalogue):
+    """Paired stickers show a link without saving."""
     window, objects = catalogue
 
     assert "Mark planes in 1 scan" in objects.items["face", "front"].toolTip(1)
@@ -87,7 +88,8 @@ def open_face_menu(qtbot, objects, face):
     return QApplication.activePopupWidget()
 
 
-def test_clicking_an_unlinked_plane_assigns_it(qtbot, catalogue):
+def test_click_assigns_unlinked_plane(qtbot, catalogue):
+    """Clicking an unlinked plane assigns it."""
     window, objects = catalogue
     objects.tree.setCurrentItem(objects.items["face", "front"])
 
@@ -97,7 +99,8 @@ def test_clicking_an_unlinked_plane_assigns_it(qtbot, catalogue):
     assert source.mark_key == ("a", 1)
 
 
-def test_removing_an_automatic_link_survives_a_catalogue_reload(qtbot, catalogue):
+def test_unlink_survives_reload(qtbot, catalogue):
+    """Removing an automatic link survives a catalogue reload."""
     window, objects = catalogue
 
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Unlink Mark plane")
@@ -159,7 +162,8 @@ def test_moves_points_to_chosen_face(qtbot, catalogue, monkeypatch):
 
 
 @pytest.mark.usefixtures("photo_destination")
-def test_create_face_from_the_selected_points(qtbot, catalogue, monkeypatch):
+def test_creates_face_from_selected_points(qtbot, catalogue, monkeypatch):
+    """Create face from the selected points."""
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
 
@@ -188,7 +192,8 @@ def test_new_face_links_paired_plane(catalogue):
 
 
 @pytest.mark.usefixtures("photo_destination")
-def test_excluding_selected_points_keeps_their_coordinates(qtbot, catalogue):
+def test_exclude_keeps_point_coordinates(qtbot, catalogue):
+    """Excluding selected points keeps their coordinates."""
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
 
@@ -314,7 +319,8 @@ def test_delete_face_is_reversible(qtbot, catalogue, monkeypatch):
 
 
 @pytest.mark.usefixtures("photo_destination")
-def test_blank_face_name_leaves_create_disabled(qtbot, catalogue, monkeypatch):
+def test_blank_face_name_disables_create(qtbot, catalogue, monkeypatch):
+    """Blank face name leaves create disabled."""
     from PySide6.QtWidgets import QDialogButtonBox, QLabel
 
     window, _objects = catalogue
@@ -372,13 +378,15 @@ def assigned_measure_mark(qtbot, measure_mark):
     return window, project, point
 
 
-def test_measure_adds_a_mark_plane_through_the_same_menu(assigned_measure_mark):
+def test_measure_menu_links_mark_plane(assigned_measure_mark):
+    """Measure adds a mark plane through the same menu."""
     _, project, _ = assigned_measure_mark
 
     assert any(source.mark_key == ("a", 1) for source in load_objects(project).face("front").sources)
 
 
-def test_measure_removes_a_mark_plane_through_the_same_menu(qtbot, assigned_measure_mark):
+def test_measure_menu_unlinks_mark_plane(qtbot, assigned_measure_mark):
+    """Measure removes a mark plane through the same menu."""
     window, project, point = assigned_measure_mark
     choose_menu(qtbot, window, point, Qt.RightButton, "Unlink Mark plane")
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
@@ -389,7 +397,8 @@ def test_measure_removes_a_mark_plane_through_the_same_menu(qtbot, assigned_meas
 
 
 @pytest.mark.parametrize("workspace", ["register", "measure"])
-def test_an_open_assignment_menu_rejects_a_changed_mark_plane(qtbot, measure_mark, workspace):
+def test_stale_menu_refuses_changed_plane(qtbot, measure_mark, workspace):
+    """An open assignment menu rejects a changed mark plane."""
     from cloudet.core.plyio import read_ply_xyz
     from cloudet.mark.plane_model import ProjectModel
     from cloudet.mark.plane_repository import DiskPlaneRepository

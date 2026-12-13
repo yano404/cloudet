@@ -26,7 +26,8 @@ def recorded_exclusion(tmp_path):
     return add_edge_exclusion(tmp_path, "scan_13", "scan_12", "no surface fixes the pose", date="2026-11-28")
 
 
-def test_exclusion_record_orders_the_two_scans(tmp_path, recorded_exclusion):
+def test_orders_scan_pair(tmp_path, recorded_exclusion):
+    """Exclusion record orders the two scans."""
     assert recorded_exclusion.scans == ("scan_12", "scan_13")
     doc = read_project_json(exclusions_path(tmp_path))
     assert doc == {"version": 1, "excluded_edges": [
@@ -39,45 +40,53 @@ def test_exclusion_record_orders_the_two_scans(tmp_path, recorded_exclusion):
     (("a", "b"), "  ", "reason is required"),
     (("a", "a"), "why", "itself"),
 ])
-def test_invalid_exclusion_leaves_the_saved_list_intact(tmp_path, recorded_exclusion, scan_pair, reason, message):
+def test_invalid_exclusion_keeps_saved_list(tmp_path, recorded_exclusion, scan_pair, reason, message):
+    """Invalid exclusion leaves the saved list intact."""
     with pytest.raises(ValueError, match=message):
         add_edge_exclusion(tmp_path, *scan_pair, reason)
     assert load_edge_exclusions(tmp_path) == [recorded_exclusion]
 
 
-def test_saving_refuses_an_exclusion_for_one_run(tmp_path, recorded_exclusion):
+def test_one_run_exclusion_is_not_saved(tmp_path, recorded_exclusion):
+    """Saving refuses an exclusion for one run."""
     with pytest.raises(ValueError, match="temporary"):
         save_edge_exclusions(tmp_path, temporary_exclusions([("a", "b")]))
     assert load_edge_exclusions(tmp_path) == [recorded_exclusion]
 
 
-def test_pair_text_preserves_the_explicit_scan_order():
+def test_pair_text_keeps_scan_order():
+    """Pair text preserves the explicit scan order."""
     assert parse_pair("scan_13-scan_12") == ("scan_13", "scan_12")
 
 
-def test_known_scan_ids_resolve_hyphens_inside_the_names():
+def test_resolves_hyphens_in_scan_ids():
+    """Known scan ids resolve hyphens inside the names."""
     assert parse_pair("s-1-s-2", known={"s-1", "s-2"}) == ("s-1", "s-2")
 
 
 @pytest.mark.parametrize("text,known", [
     ("s-1-s-2", None), ("scan_13-scan_99", {"scan_13", "scan_12"}),
 ])
-def test_pair_text_refuses_an_ambiguous_or_unknown_scan(text, known):
+def test_pair_text_rejects_invalid_scan(text, known):
+    """Pair text refuses an ambiguous or unknown scan."""
     with pytest.raises(ValueError):
         parse_pair(text, known=known)
 
 
-def test_removing_an_exclusion_clears_it_from_the_saved_list(tmp_path, recorded_exclusion):
+def test_remove_updates_saved_list(tmp_path, recorded_exclusion):
+    """Removing an exclusion clears it from the saved list."""
     assert remove_edge_exclusion(tmp_path, "scan_12", "scan_13") == recorded_exclusion
     assert load_edge_exclusions(tmp_path) == []
 
 
-def test_removing_a_missing_exclusion_is_refused(tmp_path):
+def test_refuses_to_remove_missing_exclusion(tmp_path):
+    """Removing a missing exclusion is refused."""
     with pytest.raises(ValueError, match="not recorded"):
         remove_edge_exclusion(tmp_path, "scan_12", "scan_13")
 
 
-def test_loading_refuses_an_exclusion_without_its_reason(tmp_path, recorded_exclusion):
+def test_load_requires_exclusion_reason(tmp_path, recorded_exclusion):
+    """Loading refuses an exclusion without its reason."""
     exclusions_path(tmp_path).write_text('{"version": 1, "excluded_edges": [{"scans": ["a", "b"]}]}')
     with pytest.raises(ValueError, match="reason"):
         load_edge_exclusions(tmp_path)
@@ -93,7 +102,8 @@ def root_with_excluded_overlap(project, tmp_path):
     return root, before
 
 
-def test_excluding_an_overlap_leaves_the_icp_index_intact(root_with_excluded_overlap):
+def test_excluding_keeps_icp_index(root_with_excluded_overlap):
+    """Excluding an overlap leaves the icp index intact."""
     root, before = root_with_excluded_overlap
     assert (edges_dir(root) / "index.json").read_bytes() == before
 
@@ -104,7 +114,8 @@ def adjusted_with_excluded_overlap(root_with_excluded_overlap):
     return root, adjust_project(root, OVERLAP_SETTINGS)
 
 
-def test_adjust_records_which_overlap_was_excluded(adjusted_with_excluded_overlap):
+def test_adjust_records_excluded_overlap(adjusted_with_excluded_overlap):
+    """Adjust records which overlap was excluded."""
     root, result = adjusted_with_excluded_overlap
     assert result.edge_status[("a", "b")] == (False, "excluded 2026-11-28: flat targets only")
     assert result.edge_status[("a", "c")][0] and result.edge_status[("b", "c")][0]
@@ -114,7 +125,8 @@ def test_adjust_records_which_overlap_was_excluded(adjusted_with_excluded_overla
     assert next(edge for edge in doc["edges"] if (edge["source"], edge["target"]) == ("a", "b"))["used"] is False
 
 
-def test_check_uses_only_the_overlaps_in_the_saved_adjustment(adjusted_with_excluded_overlap):
+def test_check_uses_saved_overlaps_only(adjusted_with_excluded_overlap):
+    """Check uses only the overlaps in the saved adjustment."""
     root, _ = adjusted_with_excluded_overlap
     outcome = leave_one_out(root, OVERLAP_SETTINGS, options=CheckOptions(kinds=("edges",)))
     assert set(outcome["edges"]) <= {"a/c", "b/c"} and "a/b" not in outcome["edges"]
@@ -129,7 +141,8 @@ def test_recomputing_icp_keeps_the_exclusion(adjusted_with_excluded_overlap):
     assert read_project_json(exclusions_path(root))["excluded_edges"][0]["reason"] == "flat targets only"
 
 
-def test_check_follows_the_overlaps_the_adjustment_in_use_left_out_not_the_record_of_now(project, tmp_path):
+def test_check_uses_saved_exclusions(project, tmp_path):
+    """Check follows the overlaps the adjustment in use left out not the record of now."""
     from cloudet.data.overlap_exclusions import add_edge_exclusion, temporary_exclusions
     from cloudet.register.adjustment_inputs import edge_exclusions_in_use
     from cloudet.register.loo import leave_one_out
@@ -152,7 +165,8 @@ def cli_exclusion_project(project, tmp_path):
     return str(root)
 
 
-def test_cli_requires_a_reason_to_exclude_an_overlap(cli_exclusion_project):
+def test_cli_requires_exclusion_reason(cli_exclusion_project):
+    """Cli requires a reason to exclude an overlap."""
     with pytest.raises(SystemExit):
         main(["edge-exclusions", cli_exclusion_project, "add", "a-b"])
 
@@ -175,7 +189,8 @@ def test_cli_lists_recorded_exclusions(cli_excluded_overlap, capsys):
     assert "a–b  2026-11-28  flat" in capsys.readouterr().out
 
 
-def test_cli_can_exclude_an_overlap_for_just_one_adjustment(cli_excluded_overlap, capsys):
+def test_cli_supports_one_run_exclusion(cli_excluded_overlap, capsys):
+    """Cli can exclude an overlap for just one adjustment."""
     root = cli_excluded_overlap
     assert main(["register", root, "--adjust-only", "--exclude-edge", "b-c"]) == 0
     out = capsys.readouterr().out
@@ -186,13 +201,15 @@ def test_cli_can_exclude_an_overlap_for_just_one_adjustment(cli_excluded_overlap
     assert "b–c  left out by the adjustment in use" in capsys.readouterr().out
 
 
-def test_cli_refuses_a_temporary_exclusion_without_adjust(cli_exclusion_project, capsys):
+def test_cli_needs_adjust_for_temporary(cli_exclusion_project, capsys):
+    """Cli refuses a temporary exclusion without adjust."""
     root = cli_exclusion_project
     assert main(["register", root, "--exclude-edge", "b-c"]) == 1
     assert "--exclude-edge is for an adjustment" in capsys.readouterr().err
 
 
-def test_cli_reinstates_an_overlap_removed_from_the_exclusions(cli_excluded_overlap, capsys):
+def test_cli_reinstates_removed_exclusion(cli_excluded_overlap, capsys):
+    """Cli reinstates an overlap removed from the exclusions."""
     root = cli_excluded_overlap
     assert main(["register", root, "--adjust-only", "--exclude-edge", "b-c"]) == 0
     capsys.readouterr()
@@ -202,7 +219,8 @@ def test_cli_reinstates_an_overlap_removed_from_the_exclusions(cli_excluded_over
     assert load_registration(root)["excluded_edges"] == []
 
 
-def test_a_run_record_sees_the_overlaps_left_out_as_an_input(project, tmp_path):
+def test_run_inputs_include_exclusions(project, tmp_path):
+    """A run record sees the overlaps left out as an input."""
     from cloudet.data.input_versions import input_versions
     from cloudet.data.solutions import check_solution as check_run, record_solution as record_run
     from cloudet.data.overlap_exclusions import add_edge_exclusion, remove_edge_exclusion
@@ -231,12 +249,14 @@ def exclusions_after_undo(tmp_path):
     return read_project_json(exclusions_path(tmp_path))
 
 
-def test_editing_exclusions_keeps_unfamiliar_metadata(exclusions_after_undo):
+def test_edit_preserves_unknown_metadata(exclusions_after_undo):
+    """Editing exclusions keeps unfamiliar metadata."""
     doc = exclusions_after_undo
     assert doc["owner"] == "survey team"
 
 
-def test_removing_a_decision_records_its_history(tmp_path, exclusions_after_undo):
+def test_remove_records_history(tmp_path, exclusions_after_undo):
+    """Removing a decision records its history."""
     assert [e.scans for e in load_edge_exclusions(tmp_path)] == [("b", "c")]
     gone = exclusions_after_undo["removed"]
     assert len(gone) == 1 and gone[0]["by"] == "T.Y." and gone[0]["reason"] == "flat" and gone[0]["removed"]
@@ -247,9 +267,12 @@ def test_exclusion_refuses_invalid_dates(tmp_path, exclusions_after_undo):
         add_edge_exclusion(tmp_path, "a", "c", "why", date="28/11/2026")
 
 
-def test_every_re_adjustment_leaves_out_what_the_adjustment_in_use_left_out(project, tmp_path, monkeypatch):
+def test_readjust_keeps_current_exclusions(project, tmp_path, monkeypatch):
     """The faces' re-adjustment, the report's leave-one-sticker-out and compare-centres' cones + edges
-    adjustment take the overlaps the adjustment in use left out (here one left out for that run only)."""
+    adjustment take the overlaps the adjustment in use left out (here one left out for that run only).
+
+    Every re adjustment leaves out what the adjustment in use left out.
+    """
     import importlib
 
     from cloudet.register.centres import _cones_edges

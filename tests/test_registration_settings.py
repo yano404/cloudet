@@ -44,7 +44,8 @@ def test_registration_settings_round_trip(tmp_path):
     assert read_project_json(tmp_path / "settings.json")["registration"]["icp_shared_sigma_mm"] == 0.02
 
 
-def test_legacy_error_settings_keep_their_numbers_by_role(tmp_path):
+def test_old_sigmas_keep_their_roles(tmp_path):
+    """Legacy error settings keep their numbers by role."""
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"registration": {
         "long_sigma_mm": 0.08, "block_mm": 120.0, "face_gap_block_mm": 90.0,
@@ -61,7 +62,8 @@ def test_legacy_error_settings_keep_their_numbers_by_role(tmp_path):
 
 
 @pytest.mark.parametrize("held", [True, False])
-def test_the_old_hold_sticker_sigma_setting_holds_both_parts(tmp_path, held):
+def test_old_sticker_hold_fixes_both_terms(tmp_path, held):
+    """The old hold sticker sigma setting holds both parts."""
     (tmp_path / "settings.json").write_text(json.dumps({"version": 1, "registration": {"hold_sticker_sigma": held}}))
     warned = []
     r = load_settings(tmp_path, warn=warned.append).registration

@@ -11,7 +11,8 @@ from register_view_testbed import window
 
 
 @pytest.mark.rendering
-def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(qtbot, window, qapp):
+def test_controls_fit_or_scroll(qtbot, window, qapp):
+    """Register settings controls fit or scroll at the users window size."""
     from PySide6.QtCore import QPoint, QRect
 
     window.resize(1240, 700)
@@ -34,7 +35,8 @@ def test_register_settings_controls_fit_or_scroll_at_the_users_window_size(qtbot
         QRect(settings.apply_btn.mapTo(settings.page, QPoint()), settings.apply_btn.size()))
 
 
-def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch, tmp_path):
+def test_apply_reports_each_changed_value(monkeypatch, tmp_path):
+    """Register apply reports one actual effect per changed value."""
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -94,7 +96,8 @@ def test_register_apply_reports_one_actual_effect_per_changed_value(monkeypatch,
 
 
 @pytest.mark.rendering
-def test_review_spread_setting_updates_the_current_face(qtbot, window, qapp):
+def test_spread_change_refreshes_review(qtbot, window, qapp):
+    """Review spread setting updates the current face."""
     import numpy as np
 
     from cloudet.data.settings import load_settings

@@ -51,7 +51,8 @@ def _two_scan_pose(*, corr: float = 0.8, sigma_t: float = 0.1, seed: int = 0) ->
     )
 
 
-def test_plane_fit_variance_delta_does_not_shrink():
+def test_plane_variance_delta_stays():
+    """Plane fit variance delta does not shrink."""
     assert plane_fit_variance(1, face_sigma_mm=0.05, sigma_point_mm=0.0) == pytest.approx(0.05**2)
     assert plane_fit_variance(10_000, face_sigma_mm=0.05, sigma_point_mm=0.0) == pytest.approx(0.05**2)
     v_small = plane_fit_variance(10, face_sigma_mm=0.0, sigma_point_mm=0.1)
@@ -94,7 +95,8 @@ def test_same_scan_pose_contribution_cancels():
     assert gap2.var_mm2 == pytest.approx(0.05)
 
 
-def test_dropping_cross_terms_changes_uncertainty():
+def test_cross_terms_change_uncertainty():
+    """Dropping cross terms changes uncertainty."""
     pose = _two_scan_pose(corr=0.9, sigma_t=0.15)
     n = np.array([0.0, 0.0, 1.0])
     # Same physical plane seen in two scans (centers differ only by the known T).
@@ -108,7 +110,8 @@ def test_dropping_cross_terms_changes_uncertainty():
     assert with_cross.var_pose_mm2 < no_cross.var_pose_mm2
 
 
-def test_gap_pose_variance_matches_monte_carlo():
+def test_gap_variance_matches_sampling():
+    """Gap pose variance matches monte carlo."""
     pose = _two_scan_pose(corr=0.6, sigma_t=0.12, seed=1)
     n = np.array([0.0, 0.0, 1.0])
     ca_exp = np.array([30.0, -10.0, 1.0])

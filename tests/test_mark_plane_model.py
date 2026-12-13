@@ -20,7 +20,8 @@ def test_plane_is_deeply_immutable():
         region.fit["plane"].pop("d")
 
 
-def test_freeze_keeps_identity_of_frozen_parts():
+def test_freeze_reuses_frozen_parts():
+    """Freeze keeps identity of frozen parts."""
     region = plane_region(0, fit=fit_record())
     fit = {**region.fit, "circles": [{"circle_index": 0}]}
     another = PlaneRegion(id=0, name="p0", indices=region.indices, fit=fit)
@@ -83,11 +84,13 @@ def model_after_reopening_edited_scan():
     return model
 
 
-def test_unsaved_name_survives_reopening_a_scan(model_after_reopening_edited_scan):
+def test_reopen_keeps_unsaved_name(model_after_reopening_edited_scan):
+    """Unsaved name survives reopening a scan."""
     assert model_after_reopening_edited_scan.plane(0).name == "edited"
 
 
-def test_changing_scan_keeps_only_the_edited_scan_dirty(model_after_reopening_edited_scan):
+def test_scan_switch_keeps_dirty_scope(model_after_reopening_edited_scan):
+    """Changing scan keeps only the edited scan dirty."""
     model = model_after_reopening_edited_scan
     assert model.is_dirty("a") and not model.is_dirty("b")
 
@@ -102,18 +105,21 @@ def reopened_empty_scan():
     return model, repository
 
 
-def test_deleting_all_groups_survives_reopening(reopened_empty_scan):
+def test_reopen_keeps_empty_document(reopened_empty_scan):
+    """Deleting all groups survives reopening."""
     model, _ = reopened_empty_scan
     assert model.planes() == ()
     assert model.active_plane_id is None
 
 
-def test_deleting_all_groups_is_an_unsaved_change(reopened_empty_scan):
+def test_deleting_all_groups_sets_dirty(reopened_empty_scan):
+    """Deleting all groups is an unsaved change."""
     model, _ = reopened_empty_scan
     assert model.dirty_sids() == ["a"]
 
 
-def test_reopening_a_scan_with_edits_keeps_its_memory_copy(reopened_empty_scan):
+def test_reopen_reuses_edited_document(reopened_empty_scan):
+    """Reopening a scan with edits keeps its memory copy."""
     model, repository = reopened_empty_scan
     before = repository.n_loads
     model.open_scan("b")
@@ -132,7 +138,8 @@ def reopened_scan_with_a_selection():
     return model
 
 
-def test_reopening_restores_the_selected_plane(reopened_scan_with_a_selection):
+def test_reopen_restores_selection(reopened_scan_with_a_selection):
+    """Reopening restores the selected plane."""
     view = reopened_scan_with_a_selection.view()
     assert (view.active_plane_id, view.focus) == (1, "plane")
 
@@ -141,7 +148,8 @@ def test_reopening_restores_group_visibility(reopened_scan_with_a_selection):
     assert reopened_scan_with_a_selection.view().hidden == {0}
 
 
-def test_changing_the_view_does_not_edit_the_scan(reopened_scan_with_a_selection):
+def test_view_change_does_not_mark_dirty(reopened_scan_with_a_selection):
+    """Changing the view does not edit the scan."""
     assert not reopened_scan_with_a_selection.is_dirty("a")
 
 
@@ -163,11 +171,13 @@ def model_after_deleting_active_plane():
     return m
 
 
-def test_deleting_the_active_group_selects_the_first_remaining(model_after_deleting_active_plane):
+def test_deleting_active_selects_first(model_after_deleting_active_plane):
+    """Deleting the active group selects the first remaining."""
     assert model_after_deleting_active_plane.active_plane_id == 0
 
 
-def test_deleting_the_active_group_discards_plane_focus(model_after_deleting_active_plane):
+def test_deleting_active_clears_plane_focus(model_after_deleting_active_plane):
+    """Deleting the active group discards plane focus."""
     assert model_after_deleting_active_plane.view().focus == "plane"
 
 
@@ -195,7 +205,8 @@ def test_selecting_plane_clears_circle_focus():
     ("select", (0, "face"), {}, ValueError),
     ("update_plane", (0,), {"id": 7}, TypeError),
 ])
-def test_invalid_commands_leave_the_model_unchanged(method, args, kwargs, error):
+def test_invalid_command_keeps_state(method, args, kwargs, error):
+    """Invalid commands leave the model unchanged."""
     model, _ = plane_model(a=[plane_region(0)])
     model.open_scan("a")
     before = model.doc()
@@ -214,19 +225,22 @@ def model_with_two_edits():
     return model
 
 
-def test_discarding_a_closed_scan_releases_its_document(model_with_two_edits):
+def test_discard_releases_closed_document(model_with_two_edits):
+    """Discarding a closed scan releases its document."""
     model = model_with_two_edits
     model.discard("b")
     assert not model.is_loaded("b")
 
 
-def test_discarding_the_open_scan_restores_its_original_groups(model_with_two_edits):
+def test_discard_restores_open_planes(model_with_two_edits):
+    """Discarding the open scan restores its original groups."""
     model = model_with_two_edits
     model.discard()
     assert model.is_loaded("a") and model.plane(0).name == "p0"
 
 
-def test_discarding_both_scans_clears_the_dirty_list(model_with_two_edits):
+def test_discard_all_clears_dirty_scans(model_with_two_edits):
+    """Discarding both scans clears the dirty list."""
     model = model_with_two_edits
     model.discard("b")
     model.discard()
@@ -250,7 +264,8 @@ def test_queries_on_unread_scan_do_not_adopt():
     assert m.dirty_sids() == []
 
 
-def test_summaries_follow_edits_of_loaded_scans():
+def test_summaries_follow_loaded_edits():
+    """Summaries follow edits of loaded scans."""
     m, _ = plane_model(a=[plane_region(0, fit=fit_record(1, 2))])
     m.open_scan("a")
     m.update_plane(0, name="renamed")

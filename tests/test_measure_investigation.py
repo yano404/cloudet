@@ -31,14 +31,16 @@ def _with_register_reason(result_file, version):
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_saved_reason_resolves_to_the_same_investigation(result_file, tmp_path, version):
+def test_saved_reason_resolves_investigation(result_file, tmp_path, version):
+    """Saved reason resolves to the same investigation."""
     _with_register_reason(result_file, version)
     source, = review_sources(load_active_survey(tmp_path), "front")
 
     assert source.investigation is Investigation.REGISTER
 
 
-def test_reading_v1_leaves_the_saved_bytes_in_place(result_file, tmp_path):
+def test_reading_v1_keeps_bytes(result_file, tmp_path):
+    """Reading v1 leaves the saved bytes in place."""
     original = _with_register_reason(result_file, 1)
     record = load_active_survey(tmp_path)
 
@@ -46,21 +48,24 @@ def test_reading_v1_leaves_the_saved_bytes_in_place(result_file, tmp_path):
     assert result_file.read_bytes() == original
 
 
-def test_saving_v2_retains_the_previous_v1_record(result_file, tmp_path):
+def test_saving_v2_retains_v1(result_file, tmp_path):
+    """Saving v2 retains the previous v1 record."""
     original = _with_register_reason(result_file, 1)
     run_survey(tmp_path)
 
     assert result_file.with_suffix(".v1.bak.json").read_bytes() == original
 
 
-def test_new_results_store_the_reason_without_the_wording(result_file):
+def test_results_store_reason_code(result_file):
+    """New results store the reason without the wording."""
     document = json.loads(result_file.read_bytes())
     source, = document["body"]["comparisons"]["front"]
 
     assert (document["version"], source["investigation"], "advice" in source) == (2, "one_source", False)
 
 
-def test_v1_reason_does_not_depend_on_current_wording(result_file, tmp_path, monkeypatch):
+def test_v1_reason_survives_wording_change(result_file, tmp_path, monkeypatch):
+    """V1 reason does not depend on current wording."""
     _with_register_reason(result_file, 1)
     monkeypatch.setattr(Investigation, "message", lambda reason, scan=None: "Revised wording")
 

@@ -90,7 +90,8 @@ def compared_alternatives(comparison_window, qtbot, saved_alternatives):
 
 
 @pytest.mark.rendering
-def test_saving_alternatives_keeps_the_active_solution(adjusted, qtbot):
+def test_saving_alternative_keeps_active(adjusted, qtbot):
+    """Saving alternatives keeps the active solution."""
     window = adjusted
     active = transforms_path(window.project_state.view.root)
     before = active.read_bytes()
@@ -106,7 +107,8 @@ def test_saving_alternatives_keeps_the_active_solution(adjusted, qtbot):
 
 
 @pytest.mark.rendering
-def test_list_describes_alternative_solutions(comparison_window, saved_alternatives):
+def test_list_describes_alternatives(comparison_window, saved_alternatives):
+    """List describes alternative solutions."""
     saved = saved_alternatives
     root = comparison_window.project_state.view.root
     records = {record.id: record for record in load_solutions(root)}
@@ -128,7 +130,8 @@ def test_list_describes_alternative_solutions(comparison_window, saved_alternati
 
 
 @pytest.mark.rendering
-def test_moved_scans_show_the_components_in_the_reference_frame(compared_alternatives):
+def test_components_use_reference_frame(compared_alternatives):
+    """Moved scans show the components in the reference frame."""
     _assert_comparison_table(compared_alternatives)
 
 
@@ -147,13 +150,15 @@ def test_weights_identify_their_solutions(compared_alternatives):
 
 
 @pytest.mark.rendering
-def test_comparison_marks_select_a_scan_without_uploading_points(comparison_window, qtbot, compared_alternatives):
+def test_mark_pick_reuses_point_cloud(comparison_window, qtbot, compared_alternatives):
+    """Comparison marks select a scan without uploading points."""
     compare = compared_alternatives
     _inspect_comparison_marks(comparison_window, qtbot, compare, compare.moved)
 
 
 @pytest.mark.rendering
-def test_aligning_by_the_fixed_scan_keeps_the_selected_scan(comparison_window, compared_alternatives):
+def test_fixed_alignment_keeps_selected_scan(comparison_window, compared_alternatives):
+    """Aligning by the fixed scan keeps the selected scan."""
     compare = compared_alternatives
     other_scan = compare.moved.item(1, 0).data(Qt.UserRole)
     compare.picked(other_scan)
@@ -166,7 +171,8 @@ def test_aligning_by_the_fixed_scan_keeps_the_selected_scan(comparison_window, c
 
 
 @pytest.mark.rendering
-def test_comparison_marks_results_from_another_pair_as_stale(comparison_window, saved_alternatives, compared_alternatives):
+def test_old_pair_results_are_stale(comparison_window, saved_alternatives, compared_alternatives):
+    """Comparison marks results from another pair as stale."""
     panes = comparison_window.register_panes
     saved = saved_alternatives
     compared_alternatives.align.setCurrentText("the fixed scan")
@@ -182,7 +188,8 @@ def test_comparison_marks_results_from_another_pair_as_stale(comparison_window, 
 
 
 @pytest.mark.rendering
-def test_comparison_scan_changes_leave_the_positions_scene_alone(comparison_window, saved_alternatives, compared_alternatives):
+def test_scan_selection_keeps_other_scene(comparison_window, saved_alternatives, compared_alternatives):
+    """Comparison scan changes leave the positions scene alone."""
     window = comparison_window
     panes = window.register_panes
     saved = saved_alternatives
@@ -205,7 +212,8 @@ def test_comparison_scan_changes_leave_the_positions_scene_alone(comparison_wind
 
 
 @pytest.mark.rendering
-def test_choosing_a_solution_for_measure_saves_the_previous_one(comparison_window, saved_alternatives, qtbot):
+def test_switch_preserves_previous_solution(comparison_window, saved_alternatives, qtbot):
+    """Choosing a solution for measure saves the previous one."""
     window = comparison_window
     root = window.project_state.view.root
     saved = saved_alternatives
@@ -230,7 +238,8 @@ def test_choosing_a_solution_for_measure_saves_the_previous_one(comparison_windo
 
 
 @pytest.mark.rendering
-def test_one_selected_solution_is_compared_with_the_active_one(comparison_window, saved_alternatives, qtbot):
+def test_single_selection_compares_active(comparison_window, saved_alternatives, qtbot):
+    """One selected solution is compared with the active one."""
     saved = saved_alternatives
     solutions = comparison_window.register_panes.solutions_tab
     comparison_window.register_panes.tabs.setCurrentWidget(solutions.page)

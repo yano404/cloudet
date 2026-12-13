@@ -107,7 +107,8 @@ def _uncertainties(assembled):
             list(assembled.planes.items()) + list(assembled.lines.items()) + list(assembled.points.items())}
 
 
-def test_assembly_values_follow_the_existing_recipe():
+def test_values_follow_existing_recipe():
+    """Assembly values follow the existing recipe."""
     measured, recipe = _assembly_input(), _recipe()
     actual = build_survey(measured, recipe)
     fixture = Path(__file__).with_name("fixtures") / "survey_construction.json"
@@ -119,7 +120,8 @@ def test_assembly_values_follow_the_existing_recipe():
         np.testing.assert_allclose(observed[name], expected[name], atol=1e-9, rtol=0, err_msg=name)
 
 
-def test_assembly_covariance_matches_central_differences():
+def test_covariance_matches_differences():
+    """Assembly covariance matches central differences."""
     measured, recipe = _assembly_input(), _recipe()
     actual = _uncertainties(build_survey(measured, recipe))
     step = 1e-6
@@ -135,7 +137,8 @@ def test_assembly_covariance_matches_central_differences():
         np.testing.assert_allclose(propagated, reference, rtol=1e-6, atol=1e-9, err_msg=name)
 
 
-def test_shared_translation_cancels_in_a_distance():
+def test_shared_translation_cancels_distance():
+    """Shared translation cancels in a distance."""
     measured = _measured([
         ("left", [1., 0., 0.], [5., 0., 0.]),
         ("right", [1., 0., 0.], [25., 0., 0.]),
@@ -152,7 +155,8 @@ def test_shared_translation_cancels_in_a_distance():
     assert measured_distance["uncertainty"]["connection"]["sigma"][0] < 1e-10
 
 
-def test_build_reports_missing_opposite_faces(tmp_path, capsys):
+def test_build_names_missing_opposite_faces(tmp_path, capsys):
+    """Build reports missing opposite faces."""
     cloud = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
     write_ply_xyz(tmp_path / "scan.ply", cloud)
     save_scans(tmp_path, ScanSet([Scan("scan", "scan.ply")]))
@@ -164,7 +168,8 @@ def test_build_reports_missing_opposite_faces(tmp_path, capsys):
     assert "Box: cannot compute center and sizes" in capsys.readouterr().out
 
 
-def test_numeric_recipe_operands_reach_the_derivative_as_numbers():
+def test_derivative_gets_numeric_operands():
+    """Numeric recipe operands reach the derivative as numbers."""
     measured = _assembly_input()
     recipe = {
         "faces": {"a": {"face_id": "a"}},
@@ -177,7 +182,8 @@ def test_numeric_recipe_operands_reach_the_derivative_as_numbers():
 
 
 
-def test_unexpected_geometry_error_is_propagated(monkeypatch):
+def test_unexpected_geometry_error_escapes(monkeypatch):
+    """Unexpected geometry error is propagated."""
     def broken(*args, **kwargs):
         raise ValueError("calculation failed unexpectedly")
 
@@ -188,7 +194,8 @@ def test_unexpected_geometry_error_is_propagated(monkeypatch):
 
 
 
-def test_unexpected_measurement_derivative_error_is_propagated(monkeypatch):
+def test_unexpected_derivative_error_escapes(monkeypatch):
+    """Unexpected measurement derivative error is propagated."""
     def broken(*args, **kwargs):
         raise ValueError("derivative failed unexpectedly")
 

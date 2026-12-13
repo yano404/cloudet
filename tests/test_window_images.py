@@ -27,8 +27,11 @@ def read_manifest(path):
     return {row["scene"]: row for line in path.read_text().splitlines() if (row := json.loads(line))}
 
 
-def test_offscreen_images_match_the_observed_variation():
-    """WN-014"""
+def test_images_match_observed_variation():
+    """WN-014
+
+    Offscreen images match the observed variation.
+    """
     reference_path = os.environ.get("PYTEST_REFERENCE_IMAGES")
     candidate_path = os.environ.get("PYTEST_CANDIDATE_IMAGES")
     if reference_path is None or candidate_path is None:

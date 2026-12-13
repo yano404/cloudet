@@ -54,7 +54,8 @@ def migrated_recipe():
     })
 
 
-def test_recipe_migration_renames_construction_operands(migrated_recipe):
+def test_recipe_renames_geometry_operands(migrated_recipe):
+    """Recipe migration renames construction operands."""
     offset, intersection, normal = migrated_recipe["construct"]
     assert migrated_recipe["version"] == RECIPE_VERSION
     assert offset["plane"] == "wall"
@@ -66,7 +67,8 @@ def test_recipe_migration_renames_construction_operands(migrated_recipe):
     assert normal["destination_plane"] == "in"
 
 
-def test_recipe_migration_renames_measurement_operands(migrated_recipe):
+def test_recipe_renames_measurement_operands(migrated_recipe):
+    """Recipe migration renames measurement operands."""
     distance, angle = migrated_recipe["measures"]
     assert distance["point_a"] == "p0"
     assert angle["plane_a"] == "wall"
@@ -86,7 +88,8 @@ def migrated_geometry():
     })
 
 
-def test_geometry_migration_updates_plane_record(migrated_geometry):
+def test_geometry_updates_plane_record(migrated_geometry):
+    """Geometry migration updates plane record."""
     wall = migrated_geometry["planes"]["wall"]
     assert wall["normal"] == [0.0, 0.0, 1.0]
     assert wall["d"] == 0.0
@@ -95,7 +98,8 @@ def test_geometry_migration_updates_plane_record(migrated_geometry):
     assert "of" not in wall
 
 
-def test_geometry_migration_updates_recipe_echo(migrated_geometry):
+def test_geometry_updates_recipe_echo(migrated_geometry):
+    """Geometry migration updates recipe echo."""
     assert migrated_geometry["recipe"]["echo"]["construct"][0]["plane"] == "wall"
 
 
@@ -137,13 +141,15 @@ def older_project(tmp_path):
     return tmp_path, group
 
 
-def test_project_dry_run_lists_changes_without_writing(older_project):
+def test_project_dry_run_lists_changes(older_project):
+    """Project dry run lists changes without writing."""
     root, group = older_project
     assert len(migrate_project(root, dry_run=True)) == 3
     assert read_project_json(group)["fit"]["planes"][0]["abcd"]
 
 
-def test_cli_dry_run_leaves_project_unchanged(older_project):
+def test_cli_dry_run_does_not_write(older_project):
+    """Cli dry run leaves project unchanged."""
     root, group = older_project
     assert main(["migrate", str(root), "--dry-run"]) == 0
     assert "abcd" in read_project_json(group)["fit"]["planes"][0]

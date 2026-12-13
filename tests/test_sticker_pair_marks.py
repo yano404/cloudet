@@ -7,7 +7,8 @@ from cloudet.gui.register.sticker_pair_scene import LINK_COLOUR, LONG_LINK_COLOU
 from cloudet.register.match_layout import MatchLayout, PairSegment
 
 
-def test_only_distances_above_one_millimetre_are_red():
+def test_red_only_above_one_mm():
+    """Only distances above one millimetre are red."""
     photo = {name: np.zeros(3) for name in ("below", "at", "above")}
     stickers = {name: np.array([distance, 0., 0.])
                 for name, distance in (("below", 0.99), ("at", 1.), ("above", 1.01))}

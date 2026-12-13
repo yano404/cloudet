@@ -25,7 +25,8 @@ def catalog(tmp_path):
     return tmp_path
 
 
-def test_earlier_group_resolves_only_to_an_exact_object(catalog):
+def test_old_group_matches_exact_object(catalog):
+    """Earlier group resolves only to an exact object."""
     write_json_atomic(catalog / "settings.json", {"registration": {"photogrammetry_exclude": "ZBOX"}})
 
     settings = load_settings(catalog)
@@ -33,7 +34,8 @@ def test_earlier_group_resolves_only_to_an_exact_object(catalog):
     assert set(excluded_photo_points(catalog, settings.registration.photogrammetry_exclude)) == {"ZBOXL11", "ZBOXR22"}
 
 
-def test_unmapped_group_leaves_its_points_enabled(catalog):
+def test_unmatched_group_keeps_points(catalog):
+    """Unmapped group leaves its points enabled."""
     write_json_atomic(catalog / "settings.json", {"registration": {"photogrammetry_exclude": "ZRAIL"}})
     warnings = []
 
@@ -44,7 +46,8 @@ def test_unmapped_group_leaves_its_points_enabled(catalog):
     assert any("ZRAIL" in warning for warning in warnings)
 
 
-def test_loading_an_earlier_setting_is_read_only(catalog):
+def test_reading_old_setting_is_read_only(catalog):
+    """Loading an earlier setting is read only."""
     path = catalog / "settings.json"
     write_json_atomic(path, {"registration": {"photogrammetry_exclude": "ZBOX,ZRAIL"}})
     before = path.read_bytes()
@@ -54,7 +57,8 @@ def test_loading_an_earlier_setting_is_read_only(catalog):
     assert path.read_bytes() == before
 
 
-def test_saved_ids_stay_selected_after_an_object_rename(catalog):
+def test_rename_keeps_excluded_id(catalog):
+    """Saved ids stay selected after an object rename."""
     write_json_atomic(catalog / "settings.json", {"registration": {"photogrammetry_exclude": "ZBOX"}})
     save_settings(catalog, load_settings(catalog))
     save_objects(catalog, Objects([Obj("box", "Housing", faces=[Face("side", "Side", photo=("ZBOXL11",))])]))
@@ -70,7 +74,8 @@ def test_a_missing_cli_object_is_refused(catalog, capsys):
     assert "No object named 'Housing'" in capsys.readouterr().err
 
 
-def test_a_change_in_membership_invalidates_the_observation_snapshot(catalog):
+def test_membership_invalidates_inputs(catalog):
+    """A change in membership invalidates the observation snapshot."""
     with capture_reads(include_missing=True) as records:
         excluded_photo_points(catalog, ("box",))
     snapshot = InputSnapshot(catalog, records)

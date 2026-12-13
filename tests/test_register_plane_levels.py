@@ -19,14 +19,16 @@ def proposal_with_a_linear_level():
     return propose_levels("RAIL_L", names, np.array(points))
 
 
-def test_linear_level_has_no_plane_statistics(proposal_with_a_linear_level):
+def test_line_has_no_plane_statistics(proposal_with_a_linear_level):
+    """Linear level has no plane statistics."""
     proposal = proposal_with_a_linear_level
     line = next(level for level in proposal["levels"] if level["n"] == 5)
     assert line["line"] and line["angle_deg"] is None and line["flatness_mm"] is None
     assert [f"ZRAILL2{index}" for index in range(1, 6)] in proposal["levels_without_plane"]
 
 
-def test_linear_level_does_not_count_against_parallelism(proposal_with_a_linear_level):
+def test_line_does_not_affect_parallelism(proposal_with_a_linear_level):
+    """Linear level does not count against parallelism."""
     assert proposal_with_a_linear_level["parallel"]
 
 
@@ -40,7 +42,8 @@ def levels_with_a_moved_photo_point(tmp_path):
     return edit_objects(tmp_path, "move photo", "ZBOXL11", "BOX_U", at="t1")
 
 
-def test_moving_a_photo_point_records_the_change(levels_with_a_moved_photo_point):
+def test_moving_point_records_change(levels_with_a_moved_photo_point):
+    """Moving a photo point records the change."""
     objects = levels_with_a_moved_photo_point
     assert "ZBOXL11" in objects.face("BOX_U").photo and "ZBOXL11" not in objects.face("BOX_L").photo
     assert objects.edits[-1] == {"at": "t1", "op": "move photogrammetry point", "target": "ZBOXL11",
@@ -54,7 +57,8 @@ def applied_split(tmp_path, levels_with_a_moved_photo_point):
     return edit_objects(tmp_path, "apply split", "BL1_D", at="t2")
 
 
-def test_applying_a_split_records_its_two_parts(applied_split):
+def test_split_records_both_parts(applied_split):
+    """Applying a split records its two parts."""
     parts = [face.id for face in applied_split.object("BL1").faces if face.made.get("of") == "BL1_D"]
     assert len(parts) == 2 and applied_split.proposals[0]["status"] == "applied"
 
@@ -87,7 +91,8 @@ def test_a_rejected_split_cannot_be_applied(tmp_path, rejected_split):
         edit_objects(tmp_path, "apply split", "BL1_D")
 
 
-def test_reloading_keeps_the_history_of_level_edits(tmp_path, rejected_split):
+def test_reload_keeps_level_history(tmp_path, rejected_split):
+    """Reloading keeps the history of level edits."""
     from cloudet.register.object_edits import edit_objects
 
     edit_objects(tmp_path, "new object", "chamber", "Chamber", at="t5")
@@ -99,7 +104,8 @@ def test_reloading_keeps_the_history_of_level_edits(tmp_path, rejected_split):
     assert loaded.face("BOX_U").name == "BOX upstream" and loaded.object("chamber").name == "Chamber"
 
 
-def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
+def test_changed_parts_block_split_undo(tmp_path):
+    """A split cannot be undone once its parts were changed."""
     objs = sample_objects(named_photo_points())
     part, _ = objs.apply_proposal("BL1_D")
     objs.move_photo(part.photo[0], "BOX_L")
@@ -107,13 +113,15 @@ def test_a_split_cannot_be_undone_once_its_parts_were_changed(tmp_path):
         objs.undo_split("BL1_D")
 
 
-def test_moving_a_photo_point_invalidates_the_proposed_split():
+def test_moving_photo_invalidates_split():
+    """Moving a photo point invalidates the proposed split."""
     objects = sample_objects(named_photo_points())
     objects.move_photo("ZBL1D11", "BOX_U")
     assert objects.proposals[0]["status"].startswith("stale") and objects.proposal("BL1_D") is None
 
 
-def test_undo_records_the_current_state_of_the_split_parts():
+def test_undo_records_current_split_parts():
+    """Undo records the current state of the split parts."""
     objects = sample_objects(named_photo_points())
     parts = objects.apply_proposal("BL1_D", names=["lower", "upper"])
     objects.add_object("other")
@@ -127,7 +135,8 @@ def test_undo_records_the_current_state_of_the_split_parts():
     assert [face["name"] for face in before] == ["lower plate", "upper"] and all(face["photo"] for face in before)
 
 
-def test_default_level_spacing_preserves_the_existing_split():
+def test_default_spacing_keeps_split():
+    """Default level spacing preserves the existing split."""
     from dataclasses import replace
 
     from cloudet.data.rules import RuleValues
@@ -142,7 +151,8 @@ def test_default_level_spacing_preserves_the_existing_split():
     assert propose_levels("D", names, xyz, values=replace(RuleValues(), step_gap_mm=1000)) is None
 
 
-def test_level_names_use_only_the_projects_rules():
+def test_level_names_use_project_rules():
+    """Level names use only the projects rules."""
     from cloudet.data.object_faces import Face
     from cloudet.data.objects import Objects
     from cloudet.register.plane_levels import level_proposals
@@ -160,7 +170,8 @@ def test_level_names_use_only_the_projects_rules():
     assert "follows_name_rules" not in level_proposals(objects, sample, RuleValues(), name_rules=wrong_alias)["D"]
 
 
-def test_a_line_cannot_set_the_reference_for_proposed_levels():
+def test_line_cannot_be_reference_level():
+    """A line cannot set the reference for proposed levels."""
     line = [(x, 0, 0) for x in (-100, -50, 0, 50, 100)]
     plane = [(x, y, 13) for x in (-50, 50) for y in (-15, 15)]
     points = line + plane

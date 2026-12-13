@@ -17,7 +17,8 @@ from support import read_project_json
 from overlap_testbed import OVERLAP_SETTINGS, TRUE_POSES, overlapping_walls, project
 
 
-def test_computing_overlaps_prepares_review_points(project):
+def test_compute_prepares_review_points(project):
+    """Computing overlaps prepares review points."""
     from cloudet.data.block_cache import has_source_blocks
 
     root, edges = project
@@ -52,14 +53,16 @@ def test_adjustment_recovers_the_scan_poses(adjusted_overlaps):
         assert errors.max() < 0.02, scan
 
 
-def test_saved_transforms_match_the_adjustment(adjusted_overlaps):
+def test_saved_transforms_match_adjustment(adjusted_overlaps):
+    """Saved transforms match the adjustment."""
     root, _, result = adjusted_overlaps
     saved = load_transforms(root)
     for scan in TRUE_POSES:
         np.testing.assert_allclose(saved[scan], result.adjustment.transforms[scan], atol=1e-8)
 
 
-def test_saved_adjustment_records_its_overlap_inputs(adjusted_overlaps):
+def test_adjustment_records_overlap_inputs(adjusted_overlaps):
+    """Saved adjustment records its overlap inputs."""
     root, overlaps, _ = adjusted_overlaps
     document = read_project_json(transforms_path(root))
     assert document["params"]["icp_block_mm"] == 50.0
@@ -74,7 +77,8 @@ def test_saved_covariance_covers_free_scans(adjusted_overlaps):
         assert covariance["covariance"].shape[0] >= 12
 
 
-def test_cached_edges_are_reused_until_a_cloud_or_icp_setting_changes(project, monkeypatch):
+def test_cache_validates_its_inputs(project, monkeypatch):
+    """Cached edges are reused until a cloud or icp setting changes."""
     from dataclasses import replace
 
     root, _ = project
@@ -111,8 +115,11 @@ def test_cached_edges_are_reused_until_a_cloud_or_icp_setting_changes(project, m
     assert len(calls) == 8
 
 
-def test_os_files_in_the_registration_folders_change_nothing(project, tmp_path):
-    """exFAT on macOS: ._<name> beside every file, .DS_Store in every folder."""
+def test_registration_ignores_junk_files(project, tmp_path):
+    """exFAT on macOS: ._<name> beside every file, .DS_Store in every folder.
+
+    Os files in the registration folders change nothing.
+    """
     import shutil
 
     from cloudet.data.scans import load_scans
@@ -132,8 +139,11 @@ def test_os_files_in_the_registration_folders_change_nothing(project, tmp_path):
     assert all(ok for ok, _ in res.edge_status.values())
 
 
-def test_moving_a_project_preserves_its_overlaps(project, tmp_path, monkeypatch):
-    """A relocated project keeps its overlaps even when cloud mtimes change."""
+def test_project_move_keeps_overlaps(project, tmp_path, monkeypatch):
+    """A relocated project keeps its overlaps even when cloud mtimes change.
+
+    Moving a project preserves its overlaps.
+    """
     import os
     import shutil
 
@@ -156,8 +166,11 @@ def test_moving_a_project_preserves_its_overlaps(project, tmp_path, monkeypatch)
     assert sorted(moved.records) == sorted(overlaps.records)
 
 
-def test_edges_recorded_with_absolute_paths_still_match_clouds_in_place(project, tmp_path, monkeypatch):
-    """An index written before the identity was by content is reused while its clouds have not moved."""
+def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
+    """An index written before the identity was by content is reused while its clouds have not moved.
+
+    Edges recorded with absolute paths still match clouds in place.
+    """
     import json
     import shutil
 
@@ -190,7 +203,8 @@ def test_edges_recorded_with_absolute_paths_still_match_clouds_in_place(project,
     assert calls  # its edges are computed again
 
 
-def test_overlap_acceptance_rejects_too_few_inliers(project):
+def test_rejects_too_few_inliers(project):
+    """Overlap acceptance rejects too few inliers."""
     from dataclasses import replace
 
     _, overlaps = project
@@ -198,7 +212,8 @@ def test_overlap_acceptance_rejects_too_few_inliers(project):
     assert not accepted and "inliers" in reason
 
 
-def test_adjustment_refuses_scans_unlinked_by_the_block_threshold(project):
+def test_block_threshold_can_unlink_scans(project):
+    """Adjustment refuses scans unlinked by the block threshold."""
     from dataclasses import replace
 
     root, _ = project
@@ -206,7 +221,8 @@ def test_adjustment_refuses_scans_unlinked_by_the_block_threshold(project):
         adjust_project(root, replace(OVERLAP_SETTINGS, min_blocks=10**6), save=False)
 
 
-def test_shared_overlap_noise_increases_the_rotation_uncertainty(project):
+def test_shared_noise_raises_rotation_sigma(project):
+    """Shared overlap noise increases the rotation uncertainty."""
     from dataclasses import replace
 
     root, _ = project
@@ -215,8 +231,11 @@ def test_shared_overlap_noise_increases_the_rotation_uncertainty(project):
     assert with_delta.adjustment.scans["b"].rotation_std_max_rad > no_delta.adjustment.scans["b"].rotation_std_max_rad
 
 
-def test_edges_left_after_a_cancelled_run_are_stale(project, tmp_path):
-    """A cancelled (or failed) compute_edges leaves pairs to compute: the edges are not fresh."""
+def test_cancelled_run_leaves_stale_edges(project, tmp_path):
+    """A cancelled (or failed) compute_edges leaves pairs to compute: the edges are not fresh.
+
+    Edges left after a cancelled run are stale.
+    """
     import shutil
 
     from cloudet.core.plyio import read_ply_xyz

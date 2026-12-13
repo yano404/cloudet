@@ -61,7 +61,8 @@ def overview(qtbot, overview_root):
         yield window
 
 
-def test_shows_the_registered_scans_with_their_markers(overview):
+def test_shows_placed_scans_with_markers(overview):
+    """Shows the registered scans with their markers."""
     scene = overview.placed_view.content
     assert set(overview.placed_view.scans_shown) == {"a", "a_second", "b", "unassigned"}
     glyphs = {(mark.label, mark.symbol) for mark in scene.points}
@@ -76,7 +77,8 @@ def test_overview_clouds_are_opaque(overview):
         assert actor.GetProperty().GetOpacity() == 1.0
 
 
-def test_reloads_display_points_when_the_local_limit_changes(overview_root, qtbot):
+def test_local_limit_reloads_display(overview_root, qtbot):
+    """Reloads display points when the local limit changes."""
     limit = 10_000
     indices = np.arange(limit + 500)
     write_ply_xyz(overview_root / "a.ply", np.column_stack((indices % 110, indices // 110, np.zeros_like(indices))))
@@ -91,7 +93,8 @@ def test_reloads_display_points_when_the_local_limit_changes(overview_root, qtbo
         assert actor.GetMapper().GetInput().GetNumberOfPoints() == limit
 
 
-def test_uses_the_position_colour_for_each_member(overview):
+def test_position_colour_covers_members(overview):
+    """Uses the position colour for each member."""
     positions = overview.register_panes.scans_tab
     positions.tree.setCurrentItem(positions.nodes["position", "datum"])
 
@@ -100,7 +103,8 @@ def test_uses_the_position_colour_for_each_member(overview):
     assert content.uniform_scan_colour == overview.placed_view.colour("a")
 
 
-def test_the_overview_colours_each_scan_separately(overview):
+def test_overview_uses_scan_colours(overview):
+    """The overview colours each scan separately."""
     scene = overview.view3d.scene
     positions = overview.register_panes.scans_tab
 
@@ -125,7 +129,8 @@ def in_camera(view, point):
     return max(abs(x), abs(y), abs(z)) < w
 
 
-def test_fit_includes_a_marker_outside_the_scans(overview):
+def test_fit_includes_outlying_marker(overview):
+    """Fit includes a marker outside the scans."""
     view = overview.view3d
     marker = next(mark for mark in overview.placed_view.content.points if mark.label == "T far")
     assert in_camera(view, marker.position)
@@ -145,7 +150,8 @@ def click_visibility(qtbot, positions, position_id):
     qtbot.mouseClick(tree.viewport(), Qt.LeftButton, pos=indicator.center())
 
 
-def test_unchecking_removes_the_position_geometry(overview, qtbot):
+def test_unchecking_hides_position(overview, qtbot):
+    """Unchecking removes the position geometry."""
     positions = overview.register_panes.scans_tab
     click_visibility(qtbot, positions, "side")
 
@@ -154,7 +160,8 @@ def test_unchecking_removes_the_position_geometry(overview, qtbot):
     assert all(mark.key[1] != "side" for mark in overview.placed_view.content.points)
 
 
-def test_reshowing_a_position_reuses_its_scan_actor(overview, qtbot):
+def test_reshow_reuses_scan_actor(overview, qtbot):
+    """Reshowing a position reuses its scan actor."""
     positions = overview.register_panes.scans_tab
     scene = overview.view3d.scene
     actor, = scene.actors_for("scan", "a")
@@ -168,7 +175,8 @@ def test_reshowing_a_position_reuses_its_scan_actor(overview, qtbot):
     assert current.GetVisibility()
 
 
-def test_leaving_all_positions_releases_hidden_scan_actors(overview, qtbot):
+def test_leaving_overview_releases_actors(overview, qtbot):
+    """Leaving all positions releases hidden scan actors."""
     positions = overview.register_panes.scans_tab
     click_visibility(qtbot, positions, "datum")
     positions.tree.setCurrentItem(positions.nodes["position", "side"])
@@ -176,7 +184,8 @@ def test_leaving_all_positions_releases_hidden_scan_actors(overview, qtbot):
     assert not overview.view3d.scene.actors_for("scan", "a")
 
 
-def test_visibility_keeps_the_camera_position(overview):
+def test_visibility_keeps_camera(overview):
+    """Visibility keeps the camera position."""
     view = overview.view3d
     view.plotter.camera_position = [(315., 210., 160.), (55., 40., 70.), (0., 0., 1.)]
     camera = view.camera_state().position
@@ -185,7 +194,8 @@ def test_visibility_keeps_the_camera_position(overview):
     assert view.camera_state().position == camera
 
 
-def test_reopening_restores_unassigned_visibility(overview_root, qtbot):
+def test_reopen_keeps_unassigned_visibility(overview_root, qtbot):
+    """Reopening restores unassigned visibility."""
     with open_window(qtbot, overview_root) as window:
         positions = select_overview(window, qtbot)
         positions.nodes["position", ""].setCheckState(1, Qt.Unchecked)
@@ -218,7 +228,8 @@ def add_unassigned_cones(root, *, registered):
 
 
 @pytest.mark.parametrize("overview_selected", [True, False], ids=["all", "unassigned"])
-def test_unassigned_cones_follow_their_own_scans(overview_root, qtbot, overview_selected):
+def test_unassigned_cone_follows_scan(overview_root, qtbot, overview_selected):
+    """Unassigned cones follow their own scans."""
     probe, offset = add_unassigned_cones(overview_root, registered=True)
     with open_window(qtbot, overview_root) as window:
         positions = select_overview(window, qtbot)
@@ -229,7 +240,8 @@ def test_unassigned_cones_follow_their_own_scans(overview_root, qtbot, overview_
         np.testing.assert_allclose(marks["Second probe"], probe + offset)
 
 
-def test_reports_the_cone_without_a_saved_pose(overview_root, qtbot):
+def test_reports_cone_without_pose(overview_root, qtbot):
+    """Reports the cone without a saved pose."""
     add_unassigned_cones(overview_root, registered=False)
     with open_window(qtbot, overview_root) as window:
         select_overview(window, qtbot)
@@ -238,7 +250,8 @@ def test_reports_the_cone_without_a_saved_pose(overview_root, qtbot):
         assert "1 without a saved pose" in window.status_message(workspace="register")
 
 
-def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qtbot, monkeypatch):
+def test_initial_fit_tracks_visibility(overview_root, qtbot, monkeypatch):
+    """Initial fit follows visibility changes during loading."""
     from cloudet.gui.common import placed_scans
 
     catalog = load_scans(overview_root)
@@ -273,7 +286,8 @@ def test_initial_fit_follows_visibility_changes_during_loading(overview_root, qt
 
 
 
-def test_initial_fit_includes_markers_from_an_unreadable_scan(overview_root, qtbot):
+def test_fit_keeps_markers_for_failed_cloud(overview_root, qtbot):
+    """Initial fit includes markers from an unreadable scan."""
     catalog = load_scans(overview_root)
     scans = [replace(scan, cloud="missing.ply") if scan.id == "unassigned" else scan for scan in catalog]
     save_scans(overview_root, ScanSet(scans, catalog.positions))
@@ -317,7 +331,8 @@ def test_moved_probe_has_no_scene_mark(moved_probe, qtbot, tab):
         assert all(not point.label.startswith("Imported") for point in window.placed_view.content.points)
 
 
-def test_entered_probe_uses_its_saved_scan_pose_in_objects(moved_probe, qtbot):
+def test_entered_probe_uses_scan_pose(moved_probe, qtbot):
+    """Entered probe uses its saved scan pose in objects."""
     with open_window(qtbot, moved_probe) as window:
         objects = window.register_panes.objects_tab
         window.register_panes.tabs.setCurrentWidget(objects.page)
@@ -328,7 +343,8 @@ def test_entered_probe_uses_its_saved_scan_pose_in_objects(moved_probe, qtbot):
         np.testing.assert_array_equal(mark.position, [39.5, 70.3, 59.75])
 
 
-def test_observations_keep_the_moved_probe_edit_key(moved_probe):
+def test_observations_keep_moved_probe_key(moved_probe):
+    """Observations keep the moved probe edit key."""
     from cloudet.data.settings import RegistrationParams
     from cloudet.gui.register.observation_rows import load_observation_rows
 
@@ -338,7 +354,8 @@ def test_observations_keep_the_moved_probe_edit_key(moved_probe):
     assert probe.scans == "—"
 
 
-def test_adjust_inputs_exclude_the_moved_probe(moved_probe):
+def test_adjust_excludes_moved_probe(moved_probe):
+    """Adjust inputs exclude the moved probe."""
     from cloudet.data.settings import RegistrationParams
     from cloudet.register.adjustment_inputs import adjustment_inputs
 
@@ -347,7 +364,8 @@ def test_adjust_inputs_exclude_the_moved_probe(moved_probe):
     assert {row.marker: row.scan for row in inputs.markers}.get("Imported") is None
 
 
-def test_adjust_inputs_keep_the_entered_probe_scan(moved_probe):
+def test_adjust_keeps_entered_probe_scan(moved_probe):
+    """Adjust inputs keep the entered probe scan."""
     from cloudet.data.settings import RegistrationParams
     from cloudet.register.adjustment_inputs import adjustment_inputs
 
@@ -356,7 +374,8 @@ def test_adjust_inputs_keep_the_entered_probe_scan(moved_probe):
     assert {row.marker: row.scan for row in inputs.markers}["Entered"] == "unassigned"
 
 
-def test_visibility_changes_do_not_read_a_failed_cloud_again(overview_root, qtbot, monkeypatch):
+def test_visibility_does_not_retry_cloud(overview_root, qtbot, monkeypatch):
+    """Visibility changes do not read a failed cloud again."""
     from cloudet.data import scan_projects
 
     catalog = load_scans(overview_root)
@@ -379,7 +398,8 @@ def test_visibility_changes_do_not_read_a_failed_cloud_again(overview_root, qtbo
         assert attempts.count("unassigned") == 1
 
 
-def test_the_omission_reason_for_a_moved_probe(moved_probe, qtbot):
+def test_reports_why_moved_probe_is_omitted(moved_probe, qtbot):
+    """The omission reason for a moved probe."""
     with open_window(qtbot, moved_probe) as window:
         positions = select_overview(window, qtbot)
         positions.tree.setCurrentItem(positions.nodes["position", ""])
@@ -389,7 +409,8 @@ def test_the_omission_reason_for_a_moved_probe(moved_probe, qtbot):
 
 
 
-def test_visibility_changed_during_read_keeps_failed_scan_results(overview_root, qtbot, monkeypatch):
+def test_visibility_keeps_failed_read_result(overview_root, qtbot, monkeypatch):
+    """Visibility changed during read keeps failed scan results."""
     from cloudet.data import scan_projects
 
     catalog = load_scans(overview_root)

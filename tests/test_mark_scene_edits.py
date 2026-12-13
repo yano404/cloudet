@@ -86,7 +86,8 @@ def click_plane(mark, plane, modifiers=Qt.NoModifier):
     QTest.mouseClick(plotter, Qt.LeftButton, modifiers, pos=screen_point(plotter, CENTRES[plane]))
 
 
-def test_shift_click_selects_the_same_rows_in_the_browser(qtbot, mark_scene):
+def test_shift_click_updates_browser_rows(qtbot, mark_scene):
+    """Shift click selects the same rows in the browser."""
     tree = mark_scene.browser.tree
     click_plane(mark_scene, 0)
     wait_for_result(qtbot, lambda: mark_scene.browser.plane_tree.selected_plane_ids() == [0], timeout=5_000)
@@ -98,7 +99,8 @@ def test_shift_click_selects_the_same_rows_in_the_browser(qtbot, mark_scene):
     assert all(tree_row(tree, ("plane", index)).isSelected() for index in (0, 1))
 
 
-def test_show_in_mark_selects_the_requested_plane_on_first_entry(tmp_path, qtbot):
+def test_first_mark_visit_reveals_target(tmp_path, qtbot):
+    """Show in mark selects the requested plane on first entry."""
     count = write_mark_scene(tmp_path)
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("mark")
@@ -115,7 +117,8 @@ def test_show_in_mark_selects_the_requested_plane_on_first_entry(tmp_path, qtbot
         wait_for_result(qtbot, lambda: window.mark_page.browser.plane_tree.selected_plane_ids() == [guide.plane_id])
 
 
-def test_a_tree_selection_previews_the_opening_before_merge(qtbot, mark_scene):
+def test_selection_previews_merge_opening(qtbot, mark_scene):
+    """A tree selection previews the opening before merge."""
     tree = mark_scene.browser.tree
     for index in (0, 1):
         tree_row(tree, ("plane", index)).setSelected(True)
@@ -126,7 +129,8 @@ def test_a_tree_selection_previews_the_opening_before_merge(qtbot, mark_scene):
     assert mark_scene.merge_preview.label.text().endswith("mm apart")
 
 
-def test_unfitted_planes_require_merge_confirmation(qtbot, mark_scene, monkeypatch):
+def test_merge_confirms_unfitted_planes(qtbot, mark_scene, monkeypatch):
+    """Unfitted planes require merge confirmation."""
     window = mark_scene.window()
     model = window.project_state.mark
     model.update_plane(0, fit=None)
@@ -272,13 +276,15 @@ def duplicate_warning(tmp_path, qtbot):
         yield page
 
 
-def test_warning_draws_both_rings_and_their_distance(duplicate_warning):
+def test_warning_marks_both_stickers(duplicate_warning):
+    """Warning draws both rings and their distance."""
     strokes, points, targets = duplicate_warning.duplicate_stickers.scene()
     assert len(targets) == 2 and all(stroke.colour == DUPLICATE_COLOUR for stroke in strokes)
     assert "90 mm" in points[0].label
 
 
-def test_duplicate_warning_can_return_from_measure(qtbot, duplicate_warning):
+def test_warning_opens_mark_from_measure(qtbot, duplicate_warning):
+    """Duplicate warning can return from measure."""
     window = duplicate_warning.window()
     warning, = (button for button in window.statusBar().findChildren(QToolButton)
                 if "stickers named" in button.text())
@@ -349,7 +355,8 @@ def test_a_failed_opening_can_be_retried(qtbot, failed_opening):
     assert "mm apart" in label.text()
 
 
-def test_the_same_sticker_name_warns_only_within_one_scan(tmp_path, qtbot):
+def test_duplicates_warn_within_scan_only(tmp_path, qtbot):
+    """The same sticker name warns only within one scan."""
     count = write_mark_scene(tmp_path)
     scans = ScanSet([Scan("sample", "sample.ply", fixed=True), Scan("other", "sample.ply")])
     save_scans(tmp_path, scans)
@@ -375,7 +382,8 @@ def test_the_same_sticker_name_warns_only_within_one_scan(tmp_path, qtbot):
 
 
 @pytest.mark.parametrize("mark_scene", [(*CENTRES, (0., 72., 13.5))], indirect=True)
-def test_merge_uses_the_replacement_selection_after_a_late_opening(qtbot, mark_scene, monkeypatch):
+def test_late_preview_keeps_latest_selection(qtbot, mark_scene, monkeypatch):
+    """Merge uses the replacement selection after a late opening."""
     from cloudet.gui.mark import merge_preview
 
     calculate = merge_preview.measure_openings

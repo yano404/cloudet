@@ -37,7 +37,8 @@ def measuring(qtbot, project):
         yield window
 
 
-def test_browser_lists_the_recorded_face_sources(measuring):
+def test_browser_lists_saved_sources(measuring):
+    """Browser lists the recorded face sources."""
     tree = measuring.measure_page.browser.tree
     face = tree.topLevelItem(0).child(0)
 
@@ -47,7 +48,8 @@ def test_browser_lists_the_recorded_face_sources(measuring):
     ]
 
 
-def test_pick_destination_follows_the_tree_selection(measuring):
+def test_pick_destination_follows_selection(measuring):
+    """Pick destination follows the tree selection."""
     page = measuring.measure_page
     page.browser.choose_face("base")
 
@@ -63,7 +65,8 @@ def colliding_face_names(project):
     return project
 
 
-def test_pick_remembers_the_selected_identity(qtbot, colliding_face_names):
+def test_pick_keeps_selected_identity(qtbot, colliding_face_names):
+    """Pick remembers the selected identity."""
     with open_window(qtbot, colliding_face_names) as window:
         window.set_workspace("measure")
         page = window.measure_page
@@ -96,7 +99,8 @@ def test_move_uses_chosen_face_id(qtbot, colliding_face_names, monkeypatch, face
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
 
 
-def test_sources_keep_catalogue_order_after_a_round_trip(project, qtbot):
+def test_round_trip_keeps_source_order(project, qtbot):
+    """Sources keep catalogue order after a round trip."""
     from cloudet.register.object_source_edits import move_scan_sources
 
     move_scan_sources(project, "top", "side", source_index=0)
@@ -112,7 +116,8 @@ def test_sources_keep_catalogue_order_after_a_round_trip(project, qtbot):
         ]
 
 
-def test_scan_source_has_the_catalogue_colour(measuring):
+def test_source_uses_catalogue_colour(measuring):
+    """Scan source has the catalogue colour."""
     from cloudet.measure.source_identity import SourceIdentity
 
     browser = measuring.measure_page.browser
@@ -122,7 +127,8 @@ def test_scan_source_has_the_catalogue_colour(measuring):
     assert pixmap.pixelColor(5, 5).name() == measuring.placed_view.colour("a")
 
 
-def test_opening_measure_leaves_project_files_untouched(qtbot, project):
+def test_open_does_not_write_project(qtbot, project):
+    """Opening measure leaves project files untouched."""
     def versions():
         return {entry.relative_to(project): entry.stat().st_mtime_ns
                 for entry in project.rglob("*") if entry.is_file()}
@@ -192,7 +198,8 @@ def test_leaving_discards_an_object_listing(project, qtbot, monkeypatch):
         assert ("face", "top") not in page.browser.items
 
 
-def test_unreadable_pick_keeps_the_browser_notice(project, qtbot):
+def test_unreadable_pick_keeps_notice(project, qtbot):
+    """Unreadable pick keeps the browser notice."""
     from cloudet.data.object_storage import objects_path
 
     pick, = objects_path(project).parent.joinpath("picks").glob("*.npy")
@@ -208,7 +215,8 @@ def test_unreadable_pick_keeps_the_browser_notice(project, qtbot):
             " is not the one objects.json was written with")
 
 
-def test_a_return_to_measure_checks_attachments_again(project, qtbot, monkeypatch):
+def test_return_rechecks_attachments(project, qtbot, monkeypatch):
+    """A return to measure checks attachments again."""
     from cloudet.gui.measure import catalogue_loading
 
     validate = catalogue_loading.validate_object_attachments
@@ -234,7 +242,8 @@ def test_a_return_to_measure_checks_attachments_again(project, qtbot, monkeypatc
         qtbot.waitUntil(lambda: len(calls) == 2)
 
 
-def test_old_face_rows_cannot_move_points_during_refresh(measuring, project, qtbot, monkeypatch):
+def test_refresh_blocks_moving_old_rows(measuring, project, qtbot, monkeypatch):
+    """Old face rows cannot move points during refresh."""
     from cloudet.gui.measure import catalogue_loading
 
     window = measuring

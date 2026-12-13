@@ -36,11 +36,13 @@ def test_sticker_center_scatter_is_small(fitted_sticker_statistics):
     assert 0 < fitted_sticker_statistics["center_sigma_mm"] < 0.005
 
 
-def test_sticker_height_is_measured_from_plane(fitted_sticker_statistics):
+def test_height_is_measured_from_plane(fitted_sticker_statistics):
+    """Sticker height is measured from plane."""
     assert fitted_sticker_statistics["normal_offset_mm"] == pytest.approx(0.3, abs=0.01)
 
 
-def test_rim_band_selection_takes_height_from_the_group():
+def test_band_uses_group_height():
+    """Rim band selection takes height from the group."""
     rng = np.random.default_rng(1)
     group = sticker_cloud(rng)
     group = np.vstack([group, [[5.0, -3.0, 40.0]] * 20])  # other structure above: outside the slab
@@ -55,7 +57,8 @@ def test_rim_band_selection_takes_height_from_the_group():
     assert st["center_sigma_mm"] is not None
 
 
-def test_marker_circle_stats_without_ring_points_has_no_offset():
+def test_missing_ring_points_omit_offset():
+    """Marker circle stats without ring points has no offset."""
     c = Circle(center=np.zeros(3), normal=np.array([0, 0, 1.0]), diameter_mm=2 * STICKER_RADIUS_MM)
     th = np.linspace(0, 2 * np.pi, 50, endpoint=False)
     rim = np.c_[np.cos(th) * STICKER_RADIUS_MM, np.sin(th) * STICKER_RADIUS_MM, np.zeros(50)]
@@ -63,7 +66,8 @@ def test_marker_circle_stats_without_ring_points_has_no_offset():
     assert st["normal_offset_mm"] is None
 
 
-def test_rim_fit_from_seed_finds_the_rim_from_off_centre_seeds():
+def test_off_centre_seed_can_find_rim():
+    """Rim fit from seed finds the rim from off centre seeds."""
     from cloudet.core.circle import rim_fit_from_seed
     from cloudet.core.plane import Plane
 
@@ -77,7 +81,8 @@ def test_rim_fit_from_seed_finds_the_rim_from_off_centre_seeds():
         rim_fit_from_seed(pts[:10], plane, 2 * STICKER_RADIUS_MM, np.zeros(3), threshold=0.5)
 
 
-def test_scan_line_coverage_measures_the_line_spacing():
+def test_coverage_measures_scan_line_spacing():
+    """Scan line coverage measures the line spacing."""
     from cloudet.core.circle import scan_line_coverage
 
     c = Circle(np.zeros(3), np.array([0.0, 0.0, 1.0]), 2 * STICKER_RADIUS_MM, True)
@@ -103,7 +108,8 @@ def test_scan_line_coverage_measures_the_line_spacing():
     assert scan_line_coverage(whole, wo, c)["line_spacing_mm"] == pytest.approx(0.3, rel=0.05)
 
 
-def test_rim_check_compares_the_rim_centre_with_an_independent_one():
+def test_rim_check_compares_centres():
+    """Rim check compares the rim centre with an independent one."""
     from cloudet.mark.stickers import (
         DETECT_DISAGREE_MM,
         DETECT_DISAGREE_WARNING,
@@ -140,9 +146,12 @@ def _rim_fit_without_an_independent_centre():
     return {**rim, "rim_check": chk, "feature_quality": with_rim_quality({"feature_height_mm": 0.3}, chk)}
 
 
-def test_a_rim_fit_without_an_independent_centre_is_said():
+def test_missing_second_centre_warns():
     """Detect finds no raised disc (a flat face): the rim check says so and
-    the quality values are None (not 0)."""
+    the quality values are None (not 0).
+
+    A rim fit without an independent centre is said.
+    """
     from cloudet.mark.stickers import NO_DETECT_WARNING, rim_check_warnings
 
     c = _rim_fit_without_an_independent_centre()
@@ -151,8 +160,11 @@ def test_a_rim_fit_without_an_independent_centre_is_said():
     assert c["feature_quality"]["mismatch"] is None
 
 
-def test_a_rim_fit_without_an_independent_centre_is_shown_as_such():
-    """The tree text shows the missing values as —."""
+def test_missing_second_centre_is_flagged():
+    """The tree text shows the missing values as —.
+
+    A rim fit without an independent centre is shown as such.
+    """
     pytest.importorskip("PySide6")
     from cloudet.gui.mark.marker_tools import feature_quality_text
 
@@ -175,7 +187,8 @@ def _rim_scene(rng, decoy=None):
     return np.vstack(pts)
 
 
-def test_the_rim_fit_finish_converges_to_one_centre_from_any_nearby_start():
+def test_nearby_starts_find_same_centre():
+    """The rim fit finish converges to one centre from any nearby start."""
     from cloudet.core.circle import rim_fit_finish
     from cloudet.core.plane import Plane
 
@@ -219,7 +232,8 @@ def rim_with_nearby_decoy():
     return points, plane, np.array([0.2, -0.1, 0.0])
 
 
-def test_wide_band_can_fit_denser_nearby_edge(rim_with_nearby_decoy):
+def test_wider_band_can_fit_nearby_edge(rim_with_nearby_decoy):
+    """Wide band can fit denser nearby edge."""
     from cloudet.core.circle import rim_fit_from_seed
 
     points, plane, seed = rim_with_nearby_decoy
@@ -257,7 +271,8 @@ def test_detect_rejects_nonfinite_rim_fit(invalid_rim_fit, rim_with_nearby_decoy
     )
 
 
-def test_saved_rim_records_nonfinite_fit_as_failure(invalid_rim_fit):
+def test_nonfinite_rim_is_saved_as_failed(invalid_rim_fit):
+    """Saved rim records nonfinite fit as failure."""
     from types import SimpleNamespace
 
     from cloudet.mark.sticker_measurements import measure_scan_markers

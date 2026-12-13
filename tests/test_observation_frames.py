@@ -125,7 +125,8 @@ def adjustments_in_different_frames(request):
     return case, [(label, _adjust(case, **dict(options)), options) for label, options in _frames(case)]
 
 
-def test_relative_poses_are_invariant_to_the_frame(adjustments_in_different_frames):
+def test_relative_poses_are_frame_invariant(adjustments_in_different_frames):
+    """Relative poses are invariant to the frame."""
     _, results = adjustments_in_different_frames
     _, reference, _ = results[0]
     for label, adjustment, _ in results[1:]:
@@ -136,7 +137,8 @@ def test_relative_poses_are_invariant_to_the_frame(adjustments_in_different_fram
             np.testing.assert_allclose(pose[:3, 3], previous[:3, 3], atol=TOL["translation_mm"], err_msg=label)
 
 
-def test_relative_covariances_are_invariant_to_the_frame(adjustments_in_different_frames):
+def test_relative_covariances_ignore_frame(adjustments_in_different_frames):
+    """Relative covariances are invariant to the frame."""
     _, results = adjustments_in_different_frames
     _, reference, _ = results[0]
     for label, adjustment, _ in results[1:]:
@@ -148,7 +150,8 @@ def test_relative_covariances_are_invariant_to_the_frame(adjustments_in_differen
                                        atol=tolerance * np.abs(previous).max(), err_msg=label)
 
 
-def test_quick_diagnostics_are_invariant_to_the_frame(adjustments_in_different_frames):
+def test_quick_diagnostics_ignore_frame(adjustments_in_different_frames):
+    """Quick diagnostics are invariant to the frame."""
     _, results = adjustments_in_different_frames
     _, reference, _ = results[0]
     original = _quick(reference)
@@ -165,7 +168,8 @@ def test_quick_diagnostics_are_invariant_to_the_frame(adjustments_in_different_f
                 assert test.dof == previous.dof, (label, key)
 
 
-def test_exact_diagnostics_are_invariant_to_the_frame(adjustments_in_different_frames):
+def test_exact_diagnostics_ignore_frame(adjustments_in_different_frames):
+    """Exact diagnostics are invariant to the frame."""
     case, results = adjustments_in_different_frames
     _, reference, settings = results[0]
     original = _exact(case, reference, **dict(settings))
@@ -210,10 +214,13 @@ def _move_scans(case, D: dict):
 
 
 @pytest.mark.parametrize("kind", ["cones", "stickers", "edges", "photogrammetry"])
-def test_moving_one_scans_own_frame_changes_nothing(kind):
+def test_per_scan_frame_shift_is_invariant(kind):
     """Large rotations and shifts of the scans' own frames (the frames really differ, unlike the
     synthetic survey's 0.03°): every relative pose (brought back) and every quick and exact test
-    stays. A Jacobian taken in the wrong scan's frame or a normal not turned with its scan shows."""
+    stays. A Jacobian taken in the wrong scan's frame or a normal not turned with its scan shows.
+
+    Moving one scans own frame changes nothing.
+    """
     from photo_network_testbed import TRUE_POSES
 
     from cloudet.core.se3 import make_transform, so3_exp

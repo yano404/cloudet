@@ -25,7 +25,8 @@ from survey_testbed import fixed_adjustment, picked_project
 
 
 @pytest.mark.parametrize("difference,p,flagged", [(0.12, .01, True), (0.10, .01, False), (0.2, .05, False)])
-def test_scan_offset_requires_both_thresholds(difference, p, flagged):
+def test_scan_offset_needs_both_thresholds(difference, p, flagged):
+    """Scan offset requires both thresholds."""
     result = RecordedSurvey(SurveySolution("solution", None), {
         "faces": {"face": {"sources": [{"scan": "scan"}]}},
         "comparisons": {"face": [{"label": "scan", "position_p": p, "difference_mm": difference,
@@ -35,7 +36,8 @@ def test_scan_offset_requires_both_thresholds(difference, p, flagged):
     assert bool(scan_issues(result, "face", RuleValues())) is flagged
 
 
-def test_repeated_scan_offsets_form_one_registration_issue():
+def test_repeated_offsets_flag_registration():
+    """Repeated scan offsets form one registration issue."""
     issues = tuple(InspectionIssue(IssueKind.SCAN, (face,), "scan", .18, .01) for face in ("top", "left", "right"))
 
     issue, = group_scan_issues(issues, 3)
@@ -44,7 +46,8 @@ def test_repeated_scan_offsets_form_one_registration_issue():
     assert issue.faces == ("top", "left", "right")
 
 
-def test_disconnected_bins_do_not_make_a_patch():
+def test_disconnected_bins_are_not_a_patch():
+    """Disconnected bins do not make a patch."""
     values = np.zeros((10, 10))
     values[2:5, 2:4] = 0.07
     values[0, 0] = 0.11
@@ -64,7 +67,8 @@ def fitted_project(tmp_path):
     return tmp_path
 
 
-def test_fitting_the_rectangle_saves_a_scope_in_original_vertices(fitted_project):
+def test_rectangle_scope_keeps_vertex_ids(fitted_project):
+    """Fitting the rectangle saves a scope in original vertices."""
     root = fitted_project
     record = load_active_survey(root)
     fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
@@ -79,7 +83,8 @@ def test_fitting_the_rectangle_saves_a_scope_in_original_vertices(fitted_project
     np.testing.assert_array_equal(effective.region, scope.region)
 
 
-def test_undo_scope_restores_the_previous_vertices(fitted_project):
+def test_undo_scope_restores_vertices(fitted_project):
+    """Undo scope restores the previous vertices."""
     root = fitted_project
     record = load_active_survey(root)
     edit = fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
@@ -91,7 +96,8 @@ def test_undo_scope_restores_the_previous_vertices(fitted_project):
     np.testing.assert_array_equal(effective.picks()[0].region, np.arange(2500))
 
 
-def test_excluding_a_scan_records_the_observed_difference(fitted_project):
+def test_exclusion_records_scan_difference(fitted_project):
+    """Excluding a scan records the observed difference."""
     root = fitted_project
     reason = FaceExclusion("scan off", .21, .004)
 
@@ -102,7 +108,8 @@ def test_excluding_a_scan_records_the_observed_difference(fitted_project):
     assert not measured_faces(root, "scan-scan", objects)[0][1].sources
 
 
-def test_separating_a_face_does_not_keep_shared_vertices(fitted_project):
+def test_separate_faces_share_no_vertices(fitted_project):
+    """Separating a face does not keep shared vertices."""
     root = fitted_project
     record = load_active_survey(root)
     edit = separate_face(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
@@ -116,7 +123,8 @@ def test_separating_a_face_does_not_keep_shared_vertices(fitted_project):
     np.testing.assert_array_equal(np.union1d(old, new), np.arange(2500))
 
 
-def test_approval_applies_only_to_its_saved_adjustment(fitted_project):
+def test_approval_is_adjustment_specific(fitted_project):
+    """Approval applies only to its saved adjustment."""
     root = fitted_project
     record = load_active_survey(root)
     accept_face(root, "front", record, expected_version=objects_version(root))
@@ -130,7 +138,8 @@ def test_approval_applies_only_to_its_saved_adjustment(fitted_project):
     assert not inspect_faces(root, current, RuleValues(), cancelled=lambda: False).approved
 
 
-def test_moving_the_measured_points_keeps_the_original_scan_rows(fitted_project):
+def test_move_keeps_scan_measurements(fitted_project):
+    """Moving the measured points keeps the original scan rows."""
     from cloudet.data.object_faces import Face
     from cloudet.data.object_storage import save_objects
     from cloudet.measure.inspection_edits import move_measured_face_points
@@ -149,7 +158,8 @@ def test_moving_the_measured_points_keeps_the_original_scan_rows(fitted_project)
     np.testing.assert_array_equal(faces["other"].picks()[0].region, np.arange(2500))
 
 
-def test_pick_after_a_split_adds_vertices_to_the_fit(fitted_project):
+def test_pick_adds_vertices_after_split(fitted_project):
+    """Pick after a split adds vertices to the fit."""
     from cloudet.data.object_faces import Source
     from cloudet.data.object_storage import save_objects
     from cloudet.register.object_source_edits import append_scan_source
@@ -172,7 +182,8 @@ def test_pick_after_a_split_adds_vertices_to_the_fit(fitted_project):
     assert np.isin(extra, effective.picks()[0].region).all()
 
 
-def test_same_acquisition_cannot_reclaim_points_moved_to_a_sibling(tmp_path):
+def test_acquisition_respects_moved_points(tmp_path):
+    """Same acquisition cannot reclaim points moved to a sibling."""
     from cloudet.measure.find_faces import find_faces
     from survey_testbed import photogrammetry_search_project
 
@@ -194,7 +205,8 @@ def test_same_acquisition_cannot_reclaim_points_moved_to_a_sibling(tmp_path):
         assert not np.intersect1d(retained, part.region).size
 
 
-def test_splitting_a_scoped_fit_keeps_the_points_outside_its_scope(fitted_project):
+def test_split_keeps_outside_scope(fitted_project):
+    """Splitting a scoped fit keeps the points outside its scope."""
     root = fitted_project
     record = load_active_survey(root)
     fit = fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
@@ -219,7 +231,8 @@ def test_splitting_a_scoped_fit_keeps_the_points_outside_its_scope(fitted_projec
     np.testing.assert_array_equal(np.sort(rows), np.arange(2500))
 
 
-def test_undoing_a_scope_leaves_exclusions_added_by_a_later_split():
+def test_undo_scope_keeps_later_exclusions():
+    """Undoing a scope leaves exclusions added by a later split."""
     from cloudet.data.object_faces import Source
 
     scoped = FaceDecisions(scope=(Source("pick", "scan", region=np.arange(4)),))
@@ -263,13 +276,15 @@ def fitted_vertices(root, solution, identity):
                                          for source in faces[identity].sources]))
 
 
-def test_splitting_keeps_an_excluded_mark_plane_out_of_the_fit(split_with_excluded_mark):
+def test_split_keeps_mark_plane_excluded(split_with_excluded_mark):
+    """Splitting keeps an excluded mark plane out of the fit."""
     root, solution, _, _, moved = split_with_excluded_mark
 
     np.testing.assert_array_equal(fitted_vertices(root, solution, "front"), np.setdiff1d(np.arange(1900), moved))
 
 
-def test_undoing_a_mark_exclusion_keeps_only_the_unmoved_vertices(split_with_excluded_mark):
+def test_undo_exclusion_keeps_unmoved_points(split_with_excluded_mark):
+    """Undoing a mark exclusion keeps only the unmoved vertices."""
     root, solution, exclusion, _, moved = split_with_excluded_mark
 
     exclusion(root, expected_version=objects_version(root))
@@ -277,7 +292,8 @@ def test_undoing_a_mark_exclusion_keeps_only_the_unmoved_vertices(split_with_exc
     np.testing.assert_array_equal(fitted_vertices(root, solution, "front"), np.setdiff1d(np.arange(2500), moved))
 
 
-def test_undoing_a_split_restores_the_original_vertices(split_with_excluded_mark):
+def test_undo_split_restores_vertices(split_with_excluded_mark):
+    """Undoing a split restores the original vertices."""
     root, solution, _, split, _ = split_with_excluded_mark
 
     split.undo(root, expected_version=objects_version(root))
@@ -285,7 +301,8 @@ def test_undoing_a_split_restores_the_original_vertices(split_with_excluded_mark
     np.testing.assert_array_equal(fitted_vertices(root, solution, "front"), np.arange(1900))
 
 
-def test_undoing_a_split_keeps_a_mark_exclusion_already_undone(split_with_excluded_mark):
+def test_undo_split_keeps_restored_mark(split_with_excluded_mark):
+    """Undoing a split keeps a mark exclusion already undone."""
     root, solution, exclusion, split, _ = split_with_excluded_mark
     exclusion(root, expected_version=objects_version(root))
 
@@ -294,7 +311,8 @@ def test_undoing_a_split_keeps_a_mark_exclusion_already_undone(split_with_exclud
     np.testing.assert_array_equal(fitted_vertices(root, solution, "front"), np.arange(2500))
 
 
-def test_undoing_a_split_keeps_a_part_with_new_vertices(split_with_excluded_mark):
+def test_undo_split_keeps_added_vertices(split_with_excluded_mark):
+    """Undoing a split keeps a part with new vertices."""
     root, _, _, split, _ = split_with_excluded_mark
     objects = load_objects(root)
     part = objects.face(split.face_to_select)
@@ -305,7 +323,8 @@ def test_undoing_a_split_keeps_a_part_with_new_vertices(split_with_excluded_mark
         split.undo(root, expected_version=objects_version(root))
 
 
-def test_tilted_fit_selects_the_vertices_drawn_in_the_rectangle(fitted_project):
+def test_rectangle_fits_tilted_plane(fitted_project):
+    """Tilted fit selects the vertices drawn in the rectangle."""
     from copy import deepcopy
     from dataclasses import replace
 

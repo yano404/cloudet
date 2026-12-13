@@ -65,7 +65,8 @@ def test_fingerprint_cell_size_mismatch(tmp_path):
     assert load_voxel_grid(project, pts, ply, 10.0) is not None
 
 
-def test_a_cloud_rewritten_with_the_same_size_makes_the_cache_stale(tmp_path):
+def test_same_size_edit_invalidates_cache(tmp_path):
+    """A cloud rewritten with the same size makes the cache stale."""
     rng = np.random.default_rng(3)
     pts = rng.uniform(-10, 10, size=(500, 3))
     ply = _write_cloud(tmp_path, pts)
@@ -111,8 +112,11 @@ def test_relocated_cloud_keeps_display_cache(relocated_cloud):
     assert actual is not None and np.array_equal(actual, expected)
 
 
-def test_a_cache_recorded_with_the_absolute_path_still_matches_the_cloud_in_place(tmp_path):
-    """Caches written before the identity was by content are not rebuilt while the cloud has not moved."""
+def test_absolute_cache_matches_in_place(tmp_path):
+    """Caches written before the identity was by content are not rebuilt while the cloud has not moved.
+
+    A cache recorded with the absolute path still matches the cloud in place.
+    """
     import json
 
     rng = np.random.default_rng(8)
@@ -203,7 +207,8 @@ def test_display_xyz_settings_mismatch(tmp_path):
     ) is None
 
 
-def test_reading_leaves_an_unrecognized_archive_in_place(tmp_path):
+def test_read_keeps_unknown_archive(tmp_path):
+    """Reading leaves an unrecognized archive in place."""
     rng = np.random.default_rng(8)
     pts = rng.uniform(-5, 5, size=(100, 3))
     ply = _write_cloud(tmp_path, pts)
@@ -217,8 +222,11 @@ def test_reading_leaves_an_unrecognized_archive_in_place(tmp_path):
 
 
 
-def test_a_change_anywhere_in_a_large_cloud_changes_its_identity(tmp_path):
-    """Not a sample: a cloud of several MiB with points moved in its middle is another cloud."""
+def test_any_cloud_change_updates_identity(tmp_path):
+    """Not a sample: a cloud of several MiB with points moved in its middle is another cloud.
+
+    A change anywhere in a large cloud changes its identity.
+    """
     from cloudet.core.plyio import read_ply_xyz
     from cloudet.data.cloud_identity import cloud_identity
 
@@ -253,14 +261,16 @@ def cloud_identity_reads(tmp_path, monkeypatch):
     return cloud, memo, reads, cloud_identity.cloud_identity
 
 
-def test_unchanged_file_reuses_cached_identity(cloud_identity_reads):
+def test_unchanged_file_reuses_identity(cloud_identity_reads):
+    """Unchanged file reuses cached identity."""
     cloud, memo, reads, identity = cloud_identity_reads
     first = identity(cloud, memo_dir=memo)
     assert identity(cloud, memo_dir=memo) == first
     assert len(reads) == 1
 
 
-def test_moved_file_is_hashed_again_for_same_identity(cloud_identity_reads):
+def test_moved_file_rehashes_same_identity(cloud_identity_reads):
+    """Moved file is hashed again for same identity."""
     import shutil
 
     cloud, memo, reads, identity = cloud_identity_reads
@@ -272,9 +282,12 @@ def test_moved_file_is_hashed_again_for_same_identity(cloud_identity_reads):
 
 
 
-def test_a_record_made_within_the_time_resolution_of_the_files_mtime_is_not_trusted(tmp_path):
+def test_coarse_mtime_forces_new_hash(tmp_path):
     """racy-git: a cloud hashed within RACY_NS of its mtime may be rewritten with the same size and
-    mtime; its record is not trusted until it is older than that, so the rewrite is seen."""
+    mtime; its record is not trusted until it is older than that, so the rewrite is seen.
+
+    A record made within the time resolution of the files mtime is not trusted.
+    """
     import cloudet.data.cloud_identity as ci
 
     pts = np.random.default_rng(12).uniform(-10, 10, size=(3_000, 3))
@@ -287,7 +300,8 @@ def test_a_record_made_within_the_time_resolution_of_the_files_mtime_is_not_trus
     assert ci.cloud_identity(ply, memo_dir=memo) != first
 
 
-def test_cancelling_after_display_decimation_does_not_publish_cache(tmp_path, monkeypatch):
+def test_cancel_after_thinning_blocks_cache(tmp_path, monkeypatch):
+    """Cancelling after display decimation does not publish cache."""
     from cloudet.data import display_points
 
     points = np.random.default_rng(7).uniform(-10., 10., (2_000, 3))
@@ -311,7 +325,8 @@ def test_cancelling_after_display_decimation_does_not_publish_cache(tmp_path, mo
     assert not project.exists()
 
 
-def test_cancelling_during_index_fingerprint_does_not_publish_cache(tmp_path, monkeypatch):
+def test_cancel_during_hash_blocks_cache(tmp_path, monkeypatch):
+    """Cancelling during index fingerprint does not publish cache."""
     from cloudet.data import cloud_identity
 
     points = np.random.default_rng(7).uniform(-10., 10., (2_000, 3))

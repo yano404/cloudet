@@ -31,7 +31,8 @@ def test_excluded_pair_keeps_its_reason(excluded_pair):
     assert point.excluded and point.note.endswith("exclude: near the 2 mm limit")
 
 
-def test_reincluding_a_pair_makes_it_available_again(excluded_pair):
+def test_pair_can_be_reincluded(excluded_pair):
+    """Reincluding a pair makes it available again."""
     result = change_match(excluded_pair, "include", "P3", reason="checked")
     assert not next(point for point in result.pairs if point.photo == "P3").excluded
 
@@ -42,24 +43,28 @@ def changed_pair(excluded_pair):
                         photo_xyz=(3, 0, 0), distance_mm=0.4)
 
 
-def test_manual_link_replaces_the_stickers_previous_pair(changed_pair):
+def test_manual_link_replaces_previous_pair(changed_pair):
+    """Manual link replaces the stickers previous pair."""
     used = {(point.photo, point.marker, point.fixed) for point in changed_pair.used_pairs()}
     assert used == {("P1", "S1", False), ("P4", "S2", True)}
     assert "P2" in changed_pair.unmatched_photo
     assert "P4" not in changed_pair.unmatched_photo and "S4" in changed_pair.unmatched_markers
 
 
-def test_manual_link_cannot_take_a_sticker_from_an_excluded_pair(changed_pair):
+def test_excluded_pair_keeps_its_sticker(changed_pair):
+    """Manual link cannot take a sticker from an excluded pair."""
     with pytest.raises(ValueError, match="excluded pair"):
         change_match(changed_pair, "link", "P2", marker="S3", reason="x")
 
 
-def test_automatic_pairs_must_be_excluded_instead_of_unlinked(changed_pair):
+def test_automatic_pairs_require_exclusion(changed_pair):
+    """Automatic pairs must be excluded instead of unlinked."""
     with pytest.raises(ValueError, match="exclude it instead"):
         change_match(changed_pair, "unlink", "P1", reason="x")
 
 
-def test_unlinking_a_manual_pair_returns_the_point_to_unmatched(changed_pair):
+def test_unlink_returns_point_to_unmatched(changed_pair):
+    """Unlinking a manual pair returns the point to unmatched."""
     result = change_match(changed_pair, "unlink", "P4", reason="wrong")
     assert all(point.photo != "P4" for point in result.pairs) and "P4" in result.unmatched_photo
 
@@ -76,7 +81,8 @@ def edited_pairs(tmp_path):
     return stickers, photo, load_matches(tmp_path)
 
 
-def test_reloading_matches_keeps_the_exclusion_note(edited_pairs):
+def test_reload_keeps_exclusion_note(edited_pairs):
+    """Reloading matches keeps the exclusion note."""
     _, _, loaded = edited_pairs
     assert next(point for point in loaded.pairs if point.photo == "P3").note.endswith("exclude: mirror face")
 
@@ -97,8 +103,9 @@ def test_matching_again_keeps_a_manual_link(rematched_pairs):
     assert point.fixed and point.note.endswith("link: by hand")
 
 
-def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
+def test_manual_changes_keep_their_reasons(tmp_path):
 
+    """Every hand change of the matches is kept with its reason."""
     res = change_match(matched_photo_points(), "exclude", "P3", reason="mirror face")
     res = change_match(res, "include", "P3", reason="checked again")
     res = change_match(res, "link", "P4", marker="S4", reason="seen in the photos")
@@ -118,7 +125,8 @@ def test_every_hand_change_of_the_matches_is_kept_with_its_reason(tmp_path):
     assert p3.note.endswith("include: checked again")  # and the note of the same pair
 
 
-def test_undo_of_first_matching_removes_the_matches(tmp_path, monkeypatch):
+def test_undo_first_match_removes_pairs(tmp_path, monkeypatch):
+    """Undo of first matching removes the matches."""
     from cloudet.data.settings import RegistrationParams
     from cloudet.register import photo_matching
     from cloudet.register.matching import rematch_project
@@ -148,7 +156,8 @@ def saved_pairs(tmp_path):
     return tmp_path
 
 
-def test_cannot_resume_a_pair_after_its_photo_point_moved(saved_pairs):
+def test_moved_point_blocks_resume(saved_pairs):
+    """Cannot resume a pair after its photo point moved."""
     from cloudet.data.photo_matches import matches_path
     from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
     from cloudet.register.use_switch import set_use
@@ -165,7 +174,8 @@ def test_cannot_resume_a_pair_after_its_photo_point_moved(saved_pairs):
     assert path.read_bytes() == before
 
 
-def test_a_pair_with_unchanged_inputs_can_be_resumed(saved_pairs):
+def test_unchanged_pair_can_resume(saved_pairs):
+    """A pair with unchanged inputs can be resumed."""
     from cloudet.register.use_switch import set_use
 
     key = ("photo", "P1")

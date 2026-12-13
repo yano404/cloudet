@@ -20,7 +20,8 @@ def _run(pytester, ui_errors, body: str):
     return res
 
 
-def test_an_exception_caught_by_the_window_fails_the_test(pytester, ui_errors):
+def test_caught_window_error_fails_test(pytester, ui_errors):
+    """An exception caught by the window fails the test."""
     res = _run(pytester, ui_errors, """
 from cloudet.gui.common.errors import report_exception
 
@@ -60,7 +61,8 @@ def test_x(ui_errors):
     res.assert_outcomes(passed=1)
 
 
-def test_an_exception_in_a_qt_slot_fails_the_test(pytester, ui_errors):
+def test_qt_slot_error_fails_test(pytester, ui_errors):
+    """An exception in a qt slot fails the test."""
     res = _run(pytester, ui_errors, """
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -76,7 +78,8 @@ def test_x():
     res.stdout.fnmatch_lines(["*caught an exception*IndexError*"])
 
 
-def test_an_exception_in_a_thread_fails_the_test(pytester, ui_errors):
+def test_worker_thread_error_fails_test(pytester, ui_errors):
+    """An exception in a thread fails the test."""
     res = _run(pytester, ui_errors, """
 import threading
 
@@ -88,7 +91,8 @@ def test_x():
     res.stdout.fnmatch_lines(["*caught an exception*KeyError*"])
 
 
-def test_a_status_line_refusal_is_shown_without_a_dialog():
+def test_refusal_uses_status_line():
+    """A status line refusal is shown without a dialog."""
     from cloudet.gui.common.errors import UserError
     from cloudet.gui.common.messages import WindowActions
 
@@ -102,7 +106,8 @@ def test_a_status_line_refusal_is_shown_without_a_dialog():
     assert messages == ["select a group first"]
 
 
-def test_a_status_line_action_reports_an_unexpected_failure(ui_errors):
+def test_unexpected_action_error_is_reported(ui_errors):
+    """A status line action reports an unexpected failure."""
     from cloudet.gui.common.messages import WindowActions
 
     messages = []
@@ -113,7 +118,8 @@ def test_a_status_line_action_reports_an_unexpected_failure(ui_errors):
     ui_errors.expect("window action", ZeroDivisionError)
 
 
-def test_a_spot_that_cannot_seed_a_pick_is_a_refusal():
+def test_unseedable_pick_is_refused():
+    """A spot that cannot seed a pick is a refusal."""
     from cloudet.core.calculation_errors import SurfaceExtractionRefused
     from cloudet.gui.common.errors import UserError
     from cloudet.gui.mark.plane_actions import pick_refusal
@@ -123,7 +129,8 @@ def test_a_spot_that_cannot_seed_a_pick_is_a_refusal():
             raise SurfaceExtractionRefused("too few neighbor points: 185 < 200")
 
 
-def test_a_pick_does_not_consume_unexpected_errors():
+def test_unexpected_pick_errors_propagate():
+    """A pick does not consume unexpected errors."""
     from cloudet.gui.mark.plane_actions import pick_refusal
     import numpy as np
 
@@ -145,7 +152,8 @@ def test_a_refusal_is_still_a_value_error():
     assert issubclass(UserError, ValueError)
 
 
-def test_incomplete_viewport_releases_the_plotter(qtbot, monkeypatch, ui_errors):
+def test_failed_view_releases_plotter(qtbot, monkeypatch, ui_errors):
+    """Incomplete viewport releases the plotter."""
     from PySide6.QtWidgets import QLabel, QWidget
 
     from cloudet.gui.common import render_surface, viewport

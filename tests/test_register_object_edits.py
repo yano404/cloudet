@@ -25,7 +25,8 @@ def accept_dialog(**values):
 
 
 @pytest.mark.rendering
-def test_the_cones_are_the_last_section_of_the_objects_tree(qtbot, window, qapp):
+def test_cones_end_objects_tree(qtbot, window, qapp):
+    """The cones are the last section of the objects tree."""
     w = window
     w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
     tab = w.register_panes.objects_tab
@@ -66,7 +67,8 @@ def named_rail(window, objects_without_name_rules):
 
 
 @pytest.mark.rendering
-def test_the_new_object_can_be_named_manually(window, named_rail):
+def test_new_object_accepts_manual_name(window, named_rail):
+    """The new object can be named manually."""
     assert load_objects(window.project_state.view.root).object("Rail").name == "Rail"
 
 
@@ -89,7 +91,8 @@ def rail_in_the_name_rule_dialog(qtbot, window, named_rail):
 
 
 @pytest.mark.rendering
-def test_a_new_face_appears_in_the_open_rule_dialog(rail_in_the_name_rule_dialog):
+def test_open_rules_show_new_face(rail_in_the_name_rule_dialog):
+    """A new face appears in the open rule dialog."""
     _, dialog = rail_in_the_name_rule_dialog
     items = (dialog.tree.topLevelItem(index) for index in range(dialog.tree.topLevelItemCount()))
     assert any(item.text(0) == "Rail" and item.child(0).text(0) == "Rail bracket" for item in items)
@@ -104,7 +107,8 @@ def rail_with_manually_placed_photo_points(window, rail_in_the_name_rule_dialog)
 
 
 @pytest.mark.rendering
-def test_the_rule_preview_respects_manual_photo_assignments(window, rail_with_manually_placed_photo_points):
+def test_preview_respects_manual_assignments(window, rail_with_manually_placed_photo_points):
+    """The rule preview respects manual photo assignments."""
     _, dialog, photos = rail_with_manually_placed_photo_points
     assert load_objects(window.project_state.view.root).face("Rail_bracket").photo == photos
     shown = {dialog.preview_table.item(row, 0).text(): dialog.preview_table.item(row, 1).text()
@@ -132,7 +136,8 @@ def objects_from_rules(qtbot, window, rail_with_manually_placed_photo_points):
 
 
 @pytest.mark.rendering
-def test_applying_name_rules_places_points_on_the_proposed_faces(objects_from_rules):
+def test_apply_places_points_on_rule_faces(objects_from_rules):
+    """Applying name rules places points on the proposed faces."""
     _, root = objects_from_rules
     objects = load_objects(root)
     assert {face.name for face in objects.object("BL1").faces} == {"downstream", "downstream flange"}
@@ -141,7 +146,8 @@ def test_applying_name_rules_places_points_on_the_proposed_faces(objects_from_ru
 
 
 @pytest.mark.rendering
-def test_renaming_a_proposed_face_updates_the_project(window, objects_from_rules):
+def test_renamed_proposal_updates_project(window, objects_from_rules):
+    """Renaming a proposed face updates the project."""
     tab, root = objects_from_rules
     window.dialogs.run = accept_dialog(text="BOX inside")
     tab.actions.ask_rename("face", "BOX_L", "left")
@@ -170,11 +176,13 @@ def pattern_with_an_inserted_symbol(name_pattern_dialog):
     return dialog
 
 
-def test_name_pattern_token_is_inserted_at_the_cursor(pattern_with_an_inserted_symbol):
+def test_pattern_inserts_token_at_cursor(pattern_with_an_inserted_symbol):
+    """Name pattern token is inserted at the cursor."""
     assert pattern_with_an_inserted_symbol.pattern.toPlainText() == "Z{sym}-{face}{num}"
 
 
-def test_preview_updates_to_match_the_edited_pattern(qtbot, pattern_with_an_inserted_symbol):
+def test_preview_follows_edited_pattern(qtbot, pattern_with_an_inserted_symbol):
+    """Preview updates to match the edited pattern."""
     dialog = pattern_with_an_inserted_symbol
     wait_for_result(qtbot, lambda: dialog.preview_table.item(1, 1).text() == "Block One › downstream flange",
                     timeout=30_000)
@@ -209,7 +217,8 @@ def test_a_bad_pattern_cannot_be_saved(pattern_with_a_repeated_symbol, pattern, 
     assert dialog.result() != QDialog.Accepted and error in dialog.pattern_error.text()
 
 
-def test_corrected_pattern_saves_without_changing_measure_rules(pattern_with_a_repeated_symbol):
+def test_pattern_save_keeps_measure_rules(pattern_with_a_repeated_symbol):
+    """Corrected pattern saves without changing measure rules."""
     from PySide6.QtWidgets import QDialog
 
     dialog = pattern_with_a_repeated_symbol

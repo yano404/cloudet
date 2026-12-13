@@ -49,7 +49,8 @@ def write_parallel_surfaces(root):
     }))
 
 
-def test_fit_all_preserves_the_separated_surfaces(tmp_path, qtbot):
+def test_fit_all_keeps_separate_surfaces(tmp_path, qtbot):
+    """Fit all preserves the separated surfaces."""
     write_parallel_surfaces(tmp_path)
     convert_mark_planes(tmp_path)
     with open_window(qtbot, tmp_path) as window:
@@ -93,7 +94,8 @@ def test_cancelling_a_merge_keeps_the_planes(tmp_path, qtbot, monkeypatch):
         assert len(mark.edits.planes) == 2
 
 
-def test_merge_cannot_be_pressed_during_the_opening_check(tmp_path, qtbot, monkeypatch):
+def test_merge_waits_for_opening_check(tmp_path, qtbot, monkeypatch):
+    """Merge cannot be pressed during the opening check."""
     write_parallel_surfaces(tmp_path)
     convert_mark_planes(tmp_path)
     began, release = Event(), Event()

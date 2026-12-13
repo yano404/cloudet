@@ -20,9 +20,12 @@ def _exact(scans, markers, edges, k, *, photogrammetry, options=AdjustOptions())
     return edge_prediction_test(b, edges[k], ws)
 
 
-def test_without_variance_components_the_exact_test_is_the_quick_one():
+def test_exact_matches_quick_without_vce():
     """Leaving the edge out and predicting it equals Baarda's test with every weight kept (linear
-    case): the prediction's Jacobian and covariance are right, in the edge's own frame."""
+    case): the prediction's Jacobian and covariance are right, in the edge's own frame.
+
+    Without variance components the exact test is the quick one.
+    """
     scans, markers, names, xyz, edges = observation_case()
     photo = photo_observations(names, xyz, fixed_scale=True)
     full = adjust(scans, markers, edges, photogrammetry=photo, options=AdjustOptions(variance_components=False))
@@ -43,7 +46,8 @@ def observations_with_a_shifted_edge():
     return scans, markers, bad, photo
 
 
-def test_the_shifted_edge_is_strongly_suspect(observations_with_a_shifted_edge):
+def test_shifted_edge_is_strongly_suspect(observations_with_a_shifted_edge):
+    """The shifted edge is strongly suspect."""
     scans, markers, edges, photo = observations_with_a_shifted_edge
     fit = adjust(scans, markers, edges, photogrammetry=photo)
     assert fit.edges[1].test.level == "strong" and fit.edges[0].test.level != "strong"
@@ -51,7 +55,8 @@ def test_the_shifted_edge_is_strongly_suspect(observations_with_a_shifted_edge):
     assert exact[1].level == "strong" and exact[0].level != "strong"
 
 
-def test_edge_test_statistics_are_independent_of_the_datum(observations_with_a_shifted_edge):
+def test_test_is_independent_of_datum(observations_with_a_shifted_edge):
+    """Edge test statistics are independent of the datum."""
     scans, markers, edges, photo = observations_with_a_shifted_edge
     options = AdjustOptions(photogrammetry_datum=True)
     by_scan = adjust(scans, markers, edges, photogrammetry=photo)
@@ -64,8 +69,11 @@ def test_edge_test_statistics_are_independent_of_the_datum(observations_with_a_s
         assert after.chi2 == pytest.approx(before.chi2, rel=1e-3)
 
 
-def test_a_direction_the_edge_does_not_observe_is_not_tested():
-    """An edge that sees nothing along one direction: a gap there does not count (dof 5)."""
+def test_ignores_unobserved_directions():
+    """An edge that sees nothing along one direction: a gap there does not count (dof 5).
+
+    A direction the edge does not observe is not tested.
+    """
     scans, markers, names, xyz, edges = observation_case()
     photo = photo_observations(names, xyz, fixed_scale=True)
     e = edges[0]

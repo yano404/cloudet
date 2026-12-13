@@ -8,10 +8,13 @@ from cloudet.register.face_sampling import band_points
 from face_gap_testbed import DOWN, NORTH, sample_half_plane, sample_plane, write_placed_clouds, scene
 
 
-def test_p_as_the_common_plane_keeps_the_gaps_between_scans(tmp_path, monkeypatch):
+def test_pick_plane_preserves_gaps(tmp_path, monkeypatch):
     """P is the mean of the scans' own planes (each its pick, weighted by its bins); the scans' heights
     move with P but their gaps to each other do not: a parallel +400 µm scan stays 400 µm off another,
-    a scan tilted 200 µrad tilts P by its share."""
+    a scan tilted 200 µrad tilts P by its share.
+
+    P as the common plane keeps the gaps between scans.
+    """
     from cloudet.register.face_sampling import datum_words
 
     rng = np.random.default_rng(51)
@@ -28,9 +31,12 @@ def test_p_as_the_common_plane_keeps_the_gaps_between_scans(tmp_path, monkeypatc
     assert gaps["ref"].summary["pairs"]["par"]["median_um"] == pytest.approx(-400.0, abs=5.0)
 
 
-def test_a_scan_seeing_a_narrow_strip_barely_tilts_the_common_plane(tmp_path, monkeypatch):
+def test_narrow_strip_barely_tilts_fit(tmp_path, monkeypatch):
     """Each scan's plane weighs as much as the bins its pick covers: a scan seeing a 15 mm strip of the face,
-    tilted 2 mrad, tilts P far less than its plane."""
+    tilted 2 mrad, tilts P far less than its plane.
+
+    A scan seeing a narrow strip barely tilts the common plane.
+    """
     rng = np.random.default_rng(52)
     strip = sample_plane(rng, 120_000)
     strip = strip[np.abs(strip[:, 1]) < 7.5]
@@ -42,9 +48,12 @@ def test_a_scan_seeing_a_narrow_strip_barely_tilts_the_common_plane(tmp_path, mo
     assert float(np.arccos(abs(face.n @ [0, 0, 1.0]))) * 1e6 < 0.1 * 2000
 
 
-def test_the_points_kept_do_not_depend_on_the_frame(scene):
+def test_kept_points_are_frame_invariant(scene):
     """Turning everything (the points and the face) keeps the same points: the local-plane test's
-    voxels run along the face, not the frame's axes (v2.3 C: the reference frame changes nothing)."""
+    voxels run along the face, not the frame's axes (v2.3 C: the reference frame changes nothing).
+
+    The points kept do not depend on the frame.
+    """
     from dataclasses import replace
 
     from cloudet.core.se3 import so3_exp
@@ -59,10 +68,13 @@ def test_the_points_kept_do_not_depend_on_the_frame(scene):
     np.testing.assert_array_equal(np.sort(a_idx), np.sort(b_idx))
 
 
-def test_with_two_scans_d_is_the_gap_between_them_as_before(tmp_path, monkeypatch):
+def test_two_scans_keep_pairwise_gap(tmp_path, monkeypatch):
     """Two scans on a face: each one's d is its height minus the other's, so it is the gap of before (the
     other scan against the picked one) with the sign of the scan it belongs to; the one-to-one gaps are the
-    same numbers. A scan off the face (refused) adds nothing."""
+    same numbers. A scan off the face (refused) adds nothing.
+
+    With two scans d is the gap between them as before.
+    """
     rng = np.random.default_rng(41)
     S = sample_half_plane(rng, 200_000, 50.0)
     other = sample_plane(rng, 200_000, z=0.1)
@@ -99,9 +111,12 @@ def test_another_scans_pick_widens_the_range(tmp_path, monkeypatch):
     assert r.summary["region"]["bins"] == int(own_s.sum())
 
 
-def test_a_scan_off_the_face_or_turned_from_it_is_not_in_the_range(tmp_path, monkeypatch):
+def test_off_plane_scans_are_excluded(tmp_path, monkeypatch):
     """Another scan whose surface at the pick is 4 mm from P, or whose plane crosses it at 15°, is not
-    taken as the face: the range stays S's and the reason is given."""
+    taken as the face: the range stays S's and the reason is given.
+
+    A scan off the face or turned from it is not in the range.
+    """
     rng = np.random.default_rng(43)
     S = sample_half_plane(rng, 200_000, 50.0)
     far = sample_plane(rng, 150_000, z=4.0)
@@ -115,9 +130,12 @@ def test_a_scan_off_the_face_or_turned_from_it_is_not_in_the_range(tmp_path, mon
     assert "region" not in gaps["turned"].summary
 
 
-def test_a_scan_seeing_the_face_only_beside_s_pick_has_no_seed(tmp_path, monkeypatch):
+def test_adjacent_patch_provides_no_seed(tmp_path, monkeypatch):
     """The seed is a point of the scan on S's pick (its range, within 3 mm of P): a scan seeing the same
-    plane only beside S's pick (u from 80 mm, S to 50 mm) gets none, and its pick is not used."""
+    plane only beside S's pick (u from 80 mm, S to 50 mm) gets none, and its pick is not used.
+
+    A scan seeing the face only beside s pick has no seed.
+    """
     rng = np.random.default_rng(44)
     S = sample_half_plane(rng, 200_000, 50.0)
     beside = sample_plane(rng, 150_000)
@@ -128,9 +146,12 @@ def test_a_scan_seeing_the_face_only_beside_s_pick_has_no_seed(tmp_path, monkeyp
     assert "none of its points lies on the picks of ref" in info["refused"]["beside"]
 
 
-def test_which_scan_is_picked_changes_nothing(tmp_path, monkeypatch):
+def test_choice_of_scan_is_invariant(tmp_path, monkeypatch):
     """Picking the same face on another scan's point gives the same range, P and every scan's d (every
-    scan alike: the picked scan only seeds the picks)."""
+    scan alike: the picked scan only seeds the picks).
+
+    Which scan is picked changes nothing.
+    """
     rng = np.random.default_rng(47)
     clouds = {"a": sample_plane(rng, 200_000), "b": sample_plane(rng, 200_000, z=0.2), "c": sample_half_plane(rng, 150_000, 60.0, z=-0.1)}
     write_placed_clouds(tmp_path, monkeypatch, clouds)
@@ -147,9 +168,12 @@ def test_which_scan_is_picked_changes_nothing(tmp_path, monkeypatch):
         assert ga[s].summary["median_um"] == pytest.approx(gb[s].summary["median_um"], abs=1e-3)
 
 
-def test_with_one_scan_off_only_its_d_is_large(tmp_path, monkeypatch):
+def test_off_scan_has_the_only_large_gap(tmp_path, monkeypatch):
     """Four scans on a face, one of them 300 µm off: its d is +300 µm, the others' stay near 0 (each scan
-    against the median of the others), and the spread per bin shows the 300 µm."""
+    against the median of the others), and the spread per bin shows the 300 µm.
+
+    With one scan off only its d is large.
+    """
     from cloudet.register.face_comparison import spread_per_bin
 
     rng = np.random.default_rng(48)
@@ -172,9 +196,12 @@ def _tilted(rng, n, x0, x1, z=0.0, noise=0.01):
     return np.c_[xy, z + 1e-3 * xy[:, 0] + 2e-3 * xy[:, 1] + rng.normal(0, noise, n)]
 
 
-def test_p_is_the_plane_the_scans_lie_on_whatever_part_each_sees(tmp_path, monkeypatch):
+def test_common_plane_ignores_coverage(tmp_path, monkeypatch):
     """Scans on one tilted plane, each over another part of it: P is that plane (its normal and its place),
-    every scan's own plane lies on it (tilts 0) and the weighted mean of the tilts is 0."""
+    every scan's own plane lies on it (tilts 0) and the weighted mean of the tilts is 0.
+
+    P is the plane the scans lie on whatever part each sees.
+    """
     rng = np.random.default_rng(61)
     write_placed_clouds(tmp_path, monkeypatch, {"a": _tilted(rng, 150_000, -150, 40), "b": _tilted(rng, 150_000, -40, 150),
                                           "c": _tilted(rng, 80_000, -100, 100)})
@@ -190,9 +217,12 @@ def test_p_is_the_plane_the_scans_lie_on_whatever_part_each_sees(tmp_path, monke
         assert abs(sum(w[s] * face.plane_tilts[s][k] for s in w)) < 1e-9
 
 
-def test_scans_shifted_parallel_leave_p_turned_as_their_plane(tmp_path, monkeypatch):
+def test_parallel_shifts_keep_plane_tilt(tmp_path, monkeypatch):
     """The same tilted plane in every scan, each shifted along it by its own offset: P keeps the planes'
-    direction (the offsets move P, not turn it), whatever part each scan sees."""
+    direction (the offsets move P, not turn it), whatever part each scan sees.
+
+    Scans shifted parallel leave p turned as their plane.
+    """
     rng = np.random.default_rng(62)
     write_placed_clouds(tmp_path, monkeypatch, {"a": _tilted(rng, 150_000, -150, 40, z=0.0),
                                           "b": _tilted(rng, 150_000, -40, 150, z=0.3),
@@ -213,10 +243,13 @@ def _strip(rng, n, u_lo, u_hi, z=0.0, noise=0.01):
     return p[(p[:, 0] >= u_lo) & (p[:, 0] <= u_hi) & (np.abs(p[:, 1]) <= 150.0)]
 
 
-def test_the_range_grows_with_each_scan_so_any_scan_pressed_gives_the_same_face(tmp_path, monkeypatch):
+def test_range_growth_is_pick_invariant(tmp_path, monkeypatch):
     """v2.7: A and C do not overlap, B overlaps both. Pressed on A, B or C, the face gathers the same scans
     (C joins through B's pick, A through B's), the same range and P, and the same d per scan; a patch at the
-    same height beyond the range (100 mm off C's edge) never joins, however many rounds."""
+    same height beyond the range (100 mm off C's edge) never joins, however many rounds.
+
+    The range grows with each scan so any scan pressed gives the same face.
+    """
     rng = np.random.default_rng(71)
     clouds = {"A": _strip(rng, 600_000, -150, -20, z=0.0), "B": _strip(rng, 600_000, -60, 60, z=0.05),
               "C": _strip(rng, 600_000, 20, 150, z=0.10),
@@ -243,9 +276,12 @@ def test_the_range_grows_with_each_scan_so_any_scan_pressed_gives_the_same_face(
     assert got["B"][1]["C"].summary["median_um"] == pytest.approx(50.0, abs=3.0)
 
 
-def test_a_scan_checked_after_the_pick_joins_as_if_it_had_been_shown_from_the_start(tmp_path, monkeypatch):
+def test_late_visible_scan_joins_the_fit(tmp_path, monkeypatch):
     """Review 7: the face reused (face=) with another scan shown: the earlier picks are taken in the pressed
-    scan's frame, C joins through B, and the face is the one a fresh pick with all three gives."""
+    scan's frame, C joins through B, and the face is the one a fresh pick with all three gives.
+
+    A scan checked after the pick joins as if it had been shown from the start.
+    """
     rng = np.random.default_rng(72)
     clouds = {"A": _strip(rng, 600_000, -150, -20, z=0.0), "B": _strip(rng, 600_000, -60, 60, z=0.05),
               "C": _strip(rng, 600_000, 20, 150, z=0.10)}
@@ -260,7 +296,8 @@ def test_a_scan_checked_after_the_pick_joins_as_if_it_had_been_shown_from_the_st
         assert gaps[sid].summary["median_um"] == pytest.approx(fgaps[sid].summary["median_um"], abs=1e-6)
 
 
-def test_cylinder_review_explains_insufficient_bin_support(tmp_path, monkeypatch):
+def test_cylinder_explains_sparse_bins(tmp_path, monkeypatch):
+    """Cylinder review explains insufficient bin support."""
     from types import SimpleNamespace
 
     from cloudet.data.scans import Scan, ScanSet, save_scans

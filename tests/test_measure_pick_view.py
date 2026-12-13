@@ -56,7 +56,8 @@ def test_a_repeat_pick_keeps_one_face(projected_window, qtbot, monkeypatch):
     assert "no new points" in window.status_message(workspace="measure")
 
 
-def test_replaced_display_points_recompute_the_ray(projected_window, qtbot, monkeypatch):
+def test_new_display_points_update_ray(projected_window, qtbot, monkeypatch):
+    """Replaced display points recompute the ray."""
     from cloudet.gui.measure import pick_operations
 
     window = projected_window

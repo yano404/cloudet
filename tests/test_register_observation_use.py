@@ -70,7 +70,8 @@ def unchecked_overlap(window):
     return window, key
 
 
-def test_unticking_an_overlap_saves_the_exclusion_without_a_note(unchecked_overlap):
+def test_unticking_saves_without_reason(unchecked_overlap):
+    """Unticking an overlap saves the exclusion without a note."""
     window, _ = unchecked_overlap
     exclusions = load_edge_exclusions(window.project_state.view.root)
     assert [(entry.scans, entry.reason) for entry in exclusions] == [(("a", "b"), "")]
@@ -86,18 +87,21 @@ def precheck_excluding_overlap(qtbot, unchecked_overlap):
     return window, key, precheck
 
 
-def test_precheck_leaves_out_an_unticked_overlap(precheck_excluding_overlap):
+def test_precheck_omits_unticked_overlap(precheck_excluding_overlap):
+    """Precheck leaves out an unticked overlap."""
     _, _, precheck = precheck_excluding_overlap
     assert all((overlap.source, overlap.target) != ("a", "b") for overlap in precheck.result.overlaps)
 
 
-def test_precheck_reports_what_moved_after_exclusion(precheck_excluding_overlap):
+def test_precheck_reports_exclusion_movement(precheck_excluding_overlap):
+    """Precheck reports what moved after exclusion."""
     _, _, precheck = precheck_excluding_overlap
     moved = changes(precheck.previous, precheck.result)
     assert moved and all("→" in move for move in moved.values())
 
 
-def test_table_marks_an_excluded_overlap_as_left_out(precheck_excluding_overlap):
+def test_table_marks_excluded_overlap(precheck_excluding_overlap):
+    """Table marks an excluded overlap as left out."""
     window, key, _ = precheck_excluding_overlap
     observations = window.register_panes.table
     row = _row(window, key)
@@ -105,14 +109,16 @@ def test_table_marks_an_excluded_overlap_as_left_out(precheck_excluding_overlap)
     assert "left out" in observations.table.item(row, observations.STATUS).text()
 
 
-def test_checking_an_overlap_again_removes_its_exclusion(precheck_excluding_overlap):
+def test_rechecking_removes_exclusion(precheck_excluding_overlap):
+    """Checking an overlap again removes its exclusion."""
     window, key, _ = precheck_excluding_overlap
     _tick(window, key, True)
     assert load_edge_exclusions(window.project_state.view.root) == []
 
 
-def test_a_note_typed_first_is_the_reason_when_unticked(window):
+def test_existing_note_becomes_reason(window):
 
+    """A note typed first is the reason when unticked."""
     w = window
     w.register_panes.table.set_kind("ICP overlap")
     key = ("overlap", "a", "c")
@@ -122,7 +128,8 @@ def test_a_note_typed_first_is_the_reason_when_unticked(window):
 
 
 @pytest.mark.parametrize("kind, marker", [("cone", "T1"), ("sticker", "S2")])
-def test_a_marker_use_flag_roundtrips_in_the_record(window, kind, marker):
+def test_marker_use_flag_round_trips(window, kind, marker):
+    """A marker use flag roundtrips in the record."""
     root = window.project_state.view.root
     window.register_panes.table.set_kind(kind)
     for used in (False, True):
@@ -133,14 +140,16 @@ def test_a_marker_use_flag_roundtrips_in_the_record(window, kind, marker):
             assert observations["b", marker] is True
 
 
-def test_cone_use_change_records_the_previous_value(window):
+def test_cone_use_logs_previous_value(window):
+    """Cone use change records the previous value."""
     window.register_panes.table.set_kind("cone")
     _tick(window, ("cone", "a", "T1"), False)
     edit = load_references(window.project_state.view.root).edits[-1]
     assert edit["at"] and "use" not in edit["before"] and edit["after"]["use"] is False
 
 
-def test_a_sticker_without_a_silver_dot_cannot_be_ticked(window):
+def test_sticker_needs_silver_dot_for_use(window):
+    """A sticker without a silver dot cannot be ticked."""
     observations = window.register_panes.table
     observations.set_kind("sticker")
     row = _row(window, ("sticker", "a", "S1"))
@@ -148,7 +157,8 @@ def test_a_sticker_without_a_silver_dot_cannot_be_ticked(window):
     assert "silver-dot" in observations.table.item(row, observations.STATUS).text()
 
 
-def test_a_used_sticker_s_note_is_not_written_where_mark_would_drop_it(window):
+def test_used_sticker_note_is_not_lost(window):
+    """A used sticker s note is not written where mark would drop it."""
     from cloudet.register.use_switch import set_note, set_use
 
     w = window
@@ -161,8 +171,9 @@ def test_a_used_sticker_s_note_is_not_written_where_mark_would_drop_it(window):
         set_use(w.project_state.view.root, ("sticker", "a", "S1"), True)
 
 
-def test_a_photogrammetry_point_is_switched_through_its_pair(window):
+def test_photo_use_follows_its_pair(window):
 
+    """A photogrammetry point is switched through its pair."""
     from cloudet.data.photo_matches import load_matches
 
     w = window
@@ -176,7 +187,8 @@ def test_a_photogrammetry_point_is_switched_through_its_pair(window):
     assert not load_matches(w.project_state.view.root).pairs[0].excluded
 
 
-def test_an_overlap_left_out_by_the_rule_cannot_be_switched(window):
+def test_rule_rejected_overlap_cannot_toggle(window):
+    """An overlap left out by the rule cannot be switched."""
     from dataclasses import replace
 
 

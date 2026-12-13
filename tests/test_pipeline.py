@@ -38,7 +38,8 @@ def test_residual_uv_map_bin_size_mm():
     assert uv["bin_size_mm"] == 2.0
 
 
-def test_map_keywords_preserve_the_grid_and_axes():
+def test_map_keeps_sampling_coordinates():
+    """Map keywords preserve the grid and axes."""
     points, plane = _clean_plane_patch(n_pts=1200)
     frame = ResidualMapFrame(np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), np.zeros(3))
     by_keywords = residual_uv_map(
@@ -51,8 +52,11 @@ def test_map_keywords_preserve_the_grid_and_axes():
         np.testing.assert_array_equal(by_keywords[name], by_options[name])
 
 
-def test_residual_uv_map_aligns_rotated_rectangle():
-    """A 45°-rotated rectangle should become axis-aligned in u–v."""
+def test_uv_map_aligns_rotated_rectangle():
+    """A 45°-rotated rectangle should become axis-aligned in u–v.
+
+    Residual uv map aligns rotated rectangle.
+    """
     rng = np.random.default_rng(0)
     # Axis-aligned 80 x 40 mm patch in xy, then rotate 45° about z.
     xs = rng.uniform(-40, 40, size=8000)
@@ -71,8 +75,11 @@ def test_residual_uv_map_aligns_rotated_rectangle():
     assert long_s / short_s > 1.5
 
 
-def test_residual_uv_map_aligns_despite_density_bias():
-    """Uneven sampling should not leave a rectangular face tilted."""
+def test_uv_map_resists_density_bias():
+    """Uneven sampling should not leave a rectangular face tilted.
+
+    Residual uv map aligns despite density bias.
+    """
     rng = np.random.default_rng(1)
     # Dense cluster on one side biases PCA away from the true edges.
     n_edge, n_bulk = 6000, 2000
@@ -107,8 +114,11 @@ def test_residual_uv_map_aligns_despite_density_bias():
     assert occ.mean() > 0.55
 
 
-def test_residual_uv_map_locked_axes_keep_source_orientation():
-    """A tall subset must not swap/flip u–v when the source frame is locked."""
+def test_locked_axes_keep_orientation():
+    """A tall subset must not swap/flip u–v when the source frame is locked.
+
+    Residual uv map locked axes keep source orientation.
+    """
     rng = np.random.default_rng(2)
     xs = rng.uniform(-40, 40, size=12_000)
     ys = rng.uniform(-10, 10, size=12_000)

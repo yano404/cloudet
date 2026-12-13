@@ -12,7 +12,8 @@ def _view_state(log):
     return w
 
 
-def test_view_notifications_inside_a_batch_sync_once_at_its_end_then_what_waited():
+def test_batch_notifies_before_queued_work():
+    """View notifications inside a batch sync once at its end then what waited."""
     log = []
     w = _view_state(log)
     with w.batch_view_updates():
@@ -27,7 +28,8 @@ def test_view_notifications_inside_a_batch_sync_once_at_its_end_then_what_waited
     assert log == ["labels"]
 
 
-def test_input_changes_during_sync_run_after_the_current_sync():
+def test_updates_wait_for_current_sync():
+    """Input changes during sync run after the current sync."""
     log = []
     w = _view_state(log)
     n = {"sync": 0}
@@ -58,7 +60,8 @@ def failing_view():
     return state, log
 
 
-def test_a_failed_sync_discards_the_work_waiting_for_it(failing_view):
+def test_failed_sync_drops_waiting_work(failing_view):
+    """A failed sync discards the work waiting for it."""
     state, log = failing_view
     with pytest.raises(RuntimeError, match="drawing failed"):
         with state.batch_view_updates():
@@ -68,7 +71,8 @@ def test_a_failed_sync_discards_the_work_waiting_for_it(failing_view):
     assert "camera" not in log
 
 
-def test_the_error_inside_a_batch_is_reported_over_a_sync_failure(failing_view):
+def test_batch_error_takes_precedence(failing_view):
+    """The error inside a batch is reported over a sync failure."""
     state, _ = failing_view
     with pytest.raises(KeyError, match="the batch's own"):
         with state.batch_view_updates():
@@ -76,7 +80,8 @@ def test_the_error_inside_a_batch_is_reported_over_a_sync_failure(failing_view):
             raise KeyError("the batch's own")
 
 
-def test_a_failed_sync_does_not_block_later_updates(failing_view):
+def test_failed_sync_allows_later_updates(failing_view):
+    """A failed sync does not block later updates."""
     state, log = failing_view
     with pytest.raises(RuntimeError, match="drawing failed"):
         state.view_inputs_changed()

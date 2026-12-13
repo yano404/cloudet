@@ -60,9 +60,12 @@ def _llp_dict(llp, rng, drop=0.0, noise=0.15):
 
 
 @pytest.mark.parametrize("scale, fixed_scale", [(1.0, True), (1.0, False), (1e-3, False), (1.0003, False)])
-def test_stickers_are_matched_by_their_layout_alone(scale, fixed_scale):
+def test_matches_by_sticker_layout(scale, fixed_scale):
     """A frame of its own (large rotation and translation, metres instead of
-    mm), names of its own, shuffled, 20% extra points on each side."""
+    mm), names of its own, shuffled, 20% extra points on each side.
+
+    Stickers are matched by their layout alone.
+    """
     rng = np.random.default_rng(3)
     llp = _layout(rng)
     photo, truth = _photo_of(rng, llp, scale=scale)
@@ -91,14 +94,16 @@ def test_hand_pairs_cannot_repeat_a_sticker():
 
 
 
-def test_collinear_hand_pairs_do_not_determine_alignment():
+def test_collinear_pairs_do_not_align():
+    """Collinear hand pairs do not determine alignment."""
     origin = np.array([0.0, 0.0, 0.0])
     line = {"L0": origin, "L1": origin + [100.0, 0.0, 0.0], "L2": origin + [200.0, 0.0, 0.0001]}
     with pytest.raises(ValueError, match="line"):
         match_from_pairs(line, line, [("L0", "L0"), ("L1", "L1"), ("L2", "L2")])
 
 
-def test_three_pairs_given_by_hand_match_the_rest():
+def test_three_manual_pairs_match_the_rest():
+    """Three pairs given by hand match the rest."""
     rng = np.random.default_rng(5)
     llp = _layout(rng)
     photo, truth = _photo_of(rng, llp, scale=1e-3)
@@ -147,12 +152,14 @@ def rematched_points(tmp_path):
     return first.photo, second.photo, wrong, edited, again
 
 
-def test_reloaded_pairs_keep_the_manual_exclusion(rematched_points):
+def test_reload_keeps_manual_exclusion(rematched_points):
+    """Reloaded pairs keep the manual exclusion."""
     excluded, _, _, edited, _ = rematched_points
     assert next(pair for pair in edited.pairs if pair.photo == excluded).excluded
 
 
-def test_rematching_keeps_the_manually_excluded_point_unpaired(rematched_points):
+def test_rematch_keeps_excluded_point(rematched_points):
+    """Rematching keeps the manually excluded point unpaired."""
     excluded, _, _, _, again = rematched_points
     pair = next(pair for pair in again.pairs if pair.photo == excluded)
     assert pair.excluded and not pair.fixed
@@ -166,7 +173,8 @@ def test_rematching_preserves_a_manual_pair(rematched_points):
     assert sum(pair.marker == sticker for pair in again.used_pairs()) == 1
 
 
-def test_pair_near_the_distance_limit_is_warned():
+def test_warns_near_match_limit():
+    """Pair near the distance limit is warned."""
     rng = np.random.default_rng(9)
     llp = _layout(rng, n=60)
     photo, truth = _photo_of(rng, llp, keep=1.0, extra=0.0, noise=0.05)
@@ -178,7 +186,8 @@ def test_pair_near_the_distance_limit_is_warned():
     assert any(victim in w and "limit" in w for w in res.warnings)
 
 
-def test_llp_points_are_the_stickers_in_the_common_frame_one_per_name():
+def test_llp_has_one_sticker_per_name():
+    """Llp points are the stickers in the common frame one per name."""
     from cloudet.data.markers import MarkerSet, Observation
     from cloudet.core.se3 import make_transform
 
@@ -216,7 +225,8 @@ def old_correspondences(tmp_path):
 
 
 @pytest.mark.parametrize("has_observation_versions", [False, True])
-def test_matching_the_same_values_keeps_an_older_solution_current(old_correspondences, has_observation_versions):
+def test_same_pairs_keep_older_solution(old_correspondences, has_observation_versions):
+    """Matching the same values keeps an older solution current."""
     root, path = old_correspondences
     extra = {"observation_versions": {str(path.relative_to(root)): content_digest(path.read_bytes())}} if (
         has_observation_versions) else {}
@@ -227,7 +237,8 @@ def test_matching_the_same_values_keeps_an_older_solution_current(old_correspond
     assert not check_solution(root, solution)[0]
 
 
-def test_matching_frame_change_without_a_solved_photogrammetry_frame_marks_the_solution_outdated(old_correspondences):
+def test_unsolved_frame_change_marks_stale(old_correspondences):
+    """Matching frame change without a solved photogrammetry frame marks the solution outdated."""
     root, _ = old_correspondences
     solution = record_solution("original", input_versions(root))
     matched = load_matches(root)
@@ -238,7 +249,8 @@ def test_matching_frame_change_without_a_solved_photogrammetry_frame_marks_the_s
     assert check_solution(root, solution)[0]
 
 
-def test_adjust_uses_the_solved_frame_for_equivalent_migrated_pairs(old_correspondences):
+def test_equivalent_pairs_use_solved_frame(old_correspondences):
+    """Adjust uses the solved frame for equivalent migrated pairs."""
     root, path = old_correspondences
     before = adjust_project(root, PHOTO_SETTINGS)
     solution = record_solution("original", input_versions(root))
@@ -254,7 +266,8 @@ def test_adjust_uses_the_solved_frame_for_equivalent_migrated_pairs(old_correspo
         np.testing.assert_allclose(pose, after.adjustment.transforms[scan], atol=1e-9)
 
 
-def test_changing_a_pair_marks_the_older_solution_outdated(old_correspondences):
+def test_changed_pair_marks_solution_stale(old_correspondences):
+    """Changing a pair marks the older solution outdated."""
     root, _ = old_correspondences
     solution = record_solution("original", input_versions(root))
     result = load_matches(root)
@@ -265,10 +278,13 @@ def test_changing_a_pair_marks_the_older_solution_outdated(old_correspondences):
     assert check_solution(root, solution)[0]
 
 
-def test_matches_that_no_longer_fit_the_points_stop_the_adjustment(tmp_path):
+def test_stale_matches_block_adjustment(tmp_path):
     """Pairs refer to points by name and position: re-imported points that
     were renumbered (or a point removed) make Adjust refuse, saying which,
-    instead of adjusting with pairs that mean other points."""
+    instead of adjusting with pairs that mean other points.
+
+    Matches that no longer fit the points stop the adjustment.
+    """
     root, truth = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
     match_project(root, PHOTO_SETTINGS)
@@ -299,20 +315,23 @@ def match_with_a_missing_fixed_sticker(tmp_path):
     return root, photo, marker, match_project(root, PHOTO_SETTINGS)
 
 
-def test_rematching_keeps_the_missing_fixed_pair(match_with_a_missing_fixed_sticker):
+def test_rematch_keeps_missing_fixed_pair(match_with_a_missing_fixed_sticker):
+    """Rematching keeps the missing fixed pair."""
     _, photo, marker, result = match_with_a_missing_fixed_sticker
     kept = next(pair for pair in result.pairs if pair.photo == photo)
     assert (kept.marker, kept.fixed) == (marker, True)
     assert any(photo in warning and "not found" in warning for warning in result.warnings)
 
 
-def test_adjustment_refuses_a_missing_fixed_pair(match_with_a_missing_fixed_sticker):
+def test_missing_fixed_pair_blocks_adjust(match_with_a_missing_fixed_sticker):
+    """Adjustment refuses a missing fixed pair."""
     root, photo, _, _ = match_with_a_missing_fixed_sticker
     with pytest.raises(ValueError, match=photo):
         adjust_project(root, PHOTO_SETTINGS)
 
 
-def test_photogrammetry_with_no_point_on_an_observed_sticker_is_said(tmp_path):
+def test_unobserved_stickers_are_reported(tmp_path):
+    """Photogrammetry with no point on an observed sticker is said."""
     root, truth = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
     match_project(root, PHOTO_SETTINGS)

@@ -63,7 +63,8 @@ def _add_measurements(root, position):
                                         PhotoPoint("ZBL1D11", (9.0, 2.0, 3.0))]))
 
 
-def test_measure_review_can_visit_a_scan_after_editing_photo_use(qtbot, tmp_path):
+def test_review_opens_scan_after_photo_edit(qtbot, tmp_path):
+    """Measure review can visit a scan after editing photo use."""
     picked_project(tmp_path, with_photo=True)
     run_survey(tmp_path)
     with open_window(qtbot, tmp_path) as window:

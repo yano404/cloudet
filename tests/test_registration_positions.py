@@ -36,24 +36,28 @@ def test_catalog_keeps_shared_membership(tmp_path, shared_position):
     assert load_scans(tmp_path) == scans
 
 
-def test_scans_at_one_position_get_the_same_pose(shared_position):
+def test_shared_position_has_one_pose(shared_position):
+    """Scans at one position get the same pose."""
     _, expected, adjustment = shared_position
     np.testing.assert_allclose(adjustment.transforms["scan_2a"], expected, atol=1e-10)
     np.testing.assert_array_equal(adjustment.transforms["scan_2a"], adjustment.transforms["scan_2b"])
 
 
-def test_scans_at_one_position_get_the_same_covariance_block(shared_position):
+def test_shared_position_has_one_covariance(shared_position):
+    """Scans at one position get the same covariance block."""
     _, _, adjustment = shared_position
     assert adjustment.scan_columns["scan_2a"] == adjustment.scan_columns["scan_2b"]
     assert adjustment.covariance.shape == (6, 6)
 
 
-def test_overlap_within_one_position_is_left_out(shared_position):
+def test_same_position_overlap_is_excluded(shared_position):
+    """Overlap within one position is left out."""
     _, _, adjustment = shared_position
     assert [(edge.source, edge.target) for edge in adjustment.edges] == [("scan_2a", "scan_1")]
 
 
-def test_saved_solution_describes_the_position_membership(shared_position):
+def test_saved_solution_records_membership(shared_position):
+    """Saved solution describes the position membership."""
     _, _, adjustment = shared_position
     doc = registration_doc(RegistrationResult(adjustment, RegistrationParams(), {}))
     assert doc["device_positions"] == {"scan_2a": "位置 2", "scan_2b": "位置 2"}
@@ -78,13 +82,15 @@ def imported_cones(tmp_path):
     return scans, proposals, plan, load_markers(tmp_path)
 
 
-def test_polyworks_suggests_both_scans_at_the_same_position(imported_cones):
+def test_polyworks_suggests_position_members(imported_cones):
+    """Polyworks suggests both scans at the same position."""
     _, proposals, plan, _ = imported_cones
     assert proposals[0].scan_ids == ("scan_1a", "scan_1b")
     assert "scan_1a, scan_1b" in plan.files[0]
 
 
-def test_an_unmatched_cone_position_is_listed_without_observations_for_the_fit(imported_cones):
+def test_unmatched_cone_excluded_from_fit(imported_cones):
+    """An unmatched cone position is listed without observations for the fit."""
     scans, proposals, plan, markers = imported_cones
     assert proposals[2].scan_ids == ()
     assert len(plan.observations) == 3
@@ -93,13 +99,15 @@ def test_an_unmatched_cone_position_is_listed_without_observations_for_the_fit(i
     assert len(resolve_position_cones(markers, scans).observations) == 2
 
 
-def test_cones_do_not_silently_attach_to_a_scan_without_position_ids(imported_cones):
+def test_unassigned_scan_does_not_get_cones(imported_cones):
+    """Cones do not silently attach to a scan without position ids."""
     scans, _, plan, _ = imported_cones
     unlinked = ScanSet([replace(scan, position_id="") for scan in scans])
     assert not list(resolve_position_cones(MarkerSet(plan.observations), unlinked))
 
 
-def test_import_updates_the_cone_without_losing_its_source_or_use(imported_cones):
+def test_reimport_preserves_cone_metadata(imported_cones):
+    """Import updates the cone without losing its source or use."""
     scans, _, _, markers = imported_cones
     first, seventh, _ = markers.observations
     assert first.scan == "scan_1a"
@@ -114,7 +122,8 @@ def test_import_updates_the_cone_without_losing_its_source_or_use(imported_cones
     assert seventh.sigma_mm == .017
 
 
-def test_a_disabled_scan_leaves_the_cone_with_its_other_position_member(imported_cones):
+def test_disabled_scan_leaves_cone_to_peer(imported_cones):
+    """A disabled scan leaves the cone with its other position member."""
     scans, _, _, markers = imported_cones
     alternate = replace(scans, scans=[replace(scan, enabled=False) if scan.id == "scan_1a" else scan for scan in scans])
     assert resolve_position_cones(markers, alternate).observations[0].scan == "scan_1b"
@@ -138,18 +147,21 @@ def estimated_cone_shift():
     return scans, shift, edge, base, fitted
 
 
-def test_only_the_eligible_position_can_shift_its_cones(estimated_cone_shift):
+def test_shift_only_eligible_positions(estimated_cone_shift):
+    """Only the eligible position can shift its cones."""
     _, shift, edge, _, fitted = estimated_cone_shift
     assert set(fitted.cone_shifts) == {"moving"}
     np.testing.assert_allclose(fitted.cone_shifts["moving"]["b_mm"], shift, atol=1e-9)
     np.testing.assert_allclose(fitted.transforms["moving"], edge, atol=1e-9)
 
-def test_pose_covariance_marginalises_the_cone_shift(estimated_cone_shift):
+def test_pose_covariance_marginalizes_shift(estimated_cone_shift):
+    """Pose covariance marginalises the cone shift."""
     _, _, _, base, fitted = estimated_cone_shift
     assert np.trace(fitted.scan_covariance("moving")) > np.trace(base.scan_covariance("moving"))
     assert fitted.solution.Ninv.shape[0] == fitted.covariance.shape[0] + 3
 
-def test_saved_solution_contains_the_cone_shift_diagnostics(tmp_path, estimated_cone_shift):
+def test_saved_solution_records_cone_shift(tmp_path, estimated_cone_shift):
+    """Saved solution contains the cone shift diagnostics."""
     scans, _, _, _, fitted = estimated_cone_shift
     save_scans(tmp_path, scans)
     p = PositionRegistrationParams(cone_position_shifts=True, variance_components=False)
@@ -163,7 +175,8 @@ def test_saved_solution_contains_the_cone_shift_diagnostics(tmp_path, estimated_
     assert doc["cone_shifts"]["moving"]["p"] == pytest.approx(fitted.cone_shifts["moving"]["p"])
 
 
-def test_confirming_positions_preserves_the_shared_registration():
+def test_confirmed_positions_keep_shared_fit():
+    """Confirming positions preserves the shared registration."""
     legacy = ScanSet([Scan("scan_1a", "a.ply", fixed=True, position="位置 1"),
                       Scan("scan_1b", "b.ply", position="位置 1"), Scan("scan_7", "c.ply")])
     confirmed = ScanSet([*legacy.scans[:2], replace(legacy.scans[2], position="位置 7")])

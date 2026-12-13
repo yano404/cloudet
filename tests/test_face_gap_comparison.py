@@ -10,26 +10,30 @@ from cloudet.register.face_sections import face_gap_section
 from face_gap_testbed import DOWN, NORTH, compare_to_reference, compare_two_scans, sample_plane, scene
 
 
-def test_reference_face_uses_the_expected_axes(scene):
+def test_reference_uses_expected_axes(scene):
+    """Reference face uses the expected axes."""
     _, _, face = scene
     assert face.n == pytest.approx([0, 0, 1], abs=1e-4) and face.u == pytest.approx([1, 0, 0], abs=1e-4)
     assert face.n_points > 150_000 and len(face.bins_i) > 3000
 
 
-def test_parallel_faces_report_the_uniform_gap(scene):
+def test_parallel_surfaces_have_uniform_gap(scene):
+    """Parallel faces report the uniform gap."""
     S, s, face = scene
     par = compare_to_reference(face, S, s["par"], "par")
     assert par.summary["median_um"] == pytest.approx(400.0, abs=3.0) and par.summary["words"] == "in front (nearer)"
     assert par.summary["spread_um"] < 10.0
 
 
-def test_face_tilt_is_reported_about_the_expected_axis(scene):
+def test_tilt_uses_expected_axis(scene):
+    """Face tilt is reported about the expected axis."""
     S, s, face = scene
     tilt = compare_to_reference(face, S, s["tilt"], "tilt")
     assert tilt.summary["tilt_v_urad"] == pytest.approx(200.0, abs=5.0) and abs(tilt.summary["tilt_u_urad"]) < 5.0
 
 
-def test_section_shows_the_step_between_plateaus(scene):
+def test_section_shows_step(scene):
+    """Section shows the step between plateaus."""
     S, s, face = scene
     step = compare_to_reference(face, S, s["step"], "step")
     sec = face_gap_section(face, [step], along="u", at_mm=0.0)
@@ -49,7 +53,8 @@ def compared_bump():
     return face, s_gap, ref
 
 
-def test_section_keeps_the_scans_own_surface_bump(compared_bump):
+def test_section_keeps_local_bump(compared_bump):
+    """Section keeps the scans own surface bump."""
     face, _, ref = compared_bump
     sec = face_gap_section(face, [ref], along="u", at_mm=0.0, band_mm=2.0)
     gs, gm = sec.smooth["S"]
@@ -82,17 +87,20 @@ def gaps_from_opposite_views(scene):
     return compare_to_reference(face, S, s["par"], "par"), compare_to_reference(below, S, s["par"], "par")
 
 
-def test_camera_direction_reverses_the_gap_sign(gaps_from_opposite_views):
+def test_camera_reverses_gap_sign(gaps_from_opposite_views):
+    """Camera direction reverses the gap sign."""
     above, below = gaps_from_opposite_views
     assert below.summary["median_um"] == pytest.approx(-above.summary["median_um"], abs=1.0)
 
 
-def test_gap_description_follows_the_camera_direction(gaps_from_opposite_views):
+def test_gap_description_follows_camera(gaps_from_opposite_views):
+    """Gap description follows the camera direction."""
     above, below = gaps_from_opposite_views
     assert above.summary["words"] != below.summary["words"] and below.summary["words"] == words(-1.0)
 
 
-def test_adding_a_scan_leaves_the_others_as_they_are(scene):
+def test_adding_scan_keeps_existing_results(scene):
+    """Adding a scan leaves the others as they are."""
     S, s, face = scene
     one = face_gap_section(face, [compare_to_reference(face, S, s["par"], "par")], along="u", at_mm=10.0)
     two = face_gap_section(face, [compare_to_reference(face, S, s["par"], "par"), compare_to_reference(face, S, s["tilt"], "tilt")], along="u", at_mm=10.0)
@@ -109,7 +117,8 @@ def clouds_near_and_away_from_the_face(scene):
     return np.vstack([clouds["par"][::5], wall]), sample_plane(rng, 1000, z=50.0)
 
 
-def test_crossing_wall_does_not_enter_the_face_gap(scene, clouds_near_and_away_from_the_face):
+def test_ignores_crossing_wall(scene, clouds_near_and_away_from_the_face):
+    """Crossing wall does not enter the face gap."""
     S, _, face = scene
     crossing, _ = clouds_near_and_away_from_the_face
     g = compare_to_reference(face, S, crossing, "w")
@@ -117,7 +126,8 @@ def test_crossing_wall_does_not_enter_the_face_gap(scene, clouds_near_and_away_f
     assert np.all(np.abs(g.d[near] * 1e3 - 400.0) < 30.0)
 
 
-def test_scan_without_points_on_the_face_is_reported(scene, clouds_near_and_away_from_the_face):
+def test_reports_scan_without_face_points(scene, clouds_near_and_away_from_the_face):
+    """Scan without points on the face is reported."""
     S, _, face = scene
     _, away = clouds_near_and_away_from_the_face
     off = compare_to_reference(face, S, away, "off")
@@ -138,7 +148,8 @@ def _pose_ab():
     return PoseCovariance(A @ A.T, np.zeros(3), {"a": 0, "b": 6}, {"a": np.eye(4), "b": np.eye(4)})
 
 
-def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
+def test_tilt_sigma_matches_full_formula():
+    """The tilt sigma is the full formula with memory linear in the bins."""
     import tracemalloc
 
     from cloudet.register.face_comparison import GapGrid, GapUncertainty, gap_summary
@@ -176,9 +187,12 @@ def test_the_tilt_sigma_is_the_full_formula_with_memory_linear_in_the_bins():
     assert peak < 200e6
 
 
-def test_the_dense_grid_sums_are_the_sorted_ones():
+def test_dense_matches_sorted_sums():
     """The face's local normals and bin medians on a dense grid give exactly what the exact (sorted)
-    versions give (a step, a wall and an edge in the points)."""
+    versions give (a step, a wall and an edge in the points).
+
+    The dense grid sums are the sorted ones.
+    """
     from cloudet.core.surface_sections import bin_medians_dense
     from cloudet.register.face_sampling import local_normals_ok_dense
     from cloudet.register.face_sampling import local_normals_exact as _local_normals_ok

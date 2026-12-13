@@ -31,7 +31,8 @@ def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
     assert load_scans(folder) is not None and not load_scans(folder).scans
 
 
-def test_application_settings_stay_open_across_projects(windows, tmp_path, monkeypatch):
+def test_settings_survive_project_switch(windows, tmp_path, monkeypatch):
+    """Application settings stay open across projects."""
     from cloudet.gui.common.preferences_dialog import PreferencesDialog
 
     first, second = (tmp_path / name for name in ("first", "second"))
@@ -51,7 +52,8 @@ def test_application_settings_stay_open_across_projects(windows, tmp_path, monke
         dialog.close()
 
 
-def test_refuses_a_nonempty_folder_for_creation(windows, tmp_path, monkeypatch):
+def test_creation_refuses_nonempty_folder(windows, tmp_path, monkeypatch):
+    """Refuses a nonempty folder for creation."""
     windows.start(None)
     welcome = windows.current
     folder = tmp_path / "existing"
@@ -95,7 +97,8 @@ def test_opens_a_saved_project(windows, tmp_path, monkeypatch):
     "registration/photogrammetry.json", "registration/photogrammetry_matches.json",
     "registration/transforms.json", "registration/edges/index.json", "objects/objects.json",
 ])
-def test_launch_displays_an_unreadable_record(windows, tmp_path, qtbot, record):
+def test_launch_reports_unreadable_record(windows, tmp_path, qtbot, record):
+    """Launch displays an unreadable record."""
     save_scans(tmp_path, ScanSet())
     path = tmp_path / record
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -115,7 +118,8 @@ def test_launch_displays_an_unreadable_record(windows, tmp_path, qtbot, record):
     assert path.read_bytes() == damaged
 
 
-def test_open_project_accepts_a_damaged_scan_catalog(windows, tmp_path, monkeypatch):
+def test_open_allows_damaged_catalogue(windows, tmp_path, monkeypatch):
+    """Open project accepts a damaged scan catalog."""
     windows.start(None)
     (tmp_path / "scans.json").write_text("{")
 
@@ -125,7 +129,8 @@ def test_open_project_accepts_a_damaged_scan_catalog(windows, tmp_path, monkeypa
     assert any("scans.json" in label.text() for label in windows.current.statusBar().findChildren(QLabel))
 
 
-def test_refuses_a_directory_without_a_scan_catalog(windows, tmp_path, monkeypatch):
+def test_open_requires_catalogue(windows, tmp_path, monkeypatch):
+    """Refuses a directory without a scan catalog."""
     windows.start(None)
     welcome = windows.current
     folder = tmp_path / "not-a-project"
@@ -158,7 +163,8 @@ def test_cancel_keeps_the_current_mark_edits(windows, edited_mark, tmp_path, mon
     assert mark.edits.get_plane(group) is not None and mark.scans.has_dirty_planes()
 
 
-def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edited_mark, tmp_path, monkeypatch):
+def test_failed_open_keeps_discarded_edits(windows, edited_mark, tmp_path, monkeypatch):
+    """A failed open preserves the edits after choosing discard."""
     window, group = edited_mark
     target = tmp_path / "target"
     save_scans(target, ScanSet())
@@ -185,7 +191,8 @@ def test_a_failed_open_preserves_the_edits_after_choosing_discard(windows, edite
 @pytest.mark.parametrize(("workspace", "pane"), [
     ("register", "browser"), ("mark", "mark_browser"), ("measure", "measure_browser"),
 ])
-def test_the_successor_keeps_the_active_layout(windows, tmp_path, monkeypatch, workspace, pane):
+def test_successor_keeps_active_layout(windows, tmp_path, monkeypatch, workspace, pane):
+    """The successor keeps the active layout."""
     first = tmp_path / "first"
     target = tmp_path / "target"
     save_scans(first, ScanSet())
@@ -205,7 +212,8 @@ def test_the_successor_keeps_the_active_layout(windows, tmp_path, monkeypatch, w
     ("register", "review"), ("register", "compare"), ("mark", "mark_face"),
     ("measure", "measure_review"),
 ])
-def test_reopens_a_pane_after_switching_projects(windows, tmp_path, monkeypatch, qtbot, workspace, pane):
+def test_switch_restores_pane(windows, tmp_path, monkeypatch, qtbot, workspace, pane):
+    """Reopens a pane after switching projects."""
     first = tmp_path / "first"
     target = tmp_path / "target"
     save_scans(first, ScanSet())
@@ -230,7 +238,8 @@ def test_reopens_a_pane_after_switching_projects(windows, tmp_path, monkeypatch,
     assert canvas is not None and canvas is not old_canvas
 
 
-def test_replacing_mark_with_a_read_only_project_opens_register(windows, tmp_path, monkeypatch):
+def test_read_only_successor_opens_register(windows, tmp_path, monkeypatch):
+    """Replacing mark with a read only project opens register."""
     first = tmp_path / "first"
     target = tmp_path / "target"
     save_scans(first, ScanSet())
@@ -247,7 +256,8 @@ def test_replacing_mark_with_a_read_only_project_opens_register(windows, tmp_pat
     assert windows.current.workspace == "register"
 
 
-def test_closing_the_canvas_blocks_reentrant_commands(windows, tmp_path, monkeypatch):
+def test_closing_blocks_reentrant_commands(windows, tmp_path, monkeypatch):
+    """Closing the canvas blocks reentrant commands."""
     save_scans(tmp_path, ScanSet())
     windows.start(tmp_path)
     previous = windows.current
@@ -265,7 +275,8 @@ def test_closing_the_canvas_blocks_reentrant_commands(windows, tmp_path, monkeyp
     assert not entered
 
 
-def test_old_canvases_stop_drawing_before_release(windows, tmp_path, monkeypatch):
+def test_old_canvas_stops_before_release(windows, tmp_path, monkeypatch):
+    """Old canvases stop drawing before release."""
     save_scans(tmp_path, ScanSet())
     windows.start(tmp_path)
     previous = windows.current
@@ -285,7 +296,8 @@ def test_old_canvases_stop_drawing_before_release(windows, tmp_path, monkeypatch
     assert active == [False, False]
 
 
-def test_progress_follows_a_job_across_workspace_changes(windows, tmp_path, qtbot):
+def test_progress_survives_workspace_switch(windows, tmp_path, qtbot):
+    """Progress follows a job across workspace changes."""
     save_scans(tmp_path, ScanSet())
     windows.start(tmp_path)
     window = windows.current
@@ -304,7 +316,8 @@ def test_progress_follows_a_job_across_workspace_changes(windows, tmp_path, qtbo
     qtbot.waitUntil(lambda: "Compare done" in window.work_indicator.toolTip())
 
 
-def test_switching_waits_for_the_old_project_worker(windows, tmp_path, monkeypatch, qtbot):
+def test_switch_waits_for_previous_worker(windows, tmp_path, monkeypatch, qtbot):
+    """Switching waits for the old project worker."""
     first = tmp_path / "first"
     target = tmp_path / "target"
     save_scans(first, ScanSet())

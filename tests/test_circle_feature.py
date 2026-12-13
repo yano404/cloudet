@@ -56,19 +56,22 @@ def test_click_fit_recovers_the_height(clicked_feature):
     assert fit.feature_height_mm == pytest.approx(0.31, abs=0.02)
 
 
-def test_click_fit_reports_a_finite_centre_uncertainty(clicked_feature):
+def test_click_fit_reports_centre_sigma(clicked_feature):
+    """Click fit reports a finite centre uncertainty."""
     _, fit = clicked_feature
     assert fit.ok, fit.warnings
     assert 0.0 < fit.center_sigma_mm < 0.03
 
 
-def test_click_fit_keeps_the_requested_diameter(clicked_feature):
+def test_click_fit_keeps_diameter(clicked_feature):
+    """Click fit keeps the requested diameter."""
     _, fit = clicked_feature
     assert fit.circle.diameter_fixed
     assert fit.circle.diameter_mm == pytest.approx(2 * R)
 
 
-def test_click_fit_is_repeatable_for_shifted_clicks():
+def test_click_fit_is_repeatable():
+    """Click fit is repeatable for shifted clicks."""
     truth = (-20.0, 15.0)
     pts = _face([(*truth, 0.31)], seed=3)
     frame = _frame()
@@ -118,13 +121,15 @@ def test_detect_finds_the_two_protrusions(face_with_bumps):
         assert np.hypot(*(fit.center_uv - truth)) < 0.03
 
 
-def test_detect_skips_the_previously_measured_centre(face_with_bumps):
+def test_detect_skips_measured_centre(face_with_bumps):
+    """Detect skips the previously measured centre."""
     points, frame, _ = face_with_bumps
     found = detect_circle_features(points, frame, 2 * R, exclude_uv=np.array([[-30.0, -25.0]]))
     assert len(found) == 1
 
 
-def test_detect_looks_for_recesses_when_the_height_is_negative(face_with_bumps):
+def test_negative_height_finds_recesses(face_with_bumps):
+    """Detect looks for recesses when the height is negative."""
     points, frame, _ = face_with_bumps
     found = detect_circle_features(points, frame, 2 * R, CircleFeatureParams(height_mm=-0.15))
     assert [(round(fit.center_uv[0]), round(fit.center_uv[1])) for fit in found] == [(25, -25)]

@@ -143,7 +143,8 @@ def _rot_error(T):
     return float(np.linalg.norm(so3_log(T[:3, :3] @ TRUE[:3, :3].T)))
 
 
-def test_blocks_see_errors_shorter_than_the_overlap():
+def test_blocks_see_suboverlap_errors():
+    """Blocks see errors shorter than the overlap."""
     source, target = _pair(noise=0.01, seed=5, cylinder=False)
     target = _wavy(target, amplitude=0.05, wavelength=300.0, seed=100)
     iid = pair_icp(source, target)
@@ -162,7 +163,8 @@ def test_long_errors_need_the_given_sigma():
     assert err < 2 * _rot_std(both.information)
 
 
-def test_with_shared_sigma_matches_pair_icp_option():
+def test_shared_sigma_matches_pair_option():
+    """With shared sigma matches pair icp option."""
     source, target = _pair(noise=0.01, seed=7, cylinder=False)
     blk = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0))
     both = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0, icp_shared_sigma_mm=0.03))
@@ -172,7 +174,8 @@ def test_with_shared_sigma_matches_pair_icp_option():
     assert np.allclose(edge.information, both.information, rtol=1e-6, atol=tol)
 
 
-def test_long_sigma_keeps_unconstrained_directions_free():
+def test_long_sigma_preserves_free_axes():
+    """Long sigma keeps unconstrained directions free."""
     source, target = _pair(planes=(2,), cylinder=False)
     res = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0, icp_shared_sigma_mm=0.03))
     assert _rank(res.information) == 3

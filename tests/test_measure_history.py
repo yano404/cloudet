@@ -17,7 +17,8 @@ from cloudet.register.solution_store import use_in_measure
 from survey_testbed import fixed_adjustment, opposing_scans_project, picked_project
 
 
-def test_switching_back_reuses_the_explicit_recipe(tmp_path):
+def test_switch_back_reuses_recipe(tmp_path):
+    """Switching back reuses the explicit recipe."""
     project = tmp_path / "project"
     project.mkdir()
     opposing_scans_project(project)
@@ -58,7 +59,8 @@ def _measure_in_photo_frame(root, suffix, name, height, point_height, *, version
 
 
 @pytest.mark.parametrize("second_height", [0.0, 100.0])
-def test_absolute_change_requires_matching_photogrammetry_coordinates(tmp_path, second_height):
+def test_absolute_change_needs_shared_photo(tmp_path, second_height):
+    """Absolute change requires matching photogrammetry coordinates."""
     picked_project(tmp_path)
     _measure_in_photo_frame(tmp_path, "s0001", "first", 0.0, 0.0)
     _measure_in_photo_frame(tmp_path, "s0002", "second", 100.0, second_height)
@@ -71,7 +73,8 @@ def test_absolute_change_requires_matching_photogrammetry_coordinates(tmp_path, 
         assert dict((name, delta) for name, delta, _ in changes)["face front"] == pytest.approx(100.0, abs=.01)
 
 
-def test_an_unrecorded_datum_does_not_prove_a_shared_frame(tmp_path):
+def test_unrecorded_datum_cannot_prove_frame(tmp_path):
+    """An unrecorded datum does not prove a shared frame."""
     picked_project(tmp_path)
     _measure_in_photo_frame(tmp_path, "s0001", "first", 0.0, 0.0, versioned=False)
     _measure_in_photo_frame(tmp_path, "s0002", "second", 100.0, 0.0, versioned=False)
@@ -82,7 +85,8 @@ def test_an_unrecorded_datum_does_not_prove_a_shared_frame(tmp_path):
     assert any("shared photogrammetry frame could not be verified" in note for note in notes)
 
 
-def test_an_unavailable_face_names_the_failed_step(tmp_path):
+def test_unavailable_face_names_failed_step(tmp_path):
+    """An unavailable face names the failed step."""
     from cloudet.data.object_storage import load_objects, save_objects
 
     opposing_scans_project(tmp_path)
@@ -103,7 +107,8 @@ def test_an_unavailable_face_names_the_failed_step(tmp_path):
     assert rows["from right"].warning == "Housing › Right is not found in Revised."
 
 
-def test_switching_reacquires_automatic_faces_under_the_new_adjustment(tmp_path):
+def test_switch_reacquires_automatic_faces(tmp_path):
+    """Switching reacquires automatic faces under the new adjustment."""
     from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
     from cloudet.measure.find_faces import find_faces
     from survey_testbed import photogrammetry_search_project

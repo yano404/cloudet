@@ -25,12 +25,14 @@ def project_open_elsewhere(tmp_path):
         presence.close()
 
 
-def test_opening_twice_warns_about_other_processes_once(project_open_elsewhere):
+def test_warns_about_other_processes_once(project_open_elsewhere):
+    """Opening twice warns about other processes once."""
     _, _, warnings = project_open_elsewhere
     assert warnings == [PROJECT_ALREADY_OPEN]
 
 
-def test_presence_record_describes_this_process(tmp_path, project_open_elsewhere):
+def test_record_identifies_current_process(tmp_path, project_open_elsewhere):
+    """Presence record describes this process."""
     _, existing, _ = project_open_elsewhere
     own, = set(tmp_path.glob(".cloudet-open-*.json")) - existing
     record = read_project_json(own)
@@ -38,13 +40,15 @@ def test_presence_record_describes_this_process(tmp_path, project_open_elsewhere
     assert datetime.fromisoformat(record["opened_at"]).tzinfo is not None
 
 
-def test_closing_only_removes_this_processs_record(tmp_path, project_open_elsewhere):
+def test_close_removes_only_own_record(tmp_path, project_open_elsewhere):
+    """Closing only removes this processs record."""
     presence, existing, _ = project_open_elsewhere
     presence.close()
     assert set(tmp_path.glob(".cloudet-open-*.json")) == existing
 
 
-def test_stale_local_process_is_replaced_without_a_warning(tmp_path, monkeypatch):
+def test_replaces_dead_local_process_quietly(tmp_path, monkeypatch):
+    """Stale local process is replaced without a warning."""
     stale = tmp_path / ".cloudet-open-stale.json"
     stale.write_text(json.dumps({"pid": 123, "machine": gethostname()}))
 

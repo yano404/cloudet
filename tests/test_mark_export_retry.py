@@ -10,7 +10,8 @@ pytestmark = pytest.mark.rendering
 
 
 @pytest.mark.parametrize("retry_from", ["workspace", "save_all"])
-def test_failed_sticker_export_remains_pending(mark_window, monkeypatch, retry_from):
+def test_failed_export_stays_pending(mark_window, monkeypatch, retry_from):
+    """Failed sticker export remains pending."""
     from PySide6.QtWidgets import QMessageBox
 
     from support import load_plane_doc
@@ -64,7 +65,8 @@ def assert_sticker_removed(window):
     assert any(o.marker == "T1" for o in inputs.markers.observations)
 
 
-def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_window, monkeypatch):
+def test_unreadable_scan_stays_pending(mark_export_window, monkeypatch):
+    """Unreadable group keeps its scan pending until repaired."""
     from PySide6.QtWidgets import QMessageBox
 
     from support import load_plane_doc
@@ -107,7 +109,8 @@ def test_unreadable_group_keeps_its_scan_pending_until_repaired(mark_export_wind
     assert_sticker_removed(window)
 
 
-def test_register_refuses_pending_stickers_after_reopening(mark_export_window, monkeypatch):
+def test_register_refuses_pending_export(mark_export_window, monkeypatch):
+    """Register refuses pending stickers after reopening."""
     from PySide6.QtWidgets import QMessageBox
 
     from cloudet.gui.common.job_queue import JobQueue
@@ -161,7 +164,8 @@ def test_register_refuses_pending_stickers_after_reopening(mark_export_window, m
         close_without_retry(reopened)
 
 
-def test_save_all_retries_sticker_export_after_the_last_group_is_deleted(mark_export_window, monkeypatch):
+def test_save_all_retries_after_last_delete(mark_export_window, monkeypatch):
+    """Save all retries sticker export after the last group is deleted."""
     from support import load_plane_doc
     from cloudet.data.markers import load_markers
     from cloudet.mark import sticker_export
@@ -219,7 +223,8 @@ def closed_after_saving(closing_with_a_deleted_sticker):
     return window, plane_id
 
 
-def test_save_on_close_records_the_group_edit(closed_after_saving):
+def test_close_save_keeps_edit(closed_after_saving):
+    """Save on close records the group edit."""
     from support import load_plane_doc
 
     window, plane_id = closed_after_saving
@@ -228,7 +233,8 @@ def test_save_on_close_records_the_group_edit(closed_after_saving):
     assert not load_plane_doc(page.state.project_dir, plane_id)["fit"].get("circles")
 
 
-def test_save_on_close_exports_the_updated_observations(closed_after_saving):
+def test_close_save_republishes_observations(closed_after_saving):
+    """Save on close exports the updated observations."""
     from cloudet.data.markers import load_markers
 
     window, _ = closed_after_saving

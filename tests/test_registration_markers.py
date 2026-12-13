@@ -33,12 +33,14 @@ def saved_markers(tmp_path):
     return save_markers(tmp_path, ms), ms
 
 
-def test_markers_are_written_in_the_registration_directory(tmp_path, saved_markers):
+def test_writes_into_registration(tmp_path, saved_markers):
+    """Markers are written in the registration directory."""
     path, _ = saved_markers
     assert path == markers_path(tmp_path) == tmp_path / "registration" / "markers.json"
 
 
-def test_marker_record_has_versioned_millimetre_observations(saved_markers):
+def test_record_versions_mm_observations(saved_markers):
+    """Marker record has versioned millimetre observations."""
     path, _ = saved_markers
     document = read_project_json(path)
     assert document["version"] == MARKERS_VERSION == 3
@@ -50,7 +52,8 @@ def test_marker_record_has_versioned_millimetre_observations(saved_markers):
 
 
 
-def test_reading_the_saved_record_restores_its_observations(tmp_path, saved_markers):
+def test_saved_observations_round_trip(tmp_path, saved_markers):
+    """Reading the saved record restores its observations."""
     _, original = saved_markers
     record = load_markers(tmp_path)
     assert record.observations == original.observations
@@ -62,7 +65,8 @@ def test_used_markers_exclude_disabled_rows(tmp_path, saved_markers):
     assert [row.scan for row in load_markers(tmp_path).used()] == ["scan_1"]
 
 
-def test_observation_sigma_overrides_the_record_default(tmp_path, saved_markers):
+def test_point_sigma_overrides_default(tmp_path, saved_markers):
+    """Observation sigma overrides the record default."""
     record = load_markers(tmp_path)
     assert record.sigma_mm == 0.03
     assert record.sigma_of(record.observations[0]) == 0.03
@@ -125,7 +129,8 @@ def test_headers_resolve_columns_by_name():
     assert (o.scan, o.marker, o.xyz, o.note) == ("scan_2", "T1", (1.0, 2.0, 3.0), "hello")
 
 
-def test_parse_without_header_default_column_order():
+def test_headerless_default_order():
+    """Parse without header default column order."""
     obs = parse_markers_text("scan_1,T1,1,2,3\nscan_2,T1,1.5,2.5,3.5\n")
     assert [(o.scan, o.xyz) for o in obs] == [
         ("scan_1", (1.0, 2.0, 3.0)), ("scan_2", (1.5, 2.5, 3.5))
@@ -139,7 +144,8 @@ def test_parse_separators(sep):
     assert o.xyz == (1.0, 2.0, 3.0)
 
 
-def test_parse_use_sigma_columns_comments_blank_lines_crlf_bom():
+def test_parses_annotated_use_sigma_rows():
+    """Parse use sigma columns comments blank lines crlf bom."""
     text = (
         "﻿# exported\r\n\r\n"
         "scan,marker,x,y,z,use,sigma_mm\r\n"
@@ -153,7 +159,8 @@ def test_parse_use_sigma_columns_comments_blank_lines_crlf_bom():
     assert c.use is True
 
 
-def test_parse_without_header_reads_every_column_in_order():
+def test_headerless_reads_all_columns():
+    """Parse without header reads every column in order."""
     (o,) = parse_markers_text("scan_1\tT1\t1\t2\t3\tno\t0.02\tnot seated\tprobe\n")
     assert (o.use, o.sigma_mm, o.note, o.kind) == (False, 0.02, "not seated", "probe")
     (o,) = parse_markers_text("scan_1,T1,1,2,3,,,,\n")  # empty optional cells: defaults
@@ -191,15 +198,19 @@ def test_csv_decodes_japanese_notes(tmp_path, encoding):
     assert read_markers_csv(path)[0].note == "コーン"
 
 
-def test_read_markers_csv_error_names_the_file(tmp_path):
+def test_csv_error_names_file(tmp_path):
+    """Read markers csv error names the file."""
     p = tmp_path / "bad.csv"
     p.write_text("s,m,1,2,x\n")
     with pytest.raises(ValueError, match="bad.csv"):
         read_markers_csv(p)
 
 
-def test_an_older_file_of_cones_only_reads_as_it_did(tmp_path):
-    """Versions 1 and 2 differ from 3 only in where a sticker is: cones need no conversion."""
+def test_loads_cones_only_record(tmp_path):
+    """Versions 1 and 2 differ from 3 only in where a sticker is: cones need no conversion.
+
+    An older file of cones only reads as it did.
+    """
     p = markers_path(tmp_path)
     p.parent.mkdir()
     p.write_text(json.dumps({"observations": [{"scan": "a", "marker": "T1", "xyz": [1, 2, 3], "use": False}]}))

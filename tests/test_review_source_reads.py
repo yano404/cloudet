@@ -31,7 +31,8 @@ def placement():
     return transform
 
 
-def test_cube_matches_file_at_source_precision(cloud, placement):
+def test_cube_keeps_source_precision(cloud, placement):
+    """Cube matches file at source precision."""
     blocks = build_blocks(cloud.parent, "side", cloud, block_mm=40.0)
     centre = [22.0, -50.0, 1.0]
     source = read_crop(cloud, "side", placement, centre, 175.0)
@@ -42,7 +43,8 @@ def test_cube_matches_file_at_source_precision(cloud, placement):
     assert cached.points.tobytes() == source.points.tobytes()
 
 
-def test_slab_matches_file_in_acquisition_order(cloud, placement):
+def test_slab_keeps_acquisition_order(cloud, placement):
+    """Slab matches file in acquisition order."""
     blocks = build_blocks(cloud.parent, "side", cloud, block_mm=40.0)
     basis = ([0., 0., 0.], [0., 0., 1.], [1., 0., 0.], [0., 1., 0.])
     args = (cloud, "side", placement, *basis, (-130., 180.), (-80., 95.), 7.)
@@ -54,7 +56,8 @@ def test_slab_matches_file_in_acquisition_order(cloud, placement):
     assert cached.points.tobytes() == source.points.tobytes()
 
 
-def test_missing_blocks_use_a_read_only_fallback(cloud, placement):
+def test_missing_blocks_use_read_only_path(cloud, placement):
+    """Missing blocks use a read only fallback."""
     root = cloud.parent
     before = {path.relative_to(root): path.stat().st_mtime_ns for path in root.rglob("*")}
     cache = CropCache(exact_blocks=True)
@@ -70,7 +73,8 @@ def test_large_working_crop_is_not_retained(cloud, placement):
     assert cache.points() == 0
 
 
-def test_notice_identifies_the_scan_without_blocks(cloud):
+def test_missing_block_notice_names_scan(cloud):
+    """Notice identifies the scan without blocks."""
     root = cloud.parent
     build_blocks(root, "side", cloud)
     assert has_source_blocks(root, "side")
@@ -79,7 +83,8 @@ def test_notice_identifies_the_scan_without_blocks(cloud):
     assert "point files for other." in message
 
 
-def test_rebuilding_rounded_blocks_preserves_plane_crop(cloud, placement):
+def test_rebuild_keeps_plane_crop(cloud, placement):
+    """Rebuilding rounded blocks preserves plane crop."""
     root = cloud.parent
     blocks = build_blocks(root, "side", cloud, block_mm=40.0)
     header = blocks.directory / "blocks.json"
@@ -100,7 +105,8 @@ def test_rebuilding_rounded_blocks_preserves_plane_crop(cloud, placement):
     assert before.points.tobytes() == after.points.tobytes()
 
 
-def test_the_first_review_keeps_source_precision(cloud, placement):
+def test_first_review_keeps_precision(cloud, placement):
+    """The first review keeps source precision."""
     from cloudet.register.review_blocks import ReviewBlocks
 
     root = cloud.parent
@@ -113,7 +119,8 @@ def test_the_first_review_keeps_source_precision(cloud, placement):
     np.testing.assert_array_equal(cached.points, source.points)
 
 
-def test_a_later_review_reads_blocks_without_decoding_the_ply(cloud, placement, monkeypatch):
+def test_later_review_avoids_ply_decode(cloud, placement, monkeypatch):
+    """A later review reads blocks without decoding the ply."""
     from cloudet.core import plyio
     from cloudet.register.review_blocks import ReviewBlocks
 
@@ -130,7 +137,8 @@ def test_a_later_review_reads_blocks_without_decoding_the_ply(cloud, placement, 
     assert later.get(root, "side", placement, [0., 0., 0.]).via == "blocks"
 
 
-def test_read_only_review_does_not_create_blocks(cloud, placement):
+def test_read_only_creates_no_blocks(cloud, placement):
+    """Read only review does not create blocks."""
     from cloudet.register.review_blocks import ReviewBlocks
 
     root = cloud.parent
@@ -141,7 +149,8 @@ def test_read_only_review_does_not_create_blocks(cloud, placement):
     assert set(root.rglob("*")) == before
 
 
-def test_a_busy_writer_leaves_review_blocks_unwritten(cloud, placement):
+def test_active_writer_blocks_cache_creation(cloud, placement):
+    """A busy writer leaves review blocks unwritten."""
     from cloudet.data.block_cache import blocks_dir, has_source_blocks
     from cloudet.data.files import FileLock
     from cloudet.register.review_blocks import ReviewBlocks

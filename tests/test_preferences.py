@@ -14,7 +14,8 @@ from cloudet.register.results import adjust_project
 from register_testbed import open_window, root  # noqa: F401
 
 
-def test_welcome_opens_settings_without_a_project(qtbot):
+def test_welcome_opens_settings(qtbot):
+    """Welcome opens settings without a project."""
     projects = ProjectWindows(ProjectWindow)
     projects.start(None)
     try:
@@ -70,13 +71,15 @@ def test_numbers_have_no_stepper(qtbot):
                for editor in dialog.findChildren(QAbstractSpinBox))
 
 
-def test_default_voxel_size_uses_one_decimal_place(qtbot):
+def test_default_voxel_shows_one_decimal(qtbot):
+    """Default voxel size uses one decimal place."""
     dialog = PreferencesDialog(MacPreferences(), None)
     qtbot.addWidget(dialog)
     assert dialog.voxel_size.text() == dialog.voxel_size.locale().toString(0.5, "f", 1)
 
 
-def test_restore_defaults_changes_only_its_page(qtbot):
+def test_restore_affects_current_page_only(qtbot):
+    """Restore defaults changes only its page."""
     from PySide6.QtWidgets import QPushButton
 
     preferences = MacPreferences()
@@ -92,7 +95,8 @@ def test_restore_defaults_changes_only_its_page(qtbot):
 
 
 @pytest.mark.rendering
-def test_local_display_preferences_leave_adjustment_unchanged(qtbot, root):
+def test_display_edits_preserve_adjustment(qtbot, root):
+    """Local display preferences leave adjustment unchanged."""
     path = root / "settings.json"
     settings_bytes = path.read_bytes()
     with open_window(qtbot, root) as window:

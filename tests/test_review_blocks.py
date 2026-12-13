@@ -48,7 +48,8 @@ def test_overlap_failure_reenables_compute(root, qtbot, monkeypatch, ui_errors):
         assert overlaps.load_edges(root).records
 
 
-def test_closing_stops_the_pending_block_build(root, qtbot, monkeypatch):
+def test_close_cancels_pending_block_build(root, qtbot, monkeypatch):
+    """Closing stops the pending block build."""
     _configure(root)
     started, release = Event(), Event()
     requested = []

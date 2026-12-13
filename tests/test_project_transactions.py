@@ -12,7 +12,8 @@ from adjustment_window_testbed import project, qapp, walls, window  # noqa: F401
 from window_actions import wait_for_result
 
 
-def test_a_deleted_group_id_is_not_reused_after_reopening(tmp_path):
+def test_reopen_does_not_reuse_deleted_id(tmp_path):
+    """A deleted group id is not reused after reopening."""
     from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
 
     points = np.eye(3)
@@ -29,7 +30,8 @@ def test_a_deleted_group_id_is_not_reused_after_reopening(tmp_path):
     assert reopened.add_plane(np.arange(3)) > first
 
 
-def test_two_pending_group_allocations_have_different_ids(tmp_path):
+def test_pending_allocations_get_unique_ids(tmp_path):
+    """Two pending group allocations have different ids."""
     from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
 
     barrier = Barrier(2)
@@ -45,7 +47,8 @@ def test_two_pending_group_allocations_have_different_ids(tmp_path):
     assert len(set(ids)) == 2
 
 
-def test_adjust_versions_describe_the_markers_read_by_the_worker(project, monkeypatch):
+def test_adjust_versions_worker_marker_reads(project, monkeypatch):
+    """Adjust versions describe the markers read by the worker."""
     from cloudet.data.input_versions import input_versions
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
     from cloudet.data.settings import load_settings
@@ -86,14 +89,16 @@ def test_second_open_cannot_edit_the_project(tmp_path):
 
 
 @pytest.mark.rendering
-def test_completing_a_compare_enables_registration_buttons(qtbot, window, qapp):
+def test_compare_completion_enables_buttons(qtbot, window, qapp):
+    """Completing a compare enables registration buttons."""
     window.job_queue.submit(JobName.COMPARE, lambda _: None, lambda _: None)
     assert not window.register_panes.summary.buttons["Adjust"].isEnabled()
     wait_for_result(qtbot, lambda: JobName.COMPARE not in window.job_queue.active, timeout=30_000)
     assert window.register_panes.summary.buttons["Adjust"].isEnabled()
 
 
-def test_concurrent_marker_edits_do_not_overwrite_each_other(project, tmp_path, monkeypatch):
+def test_concurrent_marker_edits_merge(project, tmp_path, monkeypatch):
+    """Concurrent marker edits do not overwrite each other."""
     from cloudet.register import reference_points
     from cloudet.register.use_switch import _set_sticker
     from cloudet.data.markers import load_markers
@@ -145,14 +150,16 @@ def read_only_registration(window, monkeypatch):
 
 
 @pytest.mark.rendering
-def test_read_only_window_disables_adjustment_controls(read_only_registration):
+def test_read_only_disables_adjustment(read_only_registration):
+    """Read only window disables adjustment controls."""
     summary = read_only_registration.register_panes.summary
     assert not summary.buttons["Adjust"].isEnabled()
     assert not summary.boxes["use_edges"].isEnabled()
 
 
 @pytest.mark.rendering
-def test_read_only_window_refuses_to_write_settings(read_only_registration):
+def test_read_only_refuses_settings_write(read_only_registration):
+    """Read only window refuses to write settings."""
     from cloudet.gui.common.errors import UserError
 
     window = read_only_registration
@@ -164,7 +171,8 @@ def test_read_only_window_refuses_to_write_settings(read_only_registration):
 
 
 @pytest.mark.rendering
-def test_saving_an_adjustment_keeps_the_inputs_read_by_its_worker(qtbot, window, monkeypatch):
+def test_saved_inputs_match_worker_reads(qtbot, window, monkeypatch):
+    """Saving an adjustment keeps the inputs read by its worker."""
     from PySide6.QtWidgets import QDialog
 
     from cloudet.data.input_versions import input_versions

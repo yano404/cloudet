@@ -19,7 +19,8 @@ def renamed(tmp_path):
     return tmp_path, undo
 
 
-def test_restores_one_face_while_keeping_the_next_edit(renamed):
+def test_restores_one_face_only(renamed):
+    """Restores one face while keeping the next edit."""
     root, undo = renamed
     objects = load_objects(root)
     objects.face("side").decisions.excluded_scans["scan"] = FaceExclusion("separate surface")
@@ -31,7 +32,8 @@ def test_restores_one_face_while_keeping_the_next_edit(renamed):
     assert restored.face("side").decisions.excluded_scans == {"scan": FaceExclusion("separate surface")}
 
 
-def test_refuses_to_restore_a_face_that_was_edited_again(renamed):
+def test_refuses_to_undo_later_edits(renamed):
+    """Refuses to restore a face that was edited again."""
     root, undo = renamed
     edit_objects(root, "rename face", "top", "Top plate")
 

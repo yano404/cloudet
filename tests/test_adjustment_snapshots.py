@@ -23,7 +23,8 @@ def first_adjustment(project, tmp_path):
     return root, first, previous
 
 
-def test_first_adjustment_has_no_previous_solution(first_adjustment):
+def test_first_has_no_predecessor(first_adjustment):
+    """First adjustment has no previous solution."""
     _, _, previous = first_adjustment
     assert previous is None
 
@@ -36,14 +37,16 @@ def two_adjustments(first_adjustment):
     return root, first, second
 
 
-def test_saving_a_second_adjustment_keeps_the_first_one(two_adjustments):
+def test_second_keeps_first(two_adjustments):
+    """Saving a second adjustment keeps the first one."""
     root, first, second = two_adjustments
     assert first != second
     assert saved_adjustment_ids(root) == (second, first)
     assert (previous_dir(root) / "covariance.npz").is_file()
 
 
-def test_restoring_uses_the_first_adjustments_transforms(two_adjustments):
+def test_restore_recovers_transforms(two_adjustments):
+    """Restoring uses the first adjustments transforms."""
     root, first, second = two_adjustments
     document = restore_previous(root)
     assert document["adjustment_id"] == first
@@ -51,14 +54,16 @@ def test_restoring_uses_the_first_adjustments_transforms(two_adjustments):
     assert load_registration(root)["used_observations"]["edges"] is True
 
 
-def test_restoring_uses_the_first_adjustments_covariance(two_adjustments):
+def test_restore_recovers_covariance(two_adjustments):
+    """Restoring uses the first adjustments covariance."""
     root, first, _ = two_adjustments
     restore_previous(root)
     with np.load(root / "registration" / "covariance.npz") as covariance:
         assert str(covariance["adjustment_id"]) == first
 
 
-def test_restoring_again_returns_to_the_second_adjustment(two_adjustments):
+def test_restore_can_switch_back(two_adjustments):
+    """Restoring again returns to the second adjustment."""
     root, first, second = two_adjustments
     restore_previous(root)
     restore_previous(root)
@@ -67,7 +72,8 @@ def test_restoring_again_returns_to_the_second_adjustment(two_adjustments):
     assert sorted(item.name for item in registration.iterdir() if item.name.startswith("previous")) == ["previous"]
 
 
-def test_a_keep_or_restore_cut_short_is_finished_or_undone(project, tmp_path):
+def test_recovers_interrupted_publication(project, tmp_path):
+    """A keep or restore cut short is finished or undone."""
     import shutil
 
     from cloudet.register import results as r
@@ -147,9 +153,12 @@ class _Faults:
 
 @pytest.mark.parametrize("undo", [True, False])
 @pytest.mark.parametrize("what", ["adjust", "restore"])
-def test_interrupted_publication_preserves_whole_adjustment_sets(project, tmp_path, monkeypatch, what, undo):
+def test_interruption_keeps_complete_sets(project, tmp_path, monkeypatch, what, undo):
     """A failure (undone at once) or a crash (recovered later) at each file operation: the set in use and
-    the previous one are each whole (one id across their files) and are the ones before or after."""
+    the previous one are each whole (one id across their files) and are the ones before or after.
+
+    Interrupted publication preserves whole adjustment sets.
+    """
     import shutil
 
     from cloudet.data.files import track_publications
@@ -197,9 +206,12 @@ def test_interrupted_publication_preserves_whole_adjustment_sets(project, tmp_pa
         assert not list(reg.glob("*.tmp")), at
 
 
-def test_recovery_identifies_an_earlier_adjustment_by_its_content(project, tmp_path, monkeypatch):
+def test_recovery_matches_content(project, tmp_path, monkeypatch):
     """Adjustments saved before the id existed: a save cut after the new covariance is undone from the
-    staged copy, told by transforms.json's content."""
+    staged copy, told by transforms.json's content.
+
+    Recovery identifies an earlier adjustment by its content.
+    """
     import json as _json
 
     from cloudet.register import results as r
@@ -249,8 +261,11 @@ def test_a_damaged_copy_is_never_installed(project, tmp_path):
     assert (reg / "transforms.json").read_bytes() == t_now
 
 
-def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
-    """The stale check compares transforms.json's time with the inputs': a restored one keeps its own."""
+def test_restore_keeps_timestamp(project, tmp_path):
+    """The stale check compares transforms.json's time with the inputs': a restored one keeps its own.
+
+    A restored adjustment keeps its time.
+    """
     import os
 
     from cloudet.register import results as r
@@ -265,9 +280,12 @@ def test_a_restored_adjustment_keeps_its_time(project, tmp_path):
     assert (root / "registration" / "transforms.json").stat().st_mtime_ns == t_first
 
 
-def test_adjusting_again_without_an_edge_follows_the_adjustment_in_use(project, tmp_path):
+def test_readjust_uses_current_pose(project, tmp_path):
     """estimate-delta's re-adjustment (an edge left out) uses what the adjustment in use used, not the
-    settings of now: with the edges off there, dropping one changes nothing."""
+    settings of now: with the edges off there, dropping one changes nothing.
+
+    Adjusting again without an edge follows the adjustment in use.
+    """
 
     from cloudet.register.surface_error import accepted_overlap_pairs, pose_without_overlap
 
@@ -282,7 +300,8 @@ def test_adjusting_again_without_an_edge_follows_the_adjustment_in_use(project, 
     assert not np.allclose(pose.covariance, with_edges.covariance)
 
 
-def test_a_transforms_json_that_cannot_be_read_is_not_taken_as_no_adjustment(project, tmp_path):
+def test_unreadable_pose_is_not_missing(project, tmp_path):
+    """A transforms json that cannot be read is not taken as no adjustment."""
     from cloudet.register.adjustment_inputs import edge_exclusions_in_use
 
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
@@ -293,7 +312,8 @@ def test_a_transforms_json_that_cannot_be_read_is_not_taken_as_no_adjustment(pro
         edge_exclusions_in_use(root)
 
 
-def test_switching_preserves_checks_from_older_projects(tmp_path):
+def test_switch_keeps_earlier_checks(tmp_path):
+    """Switching preserves checks from older projects."""
     from cloudet.data.formats import CHECK, TRANSFORMS, store_payload
     from cloudet.data.registration_files import covariance_path
     from cloudet.register.loo import load_leave_one_out

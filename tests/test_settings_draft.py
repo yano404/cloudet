@@ -6,7 +6,8 @@ from cloudet.data.settings import CloudetSettings
 from cloudet.gui.common.settings_draft import SettingsDraft
 
 
-def test_rounded_display_values_do_not_make_the_form_dirty():
+def test_rounding_does_not_mark_form_dirty():
+    """Rounded display values do not make the form dirty."""
     settings = CloudetSettings()
     settings.rules = replace(settings.rules, review_band_mm=3.04)
     shown = {"rules": {"review_band_mm": 3.0}}
@@ -16,7 +17,8 @@ def test_rounded_display_values_do_not_make_the_form_dirty():
     assert not draft.changes(shown)
 
 
-def test_an_edit_uses_other_fields_from_the_current_settings():
+def test_edit_merges_current_other_fields():
+    """An edit uses other fields from the current settings."""
     before = CloudetSettings()
     current = replace(before, rules=replace(before.rules, review_band_mm=5.0))
     draft = SettingsDraft()

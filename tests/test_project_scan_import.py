@@ -21,7 +21,8 @@ from cloudet.data.scans import load_scans
 from scan_project_testbed import open_scan, sticker_feature, write_scan_project, scan_rows, write_saved_features, open_mark
 
 
-def test_new_project_gets_scans_from_files_without_copying(tmp_path):
+def test_new_project_references_input_files(tmp_path):
+    """New project gets scans from files without copying."""
     root = tmp_path / "new"
     root.mkdir()
     (root / "settings.json").write_text("{}")
@@ -53,7 +54,8 @@ def test_new_project_gets_scans_from_files_without_copying(tmp_path):
     assert not is_new_project(old)
 
 
-def test_reopening_display_points_reuses_the_scan_cache(tmp_path):
+def test_reopen_reuses_display_cache(tmp_path):
+    """Reopening display points reuses the scan cache."""
     root = write_scan_project(tmp_path, n_points=500)
     scan = load_scans(root).get("scan_6")
     calls = []
@@ -73,13 +75,15 @@ def source_for_single_scan_import(tmp_path):
     return project, source
 
 
-def test_import_refuses_groups_from_a_cloud_of_the_wrong_size(source_for_single_scan_import):
+def test_import_refuses_wrong_cloud_size(source_for_single_scan_import):
+    """Import refuses groups from a cloud of the wrong size."""
     project, source = source_for_single_scan_import
     with pytest.raises(ValueError, match="100"):
         import_single_project(project, "scan_5", source, expected_n_points=99)
 
 
-def test_import_places_groups_in_the_selected_scan(source_for_single_scan_import):
+def test_groups_import_to_selected_scan(source_for_single_scan_import):
+    """Import places groups in the selected scan."""
     project, source = source_for_single_scan_import
     destination = import_single_project(project, "scan_5", source, expected_n_points=100)
     assert destination == scan_dir(project, "scan_5")
@@ -97,8 +101,11 @@ def test_import_refuses_to_overwrite_groups(source_for_single_scan_import):
 
 
 @pytest.mark.rendering
-def test_project_open_opens_the_fixed_scan_with_its_cloud(open_mark, tmp_path):
-    """The scan shown as open is: its groups and its cloud."""
+def test_open_loads_fixed_scan(open_mark, tmp_path):
+    """The scan shown as open is: its groups and its cloud.
+
+    Project open opens the fixed scan with its cloud.
+    """
     root = write_scan_project(tmp_path)
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (1, 2, 3))])
     window = open_mark(root)
@@ -118,20 +125,23 @@ def window_without_its_cloud(open_mark, tmp_path):
 
 
 @pytest.mark.rendering
-def test_opening_without_the_cloud_loads_its_groups(window_without_its_cloud):
+def test_missing_cloud_still_loads_groups(window_without_its_cloud):
+    """Opening without the cloud loads its groups."""
     window = window_without_its_cloud
     assert window.state.open_scan == "scan_5"
     assert len(window.state.full_points) == 0 and len(window.edits.planes) == 1
 
 
 @pytest.mark.rendering
-def test_opening_without_the_cloud_explains_the_missing_points(window_without_its_cloud):
+def test_missing_cloud_explains_no_points(window_without_its_cloud):
+    """Opening without the cloud explains the missing points."""
     assert any("planes only, its cloud is not found" in message
                for message in window_without_its_cloud.status_messages)
 
 
 @pytest.mark.rendering
-def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
+def test_new_folder_starts_multiscan(open_mark, tmp_path):
+    """New folder starts a multiscan project."""
     root = tmp_path / "new"
     root.mkdir()
     window = open_mark(root)
@@ -157,8 +167,11 @@ def test_new_folder_starts_a_multiscan_project(open_mark, tmp_path):
 
 
 @pytest.mark.rendering
-def test_a_converted_single_scan_folder_opens_as_a_project_without_scans(open_mark, tmp_path):
-    """Every project is a multi-scan project (decisions D57): a single-scan folder opens without a scan until its cloud is added."""
+def test_converted_single_scan_opens(open_mark, tmp_path):
+    """Every project is a multi-scan project (decisions D57): a single-scan folder opens without a scan until its cloud is added.
+
+    A converted single scan folder opens as a project without scans.
+    """
     d = tmp_path / "single"
     write_saved_features(d, [])
     before = {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()}

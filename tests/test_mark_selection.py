@@ -6,7 +6,8 @@ from PySide6.QtWidgets import QWidget
 from cloudet.gui.common.selection import MarkSelection
 
 
-def test_selection_is_delivered_after_release(qtbot):
+def test_release_delivers_selection(qtbot):
+    """Selection is delivered after release."""
     viewport = QWidget()
     qtbot.addWidget(viewport)
     target = object()

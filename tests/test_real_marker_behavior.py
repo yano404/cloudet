@@ -48,8 +48,11 @@ def show_measured_face(qtbot, measured_input, trial):
         yield mark
 
 
-def test_detection_matches_measured_candidates(qtbot, measured_input):
-    """MK-026: Detect presents the previously measured candidate and its warnings."""
+def test_matches_measured_candidates(qtbot, measured_input):
+    """MK-026: Detect presents the previously measured candidate and its warnings.
+
+    Detection matches measured candidates.
+    """
     with show_measured_face(qtbot, measured_input, "candidates") as face:
         dialog, table = open_candidates(qtbot, face, timeout=120_000)
         assert [row[1:] for row in table_rows(table)] == measured_input["records"]["Detect"]["candidates"]

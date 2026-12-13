@@ -59,8 +59,11 @@ def test_pick_connected_only():
     assert np.count_nonzero(idx >= 70_000) < 1_000
 
 
-def test_pick_without_connectivity_sweeps_far_patch():
-    """Without connect and without progressive expand, the slab keeps far coplanar points."""
+def test_disconnected_pick_reaches_far_patch():
+    """Without connect and without progressive expand, the slab keeps far coplanar points.
+
+    Pick without connectivity sweeps far patch.
+    """
     rng = np.random.default_rng(1)
     pts = make_scene(rng)
     clicked = np.array([0.0, 0.0, 0.0])
@@ -99,8 +102,11 @@ def test_max_inplane_radius_limits_extent():
     assert len(idx) < 25_000
 
 
-def test_progressive_refine_recovers_from_tilted_seed():
-    """A mildly tilted local neighbourhood should not diagonal-cut a large face."""
+def test_progressive_refit_recovers_tilt():
+    """A mildly tilted local neighbourhood should not diagonal-cut a large face.
+
+    Progressive refine recovers from tilted seed.
+    """
     from cloudet.core.picking import _progressive_refine_plane
     from cloudet.core.plane import Plane
 
@@ -144,11 +150,13 @@ def test_progressive_refine_recovers_from_tilted_seed():
     assert len(idx) > 50_000
 
 
-def test_corner_click_covers_whole_face_without_diagonal_cut():
+def test_corner_pick_reaches_whole_face():
     """Clicking near a corner must still grab the whole face, not a band.
 
     The seed neighbourhood at a corner is the worst case for a tilted local
     normal; a thin slab then selects a diagonal strip across the face.
+
+    Corner click covers whole face without diagonal cut.
     """
     rng = np.random.default_rng(11)
     n_face = 400_000
@@ -192,8 +200,11 @@ def test_corner_click_covers_whole_face_without_diagonal_cut():
 
 
 @pytest.mark.parametrize("tilt_deg", [2.0, 10.0, 20.0])
-def test_accumulate_refit_recovers_whole_face_from_tilted_seed(tilt_deg):
-    """One pass with a tilted seed yields a band; refitting recovers the face."""
+def test_accumulated_refit_recovers_tilt(tilt_deg):
+    """One pass with a tilted seed yields a band; refitting recovers the face.
+
+    Accumulate refit recovers whole face from tilted seed.
+    """
     from cloudet.core.picking import _accumulate_with_refit, _select_candidates
     from cloudet.core.plane import Plane
 
@@ -284,7 +295,8 @@ def test_plane_inlier_indices_roundtrip(tmp_path):
     assert "inlier_local" not in entry
 
 
-def test_saving_replaced_plane_cleans_previous_inliers(tmp_path):
+def test_replacement_cleans_previous_inliers(tmp_path):
+    """Saving replaced plane cleans previous inliers."""
     points = np.random.default_rng(4).uniform(-10, 10, size=(200, 3))
     source = np.arange(len(points))
     geometry = {"normal": [0, 0, 1], "d": 0, "inlier_local": np.arange(5)}
@@ -309,7 +321,8 @@ def saved_detection_settings(tmp_path):
     return tmp_path
 
 
-def test_loading_settings_reads_the_saved_radius(saved_detection_settings):
+def test_loads_saved_pick_radius(saved_detection_settings):
+    """Loading settings reads the saved radius."""
     loaded = load_settings(saved_detection_settings, warn=lambda *_: None)
     assert loaded.detection.local_radius_mm == 15.0
 
@@ -331,7 +344,8 @@ def test_settings_missing_file_defaults(tmp_path):
     assert s.detection == PickParams()
 
 
-def test_reads_project_settings_without_importing_display_preferences(tmp_path):
+def test_project_settings_ignore_preferences(tmp_path):
+    """Reads project settings without importing display preferences."""
     path = tmp_path / "settings.json"
     document = {
         "version": 1,

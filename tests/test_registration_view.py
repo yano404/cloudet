@@ -8,7 +8,8 @@ from cloudet.data.scans import Scan, ScanSet
 from cloudet.gui import registration_read
 
 
-def test_a_snapshot_loads_the_active_registration_once(tmp_path, monkeypatch):
+def test_snapshot_reads_active_fit_once(tmp_path, monkeypatch):
+    """A snapshot loads the active registration once."""
     placement = {"adjustment_id": "used", "transforms": {"scan": np.eye(4).tolist()}, "converged": True}
     store_payload(transforms_path(tmp_path), TRANSFORMS, placement, root=tmp_path)
     scans = ScanSet([Scan("scan", "scan.ply", fixed=True)])

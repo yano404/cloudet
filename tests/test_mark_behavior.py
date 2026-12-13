@@ -114,8 +114,11 @@ def put_sticker(mark, cloud, *, name="TEST_STICKER", x=0.0, status="ok", measure
     return mark.window().project_state.mark.add_plane(front_indices(cloud), fit={"circles": [circle]})
 
 
-def test_reopening_workspace_keeps_the_mark_session(window):
-    """WN-020"""
+def test_reopening_keeps_session(window):
+    """WN-020
+
+    Reopening workspace keeps the mark session.
+    """
     assert window.workspace == "register"
     assert window.mark_page is None
     window.ws_buttons["mark"].click()
@@ -125,8 +128,11 @@ def test_reopening_workspace_keeps_the_mark_session(window):
     assert window.mark_page is opened
 
 
-def test_add_scan_registers_the_selected_file(mark, project, monkeypatch):
-    """MK-002"""
+def test_add_scan_records_chosen_file(mark, project, monkeypatch):
+    """MK-002
+
+    Add scan registers the selected file.
+    """
     root, cloud = project
     selected = root / "second.ply"
     write_ply_xyz(selected, cloud)
@@ -139,16 +145,22 @@ def test_add_scan_registers_the_selected_file(mark, project, monkeypatch):
     assert [scan.cloud for scan in load_scans(root)] == ["sample.ply", "second.ply"]
 
 
-def test_pick_keeps_original_points_missing_from_the_display(mark, project, qtbot):
-    """MK-005"""
+def test_pick_keeps_hidden_detail(mark, project, qtbot):
+    """MK-005
+
+    Pick keeps original points missing from the display.
+    """
     group = pick_back(mark, qtbot)
     original_points = project[1][group["indices"]]
     rendered = set(map(tuple, mark.state.base_display_xyz))
     assert any(tuple(point) not in rendered for point in original_points)
 
 
-def test_depth_buttons_replace_the_pick_in_place(mark, project, qtbot):
-    """MK-006"""
+def test_depth_replaces_pick(mark, project, qtbot):
+    """MK-006
+
+    Depth buttons replace the pick in place.
+    """
     group = pick_back(mark, qtbot)
     tools = mark.browser
     assert tools.depth_label.text() == "1 / 2"
@@ -163,8 +175,11 @@ def test_depth_buttons_replace_the_pick_in_place(mark, project, qtbot):
 
 
 @pytest.mark.parametrize("snap, expected_z", [(True, FRONT_Z), (False, BACK_Z)])
-def test_nearer_surface_option_controls_the_pick_start(mark, project, snap, expected_z, qtbot):
-    """MK-007"""
+def test_nearer_option_changes_pick_start(mark, project, snap, expected_z, qtbot):
+    """MK-007
+
+    Nearer surface option controls the pick start.
+    """
     mark.browser.snap_front_cb.setChecked(snap)
     group = pick_back(mark, qtbot)
     np.testing.assert_allclose(project[1][group["indices"], 2], expected_z, atol=0.04)
@@ -187,7 +202,8 @@ def test_fit_all_fits_each_group(mark, project, qtbot):
     assert all(group["fit"].get("plane") for group in mark.edits.planes)
 
 
-def test_separating_a_pick_creates_one_coloured_row_per_plane(mark, project, qtbot, monkeypatch):
+def test_separation_makes_one_row_per_plane(mark, project, qtbot, monkeypatch):
+    """Separating a pick creates one coloured row per plane."""
     from cloudet.core.plane_geometry import Plane
     from cloudet.gui.mark import plane_actions
 
@@ -210,8 +226,11 @@ def test_separating_a_pick_creates_one_coloured_row_per_plane(mark, project, qtb
                                [BACK_Z, FRONT_Z], atol=0.002)
 
 
-def test_group_visibility_is_changed_from_the_browser(qtbot, mark, project):
-    """MK-004"""
+def test_browser_changes_visibility(qtbot, mark, project):
+    """MK-004
+
+    Group visibility is changed from the browser.
+    """
     plane_id = add_surface_group(mark, front_indices(project[1]))
     row = tree_row(mark.browser.tree, ("plane", plane_id))
     assert row.checkState(0) == Qt.Checked
@@ -241,8 +260,11 @@ def duplicate_stickers(mark, project):
     return mark.stickers
 
 
-def test_export_cancel_preserves_the_saved_marker_record(duplicate_stickers, project, monkeypatch):
-    """MK-038"""
+def test_cancel_preserves_markers(duplicate_stickers, project, monkeypatch):
+    """MK-038
+
+    Export cancel preserves the saved marker record.
+    """
     root, _ = project
     path = markers_path(root)
     before = path.read_bytes()
@@ -271,17 +293,24 @@ def exported_warned_sticker(mark, project, monkeypatch):
     return load_markers(root)
 
 
-def test_export_includes_warned_circles_on_request(exported_warned_sticker):
-    """MK-041"""
+def test_exports_warned_circles_on_request(exported_warned_sticker):
+    """MK-041
+
+    Export includes warned circles on request.
+    """
     assert [observation.marker for observation in exported_warned_sticker.observations] == ["TEST_STICKER"]
 
 
-def test_export_stores_the_requested_observation_sigma(exported_warned_sticker):
+def test_export_keeps_requested_sigma(exported_warned_sticker):
+    """Export stores the requested observation sigma."""
     assert exported_warned_sticker.observations[0].sigma_mm == pytest.approx(0.23)
 
 
-def test_warning_dialog_names_the_overlapping_circles(duplicate_stickers, monkeypatch):
-    """MK-043"""
+def test_warning_names_overlapping_circles(duplicate_stickers, monkeypatch):
+    """MK-043
+
+    Warning dialog names the overlapping circles.
+    """
     messages = []
 
     def read(dialog):
@@ -294,8 +323,11 @@ def test_warning_dialog_names_the_overlapping_circles(duplicate_stickers, monkey
     assert messages and "one sticker fitted twice" in messages[0]
 
 
-def test_measure_marker_points_updates_the_selected_scan(mark, project, qtbot):
-    """MK-044"""
+def test_measurement_updates_selected_scan(mark, project, qtbot):
+    """MK-044
+
+    Measure marker points updates the selected scan.
+    """
     plane_id = put_sticker(mark, project[1], measured=False)
     mark.stickers.measure_button.click()
     wait_for_mark(qtbot, mark)

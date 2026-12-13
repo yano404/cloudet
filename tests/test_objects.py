@@ -36,7 +36,8 @@ def manually_edited_objects(tmp_path):
     return objs, load_objects(tmp_path)
 
 
-def test_manual_edits_round_trip_with_their_history(tmp_path, manually_edited_objects):
+def test_manual_edit_history_round_trips(tmp_path, manually_edited_objects):
+    """Manual edits round trip with their history."""
     objs, back = manually_edited_objects
     assert [(e["op"], e["before"], e["after"]) for e in objs.edits] == [
         ("rename object", "Box", "BOX (measuring fixture)"), ("rename face", "left", "BOX left"),
@@ -45,12 +46,14 @@ def test_manual_edits_round_trip_with_their_history(tmp_path, manually_edited_ob
     assert read_project_json(tmp_path / "objects" / "objects.json")["version"] == 1
 
 
-def test_loaded_faces_keep_their_manual_owners(manually_edited_objects):
+def test_load_keeps_manual_owners(manually_edited_objects):
+    """Loaded faces keep their manual owners."""
     _, back = manually_edited_objects
     assert back.object("chamber").faces[0].id == "FRAME_D" and back.unassigned[0].id == "BOX_U"
 
 
-def test_saved_picks_keep_their_selected_regions(manually_edited_objects):
+def test_saved_picks_keep_vertex_regions(manually_edited_objects):
+    """Saved picks keep their selected regions."""
     _, back = manually_edited_objects
     np.testing.assert_array_equal(back.face("BOX_L").picks("s1")[0].region, np.arange(10))
 
@@ -58,7 +61,8 @@ def test_saved_picks_keep_their_selected_regions(manually_edited_objects):
 # ---------------------------------------------------------------------- reference points
 
 
-def test_a_covariance_not_in_the_file_is_not_a_zero_one(tmp_path):
+def test_absent_covariance_is_not_zero(tmp_path):
+    """A covariance not in the file is not a zero one."""
     table = "scan,marker,x,y,z,use,class,note\ns1,T1,1,2,3,true,cone,\ns2,T1,4,5,6,true,cone,\n"
     refs, checks = import_table(table, scans=["s1", "s2"])
     assert all(o.covariance is None for o in refs.point("T1").observations)
@@ -105,13 +109,15 @@ def test_cone_table_keeps_the_valid_rows(imported_cone_table):
     assert refs.point("T4").observations[0].use is False
 
 
-def test_cone_table_reports_the_lines_that_cannot_be_imported(imported_cone_table):
+def test_lists_unimportable_cone_rows(imported_cone_table):
+    """Cone table reports the lines that cannot be imported."""
     _, checks = imported_cone_table
     errors = {c.row: c.text for c in checks if c.level == "error"}
     assert "twice" in errors[4] and "unknown scan" in errors[5] and "not a number" in errors[6]
 
 
-def test_cone_table_warns_about_unconnected_observations(imported_cone_table):
+def test_warns_about_disconnected_cones(imported_cone_table):
+    """Cone table warns about unconnected observations."""
     _, checks = imported_cone_table
     assert any(c.row == 7 and "tied to no marker" in c.text for c in checks)
 
@@ -130,7 +136,8 @@ def _run_project(tmp_path):
     (tmp_path / "settings.json").write_text(json.dumps({"registration": {"voxel_mm": 5}, "view": {"a": 1}}))
 
 
-def test_a_solution_knows_when_its_inputs_changed(tmp_path):
+def test_solution_detects_changed_inputs(tmp_path):
+    """A solution knows when its inputs changed."""
     _run_project(tmp_path)
     run = record_solution("r1", input_versions(tmp_path), note="first")
     save_solution(tmp_path, run)
@@ -171,7 +178,8 @@ def test_a_solution_knows_when_its_inputs_changed(tmp_path):
     assert not check_solution(tmp_path, load_solutions(tmp_path)[1])[0]
 
 
-def test_legacy_solutions_are_loaded_without_moving_the_originals(tmp_path):
+def test_old_solutions_load_in_place(tmp_path):
+    """Legacy solutions are loaded without moving the originals."""
     folder = tmp_path / "objects"
     old = folder / "runs" / "r0001.json"
     old.parent.mkdir(parents=True)
@@ -187,8 +195,11 @@ def test_legacy_solutions_are_loaded_without_moving_the_originals(tmp_path):
     assert not (folder / "solutions").exists()
 
 
-def test_the_versions_are_those_read_not_those_at_the_end(tmp_path):
-    """A run records the inputs as it read them: markers.json saved while it computed makes it stale."""
+def test_records_versions_as_read(tmp_path):
+    """A run records the inputs as it read them: markers.json saved while it computed makes it stale.
+
+    The versions are those read not those at the end.
+    """
     _run_project(tmp_path)
     read = input_versions(tmp_path)  # the run reads its inputs …
     (tmp_path / "registration" / "markers.json").write_text('{"observations": [9]}')  # … Mark saves meanwhile
@@ -240,12 +251,14 @@ def faces_with_case_collisions():
     return objs, a, b
 
 
-def test_face_identifiers_are_unique_ignoring_case(faces_with_case_collisions):
+def test_face_ids_ignore_case(faces_with_case_collisions):
+    """Face identifiers are unique ignoring case."""
     _, first, second = faces_with_case_collisions
     assert (first.id, second.id) == ("fj_U", "fj_u_2")
 
 
-def test_case_distinct_faces_keep_separate_pick_regions(tmp_path, faces_with_case_collisions):
+def test_distinct_face_ids_keep_own_regions(tmp_path, faces_with_case_collisions):
+    """Case distinct faces keep separate pick regions."""
     objs, a, b = faces_with_case_collisions
     for f, r in ((a, np.arange(7)), (b, np.arange(100, 104))):
         add_pick(objs, route_pick(objs, PickInfo("s__1", r), {}, add_to=f.id), PickInfo("s__1", r))
@@ -257,7 +270,8 @@ def test_case_distinct_faces_keep_separate_pick_regions(tmp_path, faces_with_cas
         np.testing.assert_array_equal(src.region, r)
 
 
-def test_saving_refuses_case_colliding_face_ids(tmp_path, faces_with_case_collisions):
+def test_save_rejects_case_collisions(tmp_path, faces_with_case_collisions):
+    """Saving refuses case colliding face ids."""
     objs, *_ = faces_with_case_collisions
     objs.face("fj_u_2").id = "FJ_U"  # by hand: two ids differing in case only
     with pytest.raises(ValueError, match="ignoring case"):
@@ -292,12 +306,14 @@ def interrupted_regions(tmp_path, monkeypatch, edited_regions):
     return objs, old
 
 
-def test_interrupted_save_preserves_the_previous_generation(tmp_path, interrupted_regions):
+def test_interruption_keeps_prior_generation(tmp_path, interrupted_regions):
+    """Interrupted save preserves the previous generation."""
     _, old = interrupted_regions
     assert object_catalogue_payload(load_objects(tmp_path)) == old  # the old file, with the regions it was written with
 
 
-def test_retrying_save_keeps_only_the_new_pick_generation(tmp_path, interrupted_regions):
+def test_retry_keeps_only_new_generation(tmp_path, interrupted_regions):
+    """Retrying save keeps only the new pick generation."""
     objs, _ = interrupted_regions
     save_objects(tmp_path, objs)  # done: the new one, the old regions removed
     assert len(list((tmp_path / "objects" / "picks").glob("*.npy"))) == 2
@@ -305,7 +321,8 @@ def test_retrying_save_keeps_only_the_new_pick_generation(tmp_path, interrupted_
                                   np.union1d(np.arange(500, 503), np.arange(20, 30)))
 
 
-def test_loading_refuses_a_changed_region_file(tmp_path, interrupted_regions):
+def test_load_rejects_changed_pick_data(tmp_path, interrupted_regions):
+    """Loading refuses a changed region file."""
     objs, _ = interrupted_regions
     save_objects(tmp_path, objs)
     f = next((tmp_path / "objects" / "picks").glob("*.npy"))
@@ -314,7 +331,8 @@ def test_loading_refuses_a_changed_region_file(tmp_path, interrupted_regions):
         load_objects(tmp_path)
 
 
-def test_a_split_with_wrong_arguments_changes_nothing():
+def test_invalid_split_keeps_original():
+    """A split with wrong arguments changes nothing."""
     from cloudet.data.object_faces import Face
 
     objs = sample_objects(named_photo_points())
@@ -329,7 +347,8 @@ def test_a_split_with_wrong_arguments_changes_nothing():
         assert object_catalogue_payload(objs) == before, kw
 
 
-def test_undo_split_restores_the_original_face(tmp_path):
+def test_undo_split_restores_original(tmp_path):
+    """Undo split restores the original face."""
     objects = Objects()
     left = objects.add_object("Left")
     right = objects.add_object("Right")
@@ -373,7 +392,8 @@ def matching_face_labels():
     return objs, block_side, box_face, other, detached
 
 
-def test_same_face_name_is_valid_in_different_objects(matching_face_labels):
+def test_face_name_can_repeat_across_owners(matching_face_labels):
+    """Same face name is valid in different objects."""
     objs, block_side, box_face, _, _ = matching_face_labels
     assert block_side.id != box_face.id and not objs.problems()
 
@@ -381,7 +401,8 @@ def test_same_face_name_is_valid_in_different_objects(matching_face_labels):
 @pytest.mark.parametrize("operation, owner", [
     ("add", "Block One"), ("rename", "BOX"), ("move", "BOX"), ("unassign", "Unassigned"),
 ])
-def test_conflicting_face_changes_leave_the_model_intact(matching_face_labels, operation, owner):
+def test_name_conflict_keeps_original(matching_face_labels, operation, owner):
+    """Conflicting face changes leave the model intact."""
     objs, block_side, _, other, _ = matching_face_labels
     before = object_catalogue_payload(objs)
     with pytest.raises(ValueError, match=owner):
@@ -411,13 +432,15 @@ def test_roundtrip_keeps_face_names_scoped(saved_face_labels):
     assert saved.owner(other.id).id == "BL1"
 
 
-def test_model_check_names_the_object_with_conflicting_faces(saved_face_labels):
+def test_reports_owner_of_conflicting_faces(saved_face_labels):
+    """Model check names the object with conflicting faces."""
     saved, *_ = saved_face_labels
     saved.object("BL1").faces.append(Face("duplicate", "D"))
     assert any("Block One" in issue and "two faces named 'D'" in issue for issue in saved.problems())
 
 
-def test_renaming_an_object_cannot_use_the_unassigned_name():
+def test_unassigned_is_a_reserved_name():
+    """Renaming an object cannot use the unassigned name."""
     from cloudet.data.objects import Objects
 
     objects = Objects()

@@ -16,7 +16,8 @@ from survey_testbed import picked_project
 pytestmark = pytest.mark.rendering
 
 
-def test_failed_window_construction_releases_each_canvas(windows, tmp_path, monkeypatch):
+def test_failed_window_releases_canvases(windows, tmp_path, monkeypatch):
+    """Failed window construction releases each canvas."""
     first, target = (tmp_path / name for name in ("first", "target"))
     save_scans(first, ScanSet())
     save_scans(target, ScanSet())
@@ -52,7 +53,8 @@ def test_failed_window_construction_releases_each_canvas(windows, tmp_path, monk
     assert closed == list(reversed(created))
 
 
-def test_failed_mark_preparation_preserves_the_original_edits(windows, edited_mark, tmp_path, monkeypatch):
+def test_failed_mark_setup_preserves_edits(windows, edited_mark, tmp_path, monkeypatch):
+    """Failed mark preparation preserves the original edits."""
     original, group = edited_mark
     target = tmp_path / "target"
     save_scans(target, ScanSet())
@@ -72,7 +74,8 @@ def test_failed_mark_preparation_preserves_the_original_edits(windows, edited_ma
     assert not list(target.glob(".cloudet-open-*.json"))
 
 
-def test_deferred_mark_warning_is_dropped_with_its_window(windows, tmp_path, monkeypatch):
+def test_close_drops_deferred_mark_warning(windows, tmp_path, monkeypatch):
+    """Deferred mark warning is dropped with its window."""
     save_scans(tmp_path, ScanSet())
     windows.start(tmp_path)
     retiring = windows.current
@@ -87,7 +90,8 @@ def test_deferred_mark_warning_is_dropped_with_its_window(windows, tmp_path, mon
     assert warnings == []
 
 
-def test_deferred_warning_is_delivered_on_return_to_mark(windows, tmp_path, qtbot, monkeypatch):
+def test_return_delivers_deferred_warning(windows, tmp_path, qtbot, monkeypatch):
+    """Deferred warning is delivered on return to mark."""
     save_scans(tmp_path, ScanSet())
     windows.start(tmp_path)
     window = windows.current
@@ -105,7 +109,8 @@ def test_deferred_warning_is_delivered_on_return_to_mark(windows, tmp_path, qtbo
     assert warnings == ["A group cannot be read."]
 
 
-def test_measured_face_rows_do_not_follow_a_project_switch(windows, tmp_path, qtbot, monkeypatch):
+def test_project_switch_clears_measured_rows(windows, tmp_path, qtbot, monkeypatch):
+    """Measured face rows do not follow a project switch."""
     first, target = (tmp_path / name for name in ("first", "target"))
     first.mkdir()
     picked_project(first)
@@ -128,7 +133,8 @@ def test_measured_face_rows_do_not_follow_a_project_switch(windows, tmp_path, qt
     assert measure.faces.review.legend is None
 
 
-def test_return_from_event_loop_closes_project(windows, tmp_path, monkeypatch):
+def test_event_loop_exit_closes_project(windows, tmp_path, monkeypatch):
+    """Return from event loop closes project."""
     save_scans(tmp_path, ScanSet())
     monkeypatch.setattr(window_module, "ProjectWindows", lambda _: windows)
     monkeypatch.setattr(QApplication, "exec", lambda _app: 0)

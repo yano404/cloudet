@@ -46,7 +46,8 @@ def test_editing_to_taken_name_restores_cell(editable_solution_list):
 
 
 @pytest.mark.rendering
-def test_naming_current_solution_keeps_it_in_use(editable_solution_list):
+def test_renaming_active_keeps_it_in_use(editable_solution_list):
+    """Naming current solution keeps it in use."""
     from cloudet.data.registration_files import ACTIVE_SOLUTION
     from cloudet.register.solution_store import measure_solution, solution_names
 
@@ -66,7 +67,8 @@ def accepted_dialog_result():
 
 
 @pytest.mark.rendering
-def test_a_run_whose_inputs_changed_is_marked(qtbot, adjusted, qapp):
+def test_changed_inputs_are_flagged(qtbot, adjusted, qapp):
+    """A run whose inputs changed is marked."""
     w = adjusted
     from cloudet.gui.register.solutions import INPUTS_MARK, NAME
     from cloudet.data.markers import MarkerSet, Observation, save_markers
@@ -83,7 +85,8 @@ def test_a_run_whose_inputs_changed_is_marked(qtbot, adjusted, qapp):
 
 
 @pytest.mark.rendering
-def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(qtbot, adjusted, qapp):
+def test_incomplete_solution_cannot_be_used(qtbot, adjusted, qapp):
+    """Use in measure is refused for a solution that is not whole."""
     from cloudet.register.solution_store import use_in_measure
     from cloudet.data.registration_files import covariance_path, transforms_path
 
@@ -97,7 +100,8 @@ def test_use_in_measure_is_refused_for_a_solution_that_is_not_whole(qtbot, adjus
 
 
 @pytest.mark.rendering
-def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(qtbot, adjusted, qapp):
+def test_interrupted_switch_keeps_whole_fit(qtbot, adjusted, qapp):
+    """Use in measure cut short leaves one whole solution in use."""
     from cloudet.register.solution_store import use_in_measure
     from cloudet.data.files import track_publications
     from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
@@ -123,7 +127,8 @@ def test_use_in_measure_cut_short_leaves_one_whole_solution_in_use(qtbot, adjust
 
 
 @pytest.mark.rendering
-def test_a_name_taken_is_refused_before_the_solution_is_written(qtbot, adjusted, qapp):
+def test_duplicate_name_prevents_save(qtbot, adjusted, qapp):
+    """A name taken is refused before the solution is written."""
     from cloudet.data.solutions import load_solutions
     from cloudet.gui.common.errors import UserError
 
@@ -144,7 +149,8 @@ def test_a_name_taken_is_refused_before_the_solution_is_written(qtbot, adjusted,
 
 
 @pytest.mark.rendering
-def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(qtbot, adjusted, qapp):
+def test_other_window_recovery_keeps_active(qtbot, adjusted, qapp):
+    """A recovery from the other window does not break use in measure."""
     import subprocess
     import sys
 
@@ -174,7 +180,8 @@ def test_a_recovery_from_the_other_window_does_not_break_use_in_measure(qtbot, a
 
 
 @pytest.mark.rendering
-def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(qtbot, adjusted, qapp):
+def test_switch_preserves_unrecorded_fit(qtbot, adjusted, qapp):
+    """The solution in use without a record is kept before it leaves measure."""
     from cloudet.gui.register.solutions import INPUTS_MARK, NAME
     from cloudet.register.solution_store import measure_solution, solution_doc, use_in_measure
     from cloudet.data.solutions import load_solutions
@@ -199,7 +206,8 @@ def test_the_solution_in_use_without_a_record_is_kept_before_it_leaves_measure(q
 
 
 @pytest.mark.rendering
-def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(qtbot, adjusted, qapp, monkeypatch):
+def test_failed_name_keeps_saved_result(qtbot, adjusted, qapp, monkeypatch):
+    """A name that fails after the record still leaves one saved solution."""
     from cloudet.register import solution_store
     from cloudet.data.solutions import load_solutions
     from cloudet.gui.common.errors import UserError
@@ -220,7 +228,8 @@ def test_a_name_that_fails_after_the_record_still_leaves_one_saved_solution(qtbo
 
 
 @pytest.mark.rendering
-def test_a_key_on_the_measure_radios_changes_nothing(qtbot, adjusted, qapp):
+def test_keyboard_does_not_switch_measure(qtbot, adjusted, qapp):
+    """A key on the measure radios changes nothing."""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
@@ -239,7 +248,8 @@ def test_a_key_on_the_measure_radios_changes_nothing(qtbot, adjusted, qapp):
 
 
 @pytest.mark.rendering
-def test_a_damaged_solution_keeps_the_file_warning_without_a_dialog(qtbot, adjusted, qapp):
+def test_damaged_solution_warns_inline(qtbot, adjusted, qapp):
+    """A damaged solution keeps the file warning without a dialog."""
     from PySide6.QtWidgets import QLabel, QMessageBox
 
     from cloudet.data.registration_files import transforms_path
@@ -258,7 +268,8 @@ def test_a_damaged_solution_keeps_the_file_warning_without_a_dialog(qtbot, adjus
 
 
 @pytest.mark.rendering
-def test_naming_the_solution_in_use_that_fails_halfway_shows_what_is_on_the_disk(qtbot, adjusted, qapp, monkeypatch):
+def test_partial_rename_shows_disk_state(qtbot, adjusted, qapp, monkeypatch):
+    """Naming the solution in use that fails halfway shows what is on the disk."""
     from cloudet.register import solution_store
     from cloudet.data.registration_files import ACTIVE_SOLUTION
     from cloudet.register.solution_store import measure_solution

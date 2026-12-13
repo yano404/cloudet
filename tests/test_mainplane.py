@@ -41,7 +41,8 @@ def _same_partition(a, b):
     return len({p[0] for p in pairs}) == len(pairs) == len({p[1] for p in pairs})
 
 
-def test_label_components_matches_bfs_reference():
+def test_components_match_bfs():
+    """Label components matches bfs reference."""
     rng = np.random.default_rng(0)
     for density in (0.15, 0.45, 0.8):
         occ = rng.random((40, 55)) < density

@@ -5,7 +5,8 @@ from PySide6.QtWidgets import QStatusBar
 from cloudet.gui.common.messages import WindowStatus
 
 
-def test_a_busy_notice_restores_the_work_message(qtbot):
+def test_busy_notice_restores_work_message(qtbot):
+    """A busy notice restores the work message."""
     bar = QStatusBar()
     qtbot.addWidget(bar)
     status = WindowStatus(bar)
@@ -22,7 +23,8 @@ def test_a_busy_notice_restores_the_work_message(qtbot):
     assert bar.toolTip() == "Computing ICP only …\nReading points"
 
 
-def test_the_work_result_supersedes_the_busy_notice(qtbot):
+def test_completion_supersedes_notice(qtbot):
+    """The work result supersedes the busy notice."""
     bar = QStatusBar()
     qtbot.addWidget(bar)
     owner = object()
@@ -36,7 +38,8 @@ def test_the_work_result_supersedes_the_busy_notice(qtbot):
     assert bar.currentMessage() == "ICP only complete"
 
 
-def test_switching_workspace_does_not_restore_its_message(qtbot):
+def test_switch_keeps_workspace_messages(qtbot):
+    """Switching workspace does not restore its message."""
     bar = QStatusBar()
     qtbot.addWidget(bar)
     status = WindowStatus(bar)

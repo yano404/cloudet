@@ -5,9 +5,12 @@ import numpy as np
 from cloudet.measure.sticker_orientation import shape_outward, sticker_outward
 
 
-def test_outward_uses_observations_rotated_to_a_common_frame():
-    """ the dot top is the face point plus its offset along the normal (xyz − face_xyz), turned by the
-    scan's transform; unmatched stickers give no side."""
+def test_outward_uses_rotated_observations():
+    """the dot top is the face point plus its offset along the normal (xyz − face_xyz), turned by the
+    scan's transform; unmatched stickers give no side.
+
+    Outward uses observations rotated to a common frame.
+    """
     from cloudet.data.markers import MarkerSet, Observation
     from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
 
@@ -22,10 +25,13 @@ def test_outward_uses_observations_rotated_to_a_common_frame():
     assert sticker_outward(["Z9"], T, matches, markers) is None
 
 
-def test_the_outward_side_points_away_from_the_object_centroid():
+def test_outward_faces_away_from_centroid():
     """A box ZBX with stickers on its L (x = 0), R (x = 100) and U (z = 50) faces: each face's
     stickers stand out away from the centroid of all of the object's stickers; a face of an object with no
-    other face's stickers has no side."""
+    other face's stickers has no side.
+
+    The outward side points away from the object centroid.
+    """
 
     pts = {}
     for i, (y, z) in enumerate([(0, 0), (80, 10), (40, 40)]):

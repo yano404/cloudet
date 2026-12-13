@@ -52,11 +52,13 @@ def test_overlap_recovers_the_tilt(tilted_surface_result):
     assert max(abs(summary["tilt_v_urad"]), abs(summary["tilt_u_urad"])) == pytest.approx(100.0, abs=5.0)
 
 
-def test_overlap_spread_stays_small_with_known_point_noise(tilted_surface_result):
+def test_known_noise_gives_small_spread(tilted_surface_result):
+    """Overlap spread stays small with known point noise."""
     assert all(cell.spread_um < 20 for cell in tilted_surface_result.cells)
 
 
-def test_the_predicted_sigma_uses_the_blocks_between_the_two_scans():
+def test_sigma_uses_shared_blocks():
+    """The predicted sigma uses the blocks between the two scans."""
     rng = np.random.default_rng(2)
     a = _plane_points(rng, 50_000, size=(500.0, 500.0))
     b = _plane_points(rng, 50_000, size=(500.0, 500.0))
@@ -66,9 +68,12 @@ def test_the_predicted_sigma_uses_the_blocks_between_the_two_scans():
     assert free.cells[0].ratio == pytest.approx(free.cells[0].median_um / free.cells[0].sigma_um)
 
 
-def test_a_step_in_the_surface_does_not_mix_its_two_levels():
+def test_step_keeps_two_levels_separate():
     """Two parallel levels 2 mm apart (inside the overlap radius) in every cube: each point of B is
-    compared with A's local plane where it is, so B moved 50 µm reads 50 µm, not a mix of the levels."""
+    compared with A's local plane where it is, so B moved 50 µm reads 50 µm, not a mix of the levels.
+
+    A step in the surface does not mix its two levels.
+    """
     rng = np.random.default_rng(3)
     xy = rng.uniform(0, 600, (300_000, 2))
     z = np.where((xy[:, 0] // 37) % 2 == 0, 0.0, 2.0) + rng.normal(0, 0.01, len(xy))
@@ -144,7 +149,8 @@ def test_cli_checks_the_selected_pair(tmp_path, capsys, project_with_registered_
 
 
 
-def test_cli_explains_when_no_overlaps_are_saved(tmp_path, capsys, project_with_registered_plane):
+def test_cli_explains_missing_overlaps(tmp_path, capsys, project_with_registered_plane):
+    """Cli explains when no overlaps are saved."""
     from cloudet.cli import main
 
     root = project_with_registered_plane
@@ -153,10 +159,13 @@ def test_cli_explains_when_no_overlaps_are_saved(tmp_path, capsys, project_with_
 
 
 
-def test_a_surface_crossing_a_s_does_not_count_near_their_intersection():
+def test_crossing_surface_stays_out():
     """B sees the floor sparsely and walls standing on it densely (as scan_11 near scan_8's floor): B's
     wall points within the overlap radius of the floor near a wall's foot are not floor points (B's
-    local plane there faces another way), so they do not move the floor's difference."""
+    local plane there faces another way), so they do not move the floor's difference.
+
+    A surface crossing a s does not count near their intersection.
+    """
     rng = np.random.default_rng(7)
     floor_a = np.c_[rng.uniform(0, 300, (200_000, 2)), rng.normal(0, 0.01, 200_000)]
     floor_b = np.c_[rng.uniform(0, 300, (20_000, 2)), 0.05 + rng.normal(0, 0.01, 20_000)]
@@ -167,7 +176,8 @@ def test_a_surface_crossing_a_s_does_not_count_near_their_intersection():
     assert max(abs(c.median_um - 50.0) for c in res.cells) < 15.0
 
 
-def test_overlap_exports_refuse_a_project_records_folder(project_with_registered_plane, capsys):
+def test_exports_protect_record_folders(project_with_registered_plane, capsys):
+    """Overlap exports refuse a project records folder."""
     from cloudet.cli import main
 
     root = project_with_registered_plane

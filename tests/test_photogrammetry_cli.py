@@ -55,7 +55,8 @@ def photo_adjustment(photo_match, capsys):
     return root, truth, capsys.readouterr().out
 
 
-def test_cli_adjust_uses_the_matched_photogrammetry(photo_adjustment):
+def test_adjust_uses_matched_photo_points(photo_adjustment):
+    """Cli adjust uses the matched photogrammetry."""
     _, _, message = photo_adjustment
     assert "photogrammetry" in message and "scale" in message
 
@@ -70,14 +71,16 @@ def fixed_photo_match(photo_adjustment):
     return root, hand
 
 
-def test_cli_matches_manually_named_pairs_as_fixed(fixed_photo_match):
+def test_manual_pairs_are_fixed(fixed_photo_match):
+    """Cli matches manually named pairs as fixed."""
     root, hand = fixed_photo_match
     assert {(pair.marker, pair.photo) for pair in load_matches(root).pairs if pair.fixed} == {
         tuple(pair.split("=")) for pair in hand
     }
 
 
-def test_cli_refuses_a_pair_with_an_unknown_sticker(fixed_photo_match, capsys):
+def test_refuses_unknown_sticker_pair(fixed_photo_match, capsys):
+    """Cli refuses a pair with an unknown sticker."""
     from cloudet.cli import main
 
     root, _ = fixed_photo_match
@@ -85,11 +88,14 @@ def test_cli_refuses_a_pair_with_an_unknown_sticker(fixed_photo_match, capsys):
     assert "nope" in capsys.readouterr().err
 
 
-def test_register_report_describes_the_saved_registration_without_changing_it(tmp_path, capsys):
+def test_report_does_not_edit_registration(tmp_path, capsys):
     """cloudet register --report FILE: the same report at any time (classes and
     sticker sigmas, scan 1σ, edges, sticker residuals of stickers seen by 2+
     scans, leave one out, sticker-only pair poses), from the saved
-    registration; nothing is recomputed or written to the project."""
+    registration; nothing is recomputed or written to the project.
+
+    Register report describes the saved registration without changing it.
+    """
     import os
 
     from cloudet.cli import main
@@ -112,7 +118,8 @@ def test_register_report_describes_the_saved_registration_without_changing_it(tm
     capsys.readouterr()
 
 
-def test_registration_report_preserves_both_outputs_when_its_companion_is_unrelated(tmp_path, capsys):
+def test_report_protects_unrelated_companion(tmp_path, capsys):
+    """Registration report preserves both outputs when its companion is unrelated."""
     from cloudet.cli import main
 
     project, _ = write_photo_network(tmp_path / "project")

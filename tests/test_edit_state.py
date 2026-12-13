@@ -28,7 +28,8 @@ MODEL_OWNED = {
 }
 
 
-def test_ui_code_never_assigns_model_owned_state():
+def test_ui_never_writes_model_state():
+    """Ui code never assigns model owned state."""
     ui = Path(__file__).resolve().parents[1] / "cloudet" / "ui"
     bad = []
     for path in python_sources(ui, "*.py"):
@@ -86,7 +87,8 @@ def test_group_properties_are_read_only(group_view):
         view.active_plane_id = 1
 
 
-def test_group_view_reflects_changes_to_the_model(group_view):
+def test_group_view_follows_model(group_view):
+    """Group view reflects changes to the model."""
     view, changes = group_view
     assert view.planes is view.planes
     view.project.mark.set_hidden([0])
@@ -100,7 +102,8 @@ def test_editing_a_circle_is_one_command(group_view):
     assert len(changes) == 1
 
 
-def test_removing_a_circle_preserves_the_plane(group_view):
+def test_removing_circle_keeps_plane(group_view):
+    """Removing a circle preserves the plane."""
     edits, _ = group_view
     edits.remove_entities(0, "circle", [1])
     fit = edits.planes[0]["fit"]

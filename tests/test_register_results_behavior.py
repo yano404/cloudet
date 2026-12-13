@@ -53,16 +53,22 @@ def test_overlap_card_reports_its_own_test(overlap_window):
     assert "weakest direction" in overlap_window.register_panes.card.toolTip()
 
 
-def test_move_button_stays_visible_for_an_overlap(overlap_window):
-    """WN-011: An overlap cannot be moved and its disabled action remains visible."""
+def test_move_button_stays_for_overlap(overlap_window):
+    """WN-011: An overlap cannot be moved and its disabled action remains visible.
+
+    Move button stays visible for an overlap.
+    """
     select_overlap(overlap_window)
     move = overlap_window.register_panes.scans_tab.move_button
     assert move.isVisible()
     assert not move.isEnabled()
 
 
-def test_applying_band_recomputes_the_displayed_review(qtbot, overlap_window):
-    """RG-032: Applying a new face band recalculates the Review already on screen."""
+def test_band_change_recomputes_review(qtbot, overlap_window):
+    """RG-032: Applying a new face band recalculates the Review already on screen.
+
+    Applying band recomputes the displayed review.
+    """
     window = overlap_window
     review = show_review(qtbot, window)
     before = review.face
@@ -88,7 +94,8 @@ def test_review_draws_two_sections(qtbot, overlap_window):
     assert len(overlap_window.placed_view.overlay_lines) == 2
 
 
-def test_reopening_the_same_face_reuses_its_result(qtbot, overlap_window, monkeypatch):
+def test_reopen_reuses_face_result(qtbot, overlap_window, monkeypatch):
+    """Reopening the same face reuses its result."""
     window = overlap_window
     review = show_review(qtbot, window)
     original = review.face
@@ -105,7 +112,8 @@ def test_reopening_the_same_face_reuses_its_result(qtbot, overlap_window, monkey
     assert review.face is original
 
 
-def test_reanalysed_faces_are_calculated_again(qtbot, overlap_window):
+def test_reanalysis_recalculates_faces(qtbot, overlap_window):
+    """Reanalysed faces are calculated again."""
     window = overlap_window
     review = show_review(qtbot, window)
     original = review.face
@@ -122,8 +130,11 @@ def test_reanalysed_faces_are_calculated_again(qtbot, overlap_window):
     assert review.face is not original
 
 
-def test_review_reports_gap_uncertainty_from_the_joint_poses(qtbot, overlap_window):
-    """RG-034: A shared face has a finite gap and pose uncertainty for both scan directions."""
+def test_review_uses_joint_pose_uncertainty(qtbot, overlap_window):
+    """RG-034: A shared face has a finite gap and pose uncertainty for both scan directions.
+
+    Review reports gap uncertainty from the joint poses.
+    """
     review = show_review(qtbot, overlap_window)
     rows = {item.data(Qt.UserRole): item for item in
             (review.legend_list.item(index) for index in range(review.legend_list.count()))}
@@ -137,8 +148,11 @@ def test_review_reports_gap_uncertainty_from_the_joint_poses(qtbot, overlap_wind
     assert uncertainties[0] == uncertainties[1] > 0
 
 
-def test_saving_an_adjustment_leaves_the_measure_solution_in_use(qtbot, register, monkeypatch):
-    """RG-049: Saving a named adjustment records its inputs and retains the in-use solution."""
+def test_save_preserves_measure_solution(qtbot, register, monkeypatch):
+    """RG-049: Saving a named adjustment records its inputs and retains the in-use solution.
+
+    Saving an adjustment leaves the measure solution in use.
+    """
     window = register
     used = measure_solution(window.project_state.view.root)
     window.register_panes.summary.buttons["Adjust"].click()
@@ -158,8 +172,11 @@ def test_saving_an_adjustment_leaves_the_measure_solution_in_use(qtbot, register
     assert measure_solution(window.project_state.view.root) == used
 
 
-def test_saved_fit_shows_the_global_statistical_test(overlap_window):
-    """RG-050"""
+def test_saved_fit_shows_global_test(overlap_window):
+    """RG-050
+
+    Saved fit shows the global statistical test.
+    """
     summary = overlap_window.register_panes.summary
     assert "Solution shown:" in summary.solution.text()
     overall = summary.cards["overall_fit"].text()
@@ -167,7 +184,8 @@ def test_saved_fit_shows_the_global_statistical_test(overlap_window):
     assert "χ²/dof" in overall and "p " in overall
 
 
-def test_saved_fit_identifies_the_largest_error(overlap_window):
+def test_saved_fit_names_largest_error(overlap_window):
+    """Saved fit identifies the largest error."""
     overall = overlap_window.register_panes.summary.cards["overall_fit"].text()
     assert "largest error (1σ)" in overall and "Side" in overall
 
@@ -193,19 +211,26 @@ def cone_shift_table(qtbot, root):
         yield card.table
 
 
-def test_cone_shift_details_label_the_signed_components(cone_shift_table):
-    """RG-052"""
+def test_cone_shift_labels_signed_components(cone_shift_table):
+    """RG-052
+
+    Cone shift details label the signed components.
+    """
     assert headers(cone_shift_table) == ["position", "shift µm", "x", "y", "z", "±1σ µm", "p"]
 
 
-def test_cone_shift_rows_sort_by_numeric_probability(cone_shift_table):
+def test_cone_shift_sorts_by_probability(cone_shift_table):
+    """Cone shift rows sort by numeric probability."""
     cone_shift_table.sortItems(6, Qt.DescendingOrder)
     assert table_rows(cone_shift_table) == [["Datum", "50", "−40", "+30", "+0", "21", "● 0.3"],
                                             ["Side", "70", "+70", "+0", "+0", "11", "● 0.004"]]
 
 
-def test_restore_defaults_only_stages_setting_changes(register):
-    """RG-053: Restore defaults resets the editors without writing pending values."""
+def test_defaults_stage_changes(register):
+    """RG-053: Restore defaults resets the editors without writing pending values.
+
+    Restore defaults only stages setting changes.
+    """
     tab(register.register_panes.tabs, "Settings")
     settings = register.register_panes.register_settings
     old = load_settings(register.project_state.view.root)
@@ -235,7 +260,8 @@ def saved_solutions(qtbot, overlap_root):
         yield window, cones.id, combined.id
 
 
-def test_review_result_from_a_replaced_solution_is_discarded(qtbot, saved_solutions, monkeypatch):
+def test_old_solution_review_is_discarded(qtbot, saved_solutions, monkeypatch):
+    """Review result from a replaced solution is discarded."""
     window, cones, _ = saved_solutions
     select_overlap(window)
     wait_for_result(qtbot, lambda: not window.job_queue.active)
@@ -263,8 +289,11 @@ def test_review_result_from_a_replaced_solution_is_discarded(qtbot, saved_soluti
     assert window.register_panes.face_review.review.face is None
 
 
-def test_selecting_saved_solution_changes_registration_panel(saved_solutions):
-    """RG-055: A saved solution's row displays its observation choices and frame."""
+def test_selected_solution_updates_panel(saved_solutions):
+    """RG-055: A saved solution's row displays its observation choices and frame.
+
+    Selecting saved solution changes registration panel.
+    """
     window, cones, _ = saved_solutions
     tree = window.register_panes.solutions_tab.tree
     row = tree_row(tree, cones)
@@ -276,7 +305,8 @@ def test_selecting_saved_solution_changes_registration_panel(saved_solutions):
     assert "Cones alone" in window.register_panes.summary.solution.text()
 
 
-def test_saved_solution_displays_centre_uncertainty_from_covariance(saved_solutions):
+def test_centre_sigma_uses_covariance(saved_solutions):
+    """Saved solution displays centre uncertainty from covariance."""
     window, cones, _ = saved_solutions
     root = window.project_state.view.root
     doc = load_registration(root, cones)
@@ -315,14 +345,18 @@ def comparison_messages(qtbot, saved_solutions):
     return window, messages
 
 
-def test_comparing_two_solutions_reports_the_work_in_progress(comparison_messages):
-    """RG-059"""
+def test_compare_reports_started(comparison_messages):
+    """RG-059
+
+    Comparing two solutions reports the work in progress.
+    """
     _, messages = comparison_messages
     assert any(message.startswith("Comparing") and "Cones alone" in message and "Combined" in message
                for message in messages)
 
 
-def test_comparing_two_solutions_reports_the_result(comparison_messages):
+def test_compare_reports_result(comparison_messages):
+    """Comparing two solutions reports the result."""
     window, messages = comparison_messages
     assert window.register_panes.compare_view.res is not None
     assert any(message.startswith("Compared") for message in messages)
@@ -336,8 +370,11 @@ def comparison(qtbot, saved_solutions):
     return window
 
 
-def test_move_table_shows_signed_sortable_components(comparison):
-    """RG-061: The scan movement table presents numerically sortable signed components."""
+def test_movement_components_are_signed(comparison):
+    """RG-061: The scan movement table presents numerically sortable signed components.
+
+    Move table shows signed sortable components.
+    """
     table = comparison.register_panes.compare_view.moved
     assert headers(table) == ["scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"]
     table.sortItems(2, Qt.DescendingOrder)
@@ -349,8 +386,11 @@ def test_move_table_shows_signed_sortable_components(comparison):
     assert "right-handed" in comparison.register_panes.compare_view.moved_head.text()
 
 
-def test_compare_camera_drag_keeps_the_selected_scan(qtbot, comparison):
-    """RG-065: A camera drag preserves selection with the comparison marks and light background clouds."""
+def test_camera_drag_keeps_selected_scan(qtbot, comparison):
+    """RG-065: A camera drag preserves selection with the comparison marks and light background clouds.
+
+    Compare camera drag keeps the selected scan.
+    """
     window = comparison
     table = window.register_panes.compare_view.moved
     table.selectRow(0)
@@ -368,8 +408,11 @@ def test_compare_camera_drag_keeps_the_selected_scan(qtbot, comparison):
     assert tuple(plotter.camera.position) != before
 
 
-def test_browser_switches_the_card_with_the_selected_input(objects_window):
-    """WN-019: Selecting a different Browser item replaces the previous card and actions."""
+def test_card_follows_selected_input(objects_window):
+    """WN-019: Selecting a different Browser item replaces the previous card and actions.
+
+    Browser switches the card with the selected input.
+    """
     window = objects_window
     window.register_panes.objects_tab.tree.setCurrentItem(tree_row(window.register_panes.objects_tab.tree, ("object", "frame")))
     assert "OBJECT Frame" in window.register_panes.card.text()

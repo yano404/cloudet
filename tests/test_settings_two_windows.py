@@ -13,7 +13,8 @@ def _new_window_saves_its_row(root):
                                                         reference="b")))
 
 
-def test_the_settings_form_saves_only_its_sections(tmp_path):
+def test_form_saves_only_its_sections(tmp_path):
+    """The settings form saves only its sections."""
     from cloudet.data.settings import CloudetSettings, load_settings, save_settings, save_settings_changes
 
     save_settings(tmp_path, CloudetSettings())
@@ -28,7 +29,8 @@ def test_the_settings_form_saves_only_its_sections(tmp_path):
     assert got.registration.use_edges is False
 
 
-def test_loading_settings_ignores_removed_cylinder_controls():
+def test_ignores_removed_cylinder_fields():
+    """Loading settings ignores removed cylinder controls."""
     from cloudet.data.settings import CloudetSettings, settings_from_document
 
     notices = []
@@ -40,7 +42,8 @@ def test_loading_settings_ignores_removed_cylinder_controls():
     assert notices == []
 
 
-def test_saving_one_hold_value_keeps_the_value_inherited_from_the_shared_switch(tmp_path):
+def test_split_hold_keeps_other_value(tmp_path):
+    """Saving one hold value keeps the value inherited from the shared switch."""
     from cloudet.data.formats import SETTINGS, store_payload
     from cloudet.data.settings import load_settings, save_settings_changes
 
@@ -53,7 +56,8 @@ def test_saving_one_hold_value_keeps_the_value_inherited_from_the_shared_switch(
     assert load_settings(tmp_path).registration == after.registration
 
 
-def test_saving_the_review_distance_keeps_the_inherited_measure_distance(tmp_path):
+def test_review_save_keeps_measure_distance(tmp_path):
+    """Saving the review distance keeps the inherited measure distance."""
     from cloudet.data.formats import SETTINGS, store_payload
     from cloudet.data.settings import load_settings, save_settings_changes
 

@@ -51,7 +51,8 @@ def test_migration_keeps_the_input_files(tmp_path, migrated_positions):
     assert not migrate_positions(tmp_path)
 
 
-def test_migration_preserves_position_membership(tmp_path, migrated_positions):
+def test_migration_keeps_membership(tmp_path, migrated_positions):
+    """Migration preserves position membership."""
     _, initial, _, migrated = migrated_positions
     pid = migrated.get("a").position_id
     assert migrated.get("b").position_id == pid
@@ -69,7 +70,8 @@ def renamed_positions(tmp_path, migrated_positions):
     return load_scans(tmp_path), pid, keys
 
 
-def test_renaming_a_position_changes_only_its_label(tmp_path, migrated_positions, renamed_positions):
+def test_rename_changes_only_label(tmp_path, migrated_positions, renamed_positions):
+    """Renaming a position changes only its label."""
     *_, migrated = migrated_positions
     renamed, pid, keys = renamed_positions
     assert renamed.position_name(pid) == "Left arm"
@@ -77,14 +79,16 @@ def test_renaming_a_position_changes_only_its_label(tmp_path, migrated_positions
     assert input_versions(tmp_path) == keys
 
 
-def test_cones_follow_the_position_id_after_renaming(tmp_path, renamed_positions):
+def test_cones_follow_renamed_position_id(tmp_path, renamed_positions):
+    """Cones follow the position id after renaming."""
     renamed, pid, _ = renamed_positions
     assert load_markers(tmp_path).observations[0].position_id == pid
     resolved = resolve_position_cones(load_markers(tmp_path), renamed)
     assert [row.marker for row in resolved] == ["T4", "T4"]
 
 
-def test_migrating_positions_preserves_the_solution(tmp_path, migrated_positions, renamed_positions):
+def test_migration_keeps_solution(tmp_path, migrated_positions, renamed_positions):
+    """Migrating positions preserves the solution."""
     _, initial, edges, _ = migrated_positions
     renamed, _, _ = renamed_positions
     resolved = resolve_position_cones(load_markers(tmp_path), renamed)
@@ -94,7 +98,8 @@ def test_migrating_positions_preserves_the_solution(tmp_path, migrated_positions
         np.testing.assert_array_equal(final.transforms[scan], initial.transforms[scan])
 
 
-def test_unchanged_scan_membership_leaves_named_positions_on_disk(tmp_path):
+def test_same_membership_keeps_saved_names(tmp_path):
+    """Unchanged scan membership leaves named positions on disk."""
     save_scans(tmp_path, ScanSet([Scan("a", "a.ply", position="Position 1")]))
     record = tmp_path / "scans.json"
     before = record.read_bytes()
@@ -134,17 +139,20 @@ def marker_preview(tmp_path):
     return name_rule_marker_rows(rules, names, load_objects(tmp_path))
 
 
-def test_preview_shows_the_existing_hand_assignment(marker_preview):
+def test_preview_shows_hand_assignment(marker_preview):
+    """Preview shows the existing hand assignment."""
     rows = marker_preview
     assert rows[0].source == "hand" and "flange" in rows[0].note
 
 
-def test_preview_flags_overlapping_face_ranges(marker_preview):
+def test_overlapping_ranges_are_flagged(marker_preview):
+    """Preview flags overlapping face ranges."""
     rows = marker_preview
     assert rows[1].problem == "two faces" and not rows[1].suggestion
 
 
-def test_applying_the_preview_fills_only_unambiguous_empty_rows(tmp_path, marker_preview):
+def test_apply_fills_only_clear_empty_rows(tmp_path, marker_preview):
+    """Applying the preview fills only unambiguous empty rows."""
     rows = marker_preview
     # A human edit after the preview is protected too.
     edit_objects(tmp_path, "move photo", ("ZBL1D26",), "hand-picked")
@@ -168,21 +176,25 @@ def changed_rules(tmp_path):
     return original, obs
 
 
-def test_changed_threshold_is_used_for_the_test_mark(tmp_path, changed_rules):
+def test_new_threshold_changes_test_mark(tmp_path, changed_rules):
+    """Changed threshold is used for the test mark."""
     assert RuleValues().test_level(.005) == "suspect"
     assert load_settings(tmp_path).rules.test_level(.005) == "strong"
 
 
-def test_overlap_defaults_match_the_original_thresholds():
+def test_overlap_defaults_match_thresholds():
+    """Overlap defaults match the original thresholds."""
     assert RegistrationParams().min_blocks == 10 and RegistrationParams().min_inliers == 3000
 
 
-def test_rules_leave_manual_assignments_unchanged(tmp_path, changed_rules):
+def test_rules_preserve_manual_assignments(tmp_path, changed_rules):
+    """Rules leave manual assignments unchanged."""
     original, _ = changed_rules
     assert load_objects(tmp_path) == original
 
 
-def test_rules_leave_excluded_cones_unchanged(tmp_path, changed_rules):
+def test_rules_preserve_excluded_cones(tmp_path, changed_rules):
+    """Rules leave excluded cones unchanged."""
     _, observations = changed_rules
     assert load_markers(tmp_path).observations == observations.observations
 
@@ -192,7 +204,8 @@ def test_rules_leave_excluded_cones_unchanged(tmp_path, changed_rules):
     ("Z{sym}-{face}{num}", "ZBL1-D21"),
     ("P[{num}].{face}+{sym}$", "P[21].D+BL1$"),
 ])
-def test_the_user_pattern_is_restored_from_settings(tmp_path, pattern, point):
+def test_loads_saved_pattern(tmp_path, pattern, point):
+    """The user pattern is restored from settings."""
     rules = replace(sample_name_rules(), pattern=pattern)
     save_settings(tmp_path, CloudetSettings(name_rules=rules))
     rules = load_settings(tmp_path).name_rules
@@ -216,7 +229,8 @@ def test_pattern_can_name_only_the_object(object_only_rules):
     assert match.face_name is None and match.marker is None
 
 
-def test_object_only_match_does_not_create_a_face(tmp_path, object_only_rules):
+def test_object_only_matches_create_no_face(tmp_path, object_only_rules):
+    """Object only match does not create a face."""
     rules = object_only_rules
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("ZBOX", (0, 0, 0))]))
     rows = name_rule_marker_rows(rules, ["ZBOX"], Objects())
@@ -237,7 +251,8 @@ def applied_face_names(tmp_path):
     return rules, names, load_objects(tmp_path)
 
 
-def test_rule_application_names_faces_in_their_own_objects(applied_face_names):
+def test_faces_are_named_in_their_objects(applied_face_names):
+    """Rule application names faces in their own objects."""
     rules, names, objs = applied_face_names
     first, second = [objs.face_of_photo(name) for name in names]
     assert first.name == second.name == "D"
@@ -246,6 +261,7 @@ def test_rule_application_names_faces_in_their_own_objects(applied_face_names):
     assert [row.target for row in name_rule_marker_rows(rules, names, objs)] == ["Block One › D", "BOX › D"]
 
 
-def test_rule_application_reuses_the_saved_face_id(applied_face_names):
+def test_apply_reuses_saved_face_id(applied_face_names):
+    """Rule application reuses the saved face id."""
     _, names, objs = applied_face_names
     assert objs.face_of_photo(names[0]).id == "D"

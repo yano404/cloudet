@@ -27,7 +27,8 @@ def test_disk_repository_roundtrip(tmp_path):
     assert not list((tmp_path / "scans" / "s1" / "planes").glob("plane_000*"))
 
 
-def test_disk_repository_rejects_out_of_range_indices(tmp_path):
+def test_rejects_out_of_range_indices(tmp_path):
+    """Disk repository rejects out of range indices."""
     repo = DiskPlaneRepository(tmp_path, points_for=lambda sid: np.zeros((5, 3)))
     with pytest.raises(ValueError):
         repo.save("s1", [plane_region(0, n=10)])
@@ -56,7 +57,8 @@ def attached_file(gdir, gid, key="indices_file"):
     return gdir / read_project_json(gdir / f"plane_{gid:03d}.json")[key]
 
 
-def test_unreadable_group_survives_saving_the_scan(tmp_path):
+def test_save_keeps_unreadable_group(tmp_path):
+    """Unreadable group survives saving the scan."""
     points, gdir = write_saved_groups(tmp_path)
     attached_file(gdir, 1).unlink()  # lost
     repo = DiskPlaneRepository(tmp_path, points_for=lambda sid: points)
@@ -77,7 +79,8 @@ def test_unreadable_group_survives_saving_the_scan(tmp_path):
     assert (gdir / "plane_001.json").exists()
 
 
-def test_corrupt_group_json_does_not_hide_the_other_groups(tmp_path):
+def test_corrupt_json_keeps_other_groups(tmp_path):
+    """Corrupt group json does not hide the other groups."""
     points, gdir = write_saved_groups(tmp_path)
     (gdir / "plane_007.json").write_text("{ not json", encoding="utf-8")
     m = ProjectModel(DiskPlaneRepository(tmp_path, points_for=lambda sid: points))
@@ -89,7 +92,8 @@ def test_corrupt_group_json_does_not_hide_the_other_groups(tmp_path):
     assert (gdir / "plane_007.json").read_text(encoding="utf-8") == "{ not json"
 
 
-def test_save_deletes_only_groups_deleted_in_the_session():
+def test_save_removes_only_deleted_groups():
+    """Save deletes only groups deleted in the session."""
     calls = []
 
     class Recording(InMemoryRepository):
@@ -108,7 +112,8 @@ def test_save_deletes_only_groups_deleted_in_the_session():
     assert calls == [[1], [2]]
 
 
-def test_failed_save_leaves_the_files_as_they_were(tmp_path, monkeypatch):
+def test_failed_save_keeps_files(tmp_path, monkeypatch):
+    """Failed save leaves the files as they were."""
     points, gdir = write_saved_groups(tmp_path)
     before = file_snapshot(gdir)
     m = ProjectModel(DiskPlaneRepository(tmp_path, points_for=lambda sid: points))
@@ -136,7 +141,8 @@ def test_failed_save_leaves_the_files_as_they_were(tmp_path, monkeypatch):
     assert m.is_dirty()
 
 
-def test_group_with_an_entity_that_cannot_be_read_is_kept_whole(tmp_path):
+def test_partial_entity_keeps_group_whole(tmp_path):
+    """Group with an entity that cannot be read is kept whole."""
     import json
 
     points, gdir = write_saved_groups(tmp_path, n_groups=2)
@@ -156,7 +162,8 @@ def test_group_with_an_entity_that_cannot_be_read_is_kept_whole(tmp_path):
     }
 
 
-def test_saving_rewrites_only_the_groups_that_changed(tmp_path):
+def test_save_rewrites_only_edited_groups(tmp_path):
+    """Saving rewrites only the groups that changed."""
     points, gdir = write_saved_groups(tmp_path)
     before = file_snapshot(gdir)
     m = ProjectModel(DiskPlaneRepository(tmp_path, points_for=lambda sid: points))
@@ -170,7 +177,8 @@ def test_saving_rewrites_only_the_groups_that_changed(tmp_path):
     assert after["plane_001.json"] != before["plane_001.json"]
 
 
-def test_files_cloudet_does_not_own_survive_saving(tmp_path):
+def test_save_keeps_unowned_files(tmp_path):
+    """Files cloudet does not own survive saving."""
     points, gdir = write_saved_groups(tmp_path)
     foreign = {"plane_000.json.bak": b"backup", "plane_001_notes.txt": b"notes", "README": b"x"}
     for name, data in foreign.items():
@@ -195,7 +203,8 @@ def test_files_cloudet_does_not_own_survive_saving(tmp_path):
     ],
     ids=["json-list", "json-bad-id", "indices-empty", "indices-garbage"],
 )
-def test_any_broken_group_is_unreadable_not_fatal(tmp_path, corrupt):
+def test_broken_groups_are_nonfatal(tmp_path, corrupt):
+    """Any broken group is unreadable not fatal."""
     points, gdir = write_saved_groups(tmp_path)
     corrupt(gdir)
     repo = DiskPlaneRepository(tmp_path, points_for=lambda sid: points)
@@ -219,16 +228,19 @@ def test_unreadable_highest_id_is_not_reused(tmp_path):
     assert (gdir / "plane_003.json").exists()
 
 
-def test_scandoc_refuses_ids_of_unreadable_groups():
+def test_rejects_unreadable_group_ids():
+    """Scandoc refuses ids of unreadable groups."""
     with pytest.raises(ValueError, match="unreadable"):
         ScanDoc.make([plane_region(1)], disk={}, unreadable={1: "broken"})
 
 
-def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
+def test_readers_agree_on_group_ids(tmp_path, caplog):
     """Registration and markers skip the groups the GUI cannot read (no crash on a bad one).
 
     A group written without point indices is readable everywhere but not
     editable in the GUI, which keeps it untouched.
+
+    Every reader agrees on which groups exist.
     """
     import json
 
@@ -253,8 +265,11 @@ def test_every_reader_agrees_on_which_groups_exist(tmp_path, caplog):
     assert "plane 0" in caplog.text and "plane 1" in caplog.text
 
 
-def test_inlier_positions_match_the_reference_lookup(tmp_path):
-    """load_plane_fit maps saved inliers to group positions exactly as the dict lookup did."""
+def test_inlier_positions_match_lookup(tmp_path):
+    """load_plane_fit maps saved inliers to group positions exactly as the dict lookup did.
+
+    Inlier positions match the reference lookup.
+    """
     from cloudet.data.mark_planes.fits import load_plane_fit
     from support import save_plane
 
@@ -312,7 +327,8 @@ def test_a_flat_fit_cannot_be_edited(project_with_a_flat_fit):
     assert model.doc().ids == (1,) and "one plane" in model.doc().unreadable[0]
 
 
-def test_saving_another_group_preserves_the_flat_fit(tmp_path, project_with_a_flat_fit):
+def test_another_save_preserves_flat_fit(tmp_path, project_with_a_flat_fit):
+    """Saving another group preserves the flat fit."""
     from support import load_scan_docs
 
     model, record, before = project_with_a_flat_fit
@@ -322,7 +338,8 @@ def test_saving_another_group_preserves_the_flat_fit(tmp_path, project_with_a_fl
     assert 0 not in [doc["plane_id"] for doc in load_scan_docs(tmp_path, "s1")]
 
 
-def test_files_near_cloudet_names_survive_saving_a_fitted_group(tmp_path):
+def test_save_preserves_similar_filenames(tmp_path):
+    """Files near cloudet names survive saving a fitted group."""
     points, gdir = write_saved_groups(tmp_path, n_groups=2)
     m = ProjectModel(DiskPlaneRepository(tmp_path, points_for=lambda sid: points))
     m.open_scan("s1")
@@ -342,7 +359,8 @@ def test_files_near_cloudet_names_survive_saving_a_fitted_group(tmp_path):
         assert (gdir / name).read_bytes() == data, name
 
 
-def test_save_reads_the_source_before_touching_groups(tmp_path):
+def test_source_read_precedes_group_write(tmp_path):
+    """Save reads the source before touching groups."""
     points, gdir = write_saved_groups(tmp_path)
     before = file_snapshot(gdir)
 
@@ -359,7 +377,8 @@ def test_save_reads_the_source_before_touching_groups(tmp_path):
     assert file_snapshot(gdir) == before and m.is_dirty()
 
 
-def test_manifest_failure_after_the_swap_does_not_fail_the_save(tmp_path, monkeypatch, caplog):
+def test_late_manifest_failure_keeps_save(tmp_path, monkeypatch, caplog):
+    """Manifest failure after the swap does not fail the save."""
     import cloudet.mark.plane_repository as repository
     from cloudet.core.picking import PickParams
     from cloudet.data.manifest import SourceInfo
@@ -381,7 +400,8 @@ def test_manifest_failure_after_the_swap_does_not_fail_the_save(tmp_path, monkey
     assert "manifest.json could not be written" in caplog.text
 
 
-def test_marker_table_reports_groups_it_cannot_read(tmp_path):
+def test_table_reports_unreadable_group(tmp_path):
+    """Marker table reports groups it cannot read."""
     from cloudet.mark.sticker_table import sticker_table
 
     points, gdir = write_saved_groups(tmp_path)
@@ -391,7 +411,8 @@ def test_marker_table_reports_groups_it_cannot_read(tmp_path):
     assert any("s1: plane 1 cannot be read" in w and "kept as they are" in w for w in merged.warnings), merged.warnings
 
 
-def test_plane_with_cylinder_data_is_kept_unreadable(tmp_path):
+def test_unreadable_cylinder_is_retained(tmp_path):
+    """Plane with cylinder data is kept unreadable."""
     points, folder = write_saved_groups(tmp_path, n_groups=1)
     path = folder / "plane_000.json"
     record = read_project_json(path)

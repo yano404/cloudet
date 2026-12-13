@@ -23,8 +23,11 @@ from window_actions import wait_for_result
 pytestmark = pytest.mark.rendering
 
 
-def test_append_adds_a_second_surface_to_the_active_group(mark, qtbot):
-    """MK-008"""
+def test_append_extends_active_group(mark, qtbot):
+    """MK-008
+
+    Append adds a second surface to the active group.
+    """
     mark.browser.autofit_cb.click()
     group = pick_back(mark, qtbot)
     mark.browser.mode_append_rb.click()
@@ -49,8 +52,11 @@ def test_solo_hides_the_other_groups(qtbot, mark, project):
     assert mark.window().view3d.plotter.actors[active].GetVisibility()
 
 
-def test_fit_sets_a_plane_on_the_active_group(mark, project, qtbot):
-    """MK-014"""
+def test_fit_sets_active_plane(mark, project, qtbot):
+    """MK-014
+
+    Fit sets a plane on the active group.
+    """
     group = add_surface_group(mark, front_indices(project[1]))
     mark.window().project_state.mark.select(group)
     mark.browser.fit_btn.click()
@@ -69,8 +75,11 @@ def test_delete_removes_the_selected_group(mark, project, monkeypatch):
     assert [group["id"] for group in mark.edits.planes] == [first]
 
 
-def test_save_retries_an_unwritten_sticker_export(mark, project, monkeypatch):
-    """MK-019"""
+def test_save_retries_sticker_export(mark, project, monkeypatch):
+    """MK-019
+
+    Save retries an unwritten sticker export.
+    """
     from cloudet.mark import sticker_export
 
     root, points = project
@@ -110,8 +119,11 @@ def open_scan(qtbot, mark, scan_id):
     wait_for_result(qtbot, lambda: mark.state.open_scan == scan_id and mark.state.base_display_xyz is not None)
 
 
-def test_double_click_opens_the_selected_scan(qtbot, window, project):
-    """MK-001"""
+def test_double_click_opens_scan(qtbot, window, project):
+    """MK-001
+
+    Double click opens the selected scan.
+    """
     host = add_second_scan(qtbot, window, project)
     open_scan(qtbot, host, "second")
     assert host.state.open_scan == "second"
@@ -147,7 +159,8 @@ def test_scan_switch_renders_once(qtbot, window, project, monkeypatch):
     assert rendered == [window.view3d.camera_state()]
 
 
-def test_opening_a_scan_after_an_unreadable_cloud(qtbot, window, project):
+def test_failed_cloud_does_not_block_next(qtbot, window, project):
+    """Opening a scan after an unreadable cloud."""
     host = add_second_scan(qtbot, window, project)
     with pytest.raises(ValueError, match="unreadable point cloud"):
         host.scans.open_prepared_scan("second", ValueError("unreadable point cloud"))
@@ -157,8 +170,11 @@ def test_opening_a_scan_after_an_unreadable_cloud(qtbot, window, project):
     assert window.view3d.plotter.actors["base"].GetMapper().GetInput().GetNumberOfPoints() > 0
 
 
-def test_marker_filter_opens_a_circle_from_another_scan(qtbot, window, project):
-    """MK-036"""
+def test_marker_filter_can_open_another_scan(qtbot, window, project):
+    """MK-036
+
+    Marker filter opens a circle from another scan.
+    """
     host = add_second_scan(qtbot, window, project)
     put_sticker(host, project[1], name="First")
     open_scan(qtbot, host, "second")
@@ -179,8 +195,11 @@ def test_marker_filter_opens_a_circle_from_another_scan(qtbot, window, project):
     assert host.edits.selected_circle == 0
 
 
-def test_nearby_stickers_share_a_preview_name(qtbot, window, project):
-    """MK-037"""
+def test_nearby_stickers_share_preview_name(qtbot, window, project):
+    """MK-037
+
+    Nearby stickers share a preview name.
+    """
     host = add_second_scan(qtbot, window, project)
     put_sticker(host, project[1], name="Preferred", x=0.0)
     open_scan(qtbot, host, "second")
@@ -206,8 +225,11 @@ def test_refresh_loads_cones_from_disk(mark, project):
     assert [row[name_column] for index, row in enumerate(table_rows(table)) if not table.isRowHidden(index)] == ["A1"]
 
 
-def test_export_previews_changes_before_writing_stickers(mark, project, monkeypatch):
-    """MK-045"""
+def test_export_previews_before_write(mark, project, monkeypatch):
+    """MK-045
+
+    Export previews changes before writing stickers.
+    """
     root, points = project
     save_markers(root, MarkerSet([Observation("sample", "A1", (1.0, 2.0, 3.0), kind="cone")]))
     group = put_sticker(mark, points, name="Before")
@@ -227,8 +249,11 @@ def test_export_previews_changes_before_writing_stickers(mark, project, monkeypa
     assert {point.marker for point in load_markers(root).observations} == {"A1", "After"}
 
 
-def test_restore_defaults_changes_the_form_until_apply(mark, project):
-    """MK-039"""
+def test_defaults_wait_for_apply(mark, project):
+    """MK-039
+
+    Restore defaults changes the form until apply.
+    """
     panel = mark.settings_panel
     original = load_settings(project[0])
     panel.sticker_centre_warning.setValue(original.markers.centre_warning_mm + 0.5)
@@ -240,8 +265,11 @@ def test_restore_defaults_changes_the_form_until_apply(mark, project):
     assert load_settings(project[0]).markers == edited.markers
 
 
-def test_apply_saves_the_marker_setting_with_other_sections_intact(mark, project):
-    """MK-040"""
+def test_apply_keeps_other_settings(mark, project):
+    """MK-040
+
+    Apply saves the marker setting with other sections intact.
+    """
     root, _ = project
     original = load_settings(root)
     mark.settings_panel.sticker_centre_warning.setValue(original.markers.centre_warning_mm + 0.25)
@@ -252,7 +280,8 @@ def test_apply_saves_the_marker_setting_with_other_sections_intact(mark, project
     assert saved.registration == original.registration
 
 
-def test_merge_opening_is_saved_with_the_mark_settings(mark, project):
+def test_merge_opening_is_saved(mark, project):
+    """Merge opening is saved with the mark settings."""
     root, _ = project
     original = load_settings(root)
     mark.settings_panel.merge_opening.setValue(0.75)

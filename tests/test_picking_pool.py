@@ -49,7 +49,8 @@ def _pick(points, click, params, *, full_scans: bool):
 
 @pytest.mark.parametrize("seed,tilt,extent", [(0, 0.0, 1_000.0), (1, 0.3, 5_000.0), (2, 1.2, 12_000.0), (3, 0.01, 20_000.0)])
 @pytest.mark.parametrize("threshold", [0.3, 1.0])
-def test_pool_selects_exactly_what_full_scans_select(seed, tilt, extent, threshold):
+def test_pool_matches_full_scan(seed, tilt, extent, threshold):
+    """Pool selects exactly what full scans select."""
     points, click = _scene(seed, tilt, extent)
     params = PickParams(local_radius_mm=30.0, accumulate_threshold_mm=threshold, final_refit_rounds=5,
                         final_refit_tolerance=1e-6)
@@ -60,7 +61,8 @@ def test_pool_selects_exactly_what_full_scans_select(seed, tilt, extent, thresho
     assert t["accumulate_full_scans"] >= 1
 
 
-def test_pool_falls_back_to_a_full_scan_when_a_refit_moves_too_far():
+def test_out_of_pool_refit_reads_full_scan():
+    """Pool falls back to a full scan when a refit moves too far."""
     points, _ = _scene(5, 0.2, 1_000.0)
     first = picking.Plane(np.array([0.0, 0.0, 1.0]), 0.0)
     pool = picking._SlabPool(points, first, 1.0, 3.0)
@@ -99,15 +101,19 @@ def _sample_indices_reference(n, size, rng):
 
 
 @pytest.mark.parametrize("n,size", [(10, 3), (1000, 100), (100_000, 5_000), (2_000_000, 240_000), (50, 50), (9, 0)])
-def test_sample_indices_matches_the_unique_based_reference(n, size):
+def test_sample_indices_match_reference(n, size):
+    """Sample indices matches the unique based reference."""
     for seed in range(3):
         got = picking._sample_indices(n, size, np.random.default_rng(seed))
         want = _sample_indices_reference(n, size, np.random.default_rng(seed))
         assert got.dtype == want.dtype and np.array_equal(got, want)
 
 
-def test_a_refit_that_reaches_points_outside_the_pool_scans_the_whole_cloud():
-    """Corner difference between margin and 3x margin: the pool would miss a point, so a full scan runs."""
+def test_off_pool_points_trigger_full_cloud():
+    """Corner difference between margin and 3x margin: the pool would miss a point, so a full scan runs.
+
+    A refit that reaches points outside the pool scans the whole cloud.
+    """
     rng = np.random.default_rng(3)
     floor = np.c_[rng.uniform(0, 1000, (5000, 2)), rng.normal(0, 0.05, 5000)]
     tilt = 0.005  # the refit plane z = tilt * x: 5 mm above the first plane at x = 1000

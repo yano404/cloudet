@@ -64,7 +64,8 @@ def test_non_marker_circle_is_omitted(stickers_with_missing_dot):
     assert [row.source for row in rows] == ["p0/cir0", "p0/cir2"]
 
 
-def test_missing_dot_does_not_use_circle_center(stickers_with_missing_dot):
+def test_missing_dot_never_uses_rim_centre(stickers_with_missing_dot):
+    """Missing dot does not use circle center."""
     rows, merged = stickers_with_missing_dot
     missing_dot = next(row for row in rows if row.source == "p0/cir2")
     assert missing_dot.center is None and not missing_dot.used
@@ -74,8 +75,11 @@ def test_missing_dot_does_not_use_circle_center(stickers_with_missing_dot):
     assert by_source["p0/cir0"].xyz == pytest.approx((100.0, 0.0, 0.3))
 
 
-def test_marker_rows_show_the_residuals_of_the_last_adjustment(tmp_path):
-    """Stickers: along the normal and in the face; cones (isotropic): 3-D."""
+def test_rows_show_latest_residuals(tmp_path):
+    """Stickers: along the normal and in the face; cones (isotropic): 3-D.
+
+    Marker rows show the residuals of the last adjustment.
+    """
     root = write_scan_project(tmp_path)
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (100.0, 0.0, 0.0))])
     write_cones(root)
@@ -94,7 +98,8 @@ def test_marker_rows_show_the_residuals_of_the_last_adjustment(tmp_path):
     assert build_sticker_panel_rows(*sticker_table(root, ["scan_5"]))[0].residual_mm is None  # no adjustment
 
 
-def test_identical_plane_labels_do_not_mix_sticker_records(tmp_path):
+def test_identical_labels_keep_separate_rows(tmp_path):
+    """Identical plane labels do not mix sticker records."""
     root = write_scan_project(tmp_path)
     scan = "scan_5"
     folder = scan_dir(root, scan)
@@ -118,8 +123,11 @@ def test_identical_plane_labels_do_not_mix_sticker_records(tmp_path):
 
 
 @pytest.mark.rendering
-def test_closed_scan_marker_count_uses_session(open_mark, tmp_path):
-    """Browser counts for a closed scan must reflect unsaved session edits."""
+def test_closed_scan_count_uses_session(open_mark, tmp_path):
+    """Browser counts for a closed scan must reflect unsaved session edits.
+
+    Closed scan marker count uses session.
+    """
     root = write_scan_project(tmp_path, ids=("scan_5", "scan_6"))
     window = open_mark(root)
     window.scans.switch_scan("scan_5", load_cloud=True)

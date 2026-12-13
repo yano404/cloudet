@@ -22,7 +22,8 @@ def precheck_with_overlaps(project):
     return precheck(project, load_settings(project).registration)
 
 
-def test_precheck_reports_each_scans_connection(precheck_with_overlaps):
+def test_precheck_explains_scan_connection(precheck_with_overlaps):
+    """Precheck reports each scans connection."""
     result = precheck_with_overlaps
     assert result.ok and {row.scan for row in result.scans} == {"a", "b", "c"}
     rows = {row.scan: row for row in result.scans}
@@ -31,12 +32,14 @@ def test_precheck_reports_each_scans_connection(precheck_with_overlaps):
     assert rows["b"].t_std_um > 0 and rows["b"].t_dir
 
 
-def test_precheck_reports_three_sigmas_for_each_overlap(precheck_with_overlaps):
+def test_precheck_shows_three_overlap_sigmas(precheck_with_overlaps):
+    """Precheck reports three sigmas for each overlap."""
     overlaps = precheck_with_overlaps.overlaps
     assert len(overlaps) == 3 and all(len(overlap.sigmas_um) == 3 for overlap in overlaps)
 
 
-def test_precheck_stops_when_scans_have_no_connection(project):
+def test_precheck_stops_if_scans_disconnect(project):
+    """Precheck stops when scans have no connection."""
     params = load_settings(project).registration
     result = precheck(project, replace(params, use_edges=False))
     assert not result.ok and set(result.undetermined) == {"b", "c"} and "not linked" in result.reason
@@ -61,13 +64,15 @@ def window_with_overlaps_turned_off(qtbot, window):
 
 
 @pytest.mark.rendering
-def test_switching_off_overlaps_saves_the_setting(window_with_overlaps_turned_off):
+def test_overlap_toggle_is_saved(window_with_overlaps_turned_off):
+    """Switching off overlaps saves the setting."""
     root = window_with_overlaps_turned_off.project_state.view.root
     assert load_settings(root).registration.use_edges is False
 
 
 @pytest.mark.rendering
-def test_switching_off_overlaps_stops_adjust_for_disconnected_scans(window_with_overlaps_turned_off):
+def test_icp_off_blocks_disconnected_adjust(window_with_overlaps_turned_off):
+    """Switching off overlaps stops adjust for disconnected scans."""
     panes = window_with_overlaps_turned_off.register_panes
     assert not panes.precheck.result.ok and set(panes.precheck.result.undetermined) == {"b", "c"}
     button = panes.summary.buttons["Adjust"]
@@ -76,7 +81,8 @@ def test_switching_off_overlaps_stops_adjust_for_disconnected_scans(window_with_
 
 
 @pytest.mark.rendering
-def test_switching_overlaps_back_on_enables_adjust(qtbot, window_with_overlaps_turned_off):
+def test_reenabling_icp_unlocks_adjust(qtbot, window_with_overlaps_turned_off):
+    """Switching overlaps back on enables adjust."""
     window = window_with_overlaps_turned_off
     panes = window.register_panes
     panes.summary.boxes["use_edges"].setChecked(True)
@@ -85,7 +91,8 @@ def test_switching_overlaps_back_on_enables_adjust(qtbot, window_with_overlaps_t
 
 
 @pytest.mark.rendering
-def test_leaving_overlaps_out_runs_the_precheck_again(qtbot, window, qapp):
+def test_exclusion_reruns_precheck(qtbot, window, qapp):
+    """Leaving overlaps out runs the precheck again."""
     w = window
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     w.register_panes.scans_tab.exclude(("a", "b"), "test: left out")
@@ -109,7 +116,8 @@ def window_with_pending_adjustment(qtbot, window):
 
 
 @pytest.mark.rendering
-def test_window_adjust_matches_the_current_calculation(window_with_pending_adjustment):
+def test_window_adjust_matches_calculation(window_with_pending_adjustment):
+    """Window adjust matches the current calculation."""
     state = window_with_pending_adjustment.project_state.view
     pending = state.pending.result.adjustment
     reference = adjust_project(state.root, load_settings(state.root).registration, save=False).adjustment
@@ -120,7 +128,8 @@ def test_window_adjust_matches_the_current_calculation(window_with_pending_adjus
 
 
 @pytest.mark.rendering
-def test_returning_to_register_updates_the_adjustment_summary(window, qtbot):
+def test_return_updates_adjustment_summary(window, qtbot):
+    """Returning to register updates the adjustment summary."""
     panes = window.register_panes
     previous = panes.summary.solution.text()
     panes.summary.buttons["Adjust"].click()
@@ -133,7 +142,8 @@ def test_returning_to_register_updates_the_adjustment_summary(window, qtbot):
 
 
 @pytest.mark.rendering
-def test_returning_to_register_displays_a_waiting_precheck_failure(window, qtbot, monkeypatch, ui_errors):
+def test_return_shows_waiting_failure(window, qtbot, monkeypatch, ui_errors):
+    """Returning to register displays a waiting precheck failure."""
     from cloudet.gui.register import precheck_control
 
     panes = window.register_panes
@@ -164,21 +174,24 @@ def test_returning_to_register_displays_a_waiting_precheck_failure(window, qtbot
 
 
 @pytest.mark.rendering
-def test_adjust_does_not_publish_the_pending_result(window_with_pending_adjustment):
+def test_pending_result_is_not_published(window_with_pending_adjustment):
+    """Adjust does not publish the pending result."""
     state = window_with_pending_adjustment.project_state.view
     assert not transforms_path(state.root).exists()
     assert state.pending.versions["scans"]["sha256"]
 
 
 @pytest.mark.rendering
-def test_the_pending_fit_is_labelled_as_unsaved(window_with_pending_adjustment):
+def test_pending_fit_is_labelled_unsaved(window_with_pending_adjustment):
+    """The pending fit is labelled as unsaved."""
     panes = window_with_pending_adjustment.register_panes
     assert "adjusted, not saved" in panes.summary.solution.text()
     assert "adjusted, not saved · residuals of the fit" in panes.table.table.horizontalHeader().toolTip()
 
 
 @pytest.mark.rendering
-def test_pending_fit_has_the_uncertainty_summary(window_with_pending_adjustment):
+def test_pending_fit_shows_uncertainty(window_with_pending_adjustment):
+    """Pending fit has the uncertainty summary."""
     summary = window_with_pending_adjustment.register_panes.summary
     overall = summary.cards["overall_fit"].text()
     assert "OVERALL FIT" in overall and "χ²/dof" in overall
@@ -188,7 +201,8 @@ def test_pending_fit_has_the_uncertainty_summary(window_with_pending_adjustment)
 
 
 @pytest.mark.rendering
-def test_unsaved_adjust_identifies_its_previous_use_settings(qtbot, window):
+def test_unsaved_fit_names_previous_inputs(qtbot, window):
+    """Unsaved adjust identifies its previous use settings."""
     panel = window.register_panes.summary
     panel.buttons["Adjust"].click()
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
@@ -203,7 +217,8 @@ def test_unsaved_adjust_identifies_its_previous_use_settings(qtbot, window):
 
 
 @pytest.mark.rendering
-def test_adjust_status_names_the_observations_actually_used(qtbot, window):
+def test_adjust_status_lists_used_inputs(qtbot, window):
+    """Adjust status names the observations actually used."""
     window.register_panes.summary.buttons["Adjust"].click()
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
 
@@ -211,7 +226,8 @@ def test_adjust_status_names_the_observations_actually_used(qtbot, window):
 
 
 @pytest.mark.rendering
-def test_overlap_card_explains_missing_icp_points(qtbot, project):
+def test_card_explains_missing_icp_points(qtbot, project):
+    """Overlap card explains missing icp points."""
     from cloudet.data.cache_paths import registration_points_paths
     from cloudet.gui.window import ProjectWindow
 
@@ -232,7 +248,8 @@ def test_overlap_card_explains_missing_icp_points(qtbot, project):
 
 
 @pytest.mark.rendering
-def test_the_precheck_table_is_shown_in_the_middle(qtbot, window, qapp):
+def test_precheck_uses_main_pane(qtbot, window, qapp):
+    """The precheck table is shown in the middle."""
     w = window
     w.register_panes.summary.buttons["Pre-check"].click()
     assert w.statusBar().currentMessage() == "Pre-check: running …"
@@ -305,7 +322,8 @@ def test_findings_list_the_single_tests_by_p():
 
 
 @pytest.mark.rendering
-def test_the_settings_row_keeps_what_the_other_window_changed(window, qapp):
+def test_settings_keep_other_windows_edits(window, qapp):
+    """The settings row keeps what the other window changed."""
     from dataclasses import replace as dc_replace
 
     from cloudet.data.settings import load_settings, save_settings

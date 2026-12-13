@@ -45,7 +45,8 @@ def cli_adjusted_project(project, tmp_path, capsys):
     return root
 
 
-def test_undetermined_run_keeps_saved_adjustment(cli_adjusted_project, capsys):
+def test_failed_run_keeps_saved_adjustment(cli_adjusted_project, capsys):
+    """Undetermined run keeps saved adjustment."""
     from cloudet.cli import main
 
     root = cli_adjusted_project
@@ -65,7 +66,8 @@ def cli_adjusted_without_edges(cli_adjusted_project, capsys):
     return root, first, capsys.readouterr().out
 
 
-def test_run_with_disabled_edges_records_undetermined_scan(cli_adjusted_without_edges):
+def test_disabled_edges_record_unheld_scan(cli_adjusted_without_edges):
+    """Run with disabled edges records undetermined scan."""
     root, first, output = cli_adjusted_without_edges
     assert "leaving out c" in output
     assert "observations: cones, stickers, photogrammetry; left out (no transform): c" in output
@@ -75,12 +77,14 @@ def test_run_with_disabled_edges_records_undetermined_scan(cli_adjusted_without_
     assert load_registration(root)["excluded_scans"] == ["c"]
 
 
-def test_run_override_leaves_settings_unchanged(cli_adjusted_without_edges):
+def test_override_keeps_settings(cli_adjusted_without_edges):
+    """Run override leaves settings unchanged."""
     root, _, _ = cli_adjusted_without_edges
     assert load_settings(root).registration == OVERLAP_SETTINGS
 
 
-def test_restore_rejects_observation_overrides(cli_adjusted_without_edges, capsys):
+def test_restore_refuses_overrides(cli_adjusted_without_edges, capsys):
+    """Restore rejects observation overrides."""
     from cloudet.cli import main
 
     root, first, _ = cli_adjusted_without_edges
@@ -115,7 +119,8 @@ def cli_report_project(project, tmp_path, capsys):
     return root, tmp_path / "r.txt"
 
 
-def test_report_exports_saved_adjustment_without_computing(cli_report_project, capsys):
+def test_report_uses_saved_adjustment(cli_report_project, capsys):
+    """Report exports saved adjustment without computing."""
     from cloudet.cli import main
 
     root, report = cli_report_project
@@ -130,7 +135,8 @@ def test_report_exports_saved_adjustment_without_computing(cli_report_project, c
 
 
 @pytest.mark.parametrize("report_only", [True, False], ids=["report", "adjust"])
-def test_changed_cloud_produces_stale_overlap_warning(cli_report_project, capsys, report_only):
+def test_changed_cloud_flags_stale_overlap(cli_report_project, capsys, report_only):
+    """Changed cloud produces stale overlap warning."""
     from cloudet.cli import main
     from cloudet.core.plyio import read_ply_xyz
 
@@ -146,7 +152,8 @@ def test_changed_cloud_produces_stale_overlap_warning(cli_report_project, capsys
         assert f"cloudet register {root}" in error
 
 
-def test_report_warns_when_icp_settings_changed(cli_report_project, capsys):
+def test_report_flags_changed_icp_settings(cli_report_project, capsys):
+    """Report warns when icp settings changed."""
     from dataclasses import replace
 
     from cloudet.cli import main
@@ -158,7 +165,8 @@ def test_report_warns_when_icp_settings_changed(cli_report_project, capsys):
     assert "ICP settings changed" in capsys.readouterr().err
 
 
-def test_report_warns_when_overlap_computation_was_cancelled(cli_report_project, capsys):
+def test_report_warns_of_cancelled_icp(cli_report_project, capsys):
+    """Report warns when overlap computation was cancelled."""
     from cloudet.cli import main
     from cloudet.core.plyio import read_ply_xyz
 
@@ -173,7 +181,8 @@ def test_report_warns_when_overlap_computation_was_cancelled(cli_report_project,
     assert "2 pair(s) were never computed" in error
 
 
-def test_cli_holds_a_part_of_the_sticker_noise_for_one_run(project, tmp_path, capsys):
+def test_hold_partial_sticker_noise_for_run(project, tmp_path, capsys):
+    """Cli holds a part of the sticker noise for one run."""
     from cloudet.cli import main
     from cloudet.data.settings import CloudetSettings
 

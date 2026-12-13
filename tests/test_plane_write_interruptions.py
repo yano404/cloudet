@@ -21,7 +21,8 @@ from plane_storage_testbed import (
 )
 
 
-def test_an_exception_while_writing_changes_nothing(tmp_path, monkeypatch):
+def test_write_error_preserves_files(tmp_path, monkeypatch):
+    """An exception while writing changes nothing."""
     plane_directory = write_plane_records(tmp_path)
     before = file_snapshot(plane_directory)
     m = open_saved_scan(tmp_path)
@@ -44,7 +45,8 @@ def test_an_exception_while_writing_changes_nothing(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("fail_at", [1, 2])
-def test_an_exception_while_committing_leaves_each_group_whole(tmp_path, monkeypatch, fail_at):
+def test_partial_commit_keeps_groups_whole(tmp_path, monkeypatch, fail_at):
+    """An exception while committing leaves each group whole."""
     plane_directory = write_plane_records(tmp_path)
     old = {plane_id: plane_record(plane_directory, plane_id) for plane_id in (0, 1, 2)}
     m = open_saved_scan(tmp_path)
@@ -80,7 +82,8 @@ def test_an_exception_while_committing_leaves_each_group_whole(tmp_path, monkeyp
         assert_plane_complete(plane_directory, plane_id)
 
 
-def test_after_a_partial_commit_the_model_knows_what_reached_the_disk(tmp_path, monkeypatch):
+def test_model_tracks_partial_publication(tmp_path, monkeypatch):
+    """After a partial commit the model knows what reached the disk."""
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_plane(0, name="B")
@@ -137,19 +140,22 @@ def interrupted_group_write(tmp_path, monkeypatch):
     return tmp_path, group_dir, before, abandoned
 
 
-def test_reading_after_an_interrupted_write_uses_the_previous_generation(interrupted_group_write):
+def test_unfinished_write_reads_previous(interrupted_group_write):
+    """Reading after an interrupted write uses the previous generation."""
     project, _, _, _ = interrupted_group_write
     loaded = {plane_id: indices.tolist() for plane_id, indices in load_plane_regions(project).items()}
     assert loaded == {plane_id: list(range(10 * plane_id, 10 * plane_id + 10)) for plane_id in (0, 1, 2)}
 
 
-def test_reading_after_an_interrupted_write_leaves_files_in_place(interrupted_group_write):
+def test_reading_interruption_leaves_files(interrupted_group_write):
+    """Reading after an interrupted write leaves files in place."""
     project, group_dir, before, abandoned = interrupted_group_write
     load_plane_regions(project)
     assert set(file_snapshot(group_dir)) - set(before) == abandoned
 
 
-def test_the_next_save_removes_the_incomplete_generation(interrupted_group_write):
+def test_next_save_cleans_partial_write(interrupted_group_write):
+    """The next save removes the incomplete generation."""
     project, group_dir, _, abandoned = interrupted_group_write
     recovered = open_saved_scan(project)
     recovered.update_plane(2, name="other")
@@ -159,7 +165,8 @@ def test_the_next_save_removes_the_incomplete_generation(interrupted_group_write
         assert_plane_complete(group_dir, plane_id)
 
 
-def test_a_crash_before_old_files_are_removed_reads_as_new(tmp_path, monkeypatch):
+def test_late_crash_loads_new_generation(tmp_path, monkeypatch):
+    """A crash before old files are removed reads as new."""
     plane_directory = write_plane_records(tmp_path)
     old_files = owned_files(plane_directory, 1) - {"plane_001.json"}
     m = open_saved_scan(tmp_path)
@@ -181,7 +188,8 @@ def test_a_crash_before_old_files_are_removed_reads_as_new(tmp_path, monkeypatch
     assert_plane_complete(plane_directory, 1)
 
 
-def test_old_files_that_cannot_be_removed_do_not_fail_the_save(tmp_path, monkeypatch, caplog):
+def test_cleanup_error_keeps_save(tmp_path, monkeypatch, caplog):
+    """Old files that cannot be removed do not fail the save."""
     plane_directory = write_plane_records(tmp_path)
     old_files = owned_files(plane_directory, 1) - {"plane_001.json"}
     m = open_saved_scan(tmp_path)
@@ -204,7 +212,8 @@ def test_old_files_that_cannot_be_removed_do_not_fail_the_save(tmp_path, monkeyp
     assert_plane_complete(plane_directory, 1)
 
 
-def test_new_files_reach_the_disk_before_the_json_is_replaced(tmp_path, monkeypatch):
+def test_attachments_precede_json(tmp_path, monkeypatch):
+    """New files reach the disk before the json is replaced."""
     plane_directory = write_plane_records(tmp_path)
     events = []
     real_sync, real_replace = plane_files._sync_file, plane_files.os.replace
@@ -221,7 +230,8 @@ def test_new_files_reach_the_disk_before_the_json_is_replaced(tmp_path, monkeypa
     assert new <= synced and tmp_json
 
 
-def test_a_committed_directory_is_synced_before_cleanup(tmp_path, monkeypatch):
+def test_commit_sync_precedes_cleanup(tmp_path, monkeypatch):
+    """A committed directory is synced before cleanup."""
     write_plane_records(tmp_path)
     events = []
     real_dir, real_replace, real_unlink = plane_files._sync_dir, plane_files.os.replace, Path.unlink
@@ -252,8 +262,11 @@ def _replace_then(plane_directory, name, *, rename_first):
     return broken
 
 
-def test_a_failed_replacement_recovers_the_complete_pending_record(tmp_path, monkeypatch):
-    """Exercise replacement on a filesystem that drops the old name before failing."""
+def test_failed_replacement_recovers_pending(tmp_path, monkeypatch):
+    """Exercise replacement on a filesystem that drops the old name before failing.
+
+    A failed replacement recovers the complete pending record.
+    """
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_plane(0, name="B")
@@ -272,7 +285,8 @@ def test_a_failed_replacement_recovers_the_complete_pending_record(tmp_path, mon
     np.testing.assert_array_equal(load_plane_regions(tmp_path)[1], np.arange(50, 70))
 
 
-def test_a_replacement_that_raises_after_renaming_is_committed(tmp_path, monkeypatch):
+def test_post_rename_error_keeps_commit(tmp_path, monkeypatch):
+    """A replacement that raises after renaming is committed."""
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_plane(0, name="B")
@@ -301,13 +315,15 @@ def save_without_a_directory_sync(tmp_path, monkeypatch):
     return tmp_path, group_dir, old, model, saved
 
 
-def test_sync_failure_after_commit_keeps_the_save(save_without_a_directory_sync):
+def test_late_sync_error_keeps_save(save_without_a_directory_sync):
+    """Sync failure after commit keeps the save."""
     project, _, _, model, saved = save_without_a_directory_sync
     assert saved is True and not model.is_dirty()
     np.testing.assert_array_equal(load_plane_regions(project)[1], np.arange(50, 70))
 
 
-def test_sync_failure_after_commit_defers_cleanup(caplog, save_without_a_directory_sync):
+def test_late_sync_error_defers_cleanup(caplog, save_without_a_directory_sync):
+    """Sync failure after commit defers cleanup."""
     _, group_dir, old, model, _ = save_without_a_directory_sync
     assert old <= owned_files(group_dir, 1)
     assert any("could not be flushed" in record.message for record in caplog.get_records("setup"))
@@ -316,8 +332,11 @@ def test_sync_failure_after_commit_defers_cleanup(caplog, save_without_a_directo
     assert_plane_complete(group_dir, 1)
 
 
-def test_a_tombstone_stays_until_every_file_of_the_group_is_gone(tmp_path, monkeypatch):
-    """D."""
+def test_tombstone_outlasts_all_group_files(tmp_path, monkeypatch):
+    """D.
+
+    A tombstone stays until every file of the group is gone.
+    """
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.delete_planes([1, 2])
@@ -334,8 +353,11 @@ def test_a_tombstone_stays_until_every_file_of_the_group_is_gone(tmp_path, monke
     assert not any(plane_files.parse_name(p.name) for p in plane_directory.glob("plane_002*"))
 
 
-def test_a_committed_group_whose_json_cannot_be_read_back_keeps_its_files(tmp_path, monkeypatch):
-    """1: after the second rename fails, reading the first json back fails once: nothing of it is removed."""
+def test_unreadable_commit_keeps_files(tmp_path, monkeypatch):
+    """1: after the second rename fails, reading the first json back fails once: nothing of it is removed.
+
+    A committed group whose json cannot be read back keeps its files.
+    """
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_plane(0, indices=np.arange(30, 45))
@@ -360,8 +382,11 @@ def test_a_committed_group_whose_json_cannot_be_read_back_keeps_its_files(tmp_pa
         assert_plane_complete(plane_directory, plane_id)
 
 
-def test_a_failure_after_the_commit_is_no_failure_of_the_save(tmp_path, monkeypatch):
-    """2: removing the old files fails (the disk went away for a moment): the save is done."""
+def test_post_commit_failure_keeps_save(tmp_path, monkeypatch):
+    """2: removing the old files fails (the disk went away for a moment): the save is done.
+
+    A failure after the commit is no failure of the save.
+    """
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.update_plane(0, name="NEW")
@@ -385,7 +410,8 @@ def test_a_failure_after_the_commit_is_no_failure_of_the_save(tmp_path, monkeypa
     assert_plane_complete(plane_directory, 0)
 
 
-def test_a_partial_commit_with_a_deletion_is_reflected_in_the_model(tmp_path, monkeypatch):
+def test_partial_commit_tracks_deletion(tmp_path, monkeypatch):
+    """A partial commit with a deletion is reflected in the model."""
     plane_directory = write_plane_records(tmp_path)
     m = open_saved_scan(tmp_path)
     m.delete_planes([1, 2])

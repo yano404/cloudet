@@ -30,28 +30,32 @@ def _centre(fitted, *, nominal=None):
     return {row.name: row for row in assembly_rows(load_active_survey(root))}
 
 
-def test_centre_uses_the_chosen_opposite_faces(fitted):
+def test_centre_uses_chosen_opposite_faces(fitted):
+    """Centre uses the chosen opposite faces."""
     rows = _centre(fitted)
 
     assert rows["Housing centre x"].values[0] == pytest.approx(0, abs=.05)
     assert rows["Housing width x"].values[0] == pytest.approx(30, abs=.001)
 
 
-def test_missing_side_leaves_the_axis_unmeasured(fitted):
+def test_missing_side_leaves_unmeasured_axis(fitted):
+    """Missing side leaves the axis unmeasured."""
     rows = _centre(fitted)
 
     row = rows["Housing centre y"]
     assert not row.values and row.warning == "no opposite faces"
 
 
-def test_nominal_width_requires_an_explicit_offset(fitted):
+def test_nominal_width_needs_offset(fitted):
+    """Nominal width requires an explicit offset."""
     rows = _centre(fitted, nominal=40.)
 
     row = rows["Housing width x"]
     assert row.nominal and row.values[0] == pytest.approx(40.)
 
 
-def test_authored_operations_bind_stable_face_ids(fitted):
+def test_authored_ops_use_stable_ids(fitted):
+    """Authored operations bind stable face ids."""
     root, record, choices = fitted
     recipe = add_operation(recipe_from_result(record), action="offset", name="Clearance limit",
                            choices={"plane": choices["left"]}, values={"distance_mm": 4.5})
@@ -63,7 +67,8 @@ def test_authored_operations_bind_stable_face_ids(fitted):
     assert assembled["recipe"]["faces"][operand] == {"face_id": "left"}
 
 
-def test_named_dimensions_keep_the_entered_label(fitted):
+def test_dimensions_keep_entered_name(fitted):
+    """Named dimensions keep the entered label."""
     root, _, _ = fitted
     _centre(fitted)
     record = load_active_survey(root)

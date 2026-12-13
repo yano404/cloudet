@@ -12,7 +12,8 @@ from cloudet.measure.survey_workflow import run_survey
 from survey_testbed import photogrammetry_search_project
 
 
-def test_splitting_keeps_both_halves_of_the_acquired_scan_regions(tmp_path):
+def test_split_keeps_both_regions(tmp_path):
+    """Splitting keeps both halves of the acquired scan regions."""
     photogrammetry_search_project(tmp_path)
     find_faces(tmp_path, cancelled=lambda: False, progress=lambda *_: None)
     run_survey(tmp_path)

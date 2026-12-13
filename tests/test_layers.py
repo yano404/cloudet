@@ -37,7 +37,8 @@ def _imports(path: Path):
                 yield module
 
 
-def test_each_layer_imports_only_the_layers_below():
+def test_imports_point_downward():
+    """Each layer imports only the layers below."""
     bad = []
     for layer, allowed in ALLOWED.items():
         for path in python_sources(ROOT / layer):
@@ -53,7 +54,8 @@ def test_each_layer_imports_only_the_layers_below():
     assert not bad, "imports across layers:\n" + "\n".join(bad)
 
 
-def test_workspaces_share_only_the_common_widgets():
+def test_workspaces_share_common_widgets():
+    """Workspaces share only the common widgets."""
     problems = []
     workspaces = {"mark", "register", "measure"}
     for source in sorted(workspaces | {"common"}):
@@ -66,15 +68,19 @@ def test_workspaces_share_only_the_common_widgets():
 
 
 
-def test_calculation_modules_have_distinct_names():
+def test_calculation_module_names_are_unique():
     # Package-level entry points and constants have conventional names.
+    """Calculation modules have distinct names."""
     modules = [p.stem for layer in ALLOWED if layer != "gui" for p in python_sources(ROOT / layer, "*.py")
                if p.stem not in {"__init__", "constants"}]
     assert len(modules) == len(set(modules))
 
 
-def test_the_command_line_opens_the_window_only_when_asked():
-    """Import Qt only for a command that opens the window."""
+def test_cli_opens_window_on_request():
+    """Import Qt only for a command that opens the window.
+
+    The command line opens the window only when asked.
+    """
     for path in python_sources(ROOT, "cli*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         top = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
@@ -116,8 +122,11 @@ def _names_used():
     return used
 
 
-def test_public_definitions_are_used_by_cloudet():
-    """Keep test-only definitions out of the application package."""
+def test_public_definitions_are_used():
+    """Keep test-only definitions out of the application package.
+
+    Public definitions are used by cloudet.
+    """
     used = _names_used()
     unused = {(relative, name) for relative, name in _public_definitions() if name not in used}
     assert unused <= UNUSED_PUBLIC, sorted(unused - UNUSED_PUBLIC)

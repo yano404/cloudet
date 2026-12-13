@@ -30,14 +30,16 @@ def _left_pick(*, stickers=(), scan="s6", indices=range(5), center=(0, 0, 500), 
     return _plane_pick(scan, indices, center, (0, 1, 0), (0, 0, 1), normal, photo=stickers)
 
 
-def test_pick_follows_stickers_within_the_region(pick_surfaces):
+def test_pick_follows_region_stickers(pick_surfaces):
+    """Pick follows stickers within the region."""
     objects, faces = pick_surfaces
     pick = _left_pick(stickers=("ZBOXL11", "ZBOXL12"))
     routed = route_pick(objects, pick, faces)
     assert (routed.face, routed.rule) == ("BOX_L", 2) and not routed.notices
 
 
-def test_pick_matches_a_plane_within_the_limits(pick_surfaces):
+def test_pick_matches_plane_within_limits(pick_surfaces):
+    """Pick matches a plane within the limits."""
     objects, faces = pick_surfaces
     pick = _left_pick(scan="s7", center=(2, 50, 480), normal=(1, 0, np.tan(.0019)))
     routed = route_pick(objects, pick, faces)
@@ -58,7 +60,8 @@ def test_pick_uses_its_own_angular_tolerance(pick_surfaces, values, rule):
     ((0, 0, 500), (1, 0, np.tan(np.radians(12)))),
     ((0, 0, 1500), (1, 0, 0)),
 ], ids=["too-far", "too-steep", "beside-the-face"])
-def test_pick_outside_the_limits_requires_a_face(pick_surfaces, center, normal):
+def test_out_of_limits_requires_face(pick_surfaces, center, normal):
+    """Pick outside the limits requires a face."""
     objects, faces = pick_surfaces
     pick = _left_pick(scan="s7", indices=[1], center=center, normal=normal)
     assert route_pick(objects, pick, faces).rule == 4
@@ -74,38 +77,44 @@ def unassigned_pick(pick_surfaces):
     return objects, faces, face, lone, count
 
 
-def test_unmatched_pick_creates_an_unassigned_face(unassigned_pick):
+def test_unmatched_pick_creates_loose_face(unassigned_pick):
+    """Unmatched pick creates an unassigned face."""
     objects, _, face, _, count = unassigned_pick
     assert face.name == "face 1" and objects.owner(face.id) is None and count == 50
 
 
-def test_later_pick_joins_the_unassigned_face_it_overlaps(unassigned_pick):
+def test_later_pick_joins_loose_face(unassigned_pick):
+    """Later pick joins the unassigned face it overlaps."""
     objects, faces, face, lone, _ = unassigned_pick
     faces[face.id] = face_geom(face.id, lone.points)
     again = _plane_pick("s11", range(1000, 1020), (5010, 5, 1.0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
     assert route_pick(objects, again, faces).face == face.id
 
 
-def test_manual_destination_overrides_sticker_suggestion(pick_surfaces):
+def test_manual_overrides_sticker(pick_surfaces):
+    """Manual destination overrides sticker suggestion."""
     objects, faces = pick_surfaces
     pick = _left_pick(indices=[1], stickers=("ZBOXL11",))
     routed = route_pick(objects, pick, faces, add_to="BOX_U")
     assert (routed.face, routed.rule) == ("BOX_U", 1) and "BOX_L" in routed.notices[0]
 
 
-def test_manual_destination_overrides_overlap_suggestion(pick_surfaces):
+def test_manual_overrides_overlap(pick_surfaces):
+    """Manual destination overrides overlap suggestion."""
     objects, faces = pick_surfaces
     pick = _left_pick(indices=range(100))
     routed = route_pick(objects, pick, faces, add_to="FRAME_D")
     assert (routed.face, routed.rule) == ("FRAME_D", 1) and "overlaps BOX_L" in routed.notices[0]
 
 
-def test_no_notice_when_the_overlap_matches_the_destination(pick_surfaces):
+def test_matching_destination_needs_no_tip(pick_surfaces):
+    """No notice when the overlap matches the destination."""
     objects, faces = pick_surfaces
     assert not route_pick(objects, _left_pick(indices=range(100)), faces, add_to="BOX_L").notices
 
 
-def test_automatic_pick_refuses_stickers_on_different_faces(pick_surfaces):
+def test_mixed_stickers_refuse_auto_pick(pick_surfaces):
+    """Automatic pick refuses stickers on different faces."""
     objects, faces = pick_surfaces
     pick = _left_pick(indices=[1], stickers=("ZBOXL11", "ZBOXU11"))
     routed = route_pick(objects, pick, faces)
@@ -113,14 +122,16 @@ def test_automatic_pick_refuses_stickers_on_different_faces(pick_surfaces):
     assert add_pick(objects, routed, pick) == (None, 0)
 
 
-def test_manual_pick_notifies_about_stickers_on_different_faces(pick_surfaces):
+def test_mixed_stickers_warn_manual_pick(pick_surfaces):
+    """Manual pick notifies about stickers on different faces."""
     objects, faces = pick_surfaces
     pick = _left_pick(indices=[1], stickers=("ZBOXL11", "ZBOXU11"))
     routed = route_pick(objects, pick, faces, add_to="BOX_L")
     assert routed.face == "BOX_L" and "two faces" in routed.notices[0]
 
 
-def test_the_same_place_picked_again_is_a_union_no_point_counted_twice():
+def test_repeat_pick_deduplicates_points():
+    """The same place picked again is a union no point counted twice."""
     objs = sample_objects(named_photo_points())
     r = route_pick(objs, PickInfo("s6", np.arange(0, 100)), {}, add_to="BOX_L")
     f, n1 = add_pick(objs, r, PickInfo("s6", np.arange(0, 100)))

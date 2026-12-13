@@ -68,7 +68,8 @@ def link_stroke(window):
     return next(line for line in window.placed_view.content.strokes if line.key == ("pair", "P1"))
 
 
-def test_pair_distance_agrees_across_the_scene_and_catalogue(face_view):
+def test_pair_distance_matches_catalogue(face_view):
+    """Pair distance agrees across the scene and catalogue."""
     window, browser = face_view
     stroke = link_stroke(window)
     distance = np.linalg.norm(stroke.points[1] - stroke.points[0])
@@ -104,7 +105,8 @@ def corrected_pair(qtbot, face_view):
     return window, browser
 
 
-def test_clicking_the_hollow_sticker_records_a_manual_pair(corrected_pair, pairing_project):
+def test_hollow_sticker_creates_manual_pair(corrected_pair, pairing_project):
+    """Clicking the hollow sticker records a manual pair."""
     matches = load_matches(pairing_project)
 
     pair, = matches.used_pairs()
@@ -112,7 +114,8 @@ def test_clicking_the_hollow_sticker_records_a_manual_pair(corrected_pair, pairi
     assert matches.unmatched_markers == ["S1", "S3"]
 
 
-def test_the_repaired_line_reports_the_distance_change(corrected_pair):
+def test_new_pair_reports_distance_change(corrected_pair):
+    """The repaired line reports the distance change."""
     window, _ = corrected_pair
 
     assert link_stroke(window).colour == LINK_COLOUR
@@ -130,7 +133,8 @@ def test_undo_restores_the_automatic_pair(qtbot, corrected_pair, pairing_project
     assert link_stroke(window).colour == LONG_LINK_COLOUR
 
 
-def test_selecting_the_photo_row_only_focuses_its_pair(face_view):
+def test_photo_row_focuses_without_pairing(face_view):
+    """Selecting the photo row only focuses its pair."""
     window, browser = face_view
 
     browser.tree.setCurrentItem(browser.items["photo", "P1", "S1"])
@@ -152,7 +156,8 @@ def test_escape_cancels_pair_first(qtbot, face_view):
     wait_for_result(qtbot, lambda: not browser.scene_actions.photos)
 
 
-def test_cancelling_a_distant_pair_keeps_the_matches(qtbot, face_view, pairing_project, monkeypatch):
+def test_cancel_distant_pair_keeps_matches(qtbot, face_view, pairing_project, monkeypatch):
+    """Cancelling a distant pair keeps the matches."""
     window, _ = face_view
     original = load_matches(pairing_project)
     prompts = []
@@ -191,7 +196,8 @@ def test_excluding_a_pair_asks_for_a_reason(face_view, monkeypatch):
 
 
 
-def test_a_photo_point_left_out_of_adjust_can_still_be_selected(qtbot, face_view):
+def test_excluded_photo_remains_selectable(qtbot, face_view):
+    """A photo point left out of adjust can still be selected."""
     window, _ = face_view
     plotter = window.view3d.plotter
     plotter.camera_position = [(200., 80., 90.), (200., 80., 30.), (0., 1., 0.)]
@@ -205,14 +211,16 @@ def test_a_photo_point_left_out_of_adjust_can_still_be_selected(qtbot, face_view
     assert "right-click to move" in window.status_message(workspace="register")
 
 
-def test_linking_a_point_left_out_explains_how_to_use_it_again(pairing_project):
+def test_excluded_point_explains_reinclusion(pairing_project):
+    """Linking a point left out explains how to use it again."""
     previous = load_matches(pairing_project)
     with pytest.raises(ValueError, match="The point is left out; use it again or Undo"):
         change_project_match(pairing_project, "link", "P2", marker="S2", reason="checked")
     assert load_matches(pairing_project) == previous
 
 
-def test_check_feedback_survives_a_replaced_objects_read(qtbot, face_view):
+def test_stale_objects_read_keeps_feedback(qtbot, face_view):
+    """Check feedback survives a replaced objects read."""
     window, browser = face_view
     browser.after_stickers_saved("2 points left out", include_precheck=True)
     browser.refresh()
@@ -251,7 +259,8 @@ def test_matching_runs_off_the_window_thread(qtbot, face_view, monkeypatch):
     wait_for_result(qtbot, lambda: "points matched" in window.statusBar().currentMessage())
 
 
-def test_pair_confirmation_cannot_save_after_the_photo_moves(qtbot, face_view, pairing_project, monkeypatch):
+def test_moved_photo_blocks_pairing(qtbot, face_view, pairing_project, monkeypatch):
+    """Pair confirmation cannot save after the photo moves."""
     window, _ = face_view
     before = load_matches(pairing_project)
     prompts = []

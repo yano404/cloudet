@@ -12,7 +12,8 @@ from photo_testbed import make_photo_window
 from register_view_testbed import window
 
 
-def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_meanwhile(tmp_path):
+def test_reference_save_keeps_new_cones(tmp_path):
+    """A save of the reference points never drops cones another window saved meanwhile."""
     from cloudet.data.markers import ChangedMeanwhile
     from cloudet.register.reference_points import load_reference_points, save_reference_points
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -31,7 +32,8 @@ def test_a_save_of_the_reference_points_never_drops_cones_another_window_saved_m
 
 
 @pytest.mark.rendering
-def test_the_window_saves_reference_points_only_over_what_it_read(window):
+def test_reference_save_rejects_stale_read(window):
+    """The window saves reference points only over what it read."""
     from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
     from cloudet.gui.common.errors import UserError
@@ -65,7 +67,8 @@ def positions_with_an_external_adjustment(window):
 
 
 @pytest.mark.rendering
-def test_showing_positions_reads_the_updated_saved_solution(window, positions_with_an_external_adjustment):
+def test_positions_reload_saved_solution(window, positions_with_an_external_adjustment):
+    """Showing positions reads the updated saved solution."""
     positions = positions_with_an_external_adjustment
     assert positions.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"
     assert "1 treated otherwise by the solution shown" in positions.summary.text()
@@ -73,8 +76,9 @@ def test_showing_positions_reads_the_updated_saved_solution(window, positions_wi
 
 
 @pytest.mark.rendering
-def test_computing_overlaps_reads_current_project_settings(qtbot, window, monkeypatch,
+def test_overlap_compute_reads_settings(qtbot, window, monkeypatch,
                                                       positions_with_an_external_adjustment):
+    """Computing overlaps reads current project settings."""
     from dataclasses import replace
 
     from cloudet.data.settings import load_settings, save_settings
@@ -97,7 +101,8 @@ def test_computing_overlaps_reads_current_project_settings(qtbot, window, monkey
 
 
 @pytest.mark.rendering
-def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
+def test_close_waits_for_workers(qapp, tmp_path, qtbot):
+    """Closing the window waits for its workers."""
     from threading import Event
 
     from cloudet.gui.window import ProjectWindow
@@ -125,7 +130,8 @@ def test_closing_the_window_waits_for_its_workers(qapp, tmp_path, qtbot):
 
 
 @pytest.mark.rendering
-def test_opening_a_legacy_project_leaves_its_records_unchanged(qapp, tmp_path):
+def test_opening_legacy_keeps_records(qapp, tmp_path):
+    """Opening a legacy project leaves its records unchanged."""
     from cloudet.gui.window import ProjectWindow
     from cloudet.core.plyio import write_ply_xyz
 

@@ -9,7 +9,8 @@ from support import read_project_json
 pytestmark = pytest.mark.rendering
 
 
-def test_a_late_mark_display_result_cannot_draw_after_close(mark_window, monkeypatch):
+def test_close_drops_late_display(mark_window, monkeypatch):
+    """A late mark display result cannot draw after close."""
     host = mark_window.mark_page
     assert mark_window.close()
     assert host.closed
@@ -21,7 +22,8 @@ def test_a_late_mark_display_result_cannot_draw_after_close(mark_window, monkeyp
     host.publish_view()
 
 
-def test_close_during_scan_load_leaves_the_window_open(mark_window, qtbot, monkeypatch):
+def test_loading_scan_blocks_close(mark_window, qtbot, monkeypatch):
+    """Close during scan load leaves the window open."""
     from threading import Event
 
     from cloudet.gui.mark import scans
@@ -49,7 +51,8 @@ def test_close_during_scan_load_leaves_the_window_open(mark_window, qtbot, monke
         qtbot.waitUntil(lambda: not mark_window.job_queue.sequence.busy)
 
 
-def test_mark_places_the_tools_around_the_scan(mark_window):
+def test_tools_surround_scan(mark_window):
+    """Mark places the tools around the scan."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QPushButton
 
@@ -74,14 +77,16 @@ def _visible_marker_scans(table):
     return {table.item(row, scan_column).text() for row in range(table.rowCount()) if not table.isRowHidden(row)}
 
 
-def test_markers_show_only_the_open_scan_unless_requested(mark_window):
+def test_markers_default_to_open_scan(mark_window):
+    """Markers show only the open scan unless requested."""
     stickers = mark_window.mark_page.stickers
     assert _visible_marker_scans(stickers.table) == {"scan_1"}
     stickers.all_scans.setChecked(True)
     assert _visible_marker_scans(stickers.table) == {"scan_1", "scan_2"}
 
 
-def test_sorting_does_not_change_the_scan_filter(mark_window):
+def test_sort_keeps_scan_filter(mark_window):
+    """Sorting does not change the scan filter."""
     from PySide6.QtCore import Qt
 
     from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
@@ -93,13 +98,15 @@ def test_sorting_does_not_change_the_scan_filter(mark_window):
     assert _visible_marker_scans(stickers.table) == {"scan_1"}
 
 
-def test_opening_another_scan_updates_the_marker_filter(mark_window):
+def test_filter_follows_open_scan(mark_window):
+    """Opening another scan updates the marker filter."""
     page = mark_window.mark_page
     page.scans.open_cloud_now("scan_2")
     assert _visible_marker_scans(page.stickers.table) == {"scan_2"}
 
 
-def test_opening_a_marker_row_focuses_its_circle(mark_window):
+def test_marker_row_focuses_circle(mark_window):
+    """Opening a marker row focuses its circle."""
     page = mark_window.mark_page
     page.scans.open_cloud_now("scan_2")
     circle = {"circle_index": 0, "name": "Test sticker", "center": [20, 20, 0], "normal": [0, 0, 1],
@@ -133,7 +140,8 @@ def test_add_scans_refuses_a_truncated_cloud(mark_window, tmp_path, monkeypatch,
     assert catalog.read_bytes() == before
 
 
-def test_save_shortcut_follows_mark_workspace(mark_window, qtbot, monkeypatch):
+def test_save_shortcut_follows_workspace(mark_window, qtbot, monkeypatch):
+    """Save shortcut follows mark workspace."""
     from PySide6.QtCore import Qt
 
     window = mark_window
@@ -151,7 +159,8 @@ def test_save_shortcut_follows_mark_workspace(mark_window, qtbot, monkeypatch):
     assert calls == ["save", "save"]
 
 
-def test_escape_cancels_marker_fitting_in_face(mark_window, qtbot):
+def test_escape_cancels_marker_fit(mark_window, qtbot):
+    """Escape cancels marker fitting in face."""
     from PySide6.QtCore import Qt
 
     host = mark_window.mark_page
@@ -165,7 +174,8 @@ def test_escape_cancels_marker_fitting_in_face(mark_window, qtbot):
     assert not fit_marker.isChecked()
 
 
-def test_mark_shows_the_scan_frame_with_its_project_paths(mark_window):
+def test_scan_frame_shows_project_paths(mark_window):
+    """Mark shows the scan frame with its project paths."""
     window = mark_window
     assert window.pages.currentWidget() is window.view3d
     assert window.mark_page.isVisibleTo(window)
@@ -175,7 +185,8 @@ def test_mark_shows_the_scan_frame_with_its_project_paths(mark_window):
     assert window.frame_label.text() == "frame: the scan's own (as exported)"
 
 
-def test_mark_view_menu_reopens_the_markers_dock(mark_window):
+def test_view_menu_restores_markers(mark_window):
+    """Mark view menu reopens the markers dock."""
     window = mark_window
     assert [action.text() for action in window.view_controls.menu.actions()
             if action.isEnabled() and not action.isSeparator()] == [
@@ -211,7 +222,8 @@ def test_floating_face_only_shows_in_mark(mark_with_a_floating_face):
     assert face_dock.isFloating() and face_dock.isVisible()
 
 
-def test_resetting_mark_layout_leaves_the_register_layout(qtbot, mark_with_a_floating_face):
+def test_reset_layout_keeps_register_layout(qtbot, mark_with_a_floating_face):
+    """Resetting mark layout leaves the register layout."""
     from PySide6.QtCore import Qt
 
     from cloudet.gui.common import docks
@@ -234,7 +246,8 @@ def test_resetting_mark_layout_leaves_the_register_layout(qtbot, mark_with_a_flo
     assert reopened.close()
 
 
-def test_mark_reopens_the_scan_docks_in_a_saved_layout(mark_window):
+def test_saved_layout_reopens_scan_docks(mark_window):
+    """Mark reopens the scan docks in a saved layout."""
     host = mark_window.mark_page
     host.face.dock.close()
     host.stickers.dock.close()
@@ -245,7 +258,8 @@ def test_mark_reopens_the_scan_docks_in_a_saved_layout(mark_window):
     assert all(dock.isVisible() for dock in (host.browser.dock, host.face.dock, host.stickers.dock))
 
 
-def test_opening_a_scan_restores_the_closed_tools(mark_window, qtbot):
+def test_opening_scan_restores_tools(mark_window, qtbot):
+    """Opening a scan restores the closed tools."""
     host = mark_window.mark_page
     host.face.dock.close()
     host.stickers.dock.close()
@@ -260,7 +274,8 @@ def test_opening_a_scan_restores_the_closed_tools(mark_window, qtbot):
     assert host.face.dock.isVisible() and host.stickers.dock.isVisible()
 
 
-def test_leaving_a_clean_mark_does_not_prompt(mark_window, monkeypatch):
+def test_clean_mark_leaves_without_prompt(mark_window, monkeypatch):
+    """Leaving a clean mark does not prompt."""
     def unexpected(dialog):
         pytest.fail(dialog.text())
 
@@ -289,7 +304,8 @@ def cancelled_mark_exit(mark_window, monkeypatch):
     return window, prompts
 
 
-def test_cancelling_the_prompt_leaves_mark_active(cancelled_mark_exit):
+def test_cancel_leave_keeps_mark(cancelled_mark_exit):
+    """Cancelling the prompt leaves mark active."""
     window, prompts = cancelled_mark_exit
     assert prompts == ["Save Mark changes before leaving?"]
     assert window.workspace == "mark" and window.ws_buttons["mark"].isChecked()
@@ -303,7 +319,8 @@ def discarded_mark_exit(cancelled_mark_exit):
     return window, prompts
 
 
-def test_discarding_the_mark_edits_allows_register(discarded_mark_exit):
+def test_discard_allows_register(discarded_mark_exit):
+    """Discarding the mark edits allows register."""
     window, _ = discarded_mark_exit
     assert window.workspace == "register" and not window.mark_page.scans.has_dirty_planes()
     assert not window.mark_page.edits.planes
@@ -322,7 +339,8 @@ def sticker_saved_on_leaving_mark(discarded_mark_exit):
     return window
 
 
-def test_register_reads_the_sticker_saved_on_exit(sticker_saved_on_leaving_mark):
+def test_register_reads_sticker_on_exit(sticker_saved_on_leaving_mark):
+    """Register reads the sticker saved on exit."""
     from cloudet.data.markers import load_markers
 
     window = sticker_saved_on_leaving_mark
@@ -334,7 +352,8 @@ def test_register_reads_the_sticker_saved_on_exit(sticker_saved_on_leaving_mark)
     assert any("SAVED_MARK" in observations.table.item(row, 3).text() for row in range(observations.table.rowCount()))
 
 
-def test_returning_to_mark_reads_the_latest_registration(sticker_saved_on_leaving_mark):
+def test_mark_reads_latest_registration(sticker_saved_on_leaving_mark):
+    """Returning to mark reads the latest registration."""
     import json
 
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -354,7 +373,8 @@ def test_returning_to_mark_reads_the_latest_registration(sticker_saved_on_leavin
     assert "Frame: the photogrammetry frame." in window.solution_label.toolTip()
 
 
-def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):
+def test_register_waits_for_mark_edit(mark_window, qtbot):
+    """Register job waits for the mark edit."""
     window = mark_window
     results = []
     with window.job_queue.editing():
@@ -364,7 +384,8 @@ def test_register_job_waits_for_the_mark_edit(mark_window, qtbot):
     qtbot.waitUntil(lambda: results == ["complete"])
 
 
-def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window):
+def test_blue_buttons_indicate_writes(mark_window):
+    """Mark buttons are blue only when they write a file."""
     from PySide6.QtWidgets import QPushButton
 
     host = mark_window.mark_page
@@ -380,7 +401,8 @@ def test_mark_buttons_are_blue_only_when_they_write_a_file(mark_window):
     assert host.face.uv_fit_circle_btn.isCheckable()  # its blue is the waiting state, kept
 
 
-def test_switching_workspaces_keeps_the_native_view(mark_window):
+def test_workspace_switch_keeps_native_view(mark_window):
+    """Switching workspaces keeps the native view."""
     viewport = mark_window.view3d
     plotter = viewport.plotter
 
@@ -392,14 +414,16 @@ def test_switching_workspaces_keeps_the_native_view(mark_window):
     assert viewport.plotter is plotter
 
 
-def test_browser_shows_a_dot_beside_each_scan(mark_window):
+def test_browser_shows_scan_dots(mark_window):
+    """Browser shows a dot beside each scan."""
     tree = mark_window.mark_page.browser.tree
     assert tree.topLevelItemCount() == 2
 
     assert all(not tree.topLevelItem(index).icon(0).isNull() for index in range(tree.topLevelItemCount()))
 
 
-def test_marker_actions_stay_outside_the_scrolling_table(mark_window):
+def test_marker_actions_avoid_table_scroll(mark_window):
+    """Marker actions stay outside the scrolling table."""
     from PySide6.QtWidgets import QPushButton
 
     dock = mark_window.mark_page.stickers.dock

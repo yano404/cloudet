@@ -11,7 +11,8 @@ from adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, 
 
 @pytest.mark.rendering
 @pytest.mark.parametrize("used_first", [True, False])
-def test_compare_the_two_is_available_in_either_selection_order(qtbot, adjusted, used_first):
+def test_either_selection_order_can_compare(qtbot, adjusted, used_first):
+    """Compare the two is available in either selection order."""
     from PySide6.QtCore import QPoint, Qt
 
     from cloudet.gui.register.solutions import NAME
@@ -39,7 +40,8 @@ def test_compare_the_two_is_available_in_either_selection_order(qtbot, adjusted,
 
 
 @pytest.mark.rendering
-def test_compare_still_predicts_after_the_next_adjusts_settings_changed(qtbot, adjusted, qapp):
+def test_changed_settings_keep_prediction(qtbot, adjusted, qapp):
+    """Compare still predicts after the next adjusts settings changed."""
     w = adjusted
     base = adjust_and_save(w, qtbot, "base")
     w.register_panes.scans_tab.exclude(("a", "c"), "trial")
@@ -79,7 +81,8 @@ def comparison_variants(qtbot, adjusted, qapp):
     return w.project_state.view.root, w.project_state.view.settings.registration, s1, s2, s3
 
 @pytest.mark.rendering
-def test_comparison_lists_cone_excluded_from_one_solution(comparison_variants):
+def test_lists_one_sided_cone_exclusions(comparison_variants):
+    """Comparison lists cone excluded from one solution."""
     from cloudet.register.solution_comparison import compare_solutions
 
     root, config, full, without_cone, _ = comparison_variants
@@ -90,7 +93,8 @@ def test_comparison_lists_cone_excluded_from_one_solution(comparison_variants):
 
 
 @pytest.mark.rendering
-def test_comparison_tests_exclusions_in_both_directions(comparison_variants):
+def test_checks_exclusions_both_ways(comparison_variants):
+    """Comparison tests exclusions in both directions."""
     from cloudet.register.solution_comparison import compare_solutions
 
     root, config, _, first, second = comparison_variants
@@ -99,7 +103,8 @@ def test_comparison_tests_exclusions_in_both_directions(comparison_variants):
 
 
 @pytest.mark.rendering
-def test_a_second_compare_while_one_runs_is_refused(qtbot, adjusted, qapp, monkeypatch):
+def test_refuses_overlapping_comparisons(qtbot, adjusted, qapp, monkeypatch):
+    """A second compare while one runs is refused."""
     from threading import Event
 
     from cloudet.register import solution_comparison
@@ -127,7 +132,8 @@ def test_a_second_compare_while_one_runs_is_refused(qtbot, adjusted, qapp, monke
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
 
 
-def test_compare_aligns_the_two_solutions_so_a_common_motion_is_no_difference():
+def test_alignment_removes_shared_motion():
+    """Compare aligns the two solutions so a common motion is no difference."""
     from scipy.spatial.transform import Rotation
 
     from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
@@ -202,7 +208,8 @@ def change_comparison_selection(window, pair):
 
 
 @pytest.mark.rendering
-def test_comparison_does_not_render_outside_register(comparison_in_flight, qtbot):
+def test_compare_draws_only_in_register(comparison_in_flight, qtbot):
+    """Comparison does not render outside register."""
     window, _, release = comparison_in_flight
     window.set_workspace("mark")
     release.set()
@@ -213,7 +220,8 @@ def test_comparison_does_not_render_outside_register(comparison_in_flight, qtbot
 
 
 @pytest.mark.rendering
-def test_returning_to_register_shows_completed_comparison(comparison_in_flight, qtbot):
+def test_return_shows_completed_comparison(comparison_in_flight, qtbot):
+    """Returning to register shows completed comparison."""
     window, pair, release = comparison_in_flight
     window.set_workspace("mark")
     release.set()
@@ -225,7 +233,8 @@ def test_returning_to_register_shows_completed_comparison(comparison_in_flight, 
 
 
 @pytest.mark.rendering
-def test_returning_to_register_discards_comparison_of_previous_pair(comparison_in_flight, qtbot):
+def test_return_drops_old_pair_comparison(comparison_in_flight, qtbot):
+    """Returning to register discards comparison of previous pair."""
     window, pair, release = comparison_in_flight
     change_comparison_selection(window, pair)
     window.set_workspace("mark")
@@ -238,7 +247,8 @@ def test_returning_to_register_discards_comparison_of_previous_pair(comparison_i
 
 
 @pytest.mark.rendering
-def test_comparison_for_previous_pair_is_marked_stale_in_register(comparison_in_flight, qtbot):
+def test_old_pair_is_labelled_stale(comparison_in_flight, qtbot):
+    """Comparison for previous pair is marked stale in register."""
     window, pair, release = comparison_in_flight
     change_comparison_selection(window, pair)
     release.set()
@@ -266,7 +276,8 @@ def alignment_scene():
     return first, second, points, centres, rng.normal(size=(20, 3))
 
 
-def test_common_motion_is_independent_of_alignment_method(alignment_scene):
+def test_shared_motion_ignores_alignment(alignment_scene):
+    """Common motion is independent of alignment method."""
     from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
 
     first, second, points, centres, _ = alignment_scene
@@ -276,7 +287,8 @@ def test_common_motion_is_independent_of_alignment_method(alignment_scene):
     assert all_scans.shift_um == pytest.approx(fixed_scan.shift_um, rel=1e-9)
 
 
-def test_alignment_of_mirrored_points_uses_proper_rotation(alignment_scene):
+def test_mirrored_points_use_proper_rotation(alignment_scene):
+    """Alignment of mirrored points uses proper rotation."""
     from cloudet.register.solution_align import kabsch
 
     *_, points = alignment_scene
@@ -285,7 +297,8 @@ def test_alignment_of_mirrored_points_uses_proper_rotation(alignment_scene):
 
 
 @pytest.mark.rendering
-def test_the_table_s_d_are_each_placement_s_own(qtbot, adjusted, qapp):
+def test_table_keeps_each_placements_degrees(qtbot, adjusted, qapp):
+    """The table s d are each placement s own."""
     from cloudet.register.overlap_residuals import FaceD
     from cloudet.register.overlap_faces import cached_thinned_cloud, named_faces
 
@@ -306,7 +319,8 @@ def test_the_table_s_d_are_each_placement_s_own(qtbot, adjusted, qapp):
     assert st.overlap_card.d2[0][0] == pytest.approx(fd.d_um(joint)) and st.overlap_card.d2[0][1] == pytest.approx(fd.d_um(lk.icp))
 
 
-def test_compare_scales_are_1_2_5_times_a_power_of_ten():
+def test_compare_scale_uses_125_steps():
+    """Compare scales are 1 2 5 times a power of ten."""
     from cloudet.gui.register.comparison_marks import _scale, _scale_up
 
     for raw in (0.3, 3, 30, 48, 300, 1234):
@@ -317,7 +331,8 @@ def test_compare_scales_are_1_2_5_times_a_power_of_ten():
     assert _scale_up(48) == 50 and _scale_up(30) == 50 and _scale_up(3) == 5
 
 
-def test_the_compare_scan_column_sorts_by_number():
+def test_scan_column_sorts_numerically():
+    """The compare scan column sorts by number."""
     from cloudet.gui.register.comparison import _natural
 
     assert sorted(["scan_10", "scan_2", "scan_1a", "scan_1"], key=_natural) == ["scan_1", "scan_1a", "scan_2", "scan_10"]

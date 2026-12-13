@@ -24,7 +24,8 @@ def test_rollback_restores_the_prior_records(tmp_path):
     assert (scans.read_bytes(), markers.exists()) == (b"prior scans", False)
 
 
-def test_cleanup_accepts_a_vanished_appledouble_file(tmp_path, monkeypatch):
+def test_cleanup_tolerates_missing_os_file(tmp_path, monkeypatch):
+    """Cleanup accepts a vanished appledouble file."""
     import errno
     import os
 
@@ -73,7 +74,8 @@ def test_reopens_after_a_stopped_update(tmp_path):
     assert scans.read_bytes() == b"prior scans"
 
 
-def test_reader_refuses_an_interrupted_update(tmp_path):
+def test_reader_refuses_interrupted_update(tmp_path):
+    """Reader refuses an interrupted update."""
     stop_update(tmp_path)
     with pytest.raises(InterruptedProjectUpdate, match="interrupted"):
         with project_reader(tmp_path):
@@ -88,7 +90,8 @@ def test_recovery_keeps_an_unrelated_write(tmp_path):
     assert scans.read_bytes() == b"somebody else's data"
 
 
-def test_cli_cannot_write_while_a_window_is_editable(tmp_path, capsys):
+def test_open_window_blocks_cli_write(tmp_path, capsys):
+    """Cli cannot write while a window is editable."""
     presence = ProjectPresence()
     presence.open(tmp_path, lambda text: pytest.fail(text))
     try:
@@ -98,7 +101,8 @@ def test_cli_cannot_write_while_a_window_is_editable(tmp_path, capsys):
     assert "open for editing" in capsys.readouterr().err
 
 
-def test_window_opens_read_only_during_a_cli_write(tmp_path):
+def test_cli_writer_forces_read_only_window(tmp_path):
+    """Window opens read only during a cli write."""
     warnings = []
     presence = ProjectPresence()
     with project_cli_writer(tmp_path):
@@ -109,7 +113,8 @@ def test_window_opens_read_only_during_a_cli_write(tmp_path):
 
 
 
-def test_export_cannot_write_into_another_open_project(tmp_path, capsys):
+def test_export_protects_other_open_project(tmp_path, capsys):
+    """Export cannot write into another open project."""
     from cloudet.data.scans import ScanSet, save_scans
 
     source = tmp_path / "source"
@@ -128,7 +133,8 @@ def test_export_cannot_write_into_another_open_project(tmp_path, capsys):
 
 @pytest.mark.rendering
 @pytest.mark.rendering
-def test_read_only_window_reports_the_interrupted_update(qtbot, tmp_path, monkeypatch):
+def test_read_only_reports_incomplete_update(qtbot, tmp_path, monkeypatch):
+    """Read only window reports the interrupted update."""
     from PySide6.QtWidgets import QApplication
     from cloudet.gui.window import ProjectWindow
 

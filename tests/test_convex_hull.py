@@ -50,6 +50,7 @@ def _clouds():
 
 
 @pytest.mark.parametrize("k", range(7))
-def test_hull_matches_the_plain_monotone_chain(k):
+def test_matches_monotone_chain(k):
+    """Hull matches the plain monotone chain."""
     xy = list(_clouds())[k]
     assert np.array_equal(_convex_hull_2d(xy), _reference(xy))

@@ -26,24 +26,28 @@ def cube_sample(tmp_path_factory):
     return c, T, pts, reg, want
 
 
-def test_crop_keeps_the_original_vertex_numbers(cube_sample):
+def test_keeps_original_vertex_numbers(cube_sample):
+    """Crop keeps the original vertex numbers."""
     c, _, _, _, want = cube_sample
     np.testing.assert_array_equal(c.index, want)
 
 
-def test_crop_coordinates_match_the_file_in_both_frames(cube_sample):
+def test_coordinates_match_both_frames(cube_sample):
+    """Crop coordinates match the file in both frames."""
     c, T, pts, reg, want = cube_sample
     assert c.points.dtype == np.float32 and c.via == "file"
     np.testing.assert_allclose(c.exported(), pts[want], rtol=0, atol=1e-4)  # float32 about the centre: < 0.1 µm
     np.testing.assert_allclose(c.registered(T), reg[want], rtol=0, atol=1e-4)
 
 
-def test_crop_reports_which_registered_points_it_contains(cube_sample):
+def test_identifies_registered_point_indices(cube_sample):
+    """Crop reports which registered points it contains."""
     c, *_ = cube_sample
     assert c.holds([700.0, 100.0, 0.0]) and not c.holds([1000.0, 0.0, 0.0])
 
 
-def test_the_block_cache_gives_the_same_crop_as_the_file(tmp_path):
+def test_cache_matches_file(tmp_path):
+    """The block cache gives the same crop as the file."""
     from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
 
     rng = np.random.default_rng(31)
@@ -97,7 +101,8 @@ def changed_cached_cloud(tmp_path, monkeypatch):
     return path
 
 
-def test_cache_detects_changed_points_with_the_old_mtime(tmp_path, changed_cached_cloud):
+def test_detects_changes_despite_same_mtime(tmp_path, changed_cached_cloud):
+    """Cache detects changed points with the old mtime."""
     from cloudet.data.block_cache import load_blocks
 
     path = changed_cached_cloud
@@ -119,7 +124,8 @@ def stopped_block_rebuild(tmp_path, changed_cached_cloud):
     return path
 
 
-def test_cancelled_block_build_leaves_no_staging_files(tmp_path, stopped_block_rebuild):
+def test_cancelled_build_cleans_staging(tmp_path, stopped_block_rebuild):
+    """Cancelled block build leaves no staging files."""
     from cloudet.data.osfiles import list_dir
     from cloudet.data.block_cache import blocks_dir, load_blocks
 
@@ -129,7 +135,8 @@ def test_cancelled_block_build_leaves_no_staging_files(tmp_path, stopped_block_r
     assert load_blocks(tmp_path, "s", path) is None  # the old header still names the old cloud
 
 
-def test_rebuilding_the_cache_removes_earlier_block_data(tmp_path, stopped_block_rebuild):
+def test_rebuild_replaces_old_blocks(tmp_path, stopped_block_rebuild):
+    """Rebuilding the cache removes earlier block data."""
     from cloudet.data.osfiles import list_dir
     from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
 
@@ -163,7 +170,8 @@ def test_nearby_request_reuses_the_same_crop(tmp_path, crop_cache_with_an_entry)
     assert cache.get(tmp_path, "s", np.eye(4), [100, 0, 0]) is a
 
 
-def test_cache_evicts_an_unused_crop_at_its_limit(tmp_path, crop_cache_with_an_entry):
+def test_evicts_unused_crop_at_limit(tmp_path, crop_cache_with_an_entry):
+    """Cache evicts an unused crop at its limit."""
     cache, a = crop_cache_with_an_entry
     assert cache.get(tmp_path, "s", np.eye(4), [100, 0, 0]) is a
     cache.begin()  # a new computation: the first crop is no longer in use
@@ -205,14 +213,16 @@ def cache_with_face_box(tmp_path, monkeypatch):
     return cache, reads, T, left, face_box
 
 
-def test_cache_expands_the_crop_to_hold_the_whole_face(tmp_path, cache_with_face_box):
+def test_expands_to_cover_face(tmp_path, cache_with_face_box):
+    """Cache expands the crop to hold the whole face."""
     cache, reads, T, left, face_box = cache_with_face_box
     c = cache.get(tmp_path, "s", T, need=face_box)
     assert c is not left and c.covers(*face_box) and len(reads) == 2  # the old one does not hold the face
     assert cache.get(tmp_path, "s", T, need=face_box) is c and len(reads) == 2
 
 
-def test_alignment_change_requires_a_different_crop(tmp_path, cache_with_face_box):
+def test_alignment_invalidates_crop(tmp_path, cache_with_face_box):
+    """Alignment change requires a different crop."""
     cache, reads, T, _, face_box = cache_with_face_box
     c = cache.get(tmp_path, "s", T, need=face_box)
     T2 = T.copy()
@@ -220,8 +230,11 @@ def test_alignment_change_requires_a_different_crop(tmp_path, cache_with_face_bo
     assert cache.get(tmp_path, "s", T2, need=face_box) is not c and len(reads) == 3
 
 
-def test_another_scan_sees_the_whole_face_whatever_was_read_before(tmp_path, monkeypatch):
-    """The gap of s is the same with a fresh crop and after an earlier pick left s's crop off-centre."""
+def test_other_scan_ignores_cached_reads(tmp_path, monkeypatch):
+    """The gap of s is the same with a fresh crop and after an earlier pick left s's crop off-centre.
+
+    Another scan sees the whole face whatever was read before.
+    """
     import cloudet.register.face_crops as pd
 
     rng = np.random.default_rng(22)
@@ -244,9 +257,12 @@ def test_another_scan_sees_the_whole_face_whatever_was_read_before(tmp_path, mon
     assert again.summary["n_bins"] == fresh.summary["n_bins"] > 1000
 
 
-def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeypatch):
+def test_skips_scan_outside_display(tmp_path, monkeypatch):
     """The display points decide which clouds are read: one seeing the face is read and compared,
-    one away from it is not read and "does not see this face" (with the count it was judged by)."""
+    one away from it is not read and "does not see this face" (with the count it was judged by).
+
+    A scan whose display points miss the face is not read.
+    """
     import cloudet.register.face_crops as pd
     from cloudet.core.pose_uncertainty import PoseCovariance
 
@@ -275,9 +291,12 @@ def test_a_scan_whose_display_points_miss_the_face_is_not_read(tmp_path, monkeyp
     assert [entry.key for entry in rows] == ["ref", "near"] and unseen == ["away"]
 
 
-def test_the_face_slab_from_the_blocks_gives_the_gap_of_the_whole_crop(tmp_path, monkeypatch):
+def test_slab_matches_whole_crop_gap(tmp_path, monkeypatch):
     """With a block cache another scan's points are read as the face's slab only; its points on the face,
-    bins and summary are those of the whole crop."""
+    bins and summary are those of the whole crop.
+
+    The face slab from the blocks gives the gap of the whole crop.
+    """
     import cloudet.register.face_crops as pd
     from cloudet.data.block_cache import build_blocks
 
@@ -316,7 +335,8 @@ def cloud_with_abandoned_blocks(tmp_path):
     return path, d
 
 
-def test_cancelling_during_hashing_leaves_no_index(tmp_path, cloud_with_abandoned_blocks):
+def test_cancelled_hash_leaves_no_index(tmp_path, cloud_with_abandoned_blocks):
+    """Cancelling during hashing leaves no index."""
     from cloudet.data.block_cache import build_blocks
 
     path, d = cloud_with_abandoned_blocks
@@ -334,7 +354,8 @@ def rebuilt_blocks(tmp_path, cloud_with_abandoned_blocks):
     return path, directory, blocks
 
 
-def test_block_rebuild_removes_abandoned_cache_files(rebuilt_blocks):
+def test_rebuild_cleans_abandoned_blocks(rebuilt_blocks):
+    """Block rebuild removes abandoned cache files."""
     from pathlib import Path
     from cloudet.data.osfiles import list_dir
 
@@ -345,7 +366,8 @@ def test_block_rebuild_removes_abandoned_cache_files(rebuilt_blocks):
     assert (d / "._xyz.78d9bb.npy").exists()
 
 
-def test_reading_blocks_can_leave_the_digest_memo_unwritten(tmp_path, rebuilt_blocks):
+def test_read_can_skip_digest_memo(tmp_path, rebuilt_blocks):
+    """Reading blocks can leave the digest memo unwritten."""
     from cloudet.data.block_cache import load_blocks
 
     path, d, _ = rebuilt_blocks
@@ -354,9 +376,12 @@ def test_reading_blocks_can_leave_the_digest_memo_unwritten(tmp_path, rebuilt_bl
     assert load_blocks(tmp_path, "s", path, write_memo=False) is not None and not memo.exists()
 
 
-def test_the_face_slab_holds_every_point_of_a_tilted_face_across_block_edges(tmp_path, monkeypatch):
+def test_slab_keeps_tilted_points(tmp_path, monkeypatch):
     """A face tilted in the cloud's frame (a general rotation) crossing block edges: the slab's points on
-    the face are the whole crop's."""
+    the face are the whole crop's.
+
+    The face slab holds every point of a tilted face across block edges.
+    """
     import cloudet.register.face_crops as pd
     from cloudet.data.block_cache import build_blocks
     from cloudet.core.se3 import so3_exp
@@ -383,8 +408,11 @@ def test_the_face_slab_holds_every_point_of_a_tilted_face_across_block_edges(tmp
     np.testing.assert_array_equal(np.sort(a), np.sort(b))
 
 
-def test_the_pick_slab_holds_only_points_near_p(tmp_path, monkeypatch):
-    """Another scan is read for its pick within ±10 mm of P only, and nothing of it is kept in the cache."""
+def test_pick_slab_stays_near_pick(tmp_path, monkeypatch):
+    """Another scan is read for its pick within ±10 mm of P only, and nothing of it is kept in the cache.
+
+    The pick slab holds only points near p.
+    """
     rng = np.random.default_rng(45)
     S = sample_plane(rng, 100_000)
     other = np.vstack([sample_plane(rng, 100_000, z=0.2), sample_plane(rng, 100_000, z=30.0)])  # the face, and a plate 30 mm above
@@ -401,9 +429,12 @@ def test_the_pick_slab_holds_only_points_near_p(tmp_path, monkeypatch):
     assert "other" in face.owners and all(not k.startswith("other") for k in cache.sizes())
 
 
-def test_a_face_reaching_the_cube_is_read_again_in_a_larger_cube(tmp_path, monkeypatch):
+def test_boundary_face_expands_crop(tmp_path, monkeypatch):
     """D84: a face 2.4 m wide, picked in a 1.5 m cube, reaches its faces; it is read again in a 3 m cube and
-    taken whole (no longer beyond); with the cube held at 1.5 m it stays cut."""
+    taken whole (no longer beyond); with the cube held at 1.5 m it stays cut.
+
+    A face reaching the cube is read again in a larger cube.
+    """
     rng = np.random.default_rng(73)
     big = np.c_[rng.uniform(-1200, 1200, (900_000, 2)) * [1, 0.1], rng.normal(0, 0.01, 900_000)]
     write_placed_clouds(tmp_path, monkeypatch, {"ref": big})
@@ -415,9 +446,12 @@ def test_a_face_reaching_the_cube_is_read_again_in_a_larger_cube(tmp_path, monke
     assert span(whole) > 2300 > 1600 > span(cut)
 
 
-def test_a_large_face_reused_is_read_in_the_cube_it_was_taken_in(tmp_path, monkeypatch):
+def test_reused_face_keeps_original_cube(tmp_path, monkeypatch):
     """Review 5: a 2.4 m face taken in the 3 m cube, a scan checked later is read in that cube too: the same
-    face as when both were shown from the start."""
+    face as when both were shown from the start.
+
+    A large face reused is read in the cube it was taken in.
+    """
     rng = np.random.default_rng(74)
     strip = lambda n, z: np.c_[rng.uniform(-1200, 1200, (n, 2)) * [1, 0.1], rng.normal(z, 0.01, n)]
     write_placed_clouds(tmp_path, monkeypatch, {"ref": strip(900_000, 0.0), "other": strip(900_000, 0.05)})
