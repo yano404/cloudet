@@ -221,14 +221,30 @@ def test_one_undo_restores_the_original_fits(merge_with_stickers):
 
 
 @pytest.mark.parametrize("merge_with_stickers", [True], indirect=True)
-def test_undo_after_save_restores_the_sticker_decision(tmp_path, qtbot, merge_with_stickers):
-    window, _, _ = merge_with_stickers
+@pytest.mark.parametrize("rename", ["no rename", "before Save All", "after Save All"])
+def test_undo_after_save_restores_the_sticker_decision(tmp_path, qtbot, merge_with_stickers, rename):
+    window, model, _ = merge_with_stickers
     mark = window.mark_page
     mark.stickers.include_warned.setChecked(True)
+
+    def rename_plane():
+        merged, = model.planes()
+        item = mark.browser.tree.currentItem()
+        assert item.text(0) == merged.name
+        item.setText(0, "Renamed plane")
+
+    if rename == "before Save All":
+        rename_plane()
     mark.browser.save_all_btn.click()
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
     assert all(row.marker != "Sticker 1" for row in load_markers(tmp_path))
+    if rename == "after Save All":
+        rename_plane()
+        mark.browser.save_all_btn.click()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
 
+    if rename != "no rename":
+        window.edit_history.action.trigger()
     window.edit_history.action.trigger()
     mark.browser.save_all_btn.click()
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)

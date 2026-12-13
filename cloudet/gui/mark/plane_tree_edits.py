@@ -81,7 +81,7 @@ class PlaneTreeEdits:
     def _record_merge(self, model, scan, merged, previous, view):
         window = self.page.window()
         recording = self.page.sticker_recording
-        sticker_edit = recording.undo.track(scan, previous, merged)
+        sticker_edit = recording.undo.track(scan, previous)
 
         def problem():
             if window.project_state.mark is not model:

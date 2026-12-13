@@ -74,7 +74,7 @@ class StickerRecording:
                     self.export_pending = True
                     if model.save(scan_id):
                         saved_scans.append(scan_id)
-                        self.undo.planes_saved(model, scan_id, pending[scan_id])
+                        self.undo.planes_saved(scan_id, pending[scan_id])
         self.export_pending = bool(pending_export_message(self.root))
         return saved_scans
 

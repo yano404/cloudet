@@ -12,8 +12,6 @@ class StickerEdit:
 
     scan: str
     plane_ids: frozenset
-    merged_id: int
-    merged_digest: str
     saved_generation: str | None = None
     before: tuple | None = None
     published: tuple | None = None
@@ -40,18 +38,17 @@ class StickerUndo:
         self.edits = []
         self.restores = {}
 
-    def track(self, scan, originals, merged):
+    def track(self, scan, originals):
         """Remember which exported observations an edit can replace."""
-        edit = StickerEdit(scan, frozenset(plane.id for plane in originals), merged.id, merged.digest)
+        edit = StickerEdit(scan, frozenset(plane.id for plane in originals))
         self.edits.append(edit)
         return edit
 
-    def planes_saved(self, model, scan, generation):
-        """Associate each eligible edit with the matching on-disk Mark save."""
-        saved = {plane.id: plane.digest for plane in model.planes(scan)}
+    def planes_saved(self, scan, generation):
+        """Associate the active edits with the transaction that saved their scan."""
         for edit in self.edits:
-            if edit.scan == scan and edit.published is None:
-                edit.saved_generation = generation if saved.get(edit.merged_id) == edit.merged_digest else None
+            if edit.scan == scan:
+                edit.saved_generation = generation
         for edit in self.restores:
             if edit.scan == scan:
                 self.restores[edit] = generation
@@ -59,7 +56,9 @@ class StickerUndo:
     def restore(self, edit, markers, apply):
         """Restore the planes and queue the decisions for their next export."""
         if edit.published is not None:
-            edit.require_published(markers)
+            earlier = (pending for pending in self.restores if pending.scan == edit.scan)
+            if edit.observations(markers) != edit.published:
+                edit.require_published(self._with_restores(markers, earlier))
         apply()
         self.edits.remove(edit)
         if edit.published is not None:
@@ -73,18 +72,28 @@ class StickerUndo:
                     if generation is not None and edit.scan in scans and generations.get(edit.scan) == generation]
         if not restores:
             return markers, False
-        rows = list(actual.observations)
+        return self._with_restores(actual, restores), True
+
+    def _with_restores(self, actual, restores):
+        rows = actual
         for edit in restores:
-            edit.require_published(actual)
-            rows = [row for row in rows if not edit.includes(row)] + list(edit.before)
-        return MarkerSet(rows, sigma_mm=actual.sigma_mm), True
+            if edit.observations(actual) != edit.published:
+                edit.require_published(rows)
+            restored = [row for row in rows if not edit.includes(row)] + list(edit.before)
+            rows = MarkerSet(restored, sigma_mm=actual.sigma_mm)
+        return rows
 
     def published(self, generations, scans, before, after):
         """Record the committed observations for each tracked Mark generation."""
         for edit in self.edits:
-            if (edit.published is None and edit.saved_generation is not None and edit.scan in scans
-                    and generations.get(edit.scan) == edit.saved_generation):
-                edit.before = edit.observations(before)
+            if (edit.saved_generation is None or edit.scan not in scans
+                    or generations.get(edit.scan) != edit.saved_generation):
+                continue
+            preceding = edit.observations(before)
+            if edit.published is None:
+                edit.before = preceding
+                edit.published = edit.observations(after)
+            elif preceding == edit.published:
                 edit.published = edit.observations(after)
         for edit, generation in tuple(self.restores.items()):
             if generation is not None and edit.scan in scans and generation == generations.get(edit.scan):
