@@ -69,7 +69,10 @@ def test_sparse_face_keeps_its_reason(sparse_face_project):
     assert "60 points near the pick, fewer than 200" in result.faces["sparse"].reason
 
 
-def test_find_continues_to_the_next_face(sparse_face_project):
+@pytest.mark.parametrize("point_file_present", [True, False])
+def test_find_continues_to_the_next_face(sparse_face_project, point_file_present):
+    if not point_file_present:
+        (sparse_face_project / "sparse.ply").unlink()
     result = find(sparse_face_project)
 
     assert result.faces["top"].scans == ("first", "second")

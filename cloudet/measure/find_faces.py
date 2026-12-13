@@ -1,6 +1,5 @@
 """Find the scan parts of named faces without editing their manual sources."""
 
-from collections import defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -22,7 +21,8 @@ from cloudet.measure.face_point_claims import FacePointClaims
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
-from cloudet.measure.pick_surface import collect_connected_surface, surface_crops
+from cloudet.measure.pick_surface import surface_crops
+from cloudet.surfaces.coarse_face_search import CoarseFaceSearch
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_solution import identify_adjustment
 
@@ -69,41 +69,33 @@ def _claim_sources(claims, identity, sources, mark_indices):
         claims.add(identity, source.scan, rows)
 
 
-def _candidates(root, inputs, seed, crops):
-    band_mm = inputs.settings.rules.pick_same_face_mm
-    limits = seed.bounds(band_mm)
-    cube_mm = float(np.max(limits[1] - limits[0])) + 2 * band_mm
-    for scan in inputs.scans:
-        transform = inputs.transforms[scan]
-        crops.begin()
-        crop = crops.get(root, scan, transform, cube_mm=cube_mm, need=limits)
-        found = seed.candidate(scan, crop.registered(transform), band_mm)
-        if found is not None:
-            yield found
-
-
-def _find_points(root, inputs, seed, crops, excluded_scans, cancelled, preview):
+def _find_points(inputs, seed, search, excluded_scans, cancelled, preview):
     rules = inputs.settings.rules
-    collected = {}
-    refusals = []
-    for candidate in _candidates(root, inputs, seed, crops):
-        if candidate.scan in collected:
-            continue
-        if cancelled():
-            break
-        try:
-            grown = collect_connected_surface(root, candidate, inputs.scans, inputs.transforms, inputs.settings, crops)
-        except SurfaceExtractionRefused as error:
-            refusals.append(f"{candidate.scan}: {error}")
-            continue
-        if not seed.agrees(grown, rules.pick_same_face_mm, rules.pick_angle_mrad):
-            continue
-        regions = {grown.scan: grown, **grown.regions}
-        for scan, region in regions.items():
-            if scan in excluded_scans or len(region.index) < MIN_SURFACE_POINTS:
+    collected, refusals, references = {}, [], []
+    pending = [scan for scan in inputs.scans if scan not in excluded_scans]
+    while pending and not cancelled():
+        missed = []
+        footprints = tuple(references)
+        for scan in pending:
+            if cancelled():
+                break
+            try:
+                result = search.refine_surface(scan, seed, rules.pick_same_face_mm, rules.pick_angle_mrad, footprints)
+            except SurfaceExtractionRefused as error:
+                refusals.append(f"{scan}: {error}")
+                missed.append(scan)
                 continue
-            collected[scan] = (region.index, (grown, region) if preview else None)
-    return collected, refusals
+            if result is None:
+                missed.append(scan)
+                continue
+            surface, region = result
+            if len(region.index) >= MIN_SURFACE_POINTS:
+                collected[scan] = (region.index, result if preview else None)
+                references.append(surface)
+        if len(missed) >= len(pending):
+            break
+        pending = missed
+    return {scan: collected[scan] for scan in inputs.scans if scan in collected}, refusals
 
 
 def _preview_outline(region, available):
@@ -113,7 +105,7 @@ def _preview_outline(region, available):
     return outline(grown.to_world(*scan_part.uvh[retained[samples]].T))
 
 
-def _find_one(root, inputs, face, links, claims, crops, cancelled, preview):
+def _find_one(inputs, face, links, claims, search, cancelled, preview):
     marks = tuple(_mark_source(link) for link in links)
     names = tuple(name for name in face.photo if name in inputs.acquisition.photos and name not in face.excluded_photo)
     stickers = tuple(sorted({name for mark in links for name in mark.photo if name in face.photo}))
@@ -123,7 +115,7 @@ def _find_one(root, inputs, face, links, claims, crops, cancelled, preview):
         reason = str(error) if not marks else ""
         return AcquiredFace(marks, reason, stickers, names), {}
     marked_scans = {source.scan for source in (*face.sources, *marks) if source.kind == "mark"}
-    regions, refusals = _find_points(root, inputs, seed, crops, marked_scans, cancelled, preview)
+    regions, refusals = _find_points(inputs, seed, search, marked_scans, cancelled, preview)
     sources, outlines = [], {}
     for scan, (rows, region) in regions.items():
         available = claims.available(face.id, scan, rows)
@@ -156,17 +148,18 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
     links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
     claims = FacePointClaims()
     pairs = inputs.objects.faces()
-    for _, face in pairs:
+    for owner, face in pairs:
         sources = (*face.sources, *map(_mark_source, links[face.id]))
         _claim_sources(claims, face.id, sources, inputs.mark_indices)
     crops = surface_crops(cancelled)
     results = {}
     progress(0, len(pairs))
-    for index, (_, face) in enumerate(pairs, 1):
+    search = CoarseFaceSearch(root, inputs.transforms, inputs.settings.detection, crops)
+    for index, (owner, face) in enumerate(pairs, 1):
         if cancelled():
             return None
         try:
-            result, outlines = _find_one(root, inputs, face, links[face.id], claims, crops, cancelled, found is not None)
+            result, outlines = _find_one(inputs, face, links[face.id], claims, search, cancelled, found is not None)
             result = replace(result, inputs=inputs.acquisition.for_face(face))
         except InterruptedError:
             if cancelled():
