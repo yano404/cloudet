@@ -6,9 +6,9 @@ import argparse
 import sys
 
 import cloudet
-from cloudet import cli_photogrammetry, cli_registration, cli_review, cli_storage
-from cloudet.cli_project import run_project_command
-from cloudet.measure import cli_survey
+from cloudet.cli import photogrammetry, registration, review, storage
+from cloudet.cli.project import run_project_command
+from cloudet.cli import survey
 
 
 def build_app_parser() -> argparse.ArgumentParser:
@@ -63,18 +63,18 @@ def _run_app(args: argparse.Namespace) -> int:
 
 
 PROJECT_COMMANDS = {
-    "register": (cli_registration.build_register_parser, cli_registration.run_register),
-    "edge-exclusions": (cli_registration.build_edge_exclusions_parser, cli_registration.run_edge_exclusions),
-    "check-overlap": (cli_review.build_check_overlap_parser, cli_review.run_check_overlap),
-    "measure": (cli_survey.build_measure_parser, cli_survey.run_measure),
-    "evaluate-faces": (cli_review.build_evaluate_faces_parser, cli_review.run_evaluate_faces),
-    "objects": (cli_review.build_objects_parser, cli_review.run_objects),
-    "photogrammetry": (cli_photogrammetry.build_photogrammetry_parser, cli_photogrammetry.run_photogrammetry),
-    "face-gap": (cli_review.build_face_gap_parser, cli_review.run_face_gap),
-    "migrate": (cli_storage.build_migrate_parser, cli_storage.run_migrate),
-    "convert-project": (cli_storage.build_convert_project_parser, cli_storage.run_convert_project),
-    "convert": (cli_storage.build_convert_parser, cli_storage.run_convert),
-    "cache": (cli_storage.build_cache_parser, cli_storage.run_cache),
+    "register": (registration.build_register_parser, registration.run_register),
+    "edge-exclusions": (registration.build_edge_exclusions_parser, registration.run_edge_exclusions),
+    "check-overlap": (review.build_check_overlap_parser, review.run_check_overlap),
+    "measure": (survey.build_measure_parser, survey.run_measure),
+    "evaluate-faces": (review.build_evaluate_faces_parser, review.run_evaluate_faces),
+    "objects": (review.build_objects_parser, review.run_objects),
+    "photogrammetry": (photogrammetry.build_photogrammetry_parser, photogrammetry.run_photogrammetry),
+    "face-gap": (review.build_face_gap_parser, review.run_face_gap),
+    "migrate": (storage.build_migrate_parser, storage.run_migrate),
+    "convert-project": (storage.build_convert_project_parser, storage.run_convert_project),
+    "convert": (storage.build_convert_parser, storage.run_convert),
+    "cache": (storage.build_cache_parser, storage.run_cache),
 }
 
 
@@ -107,7 +107,3 @@ def main(argv=None) -> int:
 
     args = build_app_parser().parse_args(argv)
     return _run_app(args)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -84,7 +84,7 @@ def test_cli_opens_window_on_request():
 
     The command line opens the window only when asked.
     """
-    for path in python_sources(ROOT, "cli*.py"):
+    for path in python_sources(ROOT / "cli"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         top = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
         names = [alias.name for node in top if isinstance(node, ast.Import) for alias in node.names]

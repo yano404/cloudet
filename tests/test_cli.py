@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 import cloudet
-from cloudet.cli import build_app_parser, main
+from cloudet.cli import main
+from cloudet.cli.commands import build_app_parser
 
 
 def test_version():
@@ -24,7 +25,7 @@ def test_app_parser_cloud_alias():
 
 
 def test_default_dispatches_to_app():
-    import cloudet.cli as cli
+    from cloudet.cli import commands as cli
 
     called = {}
 
@@ -103,7 +104,7 @@ def test_cache_prepares_what_the_app_loads(tmp_path, capsys):
 @pytest.mark.parametrize("command", ["pair-diff", "reduce", "faces"])
 def test_removed_command_refuses_project(tmp_path, monkeypatch, capsys, command):
     """Removed command refuses to open project."""
-    import cloudet.cli as cli
+    from cloudet.cli import commands as cli
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "_run_app", lambda args: pytest.fail("the GUI was started"))

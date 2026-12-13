@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from cloudet.cli import main
-from cloudet.cli_storage import build_migrate_parser
+from cloudet.cli.storage import build_migrate_parser
 from cloudet.core.plane import Plane
 from support import read_project_json
 from cloudet.data.schema import (
