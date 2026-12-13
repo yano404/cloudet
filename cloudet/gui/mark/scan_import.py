@@ -52,7 +52,8 @@ class ScanImport:
         dest = import_single_project(self.page.window().project_state.view.root, sid, src, expected_n_points=n)
         if self.page.window().project_state.mark.is_loaded(sid):
             self.page.window().project_state.mark.discard(sid)  # read the imported planes
-        self.page.stickers.refresh_marker_rows(reload_disk=True)
+        self.page.window().files.adopt_mark_planes({sid})
+        self.page.stickers.refresh_marker_rows()
         self.page.window().status(f"imported {src} into {dest}", workspace="mark")
 
     def open_startup_cloud(self, path: Path) -> None:

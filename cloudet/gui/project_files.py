@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
 from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, transforms_path
-from cloudet.data.files import project_reader
+from cloudet.data.files import project_reader, project_writer, track_publications
 from cloudet.data.mark_planes.catalogue import saved_mark_planes
 from cloudet.data.pose_files import with_centre_sigmas
 from cloudet.data.position_migration import load_position_catalog
@@ -31,7 +31,7 @@ from cloudet.register.tables import with_exact
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
-from cloudet.gui.project_catalogue import CATALOGUE_RECORDS, read_project_catalogue
+from cloudet.gui.project_catalogue import CATALOGUE_RECORDS, catalogue_records_written, read_project_catalogue
 from cloudet.gui.registration_read import read_registration_covariance, read_registration_view
 
 
@@ -304,6 +304,20 @@ class ProjectFiles:
         catalogue = read_project_catalogue(view.root, self.read_for_view, view.catalogue, records) if records else view.catalogue
         self.refresh_from_disk(precheck=precheck, saved_settings=saved_settings, catalogue=catalogue,
                                input_revision=view.input_revision + 1)
+
+    def edit_inputs(self, edit):
+        """Adopt the records and versions written by one registration input edit."""
+        self.require_editable()
+        view = self.state.view
+        written = set()
+        with project_writer(view.root):
+            with track_publications(lambda _source, target: written.add(target.resolve())):
+                result = edit()
+            records = catalogue_records_written(view.root, written)
+            catalogue = read_project_catalogue(view.root, self.read_for_view, view.catalogue, records)
+        if written:
+            self.refresh_from_disk(catalogue=catalogue, input_revision=view.input_revision + 1)
+        return result
 
 
 

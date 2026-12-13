@@ -221,7 +221,7 @@ class ObjectsTab:
 
     def _apply_objects(self, request, worker):
         if worker.error is not None:
-            self.window.files.note_read_problem("Objects", worker.error)
+            self.window.files.note_read_problem("Objects", worker.error, blocks_adjust=False)
             if self._loaded is None:
                 clear_tree(self.tree)
                 self.items.clear()

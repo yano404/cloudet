@@ -4,11 +4,12 @@ from dataclasses import dataclass, replace
 
 from cloudet.data.files import capture_reads, content_digest, project_reader
 from cloudet.data.mark_planes.catalogue import SavedMarkPlane
-from cloudet.data.markers import STICKER_CLASS, MarkerSet, load_markers
-from cloudet.data.object_storage import load_objects, objects_version
+from cloudet.data.markers import STICKER_CLASS, MarkerSet, load_markers, markers_path
+from cloudet.data.object_storage import load_objects, objects_path, objects_version
 from cloudet.data.objects import Objects
-from cloudet.data.photo_matches import MatchResult, load_matches
+from cloudet.data.photo_matches import MatchResult, load_matches, matches_path
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path
+from cloudet.data.references import references_path
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
 
@@ -40,19 +41,28 @@ class ProjectCatalogue:
 
 
 CATALOGUE_RECORDS = {
-    "objects": ("Objects", load_objects),
-    "photo": ("photogrammetry.json", load_photogrammetry),
-    "markers": ("markers.json", load_markers),
-    "matches": ("photogrammetry_matches.json", load_matches),
+    "objects": ("Objects", load_objects, objects_path),
+    "photo": ("photogrammetry.json", load_photogrammetry, photogrammetry_path),
+    "markers": ("markers.json", load_markers, markers_path),
+    "matches": ("photogrammetry_matches.json", load_matches, matches_path),
 }
+
+
+def catalogue_records_written(root, paths):
+    """Find the shared records affected by files published during an edit."""
+    records = {name for name, (_, _, path) in CATALOGUE_RECORDS.items() if path(root).resolve() in paths}
+    if references_path(root).resolve() in paths:
+        records.add("markers")
+    return records
 
 
 def read_project_catalogue(root, read_for_view, previous, records):
     """Read the requested records under a single shared project lock."""
     with project_reader(root):
         with capture_reads() as reads:
-            values = {name: read_for_view(label, lambda: read(root), default=getattr(previous, name), keep_last=False)
-                      for name, (label, read) in CATALOGUE_RECORDS.items() if name in records}
+            values = {name: read_for_view(label, lambda: read(root), default=getattr(previous, name), keep_last=False,
+                                         blocks_adjust=name != "objects")
+                      for name, (label, read, _) in CATALOGUE_RECORDS.items() if name in records}
         if "photo" in values:
             payload = reads.get(photogrammetry_path(root).resolve())
             values["photo_digest"] = "" if payload is None else content_digest(payload)

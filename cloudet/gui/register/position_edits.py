@@ -1,5 +1,7 @@
 """Apply explicit changes to device names and membership."""
 
+from functools import partial
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QInputDialog
 
@@ -23,8 +25,7 @@ class PositionEdits:
             self.positions.card.name_editor.setText(old)
             self.positions.refresh()
         elif name.strip() != old:
-            edit_position(self.window.project_state.view.root, pid, name.strip())
-            self.window.files.inputs_changed()
+            self.window.files.edit_inputs(partial(edit_position, self.window.project_state.view.root, pid, name.strip()))
         else:
             self.positions.card.name_editor.setText(old)
 
@@ -35,8 +36,9 @@ class PositionEdits:
         dlg.setWindowTitle("New position")
         dlg.setLabelText("Name:")
         if self.window.dialogs.run(dlg) == QDialog.Accepted and dlg.textValue().strip():
-            key = edit_position(self.window.project_state.view.root, None, dlg.textValue().strip())
-            self.window.files.inputs_changed()
+            key = self.window.files.edit_inputs(
+                partial(edit_position, self.window.project_state.view.root, None, dlg.textValue().strip())
+            )
             self.positions.tree.setCurrentItem(self.positions.nodes.get(("position", key)))
 
     def _destination(self):
@@ -60,12 +62,11 @@ class PositionEdits:
         target = self._destination()
         if target is None:
             return
-        if key[0] == "scan":
-            move_scans(self.window.project_state.view.root, target, [key[1]])
-        else:
-            move_cone_file(self.window.project_state.view.root, key[1], key[2], target)
-        records = ("markers",) if key[0] == "cone file" else ()
-        self.window.files.inputs_changed(records=records)
+        root = self.window.project_state.view.root
+        edit = partial(move_scans, root, target, [key[1]]) if key[0] == "scan" else (
+            partial(move_cone_file, root, key[1], key[2], target)
+        )
+        self.window.files.edit_inputs(edit)
 
     def change_scans(self, pid):
         """Choose the complete set of scans belonging to this position."""
@@ -75,8 +76,9 @@ class PositionEdits:
         selected = [scan.id for scan in scans if scan.position_key == pid]
         dlg = CheckedChoices(self.window, "Scans measured at this position", choices, selected)
         if self.window.dialogs.run(dlg) == QDialog.Accepted:
-            move_scans(self.window.project_state.view.root, pid, dlg.selected_keys(), replace_members=True)
-            self.window.files.inputs_changed()
+            self.window.files.edit_inputs(partial(
+                move_scans, self.window.project_state.view.root, pid, dlg.selected_keys(), replace_members=True
+            ))
 
     def change_cones(self, pid):
         """Choose a cone file from the position and move it."""
@@ -93,5 +95,6 @@ class PositionEdits:
         filename = dlg.textValue()
         target = self._destination()
         if target is not None:
-            move_cone_file(self.window.project_state.view.root, files[filename], filename, target)
-            self.window.files.inputs_changed(records=("markers",))
+            self.window.files.edit_inputs(partial(
+                move_cone_file, self.window.project_state.view.root, files[filename], filename, target
+            ))
