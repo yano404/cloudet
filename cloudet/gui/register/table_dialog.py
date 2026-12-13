@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.gui.common.appearance import CAUTION_COLOUR, PROBLEM_COLOUR
 from cloudet.data import photo_edits, photogrammetry
 from cloudet.data.reference_tables import import_table
 from cloudet.gui.common.errors import UserError
@@ -33,7 +34,7 @@ from cloudet.register import reference_points
 __all__ = ["KINDS", "TableDialog"]
 
 KINDS = ("photogrammetry", "world", "cones")  # the tabs, in order
-RED, ORANGE, GREY = QColor("#b00020"), QColor("#b45309"), QColor(120, 120, 120)
+RED, ORANGE, GREY = QColor(PROBLEM_COLOUR), QColor(CAUTION_COLOUR), QColor(120, 120, 120)
 # Show use as the first checkbox column; the order of pasted rows and of files without a header is not this one: it is
 # parse_rows's (scan, ID, x, y, z, σ, use, class, note), unchanged
 PHOTO_HEADERS = ("use", "name", "X", "Y", "Z", "σX", "σY", "σZ", "note", "source", "check")
@@ -183,7 +184,6 @@ class TableDialog(QDialog):
             b.clicked.connect(lambda _=False, f=fn: self._act(f))
             btns.addWidget(b)
         self.save_btn = QPushButton("Save")
-        self.save_btn.setObjectName("primaryBtn")
         self.save_btn.clicked.connect(lambda: self._act(self.save))
         btns.addWidget(self.save_btn)
         lay.addLayout(btns)

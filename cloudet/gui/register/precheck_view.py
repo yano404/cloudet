@@ -6,12 +6,13 @@ from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
 
+from cloudet.gui.common.appearance import PROBLEM_COLOUR
 from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
 from cloudet.register.precheck import changes
 
 __all__ = ["PrecheckView"]
 
-RED = QColor("#b00020")
+RED = QColor(PROBLEM_COLOUR)
 
 
 class PrecheckView(QWidget):
@@ -73,7 +74,7 @@ class PrecheckView(QWidget):
         used = kinds_text({"used_observations": observation_kinds(params)})
         unit = "device positions" if positions else "scans"
         verdict = (f"✓ {len(pc.scans)} {unit} determined, Adjust can run" if pc.ok else
-                   f"<span style='color:#b00020'>✗ Adjust stopped: {pc.reason}</span>")
+                   f"<span style='color:{PROBLEM_COLOUR}'>✗ Adjust stopped: {pc.reason}</span>")
         self.head.setText(verdict)
         self.foot.setText("Positions whose cones may shift: " + (", ".join(pc.cone_shift_positions) or "none")
                           if pc.ok and params.cone_position_shifts else "")

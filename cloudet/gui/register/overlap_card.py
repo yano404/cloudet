@@ -15,7 +15,7 @@ from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 from cloudet.register import overlap_residuals, overlap_review
 
 from .overlap_colours import UNFACED, face_colour
-from cloudet.gui.common.probability_marks import test_colour
+from cloudet.gui.common.status_marks import test_colour
 
 GHOST_SCAN_OPACITY = 0.15  # Keep the registered scans behind the ICP points.
 FACE_POINT_SIZE = 4  # Diameter in pixels of unselected face points.

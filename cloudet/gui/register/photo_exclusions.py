@@ -3,30 +3,29 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QHeaderView, QHBoxLayout, QLabel, QPushButton,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem,
 )
 
 from cloudet.data.photo_exclusions import photo_objects_from_assignments
 from cloudet.gui.common.checked_choices import CheckedChoices
+from cloudet.gui.common.cards import InformationCard
+from cloudet.gui.common.notices import Notice
 
 _TITLE = "Photogrammetry points left out of Adjust"
 _VISIBLE_ROWS = 4  # Keep other settings within reach when many objects are excluded.
 
 
-class PhotoExclusions(QWidget):
+class PhotoExclusions(InformationCard):
     """Edit the draft exclusions by object ID and show their point counts."""
 
     changed = Signal()
 
     def __init__(self, window):
-        super().__init__()
+        super().__init__(margins=(6, 4, 6, 4))
         self.window = window
         self.ids = ()
         self.unmapped = ()
-        self.setObjectName("registerSettingsCard")
-        self.setAttribute(Qt.WA_StyledBackground)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 4, 6, 4)
+        layout = self.layout()
         title = QLabel(_TITLE.upper())
         title.setWordWrap(True)
         title.setObjectName("muted")
@@ -54,9 +53,7 @@ class PhotoExclusions(QWidget):
         self.hint.setWordWrap(True)
         self.hint.setObjectName("muted")
         layout.addWidget(self.hint)
-        self.notice = QLabel()
-        self.notice.setTextFormat(Qt.PlainText)
-        self.notice.setWordWrap(True)
+        self.notice = Notice()
         layout.addWidget(self.notice)
         self._update()
 

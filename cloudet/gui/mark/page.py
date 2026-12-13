@@ -10,7 +10,6 @@ from typing import Callable
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
 
-from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.gui.common.point_sizes import PointSizes
 from cloudet.gui.common.preferences import CACHE_FIELD, COMPUTE_FIELD, DISPLAY_FIELDS, POINT_SIZE_FIELDS
@@ -123,9 +122,6 @@ class MarkPage(QWidget):
         self._build_point_sizes(plot_header)
         self.browser.plane_tree.refresh_tree()
         self._bind_widget_input()
-        writes = (self.browser.save_all_btn, self.stickers.export_button, self.settings_panel.apply_btn)
-        for pane in (self, self.browser.dock, self.face.dock, self.stickers.dock):
-            follow_button_colours(pane, writes=writes)
         self._bind_keys(window.keys)
         window.view_sessions.attach_controls(window.mark_view.presentation, self, self.browser.plane_actions.pick_point)
         self._mount_pane_prompt()
@@ -338,7 +334,6 @@ class MarkPage(QWidget):
             buttons |= QMessageBox.Discard
         box = QMessageBox(QMessageBox.Question, "Unsaved Mark changes", message, buttons, self.window())
         box.setDefaultButton(QMessageBox.Save)
-        follow_button_colours(box, writes=(box.button(QMessageBox.Save),))
         answer = self.window().dialogs.run(box)
         if answer == QMessageBox.Save:
             return stickers.save_all_scans

@@ -13,16 +13,6 @@ from PySide6.QtWidgets import (
     QButtonGroup, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolBar, QWidget,
 )
 
-CARD_STYLE = (
-    "QLabel#card, QFrame#card { background: #fafafa; border: 1px solid #ddd; border-radius: 4px; }"
-    "QLabel#card { padding: 6px; }"
-    "QPushButton#measureStage:checked { background: palette(highlight); color: palette(highlighted-text); }"
-)
-# Make dock handles visible and easy to grab without compressing the panes.
-DOCK_SEPARATOR_STYLE = ("QMainWindow::separator { width: 7px; height: 7px; background: #eceff3; } "
-                        "QMainWindow::separator:hover { background: #93c5fd; }")
-
-
 class WorkspacePages(QStackedWidget):
     """Size the window against the current page's minimum, not hidden pages."""
 

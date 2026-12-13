@@ -5,7 +5,6 @@ from time import perf_counter
 
 from PySide6.QtWidgets import QDialog, QMessageBox
 
-from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
@@ -137,7 +136,6 @@ class PlaneTreeEdits:
                              QMessageBox.Yes | QMessageBox.Cancel, self.page)
         dialog.button(QMessageBox.Yes).setText("Delete")
         dialog.setDefaultButton(QMessageBox.Cancel)
-        follow_button_colours(dialog)
         reply = window.dialogs.run(dialog)
         dialog.deleteLater()
         if reply != QMessageBox.Yes or self.page.closed:

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.gui.register.objects_ops import name_rule_marker_rows
 from cloudet.data.objects import Objects
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN, example_name_rules, pattern_parts
@@ -141,7 +142,6 @@ class NameRulesDialog(QDialog):
         self.example_button.clicked.connect(lambda: self.fill(example_name_rules()))
         self.apply_button = buttons.addButton("Apply to objects", QDialogButtonBox.AcceptRole)
         self.apply_button.setAutoDefault(False)
-        self.apply_button.setObjectName("primaryBtn")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -405,7 +405,7 @@ class NameRulesDialog(QDialog):
             for j, value in enumerate(values):
                 item = _item(value)
                 if row.problem or row.source == "hand" and row.note:
-                    item.setForeground(QBrush(QColor("#b45309")))
+                    item.setForeground(QBrush(QColor(CAUTION_COLOUR)))
                 if j == 4:
                     item.setToolTip(row.note)
                 self.preview_table.setItem(i, j, item)

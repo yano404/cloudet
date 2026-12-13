@@ -391,21 +391,12 @@ def test_register_waits_for_mark_edit(mark_window, qtbot):
     qtbot.waitUntil(lambda: results == ["complete"])
 
 
-def test_blue_buttons_indicate_writes(mark_window):
-    """Mark buttons are blue only when they write a file."""
-    from PySide6.QtWidgets import QPushButton
-
+def test_save_buttons_use_native_style(mark_window):
+    """Mark leaves ordinary button styles to the platform."""
     host = mark_window.mark_page
-    blue = sorted(button.text()
-                  for pane in (host, host.browser.dock, host.face.dock, host.stickers.dock)
-                  for button in pane.findChildren(QPushButton) if button.objectName() == "primaryBtn")
-    assert blue == sorted(["Save All", "Export markers…", "Apply"])
-    assert (host.browser.fit_btn.objectName(), host.settings_panel.apply_btn.objectName()) == ("secondaryBtn", "primaryBtn")
-    # other roles keep their own look: the red Delete and the depth candidate arrows
-    assert host.browser.delete_btn.objectName() == "dangerBtn"
-    arrows = host.browser.depth_prev_btn, host.browser.depth_next_btn
-    assert [b.objectName() for b in arrows] == ["depthArrow", "depthArrow"]
-    assert host.face.uv_fit_circle_btn.isCheckable()  # its blue is the waiting state, kept
+    for button in (host.browser.save_all_btn, host.stickers.export_button, host.settings_panel.apply_btn):
+        assert not button.objectName()
+        assert not button.styleSheet()
 
 
 def test_workspace_switch_keeps_native_view(mark_window):

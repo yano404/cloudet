@@ -5,7 +5,6 @@ from PySide6.QtWidgets import (
     QCheckBox, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit, QLabel, QMenu, QPushButton, QDoubleSpinBox, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.measure.ops import CONSTRUCTION_OPS
 
 
@@ -26,7 +25,6 @@ class BuildActions(QWidget):
         layout.addLayout(self._construction_grid())
         layout.addLayout(self._file_grid())
         self._add_editor(layout)
-        follow_button_colours(self, writes=(self.apply_button, self.save_recipe, self.export))
         self.parameters_by_key = {}
         self.editor.hide()
         self.hide()

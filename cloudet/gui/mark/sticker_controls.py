@@ -46,7 +46,6 @@ class StickerControls(QWidget):
         self.summary.setObjectName("muted")
         self.summary.setWordWrap(True)
         self.warnings = QPushButton("Warnings…")
-        self.warnings.setObjectName("secondaryBtn")
         self.warnings.setEnabled(False)
         self.warnings.setToolTip("The export's warnings (stickers fitted twice, names that disagree, circles not "
                                  "exported or exported with warnings). Each row's Status has its own.")
@@ -101,11 +100,9 @@ class StickerControls(QWidget):
     def _buttons(self, commands):
         buttons = QHBoxLayout()
         refresh = QPushButton("Refresh")
-        refresh.setObjectName("secondaryBtn")
         refresh.clicked.connect(commands.refresh)
         buttons.addWidget(refresh)
         self.measure = QPushButton("Measure marker points")
-        self.measure.setObjectName("secondaryBtn")
         self.measure.setToolTip(
             "Open scan: measure every sticker's marker point from the scan's points: the local face "
             "around it (ring 1.3–2.1 R) and the height of its silver dot above it (within 3 mm). "
@@ -114,7 +111,6 @@ class StickerControls(QWidget):
         self.measure.clicked.connect(commands.measure)
         buttons.addWidget(self.measure)
         self.export = QPushButton("Export markers…")
-        self.export.setObjectName("primaryBtn")
         self.export.setToolTip(
             "Write the stickers from all scans to registration/markers.json and keep the cones. "
             "This button previews the export and lists what cannot be written."

@@ -51,7 +51,7 @@ class FaceViewLegend(QLabel):
 
     def __init__(self):
         super().__init__("inner: sticker edge · outer: face around · filled: points seen")
-        self.setStyleSheet("font-size: 11px; color: palette(text);")
+        self.setObjectName("markerName")
         self.setContentsMargins(24, 0, 0, 0)
         self.setMinimumHeight(20)
 

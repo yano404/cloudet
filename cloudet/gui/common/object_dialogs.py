@@ -5,7 +5,6 @@ from typing import NamedTuple
 
 from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QInputDialog, QLabel, QMessageBox
 
-from cloudet.gui.common.button_colours import follow_button_colours
 
 
 def ask_text(window, title, label, value="", *, write_button=None, empty_hint="Enter a name"):
@@ -18,7 +17,6 @@ def ask_text(window, title, label, value="", *, write_button=None, empty_hint="E
         dialog.setOkButtonText(write_button)
         buttons = dialog.findChild(QDialogButtonBox)
         confirm = buttons.button(QDialogButtonBox.Ok)
-        follow_button_colours(dialog, writes=(confirm,))
         hint = QLabel(empty_hint)
         layout = dialog.layout()
         layout.insertWidget(layout.indexOf(buttons), hint)
@@ -112,7 +110,5 @@ def confirm_delete_face(window, title):
                          "will be unlinked. Sticker observations are kept.",
                          QMessageBox.Yes | QMessageBox.Cancel, window)
     dialog.button(QMessageBox.Yes).setText("Delete")
-    dialog.button(QMessageBox.Yes).setObjectName("dangerBtn")
-    follow_button_colours(dialog)
     dialog.setDefaultButton(QMessageBox.Cancel)
     return window.dialogs.run(dialog) == QMessageBox.Yes

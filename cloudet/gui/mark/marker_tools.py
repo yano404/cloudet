@@ -39,7 +39,6 @@ from cloudet.core.text import counted
 from cloudet.mark.marker_detection import detect_markers, refit_marker_candidates
 from cloudet.mark.stickers import is_marker_circle
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.mark.entity_labels import circle_label
 __all__ = ["MarkerTools", "feature_quality_text", "sigma_text"]
 
@@ -87,7 +86,6 @@ class MarkerTools:
             "Signed height relative to the local datum ring for the next Detect on face."
         )
         self.feat_detect_btn = QPushButton("Detect on face")
-        self.feat_detect_btn.setObjectName("secondaryBtn")
         self.feat_detect_btn.setToolTip(
             "Search the active face for stickers of diameter Φ (review accept / "
             "reject); each accepted one is rim-fitted from Detect's centre, as "
@@ -196,7 +194,6 @@ class MarkerTools:
         self.close_review()
         dialog = MarkerReview(self.page, self._feat_candidates, self._highlight_candidate,
                               self._accept_feature_review)
-        follow_button_colours(dialog)
         dialog.finished.connect(lambda: self._on_feature_review_closed(dialog))
         self._feat_review = dialog
         dialog.set_current(self._candidates_target() is not None)

@@ -3,7 +3,6 @@
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QLabel
 
-from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.gui.mark.plane_controls import PlaneControls, MapDisplay
 from cloudet.gui.mark.plane_edits import PlaneEdits
 from cloudet.gui.mark.plane_layout import PlanePane
@@ -34,7 +33,6 @@ class PlaneView(QObject):
         self.dock = page.window().dockset.add("mark_face", self._build_pane)
 
     def _build_pane(self, dock):
-        dock.setStyleSheet(UI_STYLE)
         self.plots = ResidualPlots(self.apply_map_region, self.click_map, PlaneMapSettings().range_mm)
         self.region_selection.attach(self.map_plot)
         self.uv_meta_label = QLabel("Fit a plane to see residuals.")

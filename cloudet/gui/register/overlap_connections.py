@@ -7,9 +7,10 @@ from math import cos, gcd, hypot, isfinite, sin, sqrt, tau
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QWidget
 
 from cloudet.core.se3 import transform_point
+from cloudet.gui.common.cards import InformationCard
 from cloudet.gui.common.selection import CLICK_MOVEMENT_PIXELS
 from cloudet.gui.register.observation_rows import short_scan
 from cloudet.register.precheck import scan_order
@@ -35,15 +36,14 @@ GRAPH_HELP = ("Each line is an overlap. Red identifies the largest overlap uncer
 PRECHECK_STALE = "From the previous inputs. Run Pre-check to update it."
 
 
-class OverlapConnections(QFrame):
+class OverlapConnections(InformationCard):
     """Show overlap connections and the evidence behind a chosen line."""
 
     overlap_chosen = Signal(object)
 
     def __init__(self):
-        super().__init__(objectName="card")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 5, 6, 5)
+        super().__init__(margins=(6, 5, 6, 5))
+        layout = self.layout()
         layout.addWidget(QLabel("<b>PRE-CHECK · CONNECTIONS</b>"))
         self.diagram = _ConnectionsDiagram()
         self.diagram.overlap_chosen.connect(self.overlap_chosen)

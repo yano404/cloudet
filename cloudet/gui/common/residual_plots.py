@@ -5,7 +5,6 @@ from __future__ import annotations
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF, QSignalBlocker, Qt
-from PySide6.QtWidgets import QGridLayout
 
 from .uv_plot import UVSelectViewBox, rdbu_r_colormap
 
@@ -15,17 +14,6 @@ REGION_TIP = "Cmd/Ctrl+drag on the map"
 STACKED_PLOT_HEIGHT_PX = 220  # Room for the two separately labelled plots.
 SIDE_BY_SIDE_HEIGHT_PX = 144  # Room for the plot axes in a short dock.
 COMPACT_COUNT_AXIS_PX = 34  # Leave room for the histogram bars alongside the map.
-
-
-def region_action_row(buttons):
-    """Place the available region actions in one row of equal-width columns."""
-    layout = QGridLayout()
-    minimum = max(button.minimumSizeHint().width() for button in buttons)
-    for column, button in enumerate(buttons):
-        layout.addWidget(button, 0, column)
-        layout.setColumnMinimumWidth(column, minimum)
-        layout.setColumnStretch(column, 1)
-    return layout
 
 
 def _compact_title(plot):

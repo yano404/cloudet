@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QDoubleSpinBox, QGridLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from cloudet.data import object_storage, overlap_exclusions, photo_matches, photogrammetry
@@ -14,6 +14,9 @@ from cloudet.data.rules import RuleValues
 from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobName
+from cloudet.gui.common.action_row import ActionRow
+from cloudet.gui.common.cards import InformationCard
+from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.settings_draft import SettingsForm, SettingsRefresh
 from cloudet.gui.register import observation_rows, overlap_rows
 from cloudet.register import overlaps as registration_overlaps, photo_matching
@@ -82,17 +85,13 @@ class RegisterSettings:
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget()
-        body.setStyleSheet("QWidget#registerSettingsCard { background: #fff; border: 1px solid #ddd; "
-                           "border-radius: 4px; }")
         content = QVBoxLayout(body)
         self.photo_exclusions = PhotoExclusions(window)
         self.photo_exclusions.changed.connect(self.changed)
         content.addWidget(self.photo_exclusions)
         for title, lines in GROUPS:
-            card = QWidget()
-            card.setObjectName("registerSettingsCard")
-            group = QGridLayout(card)
-            group.setContentsMargins(6, 4, 6, 4)
+            card = InformationCard(margins=(6, 4, 6, 4), layout_type=QGridLayout)
+            group = card.layout()
             group.setHorizontalSpacing(5)
             group.setVerticalSpacing(2)
             group.setColumnStretch(0, 1)
@@ -103,25 +102,18 @@ class RegisterSettings:
             for row, (label, token, unit) in enumerate(lines, 1):
                 self._add_row(group, row, label, token, unit)
             content.addWidget(card)
-        self.effect = QLabel("")
-        self.effect.setWordWrap(True)
-        self.effect.setStyleSheet("color: #b45309")
+        self.effect = Notice(role="caution")
         content.addWidget(self.effect)
         content.addStretch()
         scroll.setWidget(body)
         layout.addWidget(scroll, 1)
-        actions = QHBoxLayout()
-        actions.addStretch()
         self.restore_btn = QPushButton("Restore defaults")
         self.restore_btn.setToolTip("Restore the values shown on hover. Apply to use and save them.")
         self.apply_btn = QPushButton("Apply")
-        self.apply_btn.setObjectName("primaryBtn")
         self.apply_btn.setToolTip("Use and save the values in this project. What you set by hand stays.")
         self.restore_btn.clicked.connect(lambda: window.guard(self.restore))
         self.apply_btn.clicked.connect(lambda: window.guard(self.apply))
-        actions.addWidget(self.restore_btn)
-        actions.addWidget(self.apply_btn)
-        layout.addLayout(actions)
+        layout.addLayout(ActionRow((self.restore_btn, self.apply_btn), alignment=Qt.AlignRight))
         self.dirty = QLabel("")
         self.dirty.setObjectName("muted")
         layout.addWidget(self.dirty)

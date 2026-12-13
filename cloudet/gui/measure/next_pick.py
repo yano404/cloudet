@@ -2,16 +2,17 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton
+
+from cloudet.gui.common.cards import InformationCard
 
 
-class NextPick(QFrame):
+class NextPick(InformationCard):
     """The Pick controls for the face selected in the Browser."""
 
     def __init__(self):
         super().__init__()
-        self.setObjectName("card")
-        layout = QVBoxLayout(self)
+        layout = self.layout()
         self.destination = QLabel()
         self.destination.setWordWrap(True)
         self.destination.setTextFormat(Qt.PlainText)
@@ -47,13 +48,12 @@ class NextPick(QFrame):
         self.destination.setText(f"{title} · P adds to this face" if title else "Select a face before pressing P.")
 
 
-class FaceNameEditor(QFrame):
+class FaceNameEditor(InformationCard):
     """Enter the name of a face in the selected object."""
 
     def __init__(self):
         super().__init__()
-        self.setObjectName("card")
-        layout = QVBoxLayout(self)
+        layout = self.layout()
         self.heading = QLabel()
         self.heading.setTextFormat(Qt.PlainText)
         self.heading.setWordWrap(True)

@@ -13,12 +13,13 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.common.appearance import CAUTION_COLOUR, PROBLEM_COLOUR
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
 
 from .comparison_marks import comparison_geometry
 
-ORANGE, RED = QColor("#b45309"), QColor("#b00020")
+ORANGE, RED = QColor(CAUTION_COLOUR), QColor(PROBLEM_COLOUR)
 
 
 class CompareView(QWidget):

@@ -21,7 +21,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
+from cloudet.gui.common.appearance import CAUTION_COLOUR
+from cloudet.data.observation_ownership import observation_owner
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.tree_updates import (
@@ -44,7 +45,7 @@ from .object_actions import ObjectActions
 
 __all__ = ["ObjectsTab"]
 
-ORANGE, GREY, PURPLE = QColor("#b45309"), QColor(140, 140, 140), QColor("#7c3aed")
+ORANGE, GREY, PURPLE = QColor(CAUTION_COLOUR), QColor(140, 140, 140), QColor("#7c3aed")
 
 
 def _display_inputs(view):
@@ -436,7 +437,7 @@ class ObjectsTab:
             face_tip = f"made by {(f.made or {}).get('by', '?')}"
             buttons = [("Rename…", lambda: self.actions.ask_rename("face", f.id, f.name), "A new name")]
             if pr is not None:
-                text += "<br><span style='color:#7c3aed'>" + proposal_text(pr) + "</span>"
+                text += f"<br><span style='color:{PURPLE.name()}'>" + proposal_text(pr) + "</span>"
                 face_tip += "\ndistance from the largest level's plane: " + ", ".join(
                     f"{k} {v:+.1f}" for k, v in pr["distance_mm"].items())
                 if "follows_name_rules" in pr:

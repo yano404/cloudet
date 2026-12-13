@@ -3,38 +3,23 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QPushButton,
+    QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, region_action_row
+from cloudet.gui.common.action_row import ActionRow
+from cloudet.gui.common.cards import InformationCard
+from cloudet.gui.common.residual_plots import FIT_REGION_TEXT
 from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.gui.mark.plane_map_cache import PlaneMapSettings
 from cloudet.gui.mark.plane_markers import PlaneMarkers
 from cloudet.gui.mark.marker_view_glyphs import FaceViewLegend
 
 
-_FIT_STYLE = """
-    QPushButton#secondaryBtn:hover:enabled {
-        border-color: palette(dark);
-    }
-    QPushButton#secondaryBtn:checked:enabled {
-        background: palette(highlight);
-        border-color: palette(highlight);
-        color: palette(highlighted-text);
-    }
-"""
-
-
 def _card(title):
-    card = QFrame()
-    card.setObjectName("card")
-    layout = QVBoxLayout(card)
-    layout.setContentsMargins(8, 4, 8, 4)
+    card = InformationCard(title, margins=(8, 4, 8, 4))
+    layout = card.layout()
     layout.setSpacing(3)
-    heading = QLabel(title)
-    heading.setObjectName("sectionTitle")
-    layout.addWidget(heading)
     body = QWidget(card)
     contents = QVBoxLayout(body)
     contents.setContentsMargins(0, 0, 0, 0)
@@ -45,7 +30,6 @@ def _card(title):
 
 def _button(text, tooltip, action):
     button = QPushButton(text)
-    button.setObjectName("secondaryBtn")
     button.setToolTip(tooltip)
     button.setEnabled(False)
     button.clicked.connect(action)
@@ -63,7 +47,6 @@ class PlaneControls:
         layout.setSpacing(4)
 
         fit, actions = _card("FIT")
-        fit.setStyleSheet(_FIT_STYLE)
         actions.setSpacing(3)
         self.diameter = self._diameter_spin()
         self.diameter.valueChanged.connect(features.detection_inputs_changed)
@@ -82,7 +65,7 @@ class PlaneControls:
         self.region_hint.setObjectName("muted")
         self.region_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         actions.addWidget(self.region_hint)
-        actions.addLayout(region_action_row((self.fit_region, self.fit_plane, self.clear)))
+        actions.addLayout(ActionRow((self.fit_region, self.fit_plane, self.clear), equal=True))
         layout.addWidget(fit)
 
         markers, contents = _card("MARKERS ON THIS PLANE")

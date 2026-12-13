@@ -1,9 +1,11 @@
 """Present the saved face's uncertainty and source warnings."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QPushButton
 
-from cloudet.gui.common.widgets import make_collapsible_card
+from cloudet.gui.common.action_row import ActionRow
+from cloudet.gui.common.cards import InformationCard, make_collapsible_card
+from cloudet.gui.common.notices import Notice
 from cloudet.measure.source_comparison import SIGNIFICANCE
 
 FACE_ROWS = (
@@ -15,13 +17,12 @@ FACE_ROWS = (
 )
 
 
-class FaceCard(QFrame):
+class FaceCard(InformationCard):
     """The selected face's height and two tangent tilt uncertainties."""
 
     def __init__(self):
         super().__init__()
-        self.setObjectName("card")
-        layout = QVBoxLayout(self)
+        layout = self.layout()
         self.title = QLabel()
         self.title.setObjectName("sectionTitle")
         self.title.setTextFormat(Qt.PlainText)
@@ -49,17 +50,11 @@ class FaceCard(QFrame):
             grid.addWidget(tilt, row, 2, Qt.AlignRight)
             self.values[component] = height, tilt
         details_layout.addWidget(self.table)
-        self.warning = QLabel()
-        self.warning.setTextFormat(Qt.PlainText)
-        self.warning.setWordWrap(True)
+        self.warning = Notice()
         details_layout.addWidget(self.warning)
-        actions = QHBoxLayout()
         self.review = QPushButton("Review")
         self.assume = QPushButton("Assume an error…")
-        actions.addWidget(self.review)
-        actions.addWidget(self.assume)
-        actions.addStretch(1)
-        details_layout.addLayout(actions)
+        details_layout.addLayout(ActionRow((self.review, self.assume), alignment=Qt.AlignLeft))
         self.hide()
 
     def present(self, title, face, *, can_edit, sources="", excluded=(), disagreeing=(),

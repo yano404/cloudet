@@ -6,6 +6,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem, QMenu
 
+from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 from cloudet.core.surface_sections import bin_spread, height_range, thin
 
@@ -83,7 +84,7 @@ class ReviewPlots:
         self.legend_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.legend_list.setResizeMode(QListWidget.Adjust)
         self.legend_list.setFrameShape(QFrame.NoFrame)
-        self.legend_list.setStyleSheet("QListWidget { font-size: 11px; } QListWidget::item { padding: 1px 2px; }")
+        self.legend_list.setObjectName("reviewLegend")
         self.legend_list.setToolTip("")
         self.legend_list.itemClicked.connect(lambda item: choose(item.data(Qt.UserRole)))
         if actions is not None:
@@ -348,7 +349,7 @@ class ReviewPlots:
             item.setToolTip(detail + ("\nClick again: every scan alike." if selected else
                                       "\nClick: draw it strong (the others faint) and its gaps on the 2D map."))
             if entry.warn:
-                item.setForeground(QColor("#b45309"))
+                item.setForeground(QColor(CAUTION_COLOUR))
             if selected:
                 item.setFont(bold)
                 item.setBackground(QColor(0, 0, 0, 22))

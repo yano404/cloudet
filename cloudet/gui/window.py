@@ -17,8 +17,9 @@ from cloudet.gui.project_workspaces import PROJECT_LAYOUTS, ProjectWorkspaces
 from cloudet.gui.common.docks import DockSet
 from cloudet.gui.common.catalogue_edits import CatalogueEdits
 from cloudet.gui.common.edit_history import EditHistory
+from cloudet.gui.common.appearance import install_appearance
 from cloudet.gui.common.frame import (
-    CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar,
+    ViewMenu, WindowToolbar,
     WorkspaceKeys, WorkspacePages,
 )
 from cloudet.gui.common.icons import app_icon
@@ -52,6 +53,7 @@ class ProjectWindow(QMainWindow):
         if QGuiApplication.platformName() in ("offscreen", "minimal"):
             # Offscreen Qt cannot reparent native siblings when a dock floats.
             QCoreApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
+        install_appearance()
         super().__init__()
         self.lifetime = WindowLifetime(self)
         try:
@@ -99,7 +101,6 @@ class ProjectWindow(QMainWindow):
         self.work_indicator = WorkIndicator(self.statusBar(), self.job_queue.activity)
         self.setWindowTitle("cloudet")
         self.resize(1240, 700)
-        self.setStyleSheet(CARD_STYLE + DOCK_SEPARATOR_STYLE)
 
         toolbar = WindowToolbar(self, self.dockset.layouts, self._select_workspace)
         self.ws_group, self.ws_buttons = toolbar.group, toolbar.buttons
@@ -292,6 +293,7 @@ class ProjectWindow(QMainWindow):
 def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     install_qt_message_filter()
+    install_appearance()
     app.setWindowIcon(app_icon())
     projects = ProjectWindows(ProjectWindow)
     projects.start(project_dir, cloud_path=cloud_path)

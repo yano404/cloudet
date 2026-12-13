@@ -5,13 +5,16 @@ from dataclasses import fields, replace
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
+    QCheckBox, QComboBox, QFrame, QLabel,
     QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from math import isclose
 
 from cloudet.data.settings import CloudetSettings
+from cloudet.gui.common.action_row import ActionRow
+from cloudet.gui.common.appearance import MUTED_TEXT_COLOUR
+from cloudet.gui.common.cards import InformationCard
 from cloudet.gui.common.settings_draft import SettingsForm
 from cloudet.gui.mark.detection_form import DetectionForm
 from cloudet.gui.mark.settings_widgets import decimal_spin_box, settings_label
@@ -25,7 +28,7 @@ _SETTINGS_HELP = """
 2. Change Detection only when face extraction needs adjustment.<br>
 3. Press <b>Apply</b> to use and save the changes in this project.
 </p>
-<span style='color: #777;'>Hover a setting for what it controls.</span>
+<span style='color: {muted_colour};'>Hover a setting for what it controls.</span>
 </div>
 """
 
@@ -85,14 +88,9 @@ class MarkSettings:
         self.detection.layout.addRow(label, self.sticker_centre_warning)
 
     def _build_help(self, layout):
-        card = QFrame()
-        card.setObjectName("card")
-        help_layout = QVBoxLayout(card)
-        help_layout.setContentsMargins(10, 8, 10, 8)
-        title = QLabel("HELP")
-        title.setObjectName("sectionTitle")
-        help_layout.addWidget(title)
-        instructions = QLabel(_SETTINGS_HELP)
+        card = InformationCard("HELP", margins=(10, 8, 10, 8))
+        help_layout = card.layout()
+        instructions = QLabel(_SETTINGS_HELP.format(muted_colour=MUTED_TEXT_COLOUR))
         instructions.setWordWrap(True)
         instructions.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         instructions.setMinimumWidth(0)
@@ -114,19 +112,13 @@ class MarkSettings:
         self.detection.layout.addRow(label, self.merge_opening)
 
     def _build_actions(self, layout):
-        row = QHBoxLayout()
         self.restore_btn = QPushButton("Restore defaults")
         self.restore_btn.clicked.connect(lambda: self.page.window().guard(self.restore, workspace="mark"))
-        row.addWidget(self.restore_btn)
         self.apply_btn = QPushButton("Apply")
-        self.apply_btn.setObjectName("primaryBtn")
         self.apply_btn.clicked.connect(lambda: self.page.window().guard(self.apply, workspace="mark"))
-        row.addWidget(self.apply_btn)
         self.settings_dirty_label = QLabel("")
         self.settings_dirty_label.setObjectName("muted")
-        row.addWidget(self.settings_dirty_label)
-        row.addStretch()
-        layout.addLayout(row)
+        layout.addLayout(ActionRow((self.restore_btn, self.apply_btn, self.settings_dirty_label), alignment=Qt.AlignLeft))
 
     def _observe_controls(self):
         self.controls = (*self.detection.controls, self.feature_height, self.sticker_centre_warning, self.merge_opening)

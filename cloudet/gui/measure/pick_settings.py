@@ -4,7 +4,6 @@ from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, 
 
 from cloudet.data.rules import RuleValues
 from cloudet.data.settings import CloudetSettings
-from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.settings_draft import SettingsForm
 
 
@@ -60,7 +59,6 @@ class PickSettings(QWidget):
         self.pending = QLabel()
         layout.addWidget(self.pending)
         layout.addStretch(1)
-        follow_button_colours(self, writes=(self.apply,))
         self.form = SettingsForm(lambda: window.files, self._values, self._show_values, self.apply, self.pending,
                                  editable_controls=(self.defaults, *self.fields.values()))
 

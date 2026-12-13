@@ -4,7 +4,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QFrame,
     QHeaderView,
     QLabel,
     QStyle,
@@ -15,7 +14,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.gui.common.probability_marks import test_colour, test_probability_text
+from cloudet.gui.common.cards import InformationCard
+from cloudet.gui.common.status_marks import probability_mark
 
 __all__ = ["ConeShiftCard"]
 
@@ -35,12 +35,10 @@ class _Number(QTableWidgetItem):
         return self.value < other.value
 
 
-class ConeShiftCard(QFrame):
+class ConeShiftCard(InformationCard):
     def __init__(self):
-        super().__init__()
-        self.setObjectName("card")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
+        super().__init__(margins=(6, 6, 6, 6))
+        layout = self.layout()
         layout.setSpacing(3)
         layout.addWidget(QLabel("<b>CONE SHIFTS</b>"))
         self.summary = QLabel()
@@ -108,8 +106,9 @@ class ConeShiftCard(QFrame):
         for row, estimate in enumerate(estimates.values()):
             p = estimate["p"]
             sigma = estimate["direction_sigma_mm"]
-            status = _Number(p, text=test_probability_text(p))
-            status.setForeground(QBrush(test_colour(rules.test_level(p))))
+            mark = probability_mark(p, rules.test_level(p))
+            status = _Number(p, text=mark.text)
+            status.setForeground(QBrush(mark.colour))
             cells = [QTableWidgetItem(estimate["position"]), _Number(estimate["magnitude_mm"] * 1000),
                      *(_Number(v * 1000, signed=True) for v in estimate["b_mm"]),
                      _Number(None if sigma is None else sigma * 1000), status]

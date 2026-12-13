@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QFrame,
     QGridLayout,
     QHeaderView,
     QHBoxLayout,
@@ -26,10 +25,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.gui.common.appearance import CAUTION_COLOUR, MUTED_TEXT_COLOUR
 from cloudet.gui.register.cone_shifts import ConeShiftCard
 from cloudet.gui.register.overlap_connections import OverlapConnections
 from cloudet.gui.register.observations import summary_lines
-from cloudet.gui.common.probability_marks import test_colour, test_probability_text
+from cloudet.gui.common.cards import InformationCard
+from cloudet.gui.common.notices import Notice
+from cloudet.gui.common.status_marks import probability_mark
 
 __all__ = ["SETTING_BOXES", "SummaryPanel", "single_tests"]
 
@@ -136,10 +138,7 @@ class SummaryPanel:
                                                   "is unchanged (the Measure column of the Solutions tab switches it)")
         lay.addWidget(self.buttons["Save solution…"])
         lay.addWidget(self._build_settings())
-        self.precheck_line = QLabel("")
-        self.precheck_line.setTextFormat(Qt.PlainText)
-        self.precheck_line.setWordWrap(True)
-        self.precheck_line.setStyleSheet("color: #b00020")
+        self.precheck_line = Notice(role="problem")
         self.precheck_line.hide()
         lay.addWidget(self.precheck_line)
         self.connections = OverlapConnections()
@@ -147,15 +146,13 @@ class SummaryPanel:
         self.solution = QLabel("")
         self.solution.setWordWrap(True)
         lay.addWidget(self.solution)
-        self.convergence = QLabel("Converged: NO")
-        self.convergence.setStyleSheet("color: #b00020")
+        self.convergence = Notice("Converged: NO", role="problem")
         lay.addWidget(self.convergence)
         fit = QLabel(objectName="card", wordWrap=True, textFormat=Qt.RichText,
                      textInteractionFlags=Qt.TextSelectableByMouse)
         lay.addWidget(fit)
-        self.findings_card = QFrame(objectName="card")
-        findings_layout = QVBoxLayout(self.findings_card)
-        findings_layout.setContentsMargins(6, 6, 6, 6)
+        self.findings_card = InformationCard(margins=(6, 6, 6, 6))
+        findings_layout = self.findings_card.layout()
         heading = QLabel(wordWrap=True, textFormat=Qt.RichText, textInteractionFlags=Qt.TextSelectableByMouse)
         findings_layout.addWidget(heading)
         self.cards = {"overall_fit": fit, "findings": heading}
@@ -273,7 +270,7 @@ class SummaryPanel:
         name = label.removeprefix("solution ") if doc else "—"
         pending = window.project_state.view.pending
         settings_changed = pending is not None and pending.result.params != window.project_state.view.settings.registration
-        notice = ' · <span style="color:#b45309">Settings changed since this Adjust</span>' if settings_changed else ""
+        notice = f' · <span style="color:{CAUTION_COLOUR}">Settings changed since this Adjust</span>' if settings_changed else ""
         self.solution.setText(f"Solution shown: <b>{escape(name)}</b>{notice}")
         self.solution.setToolTip("<br>".join(map(escape, sol_lines)))
         self.convergence.setVisible(bool(doc and doc.get("converged") is False))
@@ -299,7 +296,7 @@ class SummaryPanel:
             text = f"{len(rows)} of {len(tests)} below p {rules.suspect_p:g} · {strong} below p {rules.strong_p:g}"
             expected = floor(len(tests) * rules.suspect_p + 0.5)
             chance = f"about {expected} expected by chance at p {rules.suspect_p:g}"
-            text += f'<br><span style="color:#666666">{chance}</span>'
+            text += f'<br><span style="color:{MUTED_TEXT_COLOUR}">{chance}</span>'
         else:
             text = "No test values in this solution (an Adjust makes them)."
         self.cards["findings"].setText(f"<b>OBSERVATIONS THAT DISAGREE</b><br>{text}")
@@ -314,12 +311,13 @@ class SummaryPanel:
         self._layout.setStretch(self._layout.count() - 1, int(not rows))
         for i, (kind, what, p, key, _) in enumerate(rows):
             label = {"ICP overlap": "ICP", "photogrammetry": "photo"}.get(kind, kind)
-            for j, value in enumerate((label, what, test_probability_text(p))):
+            mark = probability_mark(p, rules.test_level(p))
+            for j, value in enumerate((label, what, mark.text)):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.UserRole, (kind, key))
                 item.setToolTip(f"p = {p:g}" if j == 2 else value)
                 if j == 2:
-                    item.setForeground(QBrush(test_colour(rules.test_level(p))))
+                    item.setForeground(QBrush(mark.colour))
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.findings.setItem(i, j, item)
 

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.probability_marks import test_colour
+from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.register.observation_rows import TEST_NOTE, load_observation_rows
 from cloudet.register.use_switch import set_note, set_use
 

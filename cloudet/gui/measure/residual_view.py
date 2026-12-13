@@ -7,8 +7,8 @@ from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 from cloudet.core.residual_histogram import residual_histogram
-from cloudet.gui.common.button_colours import follow_button_colours
-from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, REGION_TIP, RegionOverlay, ResidualPlots, region_action_row
+from cloudet.gui.common.action_row import ActionRow
+from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, REGION_TIP, RegionOverlay, ResidualPlots
 
 
 COLOUR_PERCENTILE = 95  # Keep a few extreme residuals from flattening the colour scale.
@@ -40,14 +40,13 @@ class ResidualView(QWidget):
         self.fit_region.clicked.connect(self._request_fit)
         self.clear_region = QPushButton("Clear region")
         self.clear_region.clicked.connect(self.reset_region)
-        controls = region_action_row((self.fit_region, self.clear_region))
+        controls = ActionRow((self.fit_region, self.clear_region), equal=True)
         hint = QLabel("⌘/Ctrl+drag")
         hint.setObjectName("muted")
         hint.setToolTip(REGION_TIP)
         controls.addWidget(hint, 0, 2)
         controls.setColumnStretch(2, 1)
         layout.addLayout(controls)
-        follow_button_colours(self, writes=(self.fit_region,))
         self._editable = False
         self.clear()
 

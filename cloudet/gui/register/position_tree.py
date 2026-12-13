@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QTreeWidgetItem
 
+from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.tree_updates import current_tree_key, rebuild_tree, select_tree_key
 from cloudet.gui.common.widgets import set_visibility_checkbox
@@ -12,7 +13,7 @@ from cloudet.gui.register.observation_rows import short_scan
 from .position_overview import ALL_POSITIONS
 from .position_scene import position_members
 
-ORANGE = QColor("#b45309")
+ORANGE = QColor(CAUTION_COLOUR)
 GREY = QColor(140, 140, 140)
 
 class PositionTree:

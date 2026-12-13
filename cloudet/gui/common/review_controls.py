@@ -5,9 +5,6 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout,
 from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.core.surface_sections import PLANE_STEPS_UM, ZOOMS
 
-CONTROL_TEXT = "QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox { font-size: 11px; }"
-
-
 def _scale_combo(initial):
     combo = QComboBox()
     for scale in ZOOMS:
@@ -87,7 +84,6 @@ class ReviewControls:
         layout.setSpacing(4)
         layout.addStretch(1)
         layout.addSpacing(2)
-        header.setStyleSheet(CONTROL_TEXT)
         form = QFormLayout()
         form.addRow("Height scale", self.k_combo)
         form.addRow(self.planes)
@@ -113,7 +109,6 @@ class ReviewControls:
             button.setToolTip(tip)
             button.clicked.connect(lambda _, a=axis, d=direction: guard(lambda: move(a, d)))
             layout.addWidget(button)
-        header.setStyleSheet(CONTROL_TEXT)
         return header
 
     def dismiss(self, *_):

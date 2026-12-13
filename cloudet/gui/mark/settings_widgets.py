@@ -3,7 +3,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QFrame, QLabel, QSpinBox, QVBoxLayout
 
-from cloudet.gui.common.widgets import make_collapsible_card
+from cloudet.gui.common.cards import make_collapsible_card
 
 
 def setting_tip(

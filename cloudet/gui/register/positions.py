@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QAbstractItemView, QGridLayout, QLabel, QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget
 
+from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.gui.register.observation_rows import sticker_pairs
 from cloudet.gui.register.overlap_rows import overlap_rows
@@ -70,20 +71,17 @@ class Positions:
                                     "unchanged are reused); the overlaps left out stay out")
         self.compute_btn.clicked.connect(lambda: self.window.guard(self.compute))
         lay.addWidget(self.compute_btn)
-        positions = QGridLayout()
         self.position_buttons = []
-        for col, (text, action) in enumerate((("New position…", self.edits.new_position),
-                                              ("Move to position…", self.edits.move_selected))):
+        for text, action in (("New position…", self.edits.new_position),
+                             ("Move to position…", self.edits.move_selected)):
             button = QPushButton(text)
             button.clicked.connect(lambda _=False, fn=action: self.window.guard(fn))
             button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
-            positions.addWidget(button, 0, col)
             self.position_buttons.append(button)
-            positions.setColumnStretch(col, 1)
             if action == self.edits.move_selected:
                 self.move_button = button
                 button.setEnabled(False)
-        lay.addLayout(positions)
+        lay.addLayout(ActionRow(self.position_buttons, equal=True))
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
         self.summary.setMinimumHeight(self.summary.fontMetrics().height())

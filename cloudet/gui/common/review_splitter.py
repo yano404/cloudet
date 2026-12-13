@@ -2,7 +2,7 @@
 
 from PySide6.QtWidgets import QSplitter
 
-from cloudet.gui.common.widgets import SEPARATOR_PX, SPLITTER_STYLE
+from cloudet.gui.common.appearance import SEPARATOR_PX
 
 
 class ReviewSplitter(QSplitter):
@@ -16,7 +16,7 @@ class ReviewSplitter(QSplitter):
         super().__init__(orientation)
         self.setHandleWidth(SEPARATOR_PX)
         self.setChildrenCollapsible(False)
-        self.setStyleSheet(SPLITTER_STYLE)
+        self.setObjectName("reviewSplitter")
         if linked:
             self.splitterMoved.connect(lambda *_: self._sync())
 

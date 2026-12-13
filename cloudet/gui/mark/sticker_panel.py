@@ -1,13 +1,11 @@
 """Display, measure and export the project's sticker observations."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit, QVBoxLayout
 
 from cloudet.data.markers import STICKER_CLASS, ChangedMeanwhile
-from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
-from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.mark.sticker_export import ExportPreviewChanged, StickerExportOptions
 from cloudet.data.sticker_export_status import pending_export_message
 from cloudet.mark.sticker_table import build_sticker_panel_rows, sticker_table
@@ -66,7 +64,6 @@ class StickerPanel:
             show_warnings=lambda: page.window().guard(self._show_warnings, workspace="mark"),
             scan_filter_changed=self._filter_marker_scan,
         )
-        dock.setStyleSheet(UI_STYLE)
         dock.setMinimumWidth(340)
         controls = StickerControls(dock, actions)
         self.table, self.summary, self.warnings_button = controls.table, controls.summary, controls.warnings
@@ -316,8 +313,4 @@ class StickerPanel:
         return self.page.sticker_recording.preview(self.scans.project_scan_ids(), options)
 
     def _run_dialog(self, dlg) -> int:
-        writes = ()
-        if dlg.windowTitle() in ("Export stickers", "Review sticker name changes"):
-            writes = tuple(b for b in dlg.findChildren(QPushButton) if b.text() == "Save")
-        follow_button_colours(dlg, writes=writes)
         return self.page.window().dialogs.run(dlg)

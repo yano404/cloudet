@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.gui.common.appearance import CAUTION_COLOUR, PROBLEM_COLOUR
 from cloudet.data.files import project_writer
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.solutions import load_solutions
@@ -40,7 +41,7 @@ from cloudet.register.solution_comparison import left_out_text, uses_text
 
 __all__ = ["SolutionsTab"]
 
-ORANGE, GREY, RED = QColor("#b45309"), QColor(130, 130, 130), QColor("#b00020")
+ORANGE, GREY, RED = QColor(CAUTION_COLOUR), QColor(130, 130, 130), QColor(PROBLEM_COLOUR)
 HEADERS = ("Measure", "solution", "cones", "stickers", "ICP", "photo", "cone\nshift", "frame")
 NAME = 1  # the name's column
 NAME_WIDTH = 100
@@ -286,7 +287,7 @@ class SolutionsTab:
         stale, changed = solution_catalogue.solution_stale(root, sol) if sol is not None else (False, [])
         stale, changed = self._position_staleness(doc, stale, changed)
         if stale:
-            text += ("<br><span style='color:#b45309'>Inputs changed since this solution was made: "
+            text += (f"<br><span style='color:{CAUTION_COLOUR}'>Inputs changed since this solution was made: "
                      f"{escape(', '.join(changed))}.</span><br>"
                      "To use the current inputs, run Pre-check, then Adjust. This makes a new solution and keeps this one.")
         elif sol is None or sol.extra.get("inputs_unknown"):

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.common.widgets import UI_STYLE, make_collapsible_card
+from cloudet.gui.common.cards import make_collapsible_card
 from cloudet.gui.mark.cloud_access import CloudAccess
 from cloudet.gui.mark.constants import DEPTH_TIP
 from cloudet.gui.mark.plane_tree import PlaneTree
@@ -45,7 +45,6 @@ class Browser:
         tabs.addTab(self._build_planes_tab(), "Planes")
         tabs.addTab(settings_widget, "Settings")
         dock = self.page.window().dockset.add("mark_browser", tabs)
-        dock.setStyleSheet(UI_STYLE)
         dock.setMinimumWidth(380)
         return dock
 
@@ -91,7 +90,6 @@ class Browser:
         hint.setWordWrap(True)
         bar_lay.addWidget(hint, stretch=1)
         add_scans_button = QPushButton("Add scans")
-        add_scans_button.setObjectName("secondaryBtn")
         add_scans_button.setToolTip(
             "Add point clouds (PLY) as scans. Files are referenced, not copied."
         )
@@ -202,10 +200,7 @@ class Browser:
     def _build_depth_card(self, layout: QVBoxLayout) -> None:
         """DEPTH: stepping a pick nearer / farther on the view ray."""
         pick_badge = QLabel(" P  PICK ")
-        pick_badge.setStyleSheet(
-            "border: 1px solid palette(mid); border-radius: 4px; "
-            "font-size: 10px; font-weight: 600;"
-        )
+        pick_badge.setObjectName("keyBadge")
         pick_badge.setToolTip("Hover the 3D view and press P")
         depth_card, depth_box = make_collapsible_card(
             "DEPTH", header_extra=pick_badge
@@ -285,7 +280,6 @@ class Browser:
         toolbar = QGridLayout()
         toolbar.setHorizontalSpacing(6)
         self.fit_btn = QPushButton("Fit")
-        self.fit_btn.setObjectName("primaryBtn")
         self.fit_btn.setToolTip(
             "Fit a plane to the active plane (key F). Needed when Auto-fit after pick is off, "
             "or to re-fit after changing settings."
@@ -293,22 +287,18 @@ class Browser:
         self.fit_btn.clicked.connect(lambda: self.page.window().guard(self.plane_actions.fit_active_plane, workspace="mark"))
         toolbar.addWidget(self.fit_btn, 0, 0)
         self.fit_all_btn = QPushButton("Fit All")
-        self.fit_all_btn.setObjectName("secondaryBtn")
         self.fit_all_btn.setToolTip("Fit every plane (e.g. after changing fit settings).")
         self.fit_all_btn.clicked.connect(lambda: self.page.window().guard(self.plane_actions.fit_all, workspace="mark"))
         toolbar.addWidget(self.fit_all_btn, 0, 1)
         self.merge_btn = QPushButton("Merge")
-        self.merge_btn.setObjectName("secondaryBtn")
         self.merge_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.edits.merge_selected, workspace="mark"))
         toolbar.addWidget(self.merge_btn, 0, 2)
         self.delete_btn = QPushButton("Delete")
-        self.delete_btn.setObjectName("dangerBtn")
         self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.edits.delete_active_selection, workspace="mark"))
         toolbar.addWidget(self.delete_btn, 0, 3)
         layout.addLayout(toolbar)
         layout.addWidget(self.page.merge_preview.label)
         self.save_all_btn = QPushButton("Save All")
-        self.save_all_btn.setObjectName("primaryBtn")
         self.save_all_btn.setToolTip(
             "Save planes for every scan with unsaved changes (Ctrl+S). "
             "In a multi-scan project, visited scans kept in the session are "

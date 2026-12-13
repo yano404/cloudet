@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.scan_row import set_scan_dot
-from cloudet.gui.common.probability_marks import test_colour
+from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.common.tree_updates import (
     append_tree_row, current_tree_key, rebuild_tree, reveal_tree_key,
 )

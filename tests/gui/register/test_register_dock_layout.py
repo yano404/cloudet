@@ -28,7 +28,6 @@ def test_panes_are_configured_as_docks(visible_register):
         assert dock.windowTitle()
         assert dock.features() & QDockWidget.DockWidgetClosable
         assert dock.features() & QDockWidget.DockWidgetFloatable
-    assert "QMainWindow::separator { width: 7px" in window.styleSheet() and "separator:hover" in window.styleSheet()
     assert all(window.view_controls.actions[name].isEnabled() for name in docks)
     assert window.view_controls.reset_action.text() == "Reset Workspace Layout"
 
