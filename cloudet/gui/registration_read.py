@@ -6,8 +6,8 @@ from zipfile import BadZipFile
 import numpy as np
 
 from cloudet.data.files import FileVersion, project_reader
-from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot
-from cloudet.data.registration_files import covariance_path, load_registration
+from cloudet.data.pose_files import active_adjustment_id, centre_sigmas, read_pose_snapshot
+from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, load_registration, transforms_path
 
 
 _RECORD_ERRORS = (OSError, ValueError, KeyError, TypeError, BadZipFile)
@@ -19,6 +19,7 @@ class CovarianceRead:
 
     version: tuple | None = None
     error: Exception | None = None
+    sigmas: dict[str, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -40,17 +41,20 @@ def read_registration_view(root, scans, previous_covariance):
             identity = active_adjustment_id(root, document, scans)
             matrices = (document or {}).get("transforms") or {}
             transforms = {scan: np.asarray(matrix, float) for scan, matrix in matrices.items()}
-            covariance = _read_covariance(root, document, identity, previous_covariance)
+            covariance = read_registration_covariance(root, document, previous_covariance)
     except _RECORD_ERRORS as error:
         return RegistrationRead(error=error)
     return RegistrationRead(document, identity, transforms, covariance)
 
-def _read_covariance(root, document, identity, previous):
+
+def read_registration_covariance(root, document, previous, *, name=ACTIVE_SOLUTION):
+    """Read centre uncertainties and cache them for one version of the pose records."""
     if not document or document.get("converged") is False:
         return None
-    path = covariance_path(root)
+    path = covariance_path(root, name)
     try:
-        revision = identity, FileVersion.from_stat(path.stat())
+        revision = (path, document.get("adjustment_id"), FileVersion.from_stat(path.stat()),
+                    FileVersion.from_stat(transforms_path(root, name).stat()))
     except FileNotFoundError:
         return None
     except OSError as error:
@@ -58,7 +62,9 @@ def _read_covariance(root, document, identity, previous):
     if previous is not None and previous.version == revision:
         return previous
     try:
-        read_pose_snapshot(root)
+        snapshot = read_pose_snapshot(root, name)
+        if not snapshot.matches(document):
+            raise ValueError("the solution changed while reading its covariance")
+        return CovarianceRead(revision, sigmas=centre_sigmas(snapshot))
     except _RECORD_ERRORS as error:
         return CovarianceRead(revision, error)
-    return CovarianceRead(revision)

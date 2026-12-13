@@ -69,6 +69,15 @@ def test_relative_pose_covariance_rotates_with_datum(adjustments_in_each_frame):
         np.testing.assert_allclose(photo_covariance, scan_covariance, rtol=1e-4, atol=1e-5 * np.trace(scan_covariance))
 
 
+def test_centre_uncertainty_uses_the_registered_point(adjustments_in_each_frame):
+    for result in adjustments_in_each_frame:
+        for scan in result.scan_columns:
+            diagnostics = result.scans[scan]
+            covariance = result.point_covariance(scan, diagnostics.center)
+            sigma = np.sqrt(np.linalg.eigvalsh(covariance)[-1])
+            assert diagnostics.translation_std_max_mm == pytest.approx(sigma, rel=1e-8)
+
+
 def test_fit_by_observation_class_is_independent_of_datum(adjustments_in_each_frame):
     by_scan, by_photo = adjustments_in_each_frame
     for kind, result in by_scan.classes.items():

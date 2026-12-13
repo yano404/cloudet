@@ -12,6 +12,8 @@ from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
 from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, transforms_path
+from cloudet.data.files import project_reader
+from cloudet.data.pose_files import with_centre_sigmas
 from cloudet.data.position_migration import load_position_catalog
 from cloudet.data.project_updates import InterruptedProjectUpdate
 from cloudet.data.references import load_references
@@ -26,7 +28,7 @@ from cloudet.register.tables import with_exact
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
-from cloudet.gui.registration_read import read_registration_view
+from cloudet.gui.registration_read import read_registration_covariance, read_registration_view
 
 
 class ProjectFiles:
@@ -39,6 +41,7 @@ class ProjectFiles:
         self._display_records = {}
         self._read_problems = {}
         self._covariance = None
+        self._selected_covariance = None
 
     def open_project(self, project_dir) -> bool:
         """Read or recover the project before publishing the open document."""
@@ -168,13 +171,21 @@ class ProjectFiles:
         root, selected = self.state.view.root, self.state.view.solution
         if selected:
             try:
-                document = solution_doc(root, selected)
+                with project_reader(root):
+                    document = solution_doc(root, selected)
+                    self._selected_covariance = read_registration_covariance(
+                        root, document, self._selected_covariance, name=selected,
+                    )
+                if self._selected_covariance is not None and self._selected_covariance.sigmas:
+                    document = with_centre_sigmas(document, self._selected_covariance.sigmas)
                 name = solution_label(selected, solution_names(root))
                 return with_exact(document, load_leave_one_out(root, document)), f"solution {name}"
             except (OSError, ValueError) as error:
                 self.window.status(f"solution {selected} cannot be shown ({error}): the one in use is shown", workspace="register")
                 self.state.update(solution=None)
         document = self.state.view.registration
+        if self._covariance is not None and self._covariance.sigmas:
+            document = with_centre_sigmas(document, self._covariance.sigmas)
         return with_exact(document, load_leave_one_out(root, document)), f"solution {self.active_solution_name()}"
 
     def select_solution(self, sid: str | None) -> None:

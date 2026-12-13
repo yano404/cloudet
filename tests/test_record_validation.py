@@ -118,6 +118,38 @@ def test_covariance_must_be_positive_semidefinite():
         validate_covariance(np.array([[1.0, 2.0], [2.0, 1.0]]), "test covariance")
 
 
+@pytest.fixture
+def asymmetric_covariance_archive(tmp_path):
+    from cloudet.data.registration_files import covariance_path
+
+    store_payload(transforms_path(tmp_path), TRANSFORMS, {"transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
+
+    def write(asymmetry):
+        covariance = np.eye(6)
+        covariance[0, 1] = asymmetry
+        np.savez(covariance_path(tmp_path), covariance=covariance, origin=np.zeros(3),
+                 scan_ids=np.array(["scan"]), scan_columns=np.zeros(1, dtype=int))
+        return tmp_path
+
+    return write
+
+
+def test_covariance_roundoff_is_symmetrized(asymmetric_covariance_archive):
+    from cloudet.data.pose_files import read_pose_snapshot
+
+    root = asymmetric_covariance_archive(1.67e-9)
+    covariance = read_pose_snapshot(root).pose.covariance
+    assert covariance[0, 1] == covariance[1, 0] == 1.67e-9 / 2
+
+
+def test_covariance_larger_asymmetry_is_refused(asymmetric_covariance_archive):
+    from cloudet.data.pose_files import read_pose_snapshot
+
+    root = asymmetric_covariance_archive(1e-3)
+    with pytest.raises(ValueError, match="expected a symmetric covariance matrix"):
+        read_pose_snapshot(root)
+
+
 def test_covariance_columns_cannot_join_distinct_positions(tmp_path):
     from cloudet.data.pose_files import read_pose_snapshot
     from cloudet.data.registration_files import covariance_path

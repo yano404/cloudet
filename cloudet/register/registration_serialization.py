@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 import numpy as np
+from cloudet.core.pose_uncertainty import symmetric_covariance
 from cloudet.data.files import publish_generation
 from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.registration_files import (
@@ -114,7 +115,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
     tmp = cov.with_name(cov.name + ".tmp.npz")
     np.savez(
         tmp,
-        covariance=a.covariance,
+        covariance=symmetric_covariance(a.covariance),
         origin=a.origin,
         scan_ids=np.array(list(a.scan_columns), dtype=str),
         scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
@@ -124,7 +125,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         # the photogrammetry points' covariance with the unknowns (rows as covariance) and as weighted
         photo_cross=a.photo_cross,
         photo_names=np.array(list(a.photo_names), dtype=str),
-        photo_covariance=a.photo_covariance,
+        photo_covariance=symmetric_covariance(a.photo_covariance),
     )
     publish_generation(((tmp, cov),))
     perfect_path = perfect_photogrammetry_path(root, name)
@@ -133,7 +134,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
         perfect_path.unlink(missing_ok=True)  # it would belong to an earlier registration
     else:
         tmp = perfect_path.with_name(perfect_path.name + ".tmp.npz")
-        np.savez(tmp, covariance=perfect, origin=a.origin,
+        np.savez(tmp, covariance=symmetric_covariance(perfect), origin=a.origin,
                  scan_ids=np.array(list(a.scan_columns), dtype=str),
                  scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
                  adjustment_id=np.array(doc["adjustment_id"]))

@@ -7,7 +7,8 @@ import numpy as np
 from cloudet.data.constants import STRONG_P, SUSPECT_P
 from cloudet.data.photo_matches import Similarity
 from cloudet.register import adjustment_observations as obs_mod
-from cloudet.core.se3 import transform_point, skew
+from cloudet.core.pose_uncertainty import point_covariance
+from cloudet.core.se3 import transform_point
 
 
 @dataclass(frozen=True)
@@ -257,7 +258,5 @@ class Adjustment:
         """
         if scan not in self.scan_columns:
             return np.zeros((3, 3))
-        T = self.transforms[scan]
-        y = transform_point(T, np.asarray(xyz, dtype=np.float64))
-        J = np.hstack([-skew(y - self.origin), np.eye(3)])
-        return J @ self.scan_covariance(scan) @ J.T
+        point_world = transform_point(self.transforms[scan], np.asarray(xyz, dtype=np.float64))
+        return point_covariance(self.scan_covariance(scan), point_world, self.origin)

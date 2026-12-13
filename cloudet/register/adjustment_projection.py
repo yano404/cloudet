@@ -4,7 +4,8 @@ from dataclasses import replace
 
 import numpy as np
 
-from cloudet.core.se3 import inverse_transform, pose_from_shifted_frames, skew, so3_log, transform_point
+from cloudet.core.pose_uncertainty import largest_point_sigma
+from cloudet.core.se3 import inverse_transform, pose_from_shifted_frames, so3_log, transform_point
 from cloudet.register import adjustment_observations as obs_mod
 from cloudet.register.adjustment_diagnostics import Adjustment, ScanDiagnostics
 from cloudet.register.adjustment_problem import AdjustmentProblem
@@ -149,23 +150,22 @@ def _turned_rows(X, Rg, scan_col, marker_col):
     return A @ X
 
 
-def _scan_diagnostics(s, Ts, centre, o, scan_col, Ninv, fixed: bool, hops: int) -> ScanDiagnostics:
-    """How far scan ``s`` moved at its centre, and its weakest translation and rotation (1σ)."""
-    c = o if centre is None else centre
-    disp = transform_point(Ts, c) - c  # the photogrammetry frame: in the solving frame (without the move)
-    rot = float(np.linalg.norm(so3_log(Ts[:3, :3])))
-    t_std, t_dir, r_std = 0.0, np.zeros(3), 0.0
-    if s in scan_col:
-        k = scan_col[s]
-        A = np.eye(6)
-        A[3:, :3] = -skew(c - o)
-        Qc = A @ Ninv[k : k + 6, k : k + 6] @ A.T  # the twist about the scan's centre
-        wt, vt = np.linalg.eigh(Qc[3:, 3:])
-        wr = np.linalg.eigvalsh(Qc[:3, :3])
-        t_std, t_dir, r_std = float(np.sqrt(max(wt[-1], 0.0))), vt[:, -1], float(np.sqrt(max(wr[-1], 0.0)))
-    return ScanDiagnostics(scan=s, fixed=fixed, hops=hops, center=np.asarray(c, dtype=np.float64),
-                           displacement=disp, rotation_rad=rot, translation_std_max_mm=t_std,
-                           translation_weak_direction=t_dir, rotation_std_max_rad=r_std)
+def _scan_diagnostics(scan, transform, centre, origin, scan_columns, covariance, fixed: bool, hops: int) -> ScanDiagnostics:
+    """Summarize how far the scan moved and its weakest directions at the centre."""
+    centre = np.asarray(origin if centre is None else centre, dtype=np.float64)
+    placed_centre = transform_point(transform, centre)
+    rotation = float(np.linalg.norm(so3_log(transform[:3, :3])))
+    translation_sigma, direction, rotation_sigma = 0.0, np.zeros(3), 0.0
+    if scan in scan_columns:
+        column = scan_columns[scan]
+        block = covariance[column : column + 6, column : column + 6]
+        translation_sigma, direction = largest_point_sigma(block, placed_centre, origin)
+        rotation_variances = np.linalg.eigvalsh(block[:3, :3])
+        rotation_sigma = float(np.sqrt(max(rotation_variances[-1], 0.0)))
+    return ScanDiagnostics(scan=scan, fixed=fixed, hops=hops, center=centre,
+                           displacement=placed_centre - centre, rotation_rad=rotation,
+                           translation_std_max_mm=translation_sigma, translation_weak_direction=direction,
+                           rotation_std_max_rad=rotation_sigma)
 
 
 def _turned_covariance(Ninv, Rg, scan_col, marker_col):

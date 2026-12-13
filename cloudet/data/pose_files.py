@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.core.pose_uncertainty import PoseCovariance
+from cloudet.core.pose_uncertainty import PoseCovariance, largest_point_sigma, scan_block, symmetric_covariance
+from cloudet.core.se3 import transform_point
 from cloudet.data.files import file_digest_if_readable, read_bytes
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
@@ -37,7 +38,7 @@ class PoseSnapshot:
 
 
 # Roundoff in a correlation matrix reconstructed from the normal equations.
-_CORRELATION_SYMMETRY_TOLERANCE = 1e-9
+_CORRELATION_SYMMETRY_TOLERANCE = 1e-6
 
 
 def validate_covariance(value, source: str) -> np.ndarray:
@@ -61,13 +62,13 @@ def validate_covariance(value, source: str) -> np.ndarray:
     if not np.all(np.isfinite(correlations)) or not np.allclose(
             correlations, correlations.T, rtol=0, atol=_CORRELATION_SYMMETRY_TOLERANCE):
         raise CalculationRefused(f"{source}: expected a symmetric covariance matrix")
-    symmetric = (correlations + correlations.T) * 0.5
+    symmetric = symmetric_covariance(correlations)
     tolerance = np.finfo(float).eps * len(symmetric)
     try:
         np.linalg.cholesky(symmetric + np.eye(len(symmetric)) * tolerance)
     except np.linalg.LinAlgError as error:
         raise CalculationRefused(f"{source}: covariance is not positive semidefinite") from error
-    return covariance
+    return symmetric_covariance(covariance)
 
 
 def _scan_columns(registration: dict, ids, columns, size: int, source: str) -> dict[str, int]:
@@ -127,7 +128,7 @@ def _photo_covariance(archive, pose: PoseCovariance):
             or cross.dtype.kind not in "fiu" or covariance.dtype.kind not in "fiu"
             or not np.all(np.isfinite(cross)) or not np.all(np.isfinite(covariance))):
         raise CalculationRefused("covariance.npz: invalid photogrammetry covariance")
-    validate_covariance(covariance, "photogrammetry point covariance")
+    covariance = validate_covariance(covariance, "photogrammetry point covariance")
     return tuple(map(str, names)), cross, covariance
 
 
@@ -149,6 +150,32 @@ def read_pose_snapshot(root: str | Path, name: str = ACTIVE_SOLUTION) -> PoseSna
 def load_pose_covariance(root: str | Path) -> PoseCovariance:
     """Return the covariance and transforms of the registration in use."""
     return read_pose_snapshot(root).pose
+
+
+def centre_sigmas(snapshot: PoseSnapshot) -> dict[str, float]:
+    """Calculate position uncertainties at the saved centres, in millimetres."""
+    pose = snapshot.pose
+    sigmas = {}
+    for scan, details in snapshot.registration.get("scans", {}).items():
+        if scan not in pose.scan_columns:
+            continue
+        centre = details.get("center")
+        if not isinstance(centre, (list, tuple)) or len(centre) != 3:
+            continue
+        if not all(type(coordinate) in (float, int) for coordinate in centre) or not np.isfinite(centre).all():
+            continue
+        placed_centre = transform_point(pose.transforms[scan], centre)
+        sigmas[scan], _ = largest_point_sigma(scan_block(pose, scan, scan), placed_centre, pose.origin)
+    return sigmas
+
+
+def with_centre_sigmas(document: dict | None, sigmas: dict[str, float]) -> dict | None:
+    """Use recomputed centre uncertainties without changing the saved document."""
+    if document is None or not sigmas:
+        return document
+    scans = {scan: {**details, "translation_std_max_mm": sigmas[scan]} if scan in sigmas else details
+             for scan, details in document["scans"].items()}
+    return {**document, "scans": scans}
 
 
 def lone_scan(root: str | Path, scans=None) -> str | None:

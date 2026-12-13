@@ -33,10 +33,13 @@ __all__ = [
     "PoseCovariance",
     "RegisteredPlane",
     "gap_pose_variance",
+    "largest_point_sigma",
     "plane_fit_variance",
     "plane_pair_gap",
+    "point_covariance",
     "register_plane",
     "scan_block",
+    "symmetric_covariance",
     "twist_jacobian_point",
 ]
 
@@ -142,6 +145,24 @@ def twist_jacobian_point(point_world, origin) -> np.ndarray:
     y = np.asarray(point_world, dtype=np.float64).reshape(3)
     o = np.asarray(origin, dtype=np.float64).reshape(3)
     return np.hstack([-skew(y - o), np.eye(3)])
+
+
+def symmetric_covariance(covariance: np.ndarray) -> np.ndarray:
+    """Average the two estimates of each covariance entry."""
+    return 0.5 * covariance + 0.5 * covariance.T
+
+
+def point_covariance(twist_covariance, point_world, origin) -> np.ndarray:
+    """Propagate a scan twist covariance to a point in the same frame."""
+    jacobian = twist_jacobian_point(point_world, origin)
+    return jacobian @ twist_covariance @ jacobian.T
+
+
+def largest_point_sigma(twist_covariance, point_world, origin) -> tuple[float, np.ndarray]:
+    """Return the largest position standard deviation and its direction."""
+    covariance = point_covariance(twist_covariance, point_world, origin)
+    variances, directions = np.linalg.eigh(symmetric_covariance(covariance))
+    return float(np.sqrt(max(variances[-1], 0.0))), directions[:, -1]
 
 
 def scan_block(

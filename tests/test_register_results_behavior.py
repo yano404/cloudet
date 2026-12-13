@@ -276,6 +276,22 @@ def test_selecting_saved_solution_changes_registration_panel(saved_solutions):
     assert "Cones alone" in window.register_panes.summary.solution.text()
 
 
+def test_saved_solution_displays_centre_uncertainty_from_covariance(saved_solutions):
+    window, cones, _ = saved_solutions
+    root = window.project_state.view.root
+    doc = load_registration(root, cones)
+    doc["scans"]["b"]["translation_std_max_mm"] = 123.0
+    path = transforms_path(root, cones)
+    store_payload(path, TRANSFORMS, doc, root=root)
+    saved = path.read_bytes()
+    tree = window.register_panes.solutions_tab.tree
+    tree.setCurrentItem(tree_row(tree, cones))
+
+    displayed, _ = window.files.shown_doc()
+    assert 0 < displayed["scans"]["b"]["translation_std_max_mm"] < 1
+    assert path.read_bytes() == saved
+
+
 def start_comparison(saved_solutions):
     """Choose two saved solutions and press the Compare action on their card."""
     window, first, second = saved_solutions
