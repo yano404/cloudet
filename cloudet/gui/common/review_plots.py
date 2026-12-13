@@ -13,6 +13,8 @@ from .review_splitter import ReviewSplitter
 
 SECTION_DRAWN = 20_000  # Maximum scatter points per scan in a section.
 MAP_SHARE = (2, 1)  # Map size relative to a section on each axis.
+STRIP_SECTION_HEIGHT_PX = 66  # Keep both sections visible in a shallow dock.
+STRIP_AXIS_HEIGHT_PX = 24  # Leave space for tick labels and the section itself.
 
 
 def _swatch(colour: str) -> QIcon:
@@ -38,9 +40,10 @@ def _thin_ticks(plot, px: float = 46.0) -> None:
 class ReviewPlots:
     """Render the local face in linked Qt plots."""
 
-    def __init__(self, data, colour, click, choose, actions=None):
+    def __init__(self, data, colour, click, choose, actions=None, *, strip=False):
         self.data = data
         self.colour = colour
+        self.strip = strip
         self.map_drawn = ()
         self._proj_bar = None
         self._section_marks = {}
@@ -86,6 +89,25 @@ class ReviewPlots:
         if actions is not None:
             self.legend_list.setContextMenuPolicy(Qt.CustomContextMenu)
             self.legend_list.customContextMenuRequested.connect(lambda pos: self._legend_menu(pos, actions))
+        self.widget = self._strip() if strip else self._grid()
+
+    def _strip(self):
+        self.proj_plot.setLabel("bottom", "u (mm)")
+        self.proj_plot.setLabel("left", "v (mm)")
+        sections = ReviewSplitter(Qt.Vertical)
+        for plot, direction in ((self.section_plot, "u"), (self.vsection_plot, "v")):
+            plot.setMinimumHeight(STRIP_SECTION_HEIGHT_PX)
+            plot.getAxis("bottom").setHeight(STRIP_AXIS_HEIGHT_PX)
+            plot.getViewBox().disableAutoRange(pg.ViewBox.XAxis)
+            plot.setTitle(f"section {direction}", size="9pt")
+            sections.addWidget(plot)
+        strip = ReviewSplitter(Qt.Horizontal)
+        for index, (plot, share) in enumerate(((self.legend_list, 1), (self.proj_plot, 2), (sections, 3))):
+            strip.addWidget(plot)
+            strip.setStretchFactor(index, share)
+        return strip
+
+    def _grid(self):
         self.map_split_top = ReviewSplitter(Qt.Horizontal, linked=True)
         self.map_split_top.addWidget(self.proj_plot)
         self.map_split_top.addWidget(self.vsection_plot)
@@ -100,7 +122,7 @@ class ReviewPlots:
         for sp in (self.map_split_top, self.map_split_bottom, self.map_split_v):
             sp.setStretchFactor(0, MAP_SHARE[0])
             sp.setStretchFactor(1, MAP_SHARE[1])
-        self.widget = self.map_split_v
+        return self.map_split_v
 
     def _legend_menu(self, position, actions):
         item = self.legend_list.itemAt(position)
@@ -235,7 +257,10 @@ class ReviewPlots:
         """The horizontal section's u and the vertical one's v: the projection's."""
         (x0, x1), (y0, y1) = self.proj_plot.getViewBox().viewRange()
         self.section_plot.setXRange(x0, x1, padding=0)
-        self.vsection_plot.setYRange(y0, y1, padding=0)
+        if self.strip:
+            self.vsection_plot.setXRange(y0, y1, padding=0)
+        else:
+            self.vsection_plot.setYRange(y0, y1, padding=0)
 
     def draw_sections(self) -> None:
         """Both sections: every scan's points within ±band of the cross's lines, against their height
@@ -256,6 +281,7 @@ class ReviewPlots:
             plot.setTitle("")
             return
         row = along == "u"
+        horizontal = row or self.strip
         for source in self.data.drawn_sources():
             ss, hh = sec.points.get(source.key, (np.zeros(0), np.zeros(0)))
             if not len(ss):
@@ -264,12 +290,15 @@ class ReviewPlots:
             c = pg.mkColor(self.colour(source.key))
             dots = pg.mkColor(self.colour(source.key))
             dots.setAlpha(70)
-            x, y = (ss[k], hh[k]) if row else (hh[k], ss[k])
+            x, y = (ss[k], hh[k]) if horizontal else (hh[k], ss[k])
             plot.addItem(pg.ScatterPlotItem(x, y, size=2.5, pen=None, brush=dots, pxMode=True))
             gs, gm = sec.smooth[source.key]
-            plot.plot(*((gs, gm) if row else (gm, gs)), pen=pg.mkPen(c, width=2.5), connect="finite")
+            plot.plot(*((gs, gm) if horizontal else (gm, gs)), pen=pg.mkPen(c, width=2.5), connect="finite")
         labels = self.data.surface.labels
-        if row:
+        if self.strip:
+            opposite = "v" if row else "u"
+            plot.setTitle(f"section {along} · {opposite} = {sec.at_mm:.0f} mm", size="8pt")
+        elif row:
             plot.setTitle(f"line v = {sec.at_mm:.0f} mm", size="8pt")  # short: a title sets the plot's least width
         else:
             plot.setTitle("")  # its top in line with the projection's
@@ -279,8 +308,8 @@ class ReviewPlots:
                         f"line ({'v' if row else 'u'} = {sec.at_mm:.0f} mm), {labels.reference_height}; "
                         f"the lines: each scan's moving median over {sec.smooth_mm:g} mm.")
         hr = height_range(sec)  # a few stray points do not squash the rest
-        if row:
-            plot.setLabel("left", f"{labels.units} ↑ {labels.positive_direction}")
+        if horizontal:
+            plot.setLabel("left", labels.units if self.strip else f"{labels.units} ↑ {labels.positive_direction}")
             if hr is not None:
                 plot.setYRange(*hr, padding=0)
         elif hr is not None:
@@ -301,19 +330,23 @@ class ReviewPlots:
         legend = surface.legend
         bold = QFont(lst.font())
         bold.setBold(True)
-        head = QListWidgetItem(legend.title)
-        head.setFlags(Qt.ItemIsEnabled)
-        head.setForeground(QColor("#333333"))
-        head.setToolTip(legend.detail)
-        lst.addItem(head)
+        lst.setToolTip(legend.detail)
+        if not self.strip:
+            head = QListWidgetItem(legend.title)
+            head.setFlags(Qt.ItemIsEnabled)
+            head.setForeground(QColor("#333333"))
+            head.setToolTip(legend.detail)
+            lst.addItem(head)
         for entry in legend.entries:
             pairs = f"\n    {entry.pairs} {surface.labels.units}" if entry.pairs else ""
-            text = f"{entry.label or entry.key}  {entry.short}{pairs}"
+            label = entry.label or entry.key
+            text = label if self.strip else f"{label}  {entry.short}{pairs}"
             item = QListWidgetItem(_swatch(self.colour(entry.key)), text)
             item.setData(Qt.UserRole, entry.key)
             selected = entry.key == self.data.focus
-            item.setToolTip(entry.detail + ("\nClick again: every scan alike." if selected else
-                                            "\nClick: draw it strong (the others faint) and its gaps on the 2D map."))
+            detail = f"{entry.short}{pairs}\n{entry.detail}" if self.strip else entry.detail
+            item.setToolTip(detail + ("\nClick again: every scan alike." if selected else
+                                      "\nClick: draw it strong (the others faint) and its gaps on the 2D map."))
             if entry.warn:
                 item.setForeground(QColor("#b45309"))
             if selected:

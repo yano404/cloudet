@@ -17,13 +17,14 @@ class PickSettings(QWidget):
         self.changed = changed
         layout = QVBoxLayout(self)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self.fields = {}
         for name, label, suffix, upper in (
             ("pick_same_face_mm", "Same face within", " mm", 999.),
             ("pick_angle_mrad", "Same angle within", " mrad", 999.),
             ("inspect_scan_offset_mm", "Inspect a scan if its difference exceeds", " mm", 999.),
             ("inspect_scan_p", "and its probability is below", "", 1.),
-            ("inspect_scan_faces", "Open Register when a scan is off on at least", " faces", 999),
+            ("inspect_scan_faces", "Group a scan's findings at", " faces", 999),
             ("inspect_patch_fraction", "Inspect a patch if its fraction exceeds", "", 1.),
             ("inspect_patch_height_mm", "and its height exceeds", " mm", 999.),
             ("inspect_opening_mm", "Split if opening − 2σ exceeds", " mm", 999.),
@@ -42,7 +43,10 @@ class PickSettings(QWidget):
             value.setToolTip(tip)
             value.valueChanged.connect(self._changed)
             self.fields[name] = value
-            form.addRow(label, value)
+            caption = QLabel(label)
+            caption.setBuddy(value)
+            caption.setWordWrap(True)
+            form.addRow(caption, value)
         layout.addLayout(form)
         actions = QHBoxLayout()
         actions.addStretch(1)

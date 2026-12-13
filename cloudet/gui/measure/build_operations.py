@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QDialog, QMenu, QMessageBox
 
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text, face_options
-from cloudet.gui.measure.assembly_panes import BuildPane, DimensionsPane
+from cloudet.gui.measure.assembly_panes import BuildPane
 from cloudet.gui.measure.build_actions import BuildActions
 from cloudet.gui.measure.build_draft import BuildDraft
 from cloudet.gui.measure.build_files import BuildFiles
@@ -38,7 +38,6 @@ class BuildOperations:
         self.window = page.window
         self.build = BuildPane()
         self.actions = BuildActions()
-        self.dimensions = DimensionsPane()
         self.history = BuildHistory(self.window, self.build)
         self.file_operations = BuildFiles(page, self._save)
         self.record = None
@@ -58,15 +57,14 @@ class BuildOperations:
         self.actions.cancel.connect(self.cancel)
         self.actions.survey.connect(lambda: self.toggle_axes(False))
         self.actions.changed.connect(self._preview)
-        self.build.measure_faces.connect(lambda: self._guard(self.measure_faces))
-        self.build.load_recipe.clicked.connect(lambda: self._guard(self.file_operations.open_recipe))
-        self.build.save_recipe.clicked.connect(lambda: self._guard(partial(self.file_operations.write_recipe, self.record)))
-        for table in (self.build.table, self.dimensions.table):
-            table.quantity_chosen.connect(lambda row: self.choose_quantity(row.identity) if row else None)
-            table.export_changed.connect(self.toggle_export)
+        self.actions.fit.clicked.connect(lambda: self._guard(self.measure_faces))
+        self.actions.load_recipe.clicked.connect(lambda: self._guard(self.file_operations.open_recipe))
+        self.actions.save_recipe.clicked.connect(lambda: self._guard(partial(self.file_operations.write_recipe, self.record)))
+        self.build.table.quantity_chosen.connect(lambda row: self.choose_quantity(row.identity) if row else None)
+        self.build.table.export_changed.connect(self.toggle_export)
         self.build.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.build.table.customContextMenuRequested.connect(self._quantity_menu)
-        self.dimensions.export.clicked.connect(lambda: self._guard(self._export))
+        self.actions.export.clicked.connect(lambda: self._guard(self._export))
 
     def _guard(self, function):
         self.window.guard(function, workspace="measure")
@@ -92,12 +90,15 @@ class BuildOperations:
             self.marked.intersection_update(identities)
             self.hidden.intersection_update(identities)
         self._present()
-        self.page.show_display_axes(self.wants_display_axes and bool(record and record.body["assembly"].get("frame")))
+        aligned = self.wants_display_axes and bool(record and record.body["assembly"].get("frame"))
+        self.actions.show_aligned(aligned)
+        self.page.show_display_axes(aligned)
         self.history.read(record)
 
     def toggle_axes(self, enabled):
         """Use the chosen frame for the 3D scene and its pointer without changing measurements."""
         self.wants_display_axes = enabled
+        self.actions.show_aligned(enabled)
         self.page.show_display_axes(enabled)
 
     def _geometry(self):
@@ -110,9 +111,10 @@ class BuildOperations:
         choices = self._geometry()
         editable = not self.window.files.read_only
         self.actions.set_available(choices, editable=editable, can_align={"point", "line"} <= {item.kind for item in choices})
-        self.build.present(self.record, self.rows, editable=editable, marked=self.marked, requirements=self.requirements,
-                           retained=self.retained)
-        self.dimensions.present(self.record, self.rows, self.marked, self.requirements, retained=self.retained)
+        self.build.present(self.record, self.rows, marked=self.marked, requirements=self.requirements, retained=self.retained)
+        if self.focus is not None:
+            self.build.table.choose(self.focus)
+        self.actions.present_files(self.record, editable=editable, marked=self.marked, retained=self.retained)
 
     def _object_choices(self, geometry):
         if self.owner is None:
@@ -197,7 +199,6 @@ class BuildOperations:
         """Synchronise Built and 3D before supplying the next requested operand."""
         self.focus = identity
         self.build.table.choose(identity)
-        self.dimensions.table.choose(identity)
         if self.draft is not None:
             choice = next((choice for choice in self._geometry() if choice.identity == identity and choice.face_id is None), None)
             if choice is not None:
@@ -295,7 +296,7 @@ class BuildOperations:
         self.page.refresh_face_guides()
 
     def _export(self):
-        self.file_operations.export(self.record, self.marked, self.dimensions.aligned.isChecked())
+        self.file_operations.export(self.record, self.marked, self.actions.aligned.isChecked())
 
     def _quantity_menu(self, point: QPoint):
         item = self.build.table.itemAt(point)

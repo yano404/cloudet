@@ -64,7 +64,7 @@ def test_residual_map_shows_the_saved_fit(fitted, qtbot):
     view = page.faces.residuals
     qtbot.waitUntil(lambda: view.plot.isVisible() and page.faces.map is not None)
 
-    assert "distance from the fitted plane" in view.headline.text()
+    assert "distance from the fitted plane" in view.plot.toolTip()
 
 
 def test_click_selects_measured_face(fitted, qtbot):
@@ -135,8 +135,8 @@ def test_excluding_source_clears_highlight(tmp_path, qtbot):
         review = show_review(page.faces, qtbot)
         review.view.choose("source 0")
         dict(review.commands("source 0"))["Exclude from this face"]()
-        qtbot.waitUntil(lambda: review.legend is not None and review.legend.count() == 2
-                        and not window.job_queue.sequence.busy)
+        qtbot.waitUntil(lambda: review.legend is not None and review.legend.item(0) is not None
+                        and review.legend.item(0).text() == "second" and not window.job_queue.sequence.busy)
 
         assert review.highlighted() == (None, None)
 
@@ -348,7 +348,7 @@ def test_review_shows_saved_photo_test(fitted, qtbot):
     row = next(review.legend.item(index) for index in range(review.legend.count())
                if review.legend.item(index).data(Qt.UserRole) == f"photogrammetry {point['name']}")
 
-    assert f"p {point['p']:.3g}" in row.text()
+    assert f"p {point['p']:.3g}" in row.toolTip()
 
 
 @pytest.fixture
@@ -375,8 +375,9 @@ def test_region_fit_keeps_face_id(inspected_region):
 
 def test_undo_restores_the_fit_scope(inspected_region, qtbot):
     root, page = inspected_region
-    qtbot.waitUntil(lambda: page.catalogue.objects.worker is None and page.faces.residuals.undo.isEnabled())
-    page.faces.residuals.undo.click()
+    undo = page.window.edit_history.action
+    qtbot.waitUntil(lambda: page.catalogue.objects.worker is None and undo.isEnabled())
+    undo.trigger()
     qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
 
     assert load_objects(root).face("front").decisions.scope is None
@@ -389,7 +390,7 @@ def test_saved_tabs_keep_inspection_visible(fitted, qtbot):
     docks = window.dockset.docks
     residuals, review = docks["measure_residuals"], docks["measure_review"]
     window.tabifyDockWidget(residuals, review)
-    window.dockset.settings().setValue("layout/measure", window.saveState(3))
+    window.dockset.settings().setValue("layout/measure", window.saveState(4))
     window.dock_layout.restore()
 
     page.choose_stage(MeasureStage.INSPECT)

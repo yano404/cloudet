@@ -26,6 +26,22 @@ def headers(table):
     return [table.horizontalHeaderItem(column).text() for column in range(table.columnCount())]
 
 
+def tree_command(tree, row, caption):
+    """Open the right-click menu for a revealed row and run one command."""
+    parent = row.parent()
+    while parent is not None:
+        parent.setExpanded(True)
+        parent = parent.parent()
+    tree.scrollToItem(row)
+    tree.customContextMenuRequested.emit(tree.visualItemRect(row).center())
+    menu = QApplication.activePopupWidget()
+    assert menu is not None
+    try:
+        next(action for action in menu.actions() if action.text() == caption).trigger()
+    finally:
+        menu.close()
+
+
 def tab(tabs, caption):
     """Activate a tab by its displayed label."""
     index, = (index for index in range(tabs.count()) if tabs.tabText(index) == caption)

@@ -13,7 +13,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.measure.face_point_rows import rectangle_contains
 from cloudet.measure.inspection import IssueKind
 from cloudet.measure.inspection_edits import (
-    InspectionChange, accept_face, apply_inspection_edit, exclude_mark, exclude_part, exclude_scan, fit_in_region,
+    accept_face, apply_inspection_edit, exclude_mark, exclude_part, exclude_scan, fit_in_region,
     separate_face,
 )
 from cloudet.measure.survey_workflow import refit_after_edit
@@ -60,18 +60,12 @@ class InspectionEdits:
                 return self._run(exclude_mark, (mark,), "Mark plane excluded.", target=target)
             return self._run(exclude_scan, (source.scan, reason), "Scan excluded from this face.", target=target)
 
-    def open_scan(self):
-        """Ask Register to open the overlap relevant to the scan in the chosen issue."""
-        issue = self.view.target.issue
-        if issue is not None and issue.scan is not None:
-            self.page.open_scan_review(issue.scan)
-
-    def exclude_selected_scan(self):
+    def exclude_selected_scan(self, target):
         """Keep the reason and measured difference when rejecting a scan."""
-        issue = self.view.target.issue
+        issue = target.issue
         if issue is not None and issue.kind is IssueKind.SCAN:
             reason = FaceExclusion(issue.kind.value, issue.difference_mm, issue.p)
-            self._run(exclude_scan, (issue.scan, reason), "Scan excluded from this face.")
+            self._run(exclude_scan, (issue.scan, reason), "Scan excluded from this face.", target=target)
 
     def fit_region(self, target, bounds):
         """Replace the fit using the shared residual rectangle."""
@@ -79,9 +73,9 @@ class InspectionEdits:
         self._run(fit_in_region, (target.record, rectangle_contains(bounds)), "Fit replaced using the region.",
                   target=target)
 
-    def accept(self):
+    def accept(self, target):
         """Approve this face only for the currently measured inputs."""
-        target = self.view.require_target(self.view.target)
+        target = self.view.require_target(target)
         if target.issue is None:
             raise UserError("Choose a finding to check.")
         rules = self.window.project_state.view.settings.rules
@@ -94,37 +88,18 @@ class InspectionEdits:
         self._run_edit(target, "Face approval", "Updating the list…", prepare,
                        approval=partial(self.view.show_approval, target, rules))
 
-    def split(self):
+    def split(self, target):
         """Create a sibling from the part clicked in the scene."""
-        target = self.view.target
         if target.part_selected:
             self._run(separate_face, (target.record, target.issue.patch.contains), "Separate face made.",
                       target=target)
 
-    def exclude_selected_part(self):
+    def exclude_selected_part(self, target):
         """Record the part rejected using the residual patch."""
-        target = self.view.target
         if target.part_selected:
             patch = target.issue.patch
             reason = FaceExclusion(target.issue.kind.value, patch.height_mm)
             self._run(exclude_part, (target.record, patch.contains, reason), "Part excluded.", target=target)
-
-    def can_undo_region(self, identity):
-        """Whether this window has an earlier supported fit scope for the face."""
-        entry = self.window.edit_history.latest(("inspection", identity))
-        return entry is not None and entry.kind is InspectionChange.FIT_SCOPE
-
-    def undo_region(self, target):
-        """Restore the preceding fit scope for the current face."""
-        if target is not None and self.can_undo_region(target.face):
-            self.undo(target)
-
-    def undo(self, target=None):
-        """Restore the last inspection choice made for this face in this window."""
-        target = self.view.require_target(self.view.target if target is None else target)
-        entry = self.window.edit_history.latest(("inspection", target.face))
-        if entry is not None:
-            self.window.edit_history.undo(entry)
 
     def _run(self, action, args, message, *, target=None):
         target = self.view.require_target(self.view.target if target is None else target)

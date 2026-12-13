@@ -13,7 +13,7 @@ class AssemblyComparisonPicker(QWidget):
         super().__init__()
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel("Compare with the results of"))
+        layout.addWidget(QLabel("Compare with an earlier solution"))
         self.choices = QComboBox()
         self.choices.currentIndexChanged.connect(lambda: self.chosen.emit(self.choices.currentData()))
         layout.addWidget(self.choices, 1)
@@ -23,7 +23,7 @@ class AssemblyComparisonPicker(QWidget):
         """Refresh names without asking for multiple comparisons during the change."""
         with QSignalBlocker(self.choices):
             self.choices.clear()
-            self.choices.addItem("Choose a saved result…", None)
+            self.choices.addItem("Current values only", None)
             for entry in earlier:
                 self.choices.addItem(f"{entry.label} (kept)", entry)
                 if entry.identity == preferred:
@@ -59,16 +59,21 @@ class AssemblyComparisonTable(QWidget):
 
     def present(self, result):
         """Fill the comparison, omitting covariance that was not measured jointly."""
-        self.table.setHorizontalHeaderLabels(("quantity", result.before.label, result.after.label, "Δ"))
+        self.table.setHorizontalHeaderLabels(("name", "value", "1σ", f"Δ from {result.before.label}"))
+        self.table.horizontalHeaderItem(3).setToolTip("Current value minus the earlier saved value.")
         self.table.setRowCount(len(result.rows))
         for index, row in enumerate(result.rows):
-            texts = (row.name, _format(row.before, row.unit), _format(row.after, row.unit),
+            uncertainty = " / ".join(
+                f"{value:.1f} {unit}" for value, unit in zip(row.current_uncertainty, row.uncertainty_units)
+            )
+            texts = (row.name, _format(row.after, row.unit), uncertainty or "—",
                      _format(row.difference, row.difference_unit, signed=True))
+            previous = _format(row.before, row.unit)
             for column, text in enumerate(texts):
                 item = QTableWidgetItem(text)
                 if column:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                item.setToolTip(row.unavailable if column == 3 and row.unavailable else text)
+                item.setToolTip((row.unavailable or f"Earlier value: {previous}") if column == 3 else text)
                 self.table.setItem(index, column, item)
         self.table.show()
         self.notice.setText(result.notice)

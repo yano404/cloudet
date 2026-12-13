@@ -172,8 +172,9 @@ def test_old_width_stays_while_fitting(measuring_another_solution):
     page = window.measure_page
 
     assert page.assembly.retained
-    assert page.assembly.dimensions.table.rowCount() == 1
-    assert not page.assembly.dimensions.table.isEnabled()
+    table = page.assembly.build.table
+    assert sum(row.measurement for row in table.rows) == 1
+    assert not table.isEnabled()
 
 
 def test_export_uses_new_measurements(measuring_another_solution, qtbot, monkeypatch):
@@ -189,19 +190,22 @@ def test_export_uses_new_measurements(measuring_another_solution, qtbot, monkeyp
     target = root / "current-geometry.json"
     monkeypatch.setattr(window.dialogs, "save_file", lambda *_: str(target))
 
-    assert not assembly.build.load_recipe.isEnabled()
-    assert not assembly.dimensions.export.isEnabled()
-    assembly.build.load_recipe.click()
-    assembly.dimensions.export.click()
+    assert not assembly.actions.load_recipe.isEnabled()
+    assert not assembly.actions.export.isEnabled()
+    assembly.actions.load_recipe.click()
+    assembly.actions.export.click()
     assert not target.exists()
 
     resume()
-    qtbot.waitUntil(assembly.build.load_recipe.isEnabled)
-    window.dockset.raise_("measure_dimensions")
-    table = assembly.dimensions.table
-    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualItemRect(table.item(0, 0)).center())
-    assert assembly.dimensions.export.isEnabled()
-    assembly.dimensions.export.click()
+    qtbot.waitUntil(assembly.actions.load_recipe.isEnabled)
+    window.dockset.raise_("measure_build")
+    qtbot.waitUntil(assembly.build.history.choices.isVisible)
+    assembly.build.history.choices.setCurrentIndex(0)
+    table = assembly.build.table
+    index = next(index for index, row in enumerate(table.rows) if row.measurement)
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualItemRect(table.item(index, 0)).center())
+    assert assembly.actions.export.isEnabled()
+    assembly.actions.export.click()
     qtbot.waitUntil(lambda: target.is_file() and not window.job_queue.sequence.busy)
 
     exported, = json.loads(target.read_text())["body"]["measures"]
@@ -267,3 +271,16 @@ def test_second_switch_uses_last_result(measured, qtbot, monkeypatch):
     qtbot.waitUntil(lambda: comparison.table.rowCount() > 1)
 
     assert comparison.table.item(1, 3).text() == "+2000.0 µm"
+
+
+def test_switch_shows_delta_in_faces(measured, qtbot):
+    window, _, _ = measured
+    _select(window, qtbot, "s0002", "second")
+    page = window.measure_page
+    comparison = page.assembly.build.comparison
+    qtbot.waitUntil(lambda: comparison.table.rowCount() > 1)
+
+    assert page.stage is MeasureStage.FACES
+    assert window.dockset.docks["measure_build"].isVisible()
+    assert comparison.table.horizontalHeaderItem(3).text() == "Δ from Reference"
+    assert "Current value minus" in comparison.table.horizontalHeaderItem(3).toolTip()

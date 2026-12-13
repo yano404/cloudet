@@ -8,6 +8,7 @@ from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
 from cloudet.data.objects import assumed_face_error
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
+from cloudet.gui.measure.browser import displayed_scan_sources, face_sources_text
 from cloudet.gui.measure.face_card import FaceCard
 from cloudet.gui.measure.face_review import FaceReview
 from cloudet.gui.measure.inspection_view import InspectionTarget
@@ -43,8 +44,6 @@ class FaceDetails:
         self.review.selection_changed.connect(self._highlight_review)
         self.residuals.fit_requested.connect(
             lambda bounds: window.guard(lambda: self.page.inspection.edits.fit_region(self.map_target, bounds), workspace="measure"))
-        self.residuals.undo_requested.connect(
-            lambda: window.guard(lambda: self.page.inspection.edits.undo_region(self.map_target), workspace="measure"))
         queue = window.job_queue
         self.record_reads = queue.latest(
             JobPurpose.REQUEST, lambda request: lambda _job: load_active_survey(request.selection[0]),
@@ -138,20 +137,44 @@ class FaceDetails:
             return
         stale = self.record is not None and not self.record.is_current
         saved = None if self.record is None or stale else self.record.face(face.id)
+        acquired = self.page.face_search.result(face.id)
         note = ("Inputs changed since this face was measured: " + ", ".join(self.record.outdated_inputs)
                 if stale else "No fit for this face in the solution shown.")
+        if not stale and saved is None and acquired is not None and acquired.reason:
+            note = acquired.reason
         disagreement = tuple(dict.fromkeys(source.scan or "photogrammetry" for source in sources
                                            if source.comparison.disagrees))
         retained = self.retained.face(face.id) if self.retained is not None and saved is None else None
         self.card.present(choice.face_title, saved or retained, can_edit=not self.window.files.read_only and retained is None,
-                          disagreeing=disagreement, unavailable=note, retained=retained is not None)
-        self.card.setVisible(self.page.stage is MeasureStage.INSPECT)
-        if saved is None or saved.plane is None or self.page.stage is not MeasureStage.INSPECT:
+                          sources=self._sources_text(choice, face),
+                          excluded=tuple(sorted(face.decisions.excluded_scans)), disagreeing=disagreement,
+                          unavailable=note, retained=retained is not None)
+        self.card.setVisible(self.page.stage is not MeasureStage.BUILD)
+        if saved is None or saved.plane is None or self.page.stage is MeasureStage.BUILD:
             self.residuals.clear("No residual map for this face.")
             return
         self.residuals.clear("Reading face residuals …")
         root = self.project.view.root
         self.map_reads.request(self.project.request("measure residuals", (root, self.record, face.id), (choice.revision,)))
+
+    def _sources_text(self, choice, face):
+        acquired = self.page.face_search.result(face.id)
+        sources = displayed_scan_sources(face, acquired)
+        scans = {source.scan for source in sources}
+        if not scans:
+            return face_sources_text(face)
+        parts = [f"{len(scans)} scan{'s' if len(scans) != 1 else ''}"]
+        marks = {source.label() for source in sources if source.kind == "mark"}
+        if len(marks) == 1:
+            parts.append(next(iter(marks)))
+        elif marks:
+            parts.append(f"{len(marks)} Mark planes")
+        photo_count = len(set(face.photo) - set(face.excluded_photo))
+        if photo_count:
+            parts.append(f"{photo_count} photogrammetry points")
+        if choice.source is not None and (index := choice.source.index_in(face.sources)) is not None:
+            parts.append(face.sources[index].label())
+        return " · ".join(parts)
 
     def _record_done(self, request, worker):
         if worker.error is not None:
@@ -267,9 +290,9 @@ class FaceDetails:
         else:
             self.map = worker.result.residuals
             self.map_target = InspectionTarget(identity, record)
-            self.residuals.present(choice.face_title, self.map, can_edit=not self.window.files.read_only,
-                                   undo_available=self.page.inspection.edits.can_undo_region(identity))
+            self.residuals.present(choice.face_title, self.map, can_edit=not self.window.files.read_only)
             self.review.present(choice.face_title, identity, worker.result.review)
+            self.page.inspection.focus_found_source()
 
     def _highlight_review(self, *_):
         self.page.refresh_review_marks()

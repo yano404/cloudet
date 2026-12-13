@@ -3,11 +3,11 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+    QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.common.residual_plots import FIT_REGION_TEXT
+from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, region_action_row
 from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.gui.mark.plane_map_cache import PlaneMapSettings
 from cloudet.gui.mark.plane_markers import PlaneMarkers
@@ -82,14 +82,7 @@ class PlaneControls:
         self.region_hint.setObjectName("muted")
         self.region_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         actions.addWidget(self.region_hint)
-        region_row = QGridLayout()
-        region_buttons = self.fit_region, self.fit_plane, self.clear
-        column_minimum = max(control.minimumSizeHint().width() for control in region_buttons)
-        for column, control in enumerate(region_buttons):
-            region_row.addWidget(control, 0, column)
-            region_row.setColumnMinimumWidth(column, column_minimum)
-            region_row.setColumnStretch(column, 1)
-        actions.addLayout(region_row)
+        actions.addLayout(region_action_row((self.fit_region, self.fit_plane, self.clear)))
         layout.addWidget(fit)
 
         markers, contents = _card("MARKERS ON THIS PLANE")

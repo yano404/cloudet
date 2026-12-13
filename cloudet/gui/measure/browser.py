@@ -1,6 +1,6 @@
 """Browse the objects, faces and recorded sources being measured."""
 
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -14,6 +14,9 @@ from cloudet.gui.common.probability_marks import test_colour
 from cloudet.gui.common.tree_updates import (
     append_tree_row, current_tree_key, rebuild_tree, reveal_tree_key,
 )
+from cloudet.gui.measure.inspection_panel import issue_label
+from cloudet.gui.measure.next_pick import FaceNameEditor
+from cloudet.measure.inspection import IssueKind
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.source_identity import SourceIdentity
 
@@ -29,6 +32,15 @@ def face_sources_text(face):
     return " · ".join(parts) or "no sources"
 
 
+def displayed_scan_sources(face, acquired):
+    """Describe the scan sources still included in this face."""
+    sources = tuple(face.sources)
+    if acquired is not None and not acquired.stale:
+        sources += acquired.sources
+    excluded = set(face.decisions.excluded_scans)
+    return tuple(source for source in sources if source.scan not in excluded)
+
+
 class MeasureBrowser(QTabWidget):
     """Present the saved object tree and retain its selection on reload."""
 
@@ -41,11 +53,12 @@ class MeasureBrowser(QTabWidget):
         page = QWidget()
         layout = self.objects_layout = QVBoxLayout(page)
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["object › face › source", "flag"])
+        self.tree.setHeaderLabels(["object › face", "found"])
         header = self.tree.header()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.Interactive)
+        header.resizeSection(1, self.tree.fontMetrics().horizontalAdvance("✓ 99 scans") + self.tree.indentation())
         self.tree.currentItemChanged.connect(lambda *_: self.selected(current_tree_key(self.tree)))
         self.notice = QLabel()
         self.notice.setTextFormat(Qt.PlainText)
@@ -56,8 +69,10 @@ class MeasureBrowser(QTabWidget):
         self.actions = QWidget()
         actions = QHBoxLayout(self.actions)
         actions.setContentsMargins(0, 0, 0, 0)
+        self._face_actions = actions
         self.new_object = self._action("New object…", actions)
-        self.move = self._action("Move points to…", actions)
+        self.face_name_editor = FaceNameEditor()
+        layout.addWidget(self.face_name_editor)
         layout.addWidget(self.actions)
         self.card = QLabel("")
         self.card.setObjectName("card")
@@ -80,6 +95,24 @@ class MeasureBrowser(QTabWidget):
         """Place the construction controls above the object tree in Build."""
         self.objects_layout.insertWidget(0, controls)
 
+    def mount_find_actions(self, find, cancel):
+        """Keep acquisition controls immediately above the Faces tree."""
+        row = QHBoxLayout()
+        row.addWidget(find, 1)
+        row.addWidget(cancel)
+        self.objects_layout.insertLayout(0, row)
+
+    def mount_face_controls(self, next_pick, mark_plane):
+        """Keep commands for the next Pick directly below the tree."""
+        self._face_actions.insertWidget(0, next_pick.new_face, 1)
+        self.objects_layout.insertWidget(self.objects_layout.indexOf(self.actions), next_pick)
+        self.objects_layout.insertWidget(self.objects_layout.indexOf(self.actions), mark_plane)
+
+    def mount_solution_notice(self, solution, retry):
+        """Put measurement cards below the Browser's active list."""
+        self.objects_layout.addWidget(solution)
+        self.objects_layout.addWidget(retry, 0, Qt.AlignLeft)
+
     def mount_inspection(self, panel):
         """Allow the Inspect list to occupy the catalog's space."""
         self.inspection = panel
@@ -90,6 +123,10 @@ class MeasureBrowser(QTabWidget):
         self.tree.setVisible(not active)
         self.actions.setVisible(not active)
         self.card.setVisible(not active and bool(self.card.text()))
+        if active:
+            self.inspection.mount_face_card()
+        else:
+            self.objects_layout.insertWidget(self.objects_layout.indexOf(self.card), self.inspection.face_card)
         self.inspection.setVisible(active)
 
     def fill(self, objects):
@@ -180,28 +217,53 @@ class MeasureBrowser(QTabWidget):
         item.setForeground(1, test_colour("suspect" if text == "⚠" else "ok"))
 
 
-    def show_acquisition(self, objects, result, photo_available, record, approved):
+    def show_acquisition(self, objects, result, photo_available, *, issues=(), approved=()):
         """Show acquired scan counts and explain why an empty face was not found."""
-        for _, face in objects.faces():
+        if not self.items:
+            return
+        findings = defaultdict(list)
+        for issue in issues:
+            for identity in issue.faces:
+                findings[identity].append(issue)
+        found_in = Counter()
+        for owner, face in objects.faces():
             item = self.items["face", face.id]
+            found = result(face.id)
+            sources = displayed_scan_sources(face, found)
+            scans = {source.scan for source in sources}
+            if scans:
+                found_in[owner.id if owner is not None else None] += 1
             if face.id in approved:
                 item.setText(1, "checked")
+                item.setToolTip(1, "Checked in Inspect.")
+                item.setForeground(1, test_colour("ok"))
                 continue
-            found = result(face.id)
-            fit = record.face(face.id) if record is not None and record.is_current else None
-            if found is not None and found.stale:
-                item.setText(1, "not found")
-                item.setToolTip(1, found.reason)
-                continue
-            if fit is not None and fit.plane is not None and "⚠" in item.text(1):
-                continue
-            scans = {source.scan for source in face.sources}
-            if found is not None:
-                scans.update(found.scans)
-            text = f"✓ {len(scans)} scan{'s' if len(scans) != 1 else ''}" if scans else None
-            if text is None:
-                count = len(set(face.photo) - set(face.excluded_photo))
-                text = found.reason if found is not None else (
-                    f"{count} photo" if photo_available and count else "no photogrammetry points")
+            marks = any(source.kind == "mark" for source in sources)
+            text, tip = _face_acquisition_text(face, found, photo_available, scans, marks, findings[face.id])
             item.setText(1, text)
-            item.setToolTip(1, text)
+            item.setToolTip(1, tip)
+            item.setForeground(1, test_colour("suspect" if findings[face.id] or (found and not scans) else "ok"))
+        for scope in objects.scopes(include_empty=True):
+            row = self.items["object", scope.identity]
+            row.setText(1, f"{found_in[scope.identity]} / {len(scope.faces)}" if scope.faces else "0")
+            row.setToolTip(1, "Faces with scan points / all faces")
+
+
+def _face_acquisition_text(face, found, photo_available, scans, marks, findings):
+    if not scans:
+        count = len(set(face.photo) - set(face.excluded_photo))
+        if not count or not photo_available:
+            return "no photo points", "No photogrammetry points associated with this face."
+        if found is not None and found.reason:
+            return "not found", found.reason
+        text = f"{count} photo"
+        return text, text
+    text = f"{len(scans)} scan{'s' if len(scans) != 1 else ''}"
+    text += " + Mark plane" if marks else ""
+    if not findings:
+        return "✓ " + text, text
+    first = findings[0]
+    flag = (f"{first.scan} differs" if first.kind in (IssueKind.SCAN, IssueKind.REPEATED)
+            else "step" if first.kind is IssueKind.SPLIT else "not flat")
+    tip = "\n".join(issue_label(issue, lambda _identity: face.name) for issue in findings)
+    return f"⚠ {text} · {flag}", f"{text}\n{tip}"

@@ -67,7 +67,7 @@ class MeasureViewport:
         catalogue = face_marks(self.page.objects, self.page.faces.record, self.page.face_search, base.scans, self.page.selected_face,
                                self.coordinates.points, only=self.page.edits.only_face,
                                selected_photos=self.photos if self.page.stage is not MeasureStage.BUILD else None)
-        inspection = self.page.inspection.patch_marks(self.coordinates.points)
+        inspection = self.page.inspection.scene(self.coordinates.points, base.scans)
         assembly = self.page.assembly.scene(self.coordinates.points)
         draft = self.page.assembly.draft
         can_pick_faces = draft is None or "plane" in draft.possible_kinds()

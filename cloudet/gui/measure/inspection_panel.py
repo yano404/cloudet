@@ -1,60 +1,103 @@
 """List the faces that require attention during Measure."""
 
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout, QLabel, QListView, QListWidget, QListWidgetItem, QPushButton, QStyle, QVBoxLayout, QWidget,
+)
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
-from cloudet.gui.common.button_colours import follow_button_colours
+from cloudet.gui.common.action_menu import action_menu
+from cloudet.gui.common.widgets import muted_label
 from cloudet.measure.inspection import IssueKind
 
 
 class InspectionPanel(QWidget):
-    """Keep inspection choices separate from the full Objects catalog."""
+    """Keep the inspection findings and their commands close together."""
 
-    def __init__(self, select, commands):
+    def __init__(self, select, commands, build, face_card):
         super().__init__()
+        self.commands = commands
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(muted_label("to look at"))
         self.issues = QListWidget()
-        self.issues.currentItemChanged.connect(lambda item, _: select(item.data(Qt.UserRole) if item else None))
+        self.issues.setWordWrap(True)
+        self.issues.setTextElideMode(Qt.ElideNone)
+        self.issues.setResizeMode(QListView.Adjust)
+        self.issues.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.issues.customContextMenuRequested.connect(self._menu)
+        self.issues.currentItemChanged.connect(lambda item, _: select(self.issue(item)))
         layout.addWidget(self.issues, 1)
         self.details = QLabel()
         self.details.setTextFormat(Qt.PlainText)
         self.details.setWordWrap(True)
+        self.face_card = face_card
+        layout.addWidget(face_card)
         layout.addWidget(self.details)
+        actions = QHBoxLayout()
         self.buttons = {}
-        for name, label, action in commands:
-            button = QPushButton(label)
-            button.clicked.connect(action)
+        for name in ("Looks right", "Open in Register"):
+            button = QPushButton(name)
+            button.clicked.connect(lambda _checked=False, command=name: self._run(command))
+            actions.addWidget(button)
             self.buttons[name] = button
-            layout.addWidget(button)
-        for name in ("exclude", "part"):
-            self.buttons[name].setObjectName("dangerBtn")
-        follow_button_colours(self, writes=(self.buttons["accept"], self.buttons["split"], self.buttons["undo"]))
+        actions.addStretch()
+        layout.addLayout(actions)
+        self.build = QPushButton("Go to Build")
+        self.build.clicked.connect(build)
+        layout.addWidget(self.build, 0, Qt.AlignLeft)
         self.hide()
 
-    def show_issues(self, issues, face_name, *, first=False):
-        """Replace the list and restore the same issue if it still exists."""
-        current = self.issues.currentItem()
-        previous = current.data(Qt.UserRole).key if current is not None else None
-        chosen = None
+    def mount_face_card(self):
+        """Place the shared card directly above the selected finding."""
+        layout = self.layout()
+        layout.insertWidget(layout.indexOf(self.details), self.face_card)
+
+    def _menu(self, position):
+        item = self.issues.itemAt(position)
+        issue = self.issue(item)
+        if issue is not None:
+            self.issues.setCurrentItem(item)
+            action_menu(self.issues, self.issues.viewport().mapToGlobal(position), self.commands())
+
+    @staticmethod
+    def issue(item):
+        """Return a finding, or None for the list summary."""
+        return item.data(Qt.UserRole) if item is not None else None
+
+    def show_issues(self, issues, face_name, *, checked=None):
+        """Rebuild the findings while retaining the selection on the same identity."""
+        current = self.issue(self.issues.currentItem())
+        previous = current.key if current is not None else None
+        chosen, first = None, None
         with QSignalBlocker(self.issues):
             self.issues.clear()
             for issue in issues:
-                row = QListWidgetItem(issue_label(issue, face_name))
+                row = QListWidgetItem(self.style().standardIcon(QStyle.SP_MessageBoxWarning),
+                                      issue_label(issue, face_name))
                 row.setData(Qt.UserRole, issue)
                 self.issues.addItem(row)
+                if first is None:
+                    first = row
                 if previous == issue.key:
                     chosen = row
-        if chosen is None and self.issues.count() and (first or previous is not None):
-            chosen = self.issues.item(0)
+            if checked is not None:
+                if first is None:
+                    self._summary_row("nothing left")
+                self._summary_row(f"all faces · {checked} ✓")
+        if chosen is None and previous is not None:
+            chosen = first
         self.issues.setCurrentItem(chosen)
-        return None if chosen is None else chosen.data(Qt.UserRole)
+        return self.issue(chosen)
+
+    def _summary_row(self, label):
+        item = QListWidgetItem(label, self.issues)
+        item.setFlags(Qt.NoItemFlags)
 
     def select_issue(self, key, *, notify=False):
         """Select the issue for an adopted face or notify the page of a new issue."""
-        matching = next((self.issues.item(index) for index in range(self.issues.count())
-                         if self.issues.item(index).data(Qt.UserRole).key == key), None)
+        rows = (self.issues.item(index) for index in range(self.issues.count()))
+        matching = next((row for row in rows if (issue := self.issue(row)) is not None and issue.key == key), None)
         if notify:
             self.issues.setCurrentItem(matching)
         else:
@@ -63,31 +106,51 @@ class InspectionPanel(QWidget):
         if matching is not None:
             self.issues.scrollToItem(matching)
 
+    def _run(self, name):
+        command = next((entry[1] for entry in self.commands() if entry[0] == name), None)
+        if command is not None:
+            command()
 
-    def show_details(self, text, enabled):
-        """Show the selected finding and the actions that make sense for it."""
+    def show_details(self, text, *, selected=False, done=False):
+        """Show measurements and the commands that apply to the current finding."""
         self.details.setText(text)
+        self.details.setVisible(bool(text))
+        names = {entry[0] for entry in self.commands()}
         for name, button in self.buttons.items():
-            button.setEnabled(name in enabled)
+            button.setVisible(selected)
+            button.setEnabled(name in names)
+        self.build.setVisible(done)
 
 
 def issue_label(issue, face_name):
     """Give the operator the affected object and the reason it needs inspection."""
     if issue.kind is IssueKind.REPEATED:
-        return f"{issue.scan} · off on {len(issue.faces)} faces"
-    return f"{face_name(issue.faces[0])} · {issue.kind.value}"
+        return f"{issue.scan} · differs from the other scans on {len(issue.faces)} faces"
+    finding = {
+        IssueKind.SCAN: f"{issue.scan} differs from the other scans",
+        IssueKind.PATCH: "part of the face is not flat",
+        IssueKind.SPLIT: "the face has a step",
+    }[issue.kind]
+    return f"{face_name(issue.faces[0])} · {finding}"
 
 
-def issue_detail(issue, face_name):
+def issue_detail(issue, face_name, *, individual=()):
     """Explain the findings in physical units."""
     if issue.kind is IssueKind.REPEATED:
-        return "Check the registration of " + issue.scan + " for " + ", ".join(map(face_name, issue.faces)) + "."
+        face_differences = {entry.faces[0]: entry.difference_mm * MICROMETRES_PER_MILLIMETRE
+                            for entry in individual if entry.kind is IssueKind.SCAN and entry.scan == issue.scan}
+        values = " · ".join(f"{face_name(face)} {face_differences[face]:+.0f} µm" for face in issue.faces
+                            if face in face_differences)
+        return "\n".join(filter(None, (issue_label(issue, face_name), values)))
     if issue.kind is IssueKind.SCAN:
         delta = issue.difference_mm * MICROMETRES_PER_MILLIMETRE
-        return f"{issue.scan} differs by {delta:+.0f} µm (p {issue.p:.3g})."
+        return f"{issue.scan} differs from the other scans by {delta:+.0f} µm (p {issue.p:.3g})."
     patch = issue.patch
     if issue.kind is IssueKind.SPLIT:
-        opening, sigma = (value * MICROMETRES_PER_MILLIMETRE for value in
-                          (patch.opening.distance_mm, patch.opening.sigma_mm))
-        return f"The two parts open by up to {opening:.0f} µm (1σ {sigma:.0f} µm)."
-    return f"A patch covers {patch.fraction:.0%} of the face and differs by {patch.height_mm * 1e3:+.0f} µm."
+        opening = patch.opening
+        if opening is None:
+            return "The face has a step."
+        return (f"The face has a step · {opening.offset_mm * MICROMETRES_PER_MILLIMETRE:+.0f} µm, "
+                f"{opening.tilt_mrad:.2g} mrad.")
+    height = patch.height_mm * MICROMETRES_PER_MILLIMETRE
+    return f"Part of the face is not flat · {patch.fraction:.0%} of the face, {height:+.0f} µm from the fit."

@@ -10,8 +10,10 @@ from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.common.object_dialogs import face_options
+from cloudet.gui.measure.stages import MeasureStage
+
 from register_testbed import basic_project, open_window
-from window_actions import visible_scans, wait_for_result
+from window_actions import tree_command, visible_scans, wait_for_result
 
 
 pytestmark = pytest.mark.rendering
@@ -93,7 +95,7 @@ def test_move_uses_chosen_face_id(qtbot, colliding_face_names, monkeypatch, face
             return dialog.DialogCode.Accepted
 
         monkeypatch.setattr(window.dialogs, "run", choose)
-        measure.browser.move.click()
+        tree_command(measure.browser.tree, measure.browser.items["photogrammetry", "top"], "Move points to…")
         wait_for_result(qtbot, lambda: load_objects(project).face(face_id).photo == ("P1", "P2", "P3"))
         assert load_objects(project).face(other_id).photo == ()
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
@@ -148,7 +150,7 @@ def test_view_menu_follows_the_workspace(measuring):
     def enabled():
         return {name for name, action in window.view_controls.actions.items() if action.isEnabled()}
 
-    measure_panes = {"measure_browser", "measure_card"}
+    measure_panes = {"measure_browser"}
     assert enabled() == measure_panes
     window.set_workspace("mark")
     assert enabled() == {"mark_browser", "mark_face", "mark_markers"}
@@ -263,7 +265,7 @@ def test_refresh_blocks_moving_old_rows(measuring, project, qtbot, monkeypatch):
     try:
         window.set_workspace("measure")
         qtbot.waitUntil(started.is_set)
-        page.browser.move.click()
+        tree_command(page.browser.tree, page.browser.items["photogrammetry", "top"], "Move points to…")
         assert "object list is being read again" in window.status_message(workspace="measure")
         assert load_objects(project).face("side").photo == ("P1",)
         assert load_objects(project).face("base").photo == ()
@@ -275,8 +277,31 @@ def test_refresh_blocks_moving_old_rows(measuring, project, qtbot, monkeypatch):
 def test_empty_measure_explains_what_to_add(tmp_path, qtbot):
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
-        button = window.measure_page.assembly.build.fit
+        page = window.measure_page
+        page.choose_stage(MeasureStage.BUILD)
+        button = page.assembly.actions.fit
 
         button.click()
 
         assert "Add scans and objects with assigned faces first" in window.status_message(workspace="measure")
+
+
+def test_new_face_name_sets_pick_target(measuring, qtbot):
+    from PySide6.QtCore import Qt
+
+    window = measuring
+    page = window.measure_page
+    page.browser.choose_face("top")
+    owner = page.objects.owner("top")
+    page.next_pick.new_face.click()
+    editor = page.browser.face_name_editor
+    assert editor.isVisible()
+
+    qtbot.keyClicks(editor.name, "Extra")
+    qtbot.keyClick(editor.name, Qt.Key_Return)
+    wait_for_result(qtbot, lambda: page.selected_face is not None and page.selected_face != "top")
+
+    face = page.objects.face(page.selected_face)
+    assert face.name == "Extra"
+    assert page.objects.owner(face.id).id == owner.id
+    assert "Extra · P adds to this face" in page.next_pick.destination.text()

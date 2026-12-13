@@ -120,7 +120,7 @@ def test_finding_retains_the_inspection_rows(tmp_path, qtbot, monkeypatch):
             page.choose_stage(MeasureStage.INSPECT)
             assert page.inspection.panel.issues.count() == 1
             assert not page.inspection.panel.issues.isEnabled()
-            assert not page.inspection.panel.buttons["accept"].isEnabled()
+            assert not page.inspection.commands()
         finally:
             release.set()
 
@@ -218,7 +218,7 @@ def test_cancel_preview_keeps_saved_faces(tmp_path, qtbot, monkeypatch):
             page.stages.find.click()
             qtbot.waitUntil(first.is_set)
             page.stages.buttons[MeasureStage.INSPECT].click()
-            assert not page.inspection.panel.buttons["accept"].isEnabled()
+            assert not page.inspection.commands()
             assert page.stages.cancel.isEnabled()
             page.stages.cancel.click()
         finally:

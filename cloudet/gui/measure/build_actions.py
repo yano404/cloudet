@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFormLayout, QGridLayout, QHBoxLayout, QLineEdit, QLabel, QMenu, QPushButton, QDoubleSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit, QLabel, QMenu, QPushButton, QDoubleSpinBox, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.common.button_colours import follow_button_colours
@@ -23,6 +23,9 @@ class BuildActions(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         grid = QGridLayout()
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        layout.addWidget(QLabel("CONSTRUCT"))
         self.menus = {}
         for index, (title, kind) in enumerate((("Planes", "plane"), ("Lines", "line"), ("Points", "point"))):
             button = self.menus[kind] = QPushButton(title)
@@ -33,7 +36,7 @@ class BuildActions(QWidget):
                     action.setData(definition)
                     action.triggered.connect(lambda _checked=False, entry=definition: self.begin.emit(entry))
             button.setMenu(menu)
-            grid.addWidget(button, 0, index)
+            grid.addWidget(button, index // 2, index % 2)
         self.commands = {
             "distance": self._command("Distance", "distance"),
             "angle": self._command("Angle", "angle"),
@@ -42,9 +45,32 @@ class BuildActions(QWidget):
             "survey": QPushButton("Survey"),
         }
         self.commands["survey"].clicked.connect(self.survey.emit)
-        for index, button in enumerate(self.commands.values()):
-            grid.addWidget(button, 1 + index // 3, index % 3)
+        grid.addWidget(self.commands["centre"], 1, 1)
+        grid.addWidget(self.commands["distance"], 2, 0)
+        grid.addWidget(self.commands["angle"], 2, 1)
+        grid.addWidget(self.commands["align"], 3, 0)
+        grid.addWidget(self.commands["survey"], 3, 1)
+        self.commands["survey"].hide()
         layout.addLayout(grid)
+
+        files = QGridLayout()
+        self.fit = QPushButton("Measure faces")
+        self.load_recipe = QPushButton("Load recipe…")
+        self.save_recipe = QPushButton("Save recipe…")
+        self.aligned = QCheckBox("Also write aligned coordinates")
+        self.export = QPushButton("Export geometry…")
+        self.export_hint = QLabel()
+        self.export_hint.setWordWrap(True)
+        self.export_hint.setObjectName("muted")
+        files.addWidget(self.fit, 0, 0, 1, 2)
+        files.addWidget(self.load_recipe, 1, 0)
+        files.addWidget(self.save_recipe, 1, 1)
+        files.addWidget(self.aligned, 2, 0, 1, 2)
+        files.addWidget(self.export, 3, 0, 1, 2)
+        files.addWidget(self.export_hint, 4, 0, 1, 2)
+        files.setColumnStretch(0, 1)
+        files.setColumnStretch(1, 1)
+        layout.addLayout(files)
 
         self.editor = QWidget()
         form = QVBoxLayout(self.editor)
@@ -69,10 +95,35 @@ class BuildActions(QWidget):
         buttons.addWidget(self.cancel_button)
         form.addLayout(buttons)
         layout.addWidget(self.editor)
-        follow_button_colours(self, writes=(self.apply_button,))
+        follow_button_colours(self, writes=(self.apply_button, self.save_recipe, self.export))
         self.parameters_by_key = {}
         self.editor.hide()
         self.hide()
+
+    def present_files(self, record, *, editable, marked, retained):
+        """Offer recipe and export actions for the currently displayed measurement."""
+        current = record is not None and record.is_current
+        self.fit.setVisible(not current and not retained)
+        self.fit.setEnabled(editable)
+        self.load_recipe.setEnabled(current and editable)
+        self.save_recipe.setEnabled(current and bool(record.body["assembly"]["recipe"].get("faces")))
+        self.export.setEnabled(current and bool(marked))
+        aligned = current and bool(record.body["assembly"].get("aligned"))
+        self.aligned.setEnabled(aligned)
+        if not aligned:
+            self.aligned.setChecked(False)
+        if retained:
+            hint = "Wait for the measurements to finish."
+        elif not current:
+            hint = "Measure the geometry to export it."
+        else:
+            hint = "" if marked else "Nothing marked. Mark rows or geometry to export them."
+        self.export_hint.setText(hint)
+        self.export.setToolTip(hint or "Write the marked geometry.")
+
+    def show_aligned(self, aligned):
+        """Offer a return to the survey view while aligned axes are displayed."""
+        self.commands["survey"].setVisible(aligned)
 
     def _command(self, label, command):
         button = QPushButton(label)

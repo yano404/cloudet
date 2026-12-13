@@ -3,7 +3,11 @@
 from enum import Enum
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+)
+
+from cloudet.gui.common.widgets import muted_label
 
 
 class MeasureStage(Enum):
@@ -15,7 +19,7 @@ class MeasureStage(Enum):
 
 
 class MeasureStages(QWidget):
-    """Expose the page navigation and the acquisition controls over the main view."""
+    """Show the left-aligned stage navigation and guidance over the main view."""
 
     def __init__(self, select, find, cancel, open_objects, open_solutions):
         super().__init__()
@@ -25,21 +29,27 @@ class MeasureStages(QWidget):
         self.group = QButtonGroup(self)
         self.buttons = {}
         for number, stage in enumerate(MeasureStage, 1):
+            if number > 1:
+                navigation.addWidget(muted_label("→"))
             button = QPushButton(f"{number} {stage.value}")
+            button.setObjectName("measureStage")
+            button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            button.setAutoDefault(False)
             button.setCheckable(True)
             self.group.addButton(button)
             button.clicked.connect(lambda _checked=False, item=stage: select(item))
             self.buttons[stage] = button
             navigation.addWidget(button)
         self.buttons[MeasureStage.FACES].setChecked(True)
+        navigation.addStretch(1)
         layout.addLayout(navigation)
-        action_row = QWidget()
-        actions = QHBoxLayout(action_row)
-        actions.setContentsMargins(0, 0, 0, 0)
+        self.view_controls = QWidget()
+        controls = QHBoxLayout(self.view_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
         self.build_hint = QLabel()
         self.build_hint.setTextFormat(Qt.PlainText)
         self.build_hint.setWordWrap(True)
-        actions.addWidget(self.build_hint, 1)
+        controls.addWidget(self.build_hint, 1)
         self.prompt = QFrame()
         self.prompt.setObjectName("card")
         self.prompt.setAutoFillBackground(True)
@@ -49,6 +59,10 @@ class MeasureStages(QWidget):
         self.notice.setTextFormat(Qt.PlainText)
         self.notice.setWordWrap(True)
         prompt_layout.addWidget(self.notice)
+        self.prompt_title = QLabel()
+        self.prompt_title.setObjectName("sectionTitle")
+        self.prompt_title.setTextFormat(Qt.PlainText)
+        prompt_layout.insertWidget(0, self.prompt_title)
         self.open_objects = QPushButton("Open Objects")
         self.open_objects.clicked.connect(open_objects)
         self.open_solutions = QPushButton("Open Solutions")
@@ -57,12 +71,8 @@ class MeasureStages(QWidget):
         self.find.clicked.connect(find)
         self.cancel = QPushButton("Cancel")
         self.cancel.clicked.connect(cancel)
-        for action in (self.open_objects, self.open_solutions, self.find):
+        for action in (self.open_objects, self.open_solutions):
             prompt_layout.addWidget(action, 0, Qt.AlignHCenter)
-        self.actions = actions
-        actions.addWidget(self.cancel)
-        action_row.setMinimumHeight(self.find.sizeHint().height())
-        layout.addWidget(action_row)
         self.show_build_hint("")
         self.show_context(MeasureStage.FACES, "", None, False, False)
 
@@ -71,27 +81,28 @@ class MeasureStages(QWidget):
         self.build_hint.setText(text)
         self.build_hint.setVisible(bool(text))
 
-    def show_counts(self, found, total, issues=0, *, inspected=False, updating=False):
+    def show_counts(self, found, total, issues=0, *, inspected=False, updating=False, built=0, marked=0):
         """Show the number found and the number still requiring inspection."""
         self.buttons[MeasureStage.FACES].setText(f"1 Faces · {found} / {total}")
         inspection = f" · {issues} to look at" if issues else (" · done" if inspected else "")
         self.buttons[MeasureStage.INSPECT].setText("2 Inspect" + inspection + ("…" if updating else ""))
+        assembly = f" · {built} built" if built else ""
+        export = f" · {marked} to export" if marked else ""
+        self.buttons[MeasureStage.BUILD].setText("3 Build" + assembly + export)
 
     def show_context(self, stage, message, destination, can_find, running):
         """Offer only the action that resolves the current prerequisite."""
         self.buttons[stage].setChecked(True)
-        self.notice.setText(message)
-        self.notice.setVisible(bool(message))
+        title, _, detail = message.partition("\n")
+        self.prompt_title.setText(title)
+        self.prompt_title.setVisible(bool(title))
+        self.notice.setText(detail)
+        self.notice.setVisible(bool(detail))
         self.open_objects.setVisible(destination == "objects")
         self.open_solutions.setVisible(destination == "solutions")
-        finding = stage is MeasureStage.FACES and destination is None and can_find and not running
-        if finding and bool(message) != (self.find.parentWidget() is self.prompt):
-            # Keep the action next to the prerequisite or above the placed view.
-            if message:
-                self.prompt.layout().addWidget(self.find, 0, Qt.AlignHCenter)
-            else:
-                self.actions.insertWidget(1, self.find)
-        self.find.setVisible(finding)
+        faces_stage = stage is MeasureStage.FACES
+        finding = faces_stage and destination is None and can_find and not running
+        self.find.setVisible(faces_stage)
         self.find.setEnabled(finding)
-        self.cancel.setVisible(running)
-        self.prompt.setVisible(bool(message) and not running and stage is MeasureStage.FACES)
+        self.cancel.setVisible(faces_stage and running)
+        self.prompt.setVisible(bool(message) and not running and faces_stage)

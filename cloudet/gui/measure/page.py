@@ -31,6 +31,7 @@ class MeasurePage(QWidget):
         self.selection_view = MeasureSelectionView(self)
         self.previous_solution_name = None
         self.stage = MeasureStage.FACES
+        self._shown_panes = ()
         self.settings = PickSettings(window, lambda: self.inspection.refresh(self.faces.record))
         self.browser = MeasureBrowser(self.settings, placed.colour, self.selection_view.select, self.selection_view.source_order)
         self.faces = FaceDetails(self)
@@ -42,6 +43,8 @@ class MeasurePage(QWidget):
             self.choose_stage, lambda: self.window.guard(self.face_search.start, workspace="measure"),
             self.face_search.cancel, lambda: self.open_register("objects"), lambda: self.open_register("solutions"),
         )
+        self.browser.mount_find_actions(self.stages.find, self.stages.cancel)
+        self.browser.mount_face_controls(self.next_pick, self.add_mark_plane)
         self.edits = ObjectOperations(self)
         self.picks = PickOperations(self)
         self.assembly = BuildOperations(self)
@@ -52,8 +55,9 @@ class MeasurePage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.browser)
-        self.card = self._make_card()
+        self._mount_cards()
         self._mount_panes()
+        self.assembly.build.comparison_changed.connect(self.show_stage_panes)
         window.catalogue_edits.subscribe("measure", self._restore_catalogue, fitted=self.faces.show_record,
                                          reload_fit=self.faces.reload)
 
@@ -72,50 +76,33 @@ class MeasurePage(QWidget):
         """The Mark plane currently offered for face assignment."""
         return self.selection_view.mark_guide
 
-    def _make_card(self):
-        panel = QWidget()
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.addWidget(self.next_pick)
-        layout.addWidget(self.add_mark_plane)
+    def _mount_cards(self):
         self.solution_notice = QLabel()
         self.solution_notice.setTextFormat(Qt.PlainText)
         self.solution_notice.setObjectName("card")
         self.solution_notice.setWordWrap(True)
         self.solution_notice.hide()
-        layout.addWidget(self.solution_notice)
         self.retry_solution = QPushButton("Try again")
         self.retry_solution.clicked.connect(self._retry_solution)
         self.retry_solution.hide()
         self.solution_retry_action = None
-        layout.addWidget(self.retry_solution, 0, Qt.AlignLeft)
-        self.selection = QLabel("")
-        self.selection.setTextFormat(Qt.PlainText)
-        self.selection.setObjectName("card")
-        self.selection.setWordWrap(True)
-        self.selection.hide()
-        layout.addWidget(self.selection)
+        self.browser.mount_solution_notice(self.solution_notice, self.retry_solution)
         self.nominal = QPushButton("Use nominal size…")
         self.nominal.clicked.connect(lambda: self.window.guard(self.assembly.use_nominal_size, workspace="measure"))
         self.nominal.hide()
-        layout.addWidget(self.nominal)
-        layout.addWidget(self.faces.card)
-        layout.addStretch(1)
-        return panel
+        self.assembly.actions.layout().addWidget(self.nominal)
 
     def _mount_panes(self):
         docks = self.window.dockset
         panes = {
             "measure_browser": self,
-            "measure_card": self.card,
             "measure_residuals": self.faces.residuals,
             "measure_review": self.faces.review,
             "measure_build": self.assembly.build,
-            "measure_dimensions": self.assembly.dimensions,
         }
         for key, widget in panes.items():
             docks.add(key, PANE_TITLES["measure"][key], widget,
-                      scroll=key in {"measure_card", "measure_residuals", "measure_review"},
+                      scroll=key == "measure_browser",
                       workspace="measure")
             self.window.view_controls.add_dock(key)
 
@@ -182,9 +169,23 @@ class MeasurePage(QWidget):
     def stage_panes(self):
         """Return the panes available in the current stage."""
         stage = self.stage
-        extras = {MeasureStage.FACES: (), MeasureStage.INSPECT: ("measure_residuals", "measure_review"),
-                  MeasureStage.BUILD: ("measure_build", "measure_dimensions")}
-        return "measure_browser", "measure_card", *extras[stage]
+        if stage is MeasureStage.BUILD:
+            return "measure_browser", "measure_build"
+        if stage is MeasureStage.FACES and self.previous_solution_name and self.assembly.build.comparing:
+            return "measure_browser", "measure_build"
+        if self.selected_face is not None and self.faces.record is not None:
+            return "measure_browser", "measure_residuals", "measure_review"
+        return ("measure_browser",)
+
+    def show_stage_panes(self, *, force=False):
+        """Apply stage visibility only when the available panes change."""
+        names = self.stage_panes()
+        if self.window.workspace == "measure" and (force or names != self._shown_panes):
+            self._shown_panes = names
+            for name in self.window.dockset.names_of("measure"):
+                self.window.dockset.docks[name].setVisible(name in names)
+            self.window.view_controls.select("measure", available=names)
+            self.window.dock_layout.expand_visible_splits()
 
     def choose_stage(self, stage):
         """Keep the main view and show only the panes used in the chosen stage."""
@@ -193,19 +194,18 @@ class MeasurePage(QWidget):
             self.assembly.cancel()
             self.assembly.toggle_axes(False)
         self.assembly.actions.setVisible(stage is MeasureStage.BUILD)
-        self.next_pick.setVisible(stage is MeasureStage.FACES)
+        self.next_pick.setVisible(stage is MeasureStage.FACES and self.selected_face is not None)
+        self.next_pick.new_face.setVisible(stage is MeasureStage.FACES)
+        if stage is not MeasureStage.FACES or before is not stage:
+            self.browser.face_name_editor.hide()
         self.add_mark_plane.hide()
-        names = self.stage_panes()
         self.browser.show_inspection(stage is MeasureStage.INSPECT)
-        for name in self.window.dockset.names_of("measure"):
-            self.window.dockset.docks[name].setVisible(name in names)
-        self.window.view_controls.select("measure", available=names)
+        self.show_stage_panes(force=True)
         if stage is MeasureStage.INSPECT:
-            self.window.dock_layout.expand_visible_splits()
             self.inspection.enter()
         if self.catalogue_selection is not None:
             self.faces.select(self.catalogue_selection)
-        self.faces.card.setVisible(stage is MeasureStage.INSPECT and self.selected_face is not None)
+        self.faces.card.setVisible(stage is not MeasureStage.BUILD and self.selected_face is not None)
         self.update_nominal()
         self.refresh_face_guides()
 
@@ -226,29 +226,32 @@ class MeasurePage(QWidget):
         pairs = self.objects.faces()
         found = len(self.found_faces())
         self.stages.show_counts(found, len(pairs), len(self.inspection.issues), inspected=self.inspection.ready,
-                                updating=not self.inspection.panel.issues.isEnabled())
+                                updating=not self.inspection.panel.issues.isEnabled(),
+                                built=sum(bool(row.values) for row in self.assembly.rows), marked=len(self.assembly.marked))
         notice, destination = "", None
         photo = self.face_search.guides.photos
+        has_photo = any(name in photo for _, face in pairs for name in face.photo)
         if not pairs:
-            notice, destination = "Create objects in Register › Objects.", "objects"
+            notice, destination = "No objects yet\nCreate objects and faces in Register › Objects.", "objects"
         elif not self.survey_poses():
-            notice, destination = "Choose the solution Measure uses in Register › Solutions.", "solutions"
-        elif not any(name in photo for _, face in pairs for name in face.photo):
-            notice = "No photogrammetry: select a face and add points by hand with P."
+            notice, destination = "No solution for Measure\nChoose a solution in Register › Solutions.", "solutions"
+        elif not has_photo and not found:
+            notice = "No photogrammetry\nSelect a face and add its points with P."
         elif not found:
-            notice = "Find the faces that have photogrammetry points."
-        can_find = bool(pairs and photo and self.survey_poses() and not self.window.files.read_only)
+            notice = "No faces measured yet"
+        can_find = bool(has_photo and self.survey_poses() and not self.window.files.read_only)
         if self.window.workspace != "measure":
             return
         self.stages.show_context(self.stage, notice, destination, can_find, self.face_search.running)
+        self.show_stage_panes()
 
     def refresh_face_guides(self):
         """Update the catalog and its 3D scene as face results arrive."""
         if self.window.workspace != "measure":
             return
-        record = self.faces.record
         self.browser.show_acquisition(self.objects, self.face_search.result, bool(self.face_search.guides.photos),
-                                      record, self.inspection.approved if self.inspection.ready else ())
+                                      issues=self.inspection.issues if self.inspection.ready else (),
+                                      approved=self.inspection.approved if self.inspection.ready else ())
         self.update_face_stage()
         self.viewport.refresh_scene()
 
@@ -317,5 +320,4 @@ class MeasurePage(QWidget):
         """Show nominal-size editing for the object being built."""
         self.nominal.setVisible(self.stage is MeasureStage.BUILD and self.assembly.owner is not None and not self.window.files.read_only)
         description = self.assembly.describe_object()
-        if description:
-            self.selection.setText(description)
+        self.nominal.setToolTip(description)

@@ -28,22 +28,23 @@ class ObjectOperations:
         self.window = page.window
         self.only_face = None
         tree = page.browser.tree
+        editor = page.browser.face_name_editor
+        editor.name.returnPressed.connect(lambda: self._guard(editor.save))
         tree.setContextMenuPolicy(Qt.CustomContextMenu)
         tree.customContextMenuRequested.connect(self._face_menu)
         self.window.keys.add_view_keys("measure", self.window.view3d.plotter, {
             "v": lambda: self._guard(lambda: self.show_only(self.page.selected_face)),
         })
         for button, action in ((page.browser.new_object, self.new_object), (page.next_pick.new_face, self.new_face),
-                               (page.browser.move, self.move_to_face), (page.add_mark_plane, self.add_mark_plane)):
+                               (page.add_mark_plane, self.add_mark_plane)):
             button.clicked.connect(lambda _checked=False, command=action: self.window.guard(command, workspace="measure"))
 
-    def select(self, selection):
+    def refresh_actions(self):
         """Enable the actions that apply to the current saved selection."""
         editable = not self.window.files.read_only
         self.page.browser.new_object.setEnabled(editable)
         self.page.next_pick.new_face.setEnabled(editable)
         self.page.add_mark_plane.setEnabled(editable and self.page.mark_guide is not None)
-        self.page.browser.move.setEnabled(editable and selection is not None and selection.face is not None)
 
     def new_object(self):
         """Ask for an object name and save the empty object."""
@@ -55,18 +56,20 @@ class ObjectOperations:
             self.page.run_edit("Saving the object …", self._save_steps(root, edit, "Object saved."))
 
     def new_face(self):
-        """Save an empty face and route the next Pick to it."""
+        """Start naming a face in the current object, or in Unassigned."""
         version = self.page.catalogue.require_version()
         selection = self.page.catalogue_selection
         owner = selection.owner if selection is not None else None
-        title = "Unassigned" if owner is None else owner.name
-        name = ask_text(self.window, "New face", f"Face name in {title}:")
-        if not name or not name.strip():
-            return
-        choice = (owner.id if owner is not None else None), name.strip()
+        editor = self.page.browser.face_name_editor
+        editor.open_for(None if owner is None else owner.name,
+                        partial(self._save_new_face, None if owner is None else owner.id, version))
+
+    def _save_new_face(self, owner, version, name):
+        choice = (owner, name)
         root = self.window.project_state.view.root
         edit = partial(edit_objects, root, "new face", *choice, expected_version=version)
         self.page.run_edit("Saving the face …", self._save_steps(root, edit, "Face saved.", route_to=choice))
+        self.page.browser.face_name_editor.hide()
 
     def _guard(self, command):
         self.window.guard(command, workspace="measure")
@@ -120,18 +123,21 @@ class ObjectOperations:
         if row is None:
             return
         key = row.data(0, Qt.UserRole)
-        if not key or key[0] != "face":
+        if not key or key[0] not in ("face", "source", "photogrammetry"):
             return
         identity = key[1]
         tree.setCurrentItem(row)
         editable = not self.window.files.read_only
-        commands = (
-            ("Rename face…", (lambda: self._guard(partial(self._rename_face, identity))) if editable else None),
-            ("Delete face", (lambda: self._guard(partial(self._delete_face, identity))) if editable else None),
-            ("Move points to…", (lambda: self._guard(self.move_to_face)) if editable else None),
-            ("Show all faces" if self.only_face == identity else "Show only this face",
-             partial(self.show_only, identity), "Shortcut: V"),
-        )
+        move = ("Move points to…", (lambda: self._guard(self.move_to_face)) if editable else None)
+        commands = (move,)
+        if key[0] == "face":
+            commands = (
+                ("Rename face…", (lambda: self._guard(partial(self._rename_face, identity))) if editable else None),
+                ("Delete face", (lambda: self._guard(partial(self._delete_face, identity))) if editable else None),
+                move,
+                ("Show all faces" if self.only_face == identity else "Show only this face",
+                 partial(self.show_only, identity), "Shortcut: V"),
+            )
         action_menu(tree, tree.viewport().mapToGlobal(point), commands)
 
     def _rename_face(self, identity):
@@ -160,6 +166,9 @@ class ObjectOperations:
 
     def scene_menu(self, target, position):
         """Offer the placed Mark plane's shared commands beside its outline."""
+        if self.page.stage is MeasureStage.INSPECT and target.kind is not SceneItemKind.PHOTO:
+            self.page.inspection.scene_menu(target, position)
+            return
         if target.kind is SceneItemKind.PHOTO:
             names = self.page.viewport.photos
             names = tuple(sorted(names)) if target.identity in names else (target.identity,)

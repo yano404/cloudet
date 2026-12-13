@@ -16,13 +16,19 @@ def settle_window(qtbot, window):
 
 
 def visit_measure(qtbot, window):
+    from window_actions import tree_command
+
     window.set_workspace("measure")
     settle_window(qtbot, window)
     page = window.measure_page
     for item in _items(page.browser.tree):
         page.browser.tree.setCurrentItem(item)
+    photo_row = next((row for key, row in page.browser.items.items() if key[0] == "photogrammetry"), None)
+    if photo_row is not None:
+        tree_command(page.browser.tree, photo_row, "Move points to…")
+        settle_window(qtbot, window)
     for button in (page.browser.new_object, page.next_pick.new_face, page.add_mark_plane,
-                   page.browser.move, page.faces.card.review, page.faces.card.assume):
+                   page.faces.card.review, page.faces.card.assume):
         button.click()
         settle_window(qtbot, window)
     for stage in page.stages.buttons.values():
@@ -30,7 +36,7 @@ def visit_measure(qtbot, window):
     page.browser.setCurrentIndex(1)
     page.settings.defaults.click()
     page.settings.apply.click()
-    for name in ("measure_residuals", "measure_review", "measure_build", "measure_dimensions"):
+    for name in ("measure_residuals", "measure_review", "measure_build"):
         window.dockset.raise_(name)
     settle_window(qtbot, window)
     window.set_workspace("register")

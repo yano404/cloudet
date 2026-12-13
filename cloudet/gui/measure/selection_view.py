@@ -38,7 +38,7 @@ class MeasureSelectionView:
         self.choice = choice
         self.mark_guide = None
         self.page.add_mark_plane.hide()
-        self.page.edits.select(choice)
+        self.page.edits.refresh_actions()
         self._show_catalogue_choice(choice)
         face = choice.face if choice is not None else None
         title = "" if choice is None else choice.face_title
@@ -49,9 +49,10 @@ class MeasureSelectionView:
                 names = ", ".join(acquisition.sticker_names)
                 self.window.status(f"{title}: Mark plane linked by paired stickers ({names}).", workspace="measure")
         self.page.next_pick.show_destination(title)
+        self.page.next_pick.setVisible(face is not None and self.page.stage is MeasureStage.FACES)
         self.page.inspection.select_face(self.selected_face)
         self.page.faces.select(choice)
-        self.page.faces.card.setVisible(self.page.stage is MeasureStage.INSPECT and face is not None)
+        self.page.faces.card.setVisible(self.page.stage is not MeasureStage.BUILD and face is not None)
         self.page.refresh_face_guides()
 
     def _show_catalogue_choice(self, choice):
@@ -62,13 +63,11 @@ class MeasureSelectionView:
                 text = "Unassigned"
             elif choice.kind is CatalogueRow.OBJECT:
                 text = owner.name
-            else:
+            elif self.page.stage is MeasureStage.BUILD:
                 text = f"{choice.face_title}\n{face_sources_text(choice.face)}"
                 if choice.source is not None and (index := choice.source.index_in(choice.face.sources)) is not None:
                     text += "\n" + choice.face.sources[index].label()
-        self.page.browser.show_card(text.partition("\n")[0])
-        self.page.selection.setText(text)
-        self.page.selection.setVisible(bool(text) and self.selected_face is None)
+        self.page.browser.show_card(text)
         self.page.assembly.select_object(owner.id if owner is not None else None)
         self.page.update_nominal()
 

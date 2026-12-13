@@ -217,7 +217,15 @@ def test_switch_restores_pane(windows, tmp_path, monkeypatch, qtbot, workspace, 
     first = tmp_path / "first"
     target = tmp_path / "target"
     save_scans(first, ScanSet())
-    save_scans(target, ScanSet())
+    if workspace == "measure":
+        from cloudet.measure.survey_workflow import run_survey
+        from survey_testbed import picked_project
+
+        target.mkdir()
+        picked_project(target, with_photo=True)
+        run_survey(target)
+    else:
+        save_scans(target, ScanSet())
     windows.start(first)
     windows.current.set_workspace(workspace)
     old_canvas = windows.current.register_panes.face_review.review.zoom
@@ -228,7 +236,10 @@ def test_switch_restores_pane(windows, tmp_path, monkeypatch, qtbot, workspace, 
     assert successor.workspace == workspace
     if workspace == "measure":
         from cloudet.gui.measure.stages import MeasureStage
-        successor.measure_page.choose_stage(MeasureStage.INSPECT)
+        page = successor.measure_page
+        page.choose_stage(MeasureStage.INSPECT)
+        qtbot.waitUntil(lambda: ("face", "front") in page.browser.items and page.faces.record is not None)
+        page.browser.choose_face("front")
     successor.dockset.raise_(pane)
     dock = successor.dockset.docks[pane]
     assert dock.close()

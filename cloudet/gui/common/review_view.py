@@ -1,7 +1,7 @@
 """Show the local maps, sections and zoomed view of one overlap face."""
 
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QToolButton, QVBoxLayout, QWidget
 
 from .review_controls import ReviewControls
 from .review_data import ReviewData
@@ -13,18 +13,22 @@ from .review_zoom import ReviewZoom
 class ReviewView:
     """Coordinate local display choices and publish the registered sections."""
 
-    def __init__(self, guard, colour, point_size, sections_changed, *, own_canvas, actions=None, focus_changed=None):
+    def __init__(self, guard, colour, point_size, sections_changed, *, own_canvas, actions=None, focus_changed=None,
+                 strip=False):
         self.data = ReviewData()
         self.sections_changed = sections_changed
         self.focus_changed = focus_changed
         self.plots = ReviewPlots(self.data, colour,
                                  lambda u, v: guard(lambda: self.select_at(u, v)),
-                                 lambda scan: guard(lambda: self.choose(scan)), actions)
+                                 lambda scan: guard(lambda: self.choose(scan)), actions, strip=strip)
         self.zoom_view = ReviewZoom(self.data, colour, point_size)
         own_canvas(self.close)
         self.controls = ReviewControls(self, self.plots, self.data, guard)
         self.controls.zoom_settings.setEnabled(self.zoom is not None)
-        self._build_widget(self.zoom_view.widget)
+        if strip:
+            self._build_strip(self.zoom_view.widget)
+        else:
+            self._build_widget(self.zoom_view.widget)
         self.proj_plot = self.plots.proj_plot
         self.section_plot = self.plots.section_plot
         self.vsection_plot = self.plots.vsection_plot
@@ -59,6 +63,31 @@ class ReviewView:
         self.body_split.setStretchFactor(1, 3)
         review_layout.addWidget(self.body_split, 1)
 
+    def _build_strip(self, zoom_host):
+        self.body_split = None
+        self.widget = QWidget()
+        layout = QVBoxLayout(self.widget)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(2)
+        controls = QHBoxLayout()
+        zoom = QToolButton()
+        zoom.setText("Zoom 3D")
+        zoom.setCheckable(True)
+        zoom.setEnabled(self.zoom is not None)
+        controls.addWidget(zoom)
+        controls.addWidget(self.controls.zoom_header)
+        controls.addWidget(self.controls.map_header, 1)
+        self.controls.zoom_header.hide()
+        layout.addLayout(controls)
+        plots = QStackedWidget()
+        plots.addWidget(self.plots.widget)
+        plots.addWidget(zoom_host)
+        layout.addWidget(plots, 1)
+        zoom.toggled.connect(lambda enabled: plots.setCurrentWidget(zoom_host if enabled else self.plots.widget))
+        zoom.toggled.connect(self.controls.zoom_header.setVisible)
+        zoom.toggled.connect(self.controls.map_header.setHidden)
+        zoom.toggled.connect(lambda enabled: self.zoom_view.draw() if enabled else None)
+
     @property
     def zoom(self):
         """Return the canvas while the Review view owns it."""
@@ -87,7 +116,7 @@ class ReviewView:
     def arrange(self, side):
         """Stack the plots in a tall dock and use columns in a wide dock."""
         orientation = Qt.Vertical if side else Qt.Horizontal
-        if self.body_split.orientation() != orientation:
+        if self.body_split is not None and self.body_split.orientation() != orientation:
             self.body_split.setOrientation(orientation)
 
     def close(self):

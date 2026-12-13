@@ -3,12 +3,12 @@
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 from cloudet.core.residual_histogram import residual_histogram
 from cloudet.gui.common.button_colours import follow_button_colours
-from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, REGION_TIP, UNDO_REGION_TEXT, RegionOverlay, ResidualPlots
+from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, REGION_TIP, RegionOverlay, ResidualPlots, region_action_row
 
 
 COLOUR_PERCENTILE = 95  # Keep a few extreme residuals from flattening the colour scale.
@@ -19,7 +19,6 @@ class ResidualView(QWidget):
     """Show the current fit and return a rectangle without editing a project."""
 
     fit_requested = Signal(tuple)
-    undo_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -28,7 +27,7 @@ class ResidualView(QWidget):
         self.headline.setWordWrap(True)
         self.headline.setTextFormat(Qt.PlainText)
         layout.addWidget(self.headline)
-        self.plots = ResidualPlots(self.select_region, None, MIN_COLOUR_SPAN_MM)
+        self.plots = ResidualPlots(self.select_region, None, MIN_COLOUR_SPAN_MM, histogram_beside=True)
         self.plot = self.plots.widget
         self.regions = RegionOverlay(self.plots.map, self.select_region)
         self.highlight = pg.ScatterPlotItem(pxMode=True)
@@ -36,29 +35,32 @@ class ResidualView(QWidget):
         layout.addWidget(self.plot, 1)
 
         self.bounds = None
-        actions = QHBoxLayout()
         self.fit_region = QPushButton(FIT_REGION_TEXT)
         self.fit_region.setToolTip(REGION_TIP)
         self.fit_region.clicked.connect(self._request_fit)
-        self.undo = QPushButton(UNDO_REGION_TEXT)
-        self.undo.clicked.connect(self.undo_requested.emit)
-        actions.addWidget(self.fit_region)
-        actions.addWidget(self.undo)
-        layout.addLayout(actions)
-        follow_button_colours(self, writes=(self.fit_region, self.undo))
+        self.clear_region = QPushButton("Clear region")
+        self.clear_region.clicked.connect(self.reset_region)
+        controls = region_action_row((self.fit_region, self.clear_region))
+        hint = QLabel("⌘/Ctrl+drag")
+        hint.setObjectName("muted")
+        hint.setToolTip(REGION_TIP)
+        controls.addWidget(hint, 0, 2)
+        controls.setColumnStretch(2, 1)
+        layout.addLayout(controls)
+        follow_button_colours(self, writes=(self.fit_region,))
         self._editable = False
         self.clear()
 
     def clear(self, message="Choose a face to inspect."):
         """Describe why there is no residual map for the selected face."""
         self.headline.setText(message)
+        self.headline.show()
         self.plots.clear()
         self.highlight.clear()
         self._editable = False
-        self.undo.setEnabled(False)
         self.reset_region()
 
-    def present(self, title, residuals, *, can_edit=True, undo_available=False):
+    def present(self, title, residuals, *, can_edit=True):
         """Use the same map, histogram and units as a Mark plane."""
         values = residuals.mean_mm
         magnitudes = np.abs(values[np.isfinite(values)])
@@ -69,10 +71,11 @@ class ResidualView(QWidget):
         units = MICROMETRES_PER_MILLIMETRE
         self.plots.draw_histogram(histogram, vlim_um=span * units, mad_um=0 if histogram is None else histogram["mad_mm"] * units,
                                   scope="fit")
-        self.headline.setText(f"{title} · distance from the fitted plane · {REGION_TIP}")
+        self.headline.hide()
+        self.plot.setToolTip(f"{title} · distance from the fitted plane")
         self._editable = can_edit and residuals.has_scan_residuals
         self.fit_region.setEnabled(self._editable and self.bounds is not None)
-        self.undo.setEnabled(can_edit and undo_available)
+        self.clear_region.setEnabled(self.bounds is not None)
 
     def select_region(self, u_start, u_end, v_start, v_end):
         """Keep the selected rectangle in the map until it is applied."""
@@ -80,12 +83,14 @@ class ResidualView(QWidget):
             self.bounds = (u_start, u_end, v_start, v_end)
             self.regions.sync(self.bounds)
             self.fit_region.setEnabled(True)
+            self.clear_region.setEnabled(True)
 
     def reset_region(self):
         """Discard the previous face's rectangle."""
         self.bounds = None
         self.regions.sync(None)
         self.fit_region.setEnabled(False)
+        self.clear_region.setEnabled(False)
 
     def _request_fit(self):
         if self.bounds is not None:

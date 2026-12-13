@@ -5,6 +5,7 @@ from dataclasses import replace
 from functools import partial
 
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QToolBar
 
 from cloudet.gui.common.frame import WorkspaceEntry, WorkspaceNavigation
 
@@ -20,13 +21,13 @@ WORKSPACE_LAYOUTS = {
         "sizes": {"mark_browser": (380, None), "mark_face": (390, None), "mark_markers": (None, 0.30)},
     },
     "measure": {
-        "version": 4,
-        "areas": {"left": ["measure_browser"], "right": ["measure_card"],
-                  "bottom": ["measure_residuals", "measure_review", "measure_build", "measure_dimensions"]},
+        "version": 5,
+        "areas": {"left": ["measure_browser"],
+                  "bottom": ["measure_residuals", "measure_review", "measure_build"]},
         "splits": (("measure_residuals", "measure_review", Qt.Horizontal),),
-        "tabs": (("measure_build", "measure_dimensions"),),
-        "width_groups": ({"measure_residuals": 260, "measure_review": 280},),
-        "sizes": {"measure_browser": (300, None), "measure_card": (300, None), "measure_residuals": (None, 220)},
+        "tabs": (),
+        "width_groups": ({"measure_residuals": 300, "measure_review": 640},),
+        "sizes": {"measure_browser": (270, None), "measure_residuals": (None, 230), "measure_build": (None, 190)},
     },
 }
 
@@ -38,6 +39,7 @@ class ProjectWorkspaces:
         self.window = window
         self.mark_page = None
         self.measure_page = None
+        self.measure_stages = None
         self.entries = {}
         self.presentations = {}
 
@@ -100,6 +102,8 @@ class ProjectWorkspaces:
             self.window.status_line.clear()
         self._highlight_workspace(workspace)
         self._show_workspace(self.entries[workspace], changed=changed)
+        if self.measure_stages is not None:
+            self.measure_stages.setVisible(workspace == "measure")
         self.window.show_solution_caption()
 
     def _show_workspace(self, entry, *, changed):
@@ -118,7 +122,16 @@ class ProjectWorkspaces:
 
         self.measure_page = MeasurePage(self.window, self._bind_placed("measure", cache=False))
         presentation = self.presentations["measure"]
-        self.window.view_sessions.attach_controls(presentation, self.measure_page.stages)
+        stages = self.measure_page.stages
+        toolbar = self.measure_stages = QToolBar("Measure stages", self.window)
+        toolbar.setObjectName("measureStages")
+        toolbar.setMovable(False)
+        toolbar.setFloatable(False)
+        toolbar.toggleViewAction().setVisible(False)
+        toolbar.addWidget(stages)
+        self.window.addToolBarBreak(Qt.TopToolBarArea)
+        self.window.addToolBar(Qt.TopToolBarArea, toolbar)
+        self.window.view_sessions.attach_controls(presentation, stages.view_controls)
         self.window.view_sessions.attach_prompt(presentation, self.measure_page.stages.prompt)
 
     def _show_measure(self, _first):

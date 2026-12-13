@@ -4,7 +4,8 @@ from threading import Event
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QMenu
 
 from cloudet.core.plane_opening import PlaneOpening
 from cloudet.data.object_storage import load_objects
@@ -36,8 +37,45 @@ def findings(tmp_path, qtbot, monkeypatch):
         window.set_workspace("measure")
         page = window.measure_page
         page.choose_stage(MeasureStage.INSPECT)
-        qtbot.waitUntil(lambda: page.inspection.ready and page.inspection.panel.issues.count() == 3)
+        qtbot.waitUntil(lambda: page.inspection.ready and _findings(page.inspection.panel) == 3)
         yield page, tmp_path
+
+
+def _findings(panel):
+    return sum(panel.issue(panel.issues.item(index)) is not None for index in range(panel.issues.count()))
+
+
+def _issue_menu(panel):
+    row = panel.issues.currentItem()
+    panel.issues.customContextMenuRequested.emit(panel.issues.visualItemRect(row).center())
+    return next(menu for menu in panel.issues.findChildren(QMenu) if menu.isVisible())
+
+
+def _scene_menu(page, face, kind):
+    plotter = page.window.view3d.plotter
+    target = SceneItem(kind, face)
+    x, y = plotter.rect().center().toTuple()
+    page.edits.scene_menu(target, plotter.mapToGlobal(QPoint(x, y)))
+    return next(menu for menu in plotter.findChildren(QMenu) if menu.isVisible())
+
+
+def _action(menu, label):
+    return next(action for action in menu.actions() if action.text() == label)
+
+
+def _choose(menu, label):
+    _action(menu, label).trigger()
+    menu.close()
+
+
+@pytest.mark.parametrize(("index", "text"), (
+    (0, "Housing › Left · scan differs from the other scans"),
+    (1, "Housing › Left · the face has a step"),
+    (2, "Housing › Right · part of the face is not flat"),
+))
+def test_finding_names_observation(findings, index, text):
+    page, _ = findings
+    assert page.inspection.panel.issues.item(index).text() == text
 
 
 def test_click_changes_exclusion_target(findings):
@@ -45,10 +83,15 @@ def test_click_changes_exclusion_target(findings):
     page, root = findings
     operations = page.inspection
     operations.panel.issues.setCurrentRow(0)
-    assert operations.panel.buttons["exclude"].isEnabled()
+    menu = _issue_menu(operations.panel)
+    assert _action(menu, "Exclude from this face").isEnabled()
 
+    stale = next(command for label, command, *_ in operations.commands() if label == "Exclude from this face")
+    menu.close()
     page.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
-    operations.panel.buttons["exclude"].click()
+    stale()
+
+    assert "has changed" in page.window.status_message(workspace="measure")
 
     assert operations.panel.issues.currentItem().data(Qt.UserRole).faces == ("right",)
     assert not load_objects(root).face("right").decisions.excluded_scans
@@ -59,13 +102,17 @@ def test_face_change_clears_part(findings):
     page, root = findings
     operations = page.inspection
     operations.panel.issues.setCurrentRow(1)
-    page.choose_scene_item(SceneItem(SceneItemKind.INSPECTION_PART, "left"))
-    assert operations.panel.buttons["split"].isEnabled()
+    menu = _scene_menu(page, "left", SceneItemKind.INSPECTION_PART)
+    assert _action(menu, "Make a separate face").isEnabled()
 
+    stale = next(command for label, command, *_ in operations.commands() if label == "Make a separate face")
+    menu.close()
     page.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
-    operations.panel.buttons["split"].click()
+    stale()
 
-    assert not operations.panel.buttons["split"].isEnabled()
+    assert "has changed" in page.window.status_message(workspace="measure")
+
+    assert "Make a separate face" not in {entry[0] for entry in operations.commands()}
     assert len(load_objects(root).faces()) == 2
 
 
@@ -73,12 +120,12 @@ def test_undo_on_the_new_part_joins_the_face(findings, qtbot):
     page, root = findings
     panel = page.inspection.panel
     panel.issues.setCurrentRow(1)
-    page.choose_scene_item(SceneItem(SceneItemKind.INSPECTION_PART, "left"))
-    panel.buttons["split"].click()
+    _choose(_scene_menu(page, "left", SceneItemKind.INSPECTION_PART), "Make a separate face")
+    undo = page.window.edit_history.action
     qtbot.waitUntil(lambda: page.selected_face not in (None, "left", "right")
-                    and not page.window.job_queue.sequence.busy and panel.buttons["undo"].isEnabled())
+                    and not page.window.job_queue.sequence.busy and undo.isEnabled())
 
-    panel.buttons["undo"].click()
+    undo.trigger()
     qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
 
     assert [face.id for _, face in load_objects(root).faces()] == ["left", "right"]
@@ -99,16 +146,16 @@ def test_approval_keeps_other_findings(findings, qtbot, monkeypatch):
     panel = page.inspection.panel
     panel.issues.setCurrentRow(1)
     try:
-        panel.buttons["accept"].click()
+        _choose(_issue_menu(panel), "Looks right")
         qtbot.waitUntil(saving.is_set)
-        assert panel.issues.count() == 2
+        assert _findings(panel) == 2
         assert not panel.issues.isEnabled()
         assert panel.details.text() == "Updating the list…"
         assert page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · 3 to look at…"
     finally:
         release.set()
     qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
-    assert panel.issues.count() == 1
+    assert _findings(panel) == 1
     assert panel.issues.isEnabled()
     assert load_objects(root).face("left").decisions.approved is not None
 
@@ -123,9 +170,9 @@ def test_undo_follows_cross_workspace_order(findings, qtbot):
     window.register_panes.objects_tab.actions.edit("rename face", "right", "Right side")
     window.set_workspace("measure")
     panel = page.inspection.panel
-    wait_for_result(qtbot, lambda: page.inspection.ready and panel.issues.count() == 3)
+    wait_for_result(qtbot, lambda: page.inspection.ready and _findings(panel) == 3)
     panel.issues.setCurrentRow(0)
-    panel.buttons["exclude"].click()
+    _choose(_issue_menu(panel), "Exclude from this face")
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
     assert load_objects(root).face("left").decisions.excluded_scans
 
@@ -163,13 +210,13 @@ def test_approval_restores_remaining_finding(tmp_path, qtbot, monkeypatch):
         page = window.measure_page
         page.stages.buttons[MeasureStage.INSPECT].click()
         panel = page.inspection.panel
-        qtbot.waitUntil(lambda: panel.issues.count() == 2)
+        qtbot.waitUntil(lambda: _findings(panel) == 2)
         assert panel.issues.item(0).data(Qt.UserRole).kind is IssueKind.REPEATED
         panel.issues.setCurrentRow(1)
         assert page.selected_face == "left"
 
-        panel.buttons["accept"].click()
-        qtbot.waitUntil(lambda: panel.issues.count() == 1 and panel.issues.isEnabled()
+        _choose(_issue_menu(panel), "Looks right")
+        qtbot.waitUntil(lambda: _findings(panel) == 1 and panel.issues.isEnabled()
                         and panel.issues.item(0).data(Qt.UserRole).kind is IssueKind.SCAN)
         assert panel.issues.item(0).data(Qt.UserRole).faces == ("right",)
         assert load_objects(tmp_path).face("left").decisions.approved is not None

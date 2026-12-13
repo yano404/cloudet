@@ -5,13 +5,27 @@ from __future__ import annotations
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF, QSignalBlocker, Qt
+from PySide6.QtWidgets import QGridLayout
 
 from .uv_plot import UVSelectViewBox, rdbu_r_colormap
 
 
 FIT_REGION_TEXT = "Fit plane in region"
-UNDO_REGION_TEXT = "Undo plane in region"
 REGION_TIP = "Cmd/Ctrl+drag on the map"
+STACKED_PLOT_HEIGHT_PX = 220  # Room for the two separately labelled plots.
+SIDE_BY_SIDE_HEIGHT_PX = 144  # Room for the plot axes in a short dock.
+COMPACT_COUNT_AXIS_PX = 34  # Leave room for the histogram bars alongside the map.
+
+
+def region_action_row(buttons):
+    """Place the available region actions in one row of equal-width columns."""
+    layout = QGridLayout()
+    minimum = max(button.minimumSizeHint().width() for button in buttons)
+    for column, button in enumerate(buttons):
+        layout.addWidget(button, 0, column)
+        layout.setColumnMinimumWidth(column, minimum)
+        layout.setColumnStretch(column, 1)
+    return layout
 
 
 def _compact_title(plot):
@@ -23,12 +37,13 @@ def _compact_title(plot):
 class ResidualPlots:
     """Present a map and a histogram without reading the Mark edit model."""
 
-    def __init__(self, apply_region, click_map, half_range_mm):
+    def __init__(self, apply_region, click_map, half_range_mm, *, histogram_beside=False):
         pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
         self._palette = rdbu_r_colormap()
+        self.histogram_beside = histogram_beside
         self.widget = pg.GraphicsLayoutWidget()
         self.widget.setBackground("#f7f7f5")
-        self.widget.setMinimumHeight(220)
+        self.widget.setMinimumHeight(SIDE_BY_SIDE_HEIGHT_PX if histogram_beside else STACKED_PLOT_HEIGHT_PX)
         view = UVSelectViewBox.create(apply_region, click_map)
         self.map = self.widget.addPlot(row=0, col=0, viewBox=view, title="u–v map")
         self.map.setLabel("bottom", "u (mm)")
@@ -43,12 +58,19 @@ class ResidualPlots:
         )
         self.widget.addItem(self._scale, row=0, col=1)
         self._scale.setImageItem(self._image)
-        self.histogram = self.widget.addPlot(row=1, col=0, colspan=2)
-        self.histogram.setLabel("bottom", "residual", units="µm")
-        self.histogram.setLabel("left", "count")
+        if histogram_beside:
+            self.histogram = self.widget.addPlot(row=0, col=2)
+            self.histogram.getAxis("left").setWidth(COMPACT_COUNT_AXIS_PX)
+            self.widget.ci.layout.setColumnStretchFactor(2, 8)
+        else:
+            self.histogram = self.widget.addPlot(row=1, col=0, colspan=2)
+            self.widget.ci.layout.setRowStretchFactor(0, 3)
+            self.widget.ci.layout.setRowStretchFactor(1, 2)
+        self.histogram.setLabel("bottom", "µm" if histogram_beside else "residual",
+                                units=None if histogram_beside else "µm")
+        if not histogram_beside:
+            self.histogram.setLabel("left", "count")
         self.histogram.showGrid(x=True, y=True, alpha=0.15)
-        self.widget.ci.layout.setRowStretchFactor(0, 3)
-        self.widget.ci.layout.setRowStretchFactor(1, 2)
         self.widget.ci.layout.setColumnStretchFactor(0, 10)
         self.widget.ci.layout.setColumnStretchFactor(1, 1)
         self._hist_bar = None
@@ -92,7 +114,7 @@ class ResidualPlots:
         self.set_range(float(map_data["vlim_mm"]))
         self.map.setLabel("bottom", "u (mm)")
         self.map.setLabel("left", "v (mm)")
-        self.map.setTitle(f"{title}  ·  u–v map", size="9pt")
+        self.map.setTitle("u–v map" if self.histogram_beside else f"{title}  ·  u–v map", size="9pt")
         if not keep_zoom:
             self.map.getViewBox().autoRange()
         _compact_title(self.map)
@@ -156,11 +178,9 @@ class ResidualPlots:
             n_out = int(hist.get("n_outside", 0))
             out_note = f"  ·  {n_out} outside" if n_out else ""
             threshold_um = float(hist.get("threshold_mm", vlim_um / 1e3)) * 1e3
-            self.histogram.setTitle(
-                f"{scope}  ·  ±{threshold_um:.0f} µm"
-                f"  ·  mad {mad:.0f} µm{out_note}",
-                size="9pt",
-            )
+            title = f"{scope}  ·  ±{threshold_um:.0f} µm  ·  mad {mad:.0f} µm{out_note}"
+            self.histogram.setTitle("histogram" if self.histogram_beside else title, size="9pt")
+            self.histogram.setToolTip(title if self.histogram_beside else "")
             self.histogram.setXRange(-vlim_um, vlim_um, padding=0.02)
             ymax = float(counts.max()) if counts.size else 1.0
             self.histogram.setYRange(0.0, ymax * 1.05, padding=0.0)

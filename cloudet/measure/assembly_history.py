@@ -33,6 +33,8 @@ class AssemblyDelta:
     difference: tuple
     difference_unit: str
     unavailable: str = ""
+    current_uncertainty: tuple = ()
+    uncertainty_units: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -75,7 +77,11 @@ def _row_delta(left, right, reason, *, shared_frame):
         elif not row.measurement and not shared_frame:
             reason = "Absolute positions need a verified shared photogrammetry frame."
     difference = () if reason else tuple((after - before) * scale for before, after in zip(old, new))
-    return AssemblyDelta(row.name, old, new, row.unit, difference, "µm" if length else "µrad", reason)
+    uncertainty = right.uncertainty.get("combined", ()) if right is not None else ()
+    return AssemblyDelta(
+        row.name, old, new, row.unit, difference, "µm" if length else "µrad", reason,
+        uncertainty or (), right.sigma_units if right is not None else (),
+    )
 
 
 def compare_assembly(project, previous, current, current_name):

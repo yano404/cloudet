@@ -18,13 +18,14 @@ PANE_TITLES = {
     "mark": {"mark_browser": "Browser", "mark_face": "Plane", "mark_markers": "Markers of this scan"},
     "register": {"browser": "Browser", "observations": "Observations", "review": "Review",
                  "precheck": "Pre-check", "compare": "Compare", "registration": "Registration"},
-    "measure": {"measure_browser": "Browser", "measure_card": "Measure", "measure_residuals": "Residuals",
-                "measure_review": "Review", "measure_build": "Build", "measure_dimensions": "Dimensions"},
+    "measure": {"measure_browser": "Browser", "measure_residuals": "Residuals",
+                "measure_review": "Review", "measure_build": "Built"},
 }
 
 CARD_STYLE = (
     "QLabel#card, QFrame#card { background: #fafafa; border: 1px solid #ddd; border-radius: 4px; }"
     "QLabel#card { padding: 6px; }"
+    "QPushButton#measureStage:checked { background: palette(highlight); color: palette(highlighted-text); }"
 )
 # Make dock handles visible and easy to grab without compressing the panes.
 DOCK_SEPARATOR_STYLE = ("QMainWindow::separator { width: 7px; height: 7px; background: #eceff3; } "

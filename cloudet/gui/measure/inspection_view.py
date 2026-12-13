@@ -1,13 +1,17 @@
 """Route inspection choices to the saved face and refit only after a deliberate edit."""
 
 from dataclasses import dataclass, replace
+from functools import partial
 
 import numpy as np
 
 from cloudet.data.object_storage import objects_version
+from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
-from cloudet.gui.common.scene_content import PickTarget, Stroke
+from cloudet.gui.common.face_regions import face_regions
+from cloudet.gui.common.scene_content import LabelledPoint, PickTarget, Stroke
+from cloudet.gui.measure.face_marks import FaceScene
 from cloudet.gui.measure.inspection_edits import InspectionEdits
 from cloudet.gui.measure.inspection_panel import InspectionPanel, issue_detail
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
@@ -46,15 +50,8 @@ class InspectionView:
         self.updating_text = ""
         self.record = None
         self.edits = InspectionEdits(self)
-        self.panel = InspectionPanel(self.choose, (
-            ("exclude", "Exclude from this face", self.guard(self.edits.exclude_selected_scan)),
-            ("register", "Open in Register", self.guard(self.edits.open_scan)),
-            ("accept", "Looks right", self.guard(self.edits.accept)),
-            ("part", "Exclude this part", self.guard(self.edits.exclude_selected_part)),
-            ("split", "Make a separate face", self.guard(self.edits.split)),
-            ("undo", "Undo", self.guard(self.edits.undo)),
-            ("build", "Go to Build", lambda: page.choose_stage(MeasureStage.BUILD)),
-        ))
+        self.panel = InspectionPanel(self.choose, self.commands, lambda: page.choose_stage(MeasureStage.BUILD),
+                                     page.faces.card)
         self.reads = self.window.job_queue.latest(
             JobPurpose.REQUEST, self._calculate, self._adopt, options=RequestOptions(
                 access=JobAccess.PROJECT_RECORDS,
@@ -127,7 +124,7 @@ class InspectionView:
         self.updating_text = ""
         self.panel.issues.setEnabled(True)
         if self.page.stage is MeasureStage.INSPECT:
-            chosen = self.panel.show_issues(self.issues, self.page.face_name)
+            chosen = self._show_issues(self.issues)
             if chosen is None:
                 self.select_face(self.page.selected_face)
             self.page.update_face_stage()
@@ -139,23 +136,39 @@ class InspectionView:
         self.updating_text = text
         self.panel.issues.setEnabled(False)
         if self.page.stage is MeasureStage.INSPECT:
-            self.panel.show_issues(remaining, self.page.face_name)
-        self.panel.show_details(self.updating_text, ())
+            self._show_issues(remaining, pending=True)
+        self.panel.show_details(self.updating_text)
         self.page.update_face_stage()
 
     def enter(self):
         """Show the current issue list after the operator chooses Inspect."""
-        self.panel.show_issues(self.issues, self.page.face_name)
+        self._show_issues(self.issues)
         self.show_actions()
+
+    def _show_issues(self, issues, *, pending=False):
+        flagged = {face for issue in issues for face in issue.faces}
+        faces = self.record.body["faces"] if self.record is not None else {}
+        checked = sum(details.get("plane") is not None and face not in flagged for face, details in faces.items())
+        return self.panel.show_issues(issues, self.page.face_name, checked=None if pending or not self.ready else checked)
 
     def choose(self, issue):
         """Open a finding and synchronise its face with the residual panes."""
-        face = self.page.selected_face if issue is None or issue.kind is IssueKind.REPEATED else issue.faces[0]
+        face = self.page.selected_face
+        if issue is not None and face not in issue.faces:
+            face = issue.faces[0]
         self.target = InspectionTarget(face, self.record, issue)
         if face is not None and face != self.page.selected_face:
             self.page.browser.choose_face(face)
+        else:
+            self.focus_found_source()
         self.show_actions()
         self.page.refresh_face_guides()
+
+    def focus_found_source(self):
+        """Carry a selected scan finding into the Review legend and the scene."""
+        issue = self.target.issue
+        if self.page.stage is MeasureStage.INSPECT and issue is not None and issue.scan is not None:
+            self.page.faces.review.focus_scan(issue.scan)
 
     def select_face(self, face):
         """Use the finding belonging to the newly selected face, if there is one."""
@@ -178,52 +191,92 @@ class InspectionView:
         return target
 
     def show_actions(self):
-        """Keep the actions available only for the chosen type of issue."""
+        """Show the reason for the focused finding or the next stage."""
         if not self.panel.issues.isEnabled():
-            self.panel.show_details(self.updating_text, ())
+            self.panel.show_details(self.updating_text)
             return
         issue = self.target.issue
         record = self.record
+        done = False
         if issue is None or record is None or not record.is_current:
             if record is None or not record.is_current:
-                text = "Find or measure a face before inspecting it."
-                enabled = set()
+                text = "No measured faces."
             elif self.issues or not self.ready:
-                text = "Inspecting the measured faces …" if not self.ready else "Choose a face to inspect."
-                enabled = set()
+                text = "Inspecting the measured faces …" if not self.ready else "No finding selected."
             else:
                 remaining = self.page.unfound_faces()
-                text = f"{remaining} faces still not found." if remaining else "No faces to inspect."
-                enabled = {"build"}
-            if self.window.edit_history.latest(("inspection", self.target.face)):
-                enabled.add("undo")
+                text = f"{remaining} faces still not found." if remaining else "All measured faces checked."
+                done = True
         else:
-            text = issue_detail(issue, self.page.face_name)
-            enabled = {"register"} if issue.kind is IssueKind.REPEATED else {"accept"}
-            if issue.kind is IssueKind.SCAN:
-                enabled.update(("exclude", "register"))
-            if issue.patch is not None:
-                text += " Click the outlined part in 3D to work on it."
-                if self.target.part_selected:
-                    enabled.add("part")
-                    if issue.kind is IssueKind.SPLIT:
-                        enabled.add("split")
-            if self.window.edit_history.latest(("inspection", self.target.face)):
-                enabled.add("undo")
-        if self.window.files.read_only or not self.ready:
-            enabled &= {"register", "build"}
-        self.panel.show_details(text, enabled)
+            text = issue_detail(issue, self.page.face_name, individual=self.result.individual or ())
+        self.panel.show_details(text, selected=issue is not None, done=done)
 
-    def patch_marks(self, to_display):
-        """Outline the affected part of the current face for a deliberate click."""
+    def commands(self):
+        """Offer inspection commands for the current finding and indicated part."""
+        target = self.target
+        issue = target.issue
+        if (issue is None or not self.panel.issues.isEnabled() or target.record is None
+                or not target.record.is_current):
+            return ()
+        commands = []
+        if issue.scan is not None:
+            commands.append(("Open in Register", self.guard(partial(self.page.open_scan_review, issue.scan))))
+        if self.window.files.read_only or not self.ready or issue.kind is IssueKind.REPEATED:
+            return tuple(commands)
+        commands.append(("Looks right", self.guard(partial(self.edits.accept, target)), "Approve this finding."))
+        if issue.kind is IssueKind.SCAN:
+            commands.append(("Exclude from this face", self.guard(partial(self.edits.exclude_selected_scan, target))))
+        if target.part_selected:
+            commands.append(("Exclude this part", self.guard(partial(self.edits.exclude_selected_part, target))))
+            if issue.kind is IssueKind.SPLIT:
+                commands.append(("Make a separate face", self.guard(partial(self.edits.split, target))))
+        return tuple(commands)
+
+    def scene_menu(self, item, position):
+        """Handle right-click on a measured face or the highlighted part in 3D."""
+        if self.page.stage is not MeasureStage.INSPECT or item.kind not in (SceneItemKind.FACE, SceneItemKind.INSPECTION_PART):
+            return
+        if item.identity != self.page.selected_face:
+            self.page.browser.choose_face(item.identity)
+        if item.kind is SceneItemKind.INSPECTION_PART:
+            self.choose_part(item.identity)
+        commands = self.commands()
+        if commands:
+            action_menu(self.window.view3d.plotter, position, commands)
+
+    def scene(self, to_display, shown_scans):
+        """Show the selected finding's saved scan coverage or measured patch."""
         issue = self.target.issue
-        if self.page.stage is not MeasureStage.INSPECT or issue is None or issue.patch is None or self.record is None:
-            return (), ()
+        if self.page.stage is not MeasureStage.INSPECT or issue is None or self.record is None:
+            return FaceScene()
+        if issue.kind is IssueKind.REPEATED and issue.scan in shown_scans:
+            return self._scan_footprints(issue, to_display)
+        return self._patch_marks(issue, to_display) if issue.patch is not None else FaceScene()
+
+    def _scan_footprints(self, issue, to_display):
+        colour = self.page.placed.colour(issue.scan)
+        strokes, meshes, labels = [], [], []
+        for face in issue.faces:
+            record = self.record.body["faces"].get(face, {})
+            outlines = [source["outline_xyz_mm"] for source in record.get("sources", ())
+                        if source.get("scan") == issue.scan and "outline_xyz_mm" in source]
+            if not outlines:
+                continue
+            key = ("inspection scan", face, issue.scan)
+            title = f"{issue.scan} · {self.page.face_name(face)}"
+            drawn, fills, _ = face_regions(key, None, title, outlines, colour, True, to_display, fitted=True)
+            strokes.extend(drawn)
+            meshes.extend(fills)
+            centre = to_display(np.asarray(outlines[0]).mean(axis=0))
+            labels.append(LabelledPoint(key, centre, colour, issue.scan, symbol="label", front=True))
+        return FaceScene(strokes=tuple(strokes), points=tuple(labels), meshes=tuple(meshes))
+
+    def _patch_marks(self, issue, to_display):
         patch = issue.patch
         fitted = self.record.face(issue.faces[0])
         frame = fitted.selection_frame if fitted is not None else None
         if frame is None:
-            return (), ()
+            return FaceScene()
         horizontal, vertical = np.nonzero(patch.cells)
         lower = np.array([patch.u_edges[horizontal.min()], patch.v_edges[vertical.min()]])
         upper = np.array([patch.u_edges[horizontal.max() + 1], patch.v_edges[vertical.max() + 1]])
@@ -231,8 +284,10 @@ class InspectionView:
         vertices = to_display(frame.to_world(uv))
         key = ("inspect part", issue.faces[0])
         target = SceneItem(SceneItemKind.INSPECTION_PART, issue.faces[0])
-        return ((Stroke(key, vertices, PART_COLOUR, PART_OUTLINE_WIDTH, front=True, closed=True, dashed=True),),
-                (PickTarget(target, vertices, connected=True, filled=True, priority=1, tooltip="Part to inspect"),))
+        return FaceScene(strokes=(Stroke(key, vertices, PART_COLOUR, PART_OUTLINE_WIDTH, front=True,
+                                         closed=True, dashed=True),),
+                         targets=(PickTarget(target, vertices, connected=True, filled=True, priority=1,
+                                             tooltip="Part to inspect"),))
 
     def choose_part(self, face):
         """Enable the part action only after its surface was indicated in 3D."""
@@ -245,3 +300,5 @@ class InspectionView:
         """Publish the saved approval without re-reading the existing fit."""
         self.shown_inputs = (target.record, rules, saved_version)
         self.show_result(self.result.with_approval(target.face, rules.inspect_scan_faces))
+        if not self.issues:
+            self.page.browser.tree.setCurrentItem(None)

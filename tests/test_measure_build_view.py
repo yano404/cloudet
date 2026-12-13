@@ -66,7 +66,7 @@ def test_dimensions_show_object_names(tmp_path, qtbot):
 
         _build(window, qtbot)
 
-        assert page.assembly.dimensions.table.item(0, 1).text() == "Housing width x"
+        assert "Housing width x" in {row.name for row in page.assembly.build.table.rows if row.measurement}
 
 
 def test_preview_precedes_recipe_change(assembly, qtbot):
@@ -126,7 +126,7 @@ def test_export_matches_cli(assembly, qtbot, monkeypatch):
     """Dimensions exports the same results as the cli."""
     window, root = assembly
     _build(window, qtbot)
-    window.dockset.raise_("measure_dimensions")
+    window.dockset.raise_("measure_build")
     from_window, from_cli = root / "measure-window.json", root / "measure-cli.json"
 
     def choose_file(_title, default, _filters):
@@ -135,7 +135,7 @@ def test_export_matches_cli(assembly, qtbot, monkeypatch):
 
     monkeypatch.setattr(window.dialogs, "save_file", choose_file)
     window.measure_page.choose_scene_item(SceneItem(SceneItemKind.EXPORT_MARK, "centre:housing:x:size"))
-    window.measure_page.assembly.dimensions.export.click()
+    window.measure_page.assembly.actions.export.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.close()
     assert main(["measure", "export", str(root), str(from_cli)]) == 0
@@ -149,18 +149,31 @@ def test_export_matches_cli(assembly, qtbot, monkeypatch):
 def test_tables_use_qualified_face_names(assembly, qtbot):
     window, _ = assembly
     _build(window, qtbot)
-    build = window.measure_page.assembly
+    table = window.measure_page.assembly.build.table
 
-    for table in (build.build.table, build.dimensions.table):
-        origins = [table.item(row, 2).text() for row in range(table.rowCount())]
-        assert "Housing › Left, Housing › Right" in origins
-        assert all("centre:" not in label and "face:" not in label for label in origins)
+    origins = [table.item(row, 1).toolTip() for row in range(table.rowCount())]
+    assert "From: Housing › Left, Housing › Right" in origins
+    assert all("centre:" not in label and "face:" not in label for label in origins)
 
 
 def test_width_tip_explains_scan_limit(assembly, qtbot):
     """The width tooltip explains the scan limit."""
     window, _ = assembly
     _build(window, qtbot)
-    table = window.measure_page.assembly.dimensions.table
+    table = window.measure_page.assembly.build.table
+    index = next(index for index, row in enumerate(table.rows) if row.measurement)
 
-    assert "Limit: 100 µm (within one scan)." in table.item(0, 4).toolTip()
+    assert "Limit: 100 µm (within one scan)." in table.item(index, 3).toolTip()
+
+
+def test_built_has_one_results_table(assembly, qtbot):
+    window, _ = assembly
+    _build(window, qtbot)
+    page = window.measure_page
+    table = page.assembly.build.table
+
+    assert [table.horizontalHeaderItem(index).text() for index in range(table.columnCount())] == [
+        "export", "name", "value", "1σ",
+    ]
+    assert page.stage_panes() == ("measure_browser", "measure_build")
+    assert page.browser.isAncestorOf(page.assembly.actions.export)
