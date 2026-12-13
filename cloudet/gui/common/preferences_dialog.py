@@ -142,7 +142,7 @@ class PreferencesDialog(QDialog):
     def _footer(self, layout, names):
         layout.addStretch()
         row = QHBoxLayout()
-        row.addWidget(muted_label("This Mac only. Changes apply right away."), 1)
+        row.addStretch(1)
         restore = QPushButton("Restore defaults")
         restore.setAutoDefault(False)
         restore.clicked.connect(lambda: self.preferences.restore(names))
