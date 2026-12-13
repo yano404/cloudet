@@ -78,6 +78,7 @@ class CoarseFaceSearch:
         return max(1, (blocks.n_points + MAX_SAMPLE_POINTS - 1) // MAX_SAMPLE_POINTS)
 
     def _read_slab(self, scan, slab, *, sample_step=None):
+        self.crops.require_active_point_request()
         source, blocks, transform = self._scan(scan)
         return read_slab(source, scan, transform, slab.origin, slab.normal, *slab.axes,
                          *slab.spans, slab.band_mm, blocks, exact_blocks=True, sample_step=sample_step)
@@ -163,6 +164,7 @@ class CoarseFaceSearch:
         transform = self.transforms[scan]
         region = None
         while True:
+            self.crops.require_active_point_request()
             try:
                 exact = pick_face(crop.registered(transform), crop.index, point, -seed.normal, seed.axes[1],
                                   self.detection, scan=scan)

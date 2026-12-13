@@ -238,7 +238,8 @@ class CropCache:
         """A new computation: nothing is in use yet."""
         self._in_use = set()
 
-    def _check_cancelled(self):
+    def require_active_point_request(self):
+        """Stop the current point request before further reads or fitting."""
         if self._cancelled():
             raise InterruptedError("Review was cancelled")
 
@@ -247,7 +248,7 @@ class CropCache:
 
     def blocks_for(self, root, scan, path):
         """Find a scan's cache, reusing its mapped generation within an exact Review."""
-        self._check_cancelled()
+        self.require_active_point_request()
         if not self.use_blocks:
             return None
         if not self.exact_blocks:
@@ -257,14 +258,14 @@ class CropCache:
             blocks = self._read_blocks(root, scan, path)
             if blocks is None and self._prepare_blocks is not None:
                 blocks = self._prepare_blocks(root, scan, path)
-            self._check_cancelled()
+            self.require_active_point_request()
             self._mapped_blocks[key] = blocks
         return self._mapped_blocks[key]
 
     def get(self, root: str | Path, scan: str, T: np.ndarray, x=None, cube_mm: float = CUBE_MM, *, need=None) -> Crop:
         """The crop of ``scan`` holding a pick at ``x`` (central half) or the box ``need`` = (lo, hi)."""
 
-        self._check_cancelled()
+        self.require_active_point_request()
         path = scan_cloud_path(Path(root), scan)
         ident = _identity(path)
         T = np.asarray(T, dtype=np.float64)
@@ -283,9 +284,9 @@ class CropCache:
             centre, size = (lo + hi) / 2.0, (span if narrow else max(cube_mm, span))
         else:
             centre, size = np.asarray(x, dtype=np.float64), cube_mm
-        self._check_cancelled()
+        self.require_active_point_request()
         crop = read_crop(path, scan, T, centre, size, blocks=blocks, exact_blocks=exact)
-        self._check_cancelled()
+        self.require_active_point_request()
         if exact and len(crop.points) > self.max_block_points:
             return crop
         key = _CropKey(scan, ident, tuple(np.round(crop.centre, 3)), size, T.tobytes())
@@ -318,9 +319,9 @@ class CropCache:
         blocks = self.blocks_for(root, scan, path)
         if blocks is None or self._uses_source_crops(blocks):
             return self.get(root, scan, T, cube_mm=cube_mm, need=face.box(band_mm))
-        self._check_cancelled()
+        self.require_active_point_request()
         crop = read_face_slab(path, scan, T, face, blocks, band_mm=band_mm)
-        self._check_cancelled()
+        self.require_active_point_request()
         return crop
 
     def sizes(self) -> dict:
