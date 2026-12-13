@@ -66,7 +66,7 @@ def line_extent(face, along: str, at_mm: float) -> tuple[float, float]:
     return float(o.min() * b), float((o.max() + 1) * b)
 
 
-def point_section(face, samples, *, along: str, at_mm: float, band_mm: float = SECTION_BAND_MM,
+def sampled_surface_section(face, samples, *, along: str, at_mm: float, band_mm: float = SECTION_BAND_MM,
                   smooth_mm: float = SECTION_SMOOTH_MM) -> PointSection:
     """Every given scan's points (S's among them when given) within ±band_mm of the line, with their
     heights (µm) and a moving median of them along the line."""

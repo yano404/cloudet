@@ -111,7 +111,7 @@ def test_list_describes_alternative_solutions(comparison_window, saved_alternati
     root = comparison_window.project_state.view.root
     records = {record.id: record for record in load_solutions(root)}
     record = records[saved.without_overlap]
-    assert not hasattr(record, "parent") and "parent" not in record.to_json()
+    assert not hasattr(record, "parent") and "parent" not in record.solution_payload()
     assert solution_names(root) == {saved.base: "base", saved.without_overlap: "no a–c"}
     assert record.extra["excluded_edges"][0]["scans"] == ["a", "c"]
 

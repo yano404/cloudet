@@ -8,7 +8,7 @@ pytest.importorskip("PySide6")
 
 from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.layout import scan_dir
-from cloudet.mark.sticker_table import marker_rows, sticker_table
+from cloudet.mark.sticker_table import build_sticker_panel_rows, sticker_table
 from support import save_plane
 from scan_project_testbed import dot_measurement_record, sticker_feature, plane_fit_record, write_scan_project, write_saved_features, replace_groups, open_mark
 
@@ -28,7 +28,7 @@ def table_with_stickers_and_cones(tmp_path):
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (100.0, 0.0, 0.0))])
     write_saved_features(scan_dir(root, "scan_6"), [sticker_feature(0, (100.2, 0.0, 0.0))])
     write_cones(root)
-    rows = marker_rows(*sticker_table(root, ["scan_5", "scan_6"]))
+    rows = build_sticker_panel_rows(*sticker_table(root, ["scan_5", "scan_6"]))
     return {(row.kind, row.scan, row.name): row for row in rows}
 
 
@@ -69,7 +69,7 @@ def test_missing_dot_does_not_use_circle_center(stickers_with_missing_dot):
     missing_dot = next(row for row in rows if row.source == "p0/cir2")
     assert missing_dot.center is None and not missing_dot.used
     assert any("no marker point" in warning for warning in missing_dot.warnings)
-    by_source = {row.sticker.source: row for row in marker_rows(rows, merged)}
+    by_source = {row.sticker.source: row for row in build_sticker_panel_rows(rows, merged)}
     assert by_source["p0/cir2"].xyz is None
     assert by_source["p0/cir0"].xyz == pytest.approx((100.0, 0.0, 0.3))
 
@@ -84,14 +84,14 @@ def test_marker_rows_show_the_residuals_of_the_last_adjustment(tmp_path):
          "residual_normal_mm": 0.04, "residual_tangent_mm": 0.03},
         {"scan": "scan_5", "marker": "T1", "kind": "cone", "residual_mm": [0.0, 0.003, 0.004]},
     ]}
-    rows = marker_rows(*sticker_table(root, ["scan_5", "scan_6"]), doc)
+    rows = build_sticker_panel_rows(*sticker_table(root, ["scan_5", "scan_6"]), doc)
     by = {(r.kind, r.scan, r.name): r for r in rows}
     s = by[("sticker", "scan_5", "S001")]
     assert (s.residual_normal_mm, s.residual_tangent_mm) == (0.04, 0.03)
     c = by[("cone", "scan_5", "T1")]
     assert c.residual_mm == pytest.approx(0.005) and c.residual_normal_mm is None
     assert by[("cone", "scan_5", "T2")].residual_mm is None   # not in that adjustment
-    assert marker_rows(*sticker_table(root, ["scan_5"]))[0].residual_mm is None  # no adjustment
+    assert build_sticker_panel_rows(*sticker_table(root, ["scan_5"]))[0].residual_mm is None  # no adjustment
 
 
 def test_identical_plane_labels_do_not_mix_sticker_records(tmp_path):
@@ -109,7 +109,7 @@ def test_identical_plane_labels_do_not_mix_sticker_records(tmp_path):
     adjustment = {"observations": [{"scan": scan, "marker": "second", "kind": "sticker",
                                     "residual_mm": [0.01, 0., 0.]}]}
 
-    rows = marker_rows(*sticker_table(root, [scan]), adjustment)
+    rows = build_sticker_panel_rows(*sticker_table(root, [scan]), adjustment)
 
     assert [(row.sticker.circle_key, row.name, row.use, row.residual_mm) for row in rows] == [
         ((scan, 0, 0), "first", False, None),

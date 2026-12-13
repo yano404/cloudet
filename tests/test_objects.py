@@ -14,7 +14,7 @@ from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.references import References, World, load_references, save_references
 from cloudet.data.reference_tables import import_table
-from cloudet.data.object_storage import to_json
+from cloudet.data.object_storage import object_catalogue_payload
 from cloudet.data.input_versions import INPUTS, input_versions
 from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
 from object_samples import named_photo_points, sample_objects
@@ -268,7 +268,7 @@ def test_saving_refuses_case_colliding_face_ids(tmp_path, faces_with_case_collis
 def edited_regions(tmp_path):
     objs = _with_regions()
     save_objects(tmp_path, objs)
-    old = to_json(load_objects(tmp_path))
+    old = object_catalogue_payload(load_objects(tmp_path))
     for fid in ("BOX_L", "BOX_U"):  # both regions change
         add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(20, 30)), {}, add_to=fid), PickInfo("s1", np.arange(20, 30)))
     return objs, old
@@ -294,7 +294,7 @@ def interrupted_regions(tmp_path, monkeypatch, edited_regions):
 
 def test_interrupted_save_preserves_the_previous_generation(tmp_path, interrupted_regions):
     _, old = interrupted_regions
-    assert to_json(load_objects(tmp_path)) == old  # the old file, with the regions it was written with
+    assert object_catalogue_payload(load_objects(tmp_path)) == old  # the old file, with the regions it was written with
 
 
 def test_retrying_save_keeps_only_the_new_pick_generation(tmp_path, interrupted_regions):
@@ -321,12 +321,12 @@ def test_a_split_with_wrong_arguments_changes_nothing():
     objs.add_face(Face("BL1_existing", "existing"), "BL1")
     add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(5)), {}, add_to="BL1_D"), PickInfo("s1", np.arange(5)))
     parts = objs.proposals[0]["parts"]
-    before = to_json(objs)
+    before = object_catalogue_payload(objs)
     for kw in ({"names": ["only"]}, {"picks_to": 2}, {"picks_to": -1}, {"names": ["a", "a"]},
                {"names": ["existing", "x"]}):  # a name another face of Block One has
         with pytest.raises(ValueError):
             objs.split_face("BL1_D", parts, **kw)
-        assert to_json(objs) == before, kw
+        assert object_catalogue_payload(objs) == before, kw
 
 
 def test_undo_split_restores_the_original_face(tmp_path):
@@ -383,7 +383,7 @@ def test_same_face_name_is_valid_in_different_objects(matching_face_labels):
 ])
 def test_conflicting_face_changes_leave_the_model_intact(matching_face_labels, operation, owner):
     objs, block_side, _, other, _ = matching_face_labels
-    before = to_json(objs)
+    before = object_catalogue_payload(objs)
     with pytest.raises(ValueError, match=owner):
         if operation == "add":
             objs.add_face(Face("block_duplicate", "D"), "BL1")
@@ -393,7 +393,7 @@ def test_conflicting_face_changes_leave_the_model_intact(matching_face_labels, o
             objs.move_face(block_side.id, "BOX")
         else:
             objs.move_face(block_side.id, None)
-    assert to_json(objs) == before
+    assert object_catalogue_payload(objs) == before
 
 
 @pytest.fixture

@@ -72,7 +72,7 @@ def run_photogrammetry(args) -> int:
                 res = compare_centres(project, params)
             print(format_comparison(res), end="")
             if args.json:
-                write_export(args.json, "sticker_centres", res.to_json(), project=project, inputs=record_inputs(project, reads))
+                write_export(args.json, "sticker_centres", res.centre_comparison_payload(), project=project, inputs=record_inputs(project, reads))
                 print(f"wrote {args.json}")
             return 0
         pairs = None

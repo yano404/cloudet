@@ -1,11 +1,11 @@
 """Adapt overlap comparisons to surface sections."""
 
-from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM, point_section as sample_section
+from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM, sampled_surface_section
 
 
-def point_section(face, gaps, *, along, at_mm, band_mm=SECTION_BAND_MM, smooth_mm=SECTION_SMOOTH_MM):
+def face_gap_section(face, gaps, *, along, at_mm, band_mm=SECTION_BAND_MM, smooth_mm=SECTION_SMOOTH_MM):
     """Take a section of the registered scans in their common local frame."""
-    return sample_section(face, {gap.scan: gap.uvh for gap in gaps}, along=along, at_mm=at_mm,
+    return sampled_surface_section(face, {gap.scan: gap.uvh for gap in gaps}, along=along, at_mm=at_mm,
                           band_mm=band_mm, smooth_mm=smooth_mm)
 
 

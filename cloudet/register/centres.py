@@ -56,7 +56,8 @@ class CentreComparison:
     left_out: list[str] = field(default_factory=list)   # why observations are not compared
     scale: float = 1.0
 
-    def to_json(self) -> dict:
+    def centre_comparison_payload(self) -> dict:
+        """Encode the two sticker-centre estimates and their residuals."""
         return {"scale": self.scale, "per_scan": self.per_scan, "common": self.common,
                 "common_scans": self.common_scans, "left_out": self.left_out, "rows": self.rows}
 

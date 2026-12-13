@@ -9,8 +9,8 @@ import pytest
 from cloudet.core.plyio import write_ply_xyz
 from object_samples import sample_objects
 from cloudet.register.reference_points import (
-    apply_rows,
-    check_rows,
+    apply_cone_rows,
+    validate_cone_rows,
     edit_note,
     import_world,
     load_reference_points,
@@ -79,13 +79,13 @@ def test_rows_edited_in_the_table_are_saved_to_both_files_with_their_provenance(
     corrected.update(z="3.25", source="typed")  # corrected (the table marks a row edited by hand "typed")
     rows.append({"scan": "scan_5", "id": "T3", "x": "7", "y": "8", "z": "9", "sigma": "0", "use": "true",
                  "class": "cone", "note": "", "source": "typed"})
-    _, checks = check_rows(rows, ["scan_5", "scan_6"], sticker_names=st.sticker_names)
+    _, checks = validate_cone_rows(rows, ["scan_5", "scan_6"], sticker_names=st.sticker_names)
     assert [(c.row, c.level) for c in checks if c.level == "error"] == [(2, "error")]  # σ 0: markers.json needs > 0
     rows[2]["sigma"] = "0.05"
-    parsed, checks = check_rows(rows, ["scan_5", "scan_6"], sticker_names=st.sticker_names)
+    parsed, checks = validate_cone_rows(rows, ["scan_5", "scan_6"], sticker_names=st.sticker_names)
     assert [c.text for c in checks if "ties nothing" in c.text] == [
         "T3: no other scan observes it and it has no world position (it ties nothing)"]
-    new = apply_rows(st.references, rows, parsed, at="2026-12-01T10:00:00+00:00")
+    new = apply_cone_rows(st.references, rows, parsed, at="2026-12-01T10:00:00+00:00")
     save_reference_points(root, new)
     m = load_markers(root)
     assert [(o.kind, o.scan, o.marker) for o in m.observations] == [
@@ -111,8 +111,8 @@ def reference_and_marker_exports(tmp_path):
     rows = [{"scan": o.scan, "id": o.marker, "x": str(o.xyz[0]), "y": str(o.xyz[1]), "z": str(o.xyz[2]),
              "sigma": "" if o.sigma_mm is None else str(o.sigma_mm), "use": "true", "class": "cone", "note": o.note,
              "source": "typed"} for o in CONES]
-    parsed, _ = check_rows(rows, ["scan_5", "scan_6"])
-    save_reference_points(a, apply_rows(st.references, rows, parsed))
+    parsed, _ = validate_cone_rows(rows, ["scan_5", "scan_6"])
+    save_reference_points(a, apply_cone_rows(st.references, rows, parsed))
     export_markers(b, sticker_table(b, [], manual=list(CONES))[1])  # Mark: Enter markers… then Export
     return a, b
 
@@ -142,7 +142,7 @@ def test_every_row_is_checked_before_saving(tmp_path):
             "scan_6,T1,1,2,3.1,true,cone,\n")
     rows, per_scan = parse_rows(text, source="file")
     assert per_scan and [r["source"] for r in rows] == ["file:2", "file:3", "file:4", "file:5", "file:6"]
-    _, checks = check_rows(rows, ["scan_5", "scan_6"])
+    _, checks = validate_cone_rows(rows, ["scan_5", "scan_6"])
     errors = {c.row: c.text for c in checks if c.level == "error"}
     assert sorted(errors) == [1, 2, 3]
     assert "twice" in errors[1] and "unknown scan" in errors[2] and "not a number" in errors[3]
@@ -150,17 +150,17 @@ def test_every_row_is_checked_before_saving(tmp_path):
     # pasted from a spreadsheet: tabs, no header (the table's column order)
     pasted, _ = parse_rows("scan_5\tT9\t1\t2\t3\t0.02\n")
     assert pasted[0]["id"] == "T9" and pasted[0]["sigma"] == "0.02" and pasted[0]["source"] == "pasted"
-    _, checks = check_rows(pasted + [dict(pasted[0], scan="scan_6", sigma="", **{"class": "sticker"})], ["scan_5", "scan_6"])
+    _, checks = validate_cone_rows(pasted + [dict(pasted[0], scan="scan_6", sigma="", **{"class": "sticker"})], ["scan_5", "scan_6"])
     assert any(c.level == "error" and "class 'sticker'" in c.text for c in checks)
     # an ID one scan observes ties nothing, unless another scan's observation kept beside the rows (an import's
     # other rows), a sticker of that name or a world position ties it
-    _, alone = check_rows(pasted, ["scan_5", "scan_6"])
+    _, alone = validate_cone_rows(pasted, ["scan_5", "scan_6"])
     assert [c.text for c in alone if "ties nothing" in c.text] == [
         "T9: no other scan observes it and it has no world position (it ties nothing)"]
     other = References([RefPoint("T9", None, [RefObservation("scan_6", (1, 2, 3))])])
     for kw in ({"also": other}, {"sticker_names": {"T9"}},
                {"world": References([RefPoint("T9", World((0, 0, 0)))])}):
-        assert not [c for c in check_rows(pasted, ["scan_5", "scan_6"], **kw)[1] if "ties nothing" in c.text], kw
+        assert not [c for c in validate_cone_rows(pasted, ["scan_5", "scan_6"], **kw)[1] if "ties nothing" in c.text], kw
 
 
 def test_cones_import_csv_reads_as_it_is(tmp_path):
@@ -168,7 +168,7 @@ def test_cones_import_csv_reads_as_it_is(tmp_path):
                 "scan_5,T1,-827.6270,133.5620,409.7990,true,cone,scan_1 (PolyWorks 位置 1) → scan_1a\n"
                 "scan_6,T1,-827.6000,133.5000,409.8000,true,cone,\n")
     rows, per_scan = parse_rows(csv_text, source="file")
-    parsed, checks = check_rows(rows, ["scan_5", "scan_6"])
+    parsed, checks = validate_cone_rows(rows, ["scan_5", "scan_6"])
     assert per_scan and not [c for c in checks if c.level == "error"]
     assert [o.xyz for o in parsed.point("T1").observations] == [(-827.627, 133.562, 409.799), (-827.6, 133.5, 409.8)]
     assert parsed.point("T1").observations[0].note.startswith("scan_1 (PolyWorks")
@@ -284,21 +284,21 @@ def test_an_import_never_removes_the_observations_of_a_scan_left_out_of_registra
     assert known == ["scan_5", "scan_6"]
     st = load_reference_points(root)
     rows, _ = parse_rows("scan,id,x,y,z\nscan_5,T1,1,2,3.5\n", source="c.csv")
-    parsed, checks = check_rows(rows, known, world=st.references, sticker_names=st.sticker_names)
+    parsed, checks = validate_cone_rows(rows, known, world=st.references, sticker_names=st.sticker_names)
     assert not [c for c in checks if c.level == "error"]
-    new = apply_rows(st.references, rows, parsed, remove_missing=False)
+    new = apply_cone_rows(st.references, rows, parsed, remove_missing=False)
     save_reference_points(root, new)
     assert sorted((o.scan, o.marker) for o in load_markers(root).observations if o.kind != "sticker") == [
         ("scan_5", "T1"), ("scan_6", "T1"), ("scan_6", "T2")]
     # every row of the table checked against the known scans: the disabled scan's rows pass
     all_rows = reference_observation_rows(load_reference_points(root).references)
-    _, checks = check_rows(all_rows, known)
+    _, checks = validate_cone_rows(all_rows, known)
     assert not [c for c in checks if c.level == "error"]
     # a row with an error (here an unknown scan) is refused, not taken as the old row deleted
     bad = [dict(r, scan="scan_9") if r["id"] == "T2" else r for r in all_rows]
-    parsed, _ = check_rows(bad, known)
+    parsed, _ = validate_cone_rows(bad, known)
     with pytest.raises(ValueError, match="did not pass"):
-        apply_rows(load_reference_points(root).references, bad, parsed)
+        apply_cone_rows(load_reference_points(root).references, bad, parsed)
 
 
 @pytest.fixture
@@ -307,8 +307,8 @@ def reimported_references(tmp_path):
     for z in ("3.5", "3.6"):
         st = load_reference_points(root)
         rows, _ = parse_rows(f"scan,id,x,y,z,sigma\nscan_5,T1,1,2,{z},0.04\n", source="c.csv")
-        parsed, _ = check_rows(rows, ["scan_5", "scan_6"])
-        save_reference_points(root, apply_rows(st.references, rows, parsed, remove_missing=False))
+        parsed, _ = validate_cone_rows(rows, ["scan_5", "scan_6"])
+        save_reference_points(root, apply_cone_rows(st.references, rows, parsed, remove_missing=False))
     return root
 
 
@@ -374,7 +374,7 @@ save_reference_points(root, state.references, based_on=state.based_on)
 def _interrupted_references(root, *, keep_before):
     from cloudet.data.formats import REFERENCES, store_payload
     from cloudet.data.markers import manual_digest
-    from cloudet.data.references import references_path, to_json
+    from cloudet.data.references import references_path, reference_points_payload
 
     current = load_reference_points(root).references
     current.set_world("T1", (6., 7., 8.))
@@ -382,11 +382,11 @@ def _interrupted_references(root, *, keep_before):
     target = references_path(root)
     if keep_before:
         store_payload(target.with_name("references.json.bak"), REFERENCES,
-                      {**to_json(current), "sync": {"before": before, "after": before}}, root=root)
+                      {**reference_points_payload(current), "sync": {"before": before, "after": before}}, root=root)
     current.set_observation("T1", "scan_5", (1., 2., 3.25))
     current.set_world("T1", (9., 9., 9.))
     after = manual_digest([Observation("scan_5", "T1", (1., 2., 3.25)), *CONES[1:]])
-    return store_payload(target, REFERENCES, {**to_json(current), "sync": {"before": before, "after": after}}, root=root)
+    return store_payload(target, REFERENCES, {**reference_points_payload(current), "sync": {"before": before, "after": after}}, root=root)
 
 
 def test_an_older_interrupted_save_reads_the_prior_cones_without_writing(tmp_path):

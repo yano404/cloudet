@@ -267,7 +267,7 @@ def test_delta_from_regions_in_one_scan(surface_error_estimate):
 
 
 def test_delta_export_contains_estimates_with_sources(surface_error_estimate):
-    assert {"multi_delta_um", "single_delta_um", "pairs", "regions"} <= set(surface_error_estimate.to_json())
+    assert {"multi_delta_um", "single_delta_um", "pairs", "regions"} <= set(surface_error_estimate.surface_error_payload())
 
 
 def test_cli_estimates_delta(tmp_path, capsys):

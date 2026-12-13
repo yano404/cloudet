@@ -46,7 +46,8 @@ class DeltaEstimate:
     all_regions_delta_um: float | None  # pooled over every face (a cross-check of the two ways)
     notes: list[str] = field(default_factory=list)
 
-    def to_json(self) -> dict:
+    def surface_error_payload(self) -> dict:
+        """Encode the surface uncertainty estimates and their inputs."""
         return {"multi_delta_um": self.multi_delta_um, "multi_sigma_um": self.multi_sigma_um,
                 "single_delta_um": self.single_delta_um, "all_regions_delta_um": self.all_regions_delta_um,
                 "notes": self.notes,

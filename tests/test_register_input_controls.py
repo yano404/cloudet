@@ -225,14 +225,14 @@ def _text(dlg) -> str:
 
 
 def test_a_probe_value_without_sigma_is_told_not_counted_as_a_notice(tmp_path):
-    from cloudet.register.reference_points import check_rows
+    from cloudet.register.reference_points import validate_cone_rows
 
     rows = [{"scan": s, "id": "T1", "x": "1", "y": "2", "z": "3", "sigma": "", "use": "true", "class": "cone",
              "note": "", "source": "typed"} for s in ("scan_1", "scan_2")]
-    _, checks = check_rows(rows, ["scan_1", "scan_2"], default_sigma_mm=0.03)
+    _, checks = validate_cone_rows(rows, ["scan_1", "scan_2"], default_sigma_mm=0.03)
     assert [c.level for c in checks] == ["info", "info"]
     assert checks[0].text == "T1: σ: file default 0.03 mm"
-    _, old = check_rows(rows, ["scan_1", "scan_2"])  # loaded from saved observations
+    _, old = validate_cone_rows(rows, ["scan_1", "scan_2"])  # loaded from saved observations
     assert [c.level for c in old] == ["notice", "notice"]
 
 

@@ -163,14 +163,14 @@ def _obs_json(o: RefObservation) -> dict:
     return d
 
 
-def to_json(refs: References) -> dict:
+def reference_points_payload(refs: References) -> dict:
     return {"version": REFERENCES_VERSION, "units": "mm",
             "points": [{"name": p.name, **({"world": _world_json(p.world)} if p.world is not None else {}),
                         "observations": [_obs_json(o) for o in p.observations]} for p in refs.points],
             "edits": [dict(e) for e in refs.edits]}
 
 
-def from_json(doc: dict) -> References:
+def references_from_payload(doc: dict) -> References:
     if int(doc.get("version", 1)) > REFERENCES_VERSION:
         raise ValueError(f"references.json version {doc.get('version')} is newer than this cloudet reads")
     pts = []
@@ -204,7 +204,7 @@ def _before_interrupted_save(path: Path, version: str) -> References:
         except (OSError, ValueError):
             continue
         if (document.get("sync") or {}).get("after") == version:
-            references = from_json(document)
+            references = references_from_payload(document)
             references.read_notice = "An interrupted save was left out. Showing the preceding reference points."
             return references
     return References(read_notice=(
@@ -233,7 +233,7 @@ def save_references(root: str | Path, refs: References) -> Path:
     path = references_path(root)
     with project_writer(root):
         _keep_interrupted_record(root, path)
-        return store_payload(path, REFERENCES, to_json(refs), root=root)
+        return store_payload(path, REFERENCES, reference_points_payload(refs), root=root)
 
 
 def load_references(root: str | Path) -> References | None:
@@ -244,6 +244,6 @@ def load_references(root: str | Path) -> References | None:
     except FileNotFoundError:
         return None
     prior = _prior_observation_version(root, document)
-    references = from_json(document) if prior is None else _before_interrupted_save(path, prior)
+    references = references_from_payload(document) if prior is None else _before_interrupted_save(path, prior)
     validate_position_links(root, (observation for point in references.points for observation in point.observations))
     return references

@@ -23,14 +23,14 @@ def set_use(root: str | Path, key: tuple, use: bool, note: str = "") -> str:
     kind = key[0]
     note = str(note or "").strip()
     if kind == "overlap":
-        from cloudet.data.overlap_exclusions import add_edge_exclusion, pair_text, remove_edge_exclusion
+        from cloudet.data.overlap_exclusions import add_edge_exclusion, overlap_pair_label, remove_edge_exclusion
 
         a, b = key[1], key[2]
         if use:
             remove_edge_exclusion(root, a, b)
-            return f"overlap {pair_text(frozenset((a, b)))} used again"
+            return f"overlap {overlap_pair_label(frozenset((a, b)))} used again"
         add_edge_exclusion(root, a, b, note, reason_required=False)
-        return f"overlap {pair_text(frozenset((a, b)))} left out" + (f" ({note})" if note else "")
+        return f"overlap {overlap_pair_label(frozenset((a, b)))} left out" + (f" ({note})" if note else "")
     if kind == "cone":
         return _set_cone(root, key[1], key[2], use=use, note=note if note else None)
     if kind == "sticker":
@@ -47,14 +47,14 @@ def set_note(root: str | Path, key: tuple, note: str) -> str:
     """The note (reason) of an observation: a cone's or a sticker's note, the reason of an overlap left out."""
     kind = key[0]
     if kind == "overlap":
-        from cloudet.data.overlap_exclusions import load_edge_exclusions, pair_text, save_edge_exclusions
+        from cloudet.data.overlap_exclusions import load_edge_exclusions, overlap_pair_label, save_edge_exclusions
 
         cur = load_edge_exclusions(root)
         pair = frozenset((key[1], key[2]))
         if not any(x.pair == pair for x in cur):
-            raise ValueError(f"the overlap {pair_text(pair)} is used: a note is its reason when left out")
+            raise ValueError(f"the overlap {overlap_pair_label(pair)} is used: a note is its reason when left out")
         save_edge_exclusions(root, [replace(x, reason=str(note).strip()) if x.pair == pair else x for x in cur])
-        return f"overlap {pair_text(pair)}: reason {note!r}"
+        return f"overlap {overlap_pair_label(pair)}: reason {note!r}"
     if kind == "cone":
         return _set_cone(root, key[1], key[2], use=None, note=str(note))
     if kind == "sticker":

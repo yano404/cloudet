@@ -199,7 +199,7 @@ class PlaneMarkers(QTableWidget):
             return None, ()
         plane_id = region["id"]
         face = page.state.open_scan, plane_id
-        scan_rows = page.stickers.marker_rows
+        scan_rows = page.stickers.sticker_panel_rows
         by_circle = {row.circle_index: row for row in scan_rows if row.scan == face[0] and row.plane_id == plane_id}
         result = []
         for circle in region["fit"].get("circles") or ():

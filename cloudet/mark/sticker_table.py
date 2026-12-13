@@ -230,7 +230,7 @@ class MarkerPanelRow:
     residual_tangent_mm: float | None = None  # stickers: in the face
 
 
-def marker_rows(rows: list[StickerTableRow], merged: StickerMerge, transforms: dict | None = None) -> list[MarkerPanelRow]:
+def build_sticker_panel_rows(rows: list[StickerTableRow], merged: StickerMerge, transforms: dict | None = None) -> list[MarkerPanelRow]:
     """The Markers panel's rows: ``rows`` / ``merged`` of :func:`sticker_table`
     (stickers as they would be exported, the other classes as markers.json
     has them) with the residuals of the adjustment ``transforms`` (the

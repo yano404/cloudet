@@ -71,7 +71,8 @@ class FaceReport:
     def over_limit(self) -> list[FacePair]:
         return sorted((p for p in self.pairs if p.sigma_um > self.limit_um), key=lambda p: -p.sigma_um)
 
-    def to_json(self) -> dict:
+    def face_review_payload(self) -> dict:
+        """Encode the saved planes and their pairwise comparisons."""
         return {
             "phase": self.phase, "limit_um": self.limit_um, "face_sigma_mm": self.face_sigma_mm,
             "photogrammetry": self.photogrammetry, "notes": self.notes,

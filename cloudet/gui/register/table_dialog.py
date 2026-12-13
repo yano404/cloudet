@@ -262,10 +262,10 @@ class TableDialog(QDialog):
 
     def recheck(self) -> None:
         params = self.inputs.params()
-        self.photo_points, pchecks = photo_edits.check_rows(
+        self.photo_points, pchecks = photo_edits.validate_photo_rows(
             self.photo.rows(), default_sigma_mm=params.photogrammetry_sigma_mm,
             file_sigma_mm=None if self.photo_base is None else self.photo_base.sigma_mm)
-        self.cones_parsed, cchecks = reference_points.check_rows(self.cones.rows(), self.inputs.scan_ids(), world=self.world,
+        self.cones_parsed, cchecks = reference_points.validate_cone_rows(self.cones.rows(), self.inputs.scan_ids(), world=self.world,
                                                 sticker_names=self.state.sticker_names,
                                                 default_sigma_mm=self.state.default_sigma_mm)
         self.cone_checks = cchecks

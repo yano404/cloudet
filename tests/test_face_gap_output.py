@@ -5,7 +5,7 @@ import pytest
 from cloudet.register.face_collection import FaceSeed
 from cloudet.register.face_gap import face_gap_project
 from cloudet.core.surface_sections import moving_median, step_line, thin
-from cloudet.register.face_sections import point_section
+from cloudet.register.face_sections import face_gap_section
 from face_gap_testbed import DOWN, NORTH, sample_half_plane, compare_two_scans, sample_plane, write_placed_clouds, scene
 
 
@@ -26,7 +26,7 @@ def test_every_picture_comes_from_the_same_points(step_comparison):
     np.testing.assert_array_equal(ref.d[both], -g.d[both])
     assert g.summary["median_um"] == pytest.approx(float(np.median(g.d[g.has])) * 1e3)
     for along, at in (("u", -12.3), ("u", 0.0), ("v", 31.0)):
-        sec = point_section(face, [ref, g], along=along, at_mm=at, band_mm=1.0, smooth_mm=5.0)
+        sec = face_gap_section(face, [ref, g], along=along, at_mm=at, band_mm=1.0, smooth_mm=5.0)
         a, c = (1, 0) if along == "u" else (0, 1)
         for x in (ref, g):
             m = np.abs(x.uvh[:, a] - at) <= 1.0

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from cloudet.data.name_rules import NameMatch
 
-__all__ = ["OPS", "marker_rows", "proposal_flag", "proposal_text"]
+__all__ = ["OPS", "name_rule_marker_rows", "proposal_flag", "proposal_text"]
 
 OPS = ("rename object", "rename face", "move photo", "move face", "apply split", "reject split", "undo split",
        "new object", "new face")
@@ -45,7 +45,7 @@ class NameRuleRow:
     problem: str = ""
 
 
-def marker_rows(rules, names, objects):
+def name_rule_marker_rows(rules, names, objects):
     assigned = {name: (obj, face) for obj, face in objects.faces() for name in face.photo}
     provenance = {}
     for edit in objects.edits:

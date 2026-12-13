@@ -53,7 +53,7 @@ class Inputs:
 
     def save_points(self, base, rows, points, *, based_on: str) -> str:
         self.window.files.require_editable()
-        pts, edits = photo_edits.apply_rows(base, rows, points)
+        pts, edits = photo_edits.apply_photo_rows(base, rows, points)
         try:
             path = photo_edits.save_point_table(self.root, pts, edits, based_on=based_on)
         except (OSError, ValueError) as e:
@@ -65,7 +65,7 @@ class Inputs:
         self.window.files.require_editable()
         base = state.references if world is state.references else References(world.points, world.edits)
         try:
-            new = reference_points.apply_rows(base, rows, parsed)
+            new = reference_points.apply_cone_rows(base, rows, parsed)
             mpath, rpath = reference_points.save_reference_points(self.root, new, based_on=state.based_on)
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
@@ -121,10 +121,10 @@ class Inputs:
                                for p in st.references.points])
             kw = dict(world=st.references, sticker_names=st.sticker_names, also=kept,
                       default_sigma_mm=st.default_sigma_mm)
-            parsed, checks = reference_points.check_rows(rows, scans, **kw)
+            parsed, checks = reference_points.validate_cone_rows(rows, scans, **kw)
             bad = {c.row for c in checks if c.level == "error"}
             taken = [r for i, r in enumerate(rows) if i not in bad]
-            new = reference_points.apply_rows(st.references, taken, parsed, remove_missing=False)
+            new = reference_points.apply_cone_rows(st.references, taken, parsed, remove_missing=False)
             points = {r["id"].strip() for r in taken}
             multi = sum(1 for p in new.points if p.name in points and len({o.scan for o in p.observations}) >= 2)
             infos = sum(1 for c in checks if c.level == "info")

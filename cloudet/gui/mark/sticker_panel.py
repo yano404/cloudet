@@ -8,7 +8,7 @@ from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
 from cloudet.mark.sticker_export import ExportPreviewChanged, StickerExportOptions, pending_export_message
-from cloudet.mark.sticker_table import marker_rows, sticker_table
+from cloudet.mark.sticker_table import build_sticker_panel_rows, sticker_table
 
 from .marker_measurements import measure_points
 from .markers_dock import MarkerActions, MarkersDock
@@ -94,7 +94,8 @@ class StickerPanel:
         self.page.face.refresh_markers()
 
     @property
-    def marker_rows(self):
+    def sticker_panel_rows(self):
+        """Sticker measurements behind the displayed panel rows."""
         return self._rows[0] if self._rows is not None else ()
 
     def discard_pending_marker_edits(self):
@@ -163,7 +164,7 @@ class StickerPanel:
     def fill_rows(self) -> None:
         """Fill the table with preview rows and the last adjustment's residuals."""
         if self.table is not None and self._rows is not None:
-            rows = marker_rows(*self._rows, self.page.window().project_state.view.registration)
+            rows = build_sticker_panel_rows(*self._rows, self.page.window().project_state.view.registration)
             self.table.set_observations(rows, self.classes)
             self._filter_marker_scan()
 

@@ -17,7 +17,7 @@ from cloudet.register import overlaps as edges_mod
 from cloudet.register.adjustment_inputs import edge_acceptance
 from cloudet.data.photo_exclusions import excluded_photo_points
 
-__all__ = ["ObservationViewRow", "load_observation_rows", "pair_text", "short_scan", "TEST_NOTE"]
+__all__ = ["ObservationViewRow", "load_observation_rows", "overlap_observation_label", "short_scan", "TEST_NOTE"]
 
 TEST_NOTE = "σ obs = prior σ of the observation; the test uses σ obs / √(weight scale)"
 
@@ -27,7 +27,7 @@ def short_scan(s: str) -> str:
     return s[5:] if s.startswith("scan_") else s
 
 
-def pair_text(a: str, b: str) -> str:
+def overlap_observation_label(a: str, b: str) -> str:
     return f"{short_scan(a)} ↔ {short_scan(b)}"
 
 
@@ -237,7 +237,7 @@ def _overlap_rows(root, params, doc, scans, positions, position_ids, exclusions)
                 status = "use" if params.use_edges else "not used (setting)"
         next_use = x is None and not by_rule and params.use_edges
         chi = f"χ²/dof {d['chi2'] / d['dof']:.2f}" if d.get("dof") else ""
-        rows.append(ObservationViewRow("ICP overlap", pair_text(a, b), "6 dof (overlap)", "—", status, ("overlap", a, b),
+        rows.append(ObservationViewRow("ICP overlap", overlap_observation_label(a, b), "6 dof (overlap)", "—", status, ("overlap", a, b),
                            chi, test, p, use=x is None and not by_rule, switchable=not by_rule,
                            note=x.reason if x is not None else "", note_editable=x is not None,
                            differs=bool(doc) and bool(d.get("used")) != next_use, position_ids=position_ids(a, b),

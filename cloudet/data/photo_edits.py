@@ -15,7 +15,7 @@ from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photo_tables import parse_photogrammetry_text, photo_point_from_cells, photo_use, photogrammetry_warnings
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, save_photogrammetry
 
-__all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_rows", "check_rows", "photogrammetry_digest",
+__all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_photo_rows", "validate_photo_rows", "photogrammetry_digest",
            "load_point_edits", "point_rows", "read_points_text", "save_point_table", "set_point_use"]
 
 COLUMNS = ("name", "x", "y", "z", "sx", "sy", "sz", "use", "note")
@@ -95,7 +95,7 @@ def _unchanged(r: dict) -> PhotoPoint | None:
     return p if xyz == list(p.xyz) else None
 
 
-def check_rows(rows: list[dict], *, default_sigma_mm: float | None = None,
+def validate_photo_rows(rows: list[dict], *, default_sigma_mm: float | None = None,
                file_sigma_mm: float | None = None) -> tuple[list[PhotoPoint | None], list[PointCheck]]:
     """Each row's point (None for a row with an error) and every row's checks: no name, a name twice, a value that
     is not a number, σ for some axes only or not > 0 (errors); two names for one point (notices); no σ: the file's or the setting's default (said, not a notice)."""
@@ -143,9 +143,9 @@ def _json(p: PhotoPoint | None) -> dict | None:
     return d
 
 
-def apply_rows(base: PhotoSet | None, rows: list[dict], points: list[PhotoPoint | None], *,
+def apply_photo_rows(base: PhotoSet | None, rows: list[dict], points: list[PhotoPoint | None], *,
                at: str | None = None, why: str = "typed") -> tuple[PhotoSet, list[dict]]:
-    """The points the checked rows make (:func:`check_rows`; ValueError when a row has an error), in the rows'
+    """The points the checked rows make (:func:`validate_photo_rows`; ValueError when a row has an error), in the rows'
     order, the file's default σ kept; and the edits: each point added, changed or removed (when, the value
     before, ``why``: typed / pasted / read from a file)."""
     if any(p is None for p in points):
@@ -191,6 +191,6 @@ def set_point_use(root, values, *, expected_version=None, expected_points=None):
         updated = {name: replace(point, use=values[name]) for name, point in previous.items()}
         if updated != previous:
             points = [updated.get(point.name, point) for point in base.points]
-            changed, edits = apply_rows(base, [], points, why="set use by hand")
+            changed, edits = apply_photo_rows(base, [], points, why="set use by hand")
             save_photogrammetry(root, changed, edits=load_point_edits(root) + edits)
         return previous, updated

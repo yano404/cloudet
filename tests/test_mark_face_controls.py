@@ -171,7 +171,7 @@ def marker_with_an_export_name(face_with_named_markers):
     host, plane_id = face_with_named_markers
     table = host.face.face_markers
     _click_marker(host.face, 0)
-    scan_row = next(row for row in host.stickers.marker_rows if row.plane_id == plane_id and row.circle_index == 0)
+    scan_row = next(row for row in host.stickers.sticker_panel_rows if row.plane_id == plane_id and row.circle_index == 0)
     scan_row.export_name = "Saved name"
     host.face.refresh_markers()
     return table

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.register.objects_ops import marker_rows
+from cloudet.gui.register.objects_ops import name_rule_marker_rows
 from cloudet.data.objects import Objects
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN, example_name_rules, pattern_parts
 PART_COLOURS = {"{sym}": "#d8eeeb", "{face}": "#ebe0f5", "{num}": "#f9e5d0"}
@@ -349,7 +349,7 @@ class NameRulesDialog(QDialog):
             self.result_label.clear()
             return
         self.name_error.clear()
-        rows = marker_rows(rules, self.photo_names, self.objects)
+        rows = name_rule_marker_rows(rules, self.photo_names, self.objects)
         self.preview_table.setRowCount(len(rows))
         counts = Counter()
         for i, row in enumerate(rows):
@@ -382,7 +382,7 @@ class NameRulesDialog(QDialog):
         except ValueError as e:
             self.name_error.setText("" if self.pattern_error.text() else str(e))
             return
-        self.rows_to_apply = tuple(row for row in marker_rows(names, self.photo_names, self.objects)
+        self.rows_to_apply = tuple(row for row in name_rule_marker_rows(names, self.photo_names, self.objects)
                                    if row.suggestion is not None)
         after = replace(self.settings, name_rules=names)
         if self.apply_rules is not None and not self.apply_rules(self.settings, after):

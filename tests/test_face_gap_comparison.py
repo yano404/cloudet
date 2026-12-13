@@ -6,7 +6,7 @@ from cloudet.core.picking import PickParams
 from cloudet.register.face_descriptions import words
 from cloudet.register.face_plot import legend_entries, legend_rows
 from cloudet.register.face_sampling import pick_face
-from cloudet.register.face_sections import point_section
+from cloudet.register.face_sections import face_gap_section
 from face_gap_testbed import DOWN, NORTH, compare_to_reference, compare_two_scans, sample_plane, scene
 
 
@@ -32,7 +32,7 @@ def test_face_tilt_is_reported_about_the_expected_axis(scene):
 def test_section_shows_the_step_between_plateaus(scene):
     S, s, face = scene
     step = compare_to_reference(face, S, s["step"], "step")
-    sec = point_section(face, [step], along="u", at_mm=0.0)
+    sec = face_gap_section(face, [step], along="u", at_mm=0.0)
     gs, gm = sec.smooth["step"]
     assert np.nanmedian(gm[gs < 40]) == pytest.approx(0.0, abs=5.0)
     assert np.nanmedian(gm[gs > 60]) == pytest.approx(400.0, abs=5.0)
@@ -51,7 +51,7 @@ def compared_bump():
 
 def test_section_keeps_the_scans_own_surface_bump(compared_bump):
     face, _, ref = compared_bump
-    sec = point_section(face, [ref], along="u", at_mm=0.0, band_mm=2.0)
+    sec = face_gap_section(face, [ref], along="u", at_mm=0.0, band_mm=2.0)
     gs, gm = sec.smooth["S"]
     on, off = gm[(gs > 50) & (gs < 70)], gm[((gs > 20) & (gs < 35)) | ((gs > 85) & (gs < 100))]  # both sides
     assert np.nanmedian(on) - np.nanmedian(off) == pytest.approx(150.0, abs=10.0)
@@ -94,8 +94,8 @@ def test_gap_description_follows_the_camera_direction(gaps_from_opposite_views):
 
 def test_adding_a_scan_leaves_the_others_as_they_are(scene):
     S, s, face = scene
-    one = point_section(face, [compare_to_reference(face, S, s["par"], "par")], along="u", at_mm=10.0)
-    two = point_section(face, [compare_to_reference(face, S, s["par"], "par"), compare_to_reference(face, S, s["tilt"], "tilt")], along="u", at_mm=10.0)
+    one = face_gap_section(face, [compare_to_reference(face, S, s["par"], "par")], along="u", at_mm=10.0)
+    two = face_gap_section(face, [compare_to_reference(face, S, s["par"], "par"), compare_to_reference(face, S, s["tilt"], "tilt")], along="u", at_mm=10.0)
     for k in (0, 1):
         np.testing.assert_array_equal(one.points["par"][k], two.points["par"][k])
         np.testing.assert_array_equal(one.smooth["par"][k], two.smooth["par"][k])

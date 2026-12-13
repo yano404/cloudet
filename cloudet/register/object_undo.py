@@ -4,20 +4,20 @@ from functools import partial
 
 from cloudet.data.files import project_writer, write_npy_atomic
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import from_json, load_objects, objects_path, save_objects, to_json
+from cloudet.data.object_storage import objects_from_payload, load_objects, objects_path, save_objects, object_catalogue_payload
 
 
 def _restore_objects(before, after, removed_regions, root):
     """Restore changed records only when they still match the saved edit."""
     with project_writer(root):
-        current = to_json(load_objects(root) or Objects())
+        current = object_catalogue_payload(load_objects(root) or Objects())
         document = before if current == after else restore_catalogue(current, before, after)
         folder = objects_path(root).parent
         for name, points in removed_regions.items():
             path = folder / "picks" / name
             if not path.is_file():
                 write_npy_atomic(path, points)
-        restored = from_json(document, folder)
+        restored = objects_from_payload(document, folder)
         save_objects(root, restored)
         return restored
 
@@ -26,11 +26,11 @@ def reversible_object_edit(root, edit, *, catalogue=None):
     """Run one catalogue change and return its guarded inverse."""
     with project_writer(root):
         regions = {}
-        before = to_json(load_objects(root) or Objects(), regions)
+        before = object_catalogue_payload(load_objects(root) or Objects(), regions)
         result = edit()
         objects = result if catalogue is None else catalogue(result)
         retained = {}
-        after = to_json(objects, retained)
+        after = object_catalogue_payload(objects, retained)
         if before == after:
             return result, None
         removed = {name: points for name, points in regions.items() if name not in retained}

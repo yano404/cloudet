@@ -277,14 +277,14 @@ def _edge_exclusions_for_run(project: Path, pairs: list[str]) -> list:
 
 def _warn_no_edge(project: Path, scans, pairs) -> None:
     """Say on stderr when a pair to leave out has no ICP edge in the cache (it then changes nothing)."""
-    from cloudet.data.overlap_exclusions import pair_text
+    from cloudet.data.overlap_exclusions import overlap_pair_label
     from cloudet.register.overlaps import load_edges
 
     edges = load_edges(project, scans)
     there = {frozenset(p) for p in (edges.records if edges else {})}
     for p in pairs:
         if p not in there:
-            print(f"warning: no ICP edge between {pair_text(p)} is computed: leaving it out changes nothing now",
+            print(f"warning: no ICP edge between {overlap_pair_label(p)} is computed: leaving it out changes nothing now",
                   file=sys.stderr)
 
 
@@ -315,7 +315,7 @@ def run_edge_exclusions(args) -> int:
         add_edge_exclusion,
         exclusions_path,
         load_edge_exclusions,
-        pair_text,
+        overlap_pair_label,
         parse_pair,
         remove_edge_exclusion,
     )
@@ -336,10 +336,10 @@ def run_edge_exclusions(args) -> int:
                 print("no overlap is recorded as left out")
             for e in cur:
                 mark = "" if in_use is None else ("" if e.pair in in_use else "  (the adjustment in use still uses it)")
-                print(f"{pair_text(e.pair)}  {e.date or '?'}  {e.reason}{mark}")
+                print(f"{overlap_pair_label(e.pair)}  {e.date or '?'}  {e.reason}{mark}")
             for e in (used or []):
                 if e.pair not in {x.pair for x in cur}:
-                    print(f"{pair_text(e.pair)}  left out by the adjustment in use ({e.reason}), not recorded")
+                    print(f"{overlap_pair_label(e.pair)}  left out by the adjustment in use ({e.reason}), not recorded")
             return 0
         a, b = parse_pair(args.pair, known)
         if args.action == "add":
@@ -347,11 +347,11 @@ def run_edge_exclusions(args) -> int:
                 _date.fromisoformat(args.date)
             e = add_edge_exclusion(project, a, b, args.reason, date=args.date)
             _warn_no_edge(project, scans, [e.pair])
-            print(f"recorded {pair_text(e.pair)} as left out ({e.date}: {e.reason}) in {exclusions_path(project)}; "
+            print(f"recorded {overlap_pair_label(e.pair)} as left out ({e.date}: {e.reason}) in {exclusions_path(project)}; "
                   "it applies at the next Adjust")
         else:
             e = remove_edge_exclusion(project, a, b)
-            print(f"{pair_text(e.pair)} is used again (was: {e.reason}); it applies at the next Adjust")
+            print(f"{overlap_pair_label(e.pair)} is used again (was: {e.reason}); it applies at the next Adjust")
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

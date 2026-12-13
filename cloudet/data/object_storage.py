@@ -35,7 +35,7 @@ def objects_version(root: str | Path) -> FileVersion | None:
         return None
 
 
-def to_json(objs: Objects, regions: dict | None = None) -> dict:
+def object_catalogue_payload(objs: Objects, regions: dict | None = None) -> dict:
     """Encode assignments and collect the live and historical Pick regions."""
     regions = {} if regions is None else regions
     regions.update(objs.split_regions)
@@ -77,7 +77,7 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
     path = objects_path(root)
     picks = path.parent / "picks"
     regions: dict = {}
-    doc = to_json(objs, regions)
+    doc = object_catalogue_payload(objs, regions)
     with project_writer(root):
         preserve_legacy_record(path, OBJECTS, attachments=lambda: _pick_attachments(path))
         _preserve_equivalent_measurement_input(path, doc)
@@ -116,7 +116,7 @@ def _preserve_equivalent_measurement_input(path, document):
         write_atomic(backup, lambda file: file.write(previous), sync=True)
 
 
-def from_json(doc: dict, base: Path, *, listing=False) -> Objects:
+def objects_from_payload(doc: dict, base: Path, *, listing=False) -> Objects:
     """The objects of ``doc`` (regions read from ``base``); refused when what must hold across faces does not."""
     if int(doc.get("version", 1)) > OBJECTS.version:
         raise ValueError(f"objects.json version {doc.get('version')} is newer than this cloudet reads")
@@ -149,7 +149,7 @@ def load_objects(root: str | Path, *, expected_version=ANY_OBJECTS_VERSION) -> O
     path = objects_path(root)
     if not path.is_file():
         return None
-    return from_json(load_payload(path, OBJECTS), path.parent)
+    return objects_from_payload(load_payload(path, OBJECTS), path.parent)
 
 
 
@@ -159,7 +159,7 @@ def load_object_listing(root: str | Path) -> Objects | None:
     with project_reader(root):
         if not path.is_file():
             return None
-        return from_json(load_payload(path, OBJECTS), path.parent, listing=True)
+        return objects_from_payload(load_payload(path, OBJECTS), path.parent, listing=True)
 
 
 def validate_object_attachments(root: str | Path, *, cancelled=None):

@@ -42,7 +42,8 @@ class SavedSolution:
     note: str = ""
     extra: dict = field(default_factory=dict)  # what the solution made (its transforms file, …): not read here
 
-    def to_json(self) -> dict:
+    def solution_payload(self) -> dict:
+        """Encode the saved solution without losing extra fields."""
         extra = {k: v for k, v in self.extra.items() if k not in _RECORD_KEYS}
         return {**extra, "version": SOLUTION_VERSION, "id": self.id, "created": self.created,
                 "inputs": self.inputs, **({"note": self.note} if self.note else {})}
@@ -62,7 +63,7 @@ def save_solution(root: str | Path, sol: SavedSolution, *, inputs=()) -> Path:
         path = solutions_dir(root) / f"{sol.id}.json"
         if path.exists() or (Path(root) / "objects" / "runs" / path.name).exists() or sol.id == Path(NAMES_FILE).stem:
             raise FileExistsError(f"solution {sol.id} is recorded already (a solution's record is not rewritten)")
-        return store_payload(path, SOLUTION, sol.to_json(), root=root, inputs=inputs)
+        return store_payload(path, SOLUTION, sol.solution_payload(), root=root, inputs=inputs)
 
 
 def load_solutions(root: str | Path) -> list[SavedSolution]:

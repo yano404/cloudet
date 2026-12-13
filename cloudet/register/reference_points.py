@@ -40,7 +40,7 @@ from cloudet.data.references import (
     save_references,
 )
 
-__all__ = ["OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_rows", "check_rows", "edit_note", "import_world",
+__all__ = ["OBS_COLUMNS", "ReferenceState", "WORLD_COLUMNS", "apply_cone_rows", "validate_cone_rows", "edit_note", "import_world",
            "load_reference_points", "reference_observation_rows", "parse_rows", "save_reference_points", "point_sigma_text",
            "world_rows"]
 
@@ -185,7 +185,7 @@ def parse_rows(text: str, *, source: str = "pasted") -> tuple[list[dict], bool]:
     """Rows pasted or read from a file (comma or tab separated) as the table's text rows, and whether they are
     probe values per scan (a scan column; else world positions). With a header its columns are found by name
     (as :func:`import_table` reads them); without, they are taken in the table's order (scan, id, x, y, z, σ, use,
-    class, note). Nothing is checked here (:func:`check_rows`). ``source``: each row's source (``file`` makes
+    class, note). Nothing is checked here (:func:`validate_cone_rows`). ``source``: each row's source (``file`` makes
     ``file:<line>``)."""
     table = text_table_rows(text, separators=("\t", ","), skip_empty=False)
     table = [row for row in table if row and (len(row) > 1 or row[0].strip())]
@@ -228,7 +228,7 @@ def edit_note(refs: References, scan: str, name: str) -> str:
     return f"{(e.get('at') or '')[5:10]} · was " + ", ".join(f"{v:.3f}" for v in xyz)
 
 
-def check_rows(rows: list[dict], scans, *, world: References | None = None, sticker_names=frozenset(),
+def validate_cone_rows(rows: list[dict], scans, *, world: References | None = None, sticker_names=frozenset(),
                also: References | None = None, default_sigma_mm: float | None = None) -> tuple[References, list[RowCheck]]:
     """The probe-value rows as observations, and every row's checks (``RowCheck.row``: the row's index in
     ``rows``; a row with an error is not taken). ``world``: the points' world positions (a point with one is
@@ -257,9 +257,9 @@ def check_rows(rows: list[dict], scans, *, world: References | None = None, stic
     return refs, sorted(checks, key=lambda c: (c.row, c.level != "error"))
 
 
-def apply_rows(base: References, rows: list[dict], parsed: References, *, at: str | None = None,
+def apply_cone_rows(base: References, rows: list[dict], parsed: References, *, at: str | None = None,
                remove_missing: bool = True) -> References:
-    """``base`` changed to the checked rows ``parsed`` (:func:`check_rows`): every observation added, changed or
+    """``base`` changed to the checked rows ``parsed`` (:func:`validate_cone_rows`): every observation added, changed or
     removed is an edit (when, the value before); the source of a row added or changed is the row's own (the
     table marks a row edited by hand "typed"; a file's row keeps its file and line), an unchanged row keeps its
     own. World positions are kept.

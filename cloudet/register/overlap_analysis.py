@@ -70,7 +70,8 @@ class OverlapResult:
     summary: dict
     params: dict = field(default_factory=dict)
 
-    def to_json(self) -> dict:
+    def overlap_report_payload(self) -> dict:
+        """Encode the per-cell overlap results and summary."""
         return {"a": self.a, "b": self.b, "params": self.params, "summary": self.summary,
                 "cells": [{**asdict(c), "ratio": c.ratio, "ratio_delta": c.ratio_delta} for c in self.cells]}
 
@@ -304,7 +305,7 @@ def write_overlap(results: list[OverlapResult], out_dir: str | Path, *, project,
     exports = []
     for result in results:
         stem = output / f"overlap_{result.a}_{result.b}"
-        exports.append(json_export(stem.with_suffix(".json"), "overlap", result.to_json(), inputs=inputs))
+        exports.append(json_export(stem.with_suffix(".json"), "overlap", result.overlap_report_payload(), inputs=inputs))
         exports.append(identified_export(stem.with_suffix(".csv"), partial(_write_overlap_csv, result),
                                          prefix=",".join(_OVERLAP_COLUMNS).encode("ascii")))
     summary = _overlap_summary(results)

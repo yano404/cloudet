@@ -6,7 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.gui.register.objects_ops import marker_rows
+from cloudet.gui.register.objects_ops import name_rule_marker_rows
 from cloudet.register.object_edits import apply_marker_rows, edit_objects
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects
@@ -131,7 +131,7 @@ def marker_preview(tmp_path):
     edit_objects(tmp_path, "new face", "BL1", "downstream")
     edit_objects(tmp_path, "new face", "BL1", "hand-picked")
     edit_objects(tmp_path, "move photo", ("ZBL1D21",), "hand-picked")
-    return marker_rows(rules, names, load_objects(tmp_path))
+    return name_rule_marker_rows(rules, names, load_objects(tmp_path))
 
 
 def test_preview_shows_the_existing_hand_assignment(marker_preview):
@@ -219,7 +219,7 @@ def test_pattern_can_name_only_the_object(object_only_rules):
 def test_object_only_match_does_not_create_a_face(tmp_path, object_only_rules):
     rules = object_only_rules
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("ZBOX", (0, 0, 0))]))
-    rows = marker_rows(rules, ["ZBOX"], Objects())
+    rows = name_rule_marker_rows(rules, ["ZBOX"], Objects())
     assert rows[0].target == "BOX" and apply_marker_rows(tmp_path, rows) == 0
     assert load_objects(tmp_path) is None
 
@@ -232,7 +232,7 @@ def applied_face_names(tmp_path):
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
     edit_objects(tmp_path, "new object", "BL1", "Block One")
     edit_objects(tmp_path, "new face", "BL1", "D")
-    rows = marker_rows(rules, names, load_objects(tmp_path))
+    rows = name_rule_marker_rows(rules, names, load_objects(tmp_path))
     assert apply_marker_rows(tmp_path, rows) == 2
     return rules, names, load_objects(tmp_path)
 
@@ -243,7 +243,7 @@ def test_rule_application_names_faces_in_their_own_objects(applied_face_names):
     assert first.name == second.name == "D"
     assert first.id != second.id
     assert [objs.owner(face.id).name for face in (first, second)] == ["Block One", "BOX"]
-    assert [row.target for row in marker_rows(rules, names, objs)] == ["Block One › D", "BOX › D"]
+    assert [row.target for row in name_rule_marker_rows(rules, names, objs)] == ["Block One › D", "BOX › D"]
 
 
 def test_rule_application_reuses_the_saved_face_id(applied_face_names):

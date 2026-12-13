@@ -240,7 +240,7 @@ def _run_estimate_delta(args) -> int:
             est = estimate_delta(args.project_dir, max_angle_deg=args.max_angle_deg,
                                  max_gap_mm=args.max_gap_mm, grid=args.grid)
         if args.json:
-            write_export(args.json, "face_surface_error", est.to_json(), project=args.project_dir,
+            write_export(args.json, "face_surface_error", est.surface_error_payload(), project=args.project_dir,
                          inputs=record_inputs(args.project_dir, reads))
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
@@ -276,7 +276,7 @@ def run_evaluate_faces(args) -> int:
             res = evaluate_faces(args.project_dir, limit_um=args.limit_um,
                                  face_sigma_mm=args.face_sigma_mm)
         if args.json:
-            write_export(args.json, "face_evaluation", res.to_json(), project=args.project_dir,
+            write_export(args.json, "face_evaluation", res.face_review_payload(), project=args.project_dir,
                          inputs=record_inputs(args.project_dir, reads))
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)

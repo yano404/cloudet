@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from cloudet.core.surface_review import SurfaceReview
-from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM, line_extent, point_section, step_line
+from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM, line_extent, sampled_surface_section, step_line
 
 HEIGHT_EXAGGERATION = 100  # Ratio of height to in-plane distance in the local 3D view.
 SECTION_LINE_VERTICES = 40  # Vertices used to trace a section line on the registered face.
@@ -68,7 +68,7 @@ class ReviewData:
             return None
         at = self.cross_v if along == "u" else self.cross_u
         samples = {source.key: source.uvh_mm for source in self.drawn_sources()}
-        return point_section(self.face, samples, along=along, at_mm=at,
+        return sampled_surface_section(self.face, samples, along=along, at_mm=at,
                              band_mm=self.band_mm, smooth_mm=self.smooth_mm)
 
     def line_ends(self, along):

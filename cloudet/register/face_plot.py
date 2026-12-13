@@ -11,7 +11,7 @@ from cloudet.core.surface_review import ReviewLegendEntry
 from cloudet.core.surface_sections import PointSection, SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM, height_range, thin
 from cloudet.register.face_comparison import (spread_per_bin)
 from cloudet.register.face_sampling import (OverlapFaceSamples)
-from cloudet.register.face_sections import point_section
+from cloudet.register.face_sections import face_gap_section
 
 
 def legend_rows(face: OverlapFaceSamples, gaps) -> list[tuple[str, str, bool]]:
@@ -115,7 +115,7 @@ def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, projec
     if at_mm is None:
         r = face.seed - face.origin
         at_mm = float(r @ (face.v if along == "u" else face.u))
-    sec = point_section(face, gaps, along=along, at_mm=at_mm, band_mm=band_mm, smooth_mm=smooth_mm)
+    sec = face_gap_section(face, gaps, along=along, at_mm=at_mm, band_mm=band_mm, smooth_mm=smooth_mm)
     seeing = [g for g in gaps if "median_um" in g.summary]
     legend = legend_rows(face, seeing)  # the scans that do not see the face: counted, not listed
     n_unseen = len(gaps) - len(seeing)

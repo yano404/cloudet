@@ -31,7 +31,7 @@ from cloudet.data.registration_files import registration_dir
 from cloudet.data.formats import EXCLUSIONS, load_payload, store_payload
 
 __all__ = ["EXCLUSIONS_VERSION", "EdgeExclusion", "add_edge_exclusion", "exclusions_doc", "exclusions_from_doc",
-           "exclusions_path", "load_edge_exclusions", "pair_text", "parse_pair", "remove_edge_exclusion",
+           "exclusions_path", "load_edge_exclusions", "overlap_pair_label", "parse_pair", "remove_edge_exclusion",
            "save_edge_exclusions", "temporary_exclusions"]
 
 EXCLUSIONS_VERSION = 1
@@ -57,7 +57,8 @@ class EdgeExclusion:
             return f"excluded: {self.reason}"
         return f"excluded{' ' + self.date if self.date else ''}" + (f": {self.reason}" if self.reason else "")
 
-    def to_json(self) -> dict:
+    def exclusion_payload(self) -> dict:
+        """Encode the overlap exclusion for storage."""
         return {**self.extra, "scans": list(self.scans), "reason": self.reason, "date": self.date,
                 **({"temporary": True} if self.temporary else {})}
 
@@ -81,7 +82,7 @@ def _make(a: str, b: str, reason: str, date: str = "", temporary: bool = False, 
     return EdgeExclusion(tuple(sorted((a, b))), reason, date, bool(temporary), dict(extra or {}))
 
 
-def pair_text(pair) -> str:
+def overlap_pair_label(pair) -> str:
     a, b = sorted(pair)
     return f"{a}–{b}"
 
@@ -103,14 +104,14 @@ def exclusions_from_doc(items) -> list[EdgeExclusion]:
         e = _make(*d["scans"], d.get("reason", ""), d.get("date", ""), d.get("temporary", False),
                   {k: v for k, v in d.items() if k not in _KEYS}, reason_required=False)
         if e.pair in seen:
-            raise ValueError(f"excluded edges: {pair_text(e.pair)} is there twice")
+            raise ValueError(f"excluded edges: {overlap_pair_label(e.pair)} is there twice")
         seen.add(e.pair)
         out.append(e)
     return out
 
 
 def exclusions_doc(exclusions) -> list[dict]:
-    return [e.to_json() for e in exclusions]
+    return [e.exclusion_payload() for e in exclusions]
 
 
 def _read_doc(root) -> dict:
@@ -161,7 +162,7 @@ def add_edge_exclusion(root: str | Path, a: str, b: str, reason: str, *, date: s
               reason_required=reason_required)
     cur = load_edge_exclusions(root)
     if any(x.pair == e.pair for x in cur):
-        raise ValueError(f"the overlap {pair_text(e.pair)} is already recorded as left out")
+        raise ValueError(f"the overlap {overlap_pair_label(e.pair)} is already recorded as left out")
     save_edge_exclusions(root, [*cur, e])
     return e
 
@@ -172,9 +173,9 @@ def remove_edge_exclusion(root: str | Path, a: str, b: str) -> EdgeExclusion:
     cur = load_edge_exclusions(root)
     gone = [x for x in cur if x.pair == pair]
     if not gone:
-        raise ValueError(f"the overlap {pair_text(pair)} is not recorded as left out")
+        raise ValueError(f"the overlap {overlap_pair_label(pair)} is not recorded as left out")
     save_edge_exclusions(root, [x for x in cur if x.pair != pair],
-                         removed=[{**gone[0].to_json(), "removed": _date.today().isoformat()}])
+                         removed=[{**gone[0].exclusion_payload(), "removed": _date.today().isoformat()}])
     return gone[0]
 
 

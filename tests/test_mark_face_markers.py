@@ -164,7 +164,7 @@ def test_delete_from_the_context_menu_removes_the_selected_batch(deleted_marker_
     page, group, prompts = deleted_marker_batch
     assert len(prompts) == 3 and prompts[-1].startswith("Delete 2 markers?")
     assert [circle["name"] for circle in page.edits.get_plane(group)["fit"]["circles"]] == ["S3"]
-    assert {row.name for row in page.stickers.marker_rows if row.scan == "scan_1" and row.plane_id == group} == {"S3"}
+    assert {row.name for row in page.stickers.sticker_panel_rows if row.scan == "scan_1" and row.plane_id == group} == {"S3"}
 
 
 @pytest.mark.rendering
