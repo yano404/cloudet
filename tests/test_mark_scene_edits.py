@@ -192,7 +192,7 @@ def merge_with_stickers(tmp_path, qtbot, monkeypatch, request):
         yield window, model, previous
 
 
-def test_merge_fits_the_combined_region(merge_with_stickers):
+def test_merge_refits(merge_with_stickers):
     _, model, previous = merge_with_stickers
     merged, = model.planes()
 
@@ -200,7 +200,8 @@ def test_merge_fits_the_combined_region(merge_with_stickers):
     np.testing.assert_array_equal(merged.indices, np.union1d(*[plane.indices for plane in previous]))
 
 
-def test_merge_keeps_the_stickers_and_their_reviewed_values(tmp_path, merge_with_stickers):
+def test_merge_carries_reviewed_stickers(tmp_path, merge_with_stickers):
+    """A retained sticker keeps the review of its measurement."""
     _, model, _ = merge_with_stickers
     merged, = model.planes()
     model.save()
@@ -212,7 +213,7 @@ def test_merge_keeps_the_stickers_and_their_reviewed_values(tmp_path, merge_with
     assert merged.fit["circles"][1]["merge_source"] == "Patch 1/Sticker 1"
 
 
-def test_one_undo_restores_the_original_fits(merge_with_stickers):
+def test_undo_restores_original_fits(merge_with_stickers):
     window, model, previous = merge_with_stickers
 
     window.edit_history.action.trigger()
@@ -222,7 +223,8 @@ def test_one_undo_restores_the_original_fits(merge_with_stickers):
 
 @pytest.mark.parametrize("merge_with_stickers", [True], indirect=True)
 @pytest.mark.parametrize("rename", ["no rename", "before Save All", "after Save All"])
-def test_undo_after_save_restores_the_sticker_decision(tmp_path, qtbot, merge_with_stickers, rename):
+def test_undo_restores_sticker_review(tmp_path, qtbot, merge_with_stickers, rename):
+    """Restore the reviewed measurement after saving, including when a rename was saved."""
     window, model, _ = merge_with_stickers
     mark = window.mark_page
     mark.stickers.include_warned.setChecked(True)

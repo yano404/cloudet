@@ -20,7 +20,7 @@ def assignments():
     return objects, links
 
 
-def test_link_adds_only_unclaimed_points(assignments):
+def test_link_keeps_other_assignments(assignments):
     objects, links = assignments
     notices = []
 
@@ -31,7 +31,7 @@ def test_link_adds_only_unclaimed_points(assignments):
     assert notices == ["S2 kept on Frame › Other.", "S3 kept on Frame › Other."]
 
 
-def test_link_logs_manual_and_automatic_choices_separately(assignments):
+def test_link_records_each_origin(assignments):
     objects, links = assignments
 
     links.attach(objects, ("first", 0), "target", [])
@@ -42,7 +42,7 @@ def test_link_logs_manual_and_automatic_choices_separately(assignments):
     assert automatic["mark"] == ["first", 0]
 
 
-def test_link_records_the_stickers_held_on_another_face(tmp_path, assignments):
+def test_link_records_sticker_conflicts(tmp_path, assignments):
     objects, links = assignments
     links.attach(objects, ("first", 0), "target", [])
     save_objects(tmp_path, objects)
@@ -51,7 +51,7 @@ def test_link_records_the_stickers_held_on_another_face(tmp_path, assignments):
     assert source.excluded_stickers == ("S2", "S3")
 
 
-def test_photo_assignment_does_not_move_a_plane_held_by_another_face(assignments):
+def test_pair_keeps_its_existing_plane(assignments):
     objects, links = assignments
     notices = []
 

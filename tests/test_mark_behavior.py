@@ -219,7 +219,7 @@ def test_group_visibility_is_changed_from_the_browser(qtbot, mark, project):
     wait_for_result(qtbot, lambda: not mark.edits.get_plane(plane_id)["visible"])
 
 
-def test_merge_uses_the_union_of_the_selected_points(qtbot, mark, project, monkeypatch):
+def test_merge_unites_selected_points(qtbot, mark, project, monkeypatch):
     """MK-016"""
     front = front_indices(project[1])
     first = add_surface_group(mark, front[::2])

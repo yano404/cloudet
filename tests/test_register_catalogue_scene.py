@@ -140,7 +140,7 @@ def photo_destination_including_a_point_left_out(photo_destination, objects_root
 
 
 @pytest.mark.usefixtures("photo_destination_including_a_point_left_out")
-def test_rectangle_moves_points_to_the_list_destination(qtbot, catalogue, monkeypatch):
+def test_moves_points_to_chosen_face(qtbot, catalogue, monkeypatch):
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
 
@@ -174,7 +174,7 @@ def test_create_face_from_the_selected_points(qtbot, catalogue, monkeypatch):
     assert (face.name, face.photo) == ("Panel", ("Q1", "Q2", "Q3"))
 
 
-def test_creating_a_face_from_a_paired_point_links_its_mark_plane(catalogue):
+def test_new_face_links_paired_plane(catalogue):
     window, _ = catalogue
     root = window.project_state.view.root
 
@@ -226,7 +226,7 @@ def duplicate_face_name(side_destination, objects_root):
 
 
 @pytest.mark.usefixtures("duplicate_face_name")
-def test_a_duplicate_name_is_explained_before_moving(qtbot, catalogue):
+def test_explains_blocked_face_move(qtbot, catalogue):
     _, objects = catalogue
     menu = open_face_menu(qtbot, objects, "front")
 
@@ -237,7 +237,8 @@ def test_a_duplicate_name_is_explained_before_moving(qtbot, catalogue):
 
 
 @pytest.mark.usefixtures("side_destination")
-def test_face_menu_keeps_its_commands_with_selected_points(qtbot, catalogue):
+def test_face_menu_keeps_commands(qtbot, catalogue):
+    """Face commands are available while photo points are selected."""
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
     menu = open_face_menu(qtbot, objects, "front")
@@ -249,7 +250,7 @@ def test_face_menu_keeps_its_commands_with_selected_points(qtbot, catalogue):
 
 
 @pytest.mark.usefixtures("side_destination")
-def test_escape_cancels_the_move_before_clearing_points(qtbot, catalogue):
+def test_escape_cancels_moves_first(qtbot, catalogue):
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
     open_face_menu(qtbot, objects, "front")
@@ -265,7 +266,7 @@ def test_escape_cancels_the_move_before_clearing_points(qtbot, catalogue):
 
 
 @pytest.mark.usefixtures("photo_destination")
-def test_shift_click_toggles_a_photo_point(qtbot, catalogue):
+def test_shift_click_toggles_point(qtbot, catalogue):
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
     plotter = window.view3d.plotter
@@ -275,7 +276,7 @@ def test_shift_click_toggles_a_photo_point(qtbot, catalogue):
 
 
 @pytest.mark.usefixtures("photo_destination")
-def test_shift_rectangle_adds_photo_points(qtbot, catalogue):
+def test_shift_rectangle_adds_points(qtbot, catalogue):
     window, objects = catalogue
     plotter = window.view3d.plotter
     QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (35., 45., 30.)))
@@ -287,7 +288,8 @@ def test_shift_rectangle_adds_photo_points(qtbot, catalogue):
     qtbot.waitUntil(lambda: objects.scene_actions.photos == {"Q1", "Q2", "Q3"})
 
 
-def test_deleting_a_face_preserves_stickers_and_undo_restores_assignments(qtbot, catalogue, monkeypatch):
+def test_delete_face_is_reversible(qtbot, catalogue, monkeypatch):
+    """Undo restores the assignments while sticker observations remain intact."""
     window, objects = catalogue
     root = window.project_state.view.root
     objects.tree.setCurrentItem(objects.items["face", "front"])
