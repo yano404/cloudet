@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from typing import Mapping
 import numpy as np
 from cloudet.core.circle_features import MarkerDotOptions
@@ -276,13 +278,9 @@ def _finish_saved_rim(circle, points, plane_indices, plane, how, features, max_m
     return entry
 
 
-def measure_scan_markers(planes, points: np.ndarray, features=None,
-                         max_move_mm: float = RIM_MAX_MOVE_MM) -> tuple[list, list[str]]:
-    """Return changed circle fields and names with no measurable marker point.
-
-    Rims end with the same narrow-band fit used on detection so an
-    unchanged marker keeps its coordinates and its export status.
-    """
+def measure_scan_markers(planes, points: np.ndarray, features=None, max_move_mm: float = RIM_MAX_MOVE_MM, *,
+                         workers=1) -> tuple[list, list[str]]:
+    """Remeasure independent stickers and report their changes in plane order."""
     edits, unmeasurable = [], []
     for region in planes:
         circles = [(index, thaw(circle)) for index, circle in enumerate(region.entities("circle"))
@@ -292,20 +290,35 @@ def measure_scan_markers(planes, points: np.ndarray, features=None,
         points_here = points[region.indices]
         geometry = (region.fit or {}).get("plane")
         plane = None if geometry is None else plane_from_json(geometry)
-        for index, circle in circles:
-            how = next((reason for reason in (circle.get("reasons") or []) if reason in RIM_FIT_REASONS), None)
-            if how is not None and plane is not None:
-                fields = _finish_saved_rim(circle, points_here, region.indices, plane, how, features, max_move_mm)
-            else:
-                fields = {"dot": measure_marker_point(circle, points_here)}
-                fields["rim_check"] = rim_check(circle, points_here, region.indices, features=features)
-                fields["feature_quality"] = with_rim_quality(circle.get("feature_quality"), fields["rim_check"])
-            if marker_point({**circle, **fields}) is None:
-                unmeasurable.append(f"{region.name}/{circle.get('name', index)}")
-            changes = {key: value for key, value in fields.items() if not _same(value, circle.get(key))}
-            if changes:
-                edits.append((region.id, int(circle.get("circle_index", index)), changes))
+        measure = partial(_remeasure_circle, region, points_here, plane, features, max_move_mm)
+        if workers > 1 and len(circles) > 1:
+            with ThreadPoolExecutor(max_workers=min(workers, len(circles))) as pool:
+                measured = list(pool.map(measure, circles))
+        else:
+            measured = map(measure, circles)
+        for change, failure in measured:
+            if change is not None:
+                edits.append(change)
+            if failure is not None:
+                unmeasurable.append(failure)
     return edits, unmeasurable
+
+
+def _remeasure_circle(region, points, plane, features, max_move_mm, target):
+    index, circle = target
+    source = next((reason for reason in (circle.get("reasons") or ()) if reason in RIM_FIT_REASONS), None)
+    if source is not None and plane is not None:
+        fields = _finish_saved_rim(circle, points, region.indices, plane, source, features, max_move_mm)
+    else:
+        fields = {"dot": measure_marker_point(circle, points)}
+        fields["rim_check"] = rim_check(circle, points, region.indices, features=features)
+        fields["feature_quality"] = with_rim_quality(circle.get("feature_quality"), fields["rim_check"])
+    failure = None
+    if marker_point({**circle, **fields}) is None:
+        failure = f"{region.name}/{circle.get('name', index)}"
+    changes = {key: value for key, value in fields.items() if not _same(value, circle.get(key))}
+    edit = (region.id, int(circle.get("circle_index", index)), changes) if changes else None
+    return edit, failure
 
 
 def _same(a, b) -> bool:

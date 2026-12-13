@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from cloudet.core.calculation_errors import DegenerateGeometry
-from cloudet.core.cell_means import cell_means
+from cloudet.core.cell_means import cell_means, planar_cell_indices
 from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.plane import Plane, fit_plane_lsq
 
@@ -74,8 +74,7 @@ def fit_block_plane(points) -> BlockPlane:
     corners = np.array((low, (high[0], low[1]), high, (low[0], high[1])))
     outline = chart.origin + corners @ chart.axes.T
     residuals = relative @ chart.normal
-    cells = np.floor(coordinates / BLOCK_WIDTH_MM).astype(np.int64)
-    _, index = np.unique(cells, axis=0, return_inverse=True)
+    index = planar_cell_indices(coordinates, BLOCK_WIDTH_MM)
     means, _ = cell_means(index, (*coordinates.T, residuals), minimum_count=MIN_POINTS_PER_BLOCK)
     num_blocks = len(means)
     if num_blocks <= PLANE_PARAMETERS:

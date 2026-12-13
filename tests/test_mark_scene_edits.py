@@ -179,8 +179,8 @@ def merge_with_stickers(tmp_path, qtbot, monkeypatch, request):
 
             remeasure = merge_fit.measure_scan_markers
 
-            def shifted(planes, *args):
-                edits, unavailable = remeasure(planes, *args)
+            def shifted(planes, *args, **kwargs):
+                edits, unavailable = remeasure(planes, *args, **kwargs)
                 second = planes[0].entities("circle")[1]
                 dot = {**second["dot"], "height_mm": second["dot"]["height_mm"] + 0.02}
                 edits.append((planes[0].id, second["circle_index"], {"dot": dot}))

@@ -11,6 +11,9 @@ from cloudet.mark.plane_state import PlaneRegion, thaw
 from cloudet.mark.sticker_measurements import measure_scan_markers
 
 
+MERGE_MARKER_WORKERS = 2  # Bound concurrent neighbourhoods while fitting merged faces.
+
+
 @dataclass(frozen=True)
 class MergeFit:
     """The prepared geometry and the outcome of sticker correspondence."""
@@ -47,7 +50,7 @@ def fit_merged_plane(scan, cloud, region, previous, detection, features, max_mov
     """Fit with the usual plane fitter, then remeasure the stickers on its points."""
     fit = fit_plane(cloud, region, ransac_backend=detection.ransac_backend, compute_backend=detection.compute_backend)
     fitted = replace(region, fit=fit)
-    changes, unmeasurable = measure_scan_markers((fitted,), cloud, features, max_move_mm)
+    changes, unmeasurable = measure_scan_markers((fitted,), cloud, features, max_move_mm, workers=MERGE_MARKER_WORKERS)
     changed = {identity: fields for _, identity, fields in changes}
     circles = [{**circle, **changed.get(circle["circle_index"], {})} for circle in fit["circles"]]
     carried, refused = _carry_stickers(scan, region.id, previous, circles)

@@ -136,7 +136,7 @@ class Blocks:
             local = self.xyz[a:a + c]
             if self.has_source_coordinates:
                 local = (local - corner).astype(np.float32)
-            out[at:at + c] = np.asarray(local, dtype=np.float64) + (corner - offset)
+            np.add(local, corner - offset, out=out[at:at + c], dtype=np.float64)
             idx[at:at + c] = self.index[a:a + c]
             at += c
         return out, idx

@@ -62,6 +62,41 @@ def rim_fit_from_seed(
     return res, sel
 
 
+RIM_SEARCH_TRAVEL_MM = 1.0  # Reuse the local point set as the fitted centre settles.
+RIM_SEARCH_ROUNDING = 32 * np.finfo(np.float64).eps  # Allow for centring and projection in the broad search.
+
+
+class _RimNeighborhood:
+    """Keep a conservative subset for repeated thin-band tests on the same plane."""
+
+    def __init__(self, points, normal, radius):
+        self.points = points
+        self.normal = normal
+        self.radius = radius
+        self.axes = np.column_stack(plane_uv_basis(normal))
+        self.anchor = None
+        self.rows = None
+        self.nearby = None
+
+    def band(self, center, radius, width):
+        if self.anchor is None or np.linalg.norm((center - self.anchor) @ self.axes) > RIM_SEARCH_TRAVEL_MM:
+            self._read(center)
+        distance = np.linalg.norm(np.cross(self.nearby - center, self.normal), axis=1)
+        return self.rows[np.abs(distance - radius) <= width]
+
+    def _read(self, center):
+        self.anchor = center
+        if not len(self.points):
+            self.rows = np.empty(0, dtype=np.intp)
+            self.nearby = self.points
+            return
+        extent = np.maximum(np.abs(self.points.min(axis=0)), np.abs(self.points.max(axis=0)))
+        padding = RIM_SEARCH_TRAVEL_MM + RIM_SEARCH_ROUNDING * max(1.0, float(extent.max()), np.abs(center).max())
+        projected = (self.points - center) @ self.axes
+        self.rows = np.flatnonzero((np.abs(projected) <= self.radius + padding).all(axis=1))
+        self.nearby = self.points[self.rows]
+
+
 def rim_fit_finish(
     points: np.ndarray,
     plane: Plane,
@@ -97,9 +132,9 @@ def rim_fit_finish(
     cur = np.asarray(center, dtype=np.float64).reshape(3)
     cur = cur - plane.signed_distances(cur[None, :])[0] * n
     moved = float("inf")
+    neighborhood = _RimNeighborhood(pts, n, R + float(band_mm))
     for rounds in range(1, max_rounds + 1):
-        d = np.linalg.norm(np.cross(pts - cur, n), axis=1)
-        sel = np.flatnonzero(np.abs(d - R) <= float(band_mm))
+        sel = neighborhood.band(cur, R, float(band_mm))
         if len(sel) < 20:
             raise ValueError(f"too few points ({len(sel)}) within {band_mm:g} mm of the rim")
         res = robust_fit_circle(

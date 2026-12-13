@@ -16,7 +16,7 @@ class FaceSearch(QObject):
     """Use the window's work lanes to find faces and update their scene."""
 
     found = Signal(object, str, object, object)
-    fitting = Signal(object)
+    fitting = Signal(object, int, int)
 
     def __init__(self, page):
         super().__init__(page)
@@ -90,14 +90,14 @@ class FaceSearch(QObject):
             acquisition = find_faces(root, cancelled=job.cancelled, progress=job.report_progress,
                                      found=partial(self.found.emit, request))
             if acquisition is not None and not job.cancelled():
-                self.fitting.emit(request)
-                run_survey(root, cancelled=job.cancelled)
+                run_survey(root, cancelled=job.cancelled, progress=partial(self.fitting.emit, request))
             return acquisition
         return calculate
 
-    def _show_fitting(self, request):
+    def _show_fitting(self, request, done, total):
         if self.work.accepts(request):
-            self.window.status("Scan regions saved. Finishing the face fits …", workspace="measure")
+            message = f"Measuring faces: {done} / {total} …" if done < total else "Saving the measured faces …"
+            self.window.status(message, workspace="measure")
 
     def _finished(self, request):
         if self.work.wanted is None and self.window.project_state.accepts(request):

@@ -403,3 +403,15 @@ def test_cancel_between_faces_keeps_result(tmp_path):
 
     assert run_survey(tmp_path, cancelled=lambda: next(requests)) is None
     assert saved.read_bytes() == previous
+
+
+def test_fit_reports_each_completed_face(tmp_path):
+    from survey_testbed import opposing_faces_project
+
+    opposing_faces_project(tmp_path)
+    counts = []
+
+    result = run_survey(tmp_path, progress=lambda done, total: counts.append((done, total)))
+
+    assert counts == [(0, 2), (1, 2), (2, 2)]
+    assert result.saved.is_file()

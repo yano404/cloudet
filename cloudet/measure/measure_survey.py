@@ -132,7 +132,7 @@ def _face_measurement(face, inputs, point_samples):
     return combine_face(face, chart, sources, warnings, inputs.shared)
 
 
-def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None):
+def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None, progress=None):
     """Load one project generation and estimate every face, with its input versions."""
     root = Path(project).resolve(strict=True)
     with project_reader(root), capture_reads() as records:
@@ -152,10 +152,14 @@ def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None):
         values = _SurveyInputs(root, snapshot.pose, clouds, photo, shared, records)
         samples = []
         estimate = []
-        for _, face in pairs:
+        if progress is not None:
+            progress(0, len(pairs))
+        for index, (_, face) in enumerate(pairs, 1):
             if cancelled is not None and cancelled():
                 return None
             estimate.append(_face_measurement(face, values, samples))
+            if progress is not None:
+                progress(index, len(pairs))
     frame = (snapshot.registration.get("reference") or {}).get("kind", "unknown")
     warnings = () if frame == "photogrammetry" else ("laser only — for diagnosis",)
     return SurveyMeasurement(reference, frame, tuple(estimate), owners, shared, SurveyReadSet(root, records),

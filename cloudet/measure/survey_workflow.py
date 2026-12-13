@@ -43,7 +43,8 @@ def _assembly_recipe(location, *, optional):
         raise
 
 
-def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_face=None, cancelled=None) -> SurveyRun | None:
+def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_face=None,
+               cancelled=None, progress=None) -> SurveyRun | None:
     """Measure one adjustment and publish the result under the caller's editing rights."""
     root = Path(project).resolve(strict=True)
     if not root.is_dir():
@@ -60,7 +61,7 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
             if objects is None:
                 raise InvalidMeasurement("Create objects and faces before loading this recipe.")
             recipe = scoped_face_recipe(recipe, objects)
-        measured = measure_survey(root, solution=solution, cancelled=cancelled)
+        measured = measure_survey(root, solution=solution, cancelled=cancelled, progress=progress)
         if measured is None or (cancelled is not None and cancelled()):
             return None
         comparisons = compare_survey(measured)

@@ -150,7 +150,8 @@ class OverlapFaceSamples:
         return bool(np.any((self.bins_i == i) & (self.bins_j == j)))
 
 
-def _axes(normal, seed, view_dir, view_up):
+def view_axes(normal, view_dir, view_up):
+    """Orient the face normal and tangent axes to the view."""
     n = np.asarray(normal, dtype=np.float64)
     n = n / np.linalg.norm(n)
     vd = np.asarray(view_dir, dtype=np.float64)
@@ -205,7 +206,7 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
     n0 = np.asarray(plane.normal, dtype=np.float64)
     n0 = n0 / np.linalg.norm(n0)
     origin = seed - (float(seed @ n0) + float(plane.d) / float(np.linalg.norm(plane.normal))) * n0  # the seed's foot on P
-    n, u, v = _axes(n0, seed, view_dir, view_up)
+    n, u, v = view_axes(n0, view_dir, view_up)
     r = F - origin
     uvh = np.c_[r @ u, r @ v, r @ n]
     i, j = np.floor(uvh[:, 0] / bin_mm).astype(np.int64), np.floor(uvh[:, 1] / bin_mm).astype(np.int64)
@@ -299,12 +300,6 @@ def region_in_face_frame(region: Region, src: OverlapFaceSamples, dst: OverlapFa
                   region.seed_h_mm)
 
 
-def _bin_keys(uvh: np.ndarray, bin_mm: float) -> np.ndarray:
-    off = 1 << 20  # one int64 key per (i, j) (np.unique(axis=0) sorts rows: seconds)
-    i, j = np.floor(uvh[:, 0] / bin_mm).astype(np.int64), np.floor(uvh[:, 1] / bin_mm).astype(np.int64)
-    return (i + off) << 32 | (j + off)
-
-
 def region_size(face: OverlapFaceSamples, scan: str, n_points: int, mad_um: float) -> dict:
     """A pick's size in the range (its bins, points) and its spread about its own plane."""
     m = face.owners.get(scan)
@@ -321,68 +316,6 @@ def _positions(face: OverlapFaceSamples, uvh: np.ndarray) -> np.ndarray:
     pos = np.full(len(i), -1, dtype=np.int64)
     pos[ok] = grid[i[ok], j[ok]]
     return pos
-
-
-def common_face(base: OverlapFaceSamples, regions: dict, refused: dict | None = None, *, view_dir=None, view_up=None,
-                min_points: int = MIN_POINTS) -> OverlapFaceSamples:
-    """The face as every seeing scan alike sees it: the picks of all of them (``base``: the pick
-    of the scan the pick landed on, only the seed; ``regions``: the others' picks, in base's u, v, h).
-    P: the mean of the scans' own planes, each fitted to its pick (:func:`scan_plane`) and weighted by
-    the 5 mm bins its pick covers; n facing the camera, u the camera's right on P, v = n × u; the origin:
-    the foot on P of the centroid of all the picks' points; the range: the union of the picks' bins.
-    None of it depends on which scan's point was picked (only on the picks, the camera and P).
-    ``h`` is the median of the scans' heights per bin (set by :func:`compare_scans`)."""
-    b = base.bin_mm
-    picks = {base.scan: base.uvh, **{sid: r.uvh for sid, r in regions.items()}}
-    planes, bins = {}, {}
-    for sid, uvh in picks.items():
-        fit = scan_plane(uvh)
-        if fit is not None:
-            planes[sid], bins[sid] = fit, int(len(np.unique(_bin_keys(uvh, b))))
-    if not planes:  # no pick large enough for a plane of its own: the seed's pick's plane
-        planes[base.scan], bins[base.scan] = (np.array([0.0, 0.0, 1.0]), 0.0), 1
-    total = float(sum(bins.values()))
-    w = {sid: bins[sid] / total for sid in planes}
-    allp = np.concatenate(list(picks.values()))
-    c_u, c_v = float(allp[:, 0].mean()), float(allp[:, 1].mean())
-    n_l = np.sum([w[sid] * nrm for sid, (nrm, _) in planes.items()], axis=0)
-    n_l /= np.linalg.norm(n_l)
-    h_c = float(sum(w[sid] * (h0 - (nrm[0] * c_u + nrm[1] * c_v) / nrm[2]) for sid, (nrm, h0) in planes.items()))
-    axes = np.vstack([base.u, base.v, base.n])  # base's u, v, h → world
-    n_w = n_l @ axes
-    centroid = base.to_world(c_u, c_v, float(allp[:, 2].mean()))
-    on_p = base.to_world(c_u, c_v, h_c)  # a point on P
-    vd, up = (base.camera if base.camera else (None, None)) if view_dir is None else (view_dir, view_up)
-    if vd is None:
-        vd, up = -base.n, base.v
-    n, u, v = _axes(n_w, None, vd, up)
-    origin = centroid - float((centroid - on_p) @ n) * n
-    tilts = {}
-    for sid, (nrm, _h0) in planes.items():  # each scan's plane against P: a slope dh/dv is a turn about u
-        nw = nrm @ axes
-        nw = nw if nw @ n > 0 else -nw
-        tilts[sid] = (float(-(nw @ v) / (nw @ n)) * 1e3, float(-(nw @ u) / (nw @ n)) * 1e3)
-
-    def moved(uvh):
-        r = base.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2]) - origin
-        return np.c_[r @ u, r @ v, r @ n]
-
-    picks = {sid: moved(uvh) for sid, uvh in picks.items()}
-    new_regions = {sid: Region(r.scan, picks[sid], r.index, r.mad_um, r.angle_deg, r.seed_h_mm)
-                   for sid, r in regions.items()}
-    off = 1 << 20
-    own = {sid: _bin_keys(uvh, b) for sid, uvh in picks.items()}
-    keys = np.unique(np.concatenate(list(own.values())))
-    owners = {}
-    for sid, k in own.items():
-        owners[sid] = np.zeros(len(keys), dtype=bool)
-        owners[sid][np.searchsorted(keys, k)] = True
-    root = base.base if base.base is not None else base
-    return OverlapFaceSamples(root.scan, root.seed, origin, n, u, v, b, root.n_points, root.mad_um, root.beyond,
-                (keys >> 32) - off, (keys & 0xFFFFFFFF) - off, np.full(len(keys), np.nan), picks[base.scan], root.index,
-                (np.asarray(vd, float), np.asarray(up, float)), tuple(planes), tuple(w[sid] for sid in planes),
-                regions=new_regions, owners=owners, refused=dict(refused or {}), base=root, plane_tilts=tilts,
-                cube_mm=root.cube_mm)
 
 
 def scan_heights(face: OverlapFaceSamples, uvh: np.ndarray, min_points: int = MIN_POINTS) -> np.ndarray:

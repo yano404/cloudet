@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 import numpy as np
@@ -191,21 +192,18 @@ def read_face_slab(path: str | Path, scan: str, T: np.ndarray, face, blocks, *, 
     return read_slab(path, scan, T, face.origin, face.n, face.u, face.v, us, vs, band_mm + 0.5, blocks)
 
 
-def read_pick_slab(root: str | Path, scan: str, T: np.ndarray, face, x, *, cube_mm: float = CUBE_MM,
-                   band_mm: float = PICK_SLAB_MM, use_blocks: bool = True,
-                   cache: CropCache | None = None) -> Crop:
-    """Another scan's points for its own pick of the face: within ±``band_mm`` of P over the cube's width
-    about the pick (u, v), from its block cache when it has one. Not held by any cache."""
+def prepare_pick_slab(root, scan, transform, face, seed, *, cube_mm=CUBE_MM, band_mm=PICK_SLAB_MM, cache):
+    """Resolve the immutable scan inputs before the worker reads its slab."""
     path = scan_cloud_path(Path(root), scan)
-    if cache is not None:
-        blocks = cache.blocks_for(root, scan, path)
-    else:
-        blocks = load_blocks(root, scan, path) if use_blocks else None
-    exact = cache is not None and cache._uses_source_crops(blocks)
-    r = np.asarray(x, dtype=np.float64) - face.origin
-    cu, cv, half = float(r @ face.u), float(r @ face.v), cube_mm / 2.0
-    return read_slab(path, scan, T, face.origin, face.n, face.u, face.v, (cu - half, cu + half), (cv - half, cv + half),
-                     band_mm, blocks, exact_blocks=exact)
+    blocks = cache.blocks_for(root, scan, path)
+    exact = cache._uses_source_crops(blocks)
+    relative = np.asarray(seed, dtype=np.float64) - face.origin
+    centre_u, centre_v = float(relative @ face.u), float(relative @ face.v)
+    half = cube_mm / 2.0
+    span_u = centre_u - half, centre_u + half
+    span_v = centre_v - half, centre_v + half
+    return partial(read_slab, path, scan, transform, face.origin, face.n, face.u, face.v,
+                   span_u, span_v, band_mm, blocks, exact_blocks=exact)
 
 
 class CropCache:

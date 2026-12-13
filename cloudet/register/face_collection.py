@@ -9,9 +9,10 @@ from numpy.typing import ArrayLike
 from cloudet.data.constants import REVIEW_BAND_MM, SAME_PLANE_DEG, SAME_PLANE_MM
 from cloudet.core.picking import PickParams
 from cloudet.register.constants import GAP_CUBE_MM, GAP_SCREEN_MIN
-from cloudet.register.face_crops import read_pick_slab
+from cloudet.register.face_consensus import CommonFace
+from cloudet.register.face_crops import prepare_pick_slab
 from cloudet.register.face_sampling import (
-    OverlapFaceSamples, RegionRefused, common_face, pick_face, region_in_face_frame, scan_region, seen_count,
+    OverlapFaceSamples, RegionRefused, pick_face, region_in_face_frame, scan_region, seen_count,
 )
 
 
@@ -100,15 +101,16 @@ def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: 
     refused = {s: why for s, why in refused.items() if s in shown}
     tried = {s: len(regions) for s in refused}  # how many picks the face had when the scan was last tried
 
+    consensus = CommonFace(base, view_dir, view_up)
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         # A scan may join in a later round once an intervening scan extends the region.
-        cur = common_face(base, regions, refused, view_dir=view_dir, view_up=view_up) if regions else base
+        cur = consensus.build(regions, refused) if regions else base
         slabs, todo, rounds = {}, [], 0
         for s in others:
             if s not in T:
                 skipped[s] = "not registered"
         for rounds in range(1, len(others) + 2):
-            picks = {}
+            pending = []
             for s in others:
                 if s not in T or s in regions or tried.get(s, -1) >= len(regions):
                     continue
@@ -119,22 +121,29 @@ def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: 
                 if s not in todo:
                     todo.append(s)
                 tried[s] = len(regions)
-                if s not in slabs:  # read once: ±10 mm of P about the pick (P moves little as scans join)
-                    t = perf_counter()
+                pending.append(s)
+                if s not in slabs:
                     say(f"reading {s} near the face (round {rounds}) ...")
-                    slabs[s] = read_pick_slab(root, s, T[s], cur, x, cube_mm=cube_mm, cache=cache)
-                    read[s] = slabs[s].via
-                    secs[f"read {s}"] = perf_counter() - t
-                picks[s] = pool.submit(time_call, secs, f"pick {s}", _pick_region, cur, slabs[s], T[s],
-                                       x, det, s, options.same_face)
+                    prepare = prepare_pick_slab(root, s, T[s], cur, x, cube_mm=cube_mm, cache=cache)
+                    slabs[s] = pool.submit(time_call, secs, f"read {s}", prepare)
+            picks = {
+                s: pool.submit(_pick_from_slab, slabs[s], cur, T[s], x, det, s, options.same_face, secs)
+                for s in pending
+            }
             if not _adopt_regions(picks, cur, base, regions, refused, rounds, say):
                 break
-            cur = common_face(base, regions, refused, view_dir=view_dir, view_up=view_up)
+            cur = consensus.build(regions, refused)
 
+    read.update((scan, slab.result().via) for scan, slab in slabs.items())
     selected = {name: regions[name] for name in others if name in regions}
-    new = common_face(base, selected, refused, view_dir=view_dir, view_up=view_up)
+    new = consensus.build(selected, refused)
     examined = tuple(name for name in others if name in todo or name in refused and name in T)
     return FaceCollection(new, examined, read, screen, secs, skipped, rounds)
+
+
+def _pick_from_slab(slab, face, transform, seed, detection, scan, tolerance, timings):
+    crop = slab.result()
+    return time_call(timings, f"pick {scan}", _pick_region, face, crop, transform, seed, detection, scan, tolerance)
 
 
 def _adopt_regions(picks, current, base, regions, refused, round_number, progress):
