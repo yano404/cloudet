@@ -170,7 +170,7 @@ class ObjectOperations:
             self.page.inspection.scene_menu(target, position)
             return
         if target.kind is SceneItemKind.PHOTO:
-            names = self.page.viewport.photos
+            names = self.page.viewport.selected_visible_photos()
             names = tuple(sorted(names)) if target.identity in names else (target.identity,)
             action = None if self.window.files.read_only else lambda: self._guard(partial(self._move_photos, names))
             action_menu(self.window.view3d.plotter, position, (("Move points to…", action),))

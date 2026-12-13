@@ -82,7 +82,7 @@ def _selectable_photos(photo, face, selected, to_display, points, targets):
         target = SceneItem(SceneItemKind.PHOTO, name)
         targets.append(PickTarget(target, xyz[None], priority=1, tooltip=name, region_selectable=True))
         if name in selected:
-            points.append(LabelledPoint(("selected face photo", face, name), xyz, SELECTED_PHOTO_MARK_COLOUR,
+            points.append(LabelledPoint(("selected face photo", face, name), xyz, SELECTED_PHOTO_MARK_COLOUR, "",
                                         size=PHOTO_POINT_SIZE + 2, symbol="circle", front=True))
 
 

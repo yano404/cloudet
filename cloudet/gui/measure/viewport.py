@@ -29,6 +29,14 @@ class MeasureViewport:
         """Return the photo points selected in either workspace."""
         return self.window.project_state.selection.photo_names
 
+    def selected_visible_photos(self):
+        """Return the selected photo points that can be acted on in the scene."""
+        selection = self.photos
+        content = self.placed.content
+        targets = content.targets if content is not None else ()
+        return {target.key.identity for target in targets
+                if target.key.kind is SceneItemKind.PHOTO and target.key.identity in selection}
+
     def refresh_scene(self):
         """Refresh the marks without replacing the displayed scan geometry."""
         self._restyle_scene(self._review_marks())

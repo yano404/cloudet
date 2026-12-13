@@ -3,10 +3,13 @@
 from threading import Event
 
 import pytest
+from PySide6.QtCore import QPoint
 
 from cloudet.data.face_acquisition import load_face_acquisition
-from cloudet.data.object_storage import load_objects
-from cloudet.gui.measure import face_search, inspection_view
+from cloudet.data.object_faces import Face
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.gui.measure import face_search, inspection_view, object_operations
+from cloudet.gui.measure.scene import SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
 from cloudet.measure.survey_workflow import run_survey
@@ -42,6 +45,36 @@ def test_find_count_matches_stage(tmp_path, qtbot):
         page.stages.find.click()
         qtbot.waitUntil(lambda: "Found 1 of 1 faces (1 new)." in window.statusBar().currentMessage())
         assert page.stages.buttons[MeasureStage.FACES].text() == "1 Faces · 1 / 1"
+
+
+def test_move_keeps_hidden_points(qtbot, tmp_path, monkeypatch):
+    """Moving a visible selection leaves points hidden by the face filter in place."""
+    photogrammetry_search_project(tmp_path)
+    objects = load_objects(tmp_path)
+    objects.face("top").photo = ("P1", "P2", "P3")
+    objects.unassigned.extend((Face("other", "Other", photo=("P4",)), Face("destination", "Destination")))
+    save_objects(tmp_path, objects)
+    monkeypatch.setattr(object_operations, "choose_face_destination", lambda *_: "destination")
+    monkeypatch.setattr(object_operations, "action_menu", lambda _widget, _position, commands: commands[0][1]())
+
+    with open_window(qtbot, tmp_path) as window:
+        register = window.register_panes.objects_tab
+        qtbot.waitUntil(lambda: "P4" in register.photo_rows)
+        register.photo_rows["P1"].setSelected(True)
+        register.photo_rows["P4"].setSelected(True)
+        window.set_workspace("measure")
+        page = window.measure_page
+        page.browser.choose_face("top")
+        qtbot.waitUntil(lambda: bool(page.face_search.guides.photos))
+        page.edits.show_only("top")
+        target = next(mark.key for mark in page.placed.content.targets
+                      if mark.key.kind is SceneItemKind.PHOTO and mark.key.identity == "P1")
+
+        page.edits.scene_menu(target, QPoint())
+        qtbot.waitUntil(lambda: window.status_message(workspace="measure").startswith("Photogrammetry points moved."))
+
+        assert load_objects(tmp_path).face("destination").photo == ("P1",)
+        assert load_objects(tmp_path).face("other").photo == ("P4",)
 
 
 def test_first_inspection_reports_update(tmp_path, qtbot, monkeypatch):
