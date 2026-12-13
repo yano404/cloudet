@@ -3,7 +3,7 @@ and test are of) and the solution's state and weights lines the right-hand summa
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.gui.project_selection import ObservationKey, OverlapKey
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.item_selection import select_rows
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.register.observation_rows import TEST_NOTE, load_observation_rows
 from cloudet.register.use_switch import set_note, set_use
@@ -206,7 +208,7 @@ class ObservationsTable:
         t.setSortingEnabled(True)
         t.blockSignals(False)
         t.resizeColumnsToContents()
-        self.reflect_overlap(window.project_state.overlap)
+        self.reflect_selection()
 
     def row_of(self, key):
         return next((r for r in self.rows if r.key == key), None)
@@ -249,48 +251,41 @@ class ObservationsTable:
     def select_keys(self, keys) -> int:
         """The rows of ``keys`` selected (the tree's choice shown in the table); returns how many."""
         keys = set(keys)
-        t = self.table
-        t.clearSelection()
-        n, first = 0, None
-        mode = t.selectionMode()
-        t.setSelectionMode(QAbstractItemView.MultiSelection)
-        for i in range(t.rowCount()):
-            it = t.item(i, 0)
-            if it is not None and it.data(Qt.UserRole + 1) in keys:
-                t.selectRow(i)
-                n += 1
-                first = first if first is not None else it
-        t.setSelectionMode(mode)
-        if first is not None:
-            t.scrollToItem(first)
-        return n
+        table = self.table
+        indexes = [table.model().index(row, 0) for row in range(table.rowCount())
+                   if table.item(row, 0).data(Qt.UserRole + 1) in keys]
+        select_rows(table.selectionModel(), indexes)
+        if indexes:
+            table.scrollTo(indexes[0])
+        return len(indexes)
 
     def selected_keys(self) -> list:
         return [self.table.item(ix.row(), 0).data(Qt.UserRole + 1)
                 for ix in self.table.selectionModel().selectedRows() if self.table.item(ix.row(), 0) is not None]
 
     def _remember_selection(self) -> None:
-        keys = tuple(key for key in self.selected_keys() if key[0] != "overlap")
-        self.window.project_state.select("observations", keys or None)
-        if keys:
-            self.window.project_state.select_overlap(None)
+        selected = self.selected_keys()
+        if not any(key[0] == "overlap" for key in selected):
+            state = self.window.project_state
+            keys = tuple(ObservationKey(key) for key in selected)
+            if keys:
+                state.update_selection((ObservationKey, OverlapKey), keys)
 
     def _choose_overlap(self, item):
         key = item.data(Qt.UserRole + 1)
         if key and key[0] == "overlap":
             self.window.guard(lambda: self.window.register_panes.select_overlap(key[1:], switch_filter=False))
 
-    def reflect_overlap(self, selection, *, ensure_visible=False):
-        """Select the observation with the same overlap identity when visible."""
-        if ensure_visible and selection is not None:
+    def reflect_selection(self, *, reveal_overlap=False):
+        """Show the shared observation or overlap wherever it passes the filter."""
+        selection = self.window.project_state.selection
+        overlap = selection.first(OverlapKey)
+        if reveal_overlap and overlap is not None:
             self.set_position(None)
             if self.kind not in (None, "ICP overlap"):
                 self.set_kind("ICP overlap")
-        picks = self.selected_keys()
-        if selection is None and not any(key[0] == "overlap" for key in picks):
-            return
-        keys = [row.key for row in self.rows if row.key[0] == "overlap" and selection is not None
-                and selection.matches(row.key[1:])]
-        if keys != picks:
-            with QSignalBlocker(self.table):
-                self.select_keys(keys)
+        records = {key.record for key in selection.of_type(ObservationKey)}
+        keys = {row.key for row in self.rows if row.key in records
+                or (overlap is not None and row.key[0] == "overlap" and overlap.matches(row.key[1:]))}
+        if keys != set(self.selected_keys()):
+            self.select_keys(keys)

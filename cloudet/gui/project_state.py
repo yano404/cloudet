@@ -13,6 +13,7 @@ from cloudet.data.scans import ScanSet
 from cloudet.data.settings import CloudetSettings
 from cloudet.mark.plane_model import ProjectModel
 from cloudet.gui.project_catalogue import ProjectCatalogue
+from cloudet.gui.project_selection import ObservationKey, OverlapKey, ProjectSelection
 from cloudet.register.results import RegistrationResult
 from cloudet.surfaces.mark_guides import MarkGuideCache
 
@@ -53,19 +54,6 @@ class WorkInputs:
     versions: tuple
 
 
-@dataclass(frozen=True)
-class OverlapSelection:
-    """The chosen overlap and its optional Review face."""
-
-    pair: tuple[str, str]
-    face: int | None = None
-    placement: str = "joint"
-
-    def matches(self, pair):
-        """Test identity independently of which scan's branch is showing."""
-        return frozenset(self.pair) == frozenset(pair)
-
-
 class ProjectState:
     """Publish one project's current view and link to its Mark editing session.
 
@@ -78,7 +66,7 @@ class ProjectState:
         self.mark_guides = MarkGuideCache()
         self.mark: ProjectModel | None = None
         self.selections: dict[str, tuple] = {}
-        self.overlap: OverlapSelection | None = None
+        self.selection = ProjectSelection()
         self._opening = 0
         self._requests: dict[str, WorkInputs] = {}
         self._listeners: list[Callable[[frozenset[str]], None]] = []
@@ -100,7 +88,7 @@ class ProjectState:
         self._connect_mark(None)
         self._requests.clear()
         self.selections.clear()
-        self.overlap = None
+        self.selection = ProjectSelection()
 
     def open(self, root: Path | None) -> None:
         """Replace the view and invalidate requests from the previous project."""
@@ -108,7 +96,7 @@ class ProjectState:
         self.view = ProjectView(root=root)
         self.mark_guides = MarkGuideCache()
         self.selections.clear()
-        self.overlap = None
+        self.selection = ProjectSelection()
         self._requests.clear()
         self._connect_mark(None)
         self._notify("project", "mark")
@@ -161,19 +149,29 @@ class ProjectState:
 
     def select_overlap(self, pair) -> None:
         """Choose an overlap, preserving its face if the same pair is selected."""
-        if pair is not None and self.overlap is not None and self.overlap.matches(pair):
+        overlap = self.selection.first(OverlapKey)
+        if pair is not None and overlap is not None and overlap.matches(pair):
             return
-        self._select_overlap(None if pair is None else OverlapSelection(tuple(pair)))
+        if pair is None:
+            self.update_selection(OverlapKey, ())
+        else:
+            self.update_selection((OverlapKey, ObservationKey), (OverlapKey(pair),))
 
     def select_overlap_face(self, pair, index, placement) -> None:
         """Choose a face of the active overlap."""
-        if self.overlap is not None and self.overlap.matches(pair):
-            self._select_overlap(replace(self.overlap, face=index, placement=placement))
+        overlap = self.selection.first(OverlapKey)
+        if overlap is not None and overlap.matches(pair):
+            self.update_selection(OverlapKey, (replace(overlap, face=index, placement=placement),))
 
-    def _select_overlap(self, selection):
-        if selection != self.overlap:
-            self.overlap = selection
-            self._notify("overlap")
+    def update_selection(self, key_types, keys, *, current=None):
+        """Publish a changed selection once for all its views."""
+        before = self.selection
+        after = before.replace(key_types, keys, current=current)
+        if after == before:
+            return
+        self.selection = after
+        overlap_changed = before.first(OverlapKey) != after.first(OverlapKey)
+        self._notify("selection", *(("overlap",) if overlap_changed else ()))
 
     def registration_versions(self) -> tuple:
         """Identify the settings and inputs used by the registration calculations."""

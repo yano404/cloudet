@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from cloudet.gui.project_selection import OverlapKey
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.data.files import FileVersion
@@ -157,7 +158,7 @@ class ReviewOperations:
         view.mark_current(current)
 
     def _selected_is_current(self, request):
-        selection = self.window.project_state.overlap
+        selection = self.window.project_state.selection.first(OverlapKey)
         return (selection is not None and selection.matches((request.look.source, request.look.target))
                 and (selection.face, selection.placement) == (request.index, request.placement)
                 and self.positions.overlap_card.is_current(request.look))

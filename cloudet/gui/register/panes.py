@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.project_selection import OverlapKey
 from cloudet.gui.common.docks import Pane, PaneLayout
 from cloudet.gui.register.overlap_connections import PRECHECK_STALE
 from cloudet.gui.register.comparison import CompareView
@@ -129,15 +130,15 @@ class RegisterPanes:
 
     def show_connections(self, result):
         """Refresh the diagram and selected Pre-check row from the shared selection."""
-        selection = self.window.project_state.overlap
+        selection = self.window.project_state.selection.first(OverlapKey)
         self.summary.connections.show_result(result)
         self.summary.connections.choose(selection)
         self.precheck_view.choose_overlap(selection)
 
     def _reflect_overlap(self):
-        selection = self.window.project_state.overlap
+        selection = self.window.project_state.selection.first(OverlapKey)
         self.summary.connections.choose(selection)
-        self.table.reflect_overlap(selection, ensure_visible=True)
+        self.table.reflect_selection(reveal_overlap=True)
         self.precheck_view.choose_overlap(selection)
         self.scans_tab.reflect_overlap(selection)
         review = self.face_review

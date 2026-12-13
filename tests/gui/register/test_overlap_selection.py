@@ -5,6 +5,7 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtTest import QTest
 
+from cloudet.gui.project_selection import ObservationKey, OverlapKey
 from tests.support.register_testbed import adjusted_template, overlap_root, overlap_window
 from tests.support.window_actions import screen_point, tab, wait_for_result
 
@@ -90,8 +91,8 @@ def test_cone_selection_replaces_overlap(qtbot, network, device):
 
     chosen = panes.table.selected_keys()
     assert len(chosen) == 1 and chosen[0][0] == "cone"
-    assert window.project_state.selections["observations"] == tuple(chosen)
-    assert window.project_state.overlap is None
+    assert window.project_state.selection.current == ObservationKey(chosen[0])
+    assert window.project_state.selection.first(OverlapKey) is None
     assert panes.scans_tab.tree.currentItem().text(0) == "All positions"
     assert "a ↔ b" not in connection.note.text()
     assert window.placed_view.content.label.startswith("All positions")
@@ -144,7 +145,7 @@ def test_stale_connections_are_disabled(qtbot, network):
     assert not panes.precheck_view.isEnabled()
     assert "From the previous inputs" in connection.note.text()
     choose_line(connection, pair)
-    assert window.project_state.overlap is None
+    assert window.project_state.selection.first(OverlapKey) is None
     wait_for_result(qtbot, connection.diagram.isEnabled)
 
 

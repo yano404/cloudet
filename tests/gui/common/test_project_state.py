@@ -1,6 +1,7 @@
 """Project changes notify consumers independently of the window."""
 
 from cloudet.gui.common.jobs import JobName
+from cloudet.gui.project_selection import ObservationKey, OverlapKey
 from cloudet.gui.project_state import ProjectState
 
 
@@ -42,3 +43,26 @@ def test_closing_detaches_subscribers():
     unsubscribe()
 
     assert changes == []
+
+
+def test_same_pair_keeps_review_face():
+    """Selecting the reverse branch keeps the face already open in Review."""
+    state = ProjectState()
+    state.select_overlap(("second", "first"))
+    state.select_overlap_face(("first", "second"), 2, "joint")
+    state.select_overlap(("first", "second"))
+
+    assert state.selection.current == OverlapKey(("first", "second"), 2)
+
+
+def test_reselecting_emits_one_notification():
+    """Projecting the same keys does not publish a second change."""
+    state = ProjectState()
+    notifications = []
+    record = ObservationKey(("cone", "second", "C1"))
+    state.subscribe(notifications.append)
+
+    state.update_selection(ObservationKey, (record,))
+    state.update_selection(ObservationKey, (record,), current=record)
+
+    assert notifications == [frozenset({"selection"})]

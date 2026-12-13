@@ -8,6 +8,7 @@ import numpy as np
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QColor
 
+from cloudet.gui.project_selection import OverlapKey
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.core.se3 import transform_point, transform_rows
 from cloudet.gui.common.scene_content import CameraFit, CloudMark, LabelledPoint, PickTarget, SceneContent
@@ -169,7 +170,7 @@ class OverlapCard:
         self.window.placed_view.show_focus(self.look_spec)
         self._show_point_counts(found)
         self._fill_card()
-        selection = self.window.project_state.overlap
+        selection = self.window.project_state.selection.first(OverlapKey)
         if selection is not None and selection.matches((look.source, look.target)) and selection.face is not None:
             self.highlight(selection.face)
         self.window.status(f"overlap {look.source} → {look.target}: {found.n_overlap:,} ICP points, {len(faces)} faces shown", workspace="register")
@@ -280,7 +281,7 @@ class OverlapCard:
                           table=(("face", "kind and direction", "of the ICP's points", "d · Solution", "d · ICP only"),
                                  rows, lambda index: self.positions.review_face(index, "joint"),
                                  [face_colour(index) for index in range(len(rows))]))
-        selection = self.window.project_state.overlap
+        selection = self.window.project_state.selection.first(OverlapKey)
         if selection is not None and selection.matches((look.source, look.target)) and selection.face is not None:
             table = self.window.register_panes.card_table
             with QSignalBlocker(table):

@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget
 
+from cloudet.gui.project_selection import OverlapKey
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.gui.register.observation_rows import sticker_pairs
@@ -127,7 +128,7 @@ class Positions:
         self.window.position_visibility.load(root)
         self._describe()
         if not self.index.fill(self.window.project_state.view.scans, self.membership, self.rows, self.window.files.read_only,
-                               self.window.position_visibility.includes, self.window.project_state.overlap):
+                               self.window.position_visibility.includes, self.window.project_state.selection.first(OverlapKey)):
             self.selected(None)
 
     def _describe(self):
@@ -210,7 +211,7 @@ class Positions:
 
     def current_pair(self):
         """Return the selected overlap, if any."""
-        selection = self.window.project_state.overlap
+        selection = self.window.project_state.selection.first(OverlapKey)
         if selection is None:
             return None
         overlap = self.row(selection.pair)
