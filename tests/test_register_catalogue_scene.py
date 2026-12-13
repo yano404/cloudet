@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
-from cloudet.data.object_faces import Obj
+from cloudet.data.object_faces import Face, Obj
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
@@ -280,6 +280,58 @@ def test_shift_click_toggles_point(qtbot, catalogue):
     QTest.mouseClick(plotter, Qt.LeftButton, Qt.ShiftModifier, pos=screen_point(plotter, (35., 45., 30.)))
 
     qtbot.waitUntil(lambda: objects.scene_actions.photos == {"Q2", "Q3"})
+
+
+@pytest.mark.usefixtures("photo_destination")
+def test_shift_click_selects_browser_row(qtbot, catalogue):
+    window, objects = catalogue
+    plotter = window.view3d.plotter
+    for name, point in (("Q1", (35., 45., 30.)), ("Q2", (70., 45., 30.))):
+        QTest.mouseClick(plotter, Qt.LeftButton, Qt.ShiftModifier, pos=screen_point(plotter, point))
+        qtbot.waitUntil(objects.photo_rows[name].isSelected)
+    assert set(objects.tree.selectedItems()) == {objects.photo_rows[name] for name in ("Q1", "Q2")}
+
+
+@pytest.fixture
+def selected_photo_rows(objects_root, qtbot, request):
+    names = tuple(f"Q{index}" for index in range(1, 8))
+    photo = load_photogrammetry(objects_root)
+    photo.points.extend(PhotoPoint(name, (20. + 10 * index, 45., 30.)) for index, name in enumerate(names))
+    save_photogrammetry(objects_root, photo)
+    objects = load_objects(objects_root)
+    objects.unassigned.append(Face("loose", "Loose", photo=names))
+    save_objects(objects_root, objects)
+    window, tab = request.getfixturevalue("catalogue")
+    rows = [tab.photo_rows[name] for name in names]
+    tab.tree.expandItem(rows[0].parent().parent())
+    tab.tree.expandItem(rows[0].parent())
+    for row, modifiers in ((rows[0], Qt.NoModifier), (rows[-1], Qt.ShiftModifier)):
+        tab.tree.scrollToItem(row)
+        QTest.mouseClick(tab.tree.viewport(), Qt.LeftButton, modifiers, pos=tab.tree.visualItemRect(row).center())
+    assert set(rows) == set(tab.tree.selectedItems())
+    qtbot.waitUntil(lambda: {point.label for point in window.placed_view.content.points
+                            if point.key[0] == "photo" and point.label} == set(names))
+    return window, tab, rows, names
+
+
+def test_moves_seven_selected_rows(qtbot, selected_photo_rows, monkeypatch):
+    window, tab, rows, names = selected_photo_rows
+
+    def choose(dialog):
+        dialog.setTextValue("Frame › Front")
+        return dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(window.dialogs, "run", choose)
+    tab.tree.scrollToItem(rows[0])
+    tab.tree.customContextMenuRequested.emit(tab.tree.visualItemRect(rows[0]).center())
+    menu = QApplication.activePopupWidget()
+    assert {"New face from 7 points…", "Don't use these points"} <= {action.text() for action in menu.actions()}
+    run_open_menu(qtbot, "Move points to…", None)
+    root = window.project_state.view.root
+    assert set(load_objects(root).face("front").photo) == {"P1", *names}
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: set(load_objects(root).face("loose").photo) == set(names))
+    assert load_objects(root).face("front").photo == ("P1",)
 
 
 @pytest.mark.usefixtures("photo_destination")

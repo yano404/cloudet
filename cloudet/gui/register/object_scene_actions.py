@@ -2,13 +2,13 @@
 
 from functools import partial
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt
 
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.selection import selected_marks
 from cloudet.core.text import counted
-from cloudet.gui.common.tree_updates import reveal_tree_key
+from cloudet.gui.common.tree_updates import expand_tree_parents, restore_selected_rows
 from cloudet.gui.register.object_scene import (
     ObjectTargetKind, catalogue_scene,
 )
@@ -31,7 +31,7 @@ class ObjectSceneActions:
         self.photo_frame = False
         self.show_unassigned_pairs = False
         self.pair_photo = None
-        self.edits = ObjectSceneEdits(tab, lambda: self.photos.clear())
+        self.edits = ObjectSceneEdits(tab, self.clear_photos)
         self.pair_edits = StickerPairEdits(tab)
 
     def load(self, browser):
@@ -94,19 +94,6 @@ class ObjectSceneActions:
                          if self.browser.objects.face_of_photo(name) is None)
         return None
 
-    def show_pair(self, name):
-        """Bring the chosen photo measurement and its sticker into view."""
-        layout = self.browser.pairing if self.browser is not None else None
-        if layout is None or name not in layout.photo:
-            return False
-        self.photo_frame = False
-        self.pair_photo = None
-        face = self.browser.objects.face_of_photo(name)
-        self.photos = {name}
-        self.show(face.id if face is not None else None, unassigned=face is None)
-        self._focus_pair_view(pair_view_bounds(layout, (name,)))
-        return True
-
     def pick(self, target, modifiers=Qt.NoModifier):
         """Select the exact indicated plane's face or one photogrammetry point."""
         if target.kind is ObjectTargetKind.STICKER:
@@ -133,21 +120,44 @@ class ObjectSceneActions:
         self.photo_frame = not self.browser.placed_photo
         if name is None:
             self.show(self.face, unassigned=self.show_unassigned_pairs)
-        elif not self.show_pair(name):
-            self._set_photos({name}, select_face=False)
+        else:
+            self._set_photos({name}, primary=name)
+            if self.browser.pairing is not None:
+                self._focus_pair_view(pair_view_bounds(self.browser.pairing, (name,)))
 
-    def _set_photos(self, names, *, select_face=True, clicked=None):
+    def browser_selection(self, names, *, focus=False):
+        """Adopt the selected photo rows after Qt has completed its selection."""
+        self.photos = names
+        self.pair_photo = None
+        if names and self.browser is not None:
+            self.photo_frame = not self.browser.placed_photo
+            self._show_photo_selection()
+            if focus and len(names) == 1 and self.browser.pairing is not None:
+                self._focus_pair_view(pair_view_bounds(self.browser.pairing, names))
+
+    def restore_photo_rows(self):
+        """Restore the photo portion of the selection in a rebuilt Browser."""
+        for name in self.photos:
+            row = self.tab.photo_rows.get(name)
+            if row is not None:
+                expand_tree_parents(row)
+        restore_selected_rows(self.tab.photo_rows, self.photos)
+
+    def clear_photos(self):
+        """Clear the shared selection following a catalogue edit."""
+        self.photos.clear()
+        self.pair_photo = None
+        self._reflect_photo_selection(None)
+
+    def _set_photos(self, names, *, clicked=None, primary=None):
         self.photos = names
         available = self._visible_pair_names()
         matchable = self.browser.pairing.matchable if available is not None else ()
         self.pair_photo = clicked if clicked in names and clicked in (available or ()) and clicked in matchable else None
         if self.pair_photo is not None:
             self.photos = {self.pair_photo}
-        source = self._photo_source()
-        if source is not None and select_face:
-            self._select_face(source)
-        else:
-            self.show(self.face, unassigned=self.show_unassigned_pairs)
+        self._show_photo_selection()
+        self._reflect_photo_selection(primary or clicked)
         if self.pair_photo is not None:
             message = "Click a hollow sticker to pair it, or right-click the point to move it."
         elif names:
@@ -156,11 +166,34 @@ class ObjectSceneActions:
             message = "Click or drag with the selection modifier to select photogrammetry points."
         self.window.status(message, workspace="register")
 
-    def _photo_source(self):
-        objects = self.browser.objects
-        faces = (objects.face_of_photo(name) for name in self.photos)
-        source = {face.id if face is not None else None for face in faces}
-        return source.pop() if len(source) == 1 else None
+    def _reflect_photo_selection(self, preferred):
+        tree = self.tab.tree
+        item = tree.currentItem()
+        with QSignalBlocker(tree):
+            for selected in tree.selectedItems():
+                key = selected.data(0, Qt.UserRole)
+                if key and key[0] == "photo":
+                    selected.setSelected(key[1] in self.photos)
+            self.restore_photo_rows()
+            if self.photos:
+                name = preferred if preferred in self.photos else min(self.photos)
+                item = self.tab.photo_rows.get(name)
+                if item is not None:
+                    tree.setCurrentItem(item, 0, QItemSelectionModel.NoUpdate)
+                    tree.scrollToItem(item)
+            elif item is not None and not item.isSelected():
+                item = next(iter(tree.selectedItems()), None)
+                tree.setCurrentItem(item, 0, QItemSelectionModel.NoUpdate)
+        self.tab.selected(item)
+
+    def _show_photo_selection(self):
+        faces = (self.browser.objects.face_of_photo(name) for name in self.photos)
+        sources = {face.id if face is not None else None for face in faces}
+        if not sources:
+            face = self.face
+        else:
+            face = next(iter(sources)) if len(sources) == 1 else None
+        self.show(face, unassigned=sources == {None})
 
     def _target_face(self, target):
         if target.kind is ObjectTargetKind.FACE:
@@ -271,10 +304,13 @@ class ObjectSceneActions:
         self.window.register_panes.set_card("")
 
     def _select_face(self, identity):
+        item = self.tab.items.get(("face", identity))
+        if item is None:
+            return
         with QSignalBlocker(self.tab.tree):
-            item = reveal_tree_key(self.tab.tree, self.tab.items, ("face", identity))
-        if item is not None:
-            self.tab.selected(item)
+            expand_tree_parents(item)
+            self.tab.tree.setCurrentItem(item, 0, QItemSelectionModel.Select)
+        self.tab.selected(item)
 
     def _guard(self, command):
         return lambda: self.window.guard(command, workspace="register")

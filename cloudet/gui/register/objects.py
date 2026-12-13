@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 
 
@@ -72,7 +71,7 @@ class ObjectsTab:
         t.setHeaderLabels(["object › face › sticker › observation", "flag"])
         t.setColumnWidth(0, 158)
         t.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        t.currentItemChanged.connect(self._selection_changed)
+        t.itemSelectionChanged.connect(self._selection_changed)
         lay.addWidget(t, 1)
         self.tree = t
         self.edit_buttons = ()
@@ -118,6 +117,7 @@ class ObjectsTab:
         )
         self._completion = None
         self.items: dict = {}  # data tuple -> item (tests find rows)
+        self.photo_rows = {}
         self.scene_actions = ObjectSceneActions(self)
         t.setContextMenuPolicy(Qt.CustomContextMenu)
         t.customContextMenuRequested.connect(self.scene_actions.browser_context)
@@ -132,8 +132,16 @@ class ObjectsTab:
         self.create_btn.setToolTip("Preview additions from the project's naming rules." if enabled else
                                    "No name rules yet: Name rules… first.")
 
-    def _selection_changed(self, item, _previous):
-        return self.window.guard(partial(self.selected, item))
+    def _selection_changed(self):
+        return self.window.guard(lambda: self._adopt_tree_selection(focus=True))
+
+    def _adopt_tree_selection(self, *, focus=False):
+        rows = self.tree.selectedItems()
+        current = self.tree.currentItem()
+        item = current if current in rows else next(iter(rows), None)
+        names = {key[1] for row in rows if (key := row.data(0, Qt.UserRole)) and key[0] == "photo"}
+        self.scene_actions.browser_selection(names, focus=focus)
+        self.selected(item)
 
     # ---------------------------------------------------------------- reading
 
@@ -232,7 +240,7 @@ class ObjectsTab:
         self.window.name_rules.refresh_from_inputs(browser.photo, browser.objects)
         if same:
             if self._is_active():
-                self.selected(self.tree.currentItem())
+                self._adopt_tree_selection()
         else:
             self.fill(browser.tree, browser.summary, browser.reference_error)
 
@@ -240,6 +248,7 @@ class ObjectsTab:
         t = self.tree
         current_key = current_tree_key(t)
         self.items = {}
+        self.photo_rows = {}
         self.levels = {}
         counts = link_counts(self._loaded.mark_links)
 
@@ -280,6 +289,8 @@ class ObjectsTab:
                 item.setForeground(1, QBrush(QColor(LONG_LINK_COLOUR)))
             if node.data is not None:
                 self.items.setdefault(tuple(node.data), item)
+                if node.data[0] == "photo":
+                    self.photo_rows[node.data[1]] = item
             for ch in node.children:
                 add(item, ch)
             return item
@@ -293,9 +304,13 @@ class ObjectsTab:
         self.summary.setText(reference_notes)
         self.summary.setToolTip(summary.text())
         with QSignalBlocker(t):
-            current = reveal_tree_key(t, self.items, tuple(current_key) if current_key is not None else None)
+            if current_key and current_key[0] == "photo":
+                row = self.photo_rows.get(current_key[1])
+                current_key = row.data(0, Qt.UserRole) if row is not None else None
+            reveal_tree_key(t, self.items, tuple(current_key) if current_key is not None else None)
+            self.scene_actions.restore_photo_rows()
         if self._is_active():
-            self.selected(current)
+            self._adopt_tree_selection()
 
     # ---------------------------------------------------------------- REFERENCE POINTS (the cones)
 
@@ -408,8 +423,8 @@ class ObjectsTab:
                               [("Edit in table…", lambda: self.window.register_panes.inputs.edit_table("photogrammetry", ("photo", name)),
                                 "The photogrammetry table, at this row"),
                                ("Select in 3D", lambda: self.scene_actions.show_photo(name), "Select this point in the object scene")])
-            self.window.register_panes.table.select_keys([("photo", name)])
-            self.scene_actions.show_photo(name)
+            names = self.scene_actions.photos
+            self.window.register_panes.table.select_keys([("photo", point) for point in sorted(names or {name})])
         elif kind == "obs":
             self.window.register_panes.set_card(f"<b>{data[2]}</b> in {data[1]} (that scan's frame)")
         elif kind == "sticker":
