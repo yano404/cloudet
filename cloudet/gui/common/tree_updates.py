@@ -28,30 +28,6 @@ def rebuild_tree(tree):
         yield
 
 
-def current_tree_key(tree):
-    """Return the key in column zero of the current item, if any."""
-    item = tree.currentItem()
-    return item.data(0, Qt.UserRole) if item is not None else None
-
-
-def select_tree_key(tree, items, key, *, flags=None):
-    """Restore a current item if the new rows contain the supplied key."""
-    item = items.get(key)
-    if item is not None:
-        if flags is None:
-            tree.setCurrentItem(item)
-        else:
-            tree.setCurrentItem(item, 0, flags)
-    return item
-
-
-def restore_selected_rows(items, keys):
-    """Reapply an extended row selection without changing the current item."""
-    for key in keys:
-        if key in items:
-            items[key].setSelected(True)
-
-
 def append_tree_row(tree, columns, key, *, parent=None):
     """Insert a row with a stable key, under its parent or at the root."""
     item = QTreeWidgetItem(columns)

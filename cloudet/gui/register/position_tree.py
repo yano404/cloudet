@@ -6,8 +6,9 @@ from PySide6.QtWidgets import QTreeWidgetItem
 
 from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.gui.common.scan_row import set_scan_dot
-from cloudet.gui.common.tree_updates import current_tree_key, rebuild_tree, select_tree_key
+from cloudet.gui.common.tree_updates import expand_tree_parents, rebuild_tree
 from cloudet.gui.common.widgets import set_visibility_checkbox
+from cloudet.gui.project_selection import ConeFileKey, OverlapKey, PositionKey, PositionStickerKey, ScanKey
 from cloudet.gui.register.observation_rows import short_scan
 
 from .position_overview import ALL_POSITIONS
@@ -15,6 +16,45 @@ from .position_scene import position_members
 
 ORANGE = QColor(CAUTION_COLOUR)
 GREY = QColor(140, 140, 140)
+
+
+def position_selection_key(data):
+    """Translate a Positions row to the record or group it represents."""
+    if not data:
+        return None
+    kind, *parts = data
+    match kind:
+        case "scan":
+            return ScanKey(*parts)
+        case "position":
+            return PositionKey(*parts)
+        case "all positions":
+            return PositionKey(None)
+        case "cone file" | "cone":
+            return ConeFileKey(*parts)
+        case "stickers" | "sticker":
+            return PositionStickerKey(*parts)
+    return None
+
+
+def _position_row_key(key):
+    match key:
+        case ScanKey(identity):
+            return "scan", identity
+        case PositionKey(None):
+            return ALL_POSITIONS
+        case PositionKey(identity):
+            return "position", identity
+        case ConeFileKey(position, filename, None):
+            return "cone file", position, filename
+        case ConeFileKey(position, filename, marker):
+            return "cone", position, filename, marker
+        case PositionStickerKey(position, None):
+            return "stickers", position
+        case PositionStickerKey(position, name):
+            return "sticker", position, name
+    return None
+
 
 class PositionTree:
     """Render position membership and restore the selected item after a refresh."""
@@ -26,9 +66,9 @@ class PositionTree:
         self.nodes = {}
         self.overlap_items = {}
 
-    def fill(self, scans, membership, rows, read_only, is_visible, overlap):
+    def fill(self, scans, membership, rows, read_only, is_visible, selection):
         """Rebuild the tree and select the matching position, scan or overlap."""
-        selected_key = current_tree_key(self.tree)
+        selected_key = _position_row_key(selection)
         with rebuild_tree(self.tree):
             self.items.clear()
             self.nodes.clear()
@@ -41,20 +81,9 @@ class PositionTree:
             self._fill_scans(scans, rows, parents)
             self._fill_cones(scans, membership.files, parents)
             self._fill_stickers(membership, parents)
-        if overlap is not None:
-            return self.select_overlap(overlap.pair) is not None
-        items = self.nodes
-        item = items.get(selected_key)
-        if item is not None:
-            self._reveal(item)
-        return select_tree_key(self.tree, items, selected_key) is not None
-
-    @staticmethod
-    def _reveal(item):
-        parent = item.parent()
-        while parent is not None:
-            parent.setExpanded(True)
-            parent = parent.parent()
+        if isinstance(selection, OverlapKey):
+            return self.select_overlap(selection.pair)
+        return self._select_visible(self.nodes.get(selected_key))
 
     def select_overlap(self, pair):
         """Reveal and choose an overlap in the tree."""
@@ -70,7 +99,7 @@ class PositionTree:
 
     def _select_visible(self, item):
         if item is not None:
-            self._reveal(item)
+            expand_tree_parents(item)
             self.tree.setCurrentItem(item)
             self.tree.scrollToItem(item)
         return item

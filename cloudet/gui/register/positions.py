@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget
 
-from cloudet.gui.project_selection import OverlapKey
+from cloudet.gui.project_selection import OverlapKey, POSITION_TYPES
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.gui.register.observation_rows import sticker_pairs
@@ -25,7 +25,7 @@ from .overlap_card import OverlapCard
 from .position_card import PositionCard
 from .position_edits import PositionEdits
 from .position_overview import ALL_POSITIONS, PositionOverview
-from .position_tree import PositionTree
+from .position_tree import PositionTree, position_selection_key
 from .review_operations import ReviewOperations
 
 
@@ -127,9 +127,10 @@ class Positions:
         self.membership = PositionMembership.from_observations(scans, view.catalogue.markers, view.catalogue.matches)
         self.window.position_visibility.load(root)
         self._describe()
-        if not self.index.fill(self.window.project_state.view.scans, self.membership, self.rows, self.window.files.read_only,
-                               self.window.position_visibility.includes, self.window.project_state.selection.first(OverlapKey)):
-            self.selected(None)
+        selection = self.window.project_state.selection.first((OverlapKey, *POSITION_TYPES))
+        if self.index.fill(scans, self.membership, self.rows, self.window.files.read_only,
+                           self.window.position_visibility.includes, selection) is None:
+            self._show_position_choice(None)
 
     def _describe(self):
         scans = self.window.project_state.view.scans
@@ -187,13 +188,13 @@ class Positions:
                 with QSignalBlocker(self.tree):
                     item = self.index.select_overview()
                 if self.window.register_panes.tabs.currentWidget() is self.page:
-                    self.selected(item)
+                    self._show_position_choice(item)
             return
         if current is None or not selection.matches(current):
             with QSignalBlocker(self.tree):
                 item = self.index.select_overlap(selection.pair)
             if item is not None:
-                self.selected(item)
+                self._show_position_choice(item)
         elif selection.face is not None:
             look = self.look_result
             if look is not None and selection.matches((look.source, look.target)):
@@ -223,37 +224,47 @@ class Positions:
 
     def selected(self, item) -> None:
         """Route the selected tree item to the appropriate card."""
-        d = None if item is None else item.data(0, Qt.UserRole)
-        pair = (d[1], d[2]) if d and d[0] == "overlap" else None
-        self.window.project_state.select("positions", tuple(d) if d and pair is None else None)
-        self.window.project_state.select_overlap(pair)
-        self.move_button.setEnabled(not self.window.files.read_only and bool(d and d[0] in ("scan", "cone file")))
-        if not d or d[0] not in ("position", "cone file", "cone", "stickers", "sticker"):
+        data = None if item is None else item.data(0, Qt.UserRole)
+        project = self.window.project_state
+        if data and data[0] == "overlap":
+            project.select_overlap(data[1:])
+        else:
+            key = position_selection_key(data)
+            project.update_selection((*POSITION_TYPES, OverlapKey), (key,) if key is not None else ())
+        self._show_position_choice(item)
+
+    def _show_position_choice(self, item):
+        data = None if item is None else item.data(0, Qt.UserRole)
+        kind = data[0] if data else None
+        self.move_button.setEnabled(not self.window.files.read_only and kind in ("scan", "cone file"))
+        if kind not in ("position", "cone file", "cone", "stickers", "sticker"):
             self.window.register_panes.register_right.setCurrentWidget(self.window.register_panes.summary.widget)
             self.window.register_panes.table.set_position(None)
-        if not d:
+        if data is None:
             return
-        if d == ALL_POSITIONS:
+        if data == ALL_POSITIONS:
             self.window.register_panes.set_card("")
             self.overview.show(self.membership, fit=CameraFit.SCENE)
             return
-        if d[0] in ("stickers", "sticker"):
-            self.card.show(self.membership, d[1], sticker=d[2] if d[0] == "sticker" else None)
+        if kind in ("stickers", "sticker"):
+            self.card.show(self.membership, data[1], sticker=data[2] if kind == "sticker" else None)
             return
-        if d[0] in ("position", "cone file", "cone"):
-            self.card.show(self.membership, *d[1:])
+        if kind in ("position", "cone file", "cone"):
+            self.card.show(self.membership, *data[1:])
             return
-        if d[0] == "scan":
-            s = self.window.project_state.view.scans.get(d[1])
-            self.window.register_panes.set_card(f"<b>SCAN {d[1]}</b> · {'registered' if d[1] in self.window.project_state.view.transforms else 'not registered'}",
+        if kind == "scan":
+            identity = data[1]
+            view = self.window.project_state.view
+            scan = view.scans.get(identity)
+            status = "registered" if identity in view.transforms else "not registered"
+            self.window.register_panes.set_card(f"<b>SCAN {identity}</b> · {status}",
                               [("Move to position…", self.edits.move_selected, "Change position")],
-                              tip=f"cloud: {s.cloud if s else ''}")
-            self.window.placed_view.show_focus(SceneContent(scans=(d[1],), label=d[1]))
+                              tip=f"cloud: {scan.cloud if scan else ''}")
+            self.window.placed_view.show_focus(SceneContent(scans=(identity,), label=identity))
             return
-        r = self.row(pair)
-        if r is None:
-            return
-        self.overlap_card.show_row(r)
+        overlap = self.row(data[1:])
+        if overlap is not None:
+            self.overlap_card.show_row(overlap)
 
     def exclude(self, pair, reason: str = "") -> None:
         """Untick an overlap's use (registration/excluded_edges.json; the reason optional)."""

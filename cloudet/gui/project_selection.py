@@ -74,6 +74,44 @@ class CircleKey:
 
 
 @dataclass(frozen=True)
+class ScanKey:
+    """A scan independent of the device position that contains it."""
+
+    identity: str
+
+
+@dataclass(frozen=True)
+class PositionKey:
+    """A device position, including the overview and unassigned group."""
+
+    identity: str | None
+
+
+@dataclass(frozen=True)
+class ConeFileKey:
+    """A cone source file, optionally narrowed to an observation it contains."""
+
+    position: str
+    filename: str
+    marker: str | None = None
+
+
+@dataclass(frozen=True)
+class PositionStickerKey:
+    """A position's stickers, or the named sticker seen there."""
+
+    position: str
+    name: str | None = None
+
+
+@dataclass(frozen=True)
+class SolutionKey:
+    """A solution selected for inspection or comparison."""
+
+    identity: str
+
+
+@dataclass(frozen=True)
 class OverlapKey:
     """An unordered scan pair and, optionally, the face open in Review."""
 
@@ -98,8 +136,9 @@ class ObservationKey:
 
 SelectionKey = (
     ObjectKey | FaceKey | FaceInputKey | PhotoPointKey | ReferenceConeKey | MarkerKey | OverlapKey | ObservationKey
-    | PlaneKey | CircleKey
+    | PlaneKey | CircleKey | ScanKey | PositionKey | ConeFileKey | PositionStickerKey | SolutionKey
 )
+POSITION_TYPES = (ScanKey, PositionKey, ConeFileKey, PositionStickerKey)
 
 
 @dataclass(frozen=True)

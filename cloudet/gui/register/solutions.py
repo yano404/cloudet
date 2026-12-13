@@ -31,9 +31,9 @@ from cloudet.data.files import project_writer
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.solutions import load_solutions
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.tree_updates import (
-    current_tree_key, rebuild_tree, restore_selected_rows, select_tree_key,
-)
+from cloudet.gui.common.item_selection import select_rows
+from cloudet.gui.common.tree_updates import rebuild_tree
+from cloudet.gui.project_selection import SolutionKey
 from cloudet.data import solution_catalogue
 from cloudet.register.solution_commands import use_in_measure
 from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
@@ -115,7 +115,7 @@ class SolutionsTab:
         self.measure_group.setExclusive(True)
         self.radios: dict = {}
         self.tree.currentItemChanged.connect(self._selection_changed)
-        self.tree.itemSelectionChanged.connect(lambda: self.window.guard(self._sync))
+        self.tree.itemSelectionChanged.connect(lambda: self.window.guard(self._remember_solutions))
         lay.addWidget(self.tree, 1)
         self.note = QLabel("")
         self.note.setWordWrap(True)
@@ -134,6 +134,13 @@ class SolutionsTab:
 
     def _selection_changed(self, item, _previous):
         return self.window.guard(partial(self.selected, item))
+
+    def _remember_solutions(self):
+        current = self.tree.currentItem()
+        primary = SolutionKey(current.data(0, Qt.UserRole)) if current is not None else None
+        keys = tuple(SolutionKey(item.data(0, Qt.UserRole)) for item in self.tree.selectedItems())
+        self.window.project_state.update_selection(SolutionKey, keys, current=primary)
+        self._sync()
 
     def _choose_measure(self, solution, _checked=False):
         return self.window.guard(partial(self.choose_for_measure, solution))
@@ -158,11 +165,12 @@ class SolutionsTab:
         self.window.files.note_read_problem("Solutions", None)
         self.note.hide()
         used = solution_catalogue.measure_solution(root, self.sols)
-        t = self.tree
-        current_id = current_tree_key(t)
-        chosen = self.chosen()
+        state = self.window.project_state
         if select is not None:  # a newly saved solution
-            current_id, chosen = select, [select]
+            state.update_selection(SolutionKey, (SolutionKey(select),))
+        primary = state.selection.first(SolutionKey)
+        current_id = primary.identity if primary is not None else state.view.solution
+        t = self.tree
         with rebuild_tree(t):
             self.items = {}
             ids = ([ACTIVE_SOLUTION] if used == ACTIVE_SOLUTION else []) + [r.id for r in self.sols]
@@ -186,8 +194,10 @@ class SolutionsTab:
             t.resizeColumnToContents(0)
             for c in range(2, len(HEADERS)):
                 t.resizeColumnToContents(c)
-            current = select_tree_key(t, self.items, current_id, flags=QItemSelectionModel.NoUpdate)
-            restore_selected_rows(self.items, chosen)
+            current = self.items.get(current_id)
+            if current is not None:
+                t.setCurrentItem(current, 0, QItemSelectionModel.NoUpdate)
+            select_rows(t.selectionModel(), (t.indexFromItem(self.items[sid]) for sid in self.chosen()))
         shown_id = (current_id or None) if current is not None else None
         if self.window.project_state.view.solution != shown_id:
             self.window.files.select_solution(shown_id)
@@ -253,14 +263,16 @@ class SolutionsTab:
         return selectable
 
     def chosen(self) -> list:
-        return [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
+        """Return the selected solutions that remain available for Compare."""
+        keys = self.window.project_state.selection.of_type(SolutionKey)
+        return [key.identity for key in keys if key.identity in self.items]
 
     def _sync(self) -> None:
         panes = self.window.register_panes
         if panes.tabs.currentWidget() is self.page:
             selected = self.chosen()
             if selected:
-                focused = current_tree_key(self.tree)
+                focused = panes.window.project_state.selection.first(SolutionKey).identity
                 self.card(focused if focused in selected else selected[0])
             else:
                 panes.set_card("")
@@ -273,6 +285,10 @@ class SolutionsTab:
         sid = None if item is None else item.data(0, Qt.UserRole)
         if sid is None:
             return
+        if item.isSelected():
+            keys = self.window.project_state.selection.of_type(SolutionKey)
+            if SolutionKey(sid) in keys:
+                self.window.project_state.update_selection(SolutionKey, keys, current=SolutionKey(sid))
         self.window.files.select_solution(sid)
 
     def card(self, sid) -> None:

@@ -13,7 +13,9 @@ from cloudet.data.scans import ScanSet
 from cloudet.data.settings import CloudetSettings
 from cloudet.mark.plane_model import ProjectModel
 from cloudet.gui.project_catalogue import ProjectCatalogue
-from cloudet.gui.project_selection import CircleKey, ObservationKey, OverlapKey, PhotoPointKey, PlaneKey, ProjectSelection
+from cloudet.gui.project_selection import (
+    CircleKey, ObservationKey, OverlapKey, PhotoPointKey, PlaneKey, POSITION_TYPES, ProjectSelection,
+)
 from cloudet.register.results import RegistrationResult
 from cloudet.surfaces.mark_guides import MarkGuideCache
 
@@ -55,17 +57,12 @@ class WorkInputs:
 
 
 class ProjectState:
-    """Publish one project's current view and link to its Mark editing session.
-
-    Selections hold the current keys of rows or faces, indexed by the
-    workspace area that owns them (Objects, Positions, Observations, Review).
-    """
+    """Publish one project's current view, selection and Mark editing session."""
 
     def __init__(self):
         self.view = ProjectView()
         self.mark_guides = MarkGuideCache()
         self.mark: ProjectModel | None = None
-        self.selections: dict[str, tuple] = {}
         self.selection = ProjectSelection()
         self._opening = 0
         self._requests: dict[str, WorkInputs] = {}
@@ -87,7 +84,6 @@ class ProjectState:
         self._listeners.clear()
         self._connect_mark(None)
         self._requests.clear()
-        self.selections.clear()
         self.selection = ProjectSelection()
 
     def open(self, root: Path | None) -> None:
@@ -95,7 +91,6 @@ class ProjectState:
         self._opening += 1
         self.view = ProjectView(root=root)
         self.mark_guides = MarkGuideCache()
-        self.selections.clear()
         self.selection = ProjectSelection()
         self._requests.clear()
         self._connect_mark(None)
@@ -167,16 +162,6 @@ class ProjectState:
         if session is not None and session.open_sid == key.scan and self.selection.first(CircleKey) != key:
             session.select(key.plane, "circle", key.index, sid=key.scan)
 
-    def select(self, area: str, value: tuple | None) -> None:
-        """Keep the selection key used by a workspace's current operation."""
-        if value == self.selections.get(area):
-            return
-        if value is None:
-            self.selections.pop(area, None)
-        else:
-            self.selections[area] = value
-        self._notify(area)
-
     def select_overlap(self, pair) -> None:
         """Choose an overlap, preserving its face if the same pair is selected."""
         overlap = self.selection.first(OverlapKey)
@@ -185,7 +170,7 @@ class ProjectState:
         if pair is None:
             self.update_selection(OverlapKey, ())
         else:
-            self.update_selection((OverlapKey, ObservationKey), (OverlapKey(pair),))
+            self.update_selection((OverlapKey, ObservationKey, *POSITION_TYPES), (OverlapKey(pair),))
 
     def select_overlap_face(self, pair, index, placement) -> None:
         """Choose a face of the active overlap."""
