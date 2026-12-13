@@ -408,3 +408,52 @@ def test_merge_uses_the_replacement_selection_after_a_late_opening(qtbot, mark_s
     mark_scene.browser.merge_btn.click()
     wait_for_result(qtbot, lambda: not mark_scene.window().job_queue.sequence.busy)
     assert tuple(plane["id"] for plane in mark_scene.edits.planes) == (0, 2)
+
+
+@pytest.fixture
+def sticker_rows(duplicate_warning):
+    page = duplicate_warning
+    tree = page.browser.tree
+    plane = tree_row(tree, ("plane", 0))
+    return page, plane, plane.child(0)
+
+
+def test_stickers_start_collapsed(sticker_rows):
+    _, plane, sticker = sticker_rows
+
+    assert not plane.isExpanded()
+    assert sticker.text(0) == "S001"
+    assert "h 0.30 mm" in sticker.text(1)
+
+
+def test_browser_selects_face_marker(qtbot, sticker_rows):
+    page, plane, sticker = sticker_rows
+    plane.setExpanded(True)
+    page.browser.tree.setCurrentItem(sticker)
+    table = page.face.face_markers
+
+    wait_for_result(qtbot, lambda: page.face.has_current_map and table.currentItem() is not None)
+    assert page.edits.selected_circle == 0
+    assert table.currentItem().text() == "S001"
+    assert table.highlight.isVisible()
+
+
+def test_browser_renames_marker(qtbot, sticker_rows):
+    page, plane, sticker = sticker_rows
+    plane.setExpanded(True)
+    sticker.setText(0, "S002")
+
+    model = page.window().project_state.mark
+    wait_for_result(qtbot, lambda: model.plane(0).entity("circle", 0).get("name") == "S002")
+
+
+def test_sticker_uses_shared_centre(sticker_rows):
+    from cloudet.gui.common.scene_content import sticker_symbol
+
+    page, _, _ = sticker_rows
+    _, _, _, centres = page.scan_markers.scene_geometry()
+    expected = sticker_symbol("test", CENTRES[0])
+
+    np.testing.assert_allclose(centres[0].position, expected.position)
+    assert (centres[0].symbol, centres[0].colour, centres[0].point_size) == (
+        expected.symbol, expected.colour, expected.point_size)

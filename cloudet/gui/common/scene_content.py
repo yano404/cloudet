@@ -16,6 +16,8 @@ Colour = str | tuple[float, float, float]
 
 PHOTO_MARK_COLOUR = "#193b78"  # Photogrammetry points and stickers paired to them.
 SELECTED_PHOTO_MARK_COLOUR = "#b45309"  # Selected photogrammetry points in the scene.
+UNPAIRED_STICKER_COLOUR = "#8c8c8c"  # Outline of a sticker without a photogrammetry pair.
+SELECTED_STICKER_SIZE = 7  # Screen size in pixels of the selected sticker.
 
 
 class CameraFit(Enum):
@@ -85,6 +87,13 @@ class LabelledPoint:
     def point_size(self):
         """Return the selected size or the default for this type of point."""
         return self.size if self.size is not None else (4 if self.symbol is not None else 22)
+
+
+def sticker_symbol(key, position, name="", *, filled=True, selected=False):
+    """Draw the same screen-space sticker at its position in any workspace."""
+    colour = PHOTO_MARK_COLOUR if filled else UNPAIRED_STICKER_COLOUR
+    return LabelledPoint(key, position, colour, name, size=SELECTED_STICKER_SIZE if selected else None,
+                         symbol="filled_circle" if filled else "circle", front=True)
 
 
 @dataclass(frozen=True, eq=False)

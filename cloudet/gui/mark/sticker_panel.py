@@ -98,12 +98,24 @@ class StickerPanel:
         """Sticker measurements behind the displayed panel rows."""
         return self._rows[0] if self._rows is not None else ()
 
+    def sticker_usage(self):
+        """Return preview measurements and use decisions indexed by circle."""
+        if self._rows is None:
+            return {}
+        rows, merged = self._rows
+        return {row.circle_key: (row, bool((observation := merged.by_circle.get(row.circle_key)) and observation.use))
+                for row in rows}
+
     def discard_pending_marker_edits(self):
         self.scans.discard_dirty_planes()
         self.refresh_marker_rows(reload_disk=True)
 
     def _refresh(self, *, reload_disk: bool = False) -> None:
         """Refresh the sticker rows and observations in the scan view."""
+        self._refresh_rows(reload_disk)
+        self.page.browser.plane_tree.refresh_sticker_rows()
+
+    def _refresh_rows(self, reload_disk):
         if reload_disk:
             self.overlays.reload_observations()
         else:

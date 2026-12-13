@@ -51,7 +51,6 @@ class PlaneView(QObject):
         self.face_markers = self.controls.markers
         self.uv_fit_circle_btn = self.controls.fit_marker
         self.uv_refit_btn = self.controls.fit_plane
-        self.uv_clear_refit_btn = self.controls.undo
         self.uv_clear_rect_btn = self.controls.clear
         self.fit_region_btn = self.controls.fit_region
         pane = PlanePane(dock, self.plot_widget, self.map_plot, self.histogram_plot,
@@ -126,11 +125,10 @@ class PlaneView(QObject):
 
     def sync_controls(self):
         """Synchronize the edit controls with the current plots."""
-        undo = self.edits.can_undo_region_plane()
         histogram = self.region_selection.histogram
         count = histogram["n_used"] if histogram is not None else None
         self.controls.sync(current=self.has_current_map, region=self.region_bounds,
-                           count=count, error=self.region_selection.error, can_undo=undo)
+                           count=count, error=self.region_selection.error)
         self.features.sync_feature_buttons()
 
     def map_drawn(self, displayed, *, redrawn):
@@ -238,7 +236,3 @@ class PlaneView(QObject):
     def fit_region_plane(self):
         """Add a plane fitted to the current region."""
         self.region_selection.run_fit(self.edits.fit_region_plane)
-
-    def undo_region_plane(self):
-        """Undo the last plane fitted in a region."""
-        self.page.window().guard(self.edits.undo_region_plane, workspace="mark")

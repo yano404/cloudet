@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication, QToolBar
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QToolButton
 
 from cloudet.data.settings import ViewSettings
 from cloudet.gui.common.preferences import MacPreferences
@@ -53,14 +53,21 @@ def test_compute_device_is_loaded_again(edited_preferences):
     assert MacPreferences().compute_backend == "numpy"
 
 
-def test_toolbar_selection_names_the_window(qtbot):
+def test_page_selection_names_window(qtbot):
     dialog = PreferencesDialog(MacPreferences(), None)
     qtbot.addWidget(dialog)
 
-    toolbar = dialog.findChild(QToolBar)
-    next(action for action in toolbar.actions() if action.text() == "Performance").trigger()
+    next(button for button in dialog.findChildren(QToolButton) if button.text() == "Performance").click()
 
     assert dialog.windowTitle() == "Performance"
+
+
+def test_numbers_have_no_stepper(qtbot):
+    dialog = PreferencesDialog(MacPreferences(), None)
+    qtbot.addWidget(dialog)
+
+    assert all(editor.buttonSymbols() == QAbstractSpinBox.NoButtons
+               for editor in dialog.findChildren(QAbstractSpinBox))
 
 
 def test_default_voxel_size_uses_one_decimal_place(qtbot):

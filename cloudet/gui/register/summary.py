@@ -268,6 +268,7 @@ class SummaryPanel:
         if window.project_state.view.settings is not None and window.project_state.view.scans is not None:
             self.fill_settings()
         doc, label = window.files.shown_doc()
+        self.connections.set_solution(doc)
         sol_lines, w = summary_lines(doc)
         name = label.removeprefix("solution ") if doc else "—"
         pending = window.project_state.view.pending

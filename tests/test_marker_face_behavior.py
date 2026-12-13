@@ -206,13 +206,14 @@ def test_region_fit_replaces_the_active_plane(face, qtbot):
     assert "selection_refit" in updated["fit"]["plane"]["reasons"]
 
 
-def test_undo_restores_the_previous_fit(face, qtbot):
+def test_undo_restores_previous_fit(face, qtbot):
     original = face.edits.active_plane()["fit"]["plane"]
     select_region(qtbot, face, (0.0, 30.0, 0.0))
     face.face.uv_refit_btn.click()
     qtbot.waitUntil(lambda: not (face.window().job_queue.sequence.busy or face.face.region_fit_pending))
-    assert face.face.uv_clear_refit_btn.isEnabled()
-    face.face.uv_clear_refit_btn.click()
+    undo = face.window().edit_history.action
+    assert undo.isEnabled()
+    undo.trigger()
     assert face.edits.active_plane()["fit"]["plane"] is original
 
 
@@ -251,12 +252,14 @@ def face_with_circle(qtbot, face):
     return face
 
 
-def test_selecting_a_marker_keeps_the_plane_selected(face_with_circle):
+def test_face_marker_selects_browser_row(face_with_circle):
     """MK-032"""
     face = face_with_circle
     face.face.face_markers.selectRow(0)
     assert face.edits.selected_circle == marker_circles(face)[0]["circle_index"]
-    assert face.browser.tree.currentItem().data(0, Qt.UserRole) == ("plane", face.edits.active_plane_id)
+    assert face.browser.tree.currentItem().data(0, Qt.UserRole) == (
+        "sticker", face.state.open_scan, face.edits.active_plane_id, face.edits.selected_circle,
+    )
 
 
 def test_delete_key_requests_confirmation_for_the_selected_circle(qtbot, face_with_circle, monkeypatch):

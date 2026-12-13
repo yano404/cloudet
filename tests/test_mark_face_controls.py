@@ -224,8 +224,7 @@ def _region_buttons(face):
 @pytest.mark.rendering
 def test_region_tools_are_visible_before_a_region_is_selected(face_with_refittable_region):
     face = face_with_refittable_region
-    buttons = (*_region_buttons(face), face.uv_clear_refit_btn)
-    assert all(button.isVisible() and not button.isEnabled() for button in buttons)
+    assert all(button.isVisible() and not button.isEnabled() for button in _region_buttons(face))
     assert face.controls.region_hint.text() == "region: none · Cmd/Ctrl+drag on the map"
 
 
@@ -241,7 +240,6 @@ def face_with_selected_region(qtbot, face_with_refittable_region):
 def test_selecting_a_region_enables_its_tools(face_with_selected_region):
     face = face_with_selected_region
     assert all(button.isVisible() and button.isEnabled() for button in _region_buttons(face))
-    assert not face.uv_clear_refit_btn.isEnabled()
     assert face.controls.region_hint.text().endswith(" points")
 
 
@@ -261,36 +259,36 @@ def test_refitting_a_region_preserves_the_plane_markers(face_after_region_refit)
 
 
 @pytest.mark.rendering
-def test_clearing_the_region_keeps_undo_available(face_after_region_refit):
+def test_clear_keeps_undo_available(face_after_region_refit):
     face = face_after_region_refit
     face.uv_clear_rect_btn.click()
     assert all(button.isVisible() and not button.isEnabled() for button in _region_buttons(face))
-    assert face.uv_clear_refit_btn.isVisible() and face.uv_clear_refit_btn.isEnabled()
+    assert face.page.window().edit_history.action.isEnabled()
 
 
 @pytest.mark.rendering
-def test_undo_restores_the_original_face(qtbot, face_after_region_refit):
+def test_undo_restores_original_fit(qtbot, face_after_region_refit):
     face = face_after_region_refit
     face.uv_clear_rect_btn.click()
-    undo = face.uv_clear_refit_btn
-    undo.click()
+    undo = face.page.window().edit_history.action
+    undo.trigger()
     assert "selection_refit" not in face.active_plane_entry().get("reasons", ())
     qtbot.waitUntil(lambda: face.has_current_map)
     fit = face.active_plane_entry()
     assert f"base MAD {fit['mad_sigma_mm'] * 1000:.0f} µm" in face.uv_meta_label.text()
     assert face.face_markers.rowCount() == 4
-    assert face.region_bounds is None and undo.isVisible() and not undo.isEnabled()
+    assert face.region_bounds is None and not undo.isEnabled()
 
 
 @pytest.mark.rendering
-def test_edit_menu_undo_restores_the_region_fit(mark_window, face_after_region_refit):
+def test_undo_preserves_selected_region(mark_window, face_after_region_refit):
     face = face_after_region_refit
     assert mark_window.edit_history.action.isEnabled()
 
     mark_window.edit_history.action.trigger()
 
     assert "selection_refit" not in face.active_plane_entry().get("reasons", ())
-    assert not face.uv_clear_refit_btn.isEnabled()
+    assert face.region_bounds is not None
 
 
 @pytest.mark.rendering

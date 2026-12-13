@@ -209,11 +209,11 @@ class MarkPage(QWidget):
             return  # a queued display result can arrive after the VTK view has closed
         clouds, outlines = self.render_panel.scene_geometry()
         strokes, regions, targets = self.render_panel.selectable_planes()
-        contacts, marks, labels = self.scan_markers.scene_geometry()
+        contacts, marks, labels, centres = self.scan_markers.scene_geometry()
         warnings, distances, duplicates = self.duplicate_stickers.scene()
         self.window().mark_view.update(SceneContent(
             clouds=clouds + contacts, meshes=outlines + regions + marks, labels=labels,
-            strokes=strokes + warnings, points=distances, targets=targets + duplicates,
+            strokes=strokes + warnings, points=centres + distances, targets=targets + duplicates,
             on_pick=self._pick_scene_mark, on_region=self._pick_scene_region, on_escape=self._escape_scene,
             fit=CameraFit.KEEP,
         ), camera=camera)

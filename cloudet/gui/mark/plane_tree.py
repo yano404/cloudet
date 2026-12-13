@@ -6,10 +6,12 @@ from PySide6.QtCore import QItemSelectionModel, QObject, QSignalBlocker, Qt, Sig
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTreeWidgetItem
 
+from cloudet.data.marker_types import circle_key
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.selection import selected_marks
 from cloudet.gui.common.tree_updates import rebuild_tree
 from cloudet.gui.common.widgets import set_visibility_checkbox
+from cloudet.gui.mark.entity_labels import circle_label
 from cloudet.gui.mark.plane_tree_edits import PlaneTreeEdits
 from cloudet.mark.stickers import is_marker_circle
 
@@ -25,6 +27,8 @@ class PlaneTree(QObject):
         self.tree = tree
         self.update_actions = update_actions
         self.edits = PlaneTreeEdits(page, self.selected_plane_ids, self.refresh_tree)
+        self.plane_rows = {}
+        self.sticker_rows = {}
         self.edit_requested.connect(self._apply_edit, Qt.QueuedConnection)
 
     @Slot(object)
@@ -45,6 +49,9 @@ class PlaneTree(QObject):
 
     def refresh_tree(self):
         """Rebuild the plane tree (the Browser in a multi-scan project) from the model; selection kept."""
+        expanded = {key for key, item in self.plane_rows.items() if item.isExpanded()}
+        self.plane_rows.clear()
+        self.sticker_rows.clear()
         with rebuild_tree(self.tree):
             # Planes are shown directly beneath their scan.
             open_parent = self._add_scan_items()
@@ -54,12 +61,13 @@ class PlaneTree(QObject):
                     open_parent.addChild(item)
                 else:
                     self.tree.addTopLevelItem(item)
-                item.setExpanded(True)
+                self._add_stickers(item, self.page.state.open_scan, plane["id"],
+                                   (plane.get("fit") or {}).get("circles") or (), editable=True)
+            for key in expanded & self.plane_rows.keys():
+                self.plane_rows[key].setExpanded(True)
             self._restore_tree_selection()
+        self.refresh_sticker_rows()
         self.update_actions()
-        # Marker table refresh is owned by switch / save paths — not every
-        # tree rebuild (that was re-reading every scan's JSON twice).
-
 
     def _scan_summary(self, scan_id):
         """Summarise the stickers and cones associated with one scan."""
@@ -142,6 +150,40 @@ class PlaneTree(QObject):
             child.setForeground(0, QColor(120, 120, 120))
             scan_item.addChild(child)
 
+            self._add_stickers(child, scan_id, summary.id, summary.entities("circle"), editable=False)
+
+    def _add_stickers(self, parent, scan, plane_id, circles, *, editable):
+        self.plane_rows[scan, plane_id] = parent
+        for circle in circles:
+            if not is_marker_circle(circle):
+                continue
+            index = int(circle.get("circle_index", 0))
+            key = circle_key(scan, plane_id, index)
+            item = QTreeWidgetItem(parent, [circle_label(circle), "", "", ""])
+            item.setData(0, Qt.UserRole, ("sticker" if editable else "disk_sticker", scan, plane_id, index))
+            if editable:
+                item.setFlags(item.flags() | Qt.ItemIsEditable)
+            self.sticker_rows[key] = item, circle
+
+    def refresh_sticker_rows(self):
+        """Reflect the same usage and height as the Markers table."""
+        usage = self.page.stickers.sticker_usage()
+        with QSignalBlocker(self.tree):
+            for key, (item, circle) in self.sticker_rows.items():
+                row, used = usage.get(key, (None, False))
+                name = circle_label(circle)
+                if row is not None and not circle.get("name") and row.export_name:
+                    name = row.export_name
+                height = (circle.get("dot") or {}).get("height_mm") if row is None else row.dot_height_mm
+                details = ["use" if used else "not used"]
+                if not used and row is not None and row.warnings:
+                    details.append("warned")
+                if height is not None:
+                    details.append(f"h {height:.2f} mm")
+                item.setText(0, name)
+                item.setText(1, " · ".join(details))
+                item.setToolTip(1, "\n".join(row.warnings) if row is not None else "")
+
     def _iter_plane_rows(self):
         """Yield live plane rows whether flat (single-scan) or under a scan parent."""
         for i in range(self.tree.topLevelItemCount()):
@@ -156,27 +198,37 @@ class PlaneTree(QObject):
             elif data and data[0] == "plane":
                 yield item
 
-    def _restore_tree_selection(self):
+    def _restore_tree_selection(self, *, reveal_sticker=False):
         """Reflect the model's current selection without issuing a command."""
         model = self.page.window().project_state.mark
         if model is None:
             return
         view = model.view()
+        circle = self.page.edits.selected_circle
+        selection = circle_key(model.open_sid, view.active_plane_id, circle)
+        sticker = self.sticker_rows.get(selection) if circle is not None else None
+        active = sticker[0] if sticker is not None else None
+        for item, _circle in self.sticker_rows.values():
+            item.setSelected(item is active)
         for row in self._iter_plane_rows():
             plane_id = row.data(0, Qt.UserRole)[1]
             selected = plane_id in view.selected_planes
-            row.setSelected(selected)
+            row.setSelected(selected and (active is None or plane_id != view.active_plane_id))
             row.setCheckState(0, Qt.Unchecked if plane_id in view.hidden else Qt.Checked)
             font = row.font(0)
             font.setBold(plane_id == view.active_plane_id)
             row.setFont(0, font)
-            if selected and plane_id == view.active_plane_id and row is not self.tree.currentItem():
-                self.tree.setCurrentItem(row, 0, QItemSelectionModel.NoUpdate)
+            if active is None and selected and plane_id == view.active_plane_id:
+                active = row
+        if active is not None and active is not self.tree.currentItem():
+            if sticker is not None and reveal_sticker:
+                active.parent().setExpanded(True)
+            self.tree.setCurrentItem(active, 0, QItemSelectionModel.NoUpdate)
 
     def reflect_view(self):
         """Update live rows after a selection or visibility change."""
         with QSignalBlocker(self.tree):
-            self._restore_tree_selection()
+            self._restore_tree_selection(reveal_sticker=True)
 
     def select_item(self, *_items):
         """Publish one tree selection, keeping Qt rows alive during the event."""
@@ -187,10 +239,22 @@ class PlaneTree(QObject):
         rows = {key[1] for key in data if key and key[0] == "plane"}
         current = self.tree.currentItem()
         key = current.data(0, Qt.UserRole) if current is not None else None
-        if key and key[0] == "plane" and key[1] in rows:
+        if key and current.isSelected() and key[0] in ("sticker", "disk_sticker"):
+            self._select_sticker(key, open_scan=bool(_items))
+        elif key and key[0] == "plane" and key[1] in rows:
             model.select_planes(rows, key[1])
         else:
             model.select_planes(rows)
+
+    def _select_sticker(self, key, *, open_scan):
+        kind, scan, plane_id, index = key
+        model = self.page.window().project_state.mark
+        if kind == "sticker":
+            model.select(plane_id, "circle", index, sid=scan)
+        elif open_scan:
+            self.edit_requested.emit(
+                lambda: self.page.scans.open_scan(scan, lambda: model.select(plane_id, "circle", index, sid=scan))
+            )
 
     def edit_item(self, item, column):
         """Edits in the tree become model commands after the signal returns.
@@ -206,3 +270,11 @@ class PlaneTree(QObject):
             visible = item.checkState(0) == Qt.Checked
             name = item.text(0).strip()
             self.edit_requested.emit(lambda: self.edits.edit_plane_row(plane_id, visible, name))
+        elif data[0] == "sticker" and column == 0:
+            _, scan, plane_id, index = data
+            name = item.text(0)
+            self.edit_requested.emit(lambda: self._rename_sticker(scan, plane_id, index, name))
+
+    def _rename_sticker(self, scan, plane_id, index, name):
+        if self.page.state.open_scan == scan:
+            self.edits.rename_circle(name, plane_id, index)

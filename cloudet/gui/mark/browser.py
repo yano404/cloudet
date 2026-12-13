@@ -276,6 +276,7 @@ class Browser:
         self.tree.header().setStretchLastSection(False)
         for column in range(4):
             self.tree.header().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self.tree.header().setSectionResizeMode(1, QHeaderView.Stretch)
         self.tree.setToolTip("Select a plane here or in 3D. Hold Shift in 3D to add or remove another plane.")
         self.tree.setAlternatingRowColors(True)
         self.tree.setMouseTracking(True)

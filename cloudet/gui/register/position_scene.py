@@ -7,11 +7,9 @@ import numpy as np
 
 from cloudet.core.se3 import transform_point
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
-from cloudet.gui.common.scene_content import LabelledPoint, PHOTO_MARK_COLOUR
+from cloudet.gui.common.scene_content import LabelledPoint, sticker_symbol
 
 CONE_COLOUR = "#b45309"
-UNPAIRED_STICKER = "#8c8c8c"
-SELECTED_MARK_SIZE = 7  # Screen size in pixels of the selected sticker.
 OMITTED_MARKERS = "Marker observations omitted"
 NO_SAVED_POSE = "without a saved pose"
 
@@ -78,7 +76,5 @@ def _stickers(stickers, pairs, matrices, position_id, selected):
                 continue
             position = transform_point(transform, np.asarray(observation.xyz))
             label = f"{name} · {pair.photo}" if pair else name
-            yield LabelledPoint(
-                ("sticker", position_id, name, row), position, PHOTO_MARK_COLOUR if pair else UNPAIRED_STICKER,
-                label, size=SELECTED_MARK_SIZE if selected else None, symbol="filled_circle" if pair else "circle",
-            )
+            yield sticker_symbol(("sticker", position_id, name, row), position, label,
+                                 filled=pair is not None, selected=selected is not None)

@@ -1,11 +1,14 @@
 """Draw the overlaps used by Pre-check as selectable connections."""
 
-from math import cos, isfinite, sin, tau
+from collections import defaultdict
+from math import cos, hypot, isfinite, sin, tau
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
+from cloudet.core.se3 import transform_point
 from cloudet.gui.common.docks import PRECHECK_STALE
 from cloudet.gui.common.selection import CLICK_MOVEMENT_PIXELS
 from cloudet.gui.register.observation_rows import short_scan
@@ -16,11 +19,15 @@ from cloudet.register.precheck import scan_order
 GRAPH_MARGIN_PX = 23
 GRAPH_HEIGHT_PX = 125
 NODE_RADIUS_PX = 4
+LABEL_CLEARANCE_PX = 2  # Separate a label from nearby dots and other labels.
 LINK_PICK_RADIUS_PX = 8
+COINCIDENT_LINK_SPACING_PX = 6  # Preserve separate click targets when projected lines coincide.
 STALE_GRAPH_OPACITY = 0.45  # The graph still shows the previous check while it is disabled.
 WEAKEST_COLOUR = QColor("#ae2a21")
 SELECTED_COLOUR = QColor("#2162a3")
 LINK_COLOUR = QColor("#747474")
+GRAPH_HELP = ("Each line is an overlap. Red identifies the largest overlap uncertainty. "
+              "Click a line to show it in Positions and Observations.")
 
 
 class OverlapConnections(QFrame):
@@ -41,12 +48,27 @@ class OverlapConnections(QFrame):
         self.note.setTextFormat(Qt.PlainText)
         layout.addWidget(self.note)
         self.setProperty("stale", False)
+        self.result = None
+        self.registration = None
         self.hide()
 
     def show_result(self, result):
         """Draw the overlaps used by the current network check."""
+        self.result = result
         self.diagram.set_edges(result.overlaps)
+        self.set_solution(self.registration)
         self.setVisible(bool(result.overlaps))
+
+    def set_solution(self, registration):
+        """Locate the overlap's scans at their actual centres in the displayed solution."""
+        self.registration = registration
+        if self.result is None:
+            return
+        centres = projected_centres(self.result, registration)
+        frame = "the solution shown" if registration is not None else "the Pre-check placement"
+        detail = (f"Centres viewed along y in {frame}: x to the right, z upwards."
+                  if centres else "Centres or placements are unavailable. The layout is schematic.")
+        self.diagram.set_centres(centres, f"{detail} {GRAPH_HELP}")
 
     def set_current(self, current):
         """Use the same stale indication and input gating as the Pre-check table."""
@@ -81,13 +103,13 @@ class _ConnectionsDiagram(QWidget):
         super().__init__()
         self.setFixedHeight(GRAPH_HEIGHT_PX)
         self.setAccessibleName("Pre-check overlap connections")
-        self.setToolTip("Each line is an overlap. Red identifies the largest overlap uncertainty. "
-                        "Click a line to show it in Positions and Observations.")
+        self.setToolTip(GRAPH_HELP)
         self.edges = {}
         self._nodes = ()
         self._selection = None
         self._weakest = None
         self._pressed = None
+        self._projected = {}
 
     def minimumSizeHint(self):  # noqa: N802 (Qt)
         return QSize(0, GRAPH_HEIGHT_PX)
@@ -96,6 +118,11 @@ class _ConnectionsDiagram(QWidget):
         self.edges = {frozenset((edge.source, edge.target)): edge for edge in edges}
         self._nodes = tuple(sorted(set().union(*self.edges), key=scan_order))
         self._weakest = max(self.edges, key=lambda pair: self.edges[pair].weakest[1], default=None)
+        self.update()
+
+    def set_centres(self, centres, tooltip):
+        self._projected = centres
+        self.setToolTip(tooltip)
         self.update()
 
     def choose(self, selection):
@@ -110,35 +137,82 @@ class _ConnectionsDiagram(QWidget):
         """Locate each labeled scan in the connection diagram."""
         radius_x = max(1, self.width() / 2 - GRAPH_MARGIN_PX)
         radius_y = max(1, self.height() / 2 - GRAPH_MARGIN_PX)
+        if self._projected:
+            coords = np.array([self._projected[name] for name in self._nodes])
+            low, high = coords.min(axis=0), coords.max(axis=0)
+            extent = (high - low) / 2
+            scale = min((radius / span for radius, span in zip((radius_x, radius_y), extent) if span > 0),
+                        default=1.0)
+            xz = (coords - (high + low) / 2) * scale
+            return {name: QPointF(self.width() / 2 + x, self.height() / 2 - z)
+                    for name, (x, z) in zip(self._nodes, xz)}
         angles = ((name, tau * index / len(self._nodes)) for index, name in enumerate(self._nodes))
         return {name: QPointF(self.width() / 2 + radius_x * cos(angle),
                               self.height() / 2 + radius_y * sin(angle)) for name, angle in angles}
 
     def paintEvent(self, _event):  # noqa: N802 (Qt)
         points = self.node_positions()
+        paths = self._paths(points)
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.Antialiasing)
             if not self.isEnabled():
                 painter.setOpacity(STALE_GRAPH_OPACITY)
-            for identity, edge in sorted(self.edges.items(), key=lambda item: item[0] == self._selection):
+            for identity in sorted(paths, key=lambda key: key == self._selection):
                 picked, weak = identity == self._selection, identity == self._weakest
                 colour = WEAKEST_COLOUR if weak else SELECTED_COLOUR if picked else LINK_COLOUR
                 width = 3.4 if picked else 2.1 if weak else 1.1
                 painter.setPen(QPen(colour, width))
-                painter.drawLine(points[edge.source], points[edge.target])
-            for name, point in points.items():
+                painter.drawPolyline(QPolygonF(paths[identity]))
+            for point in points.values():
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(QBrush(self.palette().text().color()))
                 painter.drawEllipse(point, NODE_RADIUS_PX, NODE_RADIUS_PX)
-                painter.setPen(self.palette().text().color())
-                below = point.y() >= self.height() / 2
-                offset = NODE_RADIUS_PX if below else -NODE_RADIUS_PX - self.fontMetrics().height()
-                rect = QRectF(point.x() - GRAPH_MARGIN_PX, point.y() + offset,
-                              GRAPH_MARGIN_PX * 2, self.fontMetrics().height())
-                painter.drawText(rect, Qt.AlignCenter, short_scan(name))
+            self._paint_labels(painter, points)
         finally:
             painter.end()
+
+    def _paint_labels(self, painter, points):
+        bounds = QRectF(self.rect()).adjusted(LABEL_CLEARANCE_PX, 0, -LABEL_CLEARANCE_PX, 0)
+        painter.setPen(self.palette().text().color())
+        occupied = [QRectF(point.x() - NODE_RADIUS_PX, point.y() - NODE_RADIUS_PX,
+                           2 * NODE_RADIUS_PX, 2 * NODE_RADIUS_PX) for point in points.values()]
+        height = self.fontMetrics().height()
+        if self._projected:
+            axes = (("z ↑", bounds.topLeft(), False), ("x →", bounds.bottomRight() - QPointF(0, height), True))
+            for label, corner, right in axes:
+                width = self.fontMetrics().horizontalAdvance(label)
+                rect = QRectF(corner.x() - (width if right else 0), corner.y(), width, height)
+                painter.drawText(rect, Qt.AlignCenter, label)
+                occupied.append(rect)
+        for name, point in points.items():
+            label = short_scan(name)
+            width = self.fontMetrics().horizontalAdvance(label) + 2 * LABEL_CLEARANCE_PX
+            rect = _label_position(point, bounds, width, height, occupied)
+            painter.drawText(rect, Qt.AlignCenter, label)
+            occupied.append(rect)
+
+    def _paths(self, points):
+        groups = defaultdict(list)
+        for identity, edge in self.edges.items():
+            endpoints = tuple(sorted((points[scan].toPoint().toTuple() for scan in (edge.source, edge.target))))
+            groups[endpoints].append(identity)
+        paths = {}
+        for identities in groups.values():
+            for index, identity in enumerate(identities):
+                edge = self.edges[identity]
+                a, b = points[edge.source], points[edge.target]
+                start, end = sorted((a, b), key=lambda point: (point.x(), point.y()))
+                middle, delta = (start + end) / 2, end - start
+                length = hypot(delta.x(), delta.y())
+                offset = (index - (len(identities) - 1) / 2) * COINCIDENT_LINK_SPACING_PX
+                normal = QPointF(-delta.y(), delta.x()) / length if length else QPointF(0, -1)
+                paths[identity] = [start, middle + normal * offset, end]
+        return paths
+
+    def link_point(self, pair):
+        """Locate a point on the drawn connection for the given scan pair."""
+        return self._paths(self.node_positions())[frozenset(pair)][1]
 
     def mousePressEvent(self, event):  # noqa: N802 (Qt)
         self._pressed = event.position() if event.button() == Qt.LeftButton else None
@@ -150,9 +224,9 @@ class _ConnectionsDiagram(QWidget):
         if (not self.isEnabled() or pressed is None or event.button() != Qt.LeftButton or not self.edges
                 or (position - pressed).manhattanLength() > CLICK_MOVEMENT_PIXELS):
             return super().mouseReleaseEvent(event)
-        points = self.node_positions()
-        choices = [(_distance_squared(position, points[edge.source], points[edge.target]), edge.source, edge.target)
-                   for edge in self.edges.values()]
+        paths = self._paths(self.node_positions())
+        choices = [(min(_distance_squared(position, start, end) for start, end in zip(path, path[1:])),
+                    self.edges[pair].source, self.edges[pair].target) for pair, path in paths.items()]
         distance, source, target = min(choices)
         if distance <= LINK_PICK_RADIUS_PX ** 2:
             self.overlap_chosen.emit((source, target))
@@ -165,3 +239,44 @@ def _distance_squared(point, start, end):
     fraction = max(0.0, min(1.0, QPointF.dotProduct(offset, line) / length)) if length else 0.0
     delta = offset - fraction * line
     return QPointF.dotProduct(delta, delta)
+
+
+def projected_centres(result, registration):
+    """Return all linked scan centres in the x–z plane of a single placement."""
+    transforms = result.transforms if registration is None else registration.get("transforms", {})
+    details = {} if registration is None else registration.get("scans", {})
+    nodes = {scan for edge in result.overlaps for scan in (edge.source, edge.target)}
+    positions = {}
+    for scan in nodes:
+        centre = details.get(scan, {}).get("center")
+        if centre is None:
+            centre = result.scan_centres.get(scan)
+        if centre is None or scan not in transforms:
+            return {}
+        point = np.asarray(centre, float)
+        if point.shape != (3,) or not np.isfinite(point).all():
+            return {}
+        placed = transform_point(np.asarray(transforms[scan]), point)
+        positions[scan] = (float(placed[0]), float(placed[2]))
+    return positions
+
+
+def _label_position(point, bounds, width, height, occupied):
+    spacing = NODE_RADIUS_PX + LABEL_CLEARANCE_PX
+    above = point.y() < bounds.center().y()
+    near = (point.y() - spacing - height, point.y() + spacing)
+    if not above:
+        near = near[::-1]
+    horizontal = (point.x() - width / 2, point.x() + spacing, point.x() - spacing - width)
+    first = None
+    for step in range(max(1, int(bounds.height() / height))):
+        for top in (min(near) - step * height, max(near) + step * height) if step else near:
+            for left in horizontal:
+                left = min(max(left, bounds.left()), bounds.right() - width)
+                rect = QRectF(left, top, width, height)
+                if bounds.contains(rect):
+                    if first is None:
+                        first = rect
+                    if not any(rect.intersects(other) for other in occupied):
+                        return rect
+    return first if first is not None else QRectF(point.x(), point.y(), width, height)

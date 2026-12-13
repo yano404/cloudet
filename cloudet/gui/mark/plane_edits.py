@@ -131,20 +131,6 @@ class PlaneEdits:
         )
         return True
 
-    def _region_undo(self):
-        current = self.face.current_target()
-        if isinstance(current, str):
-            return None
-        window = self.page.window()
-        model = window.project_state.mark
-        scope = _region_scope(model, model.open_sid, current[0]["id"])
-        entry = window.edit_history.latest(scope)
-        return entry if entry is not None and entry.problem() is None else None
-
-    def can_undo_region_plane(self):
-        """Whether the selected plane still has a region edit to undo."""
-        return self._region_undo() is not None
-
     def fit_region_plane(self):
         """Replace the active plane's fit and remeasure its markers."""
         bounds = self.face.region_bounds
@@ -206,12 +192,6 @@ class PlaneEdits:
             f"{name} refitted on {count:,} points · mad {entry['mad_sigma_mm'] * 1e3:.0f} µm",
             workspace="mark",
         )
-
-    def undo_region_plane(self):
-        """Restore the preceding shared history entry for this plane."""
-        entry = self._region_undo()
-        if entry is not None:
-            self.page.window().edit_history.undo(entry)
 
     def _region_problem(self, plane_key, expected):
         model, scan, plane_id = plane_key

@@ -162,6 +162,8 @@ class PreCheck:
     reference: str = ""
     weights: dict = field(default_factory=dict)  # the weight scales the 1σ were computed with
     cone_shift_positions: tuple[str, ...] = ()
+    scan_centres: dict = field(default_factory=dict)  # ICP cloud centres in the scan's own axes
+    transforms: dict = field(default_factory=dict)  # Preliminary poses, before a solution has been saved
 
     def largest(self, k: int = 3) -> list:
         return [r for r in self.scans if r.t_std_um is not None][:k]
@@ -330,7 +332,8 @@ def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None
     w = {k: c.weight_scale for k, c in a.classes.items()}
     faces = _faces_for(root, inp, params, face_cache, {}, cancelled)
     holds = _describe_overlap_holds(inp.edges, faces, w.get("edges", 1.0), a.transforms)
-    return PreCheck(True, "", rows, holds, (), ref, w, tuple(b["position"] for b in a.cone_shifts.values()))
+    return PreCheck(True, "", rows, holds, (), ref, w, tuple(b["position"] for b in a.cone_shifts.values()),
+                    scan_centres=inp.centers or {}, transforms=a.transforms)
 
 
 def _overlap_ties(inputs, representatives):

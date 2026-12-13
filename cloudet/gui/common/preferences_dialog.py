@@ -1,10 +1,11 @@
 """Edit display and performance preferences without a project."""
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt
-from PySide6.QtGui import QActionGroup, QPalette
+from PySide6.QtCore import QSignalBlocker, QRectF, QSize, Qt
+from PySide6.QtGui import QAction, QActionGroup, QPainter, QPalette
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-    QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QToolBar, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QComboBox, QDialog, QDoubleSpinBox, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSpinBox, QStackedWidget,
+    QStyle, QStyleOptionFocusRect, QStyleOptionToolButton, QToolButton, QVBoxLayout, QWidget,
 )
 
 from cloudet.core.array_backend import cupy_available
@@ -17,6 +18,10 @@ from .widgets import muted_label
 
 _WINDOW_WIDTH_PX = 542  # Space for long setting names and aligned descriptions.
 _TOOL_ICON_PX = 22  # Keep toolbar symbols readable above their labels.
+_PAGE_BUTTON_SPACE_PX = 22  # Separate the two preference pages.
+_PAGE_CORNER_PX = 8  # Round the selected page indicator.
+_PAGE_HIGHLIGHT_ALPHA = 30  # A faint tint in light and dark palettes.
+_DIVIDER_HEIGHT_PX = 1  # A quiet edge between the page selector and its fields.
 
 
 class PreferencesDialog(QDialog):
@@ -31,38 +36,36 @@ class PreferencesDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.pages = _PreferencePages()
-        toolbar = QToolBar()
-        toolbar.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        toolbar.setIconSize(QSize(_TOOL_ICON_PX, _TOOL_ICON_PX))
         toolbar_row = QHBoxLayout()
-        toolbar_row.addStretch()
-        toolbar_row.addWidget(toolbar)
+        toolbar_row.setSpacing(_PAGE_BUTTON_SPACE_PX)
+        margin = layout.spacing()
+        toolbar_row.setContentsMargins(0, margin, 0, margin)
         toolbar_row.addStretch()
         layout.addLayout(toolbar_row)
         divider = QFrame(self)
-        divider.setFrameShape(QFrame.HLine)
-        divider.setFrameShadow(QFrame.Sunken)
+        divider.setFixedHeight(_DIVIDER_HEIGHT_PX)
+        divider.setBackgroundRole(QPalette.Midlight)
+        divider.setAutoFillBackground(True)
         layout.addWidget(divider)
         layout.addWidget(self.pages, 1)
         self._actions = QActionGroup(self)
-        self._editors = []
         colour = self.palette().color(QPalette.ButtonText)
-        self._add_page(toolbar, "3D display", cube_icon(colour), self._display_page())
-        self._add_page(toolbar, "Performance", chip_icon(colour), self._performance_page())
-        width = max(editor.sizeHint().width() for editor in self._editors)
-        for editor in self._editors:
-            editor.setFixedWidth(width)
+        self._add_page(toolbar_row, "3D display", cube_icon(colour), self._display_page())
+        self._add_page(toolbar_row, "Performance", chip_icon(colour), self._performance_page())
+        toolbar_row.addStretch()
         self.resize(self.sizeHint().expandedTo(QSize(_WINDOW_WIDTH_PX, 0)))
         self.pages.currentChanged.connect(self._select_page)
         self._select_page(0)
         self.preferences.changed.connect(self._reload)
         self._reload()
 
-    def _add_page(self, toolbar, title, icon, widget):
+    def _add_page(self, toolbar_row, title, icon, widget):
         index = self.pages.addWidget(widget)
-        action = toolbar.addAction(icon, title)
+        action = QAction(icon, title, self)
         action.setCheckable(True)
         self._actions.addAction(action)
+        button = _PageButton(action)
+        toolbar_row.addWidget(button)
         action.triggered.connect(lambda _checked=False: self.pages.setCurrentIndex(index))
 
     def _select_page(self, index):
@@ -109,7 +112,7 @@ class PreferencesDialog(QDialog):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(22, 16, 22, 18)
-        form = _PreferencesForm(self._editors)
+        form = _PreferencesForm()
         layout.addLayout(form)
         return page, layout, form
 
@@ -173,14 +176,45 @@ class _PreferencePages(QStackedWidget):
         return page.minimumSizeHint() if page is not None else super().minimumSizeHint()
 
 
+class _PageButton(QToolButton):
+    """Use the native toolbar label with a tint behind the selected page."""
+
+    def __init__(self, action):
+        super().__init__()
+        self.setDefaultAction(action)
+        self.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        self.setIconSize(QSize(_TOOL_ICON_PX, _TOOL_ICON_PX))
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def paintEvent(self, _event):  # noqa: N802 (Qt)
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        painter = QPainter(self)
+        try:
+            if self.isChecked():
+                painter.setRenderHint(QPainter.Antialiasing)
+                tint = option.palette.color(QPalette.WindowText)
+                tint.setAlpha(_PAGE_HIGHLIGHT_ALPHA)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(tint)
+                painter.drawRoundedRect(QRectF(option.rect), _PAGE_CORNER_PX, _PAGE_CORNER_PX)
+            self.style().drawControl(QStyle.CE_ToolButtonLabel, option, painter, self)
+            if self.hasFocus() and option.state & QStyle.State_KeyboardFocusChange:
+                focus = QStyleOptionFocusRect()
+                focus.initFrom(self)
+                self.style().drawPrimitive(QStyle.PE_FrameFocusRect, focus, painter, self)
+        finally:
+            painter.end()
+
+
 class _PreferencesForm(QGridLayout):
     """Align setting names, editors, units and descriptions across a page."""
 
-    def __init__(self, editors):
+    def __init__(self):
         super().__init__()
-        self._editors = editors
         self._next_row = 0
-        self.setColumnStretch(3, 1)
+        self.setColumnStretch(0, 1)
+        self.setColumnStretch(1, 1)
 
     def _row(self):
         row = self._next_row
@@ -191,24 +225,29 @@ class _PreferencesForm(QGridLayout):
         """Place a plain heading above a group of settings."""
         if spaced:
             self.setRowMinimumHeight(self._row(), self.verticalSpacing())
-        self.addWidget(muted_label(text), self._row(), 0, 1, 4)
+        self.addWidget(muted_label(text), self._row(), 0, 1, 2)
 
     def field(self, name, editor, unit=""):
         """Add an editor, keeping its unit outside the editable text."""
         row = self._row()
-        self._editors.append(editor)
+        if isinstance(editor, QAbstractSpinBox):
+            editor.setButtonSymbols(QAbstractSpinBox.NoButtons)
         label = QLabel(name)
         label.setBuddy(editor)
         self.addWidget(label, row, 0, Qt.AlignRight | Qt.AlignVCenter)
-        self.addWidget(editor, row, 1)
+        field = QHBoxLayout()
+        field.addWidget(editor)
         if unit:
-            self.addWidget(muted_label(unit), row, 2)
+            field.addWidget(muted_label(unit))
+        field.addStretch()
+        self.addLayout(field, row, 1)
 
     def note(self, text):
         """Explain the preceding setting from the field column onward."""
         label = muted_label(text)
+        label.setWordWrap(True)
         label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.addWidget(label, self._row(), 1, 1, 3)
+        self.addWidget(label, self._row(), 1)
 
 
 class _DisplayVoxelSize(QDoubleSpinBox):

@@ -3,11 +3,11 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QPushButton,
+    QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, UNDO_REGION_TEXT
+from cloudet.gui.common.residual_plots import FIT_REGION_TEXT
 from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.gui.mark.plane_map_cache import PlaneMapSettings
 from cloudet.gui.mark.plane_markers import PlaneMarkers
@@ -75,8 +75,6 @@ class PlaneControls:
         self.fit_region = _button("Fit marker in region", "Fit the marker rim using only points in the selected region.",
                                   face.fit_region_marker)
         self.clear = _button("Clear region", "Clear the selected region.", face.clear_region_command)
-        self.undo = _button(UNDO_REGION_TEXT, "Restore the previous fit of this plane.",
-                            face.undo_region_plane)
         QShortcut(QKeySequence(Qt.Key_Escape), dock, lambda: self.fit_marker.setChecked(False),
                   context=Qt.WidgetWithChildrenShortcut)
         self._marker_rows(actions, features, self.diameter)
@@ -84,15 +82,14 @@ class PlaneControls:
         self.region_hint.setObjectName("muted")
         self.region_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         actions.addWidget(self.region_hint)
-        region_row = QHBoxLayout()
-        region_row.addWidget(self.fit_region)
-        region_row.addWidget(self.fit_plane)
+        region_row = QGridLayout()
+        region_buttons = self.fit_region, self.fit_plane, self.clear
+        column_minimum = max(control.minimumSizeHint().width() for control in region_buttons)
+        for column, control in enumerate(region_buttons):
+            region_row.addWidget(control, 0, column)
+            region_row.setColumnMinimumWidth(column, column_minimum)
+            region_row.setColumnStretch(column, 1)
         actions.addLayout(region_row)
-        clear_row = QHBoxLayout()
-        clear_row.addWidget(self.clear)
-        clear_row.addWidget(self.undo)
-        clear_row.addStretch()
-        actions.addLayout(clear_row)
         layout.addWidget(fit)
 
         markers, contents = _card("MARKERS ON THIS PLANE")
@@ -128,7 +125,7 @@ class PlaneControls:
         buttons.addWidget(self.fit_marker)
         layout.addLayout(buttons)
 
-    def sync(self, *, current, region, count, error, can_undo):
+    def sync(self, *, current, region, count, error):
         """Enable only the actions that have a suitable face or region."""
         self.fit_marker.setEnabled(current)
         if not current:
@@ -137,7 +134,6 @@ class PlaneControls:
         for control in (self.fit_region, self.fit_plane):
             control.setEnabled(selected and error is None)
         self.clear.setEnabled(selected)
-        self.undo.setEnabled(can_undo)
         if selected:
             u0, u1, v0, v1 = region
             detail = ("calculation failed" if error is not None else

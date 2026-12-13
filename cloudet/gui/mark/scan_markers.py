@@ -5,7 +5,9 @@ import pyvista as pv
 
 from cloudet.data.markers import load_markers
 from cloudet.data.schema import circle_from_json
-from cloudet.gui.common.scene_content import CloudMark, MeshMark, ScreenLabels
+from cloudet.gui.common.scene_content import CloudMark, MeshMark, ScreenLabels, sticker_symbol
+from cloudet.gui.mark.entity_labels import circle_label
+from cloudet.mark.stickers import is_marker_circle
 
 # Marks use the open scan's colour.
 OPEN_SCAN_COLOUR = "#d1d1d1"
@@ -13,8 +15,8 @@ OPEN_SCAN_COLOUR = "#d1d1d1"
 
 def _rings(circles: list[dict], n: int = 64):
     """Polylines of circle rims and their centers / names, from saved circle JSON."""
-    pts, lines, centers, names = [], [], [], []
-    for c in circles:
+    pts, lines, centers, names, stickers = [], [], [], [], []
+    for plane_id, c in circles:
         try:
             cir = circle_from_json(c)
         except (KeyError, TypeError, ValueError):
@@ -32,11 +34,17 @@ def _rings(circles: list[dict], n: int = 64):
         k = sum(len(p) for p in pts)
         pts.append(ring)
         lines.extend([n + 1, *range(k, k + n), k])
-        centers.append(np.asarray(cir.center, dtype=np.float64))
-        names.append(str(c.get("name") or f"cir{int(c.get('circle_index', 0))}"))
+        centre = np.asarray(cir.center, dtype=np.float64)
+        name = circle_label(c)
+        if is_marker_circle(c):
+            key = plane_id, int(c.get("circle_index", 0))
+            stickers.append((key, centre, name))
+        else:
+            centers.append(centre)
+            names.append(name)
     if not pts:
-        return None, None, None, []
-    return np.vstack(pts), np.asarray(lines, dtype=np.int64), np.vstack(centers), names
+        return None, None, None, [], stickers
+    return np.vstack(pts), np.asarray(lines, dtype=np.int64), centers, names, stickers
 
 
 def _cone_axes(centers: np.ndarray, half_mm: float = 6.0):
@@ -69,14 +77,15 @@ class ScanMarkers:
 
     def __init__(self, page):
         self.page = page
-        self._geometry = ((), (), ())
+        self._geometry = ((), (), (), ())
         self._markers = None
         self.error = None
         self._marker_view_inputs = None
 
     def _sticker_circles(self, sid: str) -> list:
-        """Sticker / circular-feature rings for 3D markers (Register only)."""
-        return [c for g in self.page.window().project_state.mark.summaries(sid) for c in g.entities("circle")]
+        """Return the fitted circular features and their plane identities."""
+        summaries = self.page.window().project_state.mark.summaries(sid)
+        return [(plane.id, circle) for plane in summaries for circle in plane.entities("circle")]
 
     def reload_observations(self) -> None:
         """Read markers.json: the window's one read of it. A file that cannot be read (malformed,
@@ -114,13 +123,20 @@ class ScanMarkers:
         self.page.state.view_inputs_changed()
 
     def scene_geometry(self):
-        """Return the rims, contact marks and labels in the scan's current frame."""
+        """Return the rims, contact marks and sticker centres in the scan's current frame."""
         scan = self.page.state.open_scan
         signature = scan, self.page.state.view_settings.active_point_size
         if self._marker_view_inputs != signature:
-            self._geometry = self._scan_geometry(scan) if scan is not None else ((), (), ())
+            self._geometry = self._scan_geometry(scan) if scan is not None else ((), (), (), ())
             self._marker_view_inputs = signature
-        return self._geometry
+        clouds, meshes, labels, stickers = self._geometry
+        if not stickers:
+            return clouds, meshes, labels, ()
+        view = self.page.window().project_state.mark.view()
+        selected = (view.active_plane_id, view.circle_index) if view.focus == "circle" else None
+        centres = tuple(sticker_symbol(("sticker centre", scan, *key), position, name, selected=key == selected)
+                        for key, position, name in stickers)
+        return clouds, meshes, labels, centres
 
     def _scan_geometry(self, scan):
         colour = OPEN_SCAN_COLOUR
@@ -128,7 +144,7 @@ class ScanMarkers:
         clouds, meshes = [], []
         anchors, names = [], []
 
-        points, lines, centers, labels = _rings(self._sticker_circles(scan))
+        points, lines, centers, labels, stickers = _rings(self._sticker_circles(scan))
         if points is not None:
             rim = pv.PolyData(points)
             rim.lines = lines
@@ -147,4 +163,4 @@ class ScanMarkers:
             anchors.extend(centers)
             names.extend(f"{scan}:{observation.marker}" for observation in cones)
         labels = (ScreenLabels(scan, tuple(np.vstack(anchors)), tuple(names)),) if anchors else ()
-        return tuple(clouds), tuple(meshes), labels
+        return tuple(clouds), tuple(meshes), labels, stickers

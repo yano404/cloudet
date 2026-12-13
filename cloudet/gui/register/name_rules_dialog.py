@@ -2,13 +2,14 @@
 
 from collections import Counter
 from dataclasses import replace
+from itertools import count
 import re
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QSyntaxHighlighter, QTextCharFormat, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QDialogButtonBox, QHeaderView, QHBoxLayout, QLabel, QPushButton, QSplitter,
-    QStyle, QStyleOptionHeader, QTableWidget, QTableWidgetItem, QTextEdit, QTreeWidget,
+    QStyle, QStyledItemDelegate, QStyleOptionHeader, QTableWidget, QTableWidgetItem, QTextEdit, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -18,11 +19,37 @@ from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN, ex
 PART_COLOURS = {"{sym}": "#d8eeeb", "{face}": "#ebe0f5", "{num}": "#f9e5d0"}
 
 
-def _item(text, *, editable=True):
-    item = QTableWidgetItem(str(text))
-    if not editable:
-        item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+def _item(text):
+    item = QTableWidgetItem()
+    item.setData(Qt.DisplayRole, text)
+    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
     return item
+
+
+class _HeaderSort:
+    """Keep the original order until a column is chosen."""
+
+    def __init__(self, view, header):
+        self.view = view
+        self.header = header
+        self.column = None
+        self.order = Qt.AscendingOrder
+        header.setSectionsClickable(True)
+        header.setFocusPolicy(Qt.NoFocus)
+        header.sectionClicked.connect(self._choose)
+
+    def _choose(self, column):
+        descending = column == self.column and self.order == Qt.AscendingOrder
+        self.column = column
+        self.order = Qt.DescendingOrder if descending else Qt.AscendingOrder
+        self.header.setSortIndicator(column, self.order)
+        self.header.setSortIndicatorShown(True)
+        self.apply()
+
+    def apply(self):
+        """Move the existing rows when a sort order has been chosen."""
+        if self.column is not None:
+            self.view.sortItems(self.column, self.order)
 
 
 def _coloured(token):
@@ -66,8 +93,9 @@ class _RulesHeader(QHeaderView):
             super().paintSection(painter, rect, section)
             return
         option = QStyleOptionHeader()
-        self.initStyleOption(option)
+        self.initStyleOptionForIndex(option, section)
         option.rect = rect
+        option.text = ""
         self.style().drawControl(QStyle.CE_Header, option, painter, self)
         doc = QTextDocument()
         doc.setDocumentMargin(0)
@@ -80,6 +108,21 @@ class _RulesHeader(QHeaderView):
         painter.restore()
 
 
+class _RuleItemEditor(QStyledItemDelegate):
+    """Keep the active editor focused if its column header is clicked."""
+
+    def createEditor(self, parent, option, index):  # noqa: N802 (Qt)
+        editor = super().createEditor(parent, option, index)
+        self.parent().header().setFocusProxy(editor)
+        return editor
+
+    def destroyEditor(self, editor, index):  # noqa: N802 (Qt)
+        header = self.parent().header()
+        if header.focusProxy() is editor:
+            header.setFocusProxy(None)
+        super().destroyEditor(editor, index)
+
+
 class NameRulesDialog(QDialog):
     def __init__(self, parent, settings, photo_names=(), *, objects=None, apply_rules=None):
         super().__init__(parent)
@@ -90,6 +133,7 @@ class NameRulesDialog(QDialog):
         self.objects = objects if objects is not None else Objects()
         self.rows_to_apply = ()
         self.apply_rules = apply_rules
+        self._row_order = count()
         layout = QVBoxLayout(self)
         self._names(layout, settings.name_rules)
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
@@ -136,17 +180,19 @@ class NameRulesDialog(QDialog):
         tree_box.addWidget(QLabel("OBJECTS AND THEIR FACES"))
         self.tree = QTreeWidget()
         self.tree.setHeader(_RulesHeader(Qt.Horizontal, self.tree))
+        self.tree.setItemDelegate(_RuleItemEditor(self.tree))
         self.tree.setHeaderLabels(["object › face", "{sym}/{face}", "{num} numbers", "markers"])
         self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
         for col in range(1, 4):
             self.tree.header().setSectionResizeMode(col, QHeaderView.ResizeToContents)
         self.tree.header().setStretchLastSection(False)
+        self.tree_sort = _HeaderSort(self.tree, self.tree.header())
         tree_box.addWidget(self.tree)
         buttons = QHBoxLayout()
         add = QPushButton("Add object")
         add.clicked.connect(self._add_object)
         buttons.addWidget(add)
-        self.add_face_button = QPushButton("Add face")
+        self.add_face_button = QPushButton("Add face to selected object")
         self.add_face_button.clicked.connect(self._add_face)
         buttons.addWidget(self.add_face_button)
         self.delete_button = QPushButton("Delete")
@@ -192,6 +238,7 @@ class NameRulesDialog(QDialog):
         self.preview_table.itemSelectionChanged.connect(self._preview_selection_changed)
         self.preview_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.preview_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.preview_sort = _HeaderSort(self.preview_table, self.preview_table.horizontalHeader())
         preview_box.addWidget(self.preview_table, 1)
         note = QLabel("Rows assigned by hand are kept. Apply fills only empty rows.")
         note.setWordWrap(True)
@@ -236,7 +283,8 @@ class NameRulesDialog(QDialog):
         obj = (item.parent() or item) if item else None
         self.add_face_button.setEnabled(obj is not None)
         self.delete_button.setEnabled(item is not None)
-        self.add_face_button.setText(f"Add face to {obj.text(0)}" if obj and obj.text(0) else "Add face")
+        name = obj.text(0) if obj is not None else ""
+        self.add_face_button.setToolTip(f"Add a face to {name}" if name else "Choose an object to add a face.")
 
     def _add_object(self):
         parent = self._tree_row(self.tree, "", "", "", None)
@@ -268,9 +316,9 @@ class NameRulesDialog(QDialog):
         self.pattern.insertPlainText("{" + token + "}")
         self.pattern.setFocus()
 
-    @staticmethod
-    def _tree_row(parent, name, symbol, numbers, face):
+    def _tree_row(self, parent, name, symbol, numbers, face):
         item = QTreeWidgetItem(parent, [name, symbol, numbers, ""])
+        item.setData(0, Qt.UserRole + 1, next(self._row_order))
         item.setFlags(item.flags() | Qt.ItemIsEditable)
         item.setBackground(1, QColor(PART_COLOURS[face or "{sym}"]))
         if face:
@@ -326,8 +374,7 @@ class NameRulesDialog(QDialog):
             raise
         self.pattern_error.clear()
         rules = []
-        for i in range(self.tree.topLevelItemCount()):
-            obj = self.tree.topLevelItem(i)
+        for obj in sorted(self._object_items(), key=_created_order):
             name = obj.text(0).strip()
             symbols = tuple(dict.fromkeys(s for s in re.split(r"[,\s]+", obj.text(1).strip()) if s))
             if obj.data(0, Qt.UserRole) and not symbols and not any(
@@ -335,7 +382,7 @@ class NameRulesDialog(QDialog):
                 continue
             faces = tuple(FaceRule(face.text(0).strip(), face.text(1).strip(),
                                    face.text(2).strip() or "rest")
-                          for face in (obj.child(j) for j in range(obj.childCount()))
+                          for face in sorted((obj.child(j) for j in range(obj.childCount())), key=_created_order)
                           if not face.data(0, Qt.UserRole) or face.text(1).strip())
             rules.append(ObjectRule(name, symbols, faces))
         return NameRules(tuple(rules), pattern)
@@ -356,7 +403,7 @@ class NameRulesDialog(QDialog):
             counts[row.source or row.problem] += 1
             values = row.name, row.target or "—", "" if row.number is None else row.number, row.source, row.note
             for j, value in enumerate(values):
-                item = _item(value, editable=False)
+                item = _item(value)
                 if row.problem or row.source == "hand" and row.note:
                     item.setForeground(QBrush(QColor("#b45309")))
                 if j == 4:
@@ -372,8 +419,10 @@ class NameRulesDialog(QDialog):
                     child = parent.child(j)
                     count = totals[f"{parent.text(0).strip()} › {child.text(0).strip()}"]
                     total += count
-                    child.setText(3, str(count))
-                parent.setText(3, str(total))
+                    child.setData(3, Qt.DisplayRole, count)
+                parent.setData(3, Qt.DisplayRole, total)
+        self.tree_sort.apply()
+        self.preview_sort.apply()
         self._highlight_preview(self.tree.currentItem())
 
     def accept(self):
@@ -389,3 +438,7 @@ class NameRulesDialog(QDialog):
             return
         self.settings = after
         super().accept()
+
+
+def _created_order(item):
+    return item.data(0, Qt.UserRole + 1)

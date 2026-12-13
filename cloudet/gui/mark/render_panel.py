@@ -182,8 +182,9 @@ class RenderPanel:
 
     def _active_outlines(self, plane):
         outlines = []
+        selection = self.page.window().project_state.mark.view()
         for entry in (plane.get("fit") or {}).get("circles") or []:
-            active = int(entry.get("circle_index", 0)) == self.page.window().project_state.mark.view().circle_index
+            active = selection.focus == "circle" and int(entry.get("circle_index", 0)) == selection.circle_index
             if (outline := self._circle_outline(entry, active=active)) is not None:
                 outlines.append(outline)
         plane = self.page.face.active_plane_entry()
