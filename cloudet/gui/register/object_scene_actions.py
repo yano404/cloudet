@@ -7,7 +7,7 @@ from PySide6.QtCore import QSignalBlocker
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.mark_assignment import face_title
 from cloudet.gui.common.scene_content import CameraFit
-from cloudet.gui.common.text import counted
+from cloudet.core.text import counted
 from cloudet.gui.common.tree_updates import reveal_tree_key
 from cloudet.gui.register.face_placement import FacePlacement
 from cloudet.gui.register.object_scene import (

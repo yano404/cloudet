@@ -7,9 +7,11 @@ from cloudet.register.adjust import AdjustOptions, adjust
 from cloudet.core.se3 import skew
 from photo_network_testbed import TRUE_POSES, photo_observations
 from cloudet.data.settings import RegistrationParams
+from cloudet.data.photo_matches import load_matches, save_matches
 from cloudet.data.photogrammetry import save_photogrammetry
 from cloudet.register.photo_matching import match_project
 from cloudet.data.registration_files import load_registration
+from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project
 from cloudet.register.adjustment_inputs import in_use, photogrammetry_reference_problem
 from support import read_project_json
@@ -82,6 +84,18 @@ def test_photogrammetry_datum_leaves_reference_scan_uncertain(adjustments_in_eac
 def test_photo_stickers_connect_each_scan_directly_to_datum(adjustments_in_each_frame):
     _, by_photo = adjustments_in_each_frame
     assert all(scan.hops == 1 for scan in by_photo.scans.values())
+
+
+def test_precheck_names_one_direct_sticker_in_the_singular(tmp_path):
+    root = saved_reference_project(tmp_path)
+    matches = load_matches(root)
+    pairs = [pair for pair in matches.pairs if not pair.marker.startswith("Sc") or pair.marker == "Sc0"]
+    save_matches(root, replace(matches, pairs=pairs))
+    result = precheck(root, replace(HELD, reference="photogrammetry"))
+    assert result.ok, result.reason
+    scan = next(row for row in result.scans if row.scan == "c")
+
+    assert scan.world == "directly · photogrammetry (1 sticker)"
 
 
 def test_observation_tests_are_independent_of_datum(adjustments_in_each_frame):

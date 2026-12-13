@@ -35,7 +35,7 @@ from cloudet.data.schema import plane_from_json
 from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.gui.mark.detection_review import MarkerReview
 from cloudet.gui.mark.marker_quality import feature_quality_text, sigma_text
-from cloudet.gui.common.text import counted
+from cloudet.core.text import counted
 from cloudet.mark.marker_detection import detect_markers, refit_marker_candidates
 from cloudet.mark.stickers import is_marker_circle
 from cloudet.gui.common.errors import UserError

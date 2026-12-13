@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.core.text import counted
 from cloudet.data.files import content_digest
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjust import UndeterminedScans
@@ -317,7 +318,7 @@ def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None
         if d.fixed and not datum:
             world = "the reference (fixed)"
         elif datum and hops[s] == base:
-            world = f"directly · photogrammetry ({stickers.get(s, 0)} stickers)"
+            world = f"directly · photogrammetry ({counted(stickers.get(s, 0), 'sticker')})"
         else:
             # a scan one hop nearer the reference that it is linked to: the way it is tied
             near = sorted(o for kind in links.get(s, {}).values() for o in kind if hops.get(o) == hops[s] - 1)
