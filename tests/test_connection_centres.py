@@ -100,3 +100,21 @@ def test_nearby_links_can_be_clicked(qtbot, network):
         with qtbot.waitSignal(graph.overlap_chosen, check_params_cb=lambda chosen: chosen == pair):
             point = graph.diagram.link_point(pair).toPoint()
             qtbot.mouseClick(graph.diagram, Qt.LeftButton, pos=point + QPoint(0, 2))
+
+
+def test_partly_overlapping_links_are_picked(qtbot, network):
+    graph = OverlapConnections()
+    qtbot.addWidget(graph)
+    network.overlaps = [OverlapHold("A", "C", ()), OverlapHold("B", "C", ())]
+    network.transforms["C"] = make_transform()
+    network.scan_centres = {"A": (0., 0., 0.), "B": (100., 0., 0.), "C": (200., 0., 0.)}
+    graph.show_result(network)
+    graph.show()
+    selected = []
+    graph.overlap_chosen.connect(selected.append)
+
+    pairs = [("A", "C"), ("B", "C")]
+    for pair in pairs:
+        qtbot.mouseClick(graph.diagram, Qt.LeftButton, pos=graph.diagram.link_point(pair).toPoint())
+
+    assert selected == pairs

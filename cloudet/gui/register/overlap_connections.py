@@ -1,7 +1,8 @@
 """Draw the overlaps used by Pre-check as selectable connections."""
 
 from collections import defaultdict
-from math import cos, hypot, isfinite, sin, sqrt, tau
+from operator import itemgetter
+from math import cos, gcd, hypot, isfinite, sin, sqrt, tau
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
@@ -190,24 +191,29 @@ class _ConnectionsDiagram(QWidget):
             occupied.append(rect)
 
     def _paths(self, points):
-        groups = defaultdict(list)
+        loops, lines = defaultdict(list), defaultdict(list)
         for identity, edge in self.edges.items():
-            endpoints = tuple(sorted((points[scan].toPoint().toTuple() for scan in (edge.source, edge.target))))
-            groups[endpoints].append(identity)
+            start, end = sorted((points[edge.source], points[edge.target]), key=lambda point: (point.x(), point.y()))
+            first, last = sorted((start.toPoint().toTuple(), end.toPoint().toTuple()))
+            dx, dy = last[0] - first[0], last[1] - first[1]
+            length = gcd(dx, dy)
+            if not length:
+                loops[first].append((identity, start, end))
+            else:
+                ux, uy = dx // length, dy // length
+                axis = 0 if ux else 1
+                line = ux, uy, first[0] * uy - first[1] * ux
+                lines[line].append((first[axis], last[axis], identity, start, end))
+
         paths = {}
-        for endpoints, identities in groups.items():
-            for index, identity in enumerate(identities):
-                edge = self.edges[identity]
-                a, b = points[edge.source], points[edge.target]
-                start, end = sorted((a, b), key=lambda point: (point.x(), point.y()))
-                if endpoints[0] == endpoints[1]:
-                    paths[identity] = _loop_path(start, end, index, len(identities))
-                    continue
-                middle, delta = (start + end) / 2, end - start
-                length = hypot(delta.x(), delta.y())
-                offset = (index - (len(identities) - 1) / 2) * COINCIDENT_LINK_SPACING_PX
-                normal = QPointF(-delta.y(), delta.x()) / length if length else QPointF(0, -1)
-                paths[identity] = [start, middle + normal * offset, end]
+        for group in loops.values():
+            for index, (identity, start, end) in enumerate(group):
+                paths[identity] = _loop_path(start, end, index, len(group))
+        for segments in lines.values():
+            for group in _overlapping_segments(segments):
+                for index, (_, _, identity, start, end) in enumerate(group):
+                    offset = (index - (len(group) - 1) / 2) * COINCIDENT_LINK_SPACING_PX
+                    paths[identity] = _bent_path(start, end, offset)
         return paths
 
     def link_point(self, pair):
@@ -263,6 +269,26 @@ def _spread_nearby(horizontal, vertical, radius):
     for index in range(len(horizontal) - 2, -1, -1):
         right = min(horizontal[other] - gap(index, other) for other in range(index + 1, len(horizontal)))
         horizontal[index] = min(horizontal[index], right)
+
+
+def _overlapping_segments(segments):
+    """Partition one screen line into sets whose projected intervals overlap."""
+    active, farthest = [], None
+    for segment in sorted(segments, key=itemgetter(0, 1)):
+        start, stop, *_ = segment
+        if active and start >= farthest:
+            yield active
+            active, farthest = [], None
+        active.append(segment)
+        farthest = stop if farthest is None else max(farthest, stop)
+    if active:
+        yield active
+
+
+def _bent_path(start, end, offset):
+    delta = end - start
+    normal = QPointF(-delta.y(), delta.x()) / hypot(delta.x(), delta.y())
+    return [start, (start + end) / 2 + normal * offset, end]
 
 
 def _distance_squared(point, start, end):
