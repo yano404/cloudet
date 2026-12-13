@@ -148,23 +148,42 @@ def nearest_mark(marks, projection, size, pointer):
         positions = np.asarray(target.points, float).reshape(-1, 3)
         if not len(positions):
             continue
-        screen, visible, depths = _projected_marks(positions, projection, size)
-        offset = screen - pointer
-        distances = np.where(visible, np.sum(offset ** 2, axis=1), np.inf)
-        if target.connected and len(positions) > 1:
-            between, between_depths = _distance_to_segments(screen, offset, visible, depths)
-            distances = np.concatenate((distances, between))
-            depths = np.concatenate((depths, between_depths))
-        if target.filled and len(positions) >= 3 and np.all(visible):
-            depth = _depth_inside_face(screen, depths, pointer)
-            if depth is not None:
-                distances = np.append(distances, 0.)
-                depths = np.append(depths, depth)
-        index = int(np.argmin(distances))
-        score = (target.priority, distances[index], depths[index])
-        if distances[index] < MARK_RADIUS_PIXELS ** 2 and score < best:
+        projected = _projected_marks(positions, projection, size)
+        score = _mark_score(target, projected, pointer, projection, size)
+        if score is not None and score < best:
             best, chosen = score, target.key
     return chosen
+
+
+def _mark_score(target, projected, pointer, projection, size):
+    screen, visible, depths = projected
+    depth = (_depth_inside_face(screen, depths, pointer)
+             if target.filled and len(screen) >= 3 and np.all(visible) else None)
+    if target.contains_world is not None:
+        # A patch with holes or gaps uses its actual surface, with no edge tolerance.
+        if depth is None:
+            return None
+        device = (np.asarray(pointer) * 2 / size - 1) * [1, -1]
+        try:
+            world = np.linalg.solve(projection, [*device, depth, 1.])
+        except np.linalg.LinAlgError:
+            return None
+        if world[3] == 0 or not target.contains_world(world[:3] / world[3]):
+            return None
+        return target.priority, 0., depth
+    offset = screen - pointer
+    distances = np.where(visible, np.sum(offset ** 2, axis=1), np.inf)
+    if target.connected and len(screen) > 1:
+        between, between_depths = _distance_to_segments(screen, offset, visible, depths)
+        distances = np.concatenate((distances, between))
+        depths = np.concatenate((depths, between_depths))
+    if depth is not None:
+        distances = np.append(distances, 0.)
+        depths = np.append(depths, depth)
+    index = int(np.argmin(distances))
+    if distances[index] < MARK_RADIUS_PIXELS ** 2:
+        return target.priority, distances[index], depths[index]
+    return None
 
 
 def _distance_to_segments(screen, start_offset, visible, depths):

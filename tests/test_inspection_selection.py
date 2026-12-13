@@ -9,9 +9,12 @@ from PySide6.QtWidgets import QMenu
 
 from cloudet.core.plane_opening import PlaneOpening
 from cloudet.data.object_storage import load_objects
+from cloudet.gui.common.selection import nearest_mark
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import inspection_edits, inspection_view
+from cloudet.gui.measure.inspection_geometry import patch_scene
 from cloudet.gui.measure.stages import MeasureStage
+from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.measure.inspection import FacePatch, InspectionIssue, InspectionResult, IssueKind
 from cloudet.measure.survey_workflow import run_survey
 from register_testbed import open_window
@@ -76,6 +79,62 @@ def _choose(menu, label):
 def test_finding_names_observation(findings, index, text):
     page, _ = findings
     assert page.inspection.panel.issues.item(index).text() == text
+
+
+@pytest.mark.parametrize(("cells", "outside"), (
+    ([[1, 1], [1, 0]], (80., 20.)),
+    ([[1, 1, 1], [1, 0, 1], [1, 1, 1]], (50., 50.)),
+))
+def test_patch_click_respects_missing_cells(cells, outside):
+    mask = np.asarray(cells, dtype=bool)
+    edges = np.linspace(-.9, .9, len(mask) + 1)
+    patch = FacePatch(mask, edges, edges, .2, .5)
+    zero = np.zeros(3)
+    frame = FaceSelectionFrame(zero, np.array([1., 0., 0.]), np.array([0., 1., 0.]), zero)
+    target = SceneItem(SceneItemKind.INSPECTION_PART, "panel")
+    scene = patch_scene(target, patch, frame, lambda points: points)
+
+    assert nearest_mark(scene.targets, np.eye(4), (100, 100), (20., 80.)) == target
+    assert nearest_mark(scene.targets, np.eye(4), (100, 100), outside) is None
+
+
+def test_face_menu_omits_part_commands(findings):
+    page, _ = findings
+    page.inspection.panel.issues.setCurrentRow(1)
+    menu = _scene_menu(page, "left", SceneItemKind.INSPECTION_PART)
+    assert _action(menu, "Exclude this part").isEnabled()
+    menu.close()
+
+    menu = _scene_menu(page, "left", SceneItemKind.FACE)
+    assert {"Exclude this part", "Make a separate face"}.isdisjoint(action.text() for action in menu.actions())
+    menu.close()
+
+
+def test_inspection_can_retry_a_failed_read(tmp_path, qtbot, monkeypatch):
+    opposing_faces_project(tmp_path)
+    run_survey(tmp_path)
+    original = inspection_view.inspect_faces
+    unread = [True]
+
+    def inspect(*args, **kwargs):
+        if unread:
+            unread.pop()
+            raise OSError("face record could not be read")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        page.choose_stage(MeasureStage.INSPECT)
+        panel = page.inspection.panel
+        qtbot.waitUntil(panel.retry.isVisible)
+
+        assert "face record could not be read" in panel.details.text()
+        assert not page.inspection.updating
+        panel.retry.click()
+        qtbot.waitUntil(lambda: page.inspection.ready)
+        assert not panel.retry.isVisible()
 
 
 def test_click_changes_exclusion_target(findings):

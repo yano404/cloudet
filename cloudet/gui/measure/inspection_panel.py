@@ -14,7 +14,7 @@ from cloudet.measure.inspection import IssueKind
 class InspectionPanel(QWidget):
     """Keep the inspection findings and their commands close together."""
 
-    def __init__(self, select, commands, build, face_card):
+    def __init__(self, select, commands, build, face_card, retry):
         super().__init__()
         self.commands = commands
         layout = QVBoxLayout(self)
@@ -46,6 +46,9 @@ class InspectionPanel(QWidget):
         self.build = QPushButton("Go to Build")
         self.build.clicked.connect(build)
         layout.addWidget(self.build, 0, Qt.AlignLeft)
+        self.retry = QPushButton("Try again")
+        self.retry.clicked.connect(retry)
+        layout.addWidget(self.retry, 0, Qt.AlignLeft)
         self.hide()
 
     def mount_face_card(self):
@@ -111,7 +114,7 @@ class InspectionPanel(QWidget):
         if command is not None:
             command()
 
-    def show_details(self, text, *, selected=False, done=False):
+    def show_details(self, text, *, selected=False, done=False, failed=False):
         """Show measurements and the commands that apply to the current finding."""
         self.details.setText(text)
         self.details.setVisible(bool(text))
@@ -120,6 +123,7 @@ class InspectionPanel(QWidget):
             button.setVisible(selected)
             button.setEnabled(name in names)
         self.build.setVisible(done)
+        self.retry.setVisible(failed)
 
 
 def issue_label(issue, face_name):

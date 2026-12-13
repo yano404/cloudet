@@ -139,7 +139,7 @@ def test_failed_switch_releases_inspection(measured, qtbot, monkeypatch):
     qtbot.waitUntil(page.retry_solution.isVisible)
 
     assert page.inspection.panel.issues.isEnabled()
-    assert not page.inspection.updating_text
+    assert not page.inspection.updating
     assert "The project is busy." in page.solution_notice.text()
 
 

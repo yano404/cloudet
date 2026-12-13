@@ -226,7 +226,7 @@ class MeasurePage(QWidget):
         pairs = self.objects.faces()
         found = len(self.found_faces())
         self.stages.show_counts(found, len(pairs), len(self.inspection.issues), inspected=self.inspection.ready,
-                                updating=not self.inspection.panel.issues.isEnabled(),
+                                updating=self.inspection.updating,
                                 built=sum(bool(row.values) for row in self.assembly.rows), marked=len(self.assembly.marked))
         notice, destination = "", None
         photo = self.face_search.guides.photos

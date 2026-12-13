@@ -122,7 +122,7 @@ class Stroke:
 
 @dataclass(frozen=True, eq=False)
 class PickTarget:
-    """An ID and the geometry that a completed click can select."""
+    """An ID and the geometry a click can select, with an optional exact surface test."""
 
     key: Hashable
     points: np.ndarray
@@ -132,6 +132,7 @@ class PickTarget:
     tooltip: str = ""
     open_actions: bool = False
     region_selectable: bool = False
+    contains_world: Callable[[np.ndarray], bool] | None = None
 
 
 @dataclass(frozen=True, eq=False)
