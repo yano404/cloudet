@@ -236,7 +236,7 @@ def save_references(root: str | Path, refs: References) -> Path:
         return store_payload(path, REFERENCES, reference_points_payload(refs), root=root)
 
 
-def load_references(root: str | Path) -> References | None:
+def load_references(root: str | Path, *, scans=None) -> References | None:
     """Read committed reference details without rewriting the on-disk record."""
     path = references_path(root)
     try:
@@ -245,5 +245,6 @@ def load_references(root: str | Path) -> References | None:
         return None
     prior = _prior_observation_version(root, document)
     references = references_from_payload(document) if prior is None else _before_interrupted_save(path, prior)
-    validate_position_links(root, (observation for point in references.points for observation in point.observations))
+    validate_position_links(root, (observation for point in references.points for observation in point.observations),
+                            scans=scans)
     return references

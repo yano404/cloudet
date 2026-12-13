@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data import markers as marker_records
-from cloudet.data.files import file_digest_if_readable, project_reader, project_writer
+from cloudet.data.files import capture_reads, content_digest, file_digest_if_readable, project_reader, project_writer
 from cloudet.data.reference_tables import RowCheck, check_reference_rows, reference_columns
 from cloudet.data.table_input import named_cells, text_table_rows
 from cloudet.data.marker_checks import check_manual_markers
@@ -82,10 +82,22 @@ def load_reference_points(root: str | Path) -> ReferenceState:
 
 def reference_points_from_markers(root, ms) -> ReferenceState:
     """Read the saved reference details for an already loaded marker table."""
+    return read_reference_snapshot(root, ms)[1]
+
+
+def read_reference_snapshot(root, markers, *, scans=None):
+    """Read the saved reference details and the editable view of the same version."""
+    with capture_reads() as reads:
+        saved = load_references(root, scans=scans)
+    contents = reads.get(references_path(root).resolve())
+    digest = content_digest(contents) if contents is not None else None
+    return saved, _merge_reference_observations(markers, saved, digest)
+
+
+def _merge_reference_observations(ms, saved, digest):
     manual = [o for o in ms.observations if o.kind != STICKER] if ms is not None else []
-    saved = load_references(root)
     stickers = frozenset(o.marker for o in (ms.observations if ms else ()) if o.kind == STICKER)
-    version = _reference_version(root, manual)
+    version = ReferenceVersion(manual_digest(manual), digest)
     extras = {(o.scan, p.name): o for p in (saved.points if saved else ()) for o in p.observations}
     refs = References(edits=list(saved.edits) if saved else [])
     notes = [saved.read_notice] if saved and saved.read_notice else []

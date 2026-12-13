@@ -243,7 +243,7 @@ def manual_digest_now(project_dir: str | Path) -> str:
     return manual_digest([o for o in ms.observations if o.kind != "sticker"] if ms is not None else [])
 
 
-def load_markers(project_dir: str | Path) -> MarkerSet | None:
+def load_markers(project_dir: str | Path, *, scans=None) -> MarkerSet | None:
     """Read ``<project>/registration/markers.json``; ``None`` if absent.
 
     Earlier sticker coordinates are retained but unused until a new export
@@ -272,7 +272,7 @@ def load_markers(project_dir: str | Path) -> MarkerSet | None:
         raw = doc["observations"]
     sigma = doc.get("sigma_mm")
     obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i)) for i, d in enumerate(raw)]
-    validate_position_links(project_dir, obs)
+    validate_position_links(project_dir, obs, scans=scans)
     return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma))
 
 

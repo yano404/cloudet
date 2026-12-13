@@ -31,7 +31,7 @@ from cloudet.register.tables import with_exact
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
-from cloudet.gui.project_catalogue import CATALOGUE_RECORDS, catalogue_records_written, read_project_catalogue
+from cloudet.gui.project_catalogue import catalogue_records_written, read_open_catalogue, read_project_catalogue
 from cloudet.gui.registration_read import read_registration_covariance, read_registration_view
 
 
@@ -144,18 +144,17 @@ class ProjectFiles:
         """Refresh the shared scan catalog, settings and registration from the project."""
 
         root = self.state.view.root
-        scans = self.read_for_view("scans.json", lambda: load_position_catalog(root))
-        current = scans if scans is not None else ScanSet()
+        if opening:
+            current, changes["catalogue"] = read_open_catalogue(root, self.read_for_view, self.note_read_problem)
+        else:
+            scans = self.read_for_view("scans.json", lambda: load_position_catalog(root))
+            current = ScanSet() if scans is None else scans
+            self.read_for_view("references.json", lambda: load_references(root))
         settings = self.read_for_view(
             "settings.json", lambda: saved_settings or load_settings(root, warn=partial(self.window.status, workspace="register")),
             default=self.state.view.settings,
         )
-        self.read_for_view("references.json", lambda: load_references(root))
         self.read_for_view("Overlaps index", lambda: read_index(Path(root), strict=True))
-        if opening:
-            with project_reader(root):
-                catalogue = read_project_catalogue(root, self.read_for_view, self.state.view.catalogue, CATALOGUE_RECORDS)
-                changes["catalogue"] = replace(catalogue, mark_planes=saved_mark_planes(root, current))
         self.reload_registration(scans=current, settings=settings, **changes)
         if precheck and self.window.register_panes.precheck.stale():
             self.window.register_panes.precheck.after_reload()

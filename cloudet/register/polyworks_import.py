@@ -8,9 +8,9 @@ from pathlib import Path
 from cloudet.data.files import file_digest, project_writer
 from cloudet.data.markers import load_markers
 from cloudet.data.records import edit_timestamp
-from cloudet.data.position_migration import migrate_positions, position_record_paths, read_position_catalog
+from cloudet.data.position_migration import load_position_catalog, migrate_positions, position_record_paths
 from cloudet.data.project_updates import project_update
-from cloudet.data.scans import ScanSet, load_scans, save_scans
+from cloudet.data.scans import ScanSet, save_scans
 from cloudet.register.polyworks_cones import apply_mappings, propose_polyworks_mappings
 from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
 
@@ -32,7 +32,7 @@ def preview_polyworks(root: str | Path, files) -> PolyWorksPreview:
     """Read the import choices using the same legacy position links as Register."""
     root = Path(root)
     before = _versions(root)
-    scans = read_position_catalog(root, load_scans(root))
+    scans = load_position_catalog(root)
     scans = scans if scans is not None else ScanSet()
     proposals = tuple(propose_polyworks_mappings(files, scans, load_markers(root) or ()))
     if _versions(root) != before:

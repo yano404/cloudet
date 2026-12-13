@@ -3,14 +3,16 @@
 from dataclasses import dataclass, replace
 
 from cloudet.data.files import capture_reads, content_digest, project_reader
-from cloudet.data.mark_planes.catalogue import SavedMarkPlane
+from cloudet.data.mark_planes.catalogue import SavedMarkPlane, saved_mark_planes
 from cloudet.data.markers import STICKER_CLASS, MarkerSet, load_markers, markers_path
 from cloudet.data.object_storage import load_objects, objects_path, objects_version
 from cloudet.data.objects import Objects
 from cloudet.data.photo_matches import MatchResult, load_matches, matches_path
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path
+from cloudet.data.position_migration import position_catalog
 from cloudet.data.references import references_path
-from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
+from cloudet.data.scans import ScanSet, load_scans
+from cloudet.register.reference_points import ReferenceState, read_reference_snapshot
 
 
 @dataclass(frozen=True, eq=False)
@@ -56,6 +58,21 @@ def catalogue_records_written(root, paths):
     return records
 
 
+def read_open_catalogue(root, read_for_view, note_read_problem):
+    """Read the project's shared records, resolving positions from those observations."""
+    with project_reader(root):
+        scans = read_for_view("scans.json", lambda: load_scans(root))
+        scans = ScanSet() if scans is None else scans
+        markers = read_for_view("markers.json", lambda: load_markers(root, scans=scans), keep_last=False)
+        original, reference_state, error = _reference_records(root, markers, scans=scans)
+        note_read_problem("references.json", error)
+        scans = position_catalog(scans, markers, original)
+        catalogue = ProjectCatalogue(markers=markers, references=reference_state,
+                                     reference_error=_reference_error(error), mark_planes=saved_mark_planes(root, scans))
+        catalogue = read_project_catalogue(root, read_for_view, catalogue, CATALOGUE_RECORDS.keys() - {"markers"})
+    return scans, catalogue
+
+
 def read_project_catalogue(root, read_for_view, previous, records):
     """Read the requested records under a single shared project lock."""
     with project_reader(root):
@@ -68,15 +85,21 @@ def read_project_catalogue(root, read_for_view, previous, records):
             values["photo_digest"] = "" if payload is None else content_digest(payload)
         catalogue = replace(previous, **values)
         if "markers" in values:
-            catalogue = _with_reference_points(root, catalogue)
+            _, reference_state, error = _reference_records(root, catalogue.markers)
+            catalogue = replace(catalogue, references=reference_state, reference_error=_reference_error(error))
     return catalogue
 
 
-def _with_reference_points(root, catalogue):
+def _reference_records(root, markers, *, scans=None):
     try:
-        return replace(catalogue, references=reference_points_from_markers(root, catalogue.markers), reference_error="")
+        original, reference_state = read_reference_snapshot(root, markers, scans=scans)
     except (OSError, ValueError) as error:
-        return replace(catalogue, references=None, reference_error=f"Reference points cannot be read: {error}")
+        return None, None, error
+    return original, reference_state, None
+
+
+def _reference_error(error):
+    return "" if error is None else f"Reference points cannot be read: {error}"
 
 
 def require_object_version(root, objects):

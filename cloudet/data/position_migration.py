@@ -20,7 +20,10 @@ def resolve_position(scans, row):
     return row
 
 
-def _position_catalog(scans, markers, refs):
+def position_catalog(scans, markers, refs):
+    """Resolve legacy positions from the supplied scans and observations."""
+    if scans is None:
+        return None
     observations = list(markers or ())
     reference_rows = [o for p in refs.points for o in p.observations] if refs else []
     names = dict.fromkeys(o.position for o in [*scans, *observations, *reference_rows] if o.position)
@@ -33,17 +36,13 @@ def _position_catalog(scans, markers, refs):
     return replace(scans, scans=[resolve_position(scans, scan) for scan in scans])
 
 
-def read_position_catalog(root, scans):
-    """Resolve the legacy position catalog for display without writing it."""
-    if scans is None:
-        return None
-    return _position_catalog(scans, load_markers(root), load_references(root))
-
-
 def load_position_catalog(root: str | Path):
     """Read the position catalog and its legacy links together."""
     with project_reader(root):
-        return read_position_catalog(root, load_scans(root))
+        scans = load_scans(root)
+        return None if scans is None else position_catalog(
+            scans, load_markers(root, scans=scans), load_references(root, scans=scans)
+        )
 
 
 def position_record_paths(root: str | Path) -> tuple[Path, ...]:
@@ -65,7 +64,7 @@ def _migrate_positions(root: Path) -> bool:
     markers = load_markers(root)
     refs = load_references(root)
     observations = list(markers or ())
-    upgraded = _position_catalog(scans, markers, refs)
+    upgraded = position_catalog(scans, markers, refs)
     if upgraded is scans:
         return False
     scans = upgraded

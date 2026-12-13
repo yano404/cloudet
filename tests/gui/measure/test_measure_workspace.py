@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 
+from cloudet.data import object_storage
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
@@ -173,16 +174,14 @@ def test_visibility_is_shared_with_register(qtbot, project):
 
 
 def test_pages_reuse_saved_assignments(project, qtbot, monkeypatch):
-    from cloudet.gui import project_catalogue
-
-    read_objects = project_catalogue.CATALOGUE_RECORDS["objects"][1]
+    decode = object_storage.objects_from_payload
     reads = []
 
-    def count_read(root):
-        reads.append(root)
-        return read_objects(root)
+    def count_read(payload, folder, **options):
+        reads.append(folder)
+        return decode(payload, folder, **options)
 
-    monkeypatch.setitem(project_catalogue.CATALOGUE_RECORDS, "objects", ("Objects", count_read))
+    monkeypatch.setattr(object_storage, "objects_from_payload", count_read)
     with open_window(qtbot, project) as window:
         browser = window.register_panes.objects_tab
         saved = window.project_state.view.catalogue.objects
@@ -193,7 +192,7 @@ def test_pages_reuse_saved_assignments(project, qtbot, monkeypatch):
         browser.actions.edit("rename face", "top", "Upper side")
         window.set_workspace("measure")
 
-        assert reads == [project]
+        assert reads == [object_storage.objects_path(project).parent]
         assert page.objects is window.project_state.view.catalogue.objects
         assert page.objects.face("top").name == "Upper side"
 

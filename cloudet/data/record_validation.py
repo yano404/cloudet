@@ -180,7 +180,7 @@ def validate_settings_values(section: str, values: dict, defaults: dict) -> None
                 raise CalculationRefused(f"{location}: must be nonnegative")
 
 
-def validate_position_links(root, observations) -> None:
+def validate_position_links(root, observations, *, scans=None) -> None:
     """Ensure that position IDs on observations exist in the project's catalog."""
     from cloudet.data.scans import legacy_position_id, load_scans
 
@@ -188,7 +188,7 @@ def validate_position_links(root, observations) -> None:
     requested = {observation.position_id for observation in observations if observation.position_id}
     if not requested:
         return
-    scans = load_scans(root)
+    scans = load_scans(root) if scans is None else scans
     known = {position.id for position in scans.positions} if scans is not None else set()
     legacy_names = {observation.position for observation in observations if observation.position}
     if scans is not None:

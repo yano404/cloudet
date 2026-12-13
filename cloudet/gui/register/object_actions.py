@@ -30,9 +30,9 @@ class ObjectActions:
             objects, undo = reversible_object_edit(root, command, before_objects=snapshot)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e
-        self.window.status(f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)", workspace="register")
+        message = f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)"
         self.window.catalogue_edits.remember(op.capitalize(), root, undo)
-        self.tab.publish_object_edit(objects)
+        self.tab.publish_object_edit(objects, completed=message)
 
     def create(self) -> None:
         self.window.files.require_editable()
