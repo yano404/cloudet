@@ -1,5 +1,6 @@
 """Prepare and display scans with an optional placement for each cloud."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -80,6 +81,20 @@ class PlacedScans:
 
     def show_focus(self, content, *, preserve_scene=False):
         """Open a scene, or change visibility within the currently selected scene."""
+        self._set_focus(content, preserve_scene)
+        self.redraw()
+
+    @contextmanager
+    def replacing_focus(self):
+        """Clear the old scene only when its replacement still needs to load."""
+        self._set_focus(None, preserve_scene=False)
+        try:
+            yield
+        finally:
+            if self.content is None:
+                self.redraw()
+
+    def _set_focus(self, content, preserve_scene):
         if self.is_visible():
             self.viewport.cancel_selection()
         if not preserve_scene:
@@ -93,7 +108,6 @@ class PlacedScans:
         self.scans_shown = tuple(scan for scan in content.scans if content.own_axes or scan in placed)
         if self.viewport.scene is not None:
             self._request_clouds()
-        self.redraw()
 
     def set_overlay_lines(self, lines):
         """Display the section lines without moving the camera."""

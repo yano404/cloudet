@@ -170,12 +170,14 @@ class View3D(QWidget):
         if self.scene is not None:
             self._displayed = data.content
             self.scene.draw(data, overlays)
+            self.render()
 
     def restyle(self, data):
         """Change the actors while retaining the camera."""
         if self.scene is not None:
             self._displayed = data.content
-            self.scene.restyle(data)
+            if self.scene.restyle(data):
+                self.render()
 
     def focus_at(self, point, *, half_extent=None):
         """Fit the visible scene around an explicitly chosen feature."""
@@ -204,7 +206,7 @@ class View3D(QWidget):
         if self.scene is not None:
             self.scene.draw_overlay(lines)
             if render:
-                self.plotter.render()
+                self.render()
 
     def camera_state(self):
         """Capture the current viewpoint if the renderer is available."""

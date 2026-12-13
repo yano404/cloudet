@@ -7,7 +7,7 @@ recorded when the pairs were made.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from stat import S_ISDIR
 from pathlib import Path
 
@@ -15,7 +15,7 @@ import numpy as np
 
 __all__ = [
     "NEAR_LIMIT_MM", "Node", "ObjectsBrowser", "TreeSummary", "load_objects_browser",
-    "objects_tree", "proposal_words",
+    "objects_tree", "proposal_words", "catalogue_label_changes", "NO_PHOTOGRAMMETRY",
 ]
 
 from cloudet.core.calculation_errors import CalculationRefused
@@ -44,6 +44,9 @@ from cloudet.surfaces.level_proposals import level_proposals
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
 
+NO_PHOTOGRAMMETRY = "(no photogrammetry)"
+
+
 @dataclass
 class Node:
     label: str
@@ -69,6 +72,27 @@ class TreeSummary:
         return (f"Photogrammetry: {self.matched} of {self.points} points matched · {self.unmatched} without a "
                 f"sticker · {self.near_limit} near the limit · {self.excluded} excluded · {self.proposed} split(s) "
                 "proposed")
+
+
+def catalogue_label_changes(previous, current):
+    """Return the named rows to update when labels are the only tree changes."""
+    if len(previous) != len(current):
+        return None
+    changes = []
+    for earlier, item in zip(previous, current):
+        if replace(earlier, label=item.label, children=[]) != replace(item, children=[]):
+            return None
+        if earlier.label != item.label:
+            if not item.data or item.data[0] not in ("object", "face"):
+                return None
+            if NO_PHOTOGRAMMETRY in (earlier.label, item.label):
+                return None
+            changes.append(item)
+        children = catalogue_label_changes(earlier.children, item.children)
+        if children is None:
+            return None
+        changes.extend(children)
+    return changes
 
 
 def proposal_words(pr: dict) -> tuple[str, str]:
@@ -161,7 +185,7 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
         shown = {used[name].marker for name in f.photo if name in used}
         n.children.extend(_sticker_node(name, f.id, seen) for name in sorted(assigned_stickers.get(f.id, set()) - shown))
         if not n.children:
-            n.children = [Node("(no photogrammetry)", "", data=("face", f.id))]
+            n.children = [Node(NO_PHOTOGRAMMETRY, "", data=("face", f.id))]
         return n
 
     top = []

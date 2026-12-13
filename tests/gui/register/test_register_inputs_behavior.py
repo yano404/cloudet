@@ -74,6 +74,17 @@ def test_rename_preserves_object_id(objects_window, monkeypatch):
     assert load_objects(window.project_state.view.root).object("frame").name == "Rack"
 
 
+def test_rename_reuses_the_face_row(objects_window, qtbot):
+    """An updated caption keeps the existing tree item."""
+    face = choose_row(objects_window, "Objects", ("face", "front"))
+    objects = objects_window.register_panes.objects_tab
+
+    objects.actions.edit("rename face", "front", "Renamed")
+    wait_for_result(qtbot, lambda: objects.items["face", "front"].text(0) == "Renamed")
+
+    assert objects.items["face", "front"] is face
+
+
 def test_position_filters_fixed_scan_cones(register):
     """RG-019: Selecting a position with a fixed scan shows its inputs.
 

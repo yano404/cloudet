@@ -430,7 +430,10 @@ def measure_mark(qtbot, catalogue_project):
 def assigned_measure_mark(qtbot, measure_mark):
     window, project, point = measure_mark
     choose_menu(qtbot, window, point, Qt.RightButton, "Link Mark plane")
-    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    page = window.measure_page
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy
+                    and page.face_search.reads.wanted is None and page.faces.record_reads.wanted is None
+                    and page.placed.reads.wanted is None)
     return window, project, point
 
 

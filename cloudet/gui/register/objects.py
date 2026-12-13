@@ -35,8 +35,9 @@ from cloudet.gui.register.observation_rows import photo_sigma
 from cloudet.gui.register.reference_cone_view import ReferenceConeView, cone_location
 from cloudet.register import reference_points
 from cloudet.register.match_layout import LONG_PAIR_MM
-from cloudet.register.object_tree import proposal_words
-from cloudet.register.object_tree import ObjectDisplayRecords, load_objects_browser
+from cloudet.register.object_tree import (
+    NO_PHOTOGRAMMETRY, ObjectDisplayRecords, catalogue_label_changes, load_objects_browser, proposal_words,
+)
 from cloudet.data.registration_files import photogrammetry_placement
 
 from .object_actions import ObjectActions
@@ -227,8 +228,11 @@ class ObjectsTab:
                 self.items.clear()
             self.summary.setText("")
             return
-        self._shown_inputs = _display_inputs(request.view)
-        self._display(worker.result)
+        inputs, previous = _display_inputs(request.view), self._shown_inputs
+        only_objects = previous is not None and inputs[0].changed_records(previous[0]) == {"objects"} and all(
+            current is shown for current, shown in zip(inputs[1:], previous[1:]))
+        self._shown_inputs = inputs
+        self._display(worker.result, only_objects=only_objects)
         if self.shows_objects():
             completion = self._current_completion()
             if completion is None or completion.revision != request.revision:
@@ -257,16 +261,28 @@ class ObjectsTab:
         """Whether this tab currently owns the Register viewport."""
         return self.window.workspace == "register" and self.window.register_panes.tabs.currentWidget() is self.page
 
-    def _display(self, browser):
-        same = browser is self._loaded
+    def _display(self, browser, *, only_objects=False):
+        previous = self._loaded
         self._loaded = browser
         self.scene_actions.load(browser)
         self.objs, self.refs = browser.objects, browser.references
-        if same:
+        if browser is previous or (only_objects and self._update_labels(previous, browser)):
             if self.shows_objects():
                 self._adopt_tree_selection()
         else:
             self.fill(browser.tree, browser.summary, browser.reference_error)
+
+    def _update_labels(self, previous, browser):
+        if previous.mark_links != browser.mark_links or previous.summary != browser.summary:
+            return False
+        labels = catalogue_label_changes(previous.tree, browser.tree)
+        if labels is None or any(node.data not in self.items for node in labels):
+            return False
+        for node in labels:
+            item = self.items[node.data]
+            item.setText(0, node.label)
+            item.setToolTip(0, node.tip or node.label)
+        return True
 
     def fill(self, top, summary, reference_error) -> None:
         t = self.tree
@@ -283,7 +299,7 @@ class ObjectsTab:
                 old = proposal_words(node.proposal)[0]
                 info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
             few_points, pairing = False, None
-            if node.data and node.data[0] == "face" and node.label != "(no photogrammetry)":
+            if node.data and node.data[0] == "face" and node.label != NO_PHOTOGRAMMETRY:
                 face = self.objs.face(node.data[1])
                 count = counts.get(face.id, 0)
                 info = f"Mark planes in {count} {'scan' if count == 1 else 'scans'}" if count else "No Mark plane · click one in 3D"

@@ -211,19 +211,19 @@ class RegisterPanes:
     def on_tab(self) -> None:
         if self.window.workspace != "register" or self.window.project_state.view.root is None:
             return
-        self.clear_tab_selection()
-        page = self.tabs.currentWidget()
-        for tab in (self.objects_tab, self.scans_tab, self.solutions_tab, self.register_settings):
-            if tab.page is page:
-                tab.shown()
-                return
+        with self.window.view3d.rendering_held(), self.window.placed_view.replacing_focus():
+            self.clear_tab_selection()
+            page = self.tabs.currentWidget()
+            for tab in (self.objects_tab, self.scans_tab, self.solutions_tab, self.register_settings):
+                if tab.page is page:
+                    tab.shown()
+                    return
 
     def clear_tab_selection(self):
         """Clear selection-dependent panes when the active tab changes."""
         self.review_left_behind()
         if self.tabs.currentWidget() is not self.scans_tab.page:
             self.window.project_state.select_overlap(None)
-        self.window.placed_view.show_focus(None)
         self.set_card("")
         self.register_right.setCurrentWidget(self.summary.widget)
         self.table.set_position(None)

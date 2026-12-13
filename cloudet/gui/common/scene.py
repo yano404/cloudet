@@ -41,6 +41,7 @@ class Scene:
         self._names = {}
         self._items = {}
         self._overlays = []
+        self._actor_revision = 0
 
     def draw(self, data, overlay):
         """Replace the scene and fit its camera as requested."""
@@ -52,12 +53,12 @@ class Scene:
         self._fit_camera(data)
         self.foreground.reset_clipping()
         self.draw_overlay(overlay)
-        self.plotter.render()
 
     def restyle(self, data):
-        """Update the visible selection without moving the camera."""
+        """Report whether the actors changed without moving the camera."""
+        previous = self._actor_revision
         self._draw(data)
-        self.plotter.render()
+        return self._actor_revision != previous
 
     def update(self, data):
         """Update the actors in place while keeping the existing camera."""
@@ -78,13 +79,19 @@ class Scene:
         self._draw_strokes("line", content.lines, expected)
         for key in self._names.keys() - expected:
             if key[0] == "scan" and key[1] in content.retain_scans:
-                self._actor(self._names[key][0]).VisibilityOff()
+                actor = self._actor(self._names[key][0])
+                if actor.GetVisibility():
+                    actor.VisibilityOff()
+                    self._actor_revision += 1
             else:
                 self._remove(key)
 
     def _remove(self, key):
-        for name in self._names.pop(key, ()):
+        names = self._names.pop(key, ())
+        for name in names:
             self.foreground.remove(name)
+        if names:
+            self._actor_revision += 1
         self._items.pop(key, None)
 
     @staticmethod
@@ -98,6 +105,7 @@ class Scene:
     def _register(self, key, names, item):
         self._names[key] = names
         self._items[key] = item
+        self._actor_revision += 1
 
     def _actor(self, name):
         actor = self.foreground.actors.get(name)
@@ -136,10 +144,13 @@ class Scene:
             if (prior is not None and prior[0] is points and prior[1] == content.scan_stride
                     and np.array_equal(prior[2], transform)):
                 actor = self._actor(name)
-                if not actor.GetVisibility():
+                was_hidden = not actor.GetVisibility()
+                if was_hidden:
                     actor.VisibilityOn()
                 if prior[3:] != (colour, size, content.scan_opacity):
                     self._point_style(name, colour, size, content.scan_opacity)
+                elif not was_hidden:
+                    continue
             else:
                 self._remove(key)
                 xyz = transform_rows(transform, points[::content.scan_stride])
@@ -160,6 +171,8 @@ class Scene:
                     and (prior.points is cloud.points or np.array_equal(prior.points, cloud.points))):
                 if (prior.colour, prior.size, prior.opacity) != (cloud.colour, cloud.size, cloud.opacity):
                     self._point_style(name, cloud.colour, cloud.size, cloud.opacity)
+                else:
+                    continue
             else:
                 self._remove(key)
                 self._point_actor(name, cloud.points, cloud.colour, cloud.size,
@@ -171,7 +184,11 @@ class Scene:
         for mark in meshes:
             key = ("mesh", mark.key)
             expected.add(key)
-            if self._items.get(key) is mark:
+            prior = self._items.get(key)
+            if prior is mark or (prior is not None
+                    and (prior.name, prior.colour, prior.style, prior.opacity, prior.width, prior.front)
+                    == (mark.name, mark.colour, mark.style, mark.opacity, mark.width, mark.front)
+                    and (prior.mesh is mark.mesh or prior.mesh == mark.mesh)):
                 continue
             self._remove(key)
             name = mark.name or self._name(key)
@@ -221,10 +238,11 @@ class Scene:
         keep = (prior is not None and prior.front == point.front and prior.bare_label == point.bare_label
                 and np.array_equal(prior.position, point.position) and prior.label == point.label)
         if keep:
-            if (prior.colour, prior.size) != (point.colour, point.size):
-                self._point_style(name, point.colour, point.point_size)
-                if point.bare_label:
-                    self.actors_for("point", point.key)[-1].GetTextProperty().SetColor(*Color(point.colour).float_rgb)
+            if (prior.colour, prior.size) == (point.colour, point.size):
+                return
+            self._point_style(name, point.colour, point.point_size)
+            if point.bare_label:
+                self.actors_for("point", point.key)[-1].GetTextProperty().SetColor(*Color(point.colour).float_rgb)
         else:
             self._remove(key)
             self._point_actor(name, np.asarray(point.position, float)[None], point.colour, point.point_size,
@@ -262,8 +280,9 @@ class Scene:
             prior = self._items.get(key)
             if (prior is not None and prior.width == arrow.width
                     and np.array_equal(prior.start, arrow.start) and np.array_equal(prior.end, arrow.end)):
-                if prior.colour != arrow.colour:
-                    self._actor(name).GetProperty().SetColor(*Color(arrow.colour).float_rgb)
+                if prior.colour == arrow.colour:
+                    continue
+                self._actor(name).GetProperty().SetColor(*Color(arrow.colour).float_rgb)
             else:
                 self._remove(key)
                 mesh = ArrowMesh(start=np.asarray(arrow.start, float), direction=direction, scale=float(length),
@@ -283,10 +302,11 @@ class Scene:
             prior = self._items.get(key)
             if (prior is not None and (prior.front, prior.closed, prior.dashed) == (stroke.front, stroke.closed, stroke.dashed)
                     and np.array_equal(prior.points, stroke.points)):
-                if (prior.colour, prior.width) != (stroke.colour, stroke.width):
-                    prop = self._actor(name).GetProperty()
-                    prop.SetLineWidth(stroke.width)
-                    prop.SetColor(*Color(stroke.colour).float_rgb)
+                if (prior.colour, prior.width) == (stroke.colour, stroke.width):
+                    continue
+                prop = self._actor(name).GetProperty()
+                prop.SetLineWidth(stroke.width)
+                prop.SetColor(*Color(stroke.colour).float_rgb)
             else:
                 self._remove(key)
                 if stroke.dashed:
