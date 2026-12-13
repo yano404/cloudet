@@ -56,17 +56,33 @@ class CheckOptions:
     mode: CheckMode = CheckMode.EXACT
 
 
-def leave_one_out(root: str | Path, params: RegistrationParams, *,
-                  options: CheckOptions = CheckOptions(), name: str = ACTIVE_SOLUTION,
-                  progress: Callable[[str, float], None] | None = None,
-                  cancelled: Callable[[], bool] | None = None,
-                  completed: Callable[[int, int], None] | None = None) -> dict | None:
+def leave_one_out(
+    root: str | Path,
+    params: RegistrationParams,
+    *,
+    kinds: tuple[str, ...] = CheckOptions.kinds,
+    progress: Callable[[str, float], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+    save: bool = CheckOptions.save,
+    name: str = ACTIVE_SOLUTION,
+    workers: int = CheckOptions.workers,
+    completed: Callable[[int, int], None] | None = None,
+    mode: CheckMode = CheckOptions.mode,
+    options: CheckOptions | None = None,
+) -> dict | None:
     """Test a saved solution against its other observations.
 
     Screen mode preserves fixed-weight tests above the refit threshold. Exact
     mode refits every testable observation and re-estimates its weights. Each
     saved row records whether a refit was used. Cancellation returns None.
     ``completed(done, total)`` counts finished refits, including rows that could not be tested."""
+    if options is None:
+        options = CheckOptions(
+            kinds=kinds,
+            save=save,
+            workers=workers,
+            mode=mode,
+        )
     root = Path(root)
     cancelled = cancelled or _nothing_cancelled
     if cancelled():

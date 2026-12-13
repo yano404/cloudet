@@ -104,7 +104,22 @@ class IcpOptions:
     icp_shared_sigma_mm: float | None = None
 
 
-def pair_icp(source_xyz, target_xyz, *, options: IcpOptions = IcpOptions(), init=None) -> IcpResult:
+def pair_icp(
+    source_xyz,
+    target_xyz,
+    *,
+    max_distance_mm: float = IcpOptions.max_distance_mm,
+    normal_radius_mm: float = IcpOptions.normal_radius_mm,
+    info_voxel_mm: float = IcpOptions.info_voxel_mm,
+    sensor_sigma_mm: float = IcpOptions.sensor_sigma_mm,
+    robust_k_mm: float | None = IcpOptions.robust_k_mm,
+    init=None,
+    max_iterations: int = IcpOptions.max_iterations,
+    min_correspondences: int = IcpOptions.min_correspondences,
+    icp_block_mm: float | None = IcpOptions.icp_block_mm,
+    icp_shared_sigma_mm: float | None = IcpOptions.icp_shared_sigma_mm,
+    options: IcpOptions | None = None,
+) -> IcpResult:
     """Align a scan pair by point-to-plane ICP and estimate its information.
 
     Normals are estimated on the target. The distance limit selects
@@ -113,6 +128,18 @@ def pair_icp(source_xyz, target_xyz, *, options: IcpOptions = IcpOptions(), init
     information voxel. The optional block and overlap widths model correlated
     surface errors for the fit's information matrix.
     """
+    if options is None:
+        options = IcpOptions(
+            max_distance_mm=max_distance_mm,
+            normal_radius_mm=normal_radius_mm,
+            info_voxel_mm=info_voxel_mm,
+            sensor_sigma_mm=sensor_sigma_mm,
+            robust_k_mm=robust_k_mm,
+            max_iterations=max_iterations,
+            min_correspondences=min_correspondences,
+            icp_block_mm=icp_block_mm,
+            icp_shared_sigma_mm=icp_shared_sigma_mm,
+        )
     open3d = _overlap_engine()
 
     src = np.asarray(source_xyz, dtype=np.float64).reshape(-1, 3)

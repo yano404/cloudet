@@ -162,14 +162,36 @@ class MarkerDotOptions:
     seed: int = 0
 
 
-def marker_dot(points: np.ndarray, circle: Circle, *, up: np.ndarray,
-               options: MarkerDotOptions = MarkerDotOptions()) -> dict:
+def marker_dot(
+    points: np.ndarray,
+    circle: Circle,
+    *,
+    up: np.ndarray,
+    ring: tuple[float, float] = MarkerDotOptions.ring,
+    dot_radius_mm: float = MarkerDotOptions.dot_radius_mm,
+    slab_mm: float = MarkerDotOptions.slab_mm,
+    min_ring: int = MarkerDotOptions.min_ring,
+    min_dot: int = MarkerDotOptions.min_dot,
+    n_bootstrap: int = MarkerDotOptions.n_bootstrap,
+    seed: int = MarkerDotOptions.seed,
+    options: MarkerDotOptions | None = None,
+) -> dict:
     """Measure the silver dot relative to a plane fitted to its surrounding ring.
 
     The local face can tilt relative to the group's plane. The marker point
     is ``face_xyz + height_mm * normal``. Missing measurements retain their
     diagnostic reason and any ring or dot samples already counted.
     """
+    if options is None:
+        options = MarkerDotOptions(
+            ring=ring,
+            dot_radius_mm=dot_radius_mm,
+            slab_mm=slab_mm,
+            min_ring=min_ring,
+            min_dot=min_dot,
+            n_bootstrap=n_bootstrap,
+            seed=seed,
+        )
     pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     out = {
         "face_xyz": None, "normal": None, "height_mm": None, "n_dot": 0, "height_sigma_mm": None,

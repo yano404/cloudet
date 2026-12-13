@@ -38,6 +38,19 @@ def test_residual_uv_map_bin_size_mm():
     assert uv["bin_size_mm"] == 2.0
 
 
+def test_map_keywords_preserve_the_grid_and_axes():
+    points, plane = _clean_plane_patch(n_pts=1200)
+    frame = ResidualMapFrame(np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), np.zeros(3))
+    by_keywords = residual_uv_map(
+        points, plane, None, 24, return_points=True,
+        u_axis=frame.u_axis, v_axis=frame.v_axis, center=frame.center,
+    )
+    by_options = residual_uv_map(points, plane, options=ResidualMapOptions(bins=24, return_points=True), frame=frame)
+
+    for name in ("mean", "counts", "u", "v"):
+        np.testing.assert_array_equal(by_keywords[name], by_options[name])
+
+
 def test_residual_uv_map_aligns_rotated_rectangle():
     """A 45°-rotated rectangle should become axis-aligned in u–v."""
     rng = np.random.default_rng(0)

@@ -15,10 +15,12 @@ Shared types, I/O, and spatial indexing used across all subsystems.
 
 ```python
 from cloudet.core import fit_plane_lsq, read_ply_xyz, robust_fit_plane
-from cloudet.core.plane import PlaneFitOptions
 
 points = read_ply_xyz("scan.ply")
 plane = fit_plane_lsq(points)
-result = robust_fit_plane(points, options=PlaneFitOptions(threshold=0.5))
+result = robust_fit_plane(points, threshold=0.5)
 residuals = result.plane.signed_distances(points)
 ```
+
+Use `options=PlaneFitOptions(...)` when sharing fit criteria across calls.
+Import `PlaneFitOptions` from `cloudet.core.plane`.

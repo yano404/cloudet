@@ -245,9 +245,15 @@ def residual_uv_map(
     points: np.ndarray,
     plane: Plane,
     mask: np.ndarray | None = None,
+    bins: int | tuple[int, int] | None = ResidualMapOptions.bins,
     *,
-    options: ResidualMapOptions = ResidualMapOptions(),
+    bin_size_mm: float | None = ResidualMapOptions.bin_size_mm,
+    return_points: bool = ResidualMapOptions.return_points,
     compute_backend: str = "auto",
+    u_axis: np.ndarray | None = None,
+    v_axis: np.ndarray | None = None,
+    center: np.ndarray | None = None,
+    options: ResidualMapOptions | None = None,
     frame: ResidualMapFrame | None = None,
 ) -> dict:
     """Bin signed residuals in a frame aligned to the patch's minimum-area rectangle.
@@ -257,10 +263,17 @@ def residual_uv_map(
     means, counts, signed residuals and the frame and bounds in u, v, n.
     Set ``options.return_points`` to include each point's in-plane coordinates.
     """
+    if options is None:
+        options = ResidualMapOptions(
+            bins=bins,
+            bin_size_mm=bin_size_mm,
+            return_points=return_points,
+        )
+    if frame is not None:
+        u_axis, v_axis, center = frame.u_axis, frame.v_axis, frame.center
     pts = np.asarray(points if mask is None else points[mask], dtype=np.float64)
     ctx = get_context(compute_backend, n_points=len(pts))
-    axes = (None, None, None) if frame is None else (frame.u_axis, frame.v_axis, frame.center)
-    u, v, center, uu, vv = _map_coordinates(pts, plane, *axes)
+    u, v, center, uu, vv = _map_coordinates(pts, plane, u_axis, v_axis, center)
     normal = np.asarray(plane.normal, dtype=np.float64)
     nn = (pts - center) @ normal
     grid, nu, nv = _map_grid(uu, vv, options.bins, options.bin_size_mm)

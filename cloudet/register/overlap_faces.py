@@ -142,7 +142,19 @@ class OverlapFaceOptions:
     cylinder_deg: float = CYLINDER_DEG
 
 
-def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, options: OverlapFaceOptions = OverlapFaceOptions()) -> FacesFound:
+def overlap_faces(
+    src_xyz,
+    tgt_xyz,
+    icp_transform,
+    *,
+    overlap_mm: float = OverlapFaceOptions.overlap_mm,
+    cell_mm: float = OverlapFaceOptions.cell_mm,
+    max_deg: float = OverlapFaceOptions.max_deg,
+    grow_deg: float = OverlapFaceOptions.grow_deg,
+    plane_deg: float = OverlapFaceOptions.plane_deg,
+    cylinder_deg: float = OverlapFaceOptions.cylinder_deg,
+    options: OverlapFaceOptions | None = None,
+) -> FacesFound:
     """The ICP's points of the overlap (the target's frame) and their faces, most points first.
 
     The planar cells (each scan's points of the 10 mm cell alone planar, the two scans' planes within ``max_deg``)
@@ -151,6 +163,15 @@ def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, options: OverlapFaceOption
     ``plane_deg`` about their mean → a plane; they all lie within ``cylinder_deg`` of one plane (⟂ one axis) → a
     cylinder (its axis and radius fitted to its points: :func:`cloudet.core.cylinder.refine_cylinder_geometric`);
     else a curved surface whose shape is not told."""
+    if options is None:
+        options = OverlapFaceOptions(
+            overlap_mm=overlap_mm,
+            cell_mm=cell_mm,
+            max_deg=max_deg,
+            grow_deg=grow_deg,
+            plane_deg=plane_deg,
+            cylinder_deg=cylinder_deg,
+        )
     pts, _n, r, n_corr = icp_points(src_xyz, tgt_xyz, icp_transform, overlap_mm=options.overlap_mm)
     labels = np.full(len(pts), -1, int)
     rms = float(np.sqrt(np.mean(r ** 2))) * 1e3 if len(r) else None

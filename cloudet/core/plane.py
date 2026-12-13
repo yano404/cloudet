@@ -97,12 +97,18 @@ class PlaneFitOptions:
 
 def robust_fit_plane(
     points: np.ndarray,
-    *,
-    options: PlaneFitOptions = PlaneFitOptions(),
+    threshold: float | None = PlaneFitOptions.threshold,
+    sigma_factor: float = PlaneFitOptions.sigma_factor,
+    max_iterations: int = PlaneFitOptions.max_iterations,
     init: Plane | None = None,
+    min_inlier_fraction: float = PlaneFitOptions.min_inlier_fraction,
+    *,
     compute_backend: str = "auto",
     device_points: DevicePoints | None = None,
     fit_mask: np.ndarray | None = None,
+    max_fit_points: int | None = PlaneFitOptions.max_fit_points,
+    seed: int = PlaneFitOptions.seed,
+    options: PlaneFitOptions | None = None,
 ) -> FitResult:
     """Iterative reweighted plane fit: LSQ -> reselect -> refit.
 
@@ -115,7 +121,17 @@ def robust_fit_plane(
     When the masked (or full) input exceeds ``max_fit_points``, the
     iterative refit runs on a seeded subsample and applies the final
     threshold once on the full input for the returned inlier mask.
+    A supplied ``options`` sets the fit criteria as a group.
     """
+    if options is None:
+        options = PlaneFitOptions(
+            threshold=threshold,
+            sigma_factor=sigma_factor,
+            max_iterations=max_iterations,
+            min_inlier_fraction=min_inlier_fraction,
+            max_fit_points=max_fit_points,
+            seed=seed,
+        )
     points = np.asarray(points, dtype=np.float64)
     n = len(points)
     if n < 3:

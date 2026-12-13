@@ -330,12 +330,15 @@ def rim_check_warnings(c: Mapping, *, centre_warning_mm: float = DETECT_DISAGREE
     return out
 
 
-def measure_marker_point(c: Mapping, plane_points: np.ndarray, options: MarkerDotOptions = MarkerDotOptions()) -> dict:
+def measure_marker_point(c: Mapping, plane_points: np.ndarray, *, options: MarkerDotOptions | None = None,
+                         **settings) -> dict:
     """The ``dot`` record of a saved circle measured on its plane's points.
 
     The circle's fit is kept as it is; the local face's normal is turned to
     the side of :func:`height_normal`. Options control sampling around the dot.
     """
+    if options is None:
+        options = MarkerDotOptions(**settings)
     return marker_dot(plane_points, circle_from_json(dict(c)), up=np.asarray(height_normal(c)), options=options)
 
 

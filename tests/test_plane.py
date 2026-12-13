@@ -7,6 +7,7 @@ point noise sigma = 0.03 mm, patch sizes of order 100 mm.
 import numpy as np
 import pytest
 
+from cloudet.core import robust_fit_plane
 from cloudet.core.plane import (
     PlaneFitOptions,
     Plane,
@@ -15,10 +16,19 @@ from cloudet.core.plane import (
     mad_sigma,
     ransac_plane,
     residual_stats,
-    robust_fit_plane,
 )
 
 SIGMA = 0.03  # mm, simulated measurement noise
+
+
+def test_fit_threshold_keyword_matches_options():
+    points, _ = make_plane_points(np.random.default_rng(5), n=600)
+
+    by_keyword = robust_fit_plane(points, threshold=0.12)
+    by_options = robust_fit_plane(points, options=PlaneFitOptions(threshold=0.12))
+
+    assert by_keyword.threshold == by_options.threshold == 0.12
+    np.testing.assert_array_equal(by_keyword.plane.as_array(), by_options.plane.as_array())
 
 
 @pytest.mark.parametrize("steps", [np.zeros(6), np.arange(6)])
