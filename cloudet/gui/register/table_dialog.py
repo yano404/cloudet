@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.data import photo_edits, photogrammetry
-from cloudet.data.markers import ChangedMeanwhile
 from cloudet.data.reference_tables import import_table
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
@@ -220,30 +219,21 @@ class TableDialog(QDialog):
     # ------------------------------------------------------------------ state
 
     def load(self) -> None:
-        """Both files read again (what Save compares with)."""
-        root = self.inputs.root
-        while True:  # the points and the fingerprint of one version of the file (another writer between: again)
-            digest = photo_edits.photogrammetry_digest(root)
-            self.photo_base = photogrammetry.load_photogrammetry(root)
-            if photo_edits.photogrammetry_digest(root) == digest:
-                break
-        self.photo_digest = digest
-        self.photo_loaded = photo_edits.point_rows(self.photo_base)
-        self.state = reference_points.load_reference_points(root)
+        """Populate the edit tables from the window's saved records."""
+        self._adopt_photo()
+        self.state = self.inputs.saved_references()
         self.world = self.state.references
         self.cones_loaded = reference_points.reference_observation_rows(self.state.references)
-        self.photo.set_rows(self.photo_loaded)
         self.cones.set_rows(self.cones_loaded)
         self._fill_world()
         self.recheck()
 
-    def _reload_photo(self) -> None:
-        """The photogrammetry tab from the file as it is now (after its save), the other tabs as they are."""
-        self.photo_digest = photo_edits.photogrammetry_digest(self.inputs.root)
-        self.photo_base = photogrammetry.load_photogrammetry(self.inputs.root)
+    def _adopt_photo(self):
+        catalogue = self.inputs.window.project_state.view.catalogue
+        self.photo_digest = catalogue.photo_digest
+        self.photo_base = catalogue.photo
         self.photo_loaded = photo_edits.point_rows(self.photo_base)
         self.photo.set_rows(self.photo_loaded)
-        self.recheck()
 
     def _fill_world(self) -> None:
         rows = reference_points.world_rows(self.world)
@@ -384,10 +374,8 @@ class TableDialog(QDialog):
                 said.append(self.inputs.save_cones(self.state, self.world, self.cones.rows(), self.cones_parsed))
             except UserError as e:
                 if said:  # the photogrammetry is saved: its tab now shows the file as written
-                    if isinstance(e.__cause__, ChangedMeanwhile):
-                        self.load()  # the cones changed meanwhile: read again (the edit is made again)
-                    else:  # the probe values typed are kept in their tab, to save again
-                        self._reload_photo()
+                    self._adopt_photo()
+                    self.recheck()
                     raise UserError(f"{said[0]}; probe values not saved: {e}") from e
                 raise
         self.inputs.window.status("; ".join(said), workspace="register")

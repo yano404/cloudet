@@ -11,8 +11,6 @@ from PySide6.QtWidgets import QAbstractItemView, QGridLayout, QLabel, QPushButto
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.gui.register.observation_rows import sticker_pairs
 from cloudet.gui.register.overlap_rows import overlap_rows
-from cloudet.data.markers import load_markers
-from cloudet.data.photo_matches import load_matches
 from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
@@ -119,17 +117,15 @@ class Positions:
         for button in self.position_buttons:
             button.setEnabled(not self.window.files.read_only)
 
-        root = self.window.project_state.view.root
+        view = self.window.project_state.view
+        root, scans = view.root, view.scans
         files = self.window.files
-        scans = self.window.project_state.view.scans
         self.edges = files.read_for_view("Overlaps", lambda: load_edges_for_browser(root, scans))
         self.exclusions = files.read_for_view("excluded_edges.json", lambda: load_edge_exclusions(root), default=[])
         self.rows = overlap_rows(self.edges, self.window.project_state.view.settings.registration, self.exclusions,
                                  self.window.project_state.view.registration, positions=scans.position_representatives())
         self.by_pair = {frozenset(row.pair): row for row in self.rows}
-        markers = files.read_for_view("markers.json", lambda: load_markers(root))
-        matches = files.read_for_view("photogrammetry_matches.json", lambda: load_matches(root))
-        self.membership = PositionMembership.from_observations(scans, markers, matches)
+        self.membership = PositionMembership.from_observations(scans, view.catalogue.markers, view.catalogue.matches)
         self.window.position_visibility.load(root)
         self._describe()
         if not self.index.fill(self.window.project_state.view.scans, self.membership, self.rows, self.window.files.read_only,

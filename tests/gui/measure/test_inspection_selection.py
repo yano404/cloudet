@@ -245,8 +245,9 @@ def test_undo_follows_cross_workspace_order(findings, qtbot):
     assert load_objects(root).face("right").name == "Right side"
 
     window.edit_history.action.trigger()
-    wait_for_result(qtbot, lambda: page.catalogue.objects.wanted is None and page.catalogue.attachments.wanted is None
-                    and page.faces.record_reads.wanted is None and not window.job_queue.sequence.busy)
+    wait_for_result(qtbot, lambda: page.objects.face("right").name == "Right"
+                    and page.faces.record is not None and page.faces.record.is_current
+                    and not window.job_queue.active and not window.job_queue.sequence.busy)
     assert load_objects(root).face("right").name == "Right"
 
 

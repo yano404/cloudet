@@ -40,24 +40,33 @@ class Inputs:
     def scan_ids(self) -> list[str]:
         return known_scan_ids(self.window.project_state.view.scans)
 
+    def saved_references(self):
+        """Use the shared records and the version used by the write guard."""
+        catalogue = self.window.project_state.view.catalogue
+        if catalogue.references is None:
+            raise UserError(catalogue.reference_error or "The saved reference points are unavailable.")
+        return catalogue.references
+
     # ------------------------------------------------------------------ observation table
 
     def edit_table(self, kind: str = "cones", key: tuple | None = None) -> None:
         self.window.files.require_editable()
-        self.window.files.refresh_from_disk()
         dlg = TableDialog(self.window, self, kind)
         if key is not None:
             dlg.select(key)
         self.window.dialogs.run(dlg)
-        self.window.files.inputs_changed()
 
     def save_points(self, base, rows, points, *, based_on: str) -> str:
         self.window.files.require_editable()
         pts, edits = photo_edits.apply_photo_rows(base, rows, points)
         try:
-            path = photo_edits.save_point_table(self.root, pts, edits, based_on=based_on)
+            with files.project_writer(self.root):
+                path = photo_edits.save_point_table(self.root, pts, edits, based_on=based_on)
+                digest = photo_edits.photogrammetry_digest(self.root)
         except (OSError, ValueError) as e:
             raise UserError(f"photogrammetry not saved: {e}") from e
+        self.window.project_state.revise_catalogue(photo=pts, photo_digest=digest)
+        self.window.files.inputs_changed()
         return (f"photogrammetry saved: {len(pts.points)} points, {len(edits)} change(s) in {path.parent.name}/"
                 f"{path.name}" + self._match_note())
 
@@ -69,6 +78,7 @@ class Inputs:
             mpath, rpath = reference_points.save_reference_points(self.root, new, based_on=state.based_on)
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
+        self.window.files.inputs_changed(records=("markers",))
         return f"reference points saved: {mpath.name} (the observations) and {rpath.parent.name}/{rpath.name}"
 
     def _match_note(self) -> str:
@@ -92,7 +102,6 @@ class Inputs:
 
     def import_polyworks(self, paths) -> None:
         self.window.files.require_editable()
-        self.window.files.refresh_from_disk()
         try:
             preview = preview_polyworks(self.root, paths)
             dlg = PolyWorksDialog(self.window, preview.proposals, preview.scans)
@@ -101,7 +110,7 @@ class Inputs:
             save_polyworks_import(self.root, preview, dlg.mappings(), dlg.plan.observations)
         except (OSError, ValueError) as error:
             raise UserError(str(error)) from error
-        self.window.files.inputs_changed()
+        self.window.files.inputs_changed(records=("markers",))
         self.window.status(f"Imported {len(dlg.plan.observations)} PolyWorks cone observations" +
                         (f" · {' '.join(dlg.plan.notices)}" if dlg.plan.notices else ""), workspace="register")
 
@@ -109,8 +118,7 @@ class Inputs:
         """Import an observation file: what it holds said first; probe values replace those of the same scan and ID (the
         others kept), world positions are set (used as none); rows with an error are not taken (said, line by line)."""
         self.window.files.require_editable()
-        self.window.files.refresh_from_disk()
-        st = reference_points.load_reference_points(self.root)
+        st = self.saved_references()
         scans = self.scan_ids()
         rows, per_scan = reference_points.parse_rows(text, source="file")
         for r in rows:
@@ -145,7 +153,7 @@ class Inputs:
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
         self.window.status(f"reference points imported from {name} into {mpath.name}", workspace="register")
-        self.window.files.inputs_changed()
+        self.window.files.inputs_changed(records=("markers",))
 
 
     def read_photogrammetry(self) -> None:
@@ -161,7 +169,6 @@ class Inputs:
         self.window.files.require_editable()
         path = Path(path)
         self.window.status_now(f"Reading photogrammetry from {path.name} …", workspace="register")
-        self.window.files.refresh_from_disk(precheck=False)
         params = self.params()
         try:
             with files.capture_reads() as records:
@@ -170,12 +177,10 @@ class Inputs:
             raise UserError(f"{path.name} not read: {e}") from e
         lines = describe_photogrammetry(points, units=params.photogrammetry_units,
                              default_sigma_mm=params.photogrammetry_sigma_mm)
-        based_on = photo_edits.photogrammetry_digest(self.root)
-        try:
-            old = photogrammetry.load_photogrammetry(self.root)
-            was = f", replacing its {len(old.points)} points" if old is not None else ""
-        except (OSError, ValueError) as e:
-            was = f", replacing a file that cannot be read ({e})"
+        catalogue = self.window.project_state.view.catalogue
+        based_on = catalogue.photo_digest
+        old = catalogue.photo
+        was = f", replacing its {len(old.points)} points" if old is not None else ""
         edits = load_point_edits_safe(self.root)
         head = (f"{path.name}: {lines[0]}. Saved to registration/photogrammetry.json{was}"
                 + (f"; its {len(edits)} hand edit(s) recorded go with it" if edits else "") + ".")
@@ -186,7 +191,10 @@ class Inputs:
         with files.project_writer(self.root):
             if photo_edits.photogrammetry_digest(self.root) != based_on:
                 raise UserError("registration/photogrammetry.json changed during confirmation. Read file… again.")
-            out = photogrammetry.save_photogrammetry(self.root, photogrammetry.PhotoSet(points), inputs=record_inputs(self.root, records))
+            photos = photogrammetry.PhotoSet(points)
+            out = photogrammetry.save_photogrammetry(self.root, photos, inputs=record_inputs(self.root, records))
+            digest = photo_edits.photogrammetry_digest(self.root)
+        self.window.project_state.revise_catalogue(photo=photos, photo_digest=digest)
         self.window.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
                         + self._match_note(), workspace="register")
         self.window.files.inputs_changed()

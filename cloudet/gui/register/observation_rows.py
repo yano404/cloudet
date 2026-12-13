@@ -15,7 +15,7 @@ from cloudet.data.observation_ownership import ObservationExclusion, observation
 from cloudet.data.scans import load_scans
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.adjustment_inputs import edge_acceptance
-from cloudet.data.photo_exclusions import excluded_photo_points
+from cloudet.data.photo_exclusions import excluded_photo_points, excluded_points_by_object, photo_objects_from_assignments
 
 __all__ = ["ObservationViewRow", "load_observation_rows", "overlap_observation_label", "short_scan", "TEST_NOTE"]
 
@@ -89,7 +89,7 @@ def sticker_pairs(matches):
     return {pair.marker: pair for pair in matches.used_pairs()} if matches is not None else {}
 
 
-def load_observation_rows(root: str | Path, params, doc: dict | None, *, scans=None, read=None) -> list[ObservationViewRow]:
+def load_observation_rows(root: str | Path, params, doc: dict | None, *, scans=None, read=None, catalogue=None) -> list[ObservationViewRow]:
     """Every observation of the project's inputs as a row; ``doc``: the adjustment whose residuals and tests are
     shown (None: before adjusting, those columns empty)."""
     root = Path(root)
@@ -105,15 +105,22 @@ def load_observation_rows(root: str | Path, params, doc: dict | None, *, scans=N
             return read(record, lambda: load(root), default=default)
         return load(root)
 
-    markers = read_input("markers.json", load_markers)
-    matches = read_input("photogrammetry_matches.json", load_matches)
-    points = read_input("photogrammetry.json", load_photogrammetry)
+    if catalogue is None:
+        markers = read_input("markers.json", load_markers)
+        matches = read_input("photogrammetry_matches.json", load_matches)
+        points = read_input("photogrammetry.json", load_photogrammetry)
+    else:
+        markers, matches, points = catalogue.markers, catalogue.matches, catalogue.photo
     excluded = read_input("excluded_edges.json", load_edge_exclusions, [])
     photo_exclusions = {}
     if params.photogrammetry_exclude:
-        photo_exclusions = read_input(
-            "Photogrammetry exclusions", lambda folder: excluded_photo_points(folder, params.photogrammetry_exclude), {}
-        )
+        if catalogue is None:
+            photo_exclusions = read_input(
+                "Photogrammetry exclusions", lambda folder: excluded_photo_points(folder, params.photogrammetry_exclude), {}
+            )
+        else:
+            objects = photo_objects_from_assignments(catalogue.objects)
+            photo_exclusions = excluded_points_by_object(objects, params.photogrammetry_exclude)
     rows, seen = _marker_rows(params, doc, scans, positions, position_ids, markers, sticker_pairs(matches))
     rows.extend(_photo_rows(params, doc, seen, position_ids, points, matches, photo_exclusions))
     rows.extend(_overlap_rows(root, params, doc, scans, positions, position_ids, excluded))

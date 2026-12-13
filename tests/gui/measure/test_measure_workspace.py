@@ -1,6 +1,5 @@
 """Measure's Browser and its use of the shared window."""
 
-from threading import Event
 
 import numpy as np
 import pytest
@@ -84,8 +83,7 @@ def test_move_uses_chosen_face_id(qtbot, colliding_face_names, monkeypatch, face
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
         measure = window.measure_page
-        wait_for_result(qtbot, lambda: ("face", "loose_end") in measure.browser.items
-                        and measure.catalogue.objects.worker is None)
+        wait_for_result(qtbot, lambda: ("face", "loose_end") in measure.browser.items)
         measure.browser.tree.setCurrentItem(measure.browser.items["photogrammetry", "top"])
 
         def choose(dialog):
@@ -174,30 +172,30 @@ def test_visibility_is_shared_with_register(qtbot, project):
 
 
 
-def test_leaving_discards_an_object_listing(project, qtbot, monkeypatch):
-    from cloudet.data.object_storage import load_object_listing
-    from cloudet.gui.measure import catalogue_loading
+def test_pages_reuse_saved_assignments(project, qtbot, monkeypatch):
+    from cloudet.gui import project_catalogue
 
-    started, release = Event(), Event()
+    read_objects = project_catalogue.CATALOGUE_RECORDS["objects"][1]
+    reads = []
 
-    def paused_read(root):
-        objects = load_object_listing(root)
-        started.set()
-        assert release.wait(timeout=10)
-        return objects
+    def count_read(root):
+        reads.append(root)
+        return read_objects(root)
 
-    monkeypatch.setattr(catalogue_loading, "load_object_listing", paused_read)
+    monkeypatch.setitem(project_catalogue.CATALOGUE_RECORDS, "objects", ("Objects", count_read))
     with open_window(qtbot, project) as window:
-        try:
-            window.set_workspace("measure")
-            qtbot.waitUntil(started.is_set)
-            window.set_workspace("register")
-        finally:
-            release.set()
+        browser = window.register_panes.objects_tab
+        saved = window.project_state.view.catalogue.objects
+        window.set_workspace("measure")
         page = window.measure_page
-        qtbot.waitUntil(lambda: page.catalogue.objects.worker is None)
+        assert page.objects is saved
+        window.set_workspace("register")
+        browser.actions.edit("rename face", "top", "Upper side")
+        window.set_workspace("measure")
 
-        assert ("face", "top") not in page.browser.items
+        assert reads == [project]
+        assert page.objects is window.project_state.view.catalogue.objects
+        assert page.objects.face("top").name == "Upper side"
 
 
 def test_unreadable_pick_keeps_notice(project, qtbot):
@@ -205,73 +203,40 @@ def test_unreadable_pick_keeps_notice(project, qtbot):
     from cloudet.data.object_storage import objects_path
 
     pick, = objects_path(project).parent.joinpath("picks").glob("*.npy")
+    np.save(pick, np.arange(10, 16, dtype=np.int64))
     with open_window(qtbot, project) as window:
-        # Corrupt the region after the Register Browser has finished reading it.
-        np.save(pick, np.arange(10, 16, dtype=np.int64))
         window.set_workspace("measure")
         browser = window.measure_page.browser
-        qtbot.waitUntil(browser.notice.isVisible)
 
         assert browser.notice.text() == (
             f"Could not read objects: face top: the pick's region picks/{pick.name}"
             " is not the one objects.json was written with")
 
 
-def test_return_rechecks_attachments(project, qtbot, monkeypatch):
-    """A return to measure checks attachments again."""
-    from cloudet.gui.measure import catalogue_loading
+def test_reopening_checks_saved_picks(project, qtbot):
+    """Opening again validates the region files once for all workspaces."""
+    from cloudet.data.object_storage import objects_path
 
-    validate = catalogue_loading.validate_object_attachments
-    started, release = Event(), Event()
-    calls = []
-
-    def validate_after_switch(root, *, cancelled):
-        calls.append(root)
-        if len(calls) == 1:
-            started.set()
-            assert release.wait(timeout=10)
-        validate(root, cancelled=cancelled)
-
-    monkeypatch.setattr(catalogue_loading, "validate_object_attachments", validate_after_switch)
+    pick, = objects_path(project).parent.joinpath("picks").glob("*.npy")
     with open_window(qtbot, project) as window:
-        try:
-            window.set_workspace("measure")
-            qtbot.waitUntil(started.is_set)
-            window.set_workspace("register")
-            window.set_workspace("measure")
-        finally:
-            release.set()
-        qtbot.waitUntil(lambda: len(calls) == 2)
-
-
-def test_refresh_blocks_moving_old_rows(measuring, project, qtbot, monkeypatch):
-    """Old face rows cannot move points during refresh."""
-    from cloudet.gui.measure import catalogue_loading
-
-    window = measuring
-    page = window.measure_page
-    page.browser.tree.setCurrentItem(page.browser.items["photogrammetry", "top"])
-    window.set_workspace("register")
-    window.register_panes.objects_tab.actions.edit("move photo", "P1", "side")
-    read_objects = catalogue_loading.load_object_listing
-    started, release = Event(), Event()
-
-    def paused_read(root):
-        started.set()
-        assert release.wait(timeout=10)
-        return read_objects(root)
-
-    monkeypatch.setattr(catalogue_loading, "load_object_listing", paused_read)
-    try:
         window.set_workspace("measure")
-        qtbot.waitUntil(started.is_set)
-        tree_command(page.browser.tree, page.browser.items["photogrammetry", "top"], "Move points to…")
-        assert "object list is being read again" in window.status_message(workspace="measure")
-        assert load_objects(project).face("side").photo == ("P1",)
-        assert load_objects(project).face("base").photo == ()
-    finally:
-        release.set()
+        assert not window.measure_page.browser.notice.isVisible()
 
+    np.save(pick, np.arange(10, 16, dtype=np.int64))
+    with open_window(qtbot, project) as window:
+        window.set_workspace("measure")
+        assert window.measure_page.browser.notice.isVisible()
+
+
+def test_old_display_cannot_save_assignment(measuring, project):
+    """A version guard still protects assignments if the file changes."""
+    page = measuring.measure_page
+    current = load_objects(project)
+    current.rename_face("top", "Elsewhere")
+    save_objects(project, current)
+
+    with pytest.raises(ValueError, match="changed"):
+        page.catalogue.require_version()
 
 
 def test_empty_measure_explains_what_to_add(tmp_path, qtbot):

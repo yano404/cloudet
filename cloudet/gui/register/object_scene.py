@@ -43,7 +43,7 @@ def link_counts(links):
 
 
 def catalogue_scene(browser, scans, selection, photos, *, on_pick, on_context, on_region, fit, on_escape=None,
-                    photo_frame=False):
+                    photo_frame=False, guides=None):
     """Compose the shared outlines, photo markers and targets for catalogue actions."""
     objects = browser.objects
     visible = set(scans)
@@ -54,7 +54,7 @@ def catalogue_scene(browser, scans, selection, photos, *, on_pick, on_context, o
         coordinates = browser.pairing.photo
     strokes, meshes, targets = [], [], []
     polygons = defaultdict(list)
-    for guide in browser.guides:
+    for guide in browser.guides if guides is None else guides:
         if guide.scan in visible:
             polygons[browser.mark_links.get(guide.key)].append(guide)
     colours = tuple(owner.id for owner in objects.objects)

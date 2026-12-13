@@ -26,7 +26,7 @@ pytestmark = pytest.mark.rendering
 
 
 @pytest.fixture
-def catalogue(qtbot, objects_root):
+def catalogue_project(objects_root):
     project = objects_root
     registration = transforms_path(project)
     document = load_payload(registration, TRANSFORMS)
@@ -45,7 +45,12 @@ def catalogue(qtbot, objects_root):
     sticker = Observation("a", "S1", (110., 120., 30.), kind="sticker", plane_id=0, circle_index=0)
     save_markers(project, MarkerSet([*markers.observations, sticker], sigma_mm=markers.sigma_mm))
     save_matches(project, MatchResult(identity, [MatchPair("P1", "S1")], 2.))
-    with open_window(qtbot, project) as window:
+    return project
+
+
+@pytest.fixture
+def catalogue(qtbot, catalogue_project):
+    with open_window(qtbot, catalogue_project) as window:
         tab(window.register_panes.tabs, "Objects")
         objects = window.register_panes.objects_tab
         wait_for_result(qtbot, lambda: objects.reads.worker is None and objects.scene_actions.browser is not None
@@ -393,12 +398,11 @@ def test_blank_face_name_disables_create(qtbot, catalogue, monkeypatch):
 
 
 @pytest.fixture
-def measure_mark(qtbot, catalogue):
+def measure_mark(qtbot, catalogue_project):
     from cloudet.data.registration_files import covariance_path
     from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 
-    window, _ = catalogue
-    project = window.project_state.view.root
+    project = catalogue_project
     path = transforms_path(project)
     document = load_payload(path, TRANSFORMS)
     document["adjustment_id"] = "placed"
@@ -406,20 +410,20 @@ def measure_mark(qtbot, catalogue):
     store_payload(path, TRANSFORMS, document, root=project)
     np.savez(covariance_path(project), covariance=np.eye(6) * .01, origin=np.zeros(3),
              scan_ids=np.array(["b"]), scan_columns=np.array([0]), adjustment_id="placed")
-    window.files.reload_registration()
-    window.set_workspace("measure")
-    page = window.measure_page
-    wait_for_result(qtbot, lambda: ("face", "front") in page.browser.items
-                    and any(guide.key == ("a", 1) for guide in page.face_search.guides.marks), timeout=5_000)
-    page.browser.choose_face("front")
-    key = SceneItem(SceneItemKind.MARK_PLANE, "a", 1)
-    wait_for_result(qtbot, lambda: page.placed.content is not None
-                    and any(target.key == key for target in page.placed.content.targets)
-                    and page.placed.reads.wanted is None, timeout=5_000)
-    plotter = window.view3d.plotter
-    plotter.camera_position = [(85., 114., 550.), (85., 114., 30.), (0., 1., 0.)]
-    plotter.reset_camera_clipping_range()
-    return window, project, (47., 90., 30.)
+    with open_window(qtbot, project) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        wait_for_result(qtbot, lambda: ("face", "front") in page.browser.items
+                        and any(guide.key == ("a", 1) for guide in page.face_search.guides.marks), timeout=5_000)
+        page.browser.choose_face("front")
+        key = SceneItem(SceneItemKind.MARK_PLANE, "a", 1)
+        wait_for_result(qtbot, lambda: page.placed.content is not None
+                        and any(target.key == key for target in page.placed.content.targets)
+                        and page.placed.reads.wanted is None, timeout=5_000)
+        plotter = window.view3d.plotter
+        plotter.camera_position = [(85., 114., 550.), (85., 114., 30.), (0., 1., 0.)]
+        plotter.reset_camera_clipping_range()
+        yield window, project, (47., 90., 30.)
 
 
 @pytest.fixture
@@ -449,18 +453,22 @@ def test_measure_menu_unlinks_mark_plane(qtbot, assigned_measure_mark):
 
 
 @pytest.mark.parametrize("workspace", ["register", "measure"])
-def test_stale_menu_refuses_changed_plane(qtbot, measure_mark, workspace):
+def test_stale_menu_refuses_changed_plane(qtbot, request, workspace):
     """An open assignment menu rejects a changed mark plane."""
     from cloudet.core.plyio import read_ply_xyz
     from cloudet.mark.plane_model import ProjectModel
     from cloudet.mark.plane_repository import DiskPlaneRepository
 
-    window, project, point = measure_mark
     if workspace == "register":
-        window.set_workspace("register")
-        objects = window.register_panes.objects_tab
-        wait_for_result(qtbot, lambda: objects.reads.wanted is None)
+        window, objects = request.getfixturevalue("catalogue")
+        project = window.project_state.view.root
+        point = (47., 110., 30.)
         objects.tree.setCurrentItem(objects.items["face", "front"])
+        window.view3d.plotter.camera_position = [(85., 114., 550.), (85., 114., 30.), (0., 1., 0.)]
+        window.view3d.plotter.reset_camera_clipping_range()
+    else:
+        window, project, point = request.getfixturevalue("measure_mark")
+
     def rename_in_mark():
         model = ProjectModel(DiskPlaneRepository(project, points_for=lambda scan: read_ply_xyz(project / f"{scan}.ply")))
         model.open_scan("a")

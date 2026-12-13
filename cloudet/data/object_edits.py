@@ -1,57 +1,65 @@
 """Write hand and name-rule assignments in the project catalogue."""
 
+from copy import deepcopy
+
 from cloudet.data.files import project_writer
 from cloudet.data.object_faces import Face
-from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.object_storage import require_saved_object_version, save_objects
+from cloudet.data.photo_edits import photogrammetry_digest
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.records import edit_timestamp
 
 
-def apply_marker_rows(root, rows, *, at=None):
-    """Fill only still-empty rows with the destinations accepted in the preview."""
+def apply_marker_rows(root, rows, objects, point_names, *, expected_photo_digest, at=None):
+    """Save assignments to empty rows, returning the saved catalogue and the count."""
     with project_writer(root):
-        photo = load_photogrammetry(root)
-        known = {p.name for p in photo.points} if photo else set()
-        objects = load_objects(root) or Objects()
-        filled = {name for _, face in objects.faces() for name in face.photo}
-        by_object = {o.name: o for o in objects.objects}
-        used_ids = {o.id.casefold() for o in objects.objects}
-        by_face = {}
-        for obj, face in objects.faces():
-            if obj:
-                by_face[obj.id, face.name] = face
-        count = 0
-        for row in rows:
-            target = row.suggestion
-            if not target or row.name not in known or row.name in filled:
-                continue
-            obj = by_object.get(target.object_name)
-            if obj is None:
-                oid = target.symbol
-                index = 2
-                while oid.casefold() in used_ids:
-                    oid = f"{target.symbol}_{index}"
-                    index += 1
-                obj = objects.add_object(target.object_name, oid=oid, symbol=target.symbol, at=at)
-                by_object[obj.name] = obj
-                used_ids.add(oid.casefold())
-            face = by_face.get((obj.id, target.face_name))
-            if face is None:
-                face = objects.add_face(Face(f"{obj.id}_{target.direction}", target.face_name, target.direction,
-                                             made={"by": "photo-names", "at": at or edit_timestamp()}), obj.id)
-                by_face[obj.id, target.face_name] = face
-            face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))
-            filled.add(row.name)
-            objects.edits.append({"at": at or edit_timestamp(), "op": "assign photogrammetry by name rule",
-                                  "target": row.name, "before": None, "after": face.id})
-            proposal = objects.proposal(face.id)
-            if proposal is not None:
-                proposal["status"] = "stale (a point moved)"
-            count += 1
+        require_saved_object_version(root, objects.saved_version)
+        if photogrammetry_digest(root) != expected_photo_digest:
+            raise ValueError("The photogrammetry points changed. Open the project again before assigning them.")
+        updated = deepcopy(objects)
+        count = _assign_named_points(updated, rows, point_names, at=at)
         if count:
-            save_objects(root, objects)
-        return count
+            save_objects(root, updated)
+        return updated, count
+
+
+def _assign_named_points(objects, rows, known, *, at=None):
+    filled = {name for _, face in objects.faces() for name in face.photo}
+    by_object = {o.name: o for o in objects.objects}
+    used_ids = {o.id.casefold() for o in objects.objects}
+    by_face = {}
+    for obj, face in objects.faces():
+        if obj:
+            by_face[obj.id, face.name] = face
+    count = 0
+    for row in rows:
+        target = row.suggestion
+        if not target or row.name not in known or row.name in filled:
+            continue
+        obj = by_object.get(target.object_name)
+        if obj is None:
+            oid = target.symbol
+            index = 2
+            while oid.casefold() in used_ids:
+                oid = f"{target.symbol}_{index}"
+                index += 1
+            obj = objects.add_object(target.object_name, oid=oid, symbol=target.symbol, at=at)
+            by_object[obj.name] = obj
+            used_ids.add(oid.casefold())
+        face = by_face.get((obj.id, target.face_name))
+        if face is None:
+            face = objects.add_face(Face(f"{obj.id}_{target.direction}", target.face_name, target.direction,
+                                         made={"by": "photo-names", "at": at or edit_timestamp()}), obj.id)
+            by_face[obj.id, target.face_name] = face
+        face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))
+        filled.add(row.name)
+        objects.edits.append({"at": at or edit_timestamp(), "op": "assign photogrammetry by name rule",
+                              "target": row.name, "before": None, "after": face.id})
+        proposal = objects.proposal(face.id)
+        if proposal is not None:
+            proposal["status"] = "stale (a point moved)"
+        count += 1
+    return count
 
 
 def photo_owners(objects, names):

@@ -21,11 +21,16 @@ VENDOR = ("Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z\n"
 
 
 @pytest.fixture
-def window(make_photo_window, monkeypatch):
+def open_inputs(make_photo_window, monkeypatch):
     from cloudet.register import overlaps as edges_mod
 
     monkeypatch.setattr(edges_mod, "load_edges", lambda root, scans=None: sample_edges({("scan_1", "scan_2"): (20, 9000)}))
-    return make_photo_window()
+    return make_photo_window
+
+
+@pytest.fixture
+def window(open_inputs):
+    return open_inputs()
 
 
 def _accept(seen=None):
@@ -339,19 +344,19 @@ def test_invalid_photo_row_blocks_save(window):
 
 
 @pytest.mark.rendering
-def test_vendor_points_build_objects(window, tmp_path_factory):
+def test_vendor_points_build_objects(open_inputs, tmp_path_factory):
     """From the vendor file to the objects in the new window alone."""
     from cloudet.gui.register.name_rules_dialog import NameRulesDialog
     from cloudet.data.object_storage import load_objects
     from tests.support.project_records import sample_name_rules
     from cloudet.data.settings import CloudetSettings, save_settings
 
-    w = window
+    settings = CloudetSettings(name_rules=sample_name_rules())
+    w = open_inputs(lambda project: save_settings(project, settings))
     csv = tmp_path_factory.mktemp("in") / "marker_points.csv"
     csv.write_text(VENDOR, encoding="utf-8")
     w.dialogs.run = _accept()
     w.register_panes.inputs.read_photogrammetry_file(csv)
-    save_settings(w.project_state.view.root, CloudetSettings(name_rules=sample_name_rules()))
     w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
     w.register_panes.objects_tab.actions.create()
     dlg = w.name_rules.dialog
@@ -399,7 +404,7 @@ def test_headerless_paste_matches_parser(window):
 
 
 @pytest.mark.rendering
-def test_settings_save_chosen_object_id(window, monkeypatch):
+def test_settings_save_chosen_object_id(open_inputs, monkeypatch):
     """Register settings save the selected object id."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QDialog, QListWidget
@@ -409,8 +414,9 @@ def test_settings_save_chosen_object_id(window, monkeypatch):
     from cloudet.data.object_storage import save_objects
     from cloudet.data.settings import load_settings
 
+    objects = Objects([Obj("fixture", "Fixture", faces=[Face("side", "Side", photo=("P1",))])])
+    window = open_inputs(lambda project: save_objects(project, objects))
     project = window.project_state.view.root
-    save_objects(project, Objects([Obj("fixture", "Fixture", faces=[Face("side", "Side", photo=("P1",))])]))
     settings = window.register_panes.register_settings
     settings.load(load_settings(project))
 
@@ -433,7 +439,7 @@ def test_settings_save_chosen_object_id(window, monkeypatch):
 
 
 @pytest.mark.rendering
-def test_photo_exclusions_skip_empty_objects(window, monkeypatch):
+def test_photo_exclusions_skip_empty_objects(open_inputs, monkeypatch):
     """Photo exclusion choices omit objects without points."""
     from PySide6.QtWidgets import QDialog, QListWidget
 
@@ -441,9 +447,8 @@ def test_photo_exclusions_skip_empty_objects(window, monkeypatch):
     from cloudet.data.objects import Objects
     from cloudet.data.object_storage import save_objects
 
-    root = window.project_state.view.root
-    save_objects(root, Objects([Obj("fixture", "Fixture", faces=[Face("side", "Side", photo=("P1",))]),
-                                Obj("blank", "Blank")]))
+    objects = Objects([Obj("fixture", "Fixture", faces=[Face("side", "Side", photo=("P1",))]), Obj("blank", "Blank")])
+    window = open_inputs(lambda project: save_objects(project, objects))
     seen = []
 
     def inspect(dialog):

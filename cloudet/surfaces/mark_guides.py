@@ -12,7 +12,7 @@ from cloudet.data.files import capture_reads, content_digest, project_writer
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.records import edit_timestamp
 from cloudet.surfaces.face_links import FaceLinks
-from cloudet.data.mark_planes.catalogue import register_planes
+from cloudet.data.mark_planes.catalogue import SavedMarkPlane, register_planes
 
 
 MAX_OUTLINE_SAMPLES = 2048  # Retain the extent without adding a second display cloud.
@@ -35,21 +35,45 @@ class MarkGuide:
         return self.scan, self.plane_id
 
 
+class MarkGuideCache:
+    """Remember each saved plane's scan-local outline independently of its placement."""
+
+    def __init__(self):
+        self._outlines = {}
+
+    def place_guides(self, planes, transforms):
+        """Read a changed outline only when its scan is requested for display."""
+        guides = []
+        for saved in planes:
+            transform = transforms.get(saved.scan)
+            if transform is None:
+                continue
+            record = saved.record
+            key = saved.scan, record.plane_id
+            version = record.ply, record.indices
+            cached = self._outlines.get(key)
+            if cached is None or cached[0] != version:
+                cached = version, _local_mark_outline(record)
+                self._outlines[key] = cached
+            if cached[1] is not None:
+                guides.append(_placed_guide(saved, cached[1], transform))
+        return tuple(guides)
+
+
 def read_mark_guides(root, transforms, *, surfaces=None):
     """Read the footprints of saved, placed Mark planes."""
     if surfaces is None:
         with capture_reads() as reads:
             records = tuple(register_planes(root, plane_ids=dict.fromkeys(transforms)))
-        versioned = ((scan, record, record.doc["name"], content_digest(reads[record.source.resolve()]))
-                     for scan, record in records)
+        planes = (SavedMarkPlane(scan, record, content_digest(reads[record.source.resolve()]))
+                  for scan, record in records)
     else:
-        versioned = ((surface.mark.scan, surface.files, surface.mark.plane, surface.mark.fingerprint)
-                     for surface in surfaces if surface.mark.scan in transforms)
-    return tuple(guide for scan, record, name, plane_version in versioned
-                 if (guide := _placed_guide(scan, record, name, plane_version, transforms[scan])) is not None)
+        planes = (SavedMarkPlane(surface.mark.scan, surface.files, surface.mark.fingerprint)
+                  for surface in surfaces)
+    return MarkGuideCache().place_guides(planes, transforms)
 
 
-def _placed_guide(scan, record, name, plane_version, transform):
+def _local_mark_outline(record):
     fit = (record.doc.get("fit") or {}).get("plane")
     if record.ply is None or record.indices is None or not fit:
         return None
@@ -57,12 +81,17 @@ def _placed_guide(scan, record, name, plane_version, transform):
     if not count:
         return None
     rows = np.linspace(0, count - 1, min(count, MAX_OUTLINE_SAMPLES), dtype=np.int64)
-    local = read_ply_xyz_rows(record.ply, rows)
-    contour = transform_rows(transform, outline(local))
+    return outline(read_ply_xyz_rows(record.ply, rows))
+
+
+def _placed_guide(saved, contour, transform):
+    record = saved.record
+    fit = record.doc["fit"]["plane"]
     local_plane = Plane(fit["normal"], fit["d"])
     normal = transform[:3, :3] @ local_plane.normal
     placed = Plane(normal, local_plane.d - normal @ transform[:3, 3])
-    return MarkGuide(scan, record.plane_id, name, plane_version, contour, placed)
+    title = record.doc.get("name", f"p{record.plane_id}")
+    return MarkGuide(saved.scan, record.plane_id, title, saved.fingerprint, transform_rows(transform, contour), placed)
 
 
 @dataclass(frozen=True)

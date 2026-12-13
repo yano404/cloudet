@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.common.work_activity import ProgressLabels
-from cloudet.measure.face_guides import FaceGuides, read_face_guides
+from cloudet.measure.face_guides import DisplayGuideInputs, FaceGuides, read_face_guides
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.survey_workflow import run_survey
 
@@ -27,9 +27,10 @@ class FaceSearch(QObject):
         self.adjustment = None
         self.found.connect(self._preview, Qt.QueuedConnection)
         self.fitting.connect(self._show_fitting, Qt.QueuedConnection)
+        self.window.project_state.subscribe(self._face_inputs_changed)
         queue = self.window.job_queue
         self.reads = queue.latest(
-            JobPurpose.REQUEST, lambda inputs: lambda _job: read_face_guides(inputs.selection[0]),
+            JobPurpose.REQUEST, lambda inputs: lambda _job: read_face_guides(inputs.selection[0], display=inputs.selection[1]),
             self._show_guides, options=RequestOptions(
                 access=JobAccess.PROJECT_RECORDS,
                 current=lambda inputs: self.window.project_state.accepts(inputs),
@@ -50,6 +51,12 @@ class FaceSearch(QObject):
         """Whether a face search is still finishing."""
         return self.work.worker is not None
 
+    def _face_inputs_changed(self, fields):
+        if self.window.workspace == "measure" and fields & {
+                "catalogue_objects", "catalogue_photo", "catalogue_markers", "catalogue_matches",
+                "catalogue_mark_planes", "settings"}:
+            self.refresh()
+
     def refresh(self):
         """Read the current adjustment's guides off the window thread."""
         view = self.window.project_state.view
@@ -57,10 +64,13 @@ class FaceSearch(QObject):
             self.adjustment = view.adjustment_id
             self.guides = FaceGuides({}, (), None)
             self.previews.clear()
-        if not self.page.survey_poses():
+        transforms = self.page.survey_poses()
+        if not transforms or view.adjustment_id is None:
             self.guides = FaceGuides({}, (), None)
             return
-        self.reads.request(self.window.project_state.request("face guides", (view.root, object())))
+        display = DisplayGuideInputs(view.adjustment_id, view.settings, view.registration, transforms,
+                                     view.catalogue, self.window.project_state.mark_guides)
+        self.reads.request(self.window.project_state.request("face guides", (view.root, display)))
 
     def start(self):
         """Find the current objects' faces without replacing their edits."""

@@ -61,7 +61,8 @@ class MarkPage(QWidget):
     def __init__(self, window):
         super().__init__(window.pages)
         self.state = MarkState(window.project_state, view_preferences=lambda: window.preferences.view)
-        self.edits = MarkEdits(window.project_state, changed=self._edit_changed, unreadable=self._warn_unreadable)
+        self.edits = MarkEdits(window.project_state, saved=window.files.adopt_mark_planes,
+                               changed=self._edit_changed, unreadable=self._warn_unreadable)
         self.feedback = MarkFeedback(self.state, lambda: window.preferences.compute_backend)
         self.closed = False
         self._input_widgets = ()

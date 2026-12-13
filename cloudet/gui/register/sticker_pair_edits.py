@@ -81,9 +81,10 @@ class StickerPairEdits:
             return
         self.window.edit_history.record(UndoRecord(
             "Sticker pair", browser.root, restore,
-            lambda _result, _workspace: self.tab.after_stickers_saved("Sticker pairing undone."),
+            lambda saved, _workspace: self.tab.after_stickers_saved("Sticker pairing undone.",
+                                                                    adopted={"matches": saved}),
         ))
-        self.tab.after_stickers_saved(outcome(matches))
+        self.tab.after_stickers_saved(outcome(matches), adopted={"matches": matches})
 
 
 

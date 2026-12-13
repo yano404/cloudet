@@ -3,22 +3,41 @@
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 
+import numpy as np
+
 from cloudet.data.markers import load_markers
 from cloudet.data.photo_matches import load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.settings import CloudetSettings, load_settings
-from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
+from cloudet.data.registration_files import photogrammetry_placement
 from cloudet.surfaces.mark_surfaces import MarkSurface, read_mark_surfaces
 
 
 def placed_photo_points(root, snapshot):
     """Read enabled photo points in the saved adjustment's coordinate frame."""
-    photos = load_photogrammetry(root)
-    similarity = (snapshot.registration.get("photogrammetry") or {}).get("similarity")
-    if photos is None or similarity is None:
+    return acquisition_photo_points(load_photogrammetry(root), snapshot.registration)
+
+
+def acquisition_photo_points(photos, registration):
+    """Place the enabled photo observations in the adjustment's axes."""
+    placement = photogrammetry_placement(registration)
+    if photos is None or placement is None:
         return {}
-    adjusted = resolve_adjusted_photogrammetry(photos, snapshot, similarity)
-    return {name: point.placed_xyz for name, point in adjusted.points.items() if point.observation.use}
+    linear, offset = placement
+    return {point.name: linear @ np.asarray(point.xyz, dtype=np.float64) + offset
+            for point in photos.points if point.use}
+
+
+def plane_pair_observations(objects, markers, matches):
+    """Identify the saved sticker and photo observations associated with each plane."""
+    owners = {name: face.id for _, face in objects.faces() for name in face.photo if name not in face.excluded_photo}
+    photos = {} if matches is None else {pair.marker: pair.photo for pair in matches.used_pairs()}
+    by_plane = defaultdict(list)
+    for row in markers or ():
+        if row.kind == "sticker" and row.plane_id is not None and row.marker in photos:
+            photo = photos[row.marker]
+            by_plane[(row.scan, row.plane_id)].append((photo, owners.get(photo), row.circle_index, row.marker))
+    return dict(by_plane)
 
 
 @dataclass(frozen=True)
@@ -35,15 +54,9 @@ class AcquisitionInputs:
         """Capture only the settings, photos and pairings used by automatic discovery."""
         if settings is None:
             settings = load_settings(root)
-        owners = {name: face.id for _, face in objects.faces() for name in face.photo if name not in face.excluded_photo}
         matches = load_matches(root)
         markers = load_markers(root)
-        photos = {} if matches is None else {pair.marker: pair.photo for pair in matches.used_pairs()}
-        by_plane = defaultdict(list)
-        for row in markers or ():
-            if row.kind == "sticker" and row.plane_id is not None and row.marker in photos:
-                photo = photos[row.marker]
-                by_plane[(row.scan, row.plane_id)].append((photo, owners.get(photo), row.circle_index, row.marker))
+        by_plane = plane_pair_observations(objects, markers, matches)
         used_planes = {key for key, rows in by_plane.items() if any(row[1] is not None for row in rows)}
         used_planes.update(source.mark_key for _, face in objects.faces()
                            for source in face.sources if source.mark_key is not None)
@@ -53,7 +66,7 @@ class AcquisitionInputs:
             if scan in placed:
                 plane_ids[scan].add(plane)
         surfaces = read_mark_surfaces(root, markers, matches, settings.rules, plane_ids=plane_ids, scans=scans)
-        return cls(placed_photo_points(root, snapshot), dict(by_plane), settings,
+        return cls(placed_photo_points(root, snapshot), by_plane, settings,
                    {surface.mark.key: surface for surface in surfaces})
 
     def for_face(self, face):

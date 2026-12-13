@@ -105,13 +105,16 @@ class RegisterPanes:
             self._reflect_overlap()
         if fields & {"registration", "solution", "pending"}:
             self.summary.fill()
+        if fields & {"registration", "solution", "pending", "input_revision", "catalogue_objects",
+                     "catalogue_photo", "catalogue_markers", "catalogue_matches"}:
             self.table.fill()
-        if "input_revision" in fields:
-            page = self.tabs.currentWidget()
-            if page is self.objects_tab.page:
-                self.objects_tab.refresh()
-            elif page is self.scans_tab.page:
-                self.scans_tab.refresh()
+        page = self.tabs.currentWidget()
+        if page is self.objects_tab.page and fields & {
+                "catalogue_objects", "catalogue_photo", "catalogue_markers", "catalogue_matches",
+                "catalogue_mark_planes", "catalogue_references", "settings", "scans", "registration"}:
+            self.objects_tab.refresh()
+        if page is self.scans_tab.page and "input_revision" in fields:
+            self.scans_tab.refresh()
 
     def select_overlap(self, pair, *, switch_filter=True):
         """Reveal the overlap chosen in a diagnostic pane or the 3D view."""
@@ -145,6 +148,8 @@ class RegisterPanes:
     def enter(self) -> None:
         """Refresh the active tab before showing results received while away."""
         self.on_tab()
+        if self.precheck.result is None:
+            self.precheck.after_reload()
         for command in tuple(self._waiting_to_present):
             self.present_waiting_result(command)
         self.sync_buttons()
@@ -206,7 +211,6 @@ class RegisterPanes:
     def on_tab(self) -> None:
         if self.window.workspace != "register" or self.window.project_state.view.root is None:
             return
-        self.window.files.refresh_from_disk()
         self.clear_tab_selection()
         page = self.tabs.currentWidget()
         for tab in (self.objects_tab, self.scans_tab, self.solutions_tab, self.register_settings):

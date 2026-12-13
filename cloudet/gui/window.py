@@ -149,6 +149,8 @@ class ProjectWindow(QMainWindow):
         self.placed_view.clear_project()
         self.set_workspace(self.workspace)
         self.register_panes.on_tab()
+        if self.workspace == "register":
+            self.register_panes.precheck.after_reload()
 
     def _assemble_viewport(self):
         placed = ViewPresentation(show_caption=True, axes_options={"interactive": False, "label_size": (0.32, 0.14)},

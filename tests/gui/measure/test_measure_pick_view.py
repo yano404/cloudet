@@ -47,7 +47,7 @@ def test_a_repeat_pick_keeps_one_face(projected_window, qtbot, monkeypatch):
     ray = PointerRay(np.array([0., 0., 20.]), np.array([0., 0., -1.]), np.array([0., 1., 0.]))
     monkeypatch.setattr(window.view3d, "pointer_ray", lambda: ray)
     page.picks.start()
-    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy and page.catalogue.objects.worker is None)
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
     page.picks.start()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
@@ -111,7 +111,6 @@ def test_depth_replaces_only_the_last_pick(projected_window, qtbot, monkeypatch)
     face.sources = [Source("pick", "first", region=np.array([1, 2]))]
     save_objects(root, origin)
     page.apply_objects(origin)
-    qtbot.waitUntil(lambda: page.catalogue.objects.worker is None)
     page.browser.choose_face(face.id)
     real = pick_operations.collect_pick
     # The two fake ray hits use established, differently situated vertices.

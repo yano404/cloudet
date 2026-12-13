@@ -64,7 +64,8 @@ class PositionEdits:
             move_scans(self.window.project_state.view.root, target, [key[1]])
         else:
             move_cone_file(self.window.project_state.view.root, key[1], key[2], target)
-        self.window.files.inputs_changed()
+        records = ("markers",) if key[0] == "cone file" else ()
+        self.window.files.inputs_changed(records=records)
 
     def change_scans(self, pid):
         """Choose the complete set of scans belonging to this position."""
@@ -93,4 +94,4 @@ class PositionEdits:
         target = self._destination()
         if target is not None:
             move_cone_file(self.window.project_state.view.root, files[filename], filename, target)
-            self.window.files.inputs_changed()
+            self.window.files.inputs_changed(records=("markers",))

@@ -4,12 +4,13 @@ from dataclasses import dataclass
 
 from cloudet.data.face_acquisition import load_face_acquisition
 from cloudet.data.files import capture_reads, json_digest, project_reader
-from cloudet.data.object_storage import load_objects
+from cloudet.data.object_storage import load_object_listing
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.objects import Objects
-from cloudet.measure.acquisition_inputs import AcquisitionInputs
+from cloudet.measure.acquisition_inputs import AcquisitionInputs, acquisition_photo_points, plane_pair_observations
 from cloudet.measure.survey_solution import identify_adjustment
-from cloudet.surfaces.mark_guides import MarkGuide, read_mark_guides
+from cloudet.surfaces.mark_guides import MarkGuide, MarkGuideCache, read_mark_guides
+from cloudet.surfaces.mark_surfaces import surfaces_from_marks
 
 
 @dataclass(frozen=True, eq=False)
@@ -21,13 +22,40 @@ class FaceGuides:
     acquired: object
 
 
-def read_face_guides(root):
-    """Read the acquisition and the minimal geometry needed before a face is fitted."""
+@dataclass(frozen=True, eq=False)
+class DisplayGuideInputs:
+    """The shared catalogue and placement needed to show acquired faces."""
+
+    identity: str
+    settings: object
+    registration: dict | None
+    transforms: dict
+    catalogue: object
+    outlines: MarkGuideCache
+
+    def from_open_records(self):
+        """Resolve guides from the same saved records the window already holds."""
+        records = self.catalogue
+        objects = records.objects or Objects()
+        planes = tuple(plane for plane in records.mark_planes if plane.scan in self.transforms)
+        surfaces = surfaces_from_marks(planes, records.markers, records.matches, self.settings.rules)
+        inputs = AcquisitionInputs(acquisition_photo_points(records.photo, self.registration),
+                                   plane_pair_observations(objects, records.markers, records.matches),
+                                   self.settings, {surface.mark.key: surface for surface in surfaces})
+        return objects, inputs, self.outlines.place_guides(planes, self.transforms)
+
+
+def read_face_guides(root, *, display: DisplayGuideInputs | None = None):
+    """Read the acquisition and provide the geometry to display its source guides."""
     with project_reader(root), capture_reads() as reads:
-        snapshot = read_project_pose_snapshot(root)
-        identity = identify_adjustment(root, "", snapshot.registration, reads).identity
-        objects = load_objects(root) or Objects()
-        inputs = AcquisitionInputs.read(root, snapshot, objects)
+        if display is None:
+            snapshot = read_project_pose_snapshot(root)
+            identity = identify_adjustment(root, "", snapshot.registration, reads).identity
+            objects = load_object_listing(root) or Objects()
+            inputs = AcquisitionInputs.read(root, snapshot, objects)
+            outlines = read_mark_guides(root, snapshot.pose.transforms)
+        else:
+            identity = display.identity
+            objects, inputs, outlines = display.from_open_records()
         keys = {face.id: json_digest(inputs.for_face(face)) for _, face in objects.faces()}
-        return FaceGuides(inputs.photos, read_mark_guides(root, snapshot.pose.transforms),
-                          load_face_acquisition(root, identity, listing=True, versions=keys))
+        return FaceGuides(inputs.photos, outlines, load_face_acquisition(root, identity, listing=True, versions=keys))

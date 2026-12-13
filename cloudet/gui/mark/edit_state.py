@@ -67,9 +67,10 @@ class EntityAux:
 class MarkEdits:
     """Use the shared edit model and own the display data derived from it."""
 
-    def __init__(self, project, *, changed, unreadable):
+    def __init__(self, project, *, changed, unreadable, saved=None):
         self.project = project
         self._changed = changed
+        self._saved = saved
         self._unreadable = unreadable
         self._model_unsub = None
         self._plane_views = (None, ())
@@ -80,7 +81,7 @@ class MarkEdits:
         """Start a fresh model (new project). Old edits are gone."""
         self.close()
         model = ProjectModel(repository)
-        self.project.bind_mark(model)
+        self.project.bind_mark(model, saved=self._saved)
         self._model_unsub = model.subscribe(self._on_model_changed)
         self._plane_views = (None, ())
         self._entity_aux = EntityAux()

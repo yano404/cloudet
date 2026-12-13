@@ -6,6 +6,7 @@ from cloudet.data.files import project_writer
 from cloudet.data.settings import load_settings
 from cloudet.surfaces import catalogue_edits
 from cloudet.register.matching import rematch_project
+from cloudet.data.objects import Objects
 from cloudet.data.object_undo import reversible_object_edit
 from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.errors import UserError
@@ -22,10 +23,11 @@ class ObjectActions:
     def edit(self, op: str, target, value=None) -> None:
         self.window.files.require_editable()
 
-        root = self.window.project_state.view.root
+        view = self.window.project_state.view
+        root, snapshot = view.root, view.catalogue.objects or Objects()
         try:
-            command = partial(catalogue_edits.edit_objects, root, op, target, value)
-            objects, undo = reversible_object_edit(root, command)
+            command = partial(catalogue_edits.edit_objects, root, op, target, value, snapshot=snapshot)
+            objects, undo = reversible_object_edit(root, command, before_objects=snapshot)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e
         self.window.status(f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)", workspace="register")
@@ -63,10 +65,11 @@ class ObjectActions:
             return
         self.window.edit_history.record(UndoRecord(
             "Match to stickers", root, restore,
-            lambda _result, _workspace: self.tab.after_stickers_saved("Sticker matching undone."),
+            lambda saved, _workspace: self.tab.after_stickers_saved("Sticker matching undone.",
+                                                                    adopted={"matches": saved}),
         ))
         self.tab.after_stickers_saved(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
-                               f"{len(result.unmatched_photo)} without a counterpart · Undo")
+                               f"{len(result.unmatched_photo)} without a counterpart · Undo", adopted={"matches": result})
 
 
 def _match_current_inputs(root):

@@ -22,6 +22,7 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.surfaces.face_links import sticker_faces
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 from cloudet.data.files import FileVersion, project_reader
+from cloudet.data.mark_planes.catalogue import SavedMarkPlane
 from cloudet.data.mark_planes.paths import parse_name, planes_dir
 from cloudet.data.layout import SCANS_SUBDIR, scan_dir
 from cloudet.data.markers import MarkerSet, load_markers, markers_path
@@ -38,7 +39,7 @@ from cloudet.data.mark_assignment import assign_mark_planes, mark_links
 from cloudet.surfaces.mark_guides import read_mark_guides
 from cloudet.register.match_layout import MatchLayout, match_layout
 from cloudet.register.object_report_inputs import photogrammetry_similarity
-from cloudet.surfaces.mark_surfaces import read_mark_surfaces
+from cloudet.surfaces.mark_surfaces import read_mark_surfaces, surfaces_from_marks
 from cloudet.surfaces.level_proposals import level_proposals
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
@@ -238,19 +239,37 @@ def _browser_versions(root, scans):
     return tuple((path, _file_version(path)) for path in paths)
 
 
-def load_objects_browser(root: str | Path, previous: ObjectsBrowser | None = None) -> ObjectsBrowser:
+@dataclass(frozen=True)
+class ObjectDisplayRecords:
+    """The saved records used to derive the Objects tree and scene."""
+
+    objects: Objects | None
+    photo: PhotoSet | None
+    markers: MarkerSet | None
+    matches: MatchResult | None
+    settings: object
+    transforms: dict | None
+    similarity: tuple | None
+    mark_planes: tuple[SavedMarkPlane, ...] | None = None
+    references: ReferenceState | None = None
+    reference_error: str = ""
+
+def load_objects_browser(root: str | Path, previous: ObjectsBrowser | None = None, *,
+                         records: ObjectDisplayRecords | None = None, catalog=None) -> ObjectsBrowser:
     """Read each browser input once and reuse the previous view while its inputs match."""
     root = Path(root).resolve()
     with project_reader(root):
-        if previous is not None and previous.root == root and _browser_versions(root, previous.scans) == previous.versions:
+        if (records is None and previous is not None and previous.root == root
+                and _browser_versions(root, previous.scans) == previous.versions):
             return previous
-        objects = load_objects(root) or Objects()
-        catalog = load_scans(root)
+        if records is None:
+            records = _load_display_records(root)
+            catalog = load_scans(root)
         scans = tuple(scan.id for scan in catalog.enabled()) if catalog is not None else ()
         versions = _browser_versions(root, scans)
         if previous is not None and previous.root != root:
             previous = None
-        result = _read_objects_browser(root, objects, catalog, scans, versions, previous)
+        result = _derive_objects_browser(root, records, catalog, scans, versions, previous)
         if _browser_versions(root, scans) != versions:
             raise CalculationRefused("The objects changed while being read. Open the Objects tab again.")
         return result
@@ -272,15 +291,25 @@ def _same_plane_inputs(root, before, after, *, include):
     return relevant(before) == relevant(after)
 
 
-def _read_objects_browser(root, objects, catalog, scans, versions, previous):
-    photo = load_photogrammetry(root)
-    markers = load_markers(root)
-    matches = load_matches(root)
-    settings = load_settings(root)
+def _load_display_records(root):
+    try:
+        transforms = load_transforms(root)
+    except (OSError, ValueError, KeyError):
+        transforms = None
+    return ObjectDisplayRecords(load_objects(root), load_photogrammetry(root), load_markers(root), load_matches(root),
+                                load_settings(root), transforms, photogrammetry_similarity(root) if transforms else None)
+
+
+def _derive_objects_browser(root, records, catalog, scans, versions, previous):
+    objects = records.objects or Objects()
+    photo, markers, matches = records.photo, records.markers, records.matches
+    settings, transforms, similarity = records.settings, records.transforms, records.similarity
     coordinates = {} if photo is None else {point.name: np.asarray(point.xyz, float) for point in photo.points}
     reused_surfaces = previous is not None and _same_plane_inputs(
         root, previous.versions, versions, include=(markers_path(root), matches_path(root), root / "settings.json"))
-    if reused_surfaces:
+    if records.mark_planes is not None:
+        surfaces = tuple(surfaces_from_marks(records.mark_planes, markers, matches, settings.rules))
+    elif reused_surfaces:
         surfaces = previous.surfaces
     else:
         surfaces = tuple(read_mark_surfaces(root, markers, matches, settings.rules, scans=catalog)) if scans else ()
@@ -290,26 +319,23 @@ def _read_objects_browser(root, objects, catalog, scans, versions, previous):
     links = {mark.key: face_id for face_id, marks in automatic.items() for mark in marks}
     links.update({key: face_id for key, face_id in hand.items()
                   if key not in objects.face(face_id).decisions.excluded_marks})
-    try:
-        transforms = load_transforms(root)
-    except (OSError, ValueError, KeyError):
-        transforms = None
-    if previous is not None and _same_plane_inputs(root, previous.versions, versions, include=(transforms_path(root),)):
+    if records.mark_planes is not None:
+        guides = ()
+    elif previous is not None and _same_plane_inputs(root, previous.versions, versions, include=(transforms_path(root),)):
         guides = previous.guides
     else:
         guides = read_mark_guides(root, transforms, surfaces=surfaces) if transforms else ()
-    similarity = photogrammetry_similarity(root) if transforms else None
     if similarity is not None:
         linear, offset = similarity
         placed_photo = {name: linear @ point + offset for name, point in coordinates.items()}
     else:
         placed_photo = {} if transforms else coordinates
-    try:
-        references = reference_points_from_markers(root, markers)
-        reference_error = ""
-    except (OSError, ValueError) as error:
-        references = None
-        reference_error = f"Reference points cannot be read: {error}"
+    references, reference_error = records.references, records.reference_error
+    if records.mark_planes is None:
+        try:
+            references = reference_points_from_markers(root, markers)
+        except (OSError, ValueError) as error:
+            reference_error = f"Reference points cannot be read: {error}"
     proposals = level_proposals(objects, coordinates, settings.rules, name_rules=settings.name_rules)
     pairing = match_layout(photo, markers, matches, transforms, similarity)
     pairs = {pair.marker: pair.photo for pair in matches.used_pairs()} if matches is not None else {}

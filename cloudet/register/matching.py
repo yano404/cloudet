@@ -107,7 +107,9 @@ def _restore_matches(before, after, photo, root):
             return
         history = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "op": "undo",
                    "photo": photo, "reason": "Undid a sticker match edit"}
-        save_matches(root, replace(before, edits=[*current.edits, history]))
+        restored = replace(before, edits=[*current.edits, history])
+        save_matches(root, restored)
+        return restored
 
 
 def rematch_project(root, params, *, near_mm=None):

@@ -26,6 +26,7 @@ from cloudet.mark.stickers import (
 
 RESIDUAL_COORDINATE_TOLERANCE_MM = 0.00002  # Stored estimates and residuals are rounded separately.
 _READ_EXISTING_MARKERS = object()
+_READ_MATCHES = object()
 
 
 @dataclass
@@ -118,6 +119,8 @@ def sticker_table(
     unreadable: Mapping[str, Mapping] | None = None,
     existing=_READ_EXISTING_MARKERS,
     preserve_review: bool = False,
+    settings=None,
+    matches=_READ_MATCHES,
 ) -> tuple[list[StickerTableRow], StickerMerge]:
     """Circles of all scans, and the markers :func:`export_markers` would write.
 
@@ -131,7 +134,7 @@ def sticker_table(
     circles = []
     skipped: list[str] = []
     held: list[str] = []  # scans with a plane that cannot be read: their stickers in markers.json kept as they are
-    centre_warning_mm = load_settings(root).markers.centre_warning_mm
+    centre_warning_mm = (settings or load_settings(root)).markers.centre_warning_mm
     for sid in scan_ids:
         if sid in docs:
             d, bad = docs[sid], dict((unreadable or {}).get(sid) or {})
@@ -159,18 +162,19 @@ def sticker_table(
     if manual is not None:
         stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]
         merged.markers = MarkerSet(list(manual) + stickers, sigma_mm=merged.markers.sigma_mm)
-    merged.pair_changes = _changed_pair_notices(root, merged)
+    merged.pair_changes = _changed_pair_notices(root, merged, matches)
     _summarize_exports(rows, merged, held, skipped)
     return rows, merged
 
 
-def _changed_pair_notices(root, merged):
+def _changed_pair_notices(root, merged, matches):
     """List displaced sticker names and the saved matches that refer to them."""
     changes = {(scan, old): new for scan, old, new in merged.changed_slots}
     if not merged.displaced_names:
         return ()
     try:
-        matches = load_matches(root)
+        if matches is _READ_MATCHES:
+            matches = load_matches(root)
     except (OSError, ValueError):
         return ("Saved photogrammetry pairs could not be checked against the changed sticker names.",)
     photos = {}

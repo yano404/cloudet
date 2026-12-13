@@ -13,7 +13,7 @@ from cloudet.data.photo_tables import read_photogrammetry_csv
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
-from cloudet.data.registration_files import transforms_path
+from cloudet.data.registration_files import photogrammetry_placement, transforms_path
 from cloudet.data.mark_assignment import assign_mark_planes, mark_sources
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects
@@ -67,10 +67,7 @@ def photogrammetry_similarity(root: Path):
     p = transforms_path(root)
     if not p.is_file():
         return None
-    sim = (load_payload(p, TRANSFORMS).get("photogrammetry") or {}).get("similarity")
-    if sim is None:
-        return None
-    return float(sim.get("scale", 1.0)) * np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float)
+    return photogrammetry_placement(load_payload(p, TRANSFORMS))
 
 
 def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> ObjectReportInputs:

@@ -85,8 +85,10 @@ class StickerPanel:
             sid: [g.doc() for g in self.page.window().project_state.mark.summaries(sid)] for sid in sids
         }
         d = float(self.diameter.value())
+        view = self.page.window().project_state.view
         return sticker_table(
-            self.page.window().project_state.view.root, sids, docs,
+            view.root, sids, docs,
+            existing=view.catalogue.markers, matches=view.catalogue.matches, settings=view.settings,
             diameter_mm=d if d > 0 else None,
             include_warned=self.include_warned.isChecked(),
             sigma_mm=float(self.sigma.value()),
@@ -238,6 +240,8 @@ class StickerPanel:
         except ChangedMeanwhile as error:
             self.refresh_marker_rows(reload_disk=True)
             raise UserError(f"{error}; the table shows markers.json as it is now.") from error
+        state = self.page.window().project_state
+        state.publish_catalogue(state.view.catalogue.with_sticker_export(preview.merged.markers))
         self.page.browser.sync_action_states()
         return path
 

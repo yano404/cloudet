@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 
 from pathlib import Path
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, transforms_path
 from cloudet.data.files import project_reader
+from cloudet.data.mark_planes.catalogue import saved_mark_planes
 from cloudet.data.pose_files import with_centre_sigmas
 from cloudet.data.position_migration import load_position_catalog
 from cloudet.data.project_updates import InterruptedProjectUpdate
@@ -29,6 +31,7 @@ from cloudet.register.tables import with_exact
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
+from cloudet.gui.project_catalogue import CATALOGUE_RECORDS, read_project_catalogue
 from cloudet.gui.registration_read import read_registration_covariance, read_registration_view
 
 
@@ -41,6 +44,8 @@ class ProjectFiles:
         self.presence = ProjectPresence()
         self._display_records = {}
         self._read_problems = {}
+        self._object_read_error = ""
+        self._marker_read_error = None
         self._covariance = None
         self._selected_covariance = None
 
@@ -63,6 +68,7 @@ class ProjectFiles:
             self.window.status(notice, workspace="register")
             return False
         self.state.open(root)
+        self.refresh_from_disk(precheck=False, opening=True)
         self._check_saved_solutions(root)
         return True
 
@@ -94,12 +100,24 @@ class ProjectFiles:
 
     def note_read_problem(self, record, error, *, blocks_adjust=True) -> None:
         """Keep each consumer's read failure until that consumer can read it again."""
+        if record == "markers.json":
+            self._marker_read_error = None if error is None else str(error)
+        if record == "Objects":
+            self._object_read_error = "" if error is None else str(error)
         if error is None:
             self._read_problems.pop(record, None)
         else:
             name, reason = _record_problem(record, error)
             self._read_problems[record] = name, reason, blocks_adjust
         self.window.status_line.show_read_problems(self._problems())
+
+    def object_read_problem(self):
+        """Explain why the saved object catalogue could not be adopted."""
+        return self._object_read_error
+
+    def marker_read_problem(self):
+        """Explain why the saved marker table could not be adopted."""
+        return self._marker_read_error
 
     def _problems(self, *, adjustment_only=False):
         return {name: reason for name, reason, blocks_adjust in self._read_problems.values()
@@ -122,7 +140,7 @@ class ProjectFiles:
         box.setAttribute(Qt.WA_DeleteOnClose)
         box.open()
 
-    def refresh_from_disk(self, *, precheck: bool = True, saved_settings=None, **changes) -> None:
+    def refresh_from_disk(self, *, precheck: bool = True, saved_settings=None, opening=False, **changes) -> None:
         """Refresh the shared scan catalog, settings and registration from the project."""
 
         root = self.state.view.root
@@ -134,9 +152,23 @@ class ProjectFiles:
         )
         self.read_for_view("references.json", lambda: load_references(root))
         self.read_for_view("Overlaps index", lambda: read_index(Path(root), strict=True))
+        if opening:
+            with project_reader(root):
+                catalogue = read_project_catalogue(root, self.read_for_view, self.state.view.catalogue, CATALOGUE_RECORDS)
+                changes["catalogue"] = replace(catalogue, mark_planes=saved_mark_planes(root, current))
         self.reload_registration(scans=current, settings=settings, **changes)
         if precheck and self.window.register_panes.precheck.stale():
             self.window.register_panes.precheck.after_reload()
+
+    def adopt_mark_planes(self, scans=None):
+        """Replace only the saved plane references of scans written by Mark."""
+        view = self.state.view
+        with project_reader(view.root):
+            planes = saved_mark_planes(view.root, view.scans, only=scans)
+        if scans is not None:
+            planes = (*[plane for plane in view.catalogue.mark_planes if plane.scan not in scans], *planes)
+        catalogue = replace(view.catalogue, mark_planes=planes)
+        self.state.publish_catalogue(catalogue)
 
     def prepare_registration_read(self, *, scans=None):
         """Capture the inputs for reading the active pose on the record queue."""
@@ -266,9 +298,12 @@ class ProjectFiles:
             pass
         return f"adjustment of {str(doc.get('created', '?'))[:16]}"
 
-    def inputs_changed(self, *, saved_settings=None, precheck=True) -> None:
+    def inputs_changed(self, *, saved_settings=None, precheck=True, records=()) -> None:
         """Refresh the project view and notify readers that an input was saved."""
-        self.refresh_from_disk(precheck=precheck, saved_settings=saved_settings, input_revision=self.state.view.input_revision + 1)
+        view = self.state.view
+        catalogue = read_project_catalogue(view.root, self.read_for_view, view.catalogue, records) if records else view.catalogue
+        self.refresh_from_disk(precheck=precheck, saved_settings=saved_settings, catalogue=catalogue,
+                               input_revision=view.input_revision + 1)
 
 
 

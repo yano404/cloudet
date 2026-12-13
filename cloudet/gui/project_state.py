@@ -12,7 +12,9 @@ from cloudet.data.input_versions import input_versions
 from cloudet.data.scans import ScanSet
 from cloudet.data.settings import CloudetSettings
 from cloudet.mark.plane_model import ProjectModel
+from cloudet.gui.project_catalogue import ProjectCatalogue
 from cloudet.register.results import RegistrationResult
+from cloudet.surfaces.mark_guides import MarkGuideCache
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,7 @@ class ProjectView:
     solution: str | None = None
     pending: PendingAdjustment | None = None
     input_revision: int = 0
+    catalogue: ProjectCatalogue = field(default_factory=ProjectCatalogue)
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,7 @@ class ProjectState:
 
     def __init__(self):
         self.view = ProjectView()
+        self.mark_guides = MarkGuideCache()
         self.mark: ProjectModel | None = None
         self.selections: dict[str, tuple] = {}
         self.overlap: OverlapSelection | None = None
@@ -102,6 +106,7 @@ class ProjectState:
         """Replace the view and invalidate requests from the previous project."""
         self._opening += 1
         self.view = ProjectView(root=root)
+        self.mark_guides = MarkGuideCache()
         self.selections.clear()
         self.overlap = None
         self._requests.clear()
@@ -110,19 +115,39 @@ class ProjectState:
 
     def update(self, **values) -> None:
         """Publish related changes together before notifying listeners."""
-        self.view = replace(self.view, **values)
-        self._notify(*values)
+        catalogue = values.pop("catalogue", self.view.catalogue)
+        self.publish_catalogue(catalogue, changes=values)
 
-    def bind_mark(self, session: ProjectModel) -> None:
+    def publish_catalogue(self, catalogue, *, changes=None) -> None:
+        """Adopt new records and notify only the consumers of changed values."""
+        parts = self.view.catalogue.changed_records(catalogue)
+        self.view = replace(self.view, catalogue=catalogue, **(changes or {}))
+        self._notify(*(f"catalogue_{name}" for name in parts), *(changes or {}))
+
+    def revise_catalogue(self, **records):
+        """Adopt records returned by a successful save or Undo."""
+        self.publish_catalogue(replace(self.view.catalogue, **records))
+
+    def publish_objects(self, objects) -> None:
+        """Adopt the catalogue returned by a completed object edit or its undo."""
+        self.revise_catalogue(objects=objects)
+
+    def bind_mark(self, session: ProjectModel, *, saved=None) -> None:
         """Attach the editing session, which retains ownership of its group edits."""
-        self._connect_mark(session)
+        self._connect_mark(session, saved=saved)
         self._notify("mark")
 
-    def _connect_mark(self, session: ProjectModel | None):
+    def _connect_mark(self, session: ProjectModel | None, *, saved=None):
         if self._unsubscribe_mark is not None:
             self._unsubscribe_mark()
         self.mark = session
-        self._unsubscribe_mark = None if session is None else session.subscribe(lambda _: self._notify("mark"))
+
+        def mark_changed(change):
+            if "saved" in change.kinds and saved is not None:
+                saved(change.sids)
+            self._notify("mark")
+
+        self._unsubscribe_mark = None if session is None else session.subscribe(mark_changed)
 
     def select(self, area: str, value: tuple | None) -> None:
         """Keep the selection key used by a workspace's current operation."""

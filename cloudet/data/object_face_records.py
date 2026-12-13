@@ -10,7 +10,7 @@ import numpy as np
 
 from cloudet.data.face_decision_records import decision_attachments, decision_records, read_decisions
 from cloudet.data.files import content_digest
-from cloudet.data.object_faces import Face, PickAttachment, Source, validate_pick_indices
+from cloudet.data.object_faces import Face, PickAttachment, Source
 
 
 def _region_name(region: np.ndarray) -> tuple[str, str]:
@@ -162,21 +162,6 @@ def face_source_records(record):
     """Yield both assigned sources and attachments used by saved decisions."""
     yield from record.get("sources") or ()
     yield from decision_attachments(record.get("decisions", {}))
-
-
-def validate_face_attachments(record, base, seen):
-    """Check Pick attachments off thread without allocating their vertex arrays."""
-    where = f"face {record['id']}"
-    for source in face_source_records(record):
-        if source.get("region") is None:
-            continue
-        attachment = _attachment(source["region"])
-        if attachment not in seen:
-            path = _attachment_path(base, attachment, where)
-            points = np.load(path, mmap_mode="r")
-            _verify_region(points, attachment, where)
-            validate_pick_indices(str(source["scan"]), points)
-            seen.add(attachment)
 
 
 def split_face_records(edits):

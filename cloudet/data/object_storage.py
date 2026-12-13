@@ -12,7 +12,6 @@ from cloudet.data.files import FileVersion, project_reader, project_writer, read
 from cloudet.data.formats import OBJECTS, load_payload, store_payload
 from cloudet.data.object_face_records import (
     face_from_record, face_source_records, face_to_record, measured_object_values, split_face_records,
-    validate_face_attachments,
 )
 from cloudet.data.object_faces import Obj
 from cloudet.data.objects import Objects
@@ -33,6 +32,12 @@ def objects_version(root: str | Path) -> FileVersion | None:
         return FileVersion.from_stat(objects_path(root).stat())
     except FileNotFoundError:
         return None
+
+
+def require_saved_object_version(root, expected):
+    """Reject an edit based on another version of the persisted catalogue."""
+    if objects_version(root) != expected:
+        raise ValueError("The object list changed. Read it again before editing.")
 
 
 def object_catalogue_payload(objs: Objects, regions: dict | None = None) -> dict:
@@ -88,6 +93,7 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
                              lambda file, rows=region: np.save(file, np.ascontiguousarray(rows, dtype="<i8")),
                              sync=True)
         store_payload(path, OBJECTS, doc, root=root)
+        objs.saved_version = objects_version(root)
         for f in list(glob_files(picks, "*.npy")):  # after the rename: the old JSON's regions are not needed now
             if _PICK_FILE.match(f.name) and f.name not in regions:
                 try:
@@ -144,12 +150,15 @@ def objects_from_payload(doc: dict, base: Path, *, listing=False) -> Objects:
 
 def load_objects(root: str | Path, *, expected_version=ANY_OBJECTS_VERSION) -> Objects | None:
     """Read assignments, optionally checking the version inside the caller's writer lock."""
-    if expected_version is not ANY_OBJECTS_VERSION and objects_version(root) != expected_version:
+    version = objects_version(root)
+    if expected_version is not ANY_OBJECTS_VERSION and version != expected_version:
         raise ValueError("The object list changed. Read it again before editing.")
-    path = objects_path(root)
-    if not path.is_file():
+    if version is None:
         return None
-    return objects_from_payload(load_payload(path, OBJECTS), path.parent)
+    path = objects_path(root)
+    objects = objects_from_payload(load_payload(path, OBJECTS), path.parent)
+    objects.saved_version = version
+    return objects
 
 
 
@@ -160,17 +169,3 @@ def load_object_listing(root: str | Path) -> Objects | None:
         if not path.is_file():
             return None
         return objects_from_payload(load_payload(path, OBJECTS), path.parent, listing=True)
-
-
-def validate_object_attachments(root: str | Path, *, cancelled=None):
-    """Check current and historical Pick files in the background after listing them."""
-    path = objects_path(root)
-    with project_reader(root):
-        if not path.is_file():
-            return
-        document = load_payload(path, OBJECTS)
-        seen = set()
-        for face in _all_face_records(document):
-            if cancelled is not None and cancelled():
-                return
-            validate_face_attachments(face, path.parent, seen)

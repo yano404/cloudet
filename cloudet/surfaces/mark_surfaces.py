@@ -7,7 +7,7 @@ import numpy as np
 
 from cloudet.data.files import capture_reads, content_digest
 from cloudet.data.mark_assignment import MarkPlane
-from cloudet.data.mark_planes.catalogue import register_planes
+from cloudet.data.mark_planes.catalogue import SavedMarkPlane, register_planes
 from cloudet.data.mark_planes.reader import PlaneFiles
 from cloudet.data.markers import load_markers
 from cloudet.data.photo_matches import load_matches
@@ -31,14 +31,22 @@ class MarkSurface:
 
 def read_mark_surfaces(root, markers, matches, rules, *, plane_ids=None, scans=None):
     """Read the fitted planes and resolve the pairs that sit on each surface."""
+    with capture_reads() as records:
+        planes = tuple(register_planes(root, plane_ids=plane_ids, scans=scans))
+    saved = tuple(SavedMarkPlane(scan, record, content_digest(records[record.source.resolve()]))
+                  for scan, record in planes)
+    return surfaces_from_marks(saved, markers, matches, rules)
+
+
+def surfaces_from_marks(planes, markers, matches, rules):
+    """Associate saved plane references with the current stickers and pairs."""
     marker_of = {(row.scan, row.plane_id, row.circle_index): row.marker
                  for row in (markers.observations if markers is not None else ())
                  if row.kind == "sticker" and row.plane_id is not None and row.circle_index is not None}
     photo_of = {} if matches is None else {pair.marker: pair.photo for pair in matches.used_pairs()}
-    with capture_reads() as records:
-        planes = list(register_planes(root, plane_ids=plane_ids, scans=scans))
     out = []
-    for scan, record in planes:
+    for saved in planes:
+        scan, record = saved.scan, saved.record
         fit = record.doc.get("fit") or {}
         geometry = fit.get("plane")
         if geometry is None:
@@ -48,9 +56,8 @@ def read_mark_surfaces(root, markers, matches, rules, *, plane_ids=None, scans=N
         names = tuple(sorted({marker_of[scan, record.plane_id, index] for index in circle_ids
                               if (scan, record.plane_id, index) in marker_of}))
         photos = tuple(sorted({photo_of[name] for name in names if name in photo_of}))
-        fingerprint = content_digest(records[record.source.resolve()])
         label = str(record.doc.get("name", f"p{record.plane_id}"))
-        mark = MarkPlane(scan, record.plane_id, label, len(circle_ids), names, photos, circle_ids, fingerprint)
+        mark = MarkPlane(scan, record.plane_id, label, len(circle_ids), names, photos, circle_ids, saved.fingerprint)
         out.append(MarkSurface(mark, record))
     return out
 

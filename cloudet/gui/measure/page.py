@@ -118,8 +118,6 @@ class MeasurePage(QWidget):
         view = self.window.project_state.view
         if view.root is None:
             return
-        self.window.files.reload_registration()
-        view = self.window.project_state.view
         self.window.position_visibility.load(view.root)
         self.faces.prepare_reload(entering=True)
         self.catalogue.refresh()
@@ -131,7 +129,6 @@ class MeasurePage(QWidget):
     def leave(self):
         """Stop adopting read results when another workspace takes over."""
         self.placed.pause_loading()
-        self.catalogue.cancel()
         self.faces.cancel_pending_reads()
         self.assembly.history.cancel()
 
@@ -287,11 +284,9 @@ class MeasurePage(QWidget):
 
     def apply_objects(self, objects, *, refitting=False):
         """Refresh assignments and clear the displayed fit when these inputs will be refitted."""
-        self.catalogue.cancel()
         if refitting:
             self.faces.show_record(None)
-        self._show_objects(objects)
-        self.catalogue.refresh()
+        self.window.project_state.publish_objects(objects)
 
     def _restore_catalogue(self, restored, _message):
         self.apply_objects(restored.objects, refitting=restored.refit is not None)

@@ -67,12 +67,20 @@ def positions_with_an_external_adjustment(window):
 
 
 @pytest.mark.rendering
-def test_positions_reload_saved_solution(window, positions_with_an_external_adjustment):
-    """Showing positions reads the updated saved solution."""
-    positions = positions_with_an_external_adjustment
-    assert positions.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓"
+def test_keeps_solution_until_reopen(window, positions_with_an_external_adjustment, make_photo_window):
+    """Changing tabs preserves the open adjustment until the project is opened again."""
+    position_key = ("scan_1", ("scan_1", "scan_2"))
+    assert positions_with_an_external_adjustment.items[position_key].text(1) == "✓ · 0.3"
+    assert window.project_state.view.registration["edges"][0]["used"]
+    assert window.close()
+
+    reopened = make_photo_window()
+    panes = reopened.register_panes
+    panes.tabs.setCurrentWidget(panes.scans_tab.page)
+    positions = panes.scans_tab
+    assert positions.items[position_key].text(1) == "✓"
     assert "1 treated otherwise by the solution shown" in positions.summary.text()
-    assert "2026-12-02" in window.solution_label.text()
+    assert "2026-12-02" in reopened.solution_label.text()
 
 
 @pytest.mark.rendering

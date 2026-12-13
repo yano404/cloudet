@@ -4,7 +4,6 @@ from functools import partial
 
 from PySide6.QtCore import Qt
 
-from cloudet.data import object_storage, photogrammetry
 from cloudet.data.objects import Objects
 from cloudet.data.settings import load_settings, save_settings_changes
 from cloudet.gui.common.errors import UserError
@@ -23,10 +22,7 @@ class NameRulesEditor:
         window.project_state.subscribe(self._project_changed)
 
     def _project_changed(self, fields):
-        if "input_revision" not in fields:
-            return
-        panes = self.window.register_panes
-        if panes.tabs.currentWidget() is not panes.objects_tab.page:
+        if fields & {"catalogue_objects", "catalogue_photo"}:
             self.refresh()
 
     def close(self):
@@ -35,18 +31,13 @@ class NameRulesEditor:
             self.dialog.reject()
 
     def _name_rules_context(self):
-        photo = photogrammetry.load_photogrammetry(self.window.project_state.view.root)
-        return [p.name for p in photo.points] if photo else [], object_storage.load_objects(self.window.project_state.view.root)
+        catalogue = self.window.project_state.view.catalogue
+        photo = catalogue.photo
+        return [point.name for point in photo.points] if photo else [], catalogue.objects
 
     def refresh(self):
         if self.dialog is not None:
             names, objects = self._name_rules_context()
-            self.dialog.refresh_context(names, objects)
-
-    def refresh_from_inputs(self, photo, objects):
-        """Keep an open rules editor current using the Objects browser's records."""
-        if self.dialog is not None:
-            names = [point.name for point in photo.points] if photo is not None else []
             self.dialog.refresh_context(names, objects)
 
     def edit(self) -> None:
@@ -60,7 +51,7 @@ class NameRulesEditor:
             self.dialog.raise_()
             self.dialog.activateWindow()
             return
-        before = load_settings(self.window.project_state.view.root, warn=partial(self.window.status, workspace="register"))
+        before = self.window.project_state.view.settings
         names, objects = self._name_rules_context()
         dlg = self.dialog = NameRulesDialog(
             self.window, before, names, objects=objects,
@@ -79,11 +70,17 @@ class NameRulesEditor:
             if current.name_rules not in (before.name_rules, after.name_rules):
                 raise UserError("Name rules were changed in another window. Close and reopen Name rules…")
             current = save_settings_changes(self.window.project_state.view.root, before, after, warn=partial(self.window.status, workspace="register"))
-        rows = name_rule_marker_rows(current.name_rules, names, objects or Objects())
-        root = self.window.project_state.view.root
-        count, undo = reversible_object_edit(root, partial(apply_marker_rows, root, rows),
-                                             catalogue=lambda _count: object_storage.load_objects(root) or Objects())
-        self.window.catalogue_edits.remember("Name rule assignments", root, undo)
-        self.window.files.inputs_changed()
+        state = self.window.project_state
+        state.update(settings=current)
+        view = state.view
+        root, snapshot = view.root, objects or Objects()
+        rows = name_rule_marker_rows(current.name_rules, names, snapshot)
+        apply = partial(apply_marker_rows, root, rows, snapshot, set(names),
+                        expected_photo_digest=view.catalogue.photo_digest)
+        (updated, count), undo = reversible_object_edit(root, apply, catalogue=lambda result: result[0],
+                                                         before_objects=snapshot)
+        if count:
+            self.window.catalogue_edits.remember("Name rule assignments", root, undo)
+            state.publish_objects(updated)
         self.window.register_panes.objects_tab.update_create_button()
         self.window.status(f"{count} empty marker rows filled · existing assignments kept", workspace="register")

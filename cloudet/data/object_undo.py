@@ -22,11 +22,13 @@ def _restore_objects(before, after, removed_regions, root):
         return restored
 
 
-def reversible_object_edit(root, edit, *, catalogue=None):
+def reversible_object_edit(root, edit, *, catalogue=None, before_objects=None):
     """Run one catalogue change and return its guarded inverse."""
     with project_writer(root):
         regions = {}
-        before = object_catalogue_payload(load_objects(root) or Objects(), regions)
+        if before_objects is None:
+            before_objects = load_objects(root) or Objects()
+        before = object_catalogue_payload(before_objects, regions)
         result = edit()
         objects = result if catalogue is None else catalogue(result)
         retained = {}

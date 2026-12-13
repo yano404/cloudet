@@ -36,7 +36,8 @@ from cloudet.gui.register.reference_cone_view import ReferenceConeView, cone_loc
 from cloudet.register import reference_points
 from cloudet.register.match_layout import LONG_PAIR_MM
 from cloudet.register.object_tree import proposal_words
-from cloudet.register.object_tree import load_objects_browser
+from cloudet.register.object_tree import ObjectDisplayRecords, load_objects_browser
+from cloudet.data.registration_files import photogrammetry_placement
 
 from .object_actions import ObjectActions
 
@@ -45,10 +46,15 @@ __all__ = ["ObjectsTab"]
 ORANGE, GREY, PURPLE = QColor("#b45309"), QColor(140, 140, 140), QColor("#7c3aed")
 
 
+def _display_inputs(view):
+    return view.catalogue, view.scans, view.settings, view.transforms, view.registration
+
+
 @dataclass(frozen=True, eq=False)
 class _ObjectsRead:
     root: Path
     revision: int
+    view: object
 
 
 @dataclass(frozen=True, eq=False)
@@ -107,6 +113,7 @@ class ObjectsTab:
         self.refs = None
         self._loaded = None
         self._cached = None
+        self._shown_inputs = None
         self.reads = window.job_queue.latest(
             JobPurpose.REQUEST, self._read_objects, self._apply_objects, options=RequestOptions(
                 access=JobAccess.PROJECT_RECORDS,
@@ -156,15 +163,27 @@ class ObjectsTab:
         self.update_create_button()
         if completed is not None:
             self._completion = _ObjectCompletion(completed, view.input_revision, include_precheck=False)
-        request = _ObjectsRead(view.root, view.input_revision)
+        inputs = _display_inputs(view)
+        pending = self.reads.wanted
+        if pending is not None and pending.revision == view.input_revision and all(
+                current is wanted for current, wanted in zip(inputs, _display_inputs(pending.view))):
+            return
+        if pending is None and self._shown_inputs is not None and all(
+                current is shown for current, shown in zip(inputs, self._shown_inputs)):
+            if self.shows_objects():
+                self._adopt_tree_selection()
+            return
+        request = _ObjectsRead(view.root, view.input_revision, view)
         message = "Reading the objects …" if self._current_completion() is None else "Updating Objects…"
         self.window.status(message, owner=request, workspace="register")
         self.reads.request(request)
 
-    def after_stickers_saved(self, message, *, include_precheck=False):
+    def after_stickers_saved(self, message, *, include_precheck=False, records=(), adopted=None):
         """Refresh the saved observations and schedule their network check independently of the browser."""
-        self.window.files.inputs_changed(precheck=False)
-        if self._is_active():
+        if adopted:
+            self.window.project_state.revise_catalogue(**adopted)
+        self.window.files.inputs_changed(precheck=False, records=records)
+        if self.shows_objects():
             revision = self.window.project_state.view.input_revision
             self._completion = _ObjectCompletion(message, revision, include_precheck)
             self.refresh()
@@ -180,17 +199,22 @@ class ObjectsTab:
 
     def publish_object_edit(self, objects, *, completed=None) -> None:
         """Use the saved object records immediately while the tree updates."""
-        self.objs = objects
-        if self._loaded is not None:
-            self.window.name_rules.refresh_from_inputs(self._loaded.photo, objects)
-        self.refresh(completed=completed)
+        state = self.window.project_state
+        if completed is not None:
+            self._completion = _ObjectCompletion(completed, state.view.input_revision, include_precheck=False)
+        state.publish_objects(objects)
 
     def _restore_catalogue(self, restored, message):
         self.publish_object_edit(restored.objects, completed=message)
 
     def _read_objects(self, request):
         previous = self._cached
-        return lambda _job: load_objects_browser(request.root, previous)
+        view = request.view
+        catalogue = view.catalogue
+        records = ObjectDisplayRecords(catalogue.objects, catalogue.photo, catalogue.markers, catalogue.matches,
+                                       view.settings, view.transforms, photogrammetry_placement(view.registration),
+                                       catalogue.mark_planes, catalogue.references, catalogue.reference_error)
+        return lambda _job: load_objects_browser(request.root, previous, records=records, catalog=view.scans)
 
     def _remember_objects(self, request, result):
         self._cached = result
@@ -203,9 +227,9 @@ class ObjectsTab:
                 self.items.clear()
             self.summary.setText("")
             return
-        self.window.files.note_read_problem("Objects", None)
+        self._shown_inputs = _display_inputs(request.view)
         self._display(worker.result)
-        if self._is_active():
+        if self.shows_objects():
             completion = self._current_completion()
             if completion is None or completion.revision != request.revision:
                 self.window.status("Objects ready", after=request, workspace="register")
@@ -222,14 +246,15 @@ class ObjectsTab:
     def show_precheck_feedback(self, result):
         """Add fresh network uncertainty to the completion of the matching edit."""
         completion = self._current_completion()
-        if completion is None or not completion.include_precheck or not self._is_active():
+        if completion is None or not completion.include_precheck or not self.shows_objects():
             return
         largest = result.largest(1)
         detail = f"largest 1σ now {largest[0].t_std_um:.0f} µm" if largest and result.ok else result.summary()
         if self.window.status(f"{completion.message} · {detail}", 10_000, workspace="register", after=completion):
             self._completion = None
 
-    def _is_active(self):
+    def shows_objects(self):
+        """Whether this tab currently owns the Register viewport."""
         return self.window.workspace == "register" and self.window.register_panes.tabs.currentWidget() is self.page
 
     def _display(self, browser):
@@ -237,9 +262,8 @@ class ObjectsTab:
         self._loaded = browser
         self.scene_actions.load(browser)
         self.objs, self.refs = browser.objects, browser.references
-        self.window.name_rules.refresh_from_inputs(browser.photo, browser.objects)
         if same:
-            if self._is_active():
+            if self.shows_objects():
                 self._adopt_tree_selection()
         else:
             self.fill(browser.tree, browser.summary, browser.reference_error)
@@ -309,7 +333,7 @@ class ObjectsTab:
                 current_key = row.data(0, Qt.UserRole) if row is not None else None
             reveal_tree_key(t, self.items, tuple(current_key) if current_key is not None else None)
             self.scene_actions.restore_photo_rows()
-        if self._is_active():
+        if self.shows_objects():
             self._adopt_tree_selection()
 
     # ---------------------------------------------------------------- REFERENCE POINTS (the cones)

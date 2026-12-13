@@ -3,21 +3,26 @@
 Load assignment and level-fitting logic only for edits involving that geometry.
 """
 
+from copy import deepcopy
 from pathlib import Path
 
 from cloudet.data.files import project_writer
 from cloudet.data.object_edits import add_catalogue_face, move_photo_points, photo_owners
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, require_saved_object_version, save_objects
 from cloudet.data.photogrammetry import load_photogrammetry
 
 
 def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str | None = None,
-                 expected_version=ANY_OBJECTS_VERSION, from_face: str | None = None, notices=None) -> Objects:
+                 expected_version=ANY_OBJECTS_VERSION, from_face: str | None = None, notices=None, snapshot=None) -> Objects:
     """One change to the project's objects, written. ``target``: the object id, face id or photogrammetry name;
     ``value``: the new name, the face / object to move to, or the new object's name."""
     with project_writer(root):
-        objects = load_objects(root, expected_version=expected_version) or Objects()
+        if snapshot is None:
+            objects = load_objects(root, expected_version=expected_version) or Objects()
+        else:
+            require_saved_object_version(root, snapshot.saved_version)
+            objects = deepcopy(snapshot)
         return _edit_objects(root, objects, op, target, value, at, from_face=from_face,
                              notices=[] if notices is None else notices)
 

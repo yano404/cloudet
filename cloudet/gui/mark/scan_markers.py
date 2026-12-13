@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import numpy as np
 import pyvista as pv
 
-from cloudet.data.markers import load_markers
 from cloudet.data.schema import circle_from_json
 from cloudet.gui.common.scene_content import CloudMark, MeshMark, PickTarget, ScreenLabels, sticker_symbol
 from cloudet.gui.mark.entity_labels import circle_label
@@ -97,20 +96,14 @@ class ScanMarkers:
         return [(plane.id, circle) for plane in summaries for circle in plane.entities("circle")]
 
     def reload_observations(self) -> None:
-        """Read markers.json: the window's one read of it. A file that cannot be read (malformed,
-        or an older version with stickers: ``cloudet migrate``) is said once and leaves the
-        markers empty; the project still opens and the queries never raise."""
-        self._markers, self.error = None, None
-        try:
-            self._markers = load_markers(self.page.window().project_state.view.root)
-        except ValueError as e:
-            self.error = str(e)
-            self.page.window().status(f"error: markers.json cannot be read: {e}", workspace="mark")
+        """Adopt the visible marker observations from the project's shared records."""
+        window = self.page.window()
+        self._markers = window.project_state.view.catalogue.markers
+        self.error = window.files.marker_read_problem()
 
     def ensure_observations(self):
-        """Read the observation file when no result is cached."""
-        if self._markers is None and self.error is None:
-            self.reload_observations()
+        """Use the saved revision the open project holds."""
+        self.reload_observations()
 
     def _cone_observations(self, sid: str) -> list:
         """Cone (contact) marker observations for ``sid`` from markers.json."""

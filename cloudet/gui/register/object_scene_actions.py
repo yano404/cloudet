@@ -4,6 +4,8 @@ from functools import partial
 
 from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt
 
+from cloudet.data.files import project_reader
+from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.selection import selected_marks
@@ -33,6 +35,12 @@ class ObjectSceneActions:
         self.pair_photo = None
         self.edits = ObjectSceneEdits(tab, self.clear_photos)
         self.pair_edits = StickerPairEdits(tab)
+        self._outline_version = None
+        self._outlines = ()
+        self._outline_reads = self.window.job_queue.latest(
+            JobPurpose.REQUEST, self._prepare_object_outlines, self._adopt_object_outlines,
+            options=RequestOptions(access=JobAccess.PROJECT_RECORDS, current=self._wants_object_outlines),
+        )
 
     def load(self, browser):
         """Use the scene and edit versions of one consistent Objects read."""
@@ -57,11 +65,12 @@ class ObjectSceneActions:
         scans = tuple(scan.id for scan in state.scans.enabled()
                       if not self.photo_frame and scan.id in state.transforms
                       and self.window.position_visibility.includes(scan.position_key))
+        self._request_object_outlines(state, scans)
         view = self.window.placed_view
         same_scene = view.content is not None and view.content.on_pick == self.pick
         scene = catalogue_scene(self.browser, scans, face, self.photos, on_pick=self.pick,
                                 on_context=self.context, on_region=self.select_photos, on_escape=self.escape,
-                                photo_frame=self.photo_frame,
+                                photo_frame=self.photo_frame, guides=self._outlines,
                                 fit=CameraFit.KEEP if same_scene and view.content.scans == scans else CameraFit.SCENE)
         layout = self.browser.pairing
         names = self._visible_pair_names()
@@ -78,6 +87,48 @@ class ObjectSceneActions:
         if changed_face and face is not None and layout is not None:
             bounds = pair_view_bounds(layout, self.browser.objects.face(face).photo, minimum_half_mm=FOCUS_HALF_MM)
             self._focus_pair_view(bounds)
+
+    def _request_object_outlines(self, view, scans):
+        planes = tuple(plane for plane in view.catalogue.mark_planes if plane.scan in scans)
+        version = tuple((plane.scan, plane.record.plane_id, plane.fingerprint) for plane in planes)
+        version += tuple((scan, view.transforms[scan].tobytes()) for scan in scans)
+        wanted = self._outline_reads.wanted
+        if self._outline_version == version or (wanted is not None and wanted.versions == version):
+            return
+        self._outlines = ()
+        self._outline_version = None
+        if not planes:
+            self._outline_version = version
+            self._outline_reads.cancel()
+            return
+        state = self.window.project_state
+        self._outline_reads.request(state.request("Object outlines", (view.root, scans), version))
+
+    def _wants_object_outlines(self, request):
+        return self.tab.shows_objects() and self.window.project_state.accepts(request)
+
+    def _prepare_object_outlines(self, request):
+        state = self.window.project_state
+        view = state.view
+        root, scans = request.selection
+        transforms = {scan: view.transforms[scan] for scan in scans if scan in view.transforms}
+        planes, cache = view.catalogue.mark_planes, state.mark_guides
+
+        def collect(_job):
+            with project_reader(root):
+                return cache.place_guides(planes, transforms)
+
+        return collect
+
+    def _adopt_object_outlines(self, request, worker):
+        if worker.error is not None:
+            self.window.status(f"Could not read Mark outlines: {worker.error}", workspace="register")
+            return
+        self._outline_version = request.versions
+        self._outlines = worker.result
+        selected = self.window.project_state.selections.get("objects")
+        if not selected or selected[0] not in ("cones", "cone", "cone_obs"):
+            self.show(self.face, unassigned=self.show_unassigned_pairs)
 
     def _focus_pair_view(self, bounds):
         if bounds is not None:
@@ -220,7 +271,7 @@ class ObjectSceneActions:
         if target.kind is ObjectTargetKind.PHOTO:
             commands.extend(self.pair_edits.commands(self.browser, target.identity))
         if target.kind is ObjectTargetKind.MARK:
-            guide = next((guide for guide in self.browser.guides if guide.key == target.identity), None)
+            guide = next((guide for guide in self._outlines if guide.key == target.identity), None)
             if guide is not None:
                 commands.extend(self.edits.mark_commands(self.browser, self.face, guide))
         action_menu(self.window.view3d.plotter, position, commands)

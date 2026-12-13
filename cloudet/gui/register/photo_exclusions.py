@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from cloudet.data.photo_exclusions import read_photo_objects
+from cloudet.data.photo_exclusions import photo_objects_from_assignments
 from cloudet.gui.common.checked_choices import CheckedChoices
 
 _TITLE = "Photogrammetry points left out of Adjust"
@@ -71,7 +71,7 @@ class PhotoExclusions(QWidget):
 
     def _choose(self):
         self.window.files.require_editable()
-        objects = read_photo_objects(self.window.project_state.view.root)
+        objects = photo_objects_from_assignments(self.window.project_state.view.catalogue.objects)
         choices = [(obj.id, obj.name) for obj in objects if obj.points and obj.id not in self.ids]
         dialog = CheckedChoices(self, _TITLE, choices, ())
         if self.window.dialogs.run(dialog) == QDialog.Accepted and (added := dialog.selected_keys()):
@@ -113,10 +113,7 @@ class PhotoExclusions(QWidget):
         self.notice.setVisible(bool(self.unmapped))
 
     def _fill_objects(self):
-        root = self.window.project_state.view.root
-        objects = self.window.files.read_for_view(
-            "Objects for exclusions", lambda: read_photo_objects(root), default=(),
-        )
+        objects = photo_objects_from_assignments(self.window.project_state.view.catalogue.objects)
         named = {obj.id: obj for obj in objects}
         for row, identity in enumerate(self.ids):
             obj = named.get(identity)

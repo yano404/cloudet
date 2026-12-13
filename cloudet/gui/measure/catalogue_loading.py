@@ -1,91 +1,46 @@
-"""Load the saved Measure catalogue and validate its attachments in order."""
+"""Display the project's shared catalogue and guard edits of its revision."""
 
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_object_listing, objects_version, validate_object_attachments
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
+from cloudet.gui.project_catalogue import require_object_version
 
 
 class MeasureCatalogue:
-    """Adopt records for the open project and guard edits against their version."""
+    """Present the same saved object records as the other workspaces."""
 
     def __init__(self, window, show_objects, show_notice, reload_faces):
         self.window = window
         self.show_objects = show_objects
         self.show_notice = show_notice
         self.reload_faces = reload_faces
-        self._object_listing = None
-        queue = window.job_queue
-        self.objects = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _job: load_object_listing(request.selection[0]),
-            self._show_object_listing, options=RequestOptions(
-                access=JobAccess.PROJECT_RECORDS,
-                current=self._objects_current,
-            ),
-        )
-        self.attachments = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda job: validate_object_attachments(
-                request.selection[0], cancelled=job.cancelled),
-            self._attachments_read, options=RequestOptions(
-                access=JobAccess.PROJECT_RECORDS,
-                current=self._objects_current,
-            ),
-        )
+        self._presented = None
+        self._empty = Objects()
+        window.project_state.subscribe(self._catalogue_changed)
 
     def refresh(self):
-        """Read the current catalogue and then validate its recorded Pick files."""
-        project = self.window.project_state
-        root = project.view.root
-        self.show_notice("")
-        # A return to the same project must not reuse a cancelled attachment check.
-        self.objects.request(project.request("measure objects", (root, object()), self._objects_version()))
-
-    def _objects_version(self):
-        view = self.window.project_state.view
-        return view.input_revision, objects_version(view.root)
-
-    def require_version(self):
-        """Return the adopted record version or let its replacement finish first."""
-        listing = self._object_listing
-        if listing is not None and self.window.job_queue.accepts(listing, self._objects_version):
-            return listing.versions[1]
-        if self.objects.wanted is None:
-            self.refresh()
-        raise UserError("The object list is being read again. Wait for it to update, then try again.")
-
-    def _objects_current(self, request):
-        return self.window.workspace == "measure" and self.window.project_state.accepts(request)
-
-    def _show_object_listing(self, request, worker):
-        if request.versions != self._objects_version():
-            self.refresh()
-            return
-        if worker.error is not None:
-            self._object_read_error(worker.error)
-            self.reload_faces()
-            return
-        self._object_listing = request
-        self.show_objects(worker.result or Objects())
-        project = self.window.project_state
-        self.attachments.request(project.request("measure Pick files", request.selection, request.versions))
-
-    def _attachments_read(self, request, worker):
-        if request.versions != self._objects_version():
-            self.refresh()
-            return
-        if worker.error is not None:
-            self._object_read_error(worker.error)
+        """Adopt the already-read assignments and load their measurement result."""
+        self._show_saved_objects()
         self.reload_faces()
 
-    def _object_read_error(self, error):
-        if not isinstance(error, (OSError, ValueError, KeyError)):
-            raise error
-        self.cancel()
-        self._object_listing = None
-        self.show_objects(Objects())
-        self.show_notice(f"Could not read objects: {error}")
+    def _catalogue_changed(self, fields):
+        if "catalogue_objects" in fields and self.window.workspace == "measure":
+            self._show_saved_objects()
 
-    def cancel(self):
-        """Retire the outstanding catalogue and attachment reads."""
-        self.objects.cancel()
-        self.attachments.cancel(stop_running=True)
+    def _show_saved_objects(self):
+        objects = self.window.project_state.view.catalogue.objects or self._empty
+        problem = self.window.files.object_read_problem()
+        self.show_notice(f"Could not read objects: {problem}" if problem else "")
+        if objects is not self._presented:
+            self._presented = objects
+            self.show_objects(objects)
+
+    def require_version(self):
+        """Use the displayed version, refusing a write against a different revision."""
+        view = self.window.project_state.view
+        objects = view.catalogue.objects or self._empty
+        if objects is not self._presented:
+            raise UserError("The displayed objects changed. Select the current rows before editing.")
+        try:
+            return require_object_version(view.root, objects)
+        except ValueError as error:
+            raise UserError(str(error)) from error

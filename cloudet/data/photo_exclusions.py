@@ -26,6 +26,14 @@ def photo_objects_from_document(document):
     )
 
 
+def photo_objects_from_assignments(objects):
+    """Describe the photogrammetry membership of an already loaded catalogue."""
+    return tuple(
+        PhotoObject(owner.id, owner.name, frozenset(point for face in owner.faces for point in face.photo))
+        for owner in objects.objects
+    ) if objects is not None else ()
+
+
 def read_photo_objects(root):
     """Read object labels and photogrammetry membership from the project."""
     try:
@@ -39,8 +47,13 @@ def excluded_photo_points(root, object_ids):
     """Map excluded point names to the objects that exclude them."""
     if not object_ids:
         return {}
+    return excluded_points_by_object(read_photo_objects(root), object_ids)
+
+
+def excluded_points_by_object(objects, object_ids):
+    """Map the points of the selected objects to their displayed labels."""
     selected = set(object_ids)
-    return {name: obj.name for obj in read_photo_objects(root) if obj.id in selected for name in obj.points}
+    return {name: obj.name for obj in objects if obj.id in selected for name in obj.points}
 
 
 def photo_object_ids(root, names):

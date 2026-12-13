@@ -136,12 +136,13 @@ class ObservationsTable:
 
     def fill(self) -> None:
         window = self.window
-        if window.project_state.view.root is None or window.project_state.view.settings is None:
+        view = window.project_state.view
+        if view.root is None or view.settings is None:
             return
         doc, label = window.files.shown_doc()
         try:
-            rows = load_observation_rows(window.project_state.view.root, window.project_state.view.settings.registration, doc,
-                                    scans=window.project_state.view.scans, read=window.files.read_for_view)
+            rows = load_observation_rows(view.root, view.settings.registration, doc, scans=view.scans,
+                                         read=window.files.read_for_view, catalogue=view.catalogue)
         except (OSError, ValueError) as e:
             rows = []
             window.files.note_read_problem("Observations", e)
@@ -219,6 +220,7 @@ class ObservationsTable:
         if r is None:
             return
         window = self.window
+        records = {"cone": ("markers",), "sticker": ("markers",), "photogrammetry": ("matches",)}.get(r.kind, ())
         if item.column() == self.USE:
             use = item.checkState() == Qt.Checked
             if use == r.use:
@@ -227,19 +229,19 @@ class ObservationsTable:
             try:
                 said = set_use(window.project_state.view.root, key, use, note)
             except (OSError, ValueError) as e:
-                window.files.inputs_changed()  # the table as the files say
+                window.files.inputs_changed(records=records)  # the table as the files say
                 raise UserError(f"not changed: {e}") from e
             window.status(said + " — applies at the next Adjust; Pre-check runs again", workspace="register")
-            window.files.inputs_changed()
+            window.files.inputs_changed(records=records)
         elif item.column() == self.NOTE:
             text = item.text().strip()
             if r.note_editable:
                 try:
                     window.status(set_note(window.project_state.view.root, key, text), workspace="register")
                 except (OSError, ValueError) as e:
-                    window.files.inputs_changed()
+                    window.files.inputs_changed(records=records)
                     raise UserError(f"note not saved: {e}") from e
-                window.files.inputs_changed()
+                window.files.inputs_changed(records=records)
             else:  # saved with the use change (an overlap or a pair left out takes it as its reason)
                 self.notes[key] = text
                 window.status("note kept: it is saved as the reason when the use is unticked", workspace="register")

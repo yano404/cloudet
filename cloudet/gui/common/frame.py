@@ -174,7 +174,6 @@ class WorkspaceEntry:
     create: Callable[[], None]
     shown: Callable[[bool], None]
     file_actions: tuple = ()
-    refresh: Callable[[], None] | None = None
     leaving: Callable[[], bool] | None = None
     command_scope: Callable = nullcontext
     _built: bool = False
@@ -188,9 +187,7 @@ class WorkspaceEntry:
         return True
 
     def prepare(self) -> Callable[[], None]:
-        """Refresh the inputs and prepare the action to run after restoring docks."""
-        if self.refresh is not None:
-            self.refresh()
+        """Prepare the action to run after restoring the workspace's docks."""
         first = self.build()
         return partial(self.shown, first)
 

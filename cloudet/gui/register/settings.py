@@ -209,7 +209,7 @@ class RegisterSettings:
         doc, _ = files.shown_doc()
 
         def describe(_job):
-            return settings_effects(view.root, view.scans, doc, current, saved)
+            return settings_effects(view.root, view.scans, doc, current, saved, catalogue=view.catalogue)
 
         def done(result):
             panes.present_result(JobName.REGISTER_SETTINGS,
@@ -247,9 +247,9 @@ _LABELS = {
 }
 
 
-def settings_effects(root, scans, doc, before, after):
+def settings_effects(root, scans, doc, before, after, *, catalogue=None):
     """Count effects in field order, changing one value at a time to attribute related threshold edits."""
-    samples = _effect_readers(root, scans, doc)
+    samples = _effect_readers(root, scans, doc, catalogue)
 
     def count(read, msg, compare=lambda value: value):
         try:
@@ -301,13 +301,13 @@ def settings_effects(root, scans, doc, before, after):
     return "\n".join(messages)
 
 
-def _effect_readers(root, scans, doc):
+def _effect_readers(root, scans, doc, catalogue):
     def pairings(reg, rules):
         matched = photo_matching.match_project(root, reg, near_mm=rules.photo_near_mm, save=False)
         return {p.photo: p.marker for p in matched.used_pairs()}
 
     def flags(reg, rules):
-        matches = photo_matches.load_matches(root)
+        matches = photo_matches.load_matches(root) if catalogue is None else catalogue.matches
         return {p.photo: p.distance_mm is not None and p.distance_mm > rules.photo_near_mm
                 for p in matches.used_pairs()} if matches is not None else {}
 
@@ -315,8 +315,8 @@ def _effect_readers(root, scans, doc):
         return {f.key: f.circle_indices for f in mark_surfaces.mark_planes(root, values=rules)}
 
     def splits(reg, rules):
-        objects = object_storage.load_objects(root)
-        points = photogrammetry.load_photogrammetry(root)
+        objects = object_storage.load_objects(root) if catalogue is None else catalogue.objects
+        points = photogrammetry.load_photogrammetry(root) if catalogue is None else catalogue.photo
         photo = {p.name: p.xyz for p in points.points} if points is not None else {}
         return level_proposals.level_proposals(objects, photo, rules) if objects is not None else {}
 
@@ -327,7 +327,7 @@ def _effect_readers(root, scans, doc):
 
     def tests(reg, rules):
         return {row.key: rules.test_level(row.p)
-                for row in observation_rows.load_observation_rows(root, reg, doc, scans=scans)
+                for row in observation_rows.load_observation_rows(root, reg, doc, scans=scans, catalogue=catalogue)
                 if row.p is not None and not row.approximate_check and row.status == "use"}
 
     return dict(pairings=pairings, flags=flags, planes=planes, splits=splits, overlaps=overlaps, tests=tests)

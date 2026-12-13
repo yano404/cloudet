@@ -42,7 +42,6 @@ class ProjectWorkspaces:
                                        file_actions=register_file_actions(self.window)),
             "mark": WorkspaceEntry(self.window.view3d, self._build_mark_page, self._show_mark,
                                    file_actions=mark_file_actions(self.window),
-                                   refresh=partial(self.window.files.refresh_from_disk, precheck=False),
                                    leaving=self._leave_mark, command_scope=self._display_edit),
             "measure": WorkspaceEntry(self.window.view3d, self._build_measure_page, self._show_measure,
                                       leaving=self._leave_measure),
@@ -158,7 +157,7 @@ class ProjectWorkspaces:
         if first:
             page.start_project()
         else:
-            page.stickers.refresh_marker_rows(reload_disk=True)
+            page.stickers.refresh_marker_rows()
         page.show_plane_warnings()
         page.show_workspace_caption()
 

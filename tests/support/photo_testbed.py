@@ -80,7 +80,12 @@ def make_photo_window(qapp, tmp_path):
 
     project = write_photo_project(tmp_path)
     with ExitStack() as windows:
-        yield lambda: windows.enter_context(project_window(project))
+        def open_project(prepare=None):
+            if prepare is not None:
+                prepare(project)
+            return windows.enter_context(project_window(project))
+
+        yield open_project
 
 
 @pytest.fixture

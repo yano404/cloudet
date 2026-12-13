@@ -46,9 +46,10 @@ class ObjectSceneEdits:
             self.window.edit_history.record(UndoRecord(
                 "Photogrammetry exclusion", root, restore,
                 lambda _result, _workspace: self.tab.after_stickers_saved(
-                    "Photogrammetry exclusion undone.", include_precheck=True),
+                    "Photogrammetry exclusion undone.", include_precheck=True, records=("photo", "matches")),
             ))
-        self.tab.after_stickers_saved(f"{counted(len(selected), 'point')} left out · Undo", include_precheck=True)
+        self.tab.after_stickers_saved(f"{counted(len(selected), 'point')} left out · Undo", include_precheck=True,
+                                     records=("photo", "matches"))
 
     def show_updating(self):
         self.window.status("Updating… try again in a moment.", workspace="register")
@@ -106,7 +107,7 @@ class ObjectSceneEdits:
             return
         version = dict(browser.versions)[objects_path(root)]
         notices = []
-        command = partial(edit_objects, root, operation, target, value, expected_version=version, notices=notices)
+        command = partial(edit_objects, root, operation, target, value, expected_version=version, notices=notices, snapshot=browser.objects)
         if self.save(browser, label, command, notices=notices):
             self.clear_photos()
 
@@ -142,7 +143,7 @@ class ObjectSceneEdits:
             return command()
 
         try:
-            objects, undo = reversible_object_edit(root, save_current)
+            objects, undo = reversible_object_edit(root, save_current, before_objects=browser.objects)
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"{label} could not be saved. {error}", workspace="register")
             return False

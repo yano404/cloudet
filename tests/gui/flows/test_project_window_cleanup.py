@@ -128,7 +128,6 @@ def test_project_switch_clears_measured_rows(windows, tmp_path, qtbot, monkeypat
     choose(windows, target, monkeypatch, "Open Project…")
 
     measure = windows.current.measure_page
-    qtbot.waitUntil(lambda: measure.catalogue.objects.worker is None)
     assert ("face", "front") not in measure.browser.items
     assert measure.faces.review.legend is None
 

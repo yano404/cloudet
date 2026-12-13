@@ -21,7 +21,8 @@ from cloudet.data.rules import RuleValues
 from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings, save_settings
 from cloudet.register.adjust import PairEdge, adjust
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.data.photo_edits import photogrammetry_digest
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import Scan, ScanSet, legacy_position_id, load_scans, save_scans
 
@@ -152,17 +153,24 @@ def test_overlapping_ranges_are_flagged(marker_preview):
     assert rows[1].problem == "two faces" and not rows[1].suggestion
 
 
+def apply_saved_rows(root, rows):
+    catalogue = load_objects(root) or Objects()
+    names = {point.name for point in load_photogrammetry(root).points}
+    _, count = apply_marker_rows(root, rows, catalogue, names, expected_photo_digest=photogrammetry_digest(root))
+    return count
+
+
 def test_apply_fills_only_clear_empty_rows(tmp_path, marker_preview):
     """Applying the preview fills only unambiguous empty rows."""
     rows = marker_preview
     # A human edit after the preview is protected too.
     edit_objects(tmp_path, "move photo", ("ZBL1D26",), "hand-picked")
-    assert apply_marker_rows(tmp_path, rows) == 1
+    assert apply_saved_rows(tmp_path, rows) == 1
     saved = load_objects(tmp_path)
     assert saved.face("hand-picked").photo == ("ZBL1D21", "ZBL1D26")
     assert saved.face("downstream").photo == ("ZBL1D25",)
     assert saved.face_of_photo("ZBL1D22") is None
-    assert apply_marker_rows(tmp_path, rows) == 0
+    assert apply_saved_rows(tmp_path, rows) == 0
 
 
 @pytest.fixture
@@ -235,7 +243,7 @@ def test_object_only_matches_create_no_face(tmp_path, object_only_rules):
     rules = object_only_rules
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("ZBOX", (0, 0, 0))]))
     rows = name_rule_marker_rows(rules, ["ZBOX"], Objects())
-    assert rows[0].target == "BOX" and apply_marker_rows(tmp_path, rows) == 0
+    assert rows[0].target == "BOX" and apply_saved_rows(tmp_path, rows) == 0
     assert load_objects(tmp_path) is None
 
 
@@ -248,7 +256,7 @@ def applied_face_names(tmp_path):
     edit_objects(tmp_path, "new object", "BL1", "Block One")
     edit_objects(tmp_path, "new face", "BL1", "D")
     rows = name_rule_marker_rows(rules, names, load_objects(tmp_path))
-    assert apply_marker_rows(tmp_path, rows) == 2
+    assert apply_saved_rows(tmp_path, rows) == 2
     return rules, names, load_objects(tmp_path)
 
 

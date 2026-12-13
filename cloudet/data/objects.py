@@ -9,6 +9,7 @@ import math
 import numpy as np
 
 from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
+from cloudet.data.files import FileVersion
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_to_record
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.records import edit_timestamp
@@ -65,6 +66,7 @@ class Objects:
     origin: dict = field(default_factory=dict)  # document provenance
     # Attachments referenced by saved split history, including faces since removed.
     split_regions: dict[str, np.ndarray] = field(default_factory=dict, repr=False, compare=False)
+    saved_version: FileVersion | None = field(default=None, repr=False, compare=False)
 
     # ------------------------------------------------------------------ finding
 

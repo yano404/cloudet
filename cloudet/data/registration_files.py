@@ -63,6 +63,15 @@ def load_registration(root: str | Path, name: str = ACTIVE_SOLUTION) -> dict | N
     return load_payload(path, TRANSFORMS)
 
 
+def photogrammetry_placement(document):
+    """Return the linear map and offset from photo coordinates to the saved registration."""
+    similarity = ((document or {}).get("photogrammetry") or {}).get("similarity")
+    if similarity is None:
+        return None
+    linear = float(similarity.get("scale", 1.0)) * np.asarray(similarity["rotation"], dtype=np.float64)
+    return linear, np.asarray(similarity["translation"], dtype=np.float64)
+
+
 def require_converged_solution(document: dict) -> None:
     """Refuse to use a recorded nonconverged adjustment as a pose."""
     if document.get("converged") is False:

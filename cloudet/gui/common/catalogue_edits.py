@@ -43,6 +43,8 @@ class CatalogueEdits:
         message = "Catalogue edit undone."
         if restore is not None:
             restore(result, message)
+        else:
+            self.window.project_state.publish_objects(result.objects)
         if result.refit:
             try:
                 record = yield result.refit
