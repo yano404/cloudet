@@ -71,6 +71,16 @@ class MarkPage(QWidget):
         self._work.callback(self.edits.close)
         self._work.callback(self.state.set_view_listener, prepare=None, sync=None)
 
+    def show_workspace_caption(self):
+        """Show the scan being marked and its coordinate frame in the window."""
+        scan = self.state.open_scan
+        window = self.window()
+        window.context_label.setText(f"Scan: {scan}" if scan is not None else "Add scans to begin")
+        window.context_label.setToolTip(f"scans/{scan}/\nregistration/markers.json" if scan is not None else "")
+        window.frame_label.setText("frame: the scan's own (as exported)")
+        window.context_label.show()
+        window.frame_label.show()
+
     def build(self) -> None:
         # The stack has already allocated this page's geometry. In particular,
         # the VTK interactor creates its native surface in its constructor.

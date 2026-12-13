@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (
     QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.common.docks import Pane, PaneLayout
+from cloudet.gui.register.overlap_connections import PRECHECK_STALE
 from cloudet.gui.register.comparison import CompareView
 from cloudet.gui.register.face_review import FaceReviewView
 from cloudet.gui.register.inputs import Inputs
@@ -19,6 +21,23 @@ from cloudet.gui.register.solutions import SolutionsTab
 from cloudet.gui.register.summary import SummaryPanel
 
 from .precheck_control import PrecheckControl
+
+
+REGISTER_LAYOUT = PaneLayout("register", (
+    Pane("browser", "Browser", Qt.LeftDockWidgetArea, width=300),
+    Pane("observations", "Observations", Qt.BottomDockWidgetArea, height=300),
+    Pane("review", "Review", Qt.BottomDockWidgetArea, scroll=False,
+         stale_help="From the previous selection. Choose a face to update it."),
+    Pane("precheck", "Pre-check", Qt.BottomDockWidgetArea, stale_help=PRECHECK_STALE),
+    Pane("compare", "Compare", Qt.BottomDockWidgetArea,
+         stale_help="From the previous selection. Choose two solutions to update it."),
+    Pane("registration", "Registration", Qt.RightDockWidgetArea, width=300, scroll=False),
+))
+
+
+def register_file_actions(window):
+    """Declare the file commands available while editing Register."""
+    return (("rules_action", "Name rules…", window.name_rules.edit),)
 
 
 class RegisterPanes:
@@ -62,16 +81,16 @@ class RegisterPanes:
             chooser.overlap_chosen.connect(lambda pair: self.window.guard(lambda: self.select_overlap(pair)))
         self.compare_view = CompareView(self.window)
         ds = self.window.dockset
-        ds.add("browser", "Browser", left)
-        ds.add("observations", "Observations", self.table.widget)
-        self.review_dock = ds.add("review", "Review", self.face_review, scroll=False)
+        ds.add("browser", left)
+        ds.add("observations", self.table.widget)
+        self.review_dock = ds.add("review", self.face_review)
         self.face_review.attach_dock(self.review_dock)
-        ds.add("precheck", "Pre-check", self.precheck_view)
-        ds.add("compare", "Compare", self.compare_view)
+        ds.add("precheck", self.precheck_view)
+        ds.add("compare", self.compare_view)
         self.register_right = QStackedWidget()
         self.register_right.addWidget(self.summary.widget)
         self.register_right.addWidget(self.scans_tab.position_card)
-        ds.add("registration", "Registration", self.register_right, scroll=False)
+        ds.add("registration", self.register_right)
         ds.mark("review", "Choose a face of an overlap in the Positions tab.")
         ds.mark("compare", "Choose two solutions in the Solutions tab.")
         ds.mark("precheck", "Run Pre-check to see how the scans are linked.")

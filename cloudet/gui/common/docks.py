@@ -2,16 +2,41 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import partial
+
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QDockWidget, QFrame, QMainWindow, QScrollArea, QTabBar, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QDockWidget, QFrame, QMainWindow, QScrollArea, QTabBar, QToolTip
 
-__all__ = ["LAYOUT_VERSION", "DockSet", "layout_settings"]
-
-PRECHECK_STALE = "From the previous inputs. Run Pre-check to update it."
-
-LAYOUT_VERSION = 3  # raise when the docks change: a layout saved for other docks is not restored
+LAYOUT_VERSION = 3  # Version of the saved Qt state, independent of the set of pane names.
 ORG, APP = "cloudet", "cloudet-new-window"
+
+
+@dataclass(frozen=True)
+class Pane:
+    """A persistent dock name, title and default placement."""
+
+    name: str
+    title: str
+    area: Qt.DockWidgetArea
+    width: int | None = None
+    height: int | float | None = None
+    scroll: bool = True
+    required: bool = False
+    stale_help: str = "From the previous selection."
+
+
+@dataclass(frozen=True)
+class PaneLayout:
+    """The native dock arrangement declared by one workspace."""
+
+    workspace: str
+    panes: tuple[Pane, ...]
+    version: int = LAYOUT_VERSION
+    split: tuple[str, str] | None = None
+    tabify: bool = True
+    width_groups: tuple[dict[str, int], ...] = ()
 
 
 def layout_settings() -> QSettings:
@@ -19,13 +44,16 @@ def layout_settings() -> QSettings:
     return QSettings(ORG, APP)
 
 
-class _DockTabHelp(QObject):
+class _DockEvents(QObject):
     def __init__(self, owner):
         super().__init__(owner.window)
         self.owner = owner
+        self.orientations = {}
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        if event.type() == QEvent.Resize and watched in self.orientations:
+            self.orientations[watched]()
         if (event.type() == QEvent.ToolTip and isinstance(watched, QTabBar)
                 and self.owner.window.isAncestorOf(watched)):
             index = watched.tabAt(event.pos())
@@ -38,17 +66,40 @@ class _DockTabHelp(QObject):
         return super().eventFilter(watched, event)
 
 
+    def bind_pane_shape(self, dock, content, arrange, dismiss):
+        update = partial(self._arrange_orientation, dock, content, arrange)
+        self.orientations[content] = update
+
+        def moved(_location):
+            dismiss()
+            update()
+
+        dock.dockLocationChanged.connect(moved)
+        dock.topLevelChanged.connect(moved)
+        update()
+
+    @staticmethod
+    def _arrange_orientation(dock, content, arrange):
+        if dock.isFloating():
+            horizontal = content.width() >= content.height()
+        else:
+            area = dock.parentWidget().dockWidgetArea(dock)
+            horizontal = area not in (Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea)
+        arrange(horizontal)
+
+
 class DockSet:
     """Hold the window's docks and apply their layout and visibility."""
 
-    def __init__(self, window: QMainWindow, *, settings=None):
+    def __init__(self, window: QMainWindow, layouts, *, settings=None):
         self.window = window
         self.settings = layout_settings if settings is None else settings
         self.contents = {}
-        self.workspace_of = {}
-        self.required = set()
+        self.layouts = {layout.workspace: layout for layout in layouts}
+        self.panes = {pane.name: pane for layout in layouts for pane in layout.panes}
+        self.workspace_of = {pane.name: layout.workspace for layout in layouts for pane in layout.panes}
         self.docks: dict[str, QDockWidget] = {}
-        self._tab_help = _DockTabHelp(self)
+        self._events = _DockEvents(self)
         window.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
 
     def _default_corners(self):
@@ -58,77 +109,67 @@ class DockSet:
                              (Qt.BottomRightCorner, Qt.RightDockWidgetArea)):
             window.setCorner(corner, area)
 
-    def add(self, name: str, title: str, widget: QWidget, *, scroll: bool = True,
-            workspace: str = "register") -> QDockWidget:
-        """A dock ``name`` titled ``title`` holding ``widget`` — in a scroll area (``scroll``): a pane never
-        widens or heightens the window beyond 1240×700, it scrolls."""
-        d = QDockWidget(title, self.window)
-        if scroll:
-            area = QScrollArea()
-            area.setWidget(widget)
-            area.setWidgetResizable(True)
-            area.setFrameShape(QFrame.NoFrame)
-            area.setMinimumSize(60, 40)
-            d.setWidget(area)
-        else:
-            d.setWidget(widget)
-        self.contents[name] = widget
-        self.attach(name, d, workspace=workspace)
-        return d
-
-    def attach(self, name, dock, *, workspace, required=False):
-        """Put a workspace's pane under the project window's dock management."""
+    def add(self, name, content) -> QDockWidget:
+        """Place content in its declared dock, optionally building it with the dock as parent."""
+        pane = self.panes[name]
+        dock = QDockWidget(pane.title, self.window)
         dock.setObjectName(f"n2_dock_{name}")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable
         )
         dock.setAllowedAreas(Qt.AllDockWidgetAreas)
-        self.contents.setdefault(name, dock.widget())
-        self.workspace_of[name] = workspace
+        widget = content(dock) if callable(content) else content
+        if pane.scroll:
+            scroll = QScrollArea(dock)
+            scroll.setWidget(widget)
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setMinimumSize(60, 40)
+            dock.setWidget(scroll)
+        else:
+            dock.setWidget(widget)
+        self.contents[name] = widget
         self.docks[name] = dock
-        if required:
-            self.required.add(name)
         dock.hide()
-        self.window.addDockWidget(Qt.BottomDockWidgetArea, dock)
+        self.window.addDockWidget(pane.area, dock)
+        return dock
 
-    def arrange(self, layout: dict) -> None:
-        """Tab the docks on each side and show the first pane in each group."""
+    def follow_orientation(self, dock, content, arrange, *, dismiss):
+        """Follow the native dock's placement and close its popup when moved."""
+        self._events.bind_pane_shape(dock, content, arrange, dismiss)
+
+    def arrange(self, layout: PaneLayout) -> None:
+        """Put the workspace's docks in their default places."""
         self._default_corners()
-        areas = {"left": Qt.LeftDockWidgetArea, "right": Qt.RightDockWidgetArea, "top": Qt.TopDockWidgetArea,
-                 "bottom": Qt.BottomDockWidgetArea}
-        splits = layout.get("splits", ())
-        split_names = {second for _, second, _ in splits}
-        tab_groups = layout.get("tabs")
-        for area, names in layout["areas"].items():
-            docks = [self.docks[n] for n in names]
-            for k, d in enumerate(docks):
-                d.setFloating(False)
-                self.window.addDockWidget(areas[area], d)
-                d.setVisible(True)
-                if tab_groups is None and k and names[k] not in split_names:
-                    self.window.tabifyDockWidget(docks[0], d)
-            if docks:
-                docks[0].raise_()
-        for first, second, direction in splits:
-            self.window.splitDockWidget(self.docks[first], self.docks[second], direction)
-        for first, *others in tab_groups or ():
-            for other in others:
-                self.window.tabifyDockWidget(self.docks[first], self.docks[other])
-            self.docks[first].raise_()
+        first_in_area = {}
+        for pane in layout.panes:
+            dock = self.docks[pane.name]
+            dock.setFloating(False)
+            self.window.addDockWidget(pane.area, dock)
+            dock.setVisible(True)
+            first = first_in_area.setdefault(pane.area, dock)
+            if layout.tabify and first is not dock:
+                self.window.tabifyDockWidget(first, dock)
+        for first in first_in_area.values():
+            first.raise_()
+        if layout.split is not None:
+            first, second = layout.split
+            self.window.splitDockWidget(self.docks[first], self.docks[second], Qt.Horizontal)
         self.apply_sizes(layout)
 
-    def apply_sizes(self, layout: dict) -> None:
-        """The layout's dock sizes (taken only once the window is shown: called again then)."""
-        for name, (w, h) in layout.get("sizes", {}).items():
-            if w:
-                self.window.resizeDocks([self.docks[name]], [w], Qt.Horizontal)
-            if h:
-                if isinstance(h, float):
-                    top = self.window.centralWidget().geometry().top()
-                    bottom = self.window.statusBar().geometry().top()
-                    height = bottom - top if bottom > top else self.window.contentsRect().height()
-                    h = round(h * height)
-                self.window.resizeDocks([self.docks[name]], [h], Qt.Vertical)
+    def apply_sizes(self, layout: PaneLayout) -> None:
+        """Apply the default sizes after Qt has placed the workspace's docks."""
+        for pane in layout.panes:
+            dock = self.docks[pane.name]
+            if pane.width is not None:
+                self.window.resizeDocks([dock], [pane.width], Qt.Horizontal)
+            height = pane.height
+            if isinstance(height, float):
+                top = self.window.centralWidget().geometry().top()
+                bottom = self.window.statusBar().geometry().top()
+                height = round(height * (bottom - top if bottom > top else self.window.contentsRect().height()))
+            if height is not None:
+                self.window.resizeDocks([dock], [height], Qt.Vertical)
 
     def expand_visible_splits(self, groups):
         """Give a newly exposed horizontal split room if Qt has collapsed one pane."""
@@ -145,18 +186,19 @@ class DockSet:
                 self.window.resizeDocks(docks, list(group.values()), Qt.Horizontal)
 
     def names_of(self, workspace: str) -> list[str]:
-        return [n for n in self.docks if self.workspace_of.get(n, "register") == workspace]
+        """List the docks already built for a workspace."""
+        return [n for n in self.docks if self.workspace_of[n] == workspace]
 
     def hide_other_workspaces(self, workspace: str) -> None:
         """Hide panes that belong to another workspace."""
         for n, d in self.docks.items():
-            if self.workspace_of.get(n, "register") != workspace:
+            if self.workspace_of[n] != workspace:
                 d.setVisible(False)
 
     def show_required(self, workspace):
         """Reopen the required panes when a workspace or its content is opened."""
         for name in self.names_of(workspace):
-            if name in self.required and self.docks[name].isHidden():
+            if self.panes[name].required and self.docks[name].isHidden():
                 self.docks[name].show()
 
     def bring_back_lost(self, workspace=None) -> None:
@@ -172,7 +214,7 @@ class DockSet:
 
     def close_floating(self) -> None:
         """The floating docks closed with the window (after its layout is saved: their places are kept)."""
-        QApplication.instance().removeEventFilter(self._tab_help)
+        QApplication.instance().removeEventFilter(self._events)
         for d in self.docks.values():
             if d.isFloating():
                 d.hide()
@@ -180,18 +222,14 @@ class DockSet:
     def mark(self, name: str, what: str = "", *, current: bool = True) -> None:
         """Describe the pane on hover and gray out an earlier result."""
         dock = self.docks[name]
-        note = {
-            "review": "From the previous selection. Choose a face to update it.",
-            "compare": "From the previous selection. Choose two solutions to update it.",
-            "precheck": PRECHECK_STALE,
-        }.get(name, "From the previous selection.")
+        note = self.panes[name].stale_help
         dock.setToolTip("\n".join(text for text in (what, "" if current else note) if text))
         self.contents[name].setEnabled(current)
         dock.setProperty("stale", not current)
 
     def raise_(self, name: str) -> None:
         """Dock ``name`` brought forward — in its own workspace only."""
-        if getattr(self.window, "workspace", "register") != self.workspace_of.get(name, "register"):
+        if self.window.workspace != self.workspace_of[name]:
             return
         d = self.docks[name]
         if not d.isVisible():

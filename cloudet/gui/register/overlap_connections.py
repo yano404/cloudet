@@ -10,7 +10,6 @@ from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 from cloudet.core.se3 import transform_point
-from cloudet.gui.common.docks import PRECHECK_STALE
 from cloudet.gui.common.selection import CLICK_MOVEMENT_PIXELS
 from cloudet.gui.register.observation_rows import short_scan
 from cloudet.register.precheck import scan_order
@@ -31,6 +30,9 @@ SELECTED_COLOUR = QColor("#2162a3")
 LINK_COLOUR = QColor("#747474")
 GRAPH_HELP = ("Each line is an overlap. Red identifies the largest overlap uncertainty. "
               "Click a line to show it in Positions and Observations.")
+
+
+PRECHECK_STALE = "From the previous inputs. Run Pre-check to update it."
 
 
 class OverlapConnections(QFrame):

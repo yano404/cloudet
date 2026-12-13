@@ -1,7 +1,7 @@
 """Bind the displayed residuals and plane actions to the project's Mark state."""
 
 from PySide6.QtCore import QObject, Qt, Signal, Slot
-from PySide6.QtWidgets import QDockWidget, QLabel
+from PySide6.QtWidgets import QLabel
 
 from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.gui.mark.plane_controls import PlaneControls, MapDisplay
@@ -31,13 +31,9 @@ class PlaneView(QObject):
         self._display_requested.connect(self._update_display, Qt.QueuedConnection)
         page.window().job_queue.sequence.finished.connect(self._update_display)
         self.features = MarkerTools(page, execute_steps, self)
-        self.dock = self._build_dock()
+        self.dock = page.window().dockset.add("mark_face", self._build_pane)
 
-    def _build_dock(self):
-        """Build the plane plots and cards inside one dock."""
-        dock = QDockWidget("Plane", self.page.window())
-        dock.setObjectName("dockFace")
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+    def _build_pane(self, dock):
         dock.setStyleSheet(UI_STYLE)
         self.plots = ResidualPlots(self.apply_map_region, self.click_map, PlaneMapSettings().range_mm)
         self.region_selection.attach(self.map_plot)
@@ -55,13 +51,12 @@ class PlaneView(QObject):
         self.fit_region_btn = self.controls.fit_region
         pane = PlanePane(dock, self.plot_widget, self.map_plot, self.histogram_plot,
                         self.uv_meta_label, self.controls.widget, self.face_markers)
-        dock.setWidget(pane)
         dock.setMinimumWidth(360)
-        dock.dockLocationChanged.connect(self.display.gear.popup.hide)
-        dock.topLevelChanged.connect(self.display.gear.popup.hide)
+        self.page.window().dockset.follow_orientation(dock, pane, pane.orient_plots,
+                                                      dismiss=self.display.gear.popup.hide)
         self.controls.widget.show()
         self.sync_controls()
-        return dock
+        return pane
 
     @property
     def plot_widget(self):

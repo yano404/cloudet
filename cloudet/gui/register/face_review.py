@@ -18,7 +18,6 @@ class FaceReviewView(QWidget):
         super().__init__(window)
         self.window = window
         self.review = None
-        self._dock = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(1)
@@ -57,23 +56,15 @@ class FaceReviewView(QWidget):
 
     def attach_dock(self, dock) -> None:
         """Keep the plots arranged for the dock and close displaced popups."""
-        self._dock = dock
-        dock.dockLocationChanged.connect(self.review.dismiss_settings)
-        dock.topLevelChanged.connect(self.review.dismiss_settings)
-        dock.dockLocationChanged.connect(self._place)
-        dock.topLevelChanged.connect(lambda _floating: self._place(self.window.dockWidgetArea(dock)))
-        self._place(self.window.dockWidgetArea(dock))
+        self.window.dockset.follow_orientation(dock, self, self._arrange_plots,
+                                               dismiss=self.review.dismiss_settings)
 
-    def _place(self, area) -> None:
-        if self._dock.isFloating():
-            area = Qt.RightDockWidgetArea if self.height() > self.width() else Qt.BottomDockWidgetArea
-        self.review.arrange(area in (Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea))
+    def _arrange_plots(self, horizontal):
+        self.review.arrange(not horizontal)
 
     def resizeEvent(self, event):  # noqa: N802 (Qt)
         super().resizeEvent(event)
         self._update_heading()
-        if self._dock is not None and self._dock.isFloating():
-            self._place(self.window.dockWidgetArea(self._dock))
 
     def _update_heading(self):
         button_width = sum(button.sizeHint().width() for button in self.place.values())

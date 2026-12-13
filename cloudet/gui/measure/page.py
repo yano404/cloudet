@@ -1,10 +1,9 @@
 """Connect Measure's Browser, result panes and shared placed view."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QPushButton, QToolBar, QVBoxLayout, QWidget
 
 from cloudet.data.objects import Objects
-from cloudet.gui.common.frame import PANE_TITLES
 from cloudet.gui.measure.browser import MeasureBrowser
 from cloudet.gui.measure.build_operations import BuildOperations
 from cloudet.gui.measure.catalogue_loading import MeasureCatalogue
@@ -61,6 +60,16 @@ class MeasurePage(QWidget):
         window.catalogue_edits.subscribe("measure", self._restore_catalogue, fitted=self.faces.show_record,
                                          reload_fit=self.faces.reload)
 
+    def stage_toolbar(self):
+        """Offer the Measure stage controls in a fixed toolbar."""
+        toolbar = QToolBar("Measure stages", self.window)
+        toolbar.setObjectName("measureStages")
+        toolbar.setMovable(False)
+        toolbar.setFloatable(False)
+        toolbar.toggleViewAction().setVisible(False)
+        toolbar.addWidget(self.stages)
+        return toolbar
+
     @property
     def placed(self):
         """The placed scan view used by Measure."""
@@ -101,9 +110,7 @@ class MeasurePage(QWidget):
             "measure_build": self.assembly.build,
         }
         for key, widget in panes.items():
-            docks.add(key, PANE_TITLES["measure"][key], widget,
-                      scroll=key == "measure_browser",
-                      workspace="measure")
+            docks.add(key, widget)
             self.window.view_controls.add_dock(key)
 
     def enter(self):

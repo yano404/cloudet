@@ -76,7 +76,7 @@ def test_a_new_project_opens_in_mark(windows, tmp_path, monkeypatch):
     choose(windows, folder, monkeypatch, "New Project…")
 
     assert windows.current.workspace == "mark"
-    assert windows.current.mark_path.text() == "Add scans to begin"
+    assert windows.current.context_label.text() == "Add scans to begin"
 
 
 def test_opens_a_saved_project(windows, tmp_path, monkeypatch):

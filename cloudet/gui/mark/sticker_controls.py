@@ -4,11 +4,10 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton,
+    QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton,
     QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.gui.mark.marker_observations import ALL_CLASSES, MarkerObservations
 
 
@@ -26,16 +25,12 @@ class MarkerActions:
     scan_filter_changed: Callable
 
 
-class MarkersDock(QDockWidget):
+class StickerControls(QWidget):
     """Build the marker observations and controls for a scan workspace."""
 
     def __init__(self, parent, commands):
-        super().__init__("Markers of this scan", parent)
-        self.setObjectName("dockMarkers")
-        self.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
-        self.setStyleSheet(UI_STYLE)
-        content = QWidget(self)
-        layout = QVBoxLayout(content)
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 0, 10, 8)
         layout.setSpacing(8)
         layout.addLayout(self._summary(commands))
@@ -45,8 +40,6 @@ class MarkersDock(QDockWidget):
         self.table.model().layoutChanged.connect(commands.scan_filter_changed)
         layout.addWidget(self.table, stretch=1)
         layout.addLayout(self._buttons(commands))
-        self.setWidget(content)
-        self.setMinimumWidth(340)
 
     def _summary(self, commands):
         self.summary = QLabel("")

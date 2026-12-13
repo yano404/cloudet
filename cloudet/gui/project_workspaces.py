@@ -5,31 +5,16 @@ from dataclasses import replace
 from functools import partial
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QToolBar
 
 from cloudet.gui.common.frame import WorkspaceEntry, WorkspaceNavigation
 
 
-WORKSPACE_LAYOUTS = {
-    "register": {
-        "areas": {"left": ["browser"], "right": ["registration"],
-                  "bottom": ["observations", "review", "precheck", "compare"]},
-        "sizes": {"browser": (300, None), "registration": (300, None), "observations": (None, 300)},
-    },
-    "mark": {
-        "areas": {"left": ["mark_browser"], "right": ["mark_face"], "bottom": ["mark_markers"]},
-        "sizes": {"mark_browser": (380, None), "mark_face": (390, None), "mark_markers": (None, 0.30)},
-    },
-    "measure": {
-        "version": 5,
-        "areas": {"left": ["measure_browser"],
-                  "bottom": ["measure_residuals", "measure_review", "measure_build"]},
-        "splits": (("measure_residuals", "measure_review", Qt.Horizontal),),
-        "tabs": (),
-        "width_groups": ({"measure_residuals": 300, "measure_review": 640},),
-        "sizes": {"measure_browser": (270, None), "measure_residuals": (None, 230), "measure_build": (None, 190)},
-    },
-}
+from cloudet.gui.mark.panes import MARK_LAYOUT, mark_file_actions
+from cloudet.gui.register.panes import REGISTER_LAYOUT, register_file_actions
+from cloudet.gui.measure.panes import MEASURE_LAYOUT
+
+
+PROJECT_LAYOUTS = (MARK_LAYOUT, REGISTER_LAYOUT, MEASURE_LAYOUT)
 
 
 class ProjectWorkspaces:
@@ -42,6 +27,7 @@ class ProjectWorkspaces:
         self.measure_stages = None
         self.entries = {}
         self.presentations = {}
+        self.file_actions = {}
 
     def bind_viewport(self, placed):
         """Give Register its placed presentation before building its panes."""
@@ -52,8 +38,10 @@ class ProjectWorkspaces:
         """Install the workspace entry and leave actions."""
         self.presentations["mark"] = mark_presentation
         self.entries = {
-            "register": WorkspaceEntry(self.window.view3d, self.window.register_panes.build, self._show_register),
+            "register": WorkspaceEntry(self.window.view3d, self.window.register_panes.build, self._show_register,
+                                       file_actions=register_file_actions(self.window)),
             "mark": WorkspaceEntry(self.window.view3d, self._build_mark_page, self._show_mark,
+                                   file_actions=mark_file_actions(self.window),
                                    refresh=partial(self.window.files.refresh_from_disk, precheck=False),
                                    leaving=self._leave_mark, command_scope=self._display_edit),
             "measure": WorkspaceEntry(self.window.view3d, self._build_measure_page, self._show_measure,
@@ -63,6 +51,28 @@ class ProjectWorkspaces:
         self.navigation = WorkspaceNavigation(
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
         )
+
+    def install_file_commands(self, menu):
+        """Put each workspace's declared commands in the shared File menu."""
+        for workspace, entry in self.entries.items():
+            if not entry.file_actions:
+                continue
+            menu.addSeparator()
+            commands = []
+            for attribute, title, run in entry.file_actions:
+                command = menu.addAction(title, partial(self.window.guard, run, workspace=workspace))
+                setattr(self.window, attribute, command)
+                commands.append(command)
+            self.file_actions[workspace] = commands
+
+    def enable_file_commands(self, workspace, *, editable):
+        """Enable editing only in the active workspace of a writable project."""
+        for owner, commands in self.file_actions.items():
+            for command in commands:
+                command.setEnabled(owner == workspace and editable)
+                command.setToolTip("" if owner == workspace else f"Available in the {owner.title()} workspace.")
+        if workspace == "mark" and self.mark_page is not None and editable:
+            self.mark_page.scan_import.sync_actions()
 
     def _bind_placed(self, workspace, *, cache=True):
         return self.window.view_sessions.bind_placed(
@@ -93,17 +103,18 @@ class ProjectWorkspaces:
     def _activate_workspace(self, workspace, *, changed):
         if changed:
             self.window.dock_layout.select(workspace)
-        if workspace != "mark":
-            self.window.mark_path.hide()
+            self.window.context_label.hide()
+            self.window.frame_label.hide()
+            self.window.status_line.clear()
         self.window.keys.select(workspace)
         self.window.view_sessions.select(self.presentations.get(workspace))
-        self.window.frame_label.setVisible(workspace == "mark")
-        if changed:
-            self.window.status_line.clear()
         self._highlight_workspace(workspace)
         self._show_workspace(self.entries[workspace], changed=changed)
         if self.measure_stages is not None:
-            self.measure_stages.setVisible(workspace == "measure")
+            shown = workspace == "measure"
+            if shown and not self.window.toolBarBreak(self.measure_stages):
+                self.window.insertToolBarBreak(self.measure_stages)
+            self.measure_stages.setVisible(shown)
         self.window.show_solution_caption()
 
     def _show_workspace(self, entry, *, changed):
@@ -123,12 +134,7 @@ class ProjectWorkspaces:
         self.measure_page = MeasurePage(self.window, self._bind_placed("measure", cache=False))
         presentation = self.presentations["measure"]
         stages = self.measure_page.stages
-        toolbar = self.measure_stages = QToolBar("Measure stages", self.window)
-        toolbar.setObjectName("measureStages")
-        toolbar.setMovable(False)
-        toolbar.setFloatable(False)
-        toolbar.toggleViewAction().setVisible(False)
-        toolbar.addWidget(stages)
+        toolbar = self.measure_stages = self.measure_page.stage_toolbar()
         self.window.addToolBarBreak(Qt.TopToolBarArea)
         self.window.addToolBar(Qt.TopToolBarArea, toolbar)
         self.window.view_sessions.attach_controls(presentation, stages.view_controls)
@@ -154,9 +160,7 @@ class ProjectWorkspaces:
         else:
             page.stickers.refresh_marker_rows(reload_disk=True)
         page.show_plane_warnings()
-        self.show_mark_path()
-        self.window.frame_label.setText("frame: the scan's own (as exported)")
-        self.window.mark_path.show()
+        page.show_workspace_caption()
 
     def _build_mark_page(self):
         # Load Mark's editing controls when the workspace is first opened.
@@ -165,17 +169,9 @@ class ProjectWorkspaces:
         page = MarkPage(self.window)
         self.window.lifetime.jobs.callback(page.finish_background)
         page.build()
-        for name, dock in (("mark_browser", page.browser.dock), ("mark_face", page.face.dock),
-                           ("mark_markers", page.stickers.dock)):
-            self.window.dockset.attach(name, dock, workspace="mark", required=True)
+        for name in self.window.dockset.names_of("mark"):
             self.window.view_controls.add_dock(name)
         self.mark_page = page
-
-    def show_mark_path(self) -> None:
-        """Show where the open scan stores its Mark data."""
-        scan = self.mark_page.state.open_scan
-        self.window.mark_path.setText(f"Scan: {scan}" if scan is not None else "Add scans to begin")
-        self.window.mark_path.setToolTip(f"scans/{scan}/\nregistration/markers.json" if scan is not None else "")
 
     def includes(self, workspace):
         """Return whether the workspace has a registered entry."""

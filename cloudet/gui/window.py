@@ -13,7 +13,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from cloudet.gui.project_state import ProjectState
-from cloudet.gui.project_workspaces import ProjectWorkspaces, WORKSPACE_LAYOUTS
+from cloudet.gui.project_workspaces import PROJECT_LAYOUTS, ProjectWorkspaces
 from cloudet.gui.common.docks import DockSet
 from cloudet.gui.common.catalogue_edits import CatalogueEdits
 from cloudet.gui.common.edit_history import EditHistory
@@ -72,9 +72,9 @@ class ProjectWindow(QMainWindow):
         self.status_line = WindowStatus(self.statusBar())
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.preferences = self.projects.preferences
-        self.dockset = DockSet(self)
+        self.dockset = DockSet(self, PROJECT_LAYOUTS)
         self.lifetime.detach.callback(self.dockset.close_floating)
-        self.dock_layout = WorkspaceLayout(self, self.dockset, WORKSPACE_LAYOUTS, initial="register",
+        self.dock_layout = WorkspaceLayout(self, self.dockset, initial="register",
                                            captured=workspace_layout)
         self.workspaces = ProjectWorkspaces(self)
         self.actions = WindowActions(self, partial(self.status, workspace="register"), lambda: self.job_queue.sequence.busy)
@@ -101,9 +101,9 @@ class ProjectWindow(QMainWindow):
         self.resize(1240, 700)
         self.setStyleSheet(CARD_STYLE + DOCK_SEPARATOR_STYLE)
 
-        toolbar = WindowToolbar(self, self._select_workspace)
+        toolbar = WindowToolbar(self, self.dockset.layouts, self._select_workspace)
         self.ws_group, self.ws_buttons = toolbar.group, toolbar.buttons
-        self.mark_path, self.solution_label, self.frame_label = toolbar.mark_path, toolbar.solution, toolbar.frame
+        self.context_label, self.solution_label, self.frame_label = toolbar.context, toolbar.solution, toolbar.frame
         self._assemble_viewport()
         self.keys = WorkspaceKeys(self)
         self.lifetime.detach.callback(self.keys.select, None)
@@ -172,29 +172,12 @@ class ProjectWindow(QMainWindow):
         self.settings_action = add_application_menu(self, self.projects)
         self.project_menu = self.menuBar().addMenu("File")
         self.project_actions = add_project_actions(self.project_menu, self.projects)
-        self.project_menu.addSeparator()
-        self.rules_action = self.project_menu.addAction("Name rules…")
-        self.rules_action.triggered.connect(lambda: self.guard(self.name_rules.edit))
-        self.project_menu.addSeparator()
-        self.add_ply_files_action = self.project_menu.addAction("Add PLY files…", self._add_ply_files)
-        self.add_ply_folder_action = self.project_menu.addAction("Add all PLY files in a folder…", self._add_ply_folder)
-        self.import_mark_planes_action = self.project_menu.addAction(
-            "Import single-scan project into a scan…", self._import_mark_planes,
-        )
+        self.workspaces.install_file_commands(self.project_menu)
         self.project_menu.setToolTipsVisible(True)
         self.edit_history = EditHistory(self)
         self.view_controls = ViewMenu(self, self.dockset, lambda: self.guard(self.reset_layout))
         add_window_menu(self)
         self._update_workspace_menu(self.workspace)
-
-    def _add_ply_files(self):
-        self.guard(self.mark_page.scan_import.add_files, workspace="mark")
-
-    def _add_ply_folder(self):
-        self.guard(self.mark_page.scan_import.add_folder, workspace="mark")
-
-    def _import_mark_planes(self):
-        self.guard(self.mark_page.scan_import.import_planes, workspace="mark")
 
     def _preferences_changed(self, changed):
         if self.closed:
@@ -222,18 +205,11 @@ class ProjectWindow(QMainWindow):
         available = self.measure_page.stage_panes() if workspace == "measure" and self.measure_page is not None else None
         self.view_controls.select(workspace, available=available)
         editable = self.project_state.view.root is not None and not self.files.read_only
-        self.rules_action.setEnabled(workspace == "register" and editable)
-        self.rules_action.setToolTip("Available in the Register workspace." if workspace != "register" else "")
-        mark_active = workspace == "mark" and editable and self.mark_page is not None
-        for action in (self.add_ply_files_action, self.add_ply_folder_action, self.import_mark_planes_action):
-            action.setEnabled(mark_active)
-            action.setToolTip("" if mark_active else "Available in the Mark workspace.")
-        if mark_active:
-            self.mark_page.scan_import.sync_actions()
+        self.workspaces.enable_file_commands(workspace, editable=editable)
 
     def _project_changed(self, fields) -> None:
         if "mark" in fields and self.workspace == "mark" and self.mark_page is not None:
-            self.workspaces.show_mark_path()
+            self.mark_page.show_workspace_caption()
         if "registration" in fields:
             self.show_solution_caption()
 
@@ -246,8 +222,6 @@ class ProjectWindow(QMainWindow):
         self.solution_label.setText(f"Measure uses: <b>{name}</b>{suffix}")
         frame = reference_text(doc) if doc else "—"
         self.solution_label.setToolTip(f"Measure uses this solution. Frame: {frame}. Choose another in the Solutions tab.")
-        self.frame_label.setText("frame: the scan's own (as exported)" if self.workspace == "mark" else
-                                 f"  frame: {frame}")
 
     def status(self, msg: str, timeout: int = 0, *, workspace, owner=None, after=None, details="") -> bool:
         """Show a workspace's message while it is the active page."""

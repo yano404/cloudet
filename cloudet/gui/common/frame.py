@@ -13,15 +13,6 @@ from PySide6.QtWidgets import (
     QButtonGroup, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolBar, QWidget,
 )
 
-WORKSPACES = ("mark", "register", "measure")
-PANE_TITLES = {
-    "mark": {"mark_browser": "Browser", "mark_face": "Plane", "mark_markers": "Markers of this scan"},
-    "register": {"browser": "Browser", "observations": "Observations", "review": "Review",
-                 "precheck": "Pre-check", "compare": "Compare", "registration": "Registration"},
-    "measure": {"measure_browser": "Browser", "measure_residuals": "Residuals",
-                "measure_review": "Review", "measure_build": "Built"},
-}
-
 CARD_STYLE = (
     "QLabel#card, QFrame#card { background: #fafafa; border: 1px solid #ddd; border-radius: 4px; }"
     "QLabel#card { padding: 6px; }"
@@ -47,7 +38,7 @@ class WorkspacePages(QStackedWidget):
 class WindowToolbar:
     """Show the workspace controls and the frame of the data on display."""
 
-    def __init__(self, window, select_workspace):
+    def __init__(self, window, workspaces, select_workspace):
         self.buttons = {}
         self.group = QButtonGroup(window)
         toolbar = QToolBar("Workspace")
@@ -58,7 +49,7 @@ class WindowToolbar:
         contents = QWidget()
         row = QHBoxLayout(contents)
         row.addWidget(QLabel("<b>Workspace</b>"))
-        for number, workspace in enumerate(WORKSPACES, 1):
+        for number, workspace in enumerate(workspaces, 1):
             button = QPushButton(workspace.capitalize())
             button.setCheckable(True)
             button.setFlat(True)
@@ -68,12 +59,11 @@ class WindowToolbar:
             self.group.addButton(button)
             self.buttons[workspace] = button
             row.addWidget(button)
-        self.buttons["register"].setChecked(True)
         row.addStretch()
-        self.mark_path = QLabel("")
-        self.mark_path.setObjectName("muted")
-        self.mark_path.hide()
-        row.addWidget(self.mark_path)
+        self.context = QLabel("")
+        self.context.setObjectName("muted")
+        self.context.hide()
+        row.addWidget(self.context)
         self.solution = QLabel("")
         row.addWidget(self.solution)
         self.frame = QLabel("")
@@ -107,13 +97,13 @@ class ViewMenu:
         self.menu.setToolTipsVisible(True)
         self.docks = docks
         self.actions = {}
-        for workspace, panes in PANE_TITLES.items():
-            self.menu.addSection(workspace.title())
-            for name, title in panes.items():
-                action = self.menu.addAction(f"Show {title} Pane")
+        for layout in docks.layouts.values():
+            self.menu.addSection(layout.workspace.title())
+            for pane in layout.panes:
+                action = self.menu.addAction(f"Show {pane.title} Pane")
                 action.setEnabled(False)
-                action.setToolTip(f"Available in the {workspace.title()} workspace.")
-                self.actions[name] = action
+                action.setToolTip(f"Available in the {layout.workspace.title()} workspace.")
+                self.actions[pane.name] = action
         self.separator = self.menu.addSeparator()
         self.reset_action = self.menu.addAction("Reset Workspace Layout")
         self.reset_action.setToolTip("Restore the panes to the default layout (this workspace's layout forgotten)")
@@ -123,8 +113,7 @@ class ViewMenu:
 
     def add_dock(self, name):
         """Connect a pane's native visibility action when its workspace is built."""
-        workspace = self.docks.workspace_of[name]
-        title = PANE_TITLES[workspace][name]
+        title = self.docks.panes[name].title
         old_action = self.actions[name]
         dock = self.docks.docks[name]
         action = dock.toggleViewAction()
@@ -137,7 +126,7 @@ class ViewMenu:
     def select(self, workspace, *, available=None):
         """Enable the panes available in the current workspace and stage."""
         for name, action in self.actions.items():
-            owner = next(owner for owner, panes in PANE_TITLES.items() if name in panes)
+            owner = self.docks.workspace_of[name]
             active = owner == workspace and name in self.docks.docks and (available is None or name in available)
             action.setEnabled(active)
             action.setToolTip("" if active else f"Available in the {owner.title()} workspace.")
@@ -184,6 +173,7 @@ class WorkspaceEntry:
     widget: QWidget
     create: Callable[[], None]
     shown: Callable[[bool], None]
+    file_actions: tuple = ()
     refresh: Callable[[], None] | None = None
     leaving: Callable[[], bool] | None = None
     command_scope: Callable = nullcontext

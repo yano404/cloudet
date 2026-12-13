@@ -2,16 +2,12 @@
 
 from PySide6.QtCore import QByteArray, Qt
 
-from cloudet.gui.common.docks import LAYOUT_VERSION
-
-
 class WorkspaceLayout:
     """Restore one workspace's docks and save only the composed arrangement."""
 
-    def __init__(self, window, docks, defaults, *, initial, captured=None):
+    def __init__(self, window, docks, *, initial, captured=None):
         self.window = window
         self.docks = docks
-        self.defaults = defaults
         self.workspace = initial
         self._arranged = False
         self.saved = {} if captured is None else dict((captured,))
@@ -30,20 +26,24 @@ class WorkspaceLayout:
         saved = self.saved.get(self.workspace)
         if saved is None:
             saved = self.docks.settings().value(self._key)
-        if not self._restore_saved(saved):
-            self._default()
-        else:
-            self._size_after_show = None
+        self._default()
+        self._restore_saved(saved)
         self._arranged = True
         self._finish_arrangement()
 
     def _restore_saved(self, saved):
-        if not isinstance(saved, dict) or saved.get("panes") != self._pane_names():
-            return False
-        state = saved.get("state")
-        if not isinstance(state, QByteArray) or not self.window.restoreState(state, self._version):
-            return False
-        return all(self._is_placed(self.docks.docks[name]) for name in self._pane_names())
+        if not isinstance(saved, dict):
+            return
+        names, state = saved.get("panes"), saved.get("state")
+        if not isinstance(names, list) or not isinstance(state, QByteArray):
+            return
+        if not any(name in names for name in self._pane_names()):
+            return
+        if self.window.restoreState(state, self._version) and all(
+                self._is_placed(self.docks.docks[name]) for name in self._pane_names()):
+            self._size_after_show = None
+        else:
+            self._default()
 
     def _is_placed(self, dock):
         return dock.isFloating() or self.window.dockWidgetArea(dock) != Qt.NoDockWidgetArea
@@ -60,18 +60,18 @@ class WorkspaceLayout:
 
     @property
     def _version(self):
-        return self.defaults[self.workspace].get("version", LAYOUT_VERSION)
+        return self.docks.layouts[self.workspace].version
 
     def _default(self):
         size = self.window.size()
-        layout = self.defaults[self.workspace]
+        layout = self.docks.layouts[self.workspace]
         self.docks.arrange(layout)
         self.window.resize(size)
         self._size_after_show = None if self.window.isVisible() else layout
 
     def expand_visible_splits(self):
         """Size split panes only after the active stage reveals them."""
-        groups = self.defaults[self.workspace].get("width_groups")
+        groups = self.docks.layouts[self.workspace].width_groups
         if groups:
             self.docks.expand_visible_splits(groups)
 

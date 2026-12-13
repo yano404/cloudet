@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDockWidget, QMainWindow
 
 from cloudet.gui.common import docks
-from cloudet.gui.project_workspaces import WORKSPACE_LAYOUTS
+from cloudet.gui.measure.panes import MEASURE_LAYOUT
 from tests.support.photo_testbed import make_photo_window  # noqa: F401 - fixture
 
 
@@ -94,12 +94,11 @@ def test_floating_compare_stays_in_register(make_photo_window):
     assert compare.isHidden()
 
 
-def test_changed_pane_set_uses_defaults(qtbot, make_photo_window):
-    """A native state from the same version lacks a Build pane."""
+def test_added_pane_keeps_saved_arrangement(qtbot, make_photo_window):
+    """Build uses its default place without moving the panes in the saved layout."""
     from cloudet.gui.measure.stages import MeasureStage
 
-    layout = WORKSPACE_LAYOUTS["measure"]
-    names = {name for group in layout["areas"].values() for name in group}
+    names = {pane.name for pane in MEASURE_LAYOUT.panes}
     missing = "measure_build"
     old = QMainWindow()
     qtbot.addWidget(old)
@@ -107,7 +106,7 @@ def test_changed_pane_set_uses_defaults(qtbot, make_photo_window):
         pane = QDockWidget(old)
         pane.setObjectName(f"n2_dock_{name}")
         old.addDockWidget(Qt.TopDockWidgetArea, pane)
-    saved = {"panes": sorted(names - {missing}), "state": old.saveState(layout["version"])}
+    saved = {"panes": sorted(names - {missing}), "state": old.saveState(MEASURE_LAYOUT.version)}
     docks.layout_settings().setValue("layout/measure", saved)
 
     window = make_photo_window()
@@ -115,11 +114,12 @@ def test_changed_pane_set_uses_defaults(qtbot, make_photo_window):
     window.set_workspace("measure")
     window.measure_page.choose_stage(MeasureStage.BUILD)
 
-    for side, group in layout["areas"].items():
-        area = {"left": Qt.LeftDockWidgetArea, "right": Qt.RightDockWidgetArea, "bottom": Qt.BottomDockWidgetArea}[side]
-        assert all(window.dockWidgetArea(window.dockset.docks[name]) == area for name in group)
+    for name in names - {missing}:
+        assert window.dockWidgetArea(window.dockset.docks[name]) == Qt.TopDockWidgetArea
     browser = window.dockset.docks["measure_browser"]
     built = window.dockset.docks[missing]
+    assert window.dockWidgetArea(built) == Qt.BottomDockWidgetArea
+    assert window.toolBarBreak(window.workspaces.measure_stages)
     assert built.isVisible()
     assert not built.geometry().intersects(browser.geometry())
     assert not built.geometry().intersects(window.centralWidget().geometry())

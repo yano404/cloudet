@@ -7,12 +7,13 @@ from cloudet.data.markers import STICKER_CLASS, ChangedMeanwhile
 from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
+from cloudet.gui.common.widgets import UI_STYLE
 from cloudet.mark.sticker_export import ExportPreviewChanged, StickerExportOptions
 from cloudet.data.sticker_export_status import pending_export_message
 from cloudet.mark.sticker_table import build_sticker_panel_rows, sticker_table
 
 from .marker_measurements import measure_points
-from .markers_dock import MarkerActions, MarkersDock
+from .sticker_controls import MarkerActions, StickerControls
 
 
 class StickerPanel:
@@ -25,7 +26,7 @@ class StickerPanel:
         self._rows = None
         self._warnings = ()
         self.table = None
-        self.dock = self._build_dock()
+        self.dock = page.window().dockset.add("mark_markers", self._build_pane)
 
     def _write_markers(self, approved=()) -> str:
         """Publish the saved sticker measurements after showing any changed pairs."""
@@ -53,7 +54,7 @@ class StickerPanel:
         if change.kinds - {"view"}:
             self.refresh_marker_rows()
 
-    def _build_dock(self):
+    def _build_pane(self, dock):
         page = self.page
         actions = MarkerActions(
             open_row=lambda row: page.window().guard(lambda: self._open_row(row), workspace="mark"),
@@ -65,12 +66,14 @@ class StickerPanel:
             show_warnings=lambda: page.window().guard(self._show_warnings, workspace="mark"),
             scan_filter_changed=self._filter_marker_scan,
         )
-        dock = MarkersDock(page.window(), actions)
-        self.table, self.summary, self.warnings_button = dock.table, dock.summary, dock.warnings
-        self.diameter, self.sigma, self.include_warned = dock.diameter, dock.sigma, dock.include_warned
-        self.classes, self.measure_button, self.export_button = dock.classes, dock.measure, dock.export
-        self.all_scans = dock.all_scans
-        return dock
+        dock.setStyleSheet(UI_STYLE)
+        dock.setMinimumWidth(340)
+        controls = StickerControls(dock, actions)
+        self.table, self.summary, self.warnings_button = controls.table, controls.summary, controls.warnings
+        self.diameter, self.sigma, self.include_warned = controls.diameter, controls.sigma, controls.include_warned
+        self.classes, self.measure_button, self.export_button = controls.classes, controls.measure, controls.export
+        self.all_scans = controls.all_scans
+        return controls
 
     def _filter_marker_scan(self):
         if self.table is not None:

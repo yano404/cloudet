@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QGridLayout, QSizePolicy, QVBoxLayout, QWidget
 class PlanePane(QWidget):
     """Give remaining space to the plots after placing the plane controls."""
 
+    _SIDE_BY_SIDE_WIDTH = 700  # Minimum room for the map and its controls.
     _PLOTS_MIN_HEIGHT = 250
     _MAP_PREFERRED_HEIGHT = 220  # includes the title and x axis
     _HISTOGRAM_MIN_HEIGHT = 64
@@ -54,12 +55,6 @@ class PlanePane(QWidget):
         self.body.addWidget(controls, 1, 0)
         self.body.setRowStretch(0, 1)
         self.body.setColumnStretch(0, 1)
-        self.dock.topLevelChanged.connect(self.orient_plots)
-        self.dock.dockLocationChanged.connect(self.orient_plots)
-
-    def resizeEvent(self, event):  # noqa: N802 (Qt)
-        self.orient_plots()
-        super().resizeEvent(event)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if watched is self.plot and event.type() == QEvent.Resize:
@@ -82,11 +77,9 @@ class PlanePane(QWidget):
         reserved = self._MAP_PREFERRED_HEIGHT + self._HISTOGRAM_MIN_HEIGHT + self._PLOT_MARGINS
         self.table.set_height_budget(available - reserved)
 
-    def orient_plots(self):
-        """Place controls under or beside the map according to the dock's shape."""
-        area = self.dock.parentWidget().dockWidgetArea(self.dock)
-        across = self.dock.isFloating() or area in (Qt.TopDockWidgetArea, Qt.BottomDockWidgetArea)
-        wide = across and self.width() >= max(700, self.height())
+    def orient_plots(self, horizontal):
+        """Place controls under the map until the pane can show both side by side."""
+        wide = horizontal and self.width() >= self._SIDE_BY_SIDE_WIDTH
         if wide != self.wide:
             self.wide = wide
             self.body.removeWidget(self.controls)

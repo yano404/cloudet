@@ -180,8 +180,8 @@ def test_scan_frame_shows_project_paths(mark_window):
     assert window.pages.currentWidget() is window.view3d
     assert window.mark_page.isVisibleTo(window)
     assert window.view3d.plotter.width() >= window.width() / 4
-    assert window.mark_path.text() == "Scan: scan_1"
-    assert "registration/markers.json" in window.mark_path.toolTip()
+    assert window.context_label.text() == "Scan: scan_1"
+    assert "registration/markers.json" in window.context_label.toolTip()
     assert window.frame_label.text() == "frame: the scan's own (as exported)"
 
 
@@ -426,8 +426,9 @@ def test_marker_actions_avoid_table_scroll(mark_window):
     """Marker actions stay outside the scrolling table."""
     from PySide6.QtWidgets import QPushButton
 
-    dock = mark_window.mark_page.stickers.dock
-    table_area = dock.table
+    stickers = mark_window.mark_page.stickers
+    dock = stickers.dock
+    table_area = stickers.table
     names = {"Refresh", "Measure marker points", "Export markers…"}
     actions = [button for button in dock.findChildren(QPushButton) if button.text() in names]
 

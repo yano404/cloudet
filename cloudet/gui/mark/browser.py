@@ -5,8 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QCheckBox, QDockWidget, QFrame, QGridLayout, QHeaderView, QHBoxLayout,
-    QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QTabWidget, QToolTip,
+    QAbstractItemView, QButtonGroup, QCheckBox, QGridLayout, QHeaderView, QHBoxLayout,
+    QLabel, QLineEdit, QMenu, QPushButton, QTabWidget, QToolTip,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -41,22 +41,11 @@ class Browser:
         self.page.render_panel.reset_plane_box()
 
     def _build_dock(self, settings_widget):
-        dock = QDockWidget("Browser", self.page.window())
-        dock.setObjectName("dockPlanes")
-        dock.setFeatures(
-            QDockWidget.DockWidgetMovable
-            | QDockWidget.DockWidgetFloatable
-            | QDockWidget.DockWidgetClosable
-        )
-        dock.setStyleSheet(UI_STYLE)
         tabs = QTabWidget()
         tabs.addTab(self._build_planes_tab(), "Planes")
         tabs.addTab(settings_widget, "Settings")
-        scroll = QScrollArea(dock)
-        scroll.setWidget(tabs)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        dock.setWidget(scroll)
+        dock = self.page.window().dockset.add("mark_browser", tabs)
+        dock.setStyleSheet(UI_STYLE)
         dock.setMinimumWidth(380)
         return dock
 
