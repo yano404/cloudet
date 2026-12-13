@@ -3,13 +3,14 @@
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPersistentModelIndex, Qt
 from PySide6.QtWidgets import QDialog, QInputDialog, QListWidget
 
 from cloudet.data.object_storage import load_objects
 from cloudet.data.markers import load_markers, save_markers
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings, save_settings
+from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey, ReferenceConeKey
 from cloudet.register.overlaps import edge_key, load_edges, read_index
 from tests.support.register_testbed import objects_root, objects_window, open_window, register, root
 from tests.gui.mark.test_mark_behavior import tree_row
@@ -34,8 +35,13 @@ def choose_text(monkeypatch, window, value):
 
 def choose_row(window, page, key):
     """Activate a Browser tab and select the row for an input."""
-    tree = {"Objects": window.register_panes.objects_tab.tree, "Positions": window.register_panes.scans_tab.tree}[page]
     tab(window.register_panes.tabs, page)
+    if page == "Objects":
+        objects = window.register_panes.objects_tab
+        index = objects.register_index(key)
+        objects.tree.setCurrentIndex(index)
+        return index
+    tree = window.register_panes.scans_tab.tree
     item = tree_row(tree, key)
     tree.setCurrentItem(item)
     return item
@@ -47,9 +53,9 @@ def test_point_appears_under_its_face(objects_window):
     Object tree places assigned point under face.
     """
     window = objects_window
-    item = choose_row(window, "Objects", ("photo", "P1", None))
-    assert item.parent().text(0) == "Front"
-    assert item.parent().parent().text(0) == "Frame"
+    item = choose_row(window, "Objects", PhotoPointKey("P1"))
+    assert item.parent().data() == "Front"
+    assert item.parent().parent().data() == "Frame"
     assert "PHOTOGRAMMETRY POINT" in window.register_panes.card.text()
     assert "on Front" in window.register_panes.card.text()
 
@@ -68,7 +74,7 @@ def test_creates_first_object(register, monkeypatch):
 def test_rename_preserves_object_id(objects_window, monkeypatch):
     """RG-004: Renaming a selected object changes its name and retains its ID."""
     window = objects_window
-    choose_row(window, "Objects", ("object", "frame"))
+    choose_row(window, "Objects", ObjectKey("frame"))
     choose_text(monkeypatch, window, "Rack")
     button(window, "Rename…").click()
     assert load_objects(window.project_state.view.root).object("frame").name == "Rack"
@@ -76,13 +82,14 @@ def test_rename_preserves_object_id(objects_window, monkeypatch):
 
 def test_rename_reuses_the_face_row(objects_window, qtbot):
     """An updated caption keeps the existing tree item."""
-    face = choose_row(objects_window, "Objects", ("face", "front"))
+    key = FaceKey("front")
+    face = QPersistentModelIndex(choose_row(objects_window, "Objects", key))
     objects = objects_window.register_panes.objects_tab
 
     objects.actions.edit("rename face", "front", "Renamed")
-    wait_for_result(qtbot, lambda: objects.items["face", "front"].text(0) == "Renamed")
+    wait_for_result(qtbot, lambda: objects.register_index(key).data() == "Renamed")
 
-    assert objects.items["face", "front"] is face
+    assert objects.register_index(key) == face
 
 
 def test_position_filters_fixed_scan_cones(register):
@@ -98,7 +105,7 @@ def test_position_filters_fixed_scan_cones(register):
 
 
 @pytest.mark.parametrize(("page", "selection", "label"), [
-    ("Objects", ("cone", "T1"), "T1 · a"),
+    ("Objects", ReferenceConeKey("T1"), "T1 · a"),
     ("Positions", ("position", "datum"), "T1"),
 ])
 def test_same_name_cones_keep_both_positions(root, qtbot, page, selection, label):

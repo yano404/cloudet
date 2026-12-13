@@ -64,8 +64,8 @@ def test_register_face_stays_selected(qtbot, project):
     """Measure opens on the face selected in Register."""
     with open_window(qtbot, project) as window:
         browser = window.register_panes.objects_tab
-        wait_for_result(qtbot, lambda: ("face", "top") in browser.items)
-        browser.tree.setCurrentItem(browser.items["face", "top"])
+        wait_for_result(qtbot, lambda: browser.register_index(FaceKey("top")).isValid())
+        browser.tree.setCurrentIndex(browser.register_index(FaceKey("top")))
 
         window.set_workspace("measure")
 
@@ -78,9 +78,9 @@ def test_measured_face_is_shared(measuring, qtbot):
     window.measure_page.browser.choose_face("side")
     window.set_workspace("register")
     browser = window.register_panes.objects_tab
-    wait_for_result(qtbot, lambda: ("face", "side") in browser.items)
+    wait_for_result(qtbot, lambda: browser.register_index(FaceKey("side")).isValid())
 
-    assert browser.tree.currentItem() is browser.items["face", "side"]
+    assert browser.tree.currentIndex() == browser.register_index(FaceKey("side"))
 
 
 @pytest.fixture

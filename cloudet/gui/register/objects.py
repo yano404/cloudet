@@ -7,47 +7,36 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QGridLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
-    QTreeWidget,
-    QTreeWidgetItem,
+    QTreeView,
     QVBoxLayout,
     QWidget,
 )
 
-from cloudet.gui.common.appearance import CAUTION_COLOUR
-from cloudet.data.observation_ownership import observation_owner
-from cloudet.gui.common.catalogue_selection import CATALOGUE_TYPES, catalogue_row_key, decode_catalogue_row
+from cloudet.gui.common.catalogue_selection import CATALOGUE_TYPES
 from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
-from cloudet.gui.common.scan_row import set_scan_dot
-from cloudet.gui.common.tree_updates import append_tree_row, clear_tree, rebuild_tree
+from cloudet.gui.common.objects_model import ObjectsProxy, REGISTER_ROW_ROLE
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, PhotoPointKey
-from cloudet.gui.register.objects_ops import proposal_flag, proposal_text
-from cloudet.gui.register.object_scene import link_counts
+from cloudet.gui.register.objects_ops import proposal_text
+from cloudet.gui.register.objects_rows import PURPLE, registration_rows
 from cloudet.gui.register.object_scene_actions import ObjectSceneActions
-from cloudet.gui.register.sticker_pair_scene import LONG_LINK_COLOUR, pair_description
 from cloudet.gui.register.observation_rows import photo_sigma
-from cloudet.gui.register.reference_cone_view import ReferenceConeView, cone_location
-from cloudet.register import reference_points
-from cloudet.register.match_layout import LONG_PAIR_MM
+from cloudet.gui.register.reference_cone_view import ReferenceConeView
 from cloudet.register.object_tree import (
-    NO_PHOTOGRAMMETRY, ObjectDisplayRecords, catalogue_label_changes, load_objects_browser, proposal_words,
+    ObjectDisplayRecords, catalogue_label_changes, load_objects_browser,
 )
 from cloudet.data.registration_files import photogrammetry_placement
 
 from .object_actions import ObjectActions
 
 __all__ = ["ObjectsTab"]
-
-ORANGE, GREY, PURPLE = QColor(CAUTION_COLOUR), QColor(140, 140, 140), QColor("#7c3aed")
-
 
 def _display_inputs(view):
     return view.catalogue, view.scans, view.settings, view.transforms, view.registration
@@ -76,13 +65,16 @@ class ObjectsTab:
         self.page = QWidget()
         lay = QVBoxLayout(self.page)
         lay.setContentsMargins(0, 4, 0, 0)
-        t = QTreeWidget()
-        t.setHeaderLabels(["object › face › sticker › observation", "flag"])
-        t.setColumnWidth(0, 158)
-        t.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        t.itemSelectionChanged.connect(self._selection_changed)
-        lay.addWidget(t, 1)
-        self.tree = t
+        self.tree = QTreeView()
+        self.model = window.objects_model
+        self.proxy = ObjectsProxy(self.model, self.tree, registration=True)
+        self.tree.setModel(self.proxy)
+        self.tree.setColumnWidth(0, 158)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tree.setSortingEnabled(True)
+        self.tree.sortByColumn(-1, Qt.AscendingOrder)
+        lay.addWidget(self.tree, 1)
         self.edit_buttons = ()
         actions = QGridLayout()
         self.create_btn = QPushButton("Create from names…")
@@ -126,14 +118,14 @@ class ObjectsTab:
             ),
         )
         self._completion = None
-        self.items: dict = {}  # data tuple -> item (tests find rows)
-        self.photo_rows = {}
-        self.tree_selection = ItemSelectionBinding(window.project_state, t, key_types=CATALOGUE_TYPES,
-                                                   index_for=lambda key: t.indexFromItem(self._selection_row(key)),
-                                                   key_for=lambda index: decode_catalogue_row(index.data(Qt.UserRole)))
+        self.levels = {}
+        self.tree_selection = ItemSelectionBinding(window.project_state, self.tree, key_types=CATALOGUE_TYPES,
+                                                   index_for=self.register_index)
         self.scene_actions = ObjectSceneActions(self)
-        t.setContextMenuPolicy(Qt.CustomContextMenu)
-        t.customContextMenuRequested.connect(self.scene_actions.browser_context)
+        self.tree.selectionModel().selectionChanged.connect(self._selection_changed)
+        self.model.rows_reconciled.connect(self.tree_selection.present_rows)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self.scene_actions.browser_context)
         window.catalogue_edits.subscribe("register", self._restore_catalogue)
 
     def update_create_button(self) -> None:
@@ -146,24 +138,26 @@ class ObjectsTab:
                                    "No name rules yet: Name rules… first.")
 
     def _selection_changed(self):
+        if self.model.reconciling:
+            return
+
         def adopt():
             if self.tree_selection.take_from_view():
                 self.scene_actions.disarm_pairing()
                 self.present_catalogue_selection(focus=True)
         return self.window.guard(adopt)
 
-    def _selection_row(self, key):
-        if isinstance(key, PhotoPointKey) and key.name is not None:
-            return self.photo_rows.get(key.name)
+    def register_index(self, key):
+        """Find the visible registration row for a saved catalogue key."""
         if isinstance(key, FaceInputKey):
             key = FaceKey(key.face)
-        return self.items.get(catalogue_row_key(key))
+        return self.proxy.mapFromSource(self.model.registration_index(key))
 
     def present_catalogue_selection(self, *, focus=False, scroll=False):
         """Present the shared catalogue choice in the tree, scene and card."""
-        item = self.tree.itemFromIndex(self.tree_selection.present_rows(scroll=scroll))
+        index = self.tree_selection.present_rows(scroll=scroll)
         self.scene_actions.show_selected_photos(focus=focus)
-        self.selected(item)
+        self.show_object_card(index.data(REGISTER_ROW_ROLE))
 
     # ---------------------------------------------------------------- reading
 
@@ -237,9 +231,6 @@ class ObjectsTab:
     def _apply_objects(self, request, worker):
         if worker.error is not None:
             self.window.files.note_read_problem("Objects", worker.error, blocks_adjust=False)
-            if self._loaded is None:
-                clear_tree(self.tree)
-                self.items.clear()
             self.summary.setText("")
             return
         inputs, previous = _display_inputs(request.view), self._shown_inputs
@@ -280,131 +271,20 @@ class ObjectsTab:
         self._loaded = browser
         self.scene_actions.load(browser)
         self.objs, self.refs = browser.objects, browser.references
-        if browser is previous or (only_objects and self._update_labels(previous, browser)):
-            if self.shows_objects():
-                self.present_catalogue_selection()
-        else:
-            self.fill(browser.tree, browser.summary, browser.reference_error)
-
-    def _update_labels(self, previous, browser):
-        if previous.mark_links != browser.mark_links or previous.summary != browser.summary:
-            return False
-        labels = catalogue_label_changes(previous.tree, browser.tree)
-        if labels is None or any(node.data not in self.items for node in labels):
-            return False
-        for node in labels:
-            item = self.items[node.data]
-            item.setText(0, node.label)
-            item.setToolTip(0, node.tip or node.label)
-        return True
-
-    def fill(self, top, summary, reference_error) -> None:
-        t = self.tree
-        self.items = {}
-        self.photo_rows = {}
-        self.levels = {}
-        counts = link_counts(self._loaded.mark_links)
-
-        def add(parent, node):
-            info = node.info
-            if node.proposal is not None:
-                self.levels[node.proposal['face']] = node.proposal
-                old = proposal_words(node.proposal)[0]
-                info = proposal_flag(node.proposal) + info[len(old):] if info.startswith(old) else info
-            few_points, pairing = False, None
-            if node.data and node.data[0] == "face" and node.label != NO_PHOTOGRAMMETRY:
-                face = self.objs.face(node.data[1])
-                count = counts.get(face.id, 0)
-                info = f"Mark planes in {count} {'scan' if count == 1 else 'scans'}" if count else "No Mark plane · click one in 3D"
-                few_points = len(face.photo) < 3
-                if self._loaded.pairing is not None and face.photo:
-                    pairing = self._loaded.pairing.summary(face.photo)
-                if few_points:
-                    info = f"{len(face.photo)} photo points · {info}"
-            display = info if pairing is None else pair_description(pairing)
-            item = append_tree_row(t, [node.label, display], node.data, parent=parent)
-            set_scan_dot(item, node.scan, self.window.placed_view.colour)
-            item.setToolTip(0, node.tip or node.label)
-            if pairing is None:
-                item.setToolTip(1, node.tip or info)
-            else:
-                long_pairs = f" · {pairing.long_count} longer than {LONG_PAIR_MM:g} mm" if pairing.long_count else ""
-                item.setToolTip(1, f"{display}{long_pairs}\n{info}")
-            colour = {"near limit": ORANGE, "no sticker": GREY, "excluded": GREY, "proposed": PURPLE}.get(node.flag)
-            if colour is not None:
-                for c in (0, 1):
-                    item.setForeground(c, QBrush(colour))
-            if few_points:
-                item.setForeground(0, QBrush(QColor("#a52626")))
-            if pairing is None and (few_points or info.startswith("No Mark plane")):
-                item.setForeground(1, QBrush(QColor("#a52626")))
-            if pairing is not None and pairing.long_count:
-                item.setForeground(1, QBrush(QColor(LONG_LINK_COLOUR)))
-            if node.data is not None:
-                self.items.setdefault(tuple(node.data), item)
-                if node.data[0] == "photo":
-                    self.photo_rows[node.data[1]] = item
-            for ch in node.children:
-                add(item, ch)
-            return item
-
-        with rebuild_tree(t):
-            for n in top:
-                item = add(None, n)
-                if n.data == ("unassigned photo",):
-                    item.setExpanded(True)
-        reference_notes = reference_error or self.add_references()
-        self.summary.setText(reference_notes)
-        self.summary.setToolTip(summary.text())
+        labels_only = (only_objects and previous.mark_links == browser.mark_links and previous.summary == browser.summary
+                       and catalogue_label_changes(previous.tree, browser.tree) is not None)
+        if browser is not previous and not labels_only:
+            presentation = registration_rows(browser, self.window.project_state.view.scans, self.window.placed_view.colour)
+            self.levels = presentation.levels
+            self.model.show_registration(presentation.rows)
+            self.tree.expand(self.register_index(PhotoPointKey(None)))
+            self.summary.setText(presentation.reference_notes)
+            self.summary.setToolTip(browser.summary.text())
         if self.shows_objects():
             self.present_catalogue_selection()
 
-    # ---------------------------------------------------------------- REFERENCE POINTS (the cones)
-
-    def add_references(self) -> str:
-        """Add the reference points and their observations from the browser inputs."""
-        if self.refs is None:
-            return ""
-        t = self.tree
-        catalog = self.window.project_state.view.scans
-        scan_ids = set(catalog.ids())
-        with QSignalBlocker(t):
-            head = QTreeWidgetItem(["REFERENCE POINTS", ""])
-            head.setFlags(Qt.ItemIsEnabled)
-            head.setForeground(0, QBrush(GREY))
-            t.addTopLevelItem(head)
-            pts = self.refs.references.points
-            names = [p.name for p in pts]
-            span = f"{names[0]}…{names[-1]}" if len(names) > 1 else (names[0] if names else "none")
-            worlds = sum(1 for p in pts if p.world is not None)
-            cones = QTreeWidgetItem([f"Cones {span}", f"{len(pts)} · world: {worlds or 'none'}"])
-            cones.setData(0, Qt.UserRole, ("cones",))
-            self.items[("cones",)] = cones
-            for p in pts:
-                owners = [observation_owner(catalog, obs, marker=p.name) for obs in p.observations]
-                scans = " · ".join(cone_location(owner) for owner in owners)
-                it = QTreeWidgetItem([p.name, scans if p.world is None else f"world: {p.world.use} · {scans}"])
-                it.setData(0, Qt.UserRole, ("cone", p.name))
-                self.items[("cone", p.name)] = it
-                for o, owner in zip(p.observations, owners):
-                    sig = reference_points.point_sigma_text(o.covariance)
-                    ch = QTreeWidgetItem([f"{cone_location(owner)} · probe", ("" if o.use else "not used · ")
-                                          + (f"σ {sig}" if sig else "σ: file default")])
-                    ch.setData(0, Qt.UserRole, ("cone_obs", p.name, o.scan))
-                    location = cone_location(owner)
-                    set_scan_dot(ch, location if location in scan_ids else None, self.window.placed_view.colour)
-                    if not o.use:
-                        ch.setForeground(0, QBrush(GREY))
-                    it.addChild(ch)
-                    self.items[("cone_obs", p.name, o.scan)] = ch
-                cones.addChild(it)
-            t.addTopLevelItem(cones)
-        return "\n".join(self.refs.notes)
-
-    # ---------------------------------------------------------------- the card
-
-    def selected(self, item) -> None:
-        data = None if item is None else item.data(0, Qt.UserRole)
+    def show_object_card(self, data):
+        """Show the card and scene for the indicated observation or saved object."""
         if data and data[0] in ("cones", "cone", "cone_obs"):
             try:
                 self.cones.show(data, self.refs)

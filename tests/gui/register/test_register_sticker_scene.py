@@ -8,6 +8,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QMessageBox
 
+from cloudet.gui.project_selection import FaceKey, PhotoPointKey
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.markers import Observation, load_markers, save_markers
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
@@ -50,7 +51,7 @@ def show_front_pair_view(window, qtbot):
     tab(window.register_panes.tabs, "Objects")
     browser = window.register_panes.objects_tab
     wait_for_result(qtbot, lambda: browser.reads.wanted is None and browser.scene_actions.browser is not None)
-    browser.tree.setCurrentItem(browser.items["face", "front"])
+    browser.tree.setCurrentIndex(browser.register_index(FaceKey("front")))
     wait_for_result(qtbot, lambda: window.placed_view.reads.wanted is None)
     plotter = window.view3d.plotter
     plotter.camera_position = [(110., 120., 44.), (110., 120., 30.), (0., 1., 0.)]
@@ -76,11 +77,11 @@ def test_pair_distance_matches_catalogue(face_view):
 
     assert stroke.colour == LONG_LINK_COLOUR
     assert distance == pytest.approx(2.84)
-    assert browser.items["face", "front"].text(1) == f"1 pair · max {distance:.2f} mm"
-    photo = browser.items["photo", "P1", "S1"]
-    assert f"{distance:.2f} mm" in photo.toolTip(0)
+    assert browser.register_index(FaceKey("front")).siblingAtColumn(1).data() == f"1 pair · max {distance:.2f} mm"
+    photo = browser.register_index(PhotoPointKey("P1"))
+    assert f"{distance:.2f} mm" in photo.data(Qt.ToolTipRole)
 
-    browser.tree.setCurrentItem(photo)
+    browser.tree.setCurrentIndex(photo)
 
     assert f"{distance:.2f} mm" in window.register_panes.card.text()
 
@@ -137,7 +138,7 @@ def test_photo_row_focuses_without_pairing(face_view):
     """Selecting the photo row only focuses its pair."""
     window, browser = face_view
 
-    browser.tree.setCurrentItem(browser.items["photo", "P1", "S1"])
+    browser.tree.setCurrentIndex(browser.register_index(PhotoPointKey("P1")))
 
     assert not any(target.key.kind is ObjectTargetKind.STICKER for target in window.placed_view.content.targets)
 

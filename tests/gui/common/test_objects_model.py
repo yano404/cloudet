@@ -7,9 +7,9 @@ from PySide6.QtWidgets import QWidget
 
 from cloudet.data.object_faces import Face, Obj
 from cloudet.data.objects import Objects
-from cloudet.gui.common.objects_model import CatalogueNote, ObjectsModel
+from cloudet.gui.common.objects_model import CatalogueNote, ObjectsModel, ObjectsProxy, RegisteredRow
 from cloudet.gui.measure.browser import MeasureBrowser
-from cloudet.gui.project_selection import FaceKey, ObjectKey
+from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey
 from cloudet.gui.project_state import ProjectState
 
 
@@ -72,3 +72,20 @@ def test_counts_sort_by_value(browser):
     view.tree.sortByColumn(1, Qt.AscendingOrder)
 
     assert view.catalogue_index(ObjectKey("smaller")).row() < view.catalogue_index(ObjectKey("larger")).row()
+
+
+def test_registration_evidence_is_filtered(browser):
+    """Both views share the face while each shows its own evidence."""
+    state, catalogue, view = browser
+    owner, face, photo = ObjectKey("box"), FaceKey("top"), PhotoPointKey("P1")
+    state.publish_objects(Objects([Obj("box", "Box", faces=[Face("top", "Top", photo=("P1",))])]))
+    point = RegisteredRow(photo, photo, ("photo", "P1", None), CatalogueNote("P1"))
+    panel = RegisteredRow(face, face, ("face", "top"), CatalogueNote(""), children=(point,))
+    catalogue.show_registration((RegisteredRow(owner, owner, ("object", "box"), CatalogueNote(""), children=(panel,)),))
+    registration = ObjectsProxy(catalogue, view, registration=True)
+
+    fitted_face = view.catalogue_index(face)
+    register_face = registration.mapFromSource(catalogue.registration_index(face))
+    assert view.proxy.mapToSource(fitted_face) == registration.mapToSource(register_face)
+    assert view.proxy.index(0, 0, fitted_face).data() == "photogrammetry · 1 points"
+    assert registration.index(0, 0, register_face).data() == "P1"

@@ -9,6 +9,7 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 
+from cloudet.gui.project_selection import MarkerKey, ReferenceConeKey
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -326,7 +327,7 @@ def test_moved_probe_has_no_scene_mark(moved_probe, qtbot, tab):
             objects = window.register_panes.objects_tab
             window.register_panes.tabs.setCurrentWidget(objects.page)
             qtbot.waitUntil(lambda: objects.reads.worker is None)
-            objects.tree.setCurrentItem(objects.items["cone_obs", "Imported", "b"])
+            objects.tree.setCurrentIndex(objects.register_index(ReferenceConeKey("Imported", "b")))
 
         assert all(not point.label.startswith("Imported") for point in window.placed_view.content.points)
 
@@ -337,7 +338,7 @@ def test_entered_probe_uses_scan_pose(moved_probe, qtbot):
         objects = window.register_panes.objects_tab
         window.register_panes.tabs.setCurrentWidget(objects.page)
         qtbot.waitUntil(lambda: objects.reads.worker is None)
-        objects.tree.setCurrentItem(objects.items["cone_obs", "Entered", "unassigned"])
+        objects.tree.setCurrentIndex(objects.register_index(ReferenceConeKey("Entered", "unassigned")))
 
         mark, = window.placed_view.content.points
         np.testing.assert_array_equal(mark.position, [39.5, 70.3, 59.75])
@@ -459,11 +460,11 @@ def test_position_rows_have_no_scan_dot(overview):
 @pytest.mark.parametrize(
     "node_key",
     [
-        pytest.param(("obs", "a", "S001"), id="sticker"),
-        pytest.param(("cone_obs", "T1", "a"), id="cone"),
+        pytest.param(MarkerKey("S001", scan="a"), id="sticker"),
+        pytest.param(ReferenceConeKey("T1", "a"), id="cone"),
     ],
 )
 def test_observation_rows_have_scan_dot(overview, node_key):
     objects = overview.register_panes.objects_tab
 
-    assert not objects.items[node_key].icon(0).isNull()
+    assert not objects.register_index(node_key).data(Qt.DecorationRole).isNull()

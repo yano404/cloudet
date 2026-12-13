@@ -5,6 +5,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from cloudet.data.object_storage import load_objects
+from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey, ReferenceConeKey
 from tests.support.photo_testbed import qapp
 from tests.support.window_actions import wait_for_result
 from tests.support.photo_testbed import make_photo_window
@@ -30,10 +31,10 @@ def test_cones_end_objects_tree(qtbot, window, qapp):
     w = window
     w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
     tab = w.register_panes.objects_tab
-    wait_for_result(qtbot, lambda: ("cones",) in tab.items and ("cone", "T1") in tab.items, timeout=30_000)
-    tab.tree.setCurrentItem(tab.items[("cones",)])
+    wait_for_result(qtbot, lambda: tab.register_index(ReferenceConeKey()).isValid() and tab.register_index(ReferenceConeKey("T1")).isValid(), timeout=30_000)
+    tab.tree.setCurrentIndex(tab.register_index(ReferenceConeKey()))
     assert "1 cones · 2 probe values" in w.register_panes.card.text()
-    tab.tree.setCurrentItem(tab.items[("cone_obs", "T1", "scan_2")])
+    tab.tree.setCurrentIndex(tab.register_index(ReferenceConeKey("T1", "scan_2")))
     assert "REFERENCE POINT" in w.register_panes.card.text() and "0.03 mm (file default)" in w.register_panes.card.text()
     assert w.placed_view.content is not None and len(w.placed_view.content.points) == 2  # both scans' T1, registered
     assert sorted(w.register_panes.table.selected_keys()) == [("cone", "scan_1", "T1"), ("cone", "scan_2", "T1")]
@@ -47,7 +48,7 @@ def test_cones_end_objects_tree(qtbot, window, qapp):
 def objects_without_name_rules(qtbot, window, qapp):
     tab = window.register_panes.objects_tab
     window.register_panes.tabs.setCurrentWidget(tab.page)
-    wait_for_result(qtbot, lambda: tab.reads.worker is None and ("photo", "ZBOXL12", None) in tab.items, timeout=30_000)
+    wait_for_result(qtbot, lambda: tab.reads.worker is None and tab.register_index(PhotoPointKey("ZBOXL12")).isValid(), timeout=30_000)
     return tab
 
 
@@ -81,11 +82,11 @@ def rail_in_the_name_rule_dialog(qtbot, window, named_rail):
     assert isinstance(dialog, NameRulesDialog) and not dialog.isModal()
     window.name_rules.edit()
     assert window.name_rules.dialog is dialog
-    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and ("object", "Rail") in named_rail.items)
-    named_rail.tree.setCurrentItem(named_rail.items[("object", "Rail")])
+    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and named_rail.register_index(ObjectKey("Rail")).isValid())
+    named_rail.tree.setCurrentIndex(named_rail.register_index(ObjectKey("Rail")))
     window.dialogs.run = accept_dialog(text="Rail bracket")
     window.register_panes.card_button["New face here…"].click()
-    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and ("face", "Rail_bracket") in named_rail.items,
+    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and named_rail.register_index(FaceKey("Rail_bracket")).isValid(),
                     timeout=30_000)
     return named_rail, dialog
 
@@ -131,7 +132,7 @@ def objects_from_rules(qtbot, window, rail_with_manually_placed_photo_points):
     assert any(obj.name == "FRAME" and "FR" in obj.symbols for obj in load_settings(root).name_rules.objects)
     assert tab.create_btn.isEnabled()
     assert load_objects(root).face("Rail_bracket").photo == photos
-    wait_for_result(qtbot, lambda: tab.reads.worker is None and ("face", "BL1_D") in tab.items, timeout=30_000)
+    wait_for_result(qtbot, lambda: tab.reads.worker is None and tab.register_index(FaceKey("BL1_D")).isValid(), timeout=30_000)
     return tab, root
 
 

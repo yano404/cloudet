@@ -8,6 +8,7 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
 from PySide6.QtWidgets import QApplication, QDialog, QInputDialog
 
+from cloudet.gui.project_selection import ObjectKey
 from cloudet.gui.common.jobs import JobName
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.input_versions import input_versions
@@ -126,9 +127,7 @@ def test_reanalysis_recalculates_faces(qtbot, overlap_window):
     positions.overlap_card.show_look(updated)
     panes.card_table.clearSelection()
     panes.card_table.selectRow(0)
-    wait_for_result(qtbot, lambda: not window.job_queue.active)
-
-    assert review.face is not original
+    wait_for_result(qtbot, lambda: review.face is not original)
 
 
 def test_review_uses_joint_pose_uncertainty(qtbot, overlap_window):
@@ -415,7 +414,8 @@ def test_card_follows_selected_input(objects_window):
     Browser switches the card with the selected input.
     """
     window = objects_window
-    window.register_panes.objects_tab.tree.setCurrentItem(tree_row(window.register_panes.objects_tab.tree, ("object", "frame")))
+    objects = window.register_panes.objects_tab
+    objects.tree.setCurrentIndex(objects.register_index(ObjectKey("frame")))
     assert "OBJECT Frame" in window.register_panes.card.text()
     tab(window.register_panes.tabs, "Positions")
     window.register_panes.scans_tab.tree.setCurrentItem(tree_row(window.register_panes.scans_tab.tree, ("scan", "b")))

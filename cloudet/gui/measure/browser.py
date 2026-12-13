@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict, deque
 
-from PySide6.QtCore import QSortFilterProxyModel, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QTabWidget, QTreeView,
     QVBoxLayout, QWidget,
@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.common.item_selection import ItemSelectionBinding
-from cloudet.gui.common.objects_model import CatalogueNote, SORT_ROLE
+from cloudet.gui.common.objects_model import CatalogueNote, ObjectsProxy
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.measure.finding_text import source_finding
 from cloudet.gui.measure.inspection_panel import issue_label
@@ -51,9 +51,7 @@ class MeasureBrowser(QTabWidget):
         page = QWidget()
         layout = self.objects_layout = QVBoxLayout(page)
         self.tree = QTreeView()
-        self.proxy = QSortFilterProxyModel(self.tree)
-        self.proxy.setSourceModel(model)
-        self.proxy.setSortRole(SORT_ROLE)
+        self.proxy = ObjectsProxy(model, self.tree)
         self.tree.setModel(self.proxy)
         self.tree.setSortingEnabled(True)
         self.tree.sortByColumn(-1, Qt.AscendingOrder)

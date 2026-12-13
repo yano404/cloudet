@@ -149,7 +149,8 @@ class OverlapCard:
         if self._review_pair != (look.source, look.target):
             self._review_pair = None
         self.window.register_panes.discard_presentation(JobName.OVERLAP_RESIDUALS)
-        if not self.same_look(look):
+        same_analysis = self.same_look(look)
+        if not same_analysis:
             self._clouds = {}
         self.look_result = look
         self.d2 = {}
@@ -169,9 +170,15 @@ class OverlapCard:
         self.window.placed_view.show_focus(self.look_spec)
         self._show_point_counts(found)
         self._fill_card()
-        selection = self.window.project_state.selection.first(OverlapKey)
+        state = self.window.project_state
+        selection = state.selection.first(OverlapKey)
         if selection is not None and selection.matches((look.source, look.target)) and selection.face is not None:
-            self.highlight(selection.face)
+            if same_analysis:
+                self.highlight(selection.face)
+            else:
+                # A new analysis can assign the same row number to a different face.
+                state.select_overlap_face(selection.pair, None, selection.placement)
+                self.window.register_panes.card_table.clearSelection()
         self.window.status(f"overlap {look.source} → {look.target}: {found.n_overlap:,} ICP points, {len(faces)} faces shown", workspace="register")
         self._started = monotonic()
         self._next_difference(look, 0)

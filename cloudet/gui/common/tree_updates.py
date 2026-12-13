@@ -2,8 +2,8 @@
 
 from contextlib import contextmanager
 
-from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import QTreeWidget
 
 
 def clear_tree(tree: QTreeWidget) -> None:
@@ -26,17 +26,6 @@ def rebuild_tree(tree):
     with QSignalBlocker(tree):
         clear_tree(tree)
         yield
-
-
-def append_tree_row(tree, columns, key, *, parent=None):
-    """Insert a row with a stable key, under its parent or at the root."""
-    item = QTreeWidgetItem(columns)
-    item.setData(0, Qt.UserRole, key)
-    if parent is None:
-        tree.addTopLevelItem(item)
-    else:
-        parent.addChild(item)
-    return item
 
 
 def expand_tree_parents(item):

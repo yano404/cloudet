@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox
 
+from cloudet.gui.project_selection import FaceKey, PhotoPointKey
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
@@ -18,7 +19,6 @@ from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_ph
 from cloudet.data.registration_files import transforms_path
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.surfaces.catalogue_edits import edit_objects
-from cloudet.gui.project_selection import FaceKey
 from tests.support.register_testbed import objects_root, open_window, root
 from tests.support.project_records import save_plane
 from tests.support.window_actions import drag, screen_point, tab, wait_for_result
@@ -67,7 +67,7 @@ def test_paired_link_needs_no_save(catalogue):
     """Paired stickers show a link without saving."""
     window, objects = catalogue
 
-    assert "Mark planes in 1 scan" in objects.items["face", "front"].toolTip(1)
+    assert "Mark planes in 1 scan" in objects.register_index(FaceKey("front")).siblingAtColumn(1).data(Qt.ToolTipRole)
     assert not load_objects(window.project_state.view.root).face("front").sources
 
 
@@ -88,9 +88,9 @@ def run_open_menu(qtbot, text, before_command):
 
 
 def open_face_menu(qtbot, objects, face):
-    item = objects.items["face", face]
-    objects.tree.expandItem(item.parent())
-    objects.tree.customContextMenuRequested.emit(objects.tree.visualItemRect(item).center())
+    item = objects.register_index(FaceKey(face))
+    objects.tree.expand(item.parent())
+    objects.tree.customContextMenuRequested.emit(objects.tree.visualRect(item).center())
     qtbot.waitUntil(lambda: QApplication.activePopupWidget() is not None)
     return QApplication.activePopupWidget()
 
@@ -98,7 +98,7 @@ def open_face_menu(qtbot, objects, face):
 def test_click_assigns_unlinked_plane(qtbot, catalogue):
     """Clicking an unlinked plane assigns it."""
     window, objects = catalogue
-    objects.tree.setCurrentItem(objects.items["face", "front"])
+    objects.tree.setCurrentIndex(objects.register_index(FaceKey("front")))
 
     choose_menu(qtbot, window, (47., 110., 30.), Qt.LeftButton, "Link Mark plane")
 
@@ -113,7 +113,7 @@ def test_unlink_survives_reload(qtbot, catalogue):
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Unlink Mark plane")
     wait_for_result(qtbot, lambda: objects.reads.worker is None)
 
-    assert "No Mark plane · click one in 3D" in objects.items["face", "front"].toolTip(1)
+    assert "No Mark plane · click one in 3D" in objects.register_index(FaceKey("front")).siblingAtColumn(1).data(Qt.ToolTipRole)
 
 
 def test_undo_restores_an_automatic_link(qtbot, catalogue):
@@ -124,7 +124,7 @@ def test_undo_restores_an_automatic_link(qtbot, catalogue):
     window.edit_history.action.trigger()
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and objects.reads.wanted is None)
 
-    assert "Mark planes in 1 scan" in objects.items["face", "front"].toolTip(1)
+    assert "Mark planes in 1 scan" in objects.register_index(FaceKey("front")).siblingAtColumn(1).data(Qt.ToolTipRole)
 
 
 @pytest.fixture
@@ -295,8 +295,8 @@ def test_shift_click_selects_browser_row(qtbot, catalogue):
     plotter = window.view3d.plotter
     for name, point in (("Q1", (35., 45., 30.)), ("Q2", (70., 45., 30.))):
         QTest.mouseClick(plotter, Qt.LeftButton, Qt.ShiftModifier, pos=screen_point(plotter, point))
-        qtbot.waitUntil(objects.photo_rows[name].isSelected)
-    assert set(objects.tree.selectedItems()) == {objects.photo_rows[name] for name in ("Q1", "Q2")}
+        qtbot.waitUntil(lambda: objects.tree.selectionModel().isSelected(objects.register_index(PhotoPointKey(name))))
+    assert set(objects.tree.selectionModel().selectedRows()) == {objects.register_index(PhotoPointKey(name)) for name in ("Q1", "Q2")}
 
 
 @pytest.fixture
@@ -309,13 +309,13 @@ def selected_photo_rows(objects_root, qtbot, request):
     objects.unassigned.append(Face("loose", "Loose", photo=names))
     save_objects(objects_root, objects)
     window, tab = request.getfixturevalue("catalogue")
-    rows = [tab.photo_rows[name] for name in names]
-    tab.tree.expandItem(rows[0].parent().parent())
-    tab.tree.expandItem(rows[0].parent())
+    rows = [tab.register_index(PhotoPointKey(name)) for name in names]
+    tab.tree.expand(rows[0].parent().parent())
+    tab.tree.expand(rows[0].parent())
     for row, modifiers in ((rows[0], Qt.NoModifier), (rows[-1], Qt.ShiftModifier)):
-        tab.tree.scrollToItem(row)
-        QTest.mouseClick(tab.tree.viewport(), Qt.LeftButton, modifiers, pos=tab.tree.visualItemRect(row).center())
-    assert set(rows) == set(tab.tree.selectedItems())
+        tab.tree.scrollTo(row)
+        QTest.mouseClick(tab.tree.viewport(), Qt.LeftButton, modifiers, pos=tab.tree.visualRect(row).center())
+    assert set(rows) == set(tab.tree.selectionModel().selectedRows())
     qtbot.waitUntil(lambda: {point.label for point in window.placed_view.content.points
                             if point.key[0] == "photo" and point.label} == set(names))
     return window, tab, rows, names
@@ -329,8 +329,8 @@ def test_moves_seven_selected_rows(qtbot, selected_photo_rows, monkeypatch):
         return dialog.DialogCode.Accepted
 
     monkeypatch.setattr(window.dialogs, "run", choose)
-    tab.tree.scrollToItem(rows[0])
-    tab.tree.customContextMenuRequested.emit(tab.tree.visualItemRect(rows[0]).center())
+    tab.tree.scrollTo(rows[0])
+    tab.tree.customContextMenuRequested.emit(tab.tree.visualRect(rows[0]).center())
     menu = QApplication.activePopupWidget()
     assert {"New face from 7 points…", "Don't use these points"} <= {action.text() for action in menu.actions()}
     run_open_menu(qtbot, "Move points to…", None)
@@ -358,7 +358,7 @@ def test_delete_face_is_reversible(qtbot, catalogue, monkeypatch):
     """Undo restores the assignments while sticker observations remain intact."""
     window, objects = catalogue
     root = window.project_state.view.root
-    objects.tree.setCurrentItem(objects.items["face", "front"])
+    objects.tree.setCurrentIndex(objects.register_index(FaceKey("front")))
     choose_menu(qtbot, window, (47., 110., 30.), Qt.LeftButton, "Link Mark plane")
     wait_for_result(qtbot, lambda: objects.reads.wanted is None)
     before = load_objects(root).face("front")
@@ -369,7 +369,7 @@ def test_delete_face_is_reversible(qtbot, catalogue, monkeypatch):
     run_open_menu(qtbot, "Delete face", None)
     wait_for_result(qtbot, lambda: objects.reads.wanted is None)
     assert load_objects(root).face_of_photo("P1") is None
-    assert ("unassigned photo",) in objects.items
+    assert objects.register_index(PhotoPointKey(None)).isValid()
     assert markers_path(root).read_bytes() == saved_stickers
 
     window.edit_history.action.trigger()
@@ -470,7 +470,7 @@ def test_stale_menu_refuses_changed_plane(qtbot, request, workspace):
         window, objects = request.getfixturevalue("catalogue")
         project = window.project_state.view.root
         point = (47., 110., 30.)
-        objects.tree.setCurrentItem(objects.items["face", "front"])
+        objects.tree.setCurrentIndex(objects.register_index(FaceKey("front")))
         window.view3d.plotter.camera_position = [(85., 114., 550.), (85., 114., 30.), (0., 1., 0.)]
         window.view3d.plotter.reset_camera_clipping_range()
     else:

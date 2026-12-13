@@ -1,8 +1,9 @@
 """Expose the project's saved catalogue as one Qt item model."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from PySide6.QtCore import QAbstractItemModel, QModelIndex, Qt, Signal
+from PySide6.QtCore import QAbstractItemModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtGui import QBrush
 
 from cloudet.data.object_faces import SourceIdentity
 from cloudet.data.objects import Objects
@@ -13,6 +14,9 @@ from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
 
 KEY_ROLE = Qt.UserRole
 SORT_ROLE = Qt.UserRole + 1
+REGISTER_ROW_ROLE = Qt.UserRole + 2
+_REGISTER_PRESENTATION = Qt.UserRole + 3
+_MEASURE_ROW = Qt.UserRole + 4
 
 
 @dataclass(frozen=True)
@@ -24,13 +28,37 @@ class CatalogueNote:
     colour: object = None
     sort_value: int | float | str | None = None
 
+    def for_role(self, role):
+        """Return the display, tooltip, colour or native sort value."""
+        if role == Qt.ForegroundRole and self.colour is not None:
+            return QBrush(self.colour)
+        return {
+            Qt.DisplayRole: self.text,
+            Qt.ToolTipRole: self.tooltip,
+            SORT_ROLE: self.text if self.sort_value is None else self.sort_value,
+        }.get(role)
+
+
+@dataclass(frozen=True)
+class RegisteredRow:
+    """The measurement details shown with one registration catalogue row."""
+
+    identity: object
+    selection: object
+    record: tuple | None
+    name: CatalogueNote
+    detail: CatalogueNote = CatalogueNote()
+    scan_colour: str | None = None
+    children: tuple["RegisteredRow", ...] = field(default=(), compare=False)
+
 
 @dataclass(frozen=True)
 class _Entry:
     key: object
-    name: str
+    name: str | None
     colour: str | None = None
     children: tuple = ()
+    registration: RegisteredRow | None = None
 
 
 @dataclass(eq=False)
@@ -56,17 +84,54 @@ class ObjectsModel(QAbstractItemModel):
         self._scan_order = {}
         self._empty = Objects()
         self._reconciling = False
+        self._registered = ()
+        self._register_by_id = {}
+        self._register_key = {}
         state.subscribe(self._records_changed)
         self._records_changed({"project"})
 
     def _records_changed(self, fields):
+        if "project" in fields:
+            self._registered = ()
+            self._register_by_id.clear()
+            self._register_key.clear()
         if fields & {"project", "catalogue_objects", "scans"}:
-            view = self._state.view
-            objects = view.catalogue.objects or self._empty
-            self._scan_order = {scan.id: rank for rank, scan in enumerate(view.scans.scans)}
-            identities = tuple(owner.id for owner in objects.objects)
-            entries = tuple(self._scope_entry(scope, identities) for scope in objects.scopes(include_empty=True))
-            self._publish_rows(entries)
+            self._refresh_rows()
+
+    def _refresh_rows(self):
+        view = self._state.view
+        objects = view.catalogue.objects or self._empty
+        self._scan_order = {scan.id: rank for rank, scan in enumerate(view.scans.scans)}
+        identities = tuple(owner.id for owner in objects.objects)
+        entries = tuple(self._scope_entry(scope, identities) for scope in objects.scopes(include_empty=True))
+        self._publish_rows(self._join_registration(entries, self._registered))
+
+    def show_registration(self, rows):
+        """Add registration evidence to the shared object and face rows."""
+        self._registered = rows
+        self._register_by_id.clear()
+        self._register_key.clear()
+        pending = list(reversed(rows))
+        while pending:
+            row = pending.pop()
+            self._register_by_id[row.identity] = row
+            if row.selection is not None:
+                self._register_key.setdefault(row.selection, row.identity)
+            pending.extend(reversed(row.children))
+        self._refresh_rows()
+
+    def _join_registration(self, entries, registered):
+        display = []
+        for entry in entries:
+            row = self._register_by_id.get(entry.key)
+            children = self._join_registration(entry.children, row.children if row else ())
+            display.append(replace(entry, children=children, registration=row))
+        display.extend(self._register_only(row) for row in registered if not isinstance(row.identity, (ObjectKey, FaceKey)))
+        return tuple(display)
+
+    def _register_only(self, row):
+        children = tuple(self._register_only(child) for child in row.children)
+        return _Entry(row.identity, None, children=children, registration=row)
 
     @property
     def reconciling(self):
@@ -119,11 +184,11 @@ class ObjectsModel(QAbstractItemModel):
                 self.endInsertRows()
             else:
                 self._move_to(row, parent, offset)
-                show_changed = (entry.name, entry.colour) != (row.entry.name, row.entry.colour)
+                shown = (entry.name, entry.colour, entry.registration)
+                before = (row.entry.name, row.entry.colour, row.entry.registration)
                 row.entry = entry
-                if show_changed:
-                    changed = self._row_index(row)
-                    self.dataChanged.emit(changed, changed, [Qt.DisplayRole, Qt.ToolTipRole, Qt.DecorationRole, SORT_ROLE])
+                if shown != before:
+                    self.dataChanged.emit(self._row_index(row), self._row_index(row, 1))
             self._reconcile(row, entry.children)
 
     def _move_to(self, row, parent, offset):
@@ -163,6 +228,16 @@ class ObjectsModel(QAbstractItemModel):
     def source_index(self, key):
         """Locate a saved object, face or source by its stable selection key."""
         return self._row_index(self._rows.get(key))
+
+    def registration_index(self, key):
+        """Locate the first registration row for a selected project record."""
+        return self.source_index(self._register_key.get(key))
+
+    def colour_icon(self, colour):
+        """Reuse the same decoration for rows showing the same scan colour."""
+        if colour not in self._icons:
+            self._icons[colour] = scan_dot(colour)
+        return self._icons[colour]
 
     def set_catalogue_note(self, key, note):
         """Update the display beside an existing catalogue row."""
@@ -207,17 +282,62 @@ class ObjectsModel(QAbstractItemModel):
             return None
         row = index.internalPointer()
         entry = row.entry
+        if role == _REGISTER_PRESENTATION:
+            return entry.registration
+        if role == _MEASURE_ROW:
+            return entry.name is not None
         if role == KEY_ROLE:
-            return entry.key
+            return entry.key if entry.name is not None else entry.registration.selection
         if index.column() == 0:
             if role == Qt.DecorationRole and entry.colour is not None:
-                if entry.colour not in self._icons:
-                    self._icons[entry.colour] = scan_dot(entry.colour)
-                return self._icons[entry.colour]
+                return self.colour_icon(entry.colour)
             return entry.name if role in (Qt.DisplayRole, Qt.ToolTipRole, SORT_ROLE) else None
-        return {
-            Qt.DisplayRole: row.note.text,
-            Qt.ToolTipRole: row.note.tooltip,
-            Qt.ForegroundRole: row.note.colour,
-            SORT_ROLE: row.note.text if row.note.sort_value is None else row.note.sort_value,
-        }.get(role)
+        return row.note.for_role(role)
+
+
+class ObjectsProxy(QSortFilterProxyModel):
+    """Show the evidence appropriate to one view of the same object catalogue."""
+
+    def __init__(self, objects, parent, *, registration=False):
+        super().__init__(parent)
+        self._registration = registration
+        self.setSourceModel(objects)
+        self.setSortRole(SORT_ROLE)
+
+    def filterAcceptsRow(self, row, parent):
+        """Show only rows with evidence available in the selected view."""
+        source = self.sourceModel().index(row, 0, parent)
+        return bool(source.data(_REGISTER_PRESENTATION if self._registration else _MEASURE_ROW))
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        """Name the extra column shown by the registration view."""
+        if self._registration and orientation == Qt.Horizontal and role == Qt.DisplayRole and 0 <= section < 2:
+            return ("object › face › sticker › observation", "flag")[section]
+        return super().headerData(section, orientation, role)
+
+    def data(self, index, role=Qt.DisplayRole):
+        """Show the name and details appropriate to the registration view."""
+        if not self._registration or not index.isValid():
+            return super().data(index, role)
+        source = self.mapToSource(index)
+        row = source.data(_REGISTER_PRESENTATION)
+        if row is None:
+            return None
+        if role == REGISTER_ROW_ROLE:
+            return row.record
+        if role == KEY_ROLE:
+            return row.selection
+        if role == Qt.DecorationRole and index.column() == 0 and row.scan_colour is not None:
+            return self.sourceModel().colour_icon(row.scan_colour)
+        if index.column() == 0 and source.data(_MEASURE_ROW):
+            if role in (Qt.DisplayRole, SORT_ROLE) or (role == Qt.ToolTipRole and not row.name.tooltip):
+                return source.data(role)
+        cell = row.name if index.column() == 0 else row.detail
+        return cell.for_role(role)
+
+    def flags(self, index):
+        """Allow the registration headings without a record to stay unselectable."""
+        valid = super().flags(index)
+        if self._registration and index.data(KEY_ROLE) is None:
+            return valid & ~Qt.ItemIsSelectable
+        return valid

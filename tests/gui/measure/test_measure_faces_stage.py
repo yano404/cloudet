@@ -5,6 +5,8 @@ from threading import Event
 import pytest
 from PySide6.QtCore import QPoint
 
+from cloudet.gui.common.item_selection import select_rows
+from cloudet.gui.project_selection import FaceKey, PhotoPointKey
 from cloudet.data.face_acquisition import load_face_acquisition
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
@@ -13,7 +15,6 @@ from cloudet.gui.measure.scene import SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.gui.project_selection import FaceKey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import photogrammetry_search_project
 
@@ -64,9 +65,8 @@ def test_move_keeps_hidden_points(qtbot, search_project, monkeypatch):
 
     with open_window(qtbot, search_project) as window:
         register = window.register_panes.objects_tab
-        qtbot.waitUntil(lambda: "P4" in register.photo_rows)
-        register.photo_rows["P1"].setSelected(True)
-        register.photo_rows["P4"].setSelected(True)
+        qtbot.waitUntil(lambda: register.register_index(PhotoPointKey("P4")).isValid())
+        select_rows(register.tree.selectionModel(), [register.register_index(PhotoPointKey(name)) for name in ("P1", "P4")])
         window.set_workspace("measure")
         page = window.measure_page
         page.browser.choose_face("top")

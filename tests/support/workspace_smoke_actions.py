@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QModelIndex, Qt
 
-from cloudet.gui.project_selection import FaceInputKey
+from cloudet.gui.project_selection import FaceInputKey, ObjectKey
 from tests.support.window_actions import tree_command, tree_rows
 
 
@@ -157,9 +157,8 @@ def create_objects_from_rules(qtbot, w):
 
 
 def visit_register_rows(qtbot, w, pressed):
-    from PySide6.QtCore import Qt
-
-    for tab in (w.register_panes.objects_tab, w.register_panes.scans_tab, w.register_panes.solutions_tab):
+    visit_object_rows(qtbot, w, pressed)
+    for tab in (w.register_panes.scans_tab, w.register_panes.solutions_tab):
         w.register_panes.tabs.setCurrentWidget(tab.page)
         settle_window(qtbot, w)
         tree = tab.tree
@@ -183,6 +182,21 @@ def visit_register_rows(qtbot, w, pressed):
                 assert all(part not in text for part in ("created:", "used by Measure"))
                 assert "uses:" not in w.register_panes.summary.solution.toolTip()
             _press_card(qtbot, w, reselect, pressed)
+
+
+def visit_object_rows(qtbot, window, pressed):
+    objects = window.register_panes.objects_tab
+    window.register_panes.tabs.setCurrentWidget(objects.page)
+    settle_window(qtbot, window)
+    keys = [key for row in tree_rows(objects.proxy) if (key := row.data(Qt.UserRole)) is not None]
+    for key in keys:
+        def reselect(key=key):
+            objects.tree.setCurrentIndex(QModelIndex())
+            objects.tree.setCurrentIndex(objects.register_index(key))
+
+        reselect()
+        settle_window(qtbot, window)
+        _press_card(qtbot, window, reselect, pressed)
 
 
 def check_position_card(qtbot, w):
@@ -332,8 +346,9 @@ def check_open_name_rules(qtbot, w, answer):
 
     w.dialogs.run = name_face
     objects = w.register_panes.objects_tab
-    owner = next(item for key, item in objects.items.items() if key[0] == "object" and key[1] is not None)
-    objects.tree.setCurrentItem(owner)
+    owner = next(row for row in tree_rows(objects.proxy)
+                 if isinstance(key := row.data(Qt.UserRole), ObjectKey) and key.identity is not None)
+    objects.tree.setCurrentIndex(owner)
     w.register_panes.card_button["New face here…"].click()
     settle_window(qtbot, w)
     assert any(p.child(i).text(0) == "Touch face"

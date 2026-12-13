@@ -5,6 +5,7 @@ from functools import partial
 from PySide6.QtCore import Qt
 
 from cloudet.gui.common.catalogue_selection import CATALOGUE_TYPES
+from cloudet.gui.common.objects_model import REGISTER_ROW_ROLE
 from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.scene_content import CameraFit
@@ -253,8 +254,7 @@ class ObjectSceneActions:
     def browser_context(self, position):
         """Offer the same commands for a face or photo point in the Browser."""
         tree = self.tab.tree
-        item = tree.itemAt(position)
-        key = None if item is None else item.data(0, Qt.UserRole)
+        key = tree.indexAt(position).data(REGISTER_ROW_ROLE)
         if self.browser is None or not key or key[0] not in ("face", "photo"):
             return
         if self.tab.reads.wanted is not None:
