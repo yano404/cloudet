@@ -91,6 +91,8 @@ class InspectionView:
             return
         if checking_found:
             self.show_pending(self.issues, "Checking the found faces…")
+        else:
+            self.show_pending(self.issues)
         request = project.request("inspection", (view.root, *inputs))
         self.reads.request(request)
 

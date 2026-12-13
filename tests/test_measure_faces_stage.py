@@ -41,6 +41,29 @@ def test_find_counts_agree_with_the_faces_stage(tmp_path, qtbot):
         assert page.stages.buttons[MeasureStage.FACES].text() == "1 Faces · 1 / 1"
 
 
+def test_first_inspection_shows_the_list_is_updating(tmp_path, qtbot, monkeypatch):
+    examining, release = Event(), Event()
+    photogrammetry_search_project(tmp_path)
+    run_survey(tmp_path)
+
+    def inspect(*_args, **_kwargs):
+        examining.set()
+        assert release.wait(10)
+        return InspectionResult()
+
+    monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
+    with open_window(qtbot, tmp_path) as window:
+        try:
+            window.set_workspace("measure")
+            page = window.measure_page
+            page.choose_stage(MeasureStage.INSPECT)
+            qtbot.waitUntil(examining.is_set)
+            assert page.inspection.panel.details.text() == "Updating the list…"
+            assert page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect…"
+        finally:
+            release.set()
+
+
 def test_find_waits_for_the_inspection(tmp_path, qtbot, monkeypatch):
     examining, release, acquiring = Event(), Event(), Event()
     photogrammetry_search_project(tmp_path)
