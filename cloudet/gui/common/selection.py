@@ -87,11 +87,14 @@ class MarkSelection(QObject):
             self.cancel()
             if press is not None and event.button() == press.button and (
                     event.position() - press.position).manhattanLength() <= CLICK_MOVEMENT_PIXELS:
-                pointer = press.position.x(), press.position.y()
-                key = nearest_mark(press.scene.targets, press.projection, press.size, pointer)
-                if key is not None:
-                    self.clicked.emit(event.position(), press.scene, key, press.button, event.modifiers())
+                self._emit_click(press, event)
         return super().eventFilter(watched, event)
+
+    def _emit_click(self, press, event):
+        pointer = press.position.x(), press.position.y()
+        key = nearest_mark(press.scene.targets, press.projection, press.size, pointer)
+        if key is not None:
+            self.clicked.emit(event.position(), press.scene, key, press.button, event.modifiers())
 
     def _escape(self):
         if self._rectangle is not None:
@@ -109,11 +112,13 @@ class MarkSelection(QObject):
         if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton and region_modifier(event.modifiers()):
             focus = self.current_target()
             if focus is not None and getattr(focus, "on_region", None) is not None:
-                self._rectangle = (event.position(), focus, event.modifiers())
+                self._rectangle = (_Press(event.position(), focus, event.button(), *self.projection()),
+                                   event.modifiers())
                 return True
         if self._rectangle is None:
             return False
-        anchor, focus, modifiers = self._rectangle
+        press, modifiers = self._rectangle
+        anchor = press.position
         if kind == QEvent.MouseMove:
             if self._rubber is None:
                 self._rubber = QRubberBand(QRubberBand.Rectangle, watched)
@@ -124,9 +129,9 @@ class MarkSelection(QObject):
             bounds = QRect(anchor.toPoint(), event.position().toPoint()).normalized()
             self.cancel()
             if (event.position() - anchor).manhattanLength() > CLICK_MOVEMENT_PIXELS:
-                self.region.emit(bounds, focus, modifiers)
+                self.region.emit(bounds, press.scene, modifiers)
             else:
-                self.clicked.emit(event.position(), focus, Qt.LeftButton, event.modifiers())
+                self._emit_click(press, event)
             return True
         return False
 

@@ -7,14 +7,16 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import QApplication, QWidget
+
 from cloudet.gui.common.scene_content import PickTarget, SceneContent
-from cloudet.gui.common.selection import click_key
+from cloudet.gui.common.selection import MarkSelection, click_key, nearest_mark
 
 
 def test_hit_tests_projected_segments():
     """Mark hit uses projected distance including a segment."""
-    from cloudet.gui.common.selection import nearest_mark
-
     targets = [
         ("face", [[0., 0., 0.]], False),
         ("arrow", [[-.8, .5, 0.], [.8, .5, 0.]], True),
@@ -26,12 +28,6 @@ def test_hit_tests_projected_segments():
 
 def test_returning_drag_is_not_click(qtbot):
     """Returning to press position does not turn a drag into a click."""
-    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-    from PySide6.QtGui import QMouseEvent
-    from PySide6.QtWidgets import QApplication, QWidget
-
-    from cloudet.gui.common.selection import MarkSelection
-
     viewport = QWidget()
     qtbot.addWidget(viewport)
     received = []
@@ -56,9 +52,6 @@ def test_returning_drag_is_not_click(qtbot):
 
 def test_interior_click_selects_face():
     """Point inside a projected face selects it."""
-    from cloudet.gui.common.scene_content import PickTarget
-    from cloudet.gui.common.selection import nearest_mark
-
     vertices = [[-.5, -.5, 0.], [.5, -.5, 0.], [.5, .5, 0.], [-.5, .5, 0.]]
     target = PickTarget("front", vertices, filled=True)
 
@@ -82,3 +75,19 @@ def test_camera_change_rejects_another_mark():
     projection[0, 3] = -.5
 
     assert click_key(scene, scene, "front", projection, (200, 200), (100, 100)) is None
+
+
+def test_short_modified_click_picks_mark(qtbot):
+    """A rectangle gesture with no drag reaches the usual click handler."""
+    viewport = QWidget()
+    qtbot.addWidget(viewport)
+    scene = SceneContent(targets=(PickTarget("panel", np.zeros((1, 3))),),
+                         on_region=lambda *_: None)
+    received = []
+    gesture = MarkSelection(viewport, lambda: scene, lambda _, target, key, button, modifiers:
+                            received.append((target, key, button, modifiers)),
+                            projection=lambda: (np.eye(4), (40, 40)))
+    with qtbot.waitSignal(gesture.clicked):
+        qtbot.mouseClick(viewport, Qt.LeftButton, Qt.MetaModifier, pos=QPoint(20, 20))
+    qtbot.waitUntil(lambda: bool(received))
+    assert received == [(scene, "panel", Qt.LeftButton, Qt.MetaModifier)]
