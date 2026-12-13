@@ -42,7 +42,7 @@ class MarkSelection(QObject):
     """Let VTK handle all pointer events before delivering a completed click."""
 
     clicked = Signal(QPointF, object, object, object, object)
-    region = Signal(QRect, object, object)
+    region = Signal(object, object, object)
     escaped = Signal(object)
 
     def __init__(self, plotter, current_target, on_click, on_region=None, on_escape=None, *, projection):
@@ -129,7 +129,9 @@ class MarkSelection(QObject):
             bounds = QRect(anchor.toPoint(), event.position().toPoint()).normalized()
             self.cancel()
             if (event.position() - anchor).manhattanLength() > CLICK_MOVEMENT_PIXELS:
-                self.region.emit(bounds, press.scene, modifiers)
+                projection, size = self.projection()
+                targets = marks_in_rectangle(press.scene.targets, projection, size, bounds.getCoords())
+                self.region.emit(targets, press.scene, modifiers)
             else:
                 self._emit_click(press, event)
             return True

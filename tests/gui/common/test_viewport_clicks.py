@@ -91,3 +91,24 @@ def test_short_modified_click_picks_mark(qtbot):
         qtbot.mouseClick(viewport, Qt.LeftButton, Qt.MetaModifier, pos=QPoint(20, 20))
     qtbot.waitUntil(lambda: bool(received))
     assert received == [(scene, "panel", Qt.LeftButton, Qt.MetaModifier)]
+
+
+def test_region_uses_release_view(qtbot):
+    """Queued delivery uses the marks surrounded at button release."""
+    viewport = QWidget()
+    qtbot.addWidget(viewport)
+    viewport.resize(200, 200)
+    front = PickTarget("front", [[0., 0., 0.]], region_selectable=True)
+    back = PickTarget("back", [[.5, 0., 0.]], region_selectable=True)
+    scene = SceneContent(targets=(front, back), on_region=lambda *_: None)
+    projection = np.eye(4)
+    received = []
+    MarkSelection(viewport, lambda: scene, lambda *_: None, lambda keys, *_: received.append(keys),
+                  projection=lambda: (projection.copy(), (200, 200)))
+
+    qtbot.mousePress(viewport, Qt.LeftButton, Qt.MetaModifier, pos=QPoint(85, 85))
+    qtbot.mouseRelease(viewport, Qt.LeftButton, Qt.MetaModifier, pos=QPoint(115, 115))
+    projection[0, 3] = -.5
+
+    qtbot.waitUntil(lambda: bool(received))
+    assert received == [("front",)]

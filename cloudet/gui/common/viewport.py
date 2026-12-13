@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QLabel, QToolTip, QVBoxLayout, QWidget
 
 from .render_surface import mount_render_view
 from .scene import Scene
-from .selection import MarkSelection, click_key, marks_in_rectangle, nearest_mark
+from .selection import MarkSelection, click_key, nearest_mark
 from .viewport_prompt import ViewportPrompt
 
 __all__ = ["View3D"]
@@ -313,11 +313,9 @@ class View3D(QWidget):
         projection, size = self._projection()
         return nearest_mark(targets, projection, size, (position.x(), position.y()))
 
-    def _select_region(self, rectangle, focus, modifiers):
+    def _select_region(self, targets, focus, modifiers):
         if self._selection_target() is not focus or self._receive_mark is None:
             return
-        projection, size = self._projection()
-        targets = marks_in_rectangle(focus.targets, projection, size, rectangle.getCoords())
         self._receive_mark(lambda: focus.on_region(targets, modifiers))
 
     def _escape(self, focus):
