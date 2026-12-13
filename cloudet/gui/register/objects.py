@@ -119,7 +119,8 @@ class ObjectsTab:
         self._completion = None
         self.items: dict = {}  # data tuple -> item (tests find rows)
         self.scene_actions = ObjectSceneActions(self)
-        self.scene_actions.bind_keys()
+        t.setContextMenuPolicy(Qt.CustomContextMenu)
+        t.customContextMenuRequested.connect(self.scene_actions.browser_context)
         window.catalogue_edits.subscribe("register", self._restore_catalogue)
 
     def update_create_button(self) -> None:
@@ -411,6 +412,9 @@ class ObjectsTab:
             self.scene_actions.show_photo(name)
         elif kind == "obs":
             self.window.register_panes.set_card(f"<b>{data[2]}</b> in {data[1]} (that scan's frame)")
+        elif kind == "sticker":
+            self.scene_actions.show(data[1])
+            self.window.register_panes.set_card(f"<b>{data[2]}</b> · Sticker linked by a Mark plane")
 
     def _photo_values(self, name: str) -> str:
         """XYZ and σ per axis of a photogrammetry point (with where the σ comes from)."""

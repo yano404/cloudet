@@ -6,14 +6,16 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
-from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import transforms_path
+from cloudet.register.object_edits import edit_objects
 from register_testbed import objects_root, open_window, root
 from support import save_plane
 from window_actions import drag, screen_point, tab, wait_for_result
@@ -67,8 +69,6 @@ def choose_menu(qtbot, window, point, mouse_button, text, *, before_command=None
 
 
 def run_open_menu(qtbot, text, before_command):
-    from PySide6.QtWidgets import QApplication
-
     qtbot.waitUntil(lambda: QApplication.activePopupWidget() is not None)
     menu = QApplication.activePopupWidget()
     command = next(action for action in menu.actions() if action.text() == text)
@@ -78,11 +78,19 @@ def run_open_menu(qtbot, text, before_command):
     menu.close()
 
 
+def open_face_menu(qtbot, objects, face):
+    item = objects.items["face", face]
+    objects.tree.expandItem(item.parent())
+    objects.tree.customContextMenuRequested.emit(objects.tree.visualItemRect(item).center())
+    qtbot.waitUntil(lambda: QApplication.activePopupWidget() is not None)
+    return QApplication.activePopupWidget()
+
+
 def test_clicking_an_unlinked_plane_assigns_it(qtbot, catalogue):
     window, objects = catalogue
     objects.tree.setCurrentItem(objects.items["face", "front"])
 
-    choose_menu(qtbot, window, (47., 110., 30.), Qt.LeftButton, "Add this Mark plane to Frame › Front")
+    choose_menu(qtbot, window, (47., 110., 30.), Qt.LeftButton, "Link Mark plane")
 
     source, = load_objects(window.project_state.view.root).face("front").sources
     assert source.mark_key == ("a", 1)
@@ -91,7 +99,7 @@ def test_clicking_an_unlinked_plane_assigns_it(qtbot, catalogue):
 def test_removing_an_automatic_link_survives_a_catalogue_reload(qtbot, catalogue):
     window, objects = catalogue
 
-    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Remove from Frame › Front")
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Unlink Mark plane")
     wait_for_result(qtbot, lambda: objects.reads.worker is None)
 
     assert "No Mark plane · click one in 3D" in objects.items["face", "front"].toolTip(1)
@@ -99,7 +107,7 @@ def test_removing_an_automatic_link_survives_a_catalogue_reload(qtbot, catalogue
 
 def test_undo_restores_an_automatic_link(qtbot, catalogue):
     window, objects = catalogue
-    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Remove from Frame › Front")
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Unlink Mark plane")
     wait_for_result(qtbot, lambda: objects.reads.worker is None)
 
     window.edit_history.action.trigger()
@@ -132,12 +140,17 @@ def photo_destination_including_a_point_left_out(photo_destination, objects_root
 
 
 @pytest.mark.usefixtures("photo_destination_including_a_point_left_out")
-def test_rectangle_moves_points_to_indicated_face(qtbot, catalogue):
+def test_rectangle_moves_points_to_the_list_destination(qtbot, catalogue, monkeypatch):
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
 
-    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
-                "Move 3 photogrammetry points here (Frame › Front)")
+    def choose(dialog):
+        dialog.setTextValue("Frame › Front")
+        return dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(window.dialogs, "run", choose)
+    open_face_menu(qtbot, objects, "front")
+    run_open_menu(qtbot, "Move points to…", None)
 
     root = window.project_state.view.root
     assert set(load_objects(root).face("front").photo) == {"P1", "Q1", "Q2", "Q3"}
@@ -155,10 +168,22 @@ def test_create_face_from_the_selected_points(qtbot, catalogue, monkeypatch):
 
     monkeypatch.setattr(window.dialogs, "run", create)
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
-                "New face under Unassigned from these 3 points…")
+                "New face from 3 points…")
 
     face, = load_objects(window.project_state.view.root).unassigned
     assert (face.name, face.photo) == ("Panel", ("Q1", "Q2", "Q3"))
+
+
+def test_creating_a_face_from_a_paired_point_links_its_mark_plane(catalogue):
+    window, _ = catalogue
+    root = window.project_state.view.root
+
+    objects = edit_objects(root, "new face from photo", ("P1",), "New panel")
+
+    face = objects.face_of_photo("P1")
+    source, = face.sources
+    assert source.mark_key == ("a", 0)
+    assert objects.edits[-1]["by"] == "paired sticker"
 
 
 @pytest.mark.usefixtures("photo_destination")
@@ -166,7 +191,7 @@ def test_excluding_selected_points_keeps_their_coordinates(qtbot, catalogue):
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
 
-    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Leave them out of the adjustment")
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Don't use these points")
 
     saved = load_photogrammetry(window.project_state.view.root)
     assert [(point.name, point.xyz) for point in saved.points if not point.use] == [
@@ -185,7 +210,7 @@ def side_destination(photo_destination, objects_root):
 def test_clicking_a_destination_moves_the_face_to_its_object(qtbot, catalogue):
     window, objects = catalogue
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
-                "Move this face to the object I click next")
+                "Move face to another object")
 
     plotter = window.view3d.plotter
     QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (50., 59., 30.)))
@@ -201,16 +226,87 @@ def duplicate_face_name(side_destination, objects_root):
 
 
 @pytest.mark.usefixtures("duplicate_face_name")
-def test_a_duplicate_name_keeps_the_destination_choice_open(qtbot, catalogue):
+def test_a_duplicate_name_is_explained_before_moving(qtbot, catalogue):
+    _, objects = catalogue
+    menu = open_face_menu(qtbot, objects, "front")
+
+    command = next(action for action in menu.actions() if action.text() == "Move face to another object")
+    assert not command.isEnabled()
+    assert "already exists in Rail" in command.toolTip()
+    menu.close()
+
+
+@pytest.mark.usefixtures("side_destination")
+def test_face_menu_keeps_its_commands_with_selected_points(qtbot, catalogue):
     window, objects = catalogue
-    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
-                "Move this face to the object I click next")
+    select_unassigned_points(qtbot, window)
+    menu = open_face_menu(qtbot, objects, "front")
 
+    assert {"Move face to another object", "Move points to…", "Delete face"} <= {
+        action.text() for action in menu.actions() if action.isEnabled()
+    }
+    menu.close()
+
+
+@pytest.mark.usefixtures("side_destination")
+def test_escape_cancels_the_move_before_clearing_points(qtbot, catalogue):
+    window, objects = catalogue
+    select_unassigned_points(qtbot, window)
+    open_face_menu(qtbot, objects, "front")
+    run_open_menu(qtbot, "Move face to another object", None)
     plotter = window.view3d.plotter
-    QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (50., 59., 30.)))
 
-    qtbot.waitUntil(lambda: "Rail already has a face named Front" in window.statusBar().currentMessage())
-    assert objects.scene_actions.face_moves.pending
+    QTest.keyClick(plotter, Qt.Key_Escape)
+    qtbot.waitUntil(lambda: not objects.scene_actions.face_moves.pending)
+    assert objects.scene_actions.photos == {"Q1", "Q2", "Q3"}
+
+    QTest.keyClick(plotter, Qt.Key_Escape)
+    qtbot.waitUntil(lambda: not objects.scene_actions.photos)
+
+
+@pytest.mark.usefixtures("photo_destination")
+def test_shift_click_toggles_a_photo_point(qtbot, catalogue):
+    window, objects = catalogue
+    select_unassigned_points(qtbot, window)
+    plotter = window.view3d.plotter
+    QTest.mouseClick(plotter, Qt.LeftButton, Qt.ShiftModifier, pos=screen_point(plotter, (35., 45., 30.)))
+
+    qtbot.waitUntil(lambda: objects.scene_actions.photos == {"Q2", "Q3"})
+
+
+@pytest.mark.usefixtures("photo_destination")
+def test_shift_rectangle_adds_photo_points(qtbot, catalogue):
+    window, objects = catalogue
+    plotter = window.view3d.plotter
+    QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (35., 45., 30.)))
+    qtbot.waitUntil(lambda: objects.scene_actions.photos == {"Q1"})
+
+    drag(plotter, screen_point(plotter, (44., 81., 30.)),
+         screen_point(plotter, (75., 39., 30.)), Qt.ControlModifier | Qt.ShiftModifier)
+
+    qtbot.waitUntil(lambda: objects.scene_actions.photos == {"Q1", "Q2", "Q3"})
+
+
+def test_deleting_a_face_preserves_stickers_and_undo_restores_assignments(qtbot, catalogue, monkeypatch):
+    window, objects = catalogue
+    root = window.project_state.view.root
+    objects.tree.setCurrentItem(objects.items["face", "front"])
+    choose_menu(qtbot, window, (47., 110., 30.), Qt.LeftButton, "Link Mark plane")
+    wait_for_result(qtbot, lambda: objects.reads.wanted is None)
+    before = load_objects(root).face("front")
+    saved_stickers = markers_path(root).read_bytes()
+
+    monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QMessageBox.Yes)
+    open_face_menu(qtbot, objects, "front")
+    run_open_menu(qtbot, "Delete face", None)
+    wait_for_result(qtbot, lambda: objects.reads.wanted is None)
+    assert load_objects(root).face_of_photo("P1") is None
+    assert ("unassigned photo",) in objects.items
+    assert markers_path(root).read_bytes() == saved_stickers
+
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: objects.reads.wanted is None and not window.job_queue.sequence.busy)
+    assert load_objects(root).face("front") == before
 
 
 @pytest.mark.usefixtures("photo_destination")
@@ -229,7 +325,7 @@ def test_blank_face_name_leaves_create_disabled(qtbot, catalogue, monkeypatch):
 
     monkeypatch.setattr(window.dialogs, "run", inspect)
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
-                "New face under Unassigned from these 3 points…")
+                "New face from 3 points…")
 
     assert "Enter a name" in messages
 
@@ -256,7 +352,8 @@ def measure_mark(qtbot, catalogue):
     page.browser.choose_face("front")
     key = SceneItem(SceneItemKind.MARK_PLANE, "a", 1)
     wait_for_result(qtbot, lambda: page.placed.content is not None
-                    and any(target.key == key for target in page.placed.content.targets), timeout=5_000)
+                    and any(target.key == key for target in page.placed.content.targets)
+                    and page.placed.reads.wanted is None, timeout=5_000)
     plotter = window.view3d.plotter
     plotter.camera_position = [(85., 114., 550.), (85., 114., 30.), (0., 1., 0.)]
     plotter.reset_camera_clipping_range()
@@ -266,7 +363,7 @@ def measure_mark(qtbot, catalogue):
 @pytest.fixture
 def assigned_measure_mark(qtbot, measure_mark):
     window, project, point = measure_mark
-    choose_menu(qtbot, window, point, Qt.RightButton, "Add this Mark plane to Frame › Front")
+    choose_menu(qtbot, window, point, Qt.RightButton, "Link Mark plane")
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
     return window, project, point
 
@@ -279,7 +376,7 @@ def test_measure_adds_a_mark_plane_through_the_same_menu(assigned_measure_mark):
 
 def test_measure_removes_a_mark_plane_through_the_same_menu(qtbot, assigned_measure_mark):
     window, project, point = assigned_measure_mark
-    choose_menu(qtbot, window, point, Qt.RightButton, "Remove from Frame › Front")
+    choose_menu(qtbot, window, point, Qt.RightButton, "Unlink Mark plane")
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
 
     face = load_objects(project).face("front")
@@ -307,7 +404,7 @@ def test_an_open_assignment_menu_rejects_a_changed_mark_plane(qtbot, measure_mar
 
     messages = []
     window.statusBar().messageChanged.connect(messages.append)
-    command = "Add this Mark plane to Frame › Front"
+    command = "Link Mark plane"
     if workspace == "register":
         choose_menu(qtbot, window, point, Qt.RightButton, command, before_command=rename_in_mark)
     else:

@@ -304,7 +304,8 @@ class Objects:
         self._edit("split face", fid, {"photo": list(face.photo), "name": face.name, "original": original},
                    result, at)
 
-    def move_photo(self, name: str, fid: str, *, at: str | None = None, allow_unassigned: bool = False) -> None:
+    def move_photo(self, name: str, fid: str, *, at: str | None = None, allow_unassigned: bool = False,
+                   from_mark: tuple[str, int] | None = None) -> None:
         """Photogrammetry point ``name`` (a sticker's) from its face to face ``fid``."""
         src, dst = self.face_of_photo(name), self.face(fid)
         if src is None and not allow_unassigned:
@@ -317,7 +318,11 @@ class Objects:
                 src.excluded_photo = tuple(n for n in src.excluded_photo if n != name)
                 dst.excluded_photo = (*dst.excluded_photo, name)
         dst.photo = tuple(sorted((*dst.photo, name), key=lambda x: (len(x), x)))
-        self._edit("move photogrammetry point", name, src.id if src else None, dst.id, at)
+        if from_mark is None:
+            self._edit("move photogrammetry point", name, src.id if src else None, dst.id, at)
+        else:
+            self.edits.append({"at": at or edit_timestamp(), "op": "assign photogrammetry from Mark plane",
+                               "target": name, "before": None, "after": dst.id, "mark": list(from_mark)})
         for pr in self.proposals:  # a split proposed for the points as they were no longer shares these out
             if pr.get("face") in (src.id if src else None, dst.id) and pr.get("status") == "proposed":
                 pr["status"] = "stale (a point moved)"

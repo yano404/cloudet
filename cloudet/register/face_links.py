@@ -1,0 +1,108 @@
+"""Assign planes and photo points using the stickers they share."""
+
+from collections import defaultdict
+from dataclasses import dataclass, replace
+
+from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.data.markers import load_markers
+from cloudet.data.object_faces import Source
+from cloudet.data.photo_matches import load_matches
+from cloudet.data.photogrammetry import load_photogrammetry
+from cloudet.data.records import edit_timestamp
+from cloudet.data.settings import load_settings
+from cloudet.register.assign import assign_mark_planes, mark_links
+from cloudet.register.object_inputs_view import read_mark_surfaces
+
+
+def sticker_faces(objects, marks, links, pairs):
+    """Find every face claiming a sticker through a linked plane or its photo point."""
+    excluded = {source.mark_key: set(source.excluded_stickers) for _, face in objects.faces()
+                for source in face.sources if source.mark_key is not None}
+    faces = defaultdict(set)
+    for mark in marks:
+        if mark.key in links:
+            for name in set(mark.markers) - excluded.get(mark.key, set()):
+                faces[name].add(links[mark.key])
+    for marker, photo in pairs.items():
+        if (face := objects.face_of_photo(photo)) is not None:
+            faces[marker].add(face.id)
+    return faces
+
+
+@dataclass(frozen=True)
+class FaceLinks:
+    """The candidate planes and pairs read under the catalogue edit's lock."""
+
+    marks: tuple
+    pairs: dict
+    photos: frozenset
+
+    @classmethod
+    def read(cls, root):
+        """Read the Mark, sticker and paired photo records for the catalogue."""
+        matches = load_matches(root)
+        pairs = {pair.marker: pair.photo for pair in matches.used_pairs()} if matches is not None else {}
+        markers = load_markers(root)
+        rules = load_settings(root).rules
+        marks = tuple(surface.mark for surface in read_mark_surfaces(root, markers, matches, rules))
+        photos = load_photogrammetry(root)
+        return cls(marks, pairs, frozenset(point.name for point in photos.points) if photos else frozenset())
+
+    def attach(self, objects, key, face_id, notices):
+        """Link the indicated plane and add its unclaimed paired photo points."""
+        mark = next((mark for mark in self.marks if mark.key == key), None)
+        if mark is None:
+            raise CalculationRefused("The Mark plane is no longer available. Choose it again.")
+        self._attach(objects, mark, face_id, automatic=False, notices=notices)
+
+    def attach_for_photos(self, objects, names, face_id, notices, *, at=None):
+        """Add the planes that can be attributed to photos on a newly made face."""
+        names = set(names)
+        for mark in self.marks:
+            if names.intersection(mark.photo):
+                self._attach(objects, mark, face_id, automatic=True, notices=notices, at=at)
+
+    def _attach(self, objects, mark, face_id, *, automatic, notices, at=None):
+        face = objects.face(face_id)
+        explicit = assign_mark_planes(objects, self.marks).given
+        old = explicit.get(mark.key)
+        if old is not None and old != face_id:
+            notices.append(f"{mark.plane}: already linked to {_title(objects, old)}.")
+            return
+        if automatic and any(mark.key in other.decisions.excluded_marks for _, other in objects.faces()):
+            notices.append(f"{mark.plane}: a manual decision keeps it unlinked.")
+            return
+        inferred, _ = mark_links(objects, self.marks)
+        links = {plane.key: target for target, values in inferred.items() for plane in values}
+        links.update(explicit)
+        links.pop(mark.key, None)
+        ownership = sticker_faces(objects, self.marks, links, self.pairs)
+        conflicts = {name: ownership[name] - {face_id} for name in mark.markers if ownership[name] - {face_id}}
+        if automatic and conflicts:
+            for name, owners in conflicts.items():
+                notices.append(_sticker_conflict(objects, name, owners))
+            return
+        if old is None:
+            face.sources.append(Source("mark", mark.scan, mark.plane_id, plane=mark.plane,
+                                       fingerprint=mark.fingerprint, excluded_stickers=tuple(sorted(conflicts))))
+            objects.edits.append({"at": at or edit_timestamp(), "op": "assign Mark plane", "target": list(mark.key),
+                                  "before": None, "after": face_id, "by": "paired sticker" if automatic else "hand"})
+        face.decisions = replace(face.decisions, approved=None, excluded_marks=tuple(
+            key for key in face.decisions.excluded_marks if key != mark.key))
+        for name in mark.markers:
+            if name in conflicts:
+                notices.append(_sticker_conflict(objects, name, conflicts[name]))
+                continue
+            photo = self.pairs.get(name)
+            if photo in self.photos and objects.face_of_photo(photo) is None:
+                objects.move_photo(photo, face_id, at=at, allow_unassigned=True, from_mark=mark.key)
+
+
+def _title(objects, face_id):
+    face, owner = objects.face(face_id), objects.owner(face_id)
+    return f"{owner.name} › {face.name}" if owner is not None else face.name
+
+
+def _sticker_conflict(objects, sticker, owners):
+    titles = ", ".join(sorted(_title(objects, owner) for owner in owners))
+    return f"{sticker} kept on {titles}."

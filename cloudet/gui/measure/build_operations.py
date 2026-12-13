@@ -303,7 +303,7 @@ class BuildOperations:
             return
         row = self.build.table.rows[item.row()]
         menu = QMenu(self.build.table)
-        rename = menu.addAction("Rename")
+        rename = menu.addAction("Rename…")
         delete = menu.addAction("Delete")
         visibility = menu.addAction("Show" if row.identity in self.hidden else "Hide")
         editable = not self.window.files.read_only and self.record is not None and self.record.is_current

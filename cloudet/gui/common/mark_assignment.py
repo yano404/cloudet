@@ -42,13 +42,11 @@ def mark_assignment_commands(window, guide, selected, linked, objects, save):
         return (lambda: window.guard(command, workspace=workspace)) if editable else None
 
     if linked is not None:
-        label = f"Remove from {face_title(objects, linked)}"
         command = partial(save, MarkGuideChange(guide, linked, assign=False))
-        actions = [(label, guarded(command))]
+        actions = [("Unlink Mark plane", guarded(command), f"Remove from {face_title(objects, linked)}.")]
     elif selected is not None:
-        label = f"Add this Mark plane to {face_title(objects, selected)}"
         command = partial(save, MarkGuideChange(guide, selected, assign=True))
-        actions = [(label, guarded(command))]
+        actions = [("Link Mark plane", guarded(command), f"Add to {face_title(objects, selected)}.")]
     else:
         actions = [("Select the destination face in the Browser", None)]
     actions.append(("Show in Mark", guarded(partial(window.mark_plane_requests.show, guide.scan, guide.plane_id))))

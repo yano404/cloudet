@@ -168,10 +168,10 @@ def test_excluding_a_pair_asks_for_a_reason(face_view, monkeypatch):
         return 0
 
     monkeypatch.setattr(window.dialogs, "run", cancel)
-    _, command = browser.scene_actions.pair_edits.commands(browser.scene_actions.browser, "P1")[0]
+    _, command, _ = browser.scene_actions.pair_edits.commands(browser.scene_actions.browser, "P1")[0]
     command()
 
-    assert "Leave this sticker pair out of Adjust" in labels
+    assert "Don't use this pair" in labels
     assert "Why?" in labels
     assert "Enter a reason" in labels
 
@@ -188,7 +188,7 @@ def test_a_photo_point_left_out_of_adjust_can_still_be_selected(qtbot, face_view
     drag(plotter, at - corner, at + corner, Qt.ControlModifier)
 
     wait_for_result(qtbot, lambda: "1 photogrammetry point selected" in window.status_message(workspace="register"))
-    assert "right-click a face" in window.status_message(workspace="register")
+    assert "right-click to move" in window.status_message(workspace="register")
 
 
 def test_linking_a_point_left_out_explains_how_to_use_it_again(pairing_project):

@@ -142,7 +142,8 @@ class SceneContent:
     targets: tuple[PickTarget, ...] = ()
     on_pick: Callable[[Hashable, object], None] | None = None
     on_context: Callable[[Hashable, object], None] | None = None
-    on_region: Callable[[tuple[Hashable, ...]], None] | None = None
+    on_region: Callable[[tuple[Hashable, ...], object], None] | None = None
+    on_escape: Callable[[], None] | None = None
     transforms: Mapping[str, np.ndarray] | None = None
     own_axes: bool = False
     uniform_scan_colour: str | None = None

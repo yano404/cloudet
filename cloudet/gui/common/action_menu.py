@@ -8,8 +8,11 @@ def action_menu(parent, position, commands):
     if not commands:
         return None
     menu = QMenu(parent)
-    for name, command in commands:
+    menu.setToolTipsVisible(True)
+    for name, command, *details in commands:
         action = menu.addAction(name)
+        if details:
+            action.setToolTip(details[0])
         if command is None:
             action.setEnabled(False)
         else:

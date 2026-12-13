@@ -49,13 +49,13 @@ class StickerPairEdits:
         pair = next((pair for pair in browser.matches.pairs if pair.photo == photo), None)
         if pair is None:
             return []
-        options = [("include", "Use this sticker pair again")] if pair.excluded else [
-            ("exclude", "Leave this sticker pair out of Adjust")]
+        options = [("include", "Use this pair", "Include this sticker pair in Adjust again.")] if pair.excluded else [
+            ("exclude", "Don't use this pair", "Exclude this sticker pair from Adjust.")]
         if pair.fixed and not pair.excluded:
-            options.append(("unlink", "Unlink this hand-made pair"))
+            options.append(("unlink", "Unlink this pair", "Remove the manually made pairing."))
         editable = not self.window.files.read_only
-        return [(title + "…", partial(self._ask, browser, pair, operation, title) if editable else None)
-                for operation, title in options]
+        return [(title + "…", partial(self._ask, browser, pair, operation, title) if editable else None, tip)
+                for operation, title, tip in options]
 
     def _ask(self, browser, pair, operation, title):
         def apply():

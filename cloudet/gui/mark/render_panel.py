@@ -123,7 +123,7 @@ class RenderPanel:
             if selected != was_selected or title != old_name:
                 colour = SELECTED_PLANE_OUTLINE_COLOUR if selected else cloud.colour
                 geometry = face_regions(("mark plane", plane_id), plane_id, title, (polygon,), colour, selected,
-                                        np.asarray, fitted=True)
+                                        np.asarray, fitted=True, region_selectable=True)
             prepared[plane_id] = (cloud.points, polygon, selected, title, geometry)
             for result, component in zip((strokes, meshes, targets), geometry):
                 result.extend(component)

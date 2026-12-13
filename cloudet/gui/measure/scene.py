@@ -15,6 +15,7 @@ class SceneItemKind(Enum):
     """The actions a click in the Measure scene can request."""
 
     FACE = auto()
+    PHOTO = auto()
     MARK_PLANE = auto()
     INSPECTION_PART = auto()
     QUANTITY = auto()
@@ -67,7 +68,8 @@ def review_marks(residuals, source, selected_point, to_display, scan_colour):
     return ReviewMarks(points=tuple(labels), photo_marks=tuple(photo_marks))
 
 
-def compose_scene(scans, catalogue, review, inspection, assembly, *, can_pick_faces, on_pick, on_context=None):
+def compose_scene(scans, catalogue, review, inspection, assembly, *, can_pick_faces,
+                  on_pick, on_context, on_region, on_escape):
     """Upload only the marks returned by each part of the current selection."""
     outlines, findings = inspection
     faces = catalogue.targets if can_pick_faces else ()
@@ -76,4 +78,5 @@ def compose_scene(scans, catalogue, review, inspection, assembly, *, can_pick_fa
     return replace(scans, clouds=review.clouds, points=(*review.points, *catalogue.points, *assembly.points),
                    strokes=(*catalogue.strokes, *outlines, *assembly.strokes),
                    meshes=(*catalogue.meshes, *assembly.meshes), arrows=tuple(assembly.arrows),
-                   targets=targets, on_pick=on_pick if targets else None, on_context=on_context, uniform_scan_colour=context)
+                   targets=targets, on_pick=on_pick if targets else None, on_context=on_context,
+                   on_region=on_region, on_escape=on_escape, uniform_scan_colour=context)

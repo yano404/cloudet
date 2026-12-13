@@ -4,10 +4,9 @@ Load assignment and level-fitting logic only for edits involving that geometry.
 """
 
 from pathlib import Path
-from dataclasses import replace
 
 from cloudet.data.files import project_writer
-from cloudet.data.object_faces import Face, Source
+from cloudet.data.object_faces import Face
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects
 from cloudet.data.photogrammetry import load_photogrammetry
@@ -60,41 +59,14 @@ def apply_marker_rows(root, rows, *, at=None):
         return count
 
 
-def save_mark_assignments(root, marks, before, assignments, *, at=None):
-    """Save changes to the Mark sources of these planes, preserving all other sources."""
-    from cloudet.register.assign import assign_mark_planes
-
-    with project_writer(root):
-        objs = load_objects(root) or Objects()
-        if assign_mark_planes(objs, marks).given != before:
-            raise ValueError("Mark plane assignments changed while the table was open. Open Mark planes… again.")
-        by_key = {mark.key: mark for mark in marks}
-        changes = {key: face for key, face in assignments.items() if face != before.get(key)}
-        for key, fid in changes.items():
-            mark = by_key[key]
-            if key in before:
-                source_face = objs.face(before[key])
-                source_face.sources = [s for s in source_face.sources if s.mark_key != key]
-            if fid is not None:
-                face = objs.face(fid)
-                face.sources.append(Source("mark", mark.scan, mark.plane_id,
-                                           plane=mark.plane or None, fingerprint=mark.fingerprint))
-                face.decisions = replace(face.decisions, excluded_marks=tuple(
-                    excluded for excluded in face.decisions.excluded_marks if excluded != key))
-            objs.edits.append({"at": at or edit_timestamp(), "op": "assign Mark plane", "target": list(key),
-                               "before": before.get(key), "after": fid})
-        if changes:
-            save_objects(root, objs)
-        return objs
-
-
 def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str | None = None,
-                 expected_version=ANY_OBJECTS_VERSION, from_face: str | None = None) -> Objects:
+                 expected_version=ANY_OBJECTS_VERSION, from_face: str | None = None, notices=None) -> Objects:
     """One change to the project's objects, written. ``target``: the object id, face id or photogrammetry name;
     ``value``: the new name, the face / object to move to, or the new object's name."""
     with project_writer(root):
         objects = load_objects(root, expected_version=expected_version) or Objects()
-        return _edit_objects(root, objects, op, target, value, at, from_face=from_face)
+        return _edit_objects(root, objects, op, target, value, at, from_face=from_face,
+                             notices=[] if notices is None else notices)
 
 
 def photo_owners(objects, names):
@@ -125,7 +97,7 @@ def _move_photo(root, objects, names, destination, at, from_face=None):
         objects.move_photo(name, destination, at=at, allow_unassigned=True)
 
 
-def _edit_objects(root, objs, op, target, value, at, *, from_face):
+def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
     if op == "rename object":
         objs.rename_object(target, value, at=at)
     elif op == "rename face":
@@ -170,11 +142,14 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face):
     elif op == "new face":
         _add_face(objs, target, value, at)
     elif op == "new face from photo":
+        from cloudet.register.face_links import FaceLinks
+
         owners = photo_owners(objs, target)
         if len(owners) != 1:
             raise ValueError("Select photogrammetry points from one object.")
         face = _add_face(objs, owners.pop(), value, at)
         _move_photo(root, objs, target, face.id, at)
+        FaceLinks.read(root).attach_for_photos(objs, target, face.id, notices, at=at)
     else:
         raise ValueError(f"unknown change {op!r}")
     save_objects(root, objs)

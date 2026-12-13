@@ -6,7 +6,7 @@ import numpy as np
 
 from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.face_regions import FACE_OUTLINE_WIDTH, MARK_GUIDE_COLOUR, UNASSIGNED_COLOUR, face_regions
-from cloudet.gui.common.scene_content import LabelledPoint, PickTarget, Stroke
+from cloudet.gui.common.scene_content import LabelledPoint, PickTarget, SELECTED_PHOTO_MARK_COLOUR, Stroke
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.core.plane_outline import outline
 
@@ -25,7 +25,7 @@ class FaceScene:
     targets: tuple = ()
 
 
-def face_marks(objects, record, search, shown_scans, selected, to_display, *, only=None):
+def face_marks(objects, record, search, shown_scans, selected, to_display, *, only=None, selected_photos=None):
     """Show fitted footprints in object colours and photo guides on unfitted faces."""
     outlines, points, meshes, targets = [], [], [], []
     shown = set(shown_scans)
@@ -56,6 +56,8 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
         meshes.extend(fill)
         targets.extend(clicks)
         points.extend(_face_points(face, owner, active, chart, value, polygons, photo, colour, to_display))
+        if selected_photos is not None and (active or chart is None):
+            _selectable_photos(photo, face.id, selected_photos, to_display, points, targets)
         if not polygons and chart is not None:
             target = SceneItem(SceneItemKind.FACE, identity)
             targets.append(PickTarget(target, to_display(np.asarray(chart["origin_xyz_mm"]))[None], tooltip=title))
@@ -72,6 +74,16 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
             targets.append(PickTarget(target, points_on_edge, connected=True,
                                       tooltip=f"{guide.scan} › {guide.title} · Mark plane"))
     return FaceScene(tuple(outlines), tuple(points), tuple(meshes), tuple(targets))
+
+
+def _selectable_photos(photo, face, selected, to_display, points, targets):
+    for name, point in photo.items():
+        xyz = to_display(point)
+        target = SceneItem(SceneItemKind.PHOTO, name)
+        targets.append(PickTarget(target, xyz[None], priority=1, tooltip=name, region_selectable=True))
+        if name in selected:
+            points.append(LabelledPoint(("selected face photo", face, name), xyz, SELECTED_PHOTO_MARK_COLOUR,
+                                        size=PHOTO_POINT_SIZE + 2, symbol="circle", front=True))
 
 
 def _face_points(face, owner, active, chart, value, polygons, photo, colour, to_display):

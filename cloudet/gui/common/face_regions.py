@@ -13,7 +13,8 @@ SELECTED_OUTLINE_WIDTH = 4  # Make the selected face distinct from nearby faces.
 FACE_FILL_OPACITY = 0.32  # Keep the scan surface visible below the assigned region.
 
 
-def face_regions(identity, target, title, polygons, colour, selected, to_display, *, fitted, open_actions=False):
+def face_regions(identity, target, title, polygons, colour, selected, to_display, *,
+                 fitted, open_actions=False, region_selectable=False):
     """Build displayed polygons and their click targets using the same outline."""
     strokes, meshes, targets = [], [], []
     width = SELECTED_OUTLINE_WIDTH if selected else FACE_OUTLINE_WIDTH
@@ -24,7 +25,8 @@ def face_regions(identity, target, title, polygons, colour, selected, to_display
         key = (identity, index)
         closed = len(vertices) > 2
         strokes.append(Stroke(key, vertices, colour, width, front=True, closed=closed, dashed=not fitted))
-        targets.append(PickTarget(target, vertices, connected=True, filled=closed, priority=2, tooltip=title, open_actions=open_actions))
+        targets.append(PickTarget(target, vertices, connected=True, filled=closed, priority=2, tooltip=title,
+                                  open_actions=open_actions, region_selectable=region_selectable))
         if closed and fitted:
             mesh = PolyData(vertices, faces=np.r_[len(vertices), np.arange(len(vertices))])
             meshes.append(MeshMark(key, mesh, colour, opacity=FACE_FILL_OPACITY, front=True))

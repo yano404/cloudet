@@ -4,13 +4,12 @@ from dataclasses import dataclass
 from functools import partial
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMenu, QMessageBox
 
 from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.mark_assignment import mark_assignment_commands
-from cloudet.gui.common.object_dialogs import ask_text
+from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, confirm_delete_face
 from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
 from cloudet.gui.measure.scene import SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
@@ -41,7 +40,6 @@ class ObjectOperations:
         tree.customContextMenuRequested.connect(self._face_menu)
         self.window.keys.add_view_keys("measure", self.window.view3d.plotter, {
             "v": lambda: self._guard(lambda: self.show_only(self.page.selected_face)),
-            "Escape": self.cancel_move,
         })
         for button, action in ((page.browser.new_object, self.new_object), (page.next_pick.new_face, self.new_face),
                                (page.browser.move, self.move), (page.add_mark_plane, self.add_mark_plane)):
@@ -83,33 +81,49 @@ class ObjectOperations:
 
     def move(self):
         """Ask the operator to indicate the destination face in the scene."""
+        self.pending = self._move_selection()
+        self.only_face = None
+        self.page.assembly.cancel()
+        self.window.status("Click another face in 3D to move the points. Esc cancels.", workspace="measure")
+
+    def _move_selection(self):
         selection = self.page.catalogue_selection
         if selection is None or selection.face is None:
             raise UserError("Select a face or one of its sources.")
         version = self.page.catalogue.require_version()
         if not any(face.id != selection.face_id for _, face in self.page.objects.faces()):
             raise UserError("Make a destination face first.")
-        self.pending = _Move(selection, version)
-        self.only_face = None
-        self.page.assembly.cancel()
-        self.window.status("Click another face in 3D to move the points. Esc cancels.", workspace="measure")
+        return _Move(selection, version)
+
+    def move_to_face(self):
+        """Choose a face from the list for the Browser's move command."""
+        move = self._move_selection()
+        faces = [(owner, face) for owner, face in self.page.objects.faces() if face.id != move.origin.face_id]
+        destination = choose_face_destination(self.window, faces)
+        if destination is not None:
+            self._move_to(destination, move)
 
     def cancel_move(self):
         """Cancel choosing a destination without saving."""
         if self.pending is not None:
             self.pending = None
             self.window.status("Move cancelled.", workspace="measure")
+            return True
+        return False
 
     def finish_move(self, target):
         """Save a move to the face deliberately indicated in the view."""
         if self.pending is None:
             return False
-        pending = self.pending
-        selection, version = pending.origin, pending.version
-        origin = selection.face_id
-        if target == origin:
+        if target == self.pending.origin.face_id:
             return True
-        self.pending = None
+        pending, self.pending = self.pending, None
+        self._move_to(target, pending)
+        return True
+
+    def _move_to(self, target, move):
+        selection, version = move.origin, move.version
+        origin = selection.face_id
         root = self.window.project_state.view.root
         face = self.page.objects.face(origin)
         if selection.kind is CatalogueRow.PHOTOGRAMMETRY:
@@ -127,7 +141,6 @@ class ObjectOperations:
         name = self.page.face_name(target)
         self.page.run_edit("Moving the points …", self._save_steps(
             root, edit, f"Points moved to {name}.", selected=target, refit=True))
-        return True
 
     def show_only(self, identity):
         """Toggle the visibility of all other object face marks."""
@@ -147,22 +160,15 @@ class ObjectOperations:
             return
         identity = key[1]
         tree.setCurrentItem(row)
-        menu = QMenu(tree)
-        rename = menu.addAction("Rename")
-        delete = menu.addAction("Delete face")
-        move = menu.addAction("Move points to…")
-        visibility = menu.addAction("Show all faces (V)" if self.only_face == identity else "Show only this face (V)")
-        for action in (rename, delete, move):
-            action.setEnabled(not self.window.files.read_only)
-        chosen = menu.exec(tree.viewport().mapToGlobal(point))
-        if chosen is rename:
-            self._guard(partial(self._rename_face, identity))
-        elif chosen is delete:
-            self._guard(partial(self._delete_face, identity))
-        elif chosen is move:
-            self._guard(self.move)
-        elif chosen is visibility:
-            self.show_only(identity)
+        editable = not self.window.files.read_only
+        commands = (
+            ("Rename face…", (lambda: self._guard(partial(self._rename_face, identity))) if editable else None),
+            ("Delete face", (lambda: self._guard(partial(self._delete_face, identity))) if editable else None),
+            ("Move points to…", (lambda: self._guard(self.move_to_face)) if editable else None),
+            ("Show all faces" if self.only_face == identity else "Show only this face",
+             partial(self.show_only, identity), "Shortcut: V"),
+        )
+        action_menu(tree, tree.viewport().mapToGlobal(point), commands)
 
     def _rename_face(self, identity):
         name = ask_text(self.window, "Rename face", self.page.face_name(identity), self.page.objects.face(identity).name)
@@ -170,10 +176,7 @@ class ObjectOperations:
             self._save_face_edit("rename face", identity, name)
 
     def _delete_face(self, identity):
-        dialog = QMessageBox(QMessageBox.Warning, "Delete face",
-                             f"Delete {self.page.face_name(identity)} and its manual decisions?",
-                             QMessageBox.Yes | QMessageBox.Cancel, self.window)
-        if self.window.dialogs.run(dialog) == QMessageBox.Yes:
+        if confirm_delete_face(self.window, self.page.face_name(identity)):
             if self.only_face == identity:
                 self.only_face = None
             self._save_face_edit("delete face", identity)
@@ -193,6 +196,12 @@ class ObjectOperations:
 
     def scene_menu(self, target, position):
         """Offer the placed Mark plane's shared commands beside its outline."""
+        if target.kind is SceneItemKind.PHOTO:
+            names = self.page.viewport.photos
+            names = tuple(sorted(names)) if target.identity in names else (target.identity,)
+            action = None if self.window.files.read_only else lambda: self._guard(partial(self._move_photos, names))
+            action_menu(self.window.view3d.plotter, position, (("Move points to…", action),))
+            return
         if self.page.stage is not MeasureStage.FACES or target.kind is not SceneItemKind.MARK_PLANE:
             return
         key = target.identity, target.plane_id
@@ -204,6 +213,17 @@ class ObjectOperations:
         linked = self._face_using_mark(key, selected)
         commands = mark_assignment_commands(self.window, guide, selected, linked, objects, self._save_mark_plane)
         action_menu(self.window.view3d.plotter, position, commands)
+
+    def _move_photos(self, names):
+        version = self.page.catalogue.require_version()
+        requested = set(names)
+        faces = [(owner, face) for owner, face in self.page.objects.faces() if not requested <= set(face.photo)]
+        destination = choose_face_destination(self.window, faces)
+        if destination is not None:
+            root = self.window.project_state.view.root
+            edit = partial(edit_objects, root, "move photo", names, destination, expected_version=version)
+            self.page.run_edit("Moving the points …", self._save_steps(
+                root, edit, "Photogrammetry points moved.", selected=destination, refit=True))
 
     def _face_using_mark(self, key, selected):
         faces = self.page.objects.faces()
@@ -225,8 +245,10 @@ class ObjectOperations:
         title = self.page.face_name(change.face)
         active = "Adding the Mark plane …" if change.assign else "Removing the Mark plane …"
         finished = f"Added the Mark plane to {title}." if change.assign else f"Removed the Mark plane from {title}."
-        edit = partial(change.save, root, version)
-        self.page.run_edit(active, self._save_steps(root, edit, finished, selected=change.face, refit=True))
+        notices = []
+        edit = partial(change.save, root, version, notices=notices)
+        self.page.run_edit(active, self._save_steps(root, edit, finished, selected=change.face, refit=True,
+                                                    notices=notices))
 
     def set_photo_use(self, face_id, point, use, *, expected_record):
         """Refit after retaining or excluding one of this face's photo points."""
@@ -237,11 +259,14 @@ class ObjectOperations:
         result = f"{point} included in the face fit." if use else f"{point} excluded from the face fit."
         self.page.run_edit("Saving photo point use and recalculating …", self._save_steps(root, edit, result, refit=True))
 
-    def _save_steps(self, root, edit, message, *, selected=None, route_to=None, refit=False):
+    def _save_steps(self, root, edit, message, *, selected=None, route_to=None, refit=False, notices=()):
         try:
             objects, undo = yield partial(reversible_object_edit, root, edit)
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"Edit could not be saved: {error}", workspace="measure")
+            return
+        if undo is None and notices:
+            self.window.status(" ".join(dict.fromkeys(notices)), workspace="measure")
             return
         self.window.catalogue_edits.remember("Face catalogue edit", root, undo, refit=refit)
         self.page.apply_objects(objects, refitting=refit)
@@ -259,4 +284,4 @@ class ObjectOperations:
                 message += f" Measure could not finish: {error}"
         else:
             self.page.faces.reload()
-        self.window.status(message, workspace="measure")
+        self.window.status(" ".join((message, *dict.fromkeys(notices))), workspace="measure")

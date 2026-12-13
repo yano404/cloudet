@@ -9,7 +9,7 @@ from cloudet.data.object_storage import objects_path
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.mark_assignment import face_title, mark_assignment_commands
-from cloudet.gui.common.object_dialogs import ask_text
+from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, confirm_delete_face
 from cloudet.core.text import counted
 from cloudet.register.object_edits import edit_objects
 from cloudet.register.object_tree import require_browser_inputs
@@ -53,6 +53,19 @@ class ObjectSceneEdits:
     def show_updating(self):
         self.window.status("Updating… try again in a moment.", workspace="register")
 
+    def delete_face(self, browser, identity):
+        """Confirm and delete a face through the catalogue's shared edit."""
+        if confirm_delete_face(self.window, face_title(browser.objects, identity)):
+            self.save_catalogue(browser, "Face deletion", "delete face", identity, None)
+
+    def move_photos(self, browser, names):
+        """Choose the receiving face without picking through photo points in 3D."""
+        requested = set(names)
+        candidates = [(owner, face) for owner, face in browser.objects.faces() if not requested <= set(face.photo)]
+        destination = choose_face_destination(self.window, candidates)
+        if destination is not None:
+            self.save_catalogue(browser, "Photogrammetry move", "move photo", names, destination)
+
     def new_face(self, browser, names, owner):
         sources = {browser.objects.face_of_photo(name).id for name in names
                    if browser.objects.face_of_photo(name) is not None}
@@ -76,7 +89,9 @@ class ObjectSceneEdits:
         if root != self.window.project_state.view.root:
             return
         version = dict(browser.versions)[objects_path(root)]
-        if self.save(browser, label, partial(edit_objects, root, operation, target, value, expected_version=version)):
+        notices = []
+        command = partial(edit_objects, root, operation, target, value, expected_version=version, notices=notices)
+        if self.save(browser, label, command, notices=notices):
             self.clear_photos()
 
     def mark_commands(self, browser, face, guide):
@@ -93,9 +108,10 @@ class ObjectSceneEdits:
     def _edit_mark(self, browser, change):
         root = browser.root
         version = dict(browser.versions)[objects_path(root)]
-        self.save(browser, change.label, partial(change.save, root, version))
+        notices = []
+        self.save(browser, change.label, partial(change.save, root, version, notices=notices), notices=notices)
 
-    def save(self, browser, label, command):
+    def save(self, browser, label, command, *, notices=()):
         """Save an edit and add its inverse to the window's Edit menu."""
         self.window.files.require_editable()
         root = browser.root
@@ -115,5 +131,6 @@ class ObjectSceneEdits:
             self.window.status(f"{label} could not be saved. {error}", workspace="register")
             return False
         self.window.catalogue_edits.remember(label, root, undo)
-        self.tab.publish_object_edit(objects, completed=f"{label} saved.")
+        messages = ([f"{label} saved."] if undo is not None or not notices else []) + list(dict.fromkeys(notices))
+        self.tab.publish_object_edit(objects, completed=" ".join(messages))
         return True

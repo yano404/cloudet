@@ -28,6 +28,8 @@ def source_to_record(source: Source, regions: dict | None = None) -> dict:
             record["plane"] = source.plane
         if source.fingerprint:
             record["fingerprint"] = source.fingerprint
+        if source.excluded_stickers:
+            record["excluded_stickers"] = list(source.excluded_stickers)
     if source.refs:
         record["refs"] = [{"phase": phase, "plane": plane, **({"fingerprint": digest} if digest else {})}
                           for phase, plane, digest in source.refs]
@@ -124,8 +126,12 @@ def source_from_record(record, base, where, regions=None, *, listing=False):
         if points is not None:
             _verify_region(points, attachment, where)
     plane_id = int(record["plane_id"]) if kind == "mark" else None
+    excluded = record.get("excluded_stickers", [])
+    if not isinstance(excluded, list) or any(not isinstance(name, str) for name in excluded):
+        raise ValueError(f"{where}: excluded_stickers must be a list of names")
     return Source(kind, scan, plane_id, region=points, refs=refs, attachment=attachment,
-                  plane=record.get("plane"), fingerprint=str(record.get("fingerprint", "")))
+                  plane=record.get("plane"), fingerprint=str(record.get("fingerprint", "")),
+                  excluded_stickers=tuple(excluded))
 
 
 def face_from_record(record: dict, base: Path | None, *, regions=None, listing=False) -> Face:

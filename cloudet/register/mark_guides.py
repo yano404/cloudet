@@ -11,8 +11,7 @@ from cloudet.core.se3 import transform_rows
 from cloudet.data.files import capture_reads, content_digest, project_writer
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.records import edit_timestamp
-from cloudet.register.assign import MarkPlane, assign_mark_planes
-from cloudet.register.object_edits import save_mark_assignments
+from cloudet.register.face_links import FaceLinks
 from cloudet.register.object_inputs_view import register_planes
 
 
@@ -79,15 +78,15 @@ class MarkGuideChange:
         """Name the saved edit for both workspaces."""
         return "Mark plane assignment" if self.assign else "Mark plane removal"
 
-    def save(self, root, expected_version):
+    def save(self, root, expected_version, *, notices=None):
         """Apply this confirmed choice when the plane's saved record still matches."""
         with project_writer(root), capture_reads() as reads:
             objects = load_objects(root, expected_version=expected_version)
             _require_current_guide(root, self.guide, reads)
             if self.assign:
-                mark = MarkPlane(self.guide.scan, self.guide.plane_id, self.guide.title, fingerprint=self.guide.fingerprint)
-                previous = assign_mark_planes(objects, [mark]).given
-                return save_mark_assignments(root, [mark], previous, {mark.key: self.face})
+                FaceLinks.read(root).attach(objects, self.guide.key, self.face, [] if notices is None else notices)
+                save_objects(root, objects)
+                return objects
             return _remove_guide(root, objects, self.face, self.guide.key)
 
 

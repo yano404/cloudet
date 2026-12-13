@@ -42,7 +42,8 @@ def link_counts(links):
     return {face: len(values) for face, values in scans.items()}
 
 
-def catalogue_scene(browser, scans, selection, photos, *, on_pick, on_context, on_region, fit, photo_frame=False):
+def catalogue_scene(browser, scans, selection, photos, *, on_pick, on_context, on_region, fit, on_escape=None,
+                    photo_frame=False):
     """Compose the shared outlines, photo markers and targets for catalogue actions."""
     objects = browser.objects
     visible = set(scans)
@@ -85,6 +86,7 @@ def catalogue_scene(browser, scans, selection, photos, *, on_pick, on_context, o
              "Mark planes in their object's colour · grey dashed: not linked")
     return SceneContent(scans=tuple(scans), points=points, strokes=tuple(strokes), meshes=tuple(meshes),
                         targets=tuple(targets), on_pick=on_pick, on_context=on_context, on_region=on_region,
+                        on_escape=on_escape,
                         label=label, fit=fit,
                         uniform_scan_colour=SCAN_CONTEXT_COLOUR, caption_prefix="" if photo_frame else "registered · ")
 

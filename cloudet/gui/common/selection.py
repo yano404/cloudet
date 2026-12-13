@@ -19,13 +19,22 @@ def region_modifier(modifiers):
     return bool(modifiers & (Qt.ControlModifier | Qt.MetaModifier))
 
 
+def selected_marks(current, hits, modifiers, *, rectangle=False):
+    """Replace the selection, or use Shift to toggle a click or add a rectangle."""
+    hits = set(hits)
+    if not modifiers & Qt.ShiftModifier:
+        return hits
+    return set(current) | hits if rectangle else set(current) ^ hits
+
+
 class MarkSelection(QObject):
     """Let VTK handle all pointer events before delivering a completed click."""
 
     clicked = Signal(QPointF, object, object, object)
-    region = Signal(QRect, object)
+    region = Signal(QRect, object, object)
+    escaped = Signal(object)
 
-    def __init__(self, plotter, current_target, on_click, on_region=None):
+    def __init__(self, plotter, current_target, on_click, on_region=None, on_escape=None):
         super().__init__(plotter)
         self.current_target = current_target
         self._press = None
@@ -35,6 +44,8 @@ class MarkSelection(QObject):
         self.clicked.connect(on_click, Qt.QueuedConnection)
         if on_region is not None:
             self.region.connect(on_region, Qt.QueuedConnection)
+        if on_escape is not None:
+            self.escaped.connect(on_escape, Qt.QueuedConnection)
         plotter.installEventFilter(self)
 
     def cancel(self):
@@ -46,6 +57,8 @@ class MarkSelection(QObject):
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         kind = event.type()
+        if kind == QEvent.KeyPress and event.key() == Qt.Key_Escape and self._escape():
+            return True
         if self._select_rectangle(watched, event):
             return True
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
@@ -65,16 +78,27 @@ class MarkSelection(QObject):
                 self.clicked.emit(event.position(), press[1], press[2], event.modifiers())
         return super().eventFilter(watched, event)
 
+    def _escape(self):
+        if self._rectangle is not None:
+            self.cancel()
+            return True
+        focus = self.current_target()
+        if focus is not None and getattr(focus, "on_escape", None) is not None:
+            self.cancel()
+            self.escaped.emit(focus)
+            return True
+        return False
+
     def _select_rectangle(self, watched, event):
         kind = event.type()
         if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton and region_modifier(event.modifiers()):
             focus = self.current_target()
             if focus is not None and getattr(focus, "on_region", None) is not None:
-                self._rectangle = (event.position(), focus)
+                self._rectangle = (event.position(), focus, event.modifiers())
                 return True
         if self._rectangle is None:
             return False
-        anchor, focus = self._rectangle
+        anchor, focus, modifiers = self._rectangle
         if kind == QEvent.MouseMove:
             if self._rubber is None:
                 self._rubber = QRubberBand(QRubberBand.Rectangle, watched)
@@ -85,7 +109,7 @@ class MarkSelection(QObject):
             bounds = QRect(anchor.toPoint(), event.position().toPoint()).normalized()
             self.cancel()
             if (event.position() - anchor).manhattanLength() > CLICK_MOVEMENT_PIXELS:
-                self.region.emit(bounds, focus)
+                self.region.emit(bounds, focus, modifiers)
             else:
                 self.clicked.emit(event.position(), focus, Qt.LeftButton, event.modifiers())
             return True

@@ -36,6 +36,7 @@ class Source:
     plane: str | None = None
     fingerprint: str = ""  # the saved Mark plane fingerprint
     attachment: PickAttachment | None = field(default=None, compare=False, repr=False)
+    excluded_stickers: tuple[str, ...] = ()
 
     def __post_init__(self):
         if self.kind not in ("mark", "pick"):

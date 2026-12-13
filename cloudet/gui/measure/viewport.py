@@ -2,11 +2,15 @@
 
 from dataclasses import replace
 
+from PySide6.QtCore import Qt
+
 from cloudet.core.se3 import make_transform
 from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
+from cloudet.gui.common.selection import selected_marks
 from cloudet.gui.measure.face_marks import face_marks
 from cloudet.gui.measure.scene import SceneItemKind, compose_scene, review_marks
+from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.measure.view_coordinates import ViewCoordinates
 
 
@@ -19,6 +23,7 @@ class MeasureViewport:
         self.placed = placed
         self.coordinates = ViewCoordinates(self.window.view3d, self._redraw_coordinates)
         self.scan_scene = None
+        self.photos = set()
 
     def refresh_scene(self):
         """Refresh the marks without replacing the displayed scan geometry."""
@@ -60,15 +65,18 @@ class MeasureViewport:
 
     def _compose_scene(self, base, review):
         catalogue = face_marks(self.page.objects, self.page.faces.record, self.page.face_search, base.scans, self.page.selected_face,
-                               self.coordinates.points, only=self.page.edits.only_face)
+                               self.coordinates.points, only=self.page.edits.only_face,
+                               selected_photos=self.photos if self.page.stage is not MeasureStage.BUILD else None)
         inspection = self.page.inspection.patch_marks(self.coordinates.points)
         assembly = self.page.assembly.scene(self.coordinates.points)
         draft = self.page.assembly.draft
         can_pick_faces = draft is None or "plane" in draft.possible_kinds()
         return compose_scene(base, catalogue, review, inspection, assembly, can_pick_faces=can_pick_faces,
-                             on_pick=self.choose_scene_item, on_context=self.page.edits.scene_menu)
+                             on_pick=self.choose_scene_item, on_context=self.page.edits.scene_menu,
+                             on_region=self.choose_photo_region if self.page.stage is not MeasureStage.BUILD else None,
+                             on_escape=self.escape)
 
-    def choose_scene_item(self, item, _modifiers=None):
+    def choose_scene_item(self, item, modifiers=Qt.NoModifier):
         """Dispatch a click to the action named by the clicked mark."""
         identity = item.identity
         if item.kind is SceneItemKind.FACE:
@@ -78,6 +86,14 @@ class MeasureViewport:
             self.page.browser.choose_face(identity)
             if current == identity:
                 self.page.assembly.choose_face(identity)
+        elif item.kind is SceneItemKind.PHOTO:
+            face = self.page.objects.face_of_photo(identity)
+            if self.page.edits.finish_move(face.id):
+                return
+            self.photos = selected_marks(self.photos, (identity,), modifiers)
+            if not modifiers & Qt.ShiftModifier:
+                self.page.browser.choose_face(face.id)
+            self.refresh_scene()
         elif item.kind is SceneItemKind.QUANTITY:
             self.page.assembly.choose_quantity(identity)
         elif item.kind is SceneItemKind.EXPORT_MARK:
@@ -86,6 +102,26 @@ class MeasureViewport:
             self.page.inspection.choose_part(identity)
         elif item.kind is SceneItemKind.MARK_PLANE:
             self.page.selection_view.choose_mark_guide((identity, item.plane_id))
+
+    def choose_photo_region(self, items, modifiers):
+        """Add or replace the selection with the photo points inside the rectangle."""
+        self.photos = selected_marks(self.photos, (item.identity for item in items), modifiers, rectangle=True)
+        self.refresh_scene()
+
+    def escape(self):
+        """Cancel a pending operation before clearing the selected geometry."""
+        if self.page.edits.cancel_move():
+            return
+        if self.page.assembly.draft is not None:
+            self.page.assembly.cancel()
+            return
+        if self.page.mark_guide is not None:
+            self.page.selection_view.choose_mark_guide(None)
+            return
+        self.photos.clear()
+        self.page.browser.tree.setCurrentItem(None)
+        self.page.browser.tree.clearSelection()
+        self.refresh_scene()
 
     def survey_poses(self):
         """Return placements used by measurement, including a lone unadjusted scan."""

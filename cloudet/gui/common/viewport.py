@@ -81,7 +81,7 @@ class View3D(QWidget):
         self._set_axes()
         plotter.installEventFilter(self)
         self.scene = Scene(plotter)
-        self.selection = MarkSelection(plotter, self._selection_target, self._click, self._select_region)
+        self.selection = MarkSelection(plotter, self._selection_target, self._click, self._select_region, self._escape)
 
     def mount_controls(self, widget, *, visible):
         """Put a presentation's controls above the canvas."""
@@ -289,7 +289,7 @@ class View3D(QWidget):
 
     def _selection_target(self):
         shown = self._displayed
-        return shown if shown is not None and any((shown.on_pick, shown.on_context, shown.on_region)) else None
+        return shown if shown is not None and any((shown.on_pick, shown.on_context, shown.on_region, shown.on_escape)) else None
 
     def _click(self, position, focus, button, modifiers):
         if self._selection_target() is not focus or self._receive_mark is None:
@@ -306,12 +306,16 @@ class View3D(QWidget):
         projection, size = self._projection()
         return nearest_mark(targets, projection, size, (position.x(), position.y()))
 
-    def _select_region(self, rectangle, focus):
+    def _select_region(self, rectangle, focus, modifiers):
         if self._selection_target() is not focus or self._receive_mark is None:
             return
         projection, size = self._projection()
         targets = marks_in_rectangle(focus.targets, projection, size, rectangle.getCoords())
-        self._receive_mark(lambda: focus.on_region(targets))
+        self._receive_mark(lambda: focus.on_region(targets, modifiers))
+
+    def _escape(self, focus):
+        if self._selection_target() is focus and self._receive_mark is not None:
+            self._receive_mark(focus.on_escape)
 
     def _projection(self):
         renderer = self.plotter.renderer

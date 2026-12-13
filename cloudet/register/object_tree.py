@@ -19,6 +19,7 @@ __all__ = [
 ]
 
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.register.face_links import sticker_faces
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 from cloudet.data.files import FileVersion, project_reader
 from cloudet.data.mark_planes.paths import parse_name, planes_dir
@@ -126,7 +127,7 @@ class _PhotoRows:
 
 def objects_tree(objects, photos, *, assigned_sources=None, matches=None, markers=None, pairing=None,
                  show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM,
-                 proposals=None) -> tuple[list[Node], TreeSummary]:
+                 proposals=None, assigned_stickers=None) -> tuple[list[Node], TreeSummary]:
     """Build the objects and photogrammetry rows from their current inputs."""
     used = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
     excluded = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
@@ -142,6 +143,7 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
     summary = TreeSummary(proposed=len(proposed))
     unmatched = frozenset(matches.unmatched_photo) if matches is not None else frozenset()
     photo_rows = _PhotoRows(used, excluded, seen, pairing, unmatched, near_mm, match_mm, summary)
+    assigned_stickers = {} if assigned_stickers is None else assigned_stickers
 
     def face_node(f) -> Node:
         n = Node(f.name, "", data=("face", f.id))
@@ -154,7 +156,9 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
         elif (f.made or {}).get("by") == "split":
             n.info = f"split of {f.made.get('of')}" + (" · " + n.info if n.info else "")
         n.children = [photo_rows.node(nm) for nm in f.photo]
-        if not f.photo:
+        shown = {used[name].marker for name in f.photo if name in used}
+        n.children.extend(_sticker_node(name, f.id, seen) for name in sorted(assigned_stickers.get(f.id, set()) - shown))
+        if not n.children:
             n.children = [Node("(no photogrammetry)", "", data=("face", f.id))]
         return n
 
@@ -176,6 +180,13 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
             top.append(Node("Unassigned photogrammetry", f"{len(names)} points", data=("unassigned photo",),
                             children=[photo_rows.node(name) for name in names]))
     return top, summary
+
+
+def _sticker_node(name, face_id, seen):
+    scans = sorted(set(seen.get(name, ())))
+    children = [Node(scan, "observation (scan frame)", data=("obs", scan, name), scan=scan) for scan in scans]
+    return Node(name, ", ".join(scans) or "not used", tip="Sticker linked by a Mark plane",
+                data=("sticker", face_id, name), children=children)
 
 
 @dataclass(frozen=True)
@@ -300,10 +311,16 @@ def _read_objects_browser(root, objects, catalog, scans, versions, previous):
         reference_error = f"Reference points cannot be read: {error}"
     proposals = level_proposals(objects, coordinates, settings.rules, name_rules=settings.name_rules)
     pairing = match_layout(photo, markers, matches, transforms, similarity)
+    pairs = {pair.marker: pair.photo for pair in matches.used_pairs()} if matches is not None else {}
+    assigned_stickers = {}
+    for name, owners in sticker_faces(objects, marks, links, pairs).items():
+        if len(owners) == 1:
+            owner, = owners
+            assigned_stickers.setdefault(owner, set()).add(name)
     tree, summary = objects_tree(objects, coordinates, matches=matches,
                                  markers=markers, pairing=pairing, show_unassigned_photo=True,
                                  near_mm=settings.rules.photo_near_mm, match_mm=settings.registration.photogrammetry_match_mm,
-                                 proposals=proposals)
+                                 proposals=proposals, assigned_stickers=assigned_stickers)
     return ObjectsBrowser(root, tree, summary, objects, photo, markers, matches, references,
                           reference_error, scans, versions, surfaces, guides, links, placed_photo,
                           pairing)

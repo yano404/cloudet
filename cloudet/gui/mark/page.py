@@ -214,14 +214,24 @@ class MarkPage(QWidget):
         self.window().mark_view.update(SceneContent(
             clouds=clouds + contacts, meshes=outlines + regions + marks, labels=labels,
             strokes=strokes + warnings, points=distances, targets=targets + duplicates,
-            on_pick=self._pick_scene_mark, fit=CameraFit.KEEP,
+            on_pick=self._pick_scene_mark, on_region=self._pick_scene_region, on_escape=self._escape_scene,
+            fit=CameraFit.KEEP,
         ), camera=camera)
 
     def _pick_scene_mark(self, identity, modifiers):
         if isinstance(identity, int):
-            self.browser.plane_tree.pick_plane(identity, extend=bool(modifiers & Qt.ShiftModifier))
+            self.browser.plane_tree.pick_planes((identity,), modifiers)
         else:
             self.duplicate_stickers.rename(identity)
+
+    def _pick_scene_region(self, identities, modifiers):
+        self.browser.plane_tree.pick_planes(identities, modifiers, rectangle=True)
+
+    def _escape_scene(self):
+        if self.face.uv_fit_circle_btn.isChecked():
+            self.face.uv_fit_circle_btn.setChecked(False)
+            return
+        self.window().project_state.mark.select_planes(())
 
     def _edit_changed(self, change):
         with self.window().view3d.rendering_held():

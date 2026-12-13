@@ -3,7 +3,7 @@
 from collections import Counter
 from typing import NamedTuple
 
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog, QLabel
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog, QLabel, QMessageBox
 
 from cloudet.gui.common.button_colours import follow_button_colours
 
@@ -65,3 +65,31 @@ def face_options(faces):
         choices.append((Destination(face.id, f"{name} › {face.name}"),
                         f"{scope} · Face: {face.name} [{face.id}]"))
     return _distinct_destinations(choices)
+
+
+def choose_face_destination(window, faces):
+    """Ask which face should receive the chosen points."""
+    options = {option.label: option.identity for option in face_options(faces)}
+    if not options:
+        return None
+    dialog = QInputDialog(window)
+    dialog.setWindowTitle("Move points to")
+    dialog.setLabelText("Destination face")
+    dialog.setComboBoxItems(list(options))
+    dialog.setOkButtonText("Move")
+    if window.dialogs.run(dialog) == QDialog.Accepted:
+        return options.get(dialog.textValue())
+    return None
+
+
+def confirm_delete_face(window, title):
+    """Confirm removal of a face and explain what happens to its observations."""
+    dialog = QMessageBox(QMessageBox.Warning, "Delete face",
+                         f"Delete {title}? Its photogrammetry points will be unassigned and its Mark planes "
+                         "will be unlinked. Sticker observations are kept.",
+                         QMessageBox.Yes | QMessageBox.Cancel, window)
+    dialog.button(QMessageBox.Yes).setText("Delete")
+    dialog.button(QMessageBox.Yes).setObjectName("dangerBtn")
+    follow_button_colours(dialog)
+    dialog.setDefaultButton(QMessageBox.Cancel)
+    return window.dialogs.run(dialog) == QMessageBox.Yes

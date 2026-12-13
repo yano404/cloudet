@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTreeWidgetItem
 
 from cloudet.gui.common.scan_row import set_scan_dot
+from cloudet.gui.common.selection import selected_marks
 from cloudet.gui.common.tree_updates import rebuild_tree
 from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.mark.plane_tree_edits import PlaneTreeEdits
@@ -35,13 +36,12 @@ class PlaneTree(QObject):
         model = self.page.window().project_state.mark
         return sorted(model.view().selected_planes) if model is not None else []
 
-    def pick_plane(self, plane_id, *, extend):
-        """Use a 3D click to select or toggle a plane in the shared scan view."""
+    def pick_planes(self, plane_ids, modifiers, *, rectangle=False):
+        """Use a 3D click or rectangle to select planes in the shared scan view."""
         model = self.page.window().project_state.mark
-        if self.page.edits.get_plane(plane_id) is None:
-            return
-        indices = set(model.view().selected_planes) ^ {plane_id} if extend else {plane_id}
-        model.select_planes(indices, plane_id)
+        valid = tuple(identity for identity in plane_ids if self.page.edits.get_plane(identity) is not None)
+        selection = selected_marks(model.view().selected_planes, valid, modifiers, rectangle=rectangle)
+        model.select_planes(selection, valid[0] if len(valid) == 1 else None)
 
     def refresh_tree(self):
         """Rebuild the plane tree (the Browser in a multi-scan project) from the model; selection kept."""

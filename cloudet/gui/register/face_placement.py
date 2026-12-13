@@ -20,6 +20,17 @@ class FacePlacement:
         self._choice = browser, face
         self.window.status("Click a face of the destination object, or press Esc to cancel.", workspace="register")
 
+    def destinations(self, browser, face):
+        """Describe possible destinations and those already holding the same face name."""
+        objects = browser.objects
+        owner = objects.owner(face)
+        name = objects.face(face).name
+        scopes = {other.id if other is not None else None: other
+                  for other, _ in objects.faces() if other is not owner}
+        blocked = tuple(other.name if other is not None else "Unassigned" for other in scopes.values()
+                        if objects.face_name_taken(name, other))
+        return len(blocked) < len(scopes), blocked
+
     def reset(self):
         """Forget the pending move before changing project."""
         self._choice = None
