@@ -14,6 +14,7 @@ from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.records import edit_timestamp
 from cloudet.surfaces.face_links import FaceLinks
 from cloudet.data.mark_planes.catalogue import SavedMarkPlane, register_planes
+from cloudet.data.mark_planes.reader import PlaneFileVersion
 
 
 MAX_OUTLINE_SAMPLES = 2048  # Retain the extent without adding a second display cloud.
@@ -27,6 +28,7 @@ class MarkGuide:
     plane_id: int
     title: str
     fingerprint: str
+    files_version: PlaneFileVersion
     outline: np.ndarray
     plane: Plane
 
@@ -54,15 +56,28 @@ class MarkGuideCache:
                 continue
             record = saved.record
             key = saved.scan, record.plane_id
-            version = record.ply, record.indices
             with self._reading:
-                cached = self._outlines.get(key)
-                if cached is None or cached[0] != version:
-                    cached = version, _local_mark_outline(record)
-                    self._outlines[key] = cached
-            if cached[1] is not None:
-                guides.append(_placed_guide(saved, cached[1], transform))
+                contour = self._outline_for(key, record)
+            if contour is not None:
+                guides.append(_placed_guide(saved, contour, transform))
         return tuple(guides)
+
+    def _outline_for(self, key, record):
+        if not record.outline_files_match():
+            return None
+        cached = self._outlines.get(key)
+        if cached is not None and cached[0] == record.version:
+            return cached[1]
+        try:
+            contour = _local_mark_outline(record)
+        except (EOFError, IndexError, OSError, ValueError):
+            if not record.outline_files_match():
+                return None
+            raise
+        if not record.outline_files_match():
+            return None
+        self._outlines[key] = record.version, contour
+        return contour
 
 
 def read_mark_guides(root, transforms, *, surfaces=None):
@@ -96,7 +111,8 @@ def _placed_guide(saved, contour, transform):
     normal = transform[:3, :3] @ local_plane.normal
     placed = Plane(normal, local_plane.d - normal @ transform[:3, 3])
     title = record.doc.get("name", f"p{record.plane_id}")
-    return MarkGuide(saved.scan, record.plane_id, title, saved.fingerprint, transform_rows(transform, contour), placed)
+    return MarkGuide(saved.scan, record.plane_id, title, saved.fingerprint, record.version,
+                     transform_rows(transform, contour), placed)
 
 
 @dataclass(frozen=True)
@@ -137,5 +153,8 @@ def _remove_guide(root, objects, face_id, key):
 
 def _require_current_guide(root, guide, reads):
     records = tuple(register_planes(root, plane_ids={guide.scan: {guide.plane_id}}))
-    if len(records) != 1 or content_digest(reads[records[0][1].source.resolve()]) != guide.fingerprint:
-        raise ValueError("The Mark plane has changed. Select its current outline.")
+    if len(records) == 1:
+        _, current = records[0]
+        if current.version == guide.files_version and content_digest(reads[current.source.resolve()]) == guide.fingerprint:
+            return
+    raise ValueError("The Mark plane has changed. Select its current outline.")

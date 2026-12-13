@@ -45,7 +45,7 @@ class DisplayGuideInputs:
         return objects, inputs
 
 
-def read_face_guides(root, *, display: DisplayGuideInputs | None = None):
+def read_face_guides(root, *, display: DisplayGuideInputs | None = None, cancelled=None):
     """Read the acquisition and provide the geometry to display its source guides."""
     with project_reader(root), capture_reads() as reads:
         if display is None:
@@ -60,5 +60,5 @@ def read_face_guides(root, *, display: DisplayGuideInputs | None = None):
         keys = {face.id: json_digest(inputs.for_face(face)) for _, face in objects.faces()}
         acquired = load_face_acquisition(root, identity, listing=True, versions=keys)
     if display is not None:
-        outlines = display.outlines.place_guides(display.catalogue.mark_planes, display.transforms)
+        outlines = display.outlines.place_guides(display.catalogue.mark_planes, display.transforms, cancelled=cancelled)
     return FaceGuides(inputs.photos, outlines, acquired)

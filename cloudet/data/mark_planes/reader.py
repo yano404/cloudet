@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.plyio import check_ply
+from cloudet.data.files import FileVersion
 from cloudet.data.formats import MARK_PLANE, load_payload
 from cloudet.data.schema import circle_from_json, plane_from_json
 
@@ -16,6 +17,22 @@ from .paths import parse_name, plane_record_name
 
 
 FILES_VERSION = 2
+
+
+@dataclass(frozen=True)
+class PlaneFileVersion:
+    """The record and point attachments that belonged to one saved plane."""
+
+    source: FileVersion
+    ply: FileVersion | None
+    indices: FileVersion | None
+
+    @classmethod
+    def capture_plane_files(cls, source, ply, indices):
+        """Identify the files without reading their points."""
+        return cls(FileVersion.from_stat(source.stat()),
+                   None if ply is None else FileVersion.from_stat(ply.stat()),
+                   None if indices is None else FileVersion.from_stat(indices.stat()))
 
 
 @dataclass(frozen=True)
@@ -28,7 +45,15 @@ class PlaneFiles:
     gen: int
     ply: Path | None
     indices: Path | None
+    version: PlaneFileVersion
     inliers: Mapping[tuple[str, int | None], Path] = field(default_factory=dict)
+
+    def outline_files_match(self) -> bool:
+        """Whether the saved outline still has the same record and point files."""
+        try:
+            return self.version == PlaneFileVersion.capture_plane_files(self.source, self.ply, self.indices)
+        except FileNotFoundError:
+            return False
 
     @property
     def names(self) -> set[str]:
@@ -42,6 +67,7 @@ def read_plane_record(folder: Path, plane_id: int, source: Path | None = None, *
     folder = Path(folder)
     source = Path(source) if source is not None else folder / plane_record_name(plane_id)
     try:
+        source_version = FileVersion.from_stat(source.stat())
         document = load_payload(source, MARK_PLANE)
         if document["plane_id"] != plane_id or document.get("files") != FILES_VERSION:
             raise ValueError("invalid plane number or storage generation")
@@ -49,11 +75,14 @@ def read_plane_record(folder: Path, plane_id: int, source: Path | None = None, *
         generation = _generation(document, entries, source)
         ply = _named(folder, plane_id, generation, document.get("ply_file"), "ply")
         indices = _named(folder, plane_id, generation, document.get("indices_file"), "indices")
+        version = PlaneFileVersion.capture_plane_files(source, ply, indices)
+        if version.source != source_version:
+            raise ValueError("plane record changed while reading its attachments")
         _check_points(ply, indices, document.get("num_points"), editable)
         inliers = _read_inliers(folder, plane_id, generation, entries)
     except (KeyError, TypeError, AttributeError, IndexError) as error:
         raise ValueError(f"cannot read plane record ({type(error).__name__}: {error})") from error
-    return PlaneFiles(plane_id, document, source, generation, ply, indices, inliers)
+    return PlaneFiles(plane_id, document, source, generation, ply, indices, version, inliers)
 
 
 def _geometry_entries(document):

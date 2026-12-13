@@ -30,11 +30,8 @@ class FaceSearch(QObject):
         self.window.project_state.subscribe(self._face_inputs_changed)
         queue = self.window.job_queue
         self.reads = queue.latest(
-            JobPurpose.REQUEST, lambda inputs: lambda _job: read_face_guides(inputs.selection[0], display=inputs.selection[1]),
-            self._show_guides, options=RequestOptions(
-                access=JobAccess.PROJECT_RECORDS,
-                current=lambda inputs: self.window.project_state.accepts(inputs),
-            ),
+            JobPurpose.REQUEST, self._prepare_guide_read, self._show_guides,
+            options=RequestOptions(current=self.window.project_state.accepts),
         )
         self.work = queue.latest(
             JobPurpose.REQUEST, self._search, self._done, options=RequestOptions(
@@ -71,6 +68,10 @@ class FaceSearch(QObject):
         display = DisplayGuideInputs(view.adjustment_id, view.settings, view.registration, transforms,
                                      view.catalogue, self.window.project_state.mark_guides)
         self.reads.request(self.window.project_state.request("face guides", (view.root, display)))
+
+    def _prepare_guide_read(self, request):
+        root, display = request.selection
+        return lambda job: read_face_guides(root, display=display, cancelled=job.cancelled)
 
     def start(self):
         """Find the current objects' faces without replacing their edits."""

@@ -89,7 +89,7 @@ class ObjectSceneActions:
 
     def _request_object_outlines(self, view, scans):
         planes = tuple(plane for plane in view.catalogue.mark_planes if plane.scan in scans)
-        version = tuple((plane.scan, plane.record.plane_id, plane.fingerprint) for plane in planes)
+        version = tuple((plane.scan, plane.record.plane_id, plane.record.version) for plane in planes)
         version += tuple((scan, view.transforms[scan].tobytes()) for scan in scans)
         wanted = self._outline_reads.wanted
         if self._outline_version == version or (wanted is not None and wanted.versions == version):
@@ -113,7 +113,7 @@ class ObjectSceneActions:
         transforms = {scan: view.transforms[scan] for scan in scans if scan in view.transforms}
         planes, cache = view.catalogue.mark_planes, state.mark_guides
 
-        # Saved outline attachments have their own versioned paths.
+        # The outline cache checks the attachments before and after sampling.
         return lambda job: cache.place_guides(planes, transforms, cancelled=job.cancelled)
 
     def _adopt_object_outlines(self, request, worker):
