@@ -49,3 +49,21 @@ def test_coincident_links_are_selectable(qtbot, network):
 
     with qtbot.waitSignal(graph.overlap_chosen, check_params_cb=lambda pair: pair == ("A", "C")):
         qtbot.mouseClick(graph.diagram, Qt.LeftButton, pos=graph.diagram.link_point(("A", "C")).toPoint())
+
+
+def test_coincident_ends_have_distinct_links(qtbot, network):
+    graph = OverlapConnections()
+    qtbot.addWidget(graph)
+    network.overlaps.extend([OverlapHold("A", "C", ()), OverlapHold("B", "C", ())])
+    network.transforms["C"] = network.transforms["B"]
+    network.scan_centres = {"A": (10., 0., 40.), "B": (10., 100., 40.), "C": (10., 200., 40.)}
+    graph.show_result(network)
+    graph.show()
+    selected = []
+    graph.overlap_chosen.connect(selected.append)
+
+    pairs = [("A", "B"), ("A", "C"), ("B", "C")]
+    for pair in pairs:
+        qtbot.mouseClick(graph.diagram, Qt.LeftButton, pos=graph.diagram.link_point(pair).toPoint())
+
+    assert selected == pairs

@@ -22,6 +22,7 @@ NODE_RADIUS_PX = 4
 LABEL_CLEARANCE_PX = 2  # Separate a label from nearby dots and other labels.
 LINK_PICK_RADIUS_PX = 8
 COINCIDENT_LINK_SPACING_PX = 6  # Preserve separate click targets when projected lines coincide.
+COINCIDENT_NODE_LOOP_PX = 14  # Make links viewable when both of their endpoints project to the same point.
 STALE_GRAPH_OPACITY = 0.45  # The graph still shows the previous check while it is disabled.
 WEAKEST_COLOUR = QColor("#ae2a21")
 SELECTED_COLOUR = QColor("#2162a3")
@@ -198,11 +199,14 @@ class _ConnectionsDiagram(QWidget):
             endpoints = tuple(sorted((points[scan].toPoint().toTuple() for scan in (edge.source, edge.target))))
             groups[endpoints].append(identity)
         paths = {}
-        for identities in groups.values():
+        for endpoints, identities in groups.items():
             for index, identity in enumerate(identities):
                 edge = self.edges[identity]
                 a, b = points[edge.source], points[edge.target]
                 start, end = sorted((a, b), key=lambda point: (point.x(), point.y()))
+                if endpoints[0] == endpoints[1]:
+                    paths[identity] = _loop_path(start, end, index, len(identities))
+                    continue
                 middle, delta = (start + end) / 2, end - start
                 length = hypot(delta.x(), delta.y())
                 offset = (index - (len(identities) - 1) / 2) * COINCIDENT_LINK_SPACING_PX
@@ -212,7 +216,8 @@ class _ConnectionsDiagram(QWidget):
 
     def link_point(self, pair):
         """Locate a point on the drawn connection for the given scan pair."""
-        return self._paths(self.node_positions())[frozenset(pair)][1]
+        path = self._paths(self.node_positions())[frozenset(pair)]
+        return path[len(path) // 2]
 
     def mousePressEvent(self, event):  # noqa: N802 (Qt)
         self._pressed = event.position() if event.button() == Qt.LeftButton else None
@@ -239,6 +244,17 @@ def _distance_squared(point, start, end):
     fraction = max(0.0, min(1.0, QPointF.dotProduct(offset, line) / length)) if length else 0.0
     delta = offset - fraction * line
     return QPointF.dotProduct(delta, delta)
+
+
+def _loop_path(start, end, index, count):
+    centre = (start + end) / 2
+    phase = tau * (index - 0.25) / count
+    direction = QPointF(cos(phase), sin(phase))
+    side = QPointF(-direction.y(), direction.x())
+    tip = centre + direction * COINCIDENT_NODE_LOOP_PX
+    shoulder = (tip + centre) / 2
+    width = min(COINCIDENT_LINK_SPACING_PX / 2, COINCIDENT_NODE_LOOP_PX / count)
+    return [start, shoulder - side * width, tip, shoulder + side * width, end]
 
 
 def projected_centres(result, registration):
