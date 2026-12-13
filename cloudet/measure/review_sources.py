@@ -12,15 +12,11 @@ class ReviewSource:
     index: int
     scan: str | None
     comparison: SourceComparison
+
     @property
     def investigation(self):
         """The saved comparison's reason, when one was recorded."""
         return self.comparison.investigation
-
-    @property
-    def advice(self):
-        """Explain where to look using this source's scan name."""
-        return self.comparison.advice(self.scan)
 
 
 def review_sources(record, face_id):
@@ -39,7 +35,7 @@ def review_sources(record, face_id):
             position_p=values.get("position_p"), tilt_mrad=values.get("tilt_mrad"),
             tilt_sigma_mrad=values.get("tilt_sigma_mrad"), tilt_p=values.get("tilt_p"),
             investigation=Investigation(values["investigation"]) if values["investigation"] else None,
-            points=points, recorded_advice=values.get("advice", ""),
+            points=points,
         )
         scan = source.get("scan")
         sources.append(ReviewSource(index, scan, row))

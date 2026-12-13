@@ -265,7 +265,7 @@ class MarkerTools:
             f": {', '.join(circle_label(c) for c in stored)}" if stored else "")
         if missed:
             reasons = "; ".join(missed)
-            msg += f"; {len(missed)} not stored, fit it by hand with Fit marker ({reasons})"
+            msg += f"; {len(missed)} not stored ({reasons})"
             self.page.window().job_queue.sequence.report_failure(f"Detect: {len(missed)} not stored", reasons)
         self.page.window().status(msg, workspace="mark")
 

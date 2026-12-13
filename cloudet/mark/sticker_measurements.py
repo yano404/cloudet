@@ -24,7 +24,7 @@ from cloudet.data.schema import circle_from_json, circle_to_json, plane_from_jso
 from cloudet.mark.plane_state import thaw
 
 
-RIM_FINISH_FAILED_WARNING = "{why}: fit it by hand again (not exported)"
+RIM_FINISH_FAILED_WARNING = "{why} (not exported)"
 NONFINITE_RIM_MOVE = "the fitted rim centre displacement is not finite"
 
 

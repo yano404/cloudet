@@ -365,7 +365,7 @@ class Objects:
             raise ValueError(f"{fid} was not split")
         part_ids = last["after"]["faces"]
         if expected_part is not None and expected_part not in part_ids:
-            raise ValueError("This split changed. Review its faces before undoing it.")
+            raise ValueError("This split changed.")
         parts = [self.face(part_id) for part_id in part_ids]
         owners = {id(self.owner(f.id)) for f in parts}
         if len(owners) != 1:
@@ -419,10 +419,10 @@ def _check_split_sources(edit, parts, original):
     for part in parts:
         expected = original["sources"] if part.id == edit["after"]["picks_to"] else []
         if [source_to_record(source, {}) for source in part.sources] != expected:
-            raise ValueError(f"{part.name}: sources changed after the split. Review them before undoing it.")
+            raise ValueError(f"{part.name}: sources changed after the split.")
         exclusions = set(original.get("excluded_photo", ())) & set(part.photo)
         if set(part.excluded_photo) != exclusions or part.assumed_error_mm != original.get("assumed_error_mm"):
-            raise ValueError(f"{part.name}: Measure options changed after the split. Review them before undoing it.")
+            raise ValueError(f"{part.name}: Measure options changed after the split.")
 
 
 def _restore_split_exclusions(restored, parts, records):
@@ -442,7 +442,7 @@ def _restore_split_exclusions(restored, parts, records):
                 expected = _without_mark_exclusions(expected, expected_choices)
                 actual = _without_mark_exclusions(actual, actual_choices)
         if actual != expected:
-            raise ValueError("The faces changed since the split. Review them before undoing it.")
+            raise ValueError("The faces changed since the split.")
 
 
 def _without_mark_exclusions(record, choices):

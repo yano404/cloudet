@@ -64,10 +64,12 @@ def test_results_store_reason_code(result_file):
     assert (document["version"], source["investigation"], "advice" in source) == (2, "one_source", False)
 
 
-def test_v1_reason_survives_wording_change(result_file, tmp_path, monkeypatch):
-    """V1 reason does not depend on current wording."""
+def test_unknown_note_has_no_reason(result_file, tmp_path):
+    """Free text that has no recognised comparison code stays in the record."""
     _with_register_reason(result_file, 1)
-    monkeypatch.setattr(Investigation, "message", lambda reason, scan=None: "Revised wording")
+    document = json.loads(result_file.read_bytes())
+    document["body"]["comparisons"]["front"][0]["advice"] = "Unrecognised earlier note."
+    result_file.write_text(json.dumps(document))
 
     source, = review_sources(load_active_survey(tmp_path), "front")
-    assert source.investigation is Investigation.REGISTER
+    assert source.investigation is None

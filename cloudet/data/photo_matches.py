@@ -200,6 +200,6 @@ def checked_pairs(points: PhotoSet, matches: MatchResult, markers) -> list[tuple
         raise ValueError(
             f"the photogrammetry matches no longer fit the points or the stickers ({len(problems)} pair(s): "
             + "; ".join(problems[:5]) + (" …" if len(problems) > 5 else "")
-            + "). Match again (or exclude those pairs, or turn Use photogrammetry off)"
+            + ")"
         )
     return rows

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.widgets import muted_label
+from cloudet.gui.measure.finding_text import scan_difference
 from cloudet.measure.inspection import IssueKind
 
 
@@ -129,9 +130,9 @@ class InspectionPanel(QWidget):
 def issue_label(issue, face_name):
     """Give the operator the affected object and the reason it needs inspection."""
     if issue.kind is IssueKind.REPEATED:
-        return f"{issue.scan} · differs from the other scans on {len(issue.faces)} faces"
+        return f"{scan_difference(f'{issue.scan} ·', 'the other scans')} on {len(issue.faces)} faces"
     finding = {
-        IssueKind.SCAN: f"{issue.scan} differs from the other scans",
+        IssueKind.SCAN: scan_difference(issue.scan, "the other scans"),
         IssueKind.PATCH: "part of the face is not flat",
         IssueKind.SPLIT: "the face has a step",
     }[issue.kind]
@@ -148,7 +149,7 @@ def issue_detail(issue, face_name, *, individual=()):
         return "\n".join(filter(None, (issue_label(issue, face_name), values)))
     if issue.kind is IssueKind.SCAN:
         delta = issue.difference_mm * MICROMETRES_PER_MILLIMETRE
-        return f"{issue.scan} differs from the other scans by {delta:+.0f} µm (p {issue.p:.3g})."
+        return f"{scan_difference(issue.scan, 'the other scans')} by {delta:+.0f} µm (p {issue.p:.3g})."
     patch = issue.patch
     if issue.kind is IssueKind.SPLIT:
         opening = patch.opening

@@ -23,7 +23,7 @@ class PolyWorksDialog(QDialog):
         self.position_boxes = []
         self.new_positions = {}
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("PolyWorks common frame (mm) · one probe touch per row. Check the position and scans for each file."))
+        layout.addWidget(QLabel("PolyWorks common frame (mm) · one probe touch per row."))
         self.table = QTableWidget(len(proposals), 3)
         self.table.setHorizontalHeaderLabels(["File", "Position", "Scans"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)

@@ -382,7 +382,7 @@ def test_wandering_candidate_is_not_saved(make_face, monkeypatch):
 
     circle, = trial.circles
     assert circle["center"][0] < 0.
-    assert any("not stored, fit it by hand" in message for message in trial.messages)
+    assert any("not stored (" in message for message in trial.messages)
     assert trial.mark.window().job_queue.activity.result.failure == "Detect: 1 not stored"
 
 

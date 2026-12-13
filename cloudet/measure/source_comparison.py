@@ -14,7 +14,7 @@ SIGNIFICANCE = 0.05  # Flag discrepancies with a two-sided probability below fiv
 
 
 class Investigation(str, Enum):
-    """Stable reasons for the notes and actions shown with a comparison."""
+    """Identify what differed or why a comparison was unavailable."""
 
     PHOTO_POINTS = "photo_points"
     PHOTO_ASSIGNMENTS = "photo_assignments"
@@ -22,20 +22,6 @@ class Investigation(str, Enum):
     REGISTER = "register"
     UNAVAILABLE = "comparison_unavailable"
     ONE_SOURCE = "one_source"
-
-    def message(self, scan=None):
-        """Describe the reason in the review and command-line report."""
-        return _INVESTIGATION_MESSAGES[self].format(scan=scan)
-
-
-_INVESTIGATION_MESSAGES = {
-    Investigation.PHOTO_POINTS: "Review the flagged photo points before excluding or moving them.",
-    Investigation.PHOTO_ASSIGNMENTS: "Review the photo assignments and the face boundaries.",
-    Investigation.REGIONS: "Check the regions and assignments. If the regions differ, split the face with Pick.",
-    Investigation.REGISTER: "Open {scan} in Register and check this face's assignment.",
-    Investigation.UNAVAILABLE: "comparison unavailable",
-    Investigation.ONE_SOURCE: "tilt not checked (one source)",
-}
 
 
 @dataclass(frozen=True)
@@ -62,11 +48,6 @@ class SourceComparison:
     tilt_p: float | None = None
     investigation: Investigation | None = None
     points: tuple[PhotoPointComparison, ...] = ()
-    recorded_advice: str = ""
-
-    def advice(self, scan=None):
-        """Show the current wording or keep an unrecognised note from an older result."""
-        return self.recorded_advice if self.investigation is None else self.investigation.message(scan)
 
     @property
     def disagrees(self):

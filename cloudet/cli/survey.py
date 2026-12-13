@@ -8,7 +8,7 @@ import numpy as np
 from cloudet.measure.face_covariance import FACE_COMPONENTS, covariance_parts_of_source, face_standard_errors
 from cloudet.measure.measure_export import export_measure, geometry_summary_path
 from cloudet.measure.measure_records import compare_measure_results
-from cloudet.measure.source_comparison import SIGNIFICANCE
+from cloudet.measure.source_comparison import Investigation
 from cloudet.measure.survey_workflow import run_survey
 
 def _print_faces(result):
@@ -53,16 +53,18 @@ def _print_comparisons(result, comparisons, face_id):
     for face, compared in comparisons:
         if face_id is not None and face.face_id != face_id:
             continue
-        for source, fitted in zip(compared, face.sources):
+        for source in compared:
             tilts = " / ".join(map(_number, source.tilt_mrad or (None, None)))
             sigmas = " / ".join(map(_number, source.tilt_sigma_mrad or (None, None)))
             print(f"{face.face_id} | {source.label} | {_number(source.difference_mm, 1_000)} | "
                   f"{_number(source.sigma_mm, 1_000)} | {_number(source.position_p)} | {tilts} | "
                   f"{sigmas} | {_number(source.tilt_p)}")
-            if advice := source.advice(fitted.scan):
-                print(f"  {advice}")
+            if source.investigation is Investigation.ONE_SOURCE:
+                print("  tilt not checked (one source)")
+            elif source.investigation is Investigation.UNAVAILABLE:
+                print("  comparison unavailable")
             for point in source.points:
-                mark = " [check assignment]" if point.p is not None and point.p < SIGNIFICANCE else ""
+                mark = " [differs from the fitted face]" if point.disagrees else ""
                 print(f"  {point.name}: Δ {_number(point.difference_mm, 1_000)} µm, "
                       f"1σ {_number(point.sigma_mm, 1_000)} µm, p {_number(point.p)}{mark}")
         for warning in face.warnings:

@@ -269,7 +269,7 @@ class StickerPanel:
     def _confirm_pair_changes(self, changes):
         if not changes:
             return
-        summary = "Some sticker names or their measurements will change. Check the affected pairs before saving."
+        summary = "Some sticker names or their measurements will change."
         dialog = LongMessage(self.page, "Review sticker name changes", summary, "\n\n".join(changes), ok="Save")
         if self._run_dialog(dialog) != QDialog.Accepted:
             raise UserError("Sticker export cancelled. Saved photo pairs were kept.")

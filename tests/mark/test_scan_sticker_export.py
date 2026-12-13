@@ -125,7 +125,8 @@ def test_failed_rim_finish_blocks_export(tmp_path):
     rows, merged = sticker_table(root, ["scan_5"])
     by = {r.source: r for r in rows}
     assert by["p0/cir0"].used and by["p0/cir1"].used
-    assert not by["p0/cir3"].used and any("1.20 mm" in w and "by hand" in w for w in by["p0/cir3"].warnings)
+    assert not by["p0/cir3"].used
+    assert any("1.20 mm" in warning and "not exported" in warning for warning in by["p0/cir3"].warnings)
     assert sum(1 for o in merged.markers.observations if o.kind == "sticker") == 2
     (w,) = [w for w in merged.warnings if "not exported" in w]   # said before export
     assert "p0/cir3" in w and "p0/cir0" not in w
@@ -134,8 +135,9 @@ def test_failed_rim_finish_blocks_export(tmp_path):
                                                                  "moved_mm": 2.4})
     write_saved_features(scan_dir(root, "scan_5"), [by_hand, wandered])
     rows, _ = sticker_table(root, ["scan_5"])
-    r = next(r for r in rows if r.source == "p0/cir4")
-    assert not r.used and any("2.40 mm" in w and "again" in w for w in r.warnings)
+    rejected = next(row for row in rows if row.source == "p0/cir4")
+    assert not rejected.used
+    assert any("2.40 mm" in warning and "not exported" in warning for warning in rejected.warnings)
 
 
 def test_reports_circles_sharing_location():

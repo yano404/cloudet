@@ -12,6 +12,7 @@ from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.objects_model import CatalogueNote, SORT_ROLE
 from cloudet.gui.common.status_marks import test_colour
+from cloudet.gui.measure.finding_text import source_finding
 from cloudet.gui.measure.inspection_panel import issue_label
 from cloudet.gui.measure.next_pick import FaceNameEditor
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
@@ -220,7 +221,7 @@ class MeasureBrowser(QTabWidget):
     def _source_note(label, labels, fitted, warnings, *, missing=False):
         review_source = labels[label].popleft() if labels[label] else None
         if review_source is not None and review_source.comparison.disagrees:
-            text, tip = "⚠", review_source.advice or "Check this source in Review."
+            text, tip = "⚠", source_finding(review_source)
         elif fitted is not None and review_source is None:
             text, tip = "not fitted", warnings
         else:
