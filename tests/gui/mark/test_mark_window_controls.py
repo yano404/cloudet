@@ -306,7 +306,7 @@ def cancelled_mark_exit(mark_window, monkeypatch):
     window.set_workspace("register")
     window.set_workspace("mark")
     window.project_state.mark.add_plane([0, 1, 2], name="to discard")
-    window.ws_buttons["register"].click()
+    window.toolbar.commands["register"].trigger()
     return window, prompts
 
 
@@ -314,7 +314,7 @@ def test_cancel_leave_keeps_mark(cancelled_mark_exit):
     """Cancelling the prompt leaves mark active."""
     window, prompts = cancelled_mark_exit
     assert prompts == ["Save Mark changes before leaving?"]
-    assert window.workspace == "mark" and window.ws_buttons["mark"].isChecked()
+    assert window.workspace == "mark" and window.toolbar.commands["mark"].isChecked()
     assert window.mark_page.scans.has_dirty_planes()
 
 

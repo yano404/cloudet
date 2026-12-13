@@ -8,9 +8,9 @@ from functools import partial
 from typing import Callable
 
 from PySide6.QtCore import QObject, Qt, Slot
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QActionGroup, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QToolBar, QWidget,
+    QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QStackedWidget, QToolBar, QWidget,
 )
 
 class WorkspacePages(QStackedWidget):
@@ -29,39 +29,59 @@ class WindowToolbar:
     """Show the workspace controls and the frame of the data on display."""
 
     def __init__(self, window, workspaces, select_workspace):
-        self.buttons = {}
-        self.group = QButtonGroup(window)
+        self.commands = {}
+        self._stage_widgets = ()
         toolbar = QToolBar("Workspace")
         toolbar.setObjectName("n2_top")  # Retain keys in existing saved layouts.
         toolbar.setMovable(False)
         toolbar.setFloatable(False)
         toolbar.toggleViewAction().setVisible(False)
         contents = QWidget()
-        row = QHBoxLayout(contents)
-        row.addWidget(QLabel("<b>Workspace</b>"))
+        self.row = QHBoxLayout(contents)
+        self.workspace_button = QPushButton(accessibleName="Workspace", autoDefault=False)
+        menu = QMenu(self.workspace_button)
+        group = QActionGroup(menu)
         for number, workspace in enumerate(workspaces, 1):
-            button = QPushButton(workspace.capitalize())
-            button.setCheckable(True)
-            button.setFlat(True)
-            button.clicked.connect(lambda _checked=False, workspace=workspace: select_workspace(workspace))
-            QShortcut(QKeySequence(f"Ctrl+{number}"), window,
-                      lambda workspace=workspace: select_workspace(workspace))
-            self.group.addButton(button)
-            self.buttons[workspace] = button
-            row.addWidget(button)
-        row.addStretch()
+            action = menu.addAction(workspace.capitalize())
+            action.setCheckable(True)
+            action.setShortcut(QKeySequence(f"Ctrl+{number}"))
+            action.triggered.connect(lambda _checked=False, workspace=workspace: select_workspace(workspace))
+            group.addAction(action)
+            window.addAction(action)
+            self.commands[workspace] = action
+        self.workspace_button.setMenu(menu)
+        self.row.addWidget(self.workspace_button)
+        self.row.addStretch()
         self.context = QLabel("")
         self.context.setObjectName("muted")
         self.context.hide()
-        row.addWidget(self.context)
+        self.row.addWidget(self.context)
         self.solution = QLabel("")
-        row.addWidget(self.solution)
+        self.row.addWidget(self.solution)
         self.frame = QLabel("")
         self.frame.setObjectName("muted")
         self.frame.hide()
-        row.addWidget(self.frame)
+        self.row.addWidget(self.frame)
         toolbar.addWidget(contents)
         window.addToolBar(Qt.TopToolBarArea, toolbar)
+
+    def show_workspace(self, workspace):
+        """Reflect the accepted workspace in the menu and its button."""
+        current = self.commands[workspace]
+        current.setChecked(True)
+        self.workspace_button.setText(current.text())
+
+    def mount_stage_selector(self, selector):
+        """Place the active workspace's stages on the same toolbar row."""
+        separator = QFrame(frameShape=QFrame.VLine)
+        self._stage_widgets = (separator, selector)
+        for column, widget in enumerate(self._stage_widgets, 1):
+            self.row.insertWidget(column, widget)
+
+    def show_stage_selector(self, visible):
+        """Fold away the separator and stage selector together."""
+        for widget in self._stage_widgets:
+            widget.setVisible(visible)
 
 
 class _PaneActionTitle(QObject):

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import QModelIndex, Qt
 
+from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import FaceInputKey, ObjectKey
-from tests.support.window_actions import tree_command, tree_rows
+from tests.support.window_actions import choose_measure_stage, tree_command, tree_rows
 
 
 def settle_window(qtbot, window):
@@ -36,8 +37,8 @@ def visit_measure(qtbot, window):
                    page.faces.card.review, page.faces.card.assume):
         button.click()
         settle_window(qtbot, window)
-    for stage in page.stages.buttons.values():
-        stage.click()
+    for stage in MeasureStage:
+        choose_measure_stage(page, stage)
     page.browser.setCurrentIndex(1)
     page.settings.defaults.click()
     page.settings.apply.click()

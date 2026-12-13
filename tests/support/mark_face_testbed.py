@@ -159,7 +159,7 @@ def make_face(tmp_path, qtbot):
         messages = []
         window.statusBar().messageChanged.connect(messages.append)
         window.show()
-        window.ws_buttons["mark"].click()
+        window.toolbar.commands["mark"].trigger()
         mark = window.mark_page
         qtbot.waitUntil(lambda: mark.state.open_scan == "face" and mark.state.base_display_xyz is not None, timeout=15_000)
         plane = {"normal": list(normal), "d": 0.,

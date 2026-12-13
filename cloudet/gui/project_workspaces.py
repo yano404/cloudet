@@ -4,8 +4,6 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 
-from PySide6.QtCore import Qt
-
 from cloudet.gui.common.frame import WorkspaceEntry, WorkspaceNavigation
 
 
@@ -24,7 +22,6 @@ class ProjectWorkspaces:
         self.window = window
         self.mark_page = None
         self.measure_page = None
-        self.measure_stages = None
         self.entries = {}
         self.presentations = {}
         self.file_actions = {}
@@ -87,7 +84,7 @@ class ProjectWorkspaces:
             self.navigation.select(self.window.workspace, workspace)
 
     def _highlight_workspace(self, workspace):
-        self.window.ws_buttons[workspace].setChecked(True)
+        self.window.toolbar.show_workspace(workspace)
 
     def _may_enter_workspace(self, workspace):
         return workspace != "mark" or not self.window.files.read_only
@@ -109,11 +106,7 @@ class ProjectWorkspaces:
         self.window.view_sessions.select(self.presentations.get(workspace))
         self._highlight_workspace(workspace)
         self._show_workspace(self.entries[workspace], changed=changed)
-        if self.measure_stages is not None:
-            shown = workspace == "measure"
-            if shown and not self.window.toolBarBreak(self.measure_stages):
-                self.window.insertToolBarBreak(self.measure_stages)
-            self.measure_stages.setVisible(shown)
+        self.window.toolbar.show_stage_selector(workspace == "measure")
         self.window.show_solution_caption()
 
     def _show_workspace(self, entry, *, changed):
@@ -133,9 +126,7 @@ class ProjectWorkspaces:
         self.measure_page = MeasurePage(self.window, self._bind_placed("measure", cache=False))
         presentation = self.presentations["measure"]
         stages = self.measure_page.stages
-        toolbar = self.measure_stages = self.measure_page.stage_toolbar()
-        self.window.addToolBarBreak(Qt.TopToolBarArea)
-        self.window.addToolBar(Qt.TopToolBarArea, toolbar)
+        self.window.toolbar.mount_stage_selector(stages.selector)
         self.window.view_sessions.attach_controls(presentation, stages.view_controls)
         self.window.view_sessions.attach_prompt(presentation, self.measure_page.stages.prompt)
 

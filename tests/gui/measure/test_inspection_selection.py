@@ -19,6 +19,7 @@ from cloudet.measure.inspection import FacePatch, InspectionIssue, InspectionRes
 from cloudet.measure.survey_workflow import run_survey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import opposing_faces_project
+from tests.support.window_actions import choose_measure_stage, stage_caption
 
 
 pytestmark = pytest.mark.rendering
@@ -214,7 +215,7 @@ def test_approval_keeps_other_findings(findings, qtbot, monkeypatch):
         assert _findings(panel) == 2
         assert not panel.issues.isEnabled()
         assert panel.details.text() == "Updating the list…"
-        assert page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · 3 to look at…"
+        assert stage_caption(page, MeasureStage.INSPECT) == "2 Inspect · 3 to look at…"
     finally:
         release.set()
     qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
@@ -247,6 +248,7 @@ def test_undo_follows_cross_workspace_order(findings, qtbot):
     window.edit_history.action.trigger()
     wait_for_result(qtbot, lambda: page.objects.face("right").name == "Right"
                     and page.faces.record is not None and page.faces.record.is_current
+                    and page.inspection.ready and panel.issues.isEnabled()
                     and not window.job_queue.active and not window.job_queue.sequence.busy)
     assert load_objects(root).face("right").name == "Right"
 
@@ -272,7 +274,7 @@ def test_approval_restores_remaining_finding(tmp_path, qtbot, monkeypatch):
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        page.stages.buttons[MeasureStage.INSPECT].click()
+        choose_measure_stage(page, MeasureStage.INSPECT)
         panel = page.inspection.panel
         qtbot.waitUntil(lambda: _findings(panel) == 2)
         assert panel.issues.item(0).data(Qt.UserRole).kind is IssueKind.REPEATED

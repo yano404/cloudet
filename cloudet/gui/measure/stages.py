@@ -4,10 +4,10 @@ from enum import Enum
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.common.widgets import muted_label
+from cloudet.gui.common.navigation import Segments
 
 
 class MeasureStage(Enum):
@@ -18,31 +18,13 @@ class MeasureStage(Enum):
     BUILD = "Build"
 
 
-class MeasureStages(QWidget):
+class MeasureStages:
     """Show the left-aligned stage navigation and guidance over the main view."""
 
     def __init__(self, select, find, cancel, open_objects, open_solutions):
-        super().__init__()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        navigation = QHBoxLayout()
-        self.group = QButtonGroup(self)
-        self.buttons = {}
-        for number, stage in enumerate(MeasureStage, 1):
-            if number > 1:
-                navigation.addWidget(muted_label("→"))
-            button = QPushButton(f"{number} {stage.value}")
-            button.setObjectName("measureStage")
-            button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-            button.setAutoDefault(False)
-            button.setCheckable(True)
-            self.group.addButton(button)
-            button.clicked.connect(lambda _checked=False, item=stage: select(item))
-            self.buttons[stage] = button
-            navigation.addWidget(button)
-        self.buttons[MeasureStage.FACES].setChecked(True)
-        navigation.addStretch(1)
-        layout.addLayout(navigation)
+        self.selector = Segments({stage: f"{number} {stage.value}" for number, stage in enumerate(MeasureStage, 1)},
+                                 title="Measure stages")
+        self.selector.chosen.connect(select)
         self.view_controls = QWidget()
         controls = QHBoxLayout(self.view_controls)
         controls.setContentsMargins(0, 0, 0, 0)
@@ -85,16 +67,18 @@ class MeasureStages(QWidget):
 
     def show_counts(self, found, total, issues=0, *, inspected=False, updating=False, built=0, marked=0):
         """Show the number found and the number still requiring inspection."""
-        self.buttons[MeasureStage.FACES].setText(f"1 Faces · {found} / {total}")
         inspection = f" · {issues} to look at" if issues else (" · done" if inspected else "")
-        self.buttons[MeasureStage.INSPECT].setText("2 Inspect" + inspection + ("…" if updating else ""))
         assembly = f" · {built} built" if built else ""
         export = f" · {marked} to export" if marked else ""
-        self.buttons[MeasureStage.BUILD].setText("3 Build" + assembly + export)
+        self.selector.show_labels({
+            MeasureStage.FACES: f"1 Faces · {found} / {total}",
+            MeasureStage.INSPECT: "2 Inspect" + inspection + ("…" if updating else ""),
+            MeasureStage.BUILD: "3 Build" + assembly + export,
+        })
 
     def show_context(self, stage, message, destination, can_find, running):
         """Offer only the action that resolves the current prerequisite."""
-        self.buttons[stage].setChecked(True)
+        self.selector.show_choice(stage)
         title, _, detail = message.partition("\n")
         self.prompt_title.setText(title)
         self.prompt_title.setVisible(bool(title))

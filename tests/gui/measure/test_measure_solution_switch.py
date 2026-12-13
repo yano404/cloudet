@@ -4,6 +4,7 @@ from threading import Event
 
 import pytest
 
+from tests.support.window_actions import choose_measure_stage
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.gui.measure import face_details
 from cloudet.gui.measure.stages import MeasureStage
@@ -148,7 +149,7 @@ def test_failed_switch_releases_inspection(measured, qtbot, monkeypatch):
 def measuring_another_solution(measured, qtbot, monkeypatch):
     window, _, _ = measured
     page = window.measure_page
-    page.stages.buttons[MeasureStage.BUILD].click()
+    choose_measure_stage(page, MeasureStage.BUILD)
     begin, release = Event(), Event()
     original = face_details.refit_after_switch
 

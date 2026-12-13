@@ -9,6 +9,7 @@ from PySide6.QtGui import QHelpEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QToolTip
 
+from cloudet.gui.common import placed_scans
 from cloudet.gui.common.jobs import JobName, Job
 from cloudet.gui.common.scene_content import CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.data.presence import ProjectPresence
@@ -23,10 +24,19 @@ pytestmark = pytest.mark.rendering
 def test_workspace_controls_switch_pages(register):
     """WN-001: The workspace controls open the requested page."""
     for name in ("mark", "measure", "register"):
-        register.ws_buttons[name].click()
+        register.toolbar.commands[name].trigger()
         assert register.workspace == name
-        assert register.ws_buttons[name].isChecked()
+        assert register.toolbar.commands[name].isChecked()
+        assert register.toolbar.workspace_button.text() == name.title()
     assert register.mark_page is not None
+
+
+def test_workspace_menu_lists_one_choice(register):
+    """The menu lists the three places and checks the one being shown."""
+    menu = register.toolbar.workspace_button.menu()
+
+    assert [action.text() for action in menu.actions()] == ["Mark", "Register", "Measure"]
+    assert [action.text() for action in menu.actions() if action.isChecked()] == ["Register"]
 
 
 def test_solution_label_explains_frame(register):
@@ -192,8 +202,6 @@ def test_late_read_cannot_replace_target(qtbot, register, monkeypatch):
 
 def test_point_read_error_reaches_monitor(register, qtbot, monkeypatch, ui_errors):
     """Unexpected point read failure reaches the monitor."""
-    from cloudet.gui.common import placed_scans
-
     register.placed_view.clear_project()
 
     def fail(*args, **kwargs):
@@ -232,7 +240,7 @@ def test_activity_survives_workspace_exit(register, qtbot, monkeypatch):
     register.register_panes.summary.buttons["Adjust"].click()
     try:
         qtbot.waitUntil(started.is_set)
-        register.ws_buttons["mark"].click()
+        register.toolbar.commands["mark"].trigger()
         assert register.workspace == "mark"
         assert register.work_indicator.accessibleName() == "Computing Adjust…"
     finally:
@@ -349,8 +357,8 @@ def test_action_error_keeps_traceback(register, ui_errors, capsys):
 @pytest.mark.rendering
 def test_late_cloud_keeps_newer_status(qtbot, register, monkeypatch):
     """A completed cloud read keeps a newer status."""
-    from cloudet.gui.common import placed_scans
-
+    wait_for_result(qtbot, lambda: not register.job_queue.active and register.placed_view.reads.worker is None)
+    register.placed_view.clear_project()
     started, release = Event(), Event()
     read = placed_scans.read_display_clouds
 

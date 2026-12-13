@@ -53,7 +53,7 @@ def face_window(qtbot, tmp_path):
     window = ProjectWindow(tmp_path)
     window.actions.raise_errors = True
     window.show()
-    window.ws_buttons["mark"].click()
+    window.toolbar.commands["mark"].trigger()
     mark = window.mark_page
     wait_for_result(qtbot, lambda: mark.state.open_scan == "face" and mark.state.base_display_xyz is not None)
     yield window

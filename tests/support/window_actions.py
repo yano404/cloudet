@@ -2,7 +2,10 @@
 
 from PySide6.QtCore import QModelIndex, QPoint, QPointF, QEvent, Qt
 from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QPushButton, QTabBar
+
+from cloudet.gui.measure.stages import MeasureStage
 
 
 def button(widget, caption):
@@ -10,6 +13,19 @@ def button(widget, caption):
     matches = [item for item in widget.findChildren(QPushButton) if item.text() == caption]
     assert len(matches) == 1, (caption, len(matches))
     return matches[0]
+
+
+def choose_measure_stage(page, stage):
+    """Click the stage in the Qt selector used by headless tests."""
+    tabs = page.stages.selector.findChild(QTabBar)
+    index = tuple(MeasureStage).index(stage)
+    QTest.mouseClick(tabs, Qt.LeftButton, pos=tabs.tabRect(index).center())
+
+
+def stage_caption(page, stage):
+    """Read the caption displayed for a Measure stage."""
+    tabs = page.stages.selector.findChild(QTabBar)
+    return tabs.tabText(tuple(MeasureStage).index(stage))
 
 
 def table_rows(table):

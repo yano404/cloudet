@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtWidgets import QDialog
 from PySide6.QtCore import QPoint, Qt
 
+from tests.support.window_actions import choose_measure_stage
 from cloudet.cli import main
 from cloudet.data.object_storage import load_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
@@ -61,7 +62,7 @@ def test_card_shows_tilt_in_microradians(fitted):
 def test_residual_map_shows_the_saved_fit(fitted, qtbot):
     window, _, _ = fitted
     page = window.measure_page
-    page.stages.buttons[MeasureStage.INSPECT].click()
+    choose_measure_stage(page, MeasureStage.INSPECT)
     view = page.faces.residuals
     qtbot.waitUntil(lambda: view.plot.isVisible() and page.faces.map is not None)
 

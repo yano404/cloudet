@@ -59,7 +59,6 @@ QMainWindow::separator {{
 QMainWindow::separator:hover {{ background: palette(highlight); }}
 QSplitter#reviewSplitter::handle {{ background: transparent; }}
 QSplitter#reviewSplitter::handle:hover {{ background: palette(midlight); }}
-QPushButton#measureStage:checked {{ background: palette(highlight); color: palette(highlighted-text); }}
 """
 
 

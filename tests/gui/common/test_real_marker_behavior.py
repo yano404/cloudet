@@ -32,7 +32,7 @@ def show_measured_face(qtbot, measured_input, trial):
     """Select the reference scan and face in an isolated copy."""
     with open_window(qtbot, Path(measured_input["folders"][trial]), wait_for_register=False) as window:
         window.resize(1240, 790)
-        window.ws_buttons["mark"].click()
+        window.toolbar.commands["mark"].trigger()
         mark = window.mark_page
         scan = measured_input["scan"]
         item = tree_row(mark.browser.tree, ("scan", scan))

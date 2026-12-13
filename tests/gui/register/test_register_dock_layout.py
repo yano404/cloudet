@@ -73,7 +73,7 @@ def test_switch_keeps_window_size(qtbot, visible_register):
     size = (window.width(), window.height())
     for workspace in ("measure", "register", "mark", "register"):
         window.set_workspace(workspace)
-        qtbot.waitUntil(lambda: window.ws_buttons[workspace].isChecked())
+        qtbot.waitUntil(lambda: window.toolbar.commands[workspace].isChecked())
         assert (window.width(), window.height()) == size, workspace
 
 
@@ -84,7 +84,7 @@ def test_status_stays_in_workspace(qtbot, visible_register, workspace):
     window = visible_register
     window.status("Photogrammetry: Register status", workspace="register")
     window.set_workspace(workspace)
-    qtbot.waitUntil(lambda: window.ws_buttons[workspace].isChecked())
+    qtbot.waitUntil(lambda: window.toolbar.commands[workspace].isChecked())
     status = window.statusBar().currentMessage()
     assert "Photogrammetry" not in status
     window.status("Late Register result", workspace="register")

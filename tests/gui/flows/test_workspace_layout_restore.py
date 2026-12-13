@@ -119,7 +119,7 @@ def test_added_pane_keeps_saved_arrangement(qtbot, make_photo_window):
     browser = window.dockset.docks["measure_browser"]
     built = window.dockset.docks[missing]
     assert window.dockWidgetArea(built) == Qt.BottomDockWidgetArea
-    assert window.toolBarBreak(window.workspaces.measure_stages)
+    assert window.measure_page.stages.selector.parentWidget() is window.toolbar.workspace_button.parentWidget()
     assert built.isVisible()
     assert not built.geometry().intersects(browser.geometry())
     assert not built.geometry().intersects(window.centralWidget().geometry())

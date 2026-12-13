@@ -5,6 +5,7 @@ from threading import Event
 import pytest
 from PySide6.QtCore import QPoint
 
+from tests.support.window_actions import choose_measure_stage, stage_caption
 from cloudet.gui.common.item_selection import select_rows
 from cloudet.gui.project_selection import FaceKey, PhotoPointKey
 from cloudet.data.face_acquisition import load_face_acquisition
@@ -51,7 +52,7 @@ def test_find_count_matches_stage(search_project, qtbot):
         qtbot.waitUntil(page.stages.find.isEnabled)
         page.stages.find.click()
         qtbot.waitUntil(lambda: "Found 1 of 1 faces (1 new)." in window.statusBar().currentMessage())
-        assert page.stages.buttons[MeasureStage.FACES].text() == "1 Faces · 1 / 1"
+        assert stage_caption(page, MeasureStage.FACES) == "1 Faces · 1 / 1"
 
 
 def test_move_keeps_hidden_points(qtbot, search_project, monkeypatch):
@@ -100,7 +101,7 @@ def test_first_inspection_reports_update(search_project, qtbot, monkeypatch):
             page.choose_stage(MeasureStage.INSPECT)
             qtbot.waitUntil(examining.is_set)
             assert page.inspection.panel.details.text() == "Updating the list…"
-            assert page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect…"
+            assert stage_caption(page, MeasureStage.INSPECT) == "2 Inspect…"
         finally:
             release.set()
 
@@ -178,11 +179,11 @@ def test_return_reopens_last_stage(search_project, qtbot):
     with open_window(qtbot, search_project) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        page.stages.buttons[MeasureStage.INSPECT].click()
+        choose_measure_stage(page, MeasureStage.INSPECT)
         window.set_workspace("register")
         window.set_workspace("measure")
 
-        assert page.stages.buttons[MeasureStage.INSPECT].isChecked()
+        assert page.stages.selector.selected_key is MeasureStage.INSPECT
 
 
 def test_inspection_keeps_count_when_busy(search_project, qtbot, monkeypatch):
@@ -211,11 +212,11 @@ def test_inspection_keeps_count_when_busy(search_project, qtbot, monkeypatch):
             qtbot.waitUntil(checking.is_set, timeout=10_000)
             page.choose_stage(MeasureStage.INSPECT)
 
-            assert page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · 1 to look at…"
+            assert stage_caption(page, MeasureStage.INSPECT) == "2 Inspect · 1 to look at…"
             assert page.inspection.panel.details.text() == "Checking the found faces…"
         finally:
             release.set()
-        qtbot.waitUntil(lambda: page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · done")
+        qtbot.waitUntil(lambda: stage_caption(page, MeasureStage.INSPECT) == "2 Inspect · done")
 
 
 def test_cancel_preview_keeps_saved_faces(search_project, qtbot, monkeypatch):
@@ -251,13 +252,13 @@ def test_cancel_preview_keeps_saved_faces(search_project, qtbot, monkeypatch):
             assert page.stages.find.isVisible()
             page.stages.find.click()
             qtbot.waitUntil(first.is_set)
-            page.stages.buttons[MeasureStage.INSPECT].click()
+            choose_measure_stage(page, MeasureStage.INSPECT)
             assert not page.inspection.commands()
             assert page.stages.cancel.isEnabled()
             page.stages.cancel.click()
         finally:
             release.set()
-        page.stages.buttons[MeasureStage.FACES].click()
+        choose_measure_stage(page, MeasureStage.FACES)
         qtbot.waitUntil(lambda: not page.stages.cancel.isVisible() and page.stages.find.isEnabled())
         qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.is_current
                         and not window.job_queue.sequence.busy)

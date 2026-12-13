@@ -74,7 +74,7 @@ def window(qtbot, project):
 
 @pytest.fixture
 def mark(qtbot, window):
-    window.ws_buttons["mark"].click()
+    window.toolbar.commands["mark"].trigger()
     host = window.mark_page
     wait_for_result(qtbot, lambda: host.state.open_scan == "sample" and host.state.base_display_xyz is not None)
     host.window().view3d.plotter.camera_position = [(0.0, 0.0, 150.0), (0.0, 0.0, 6.0), (0.0, 1.0, 0.0)]
@@ -121,10 +121,10 @@ def test_reopening_keeps_session(window):
     """
     assert window.workspace == "register"
     assert window.mark_page is None
-    window.ws_buttons["mark"].click()
+    window.toolbar.commands["mark"].trigger()
     opened = window.mark_page
-    window.ws_buttons["register"].click()
-    window.ws_buttons["mark"].click()
+    window.toolbar.commands["register"].trigger()
+    window.toolbar.commands["mark"].trigger()
     assert window.mark_page is opened
 
 

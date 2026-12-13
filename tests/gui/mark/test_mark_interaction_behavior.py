@@ -101,14 +101,21 @@ def test_save_retries_sticker_export(mark, project, monkeypatch):
     assert not load_markers(root).observations
 
 
-def add_second_scan(qtbot, window, project):
-    """Add a second scan in the project before Mark opens its catalog."""
+@pytest.fixture
+def project_with_two_scans(project):
+    """Write both scan records before the shared catalogue is opened."""
     root, points = project
     write_ply_xyz(root / "second.ply", points)
     save_scans(root, ScanSet([Scan("sample", "sample.ply", fixed=True, n_points=len(points)),
                              Scan("second", "second.ply", n_points=len(points))]))
-    window.ws_buttons["mark"].click()
-    wait_for_result(qtbot, lambda: window.mark_page.state.open_scan == "sample")
+    return project
+
+
+@pytest.fixture
+def multi_scan_mark(qtbot, project_with_two_scans, window):
+    window.toolbar.commands["mark"].trigger()
+    wait_for_result(qtbot, lambda: window.mark_page.state.open_scan == "sample"
+                    and window.mark_page.state.base_display_xyz is not None)
     return window.mark_page
 
 
@@ -119,20 +126,20 @@ def open_scan(qtbot, mark, scan_id):
     wait_for_result(qtbot, lambda: mark.state.open_scan == scan_id and mark.state.base_display_xyz is not None)
 
 
-def test_double_click_opens_scan(qtbot, window, project):
+def test_double_click_opens_scan(qtbot, multi_scan_mark, project):
     """MK-001
 
     Double click opens the selected scan.
     """
-    host = add_second_scan(qtbot, window, project)
+    host = multi_scan_mark
     open_scan(qtbot, host, "second")
     assert host.state.open_scan == "second"
     assert len(host.state.full_points) == len(project[1])
 
 
-def test_reopening_a_scan_restores_its_view(qtbot, window, project):
+def test_reopening_a_scan_restores_its_view(qtbot, multi_scan_mark):
     """MK-001: The camera returns to the previous view of a scan."""
-    host = add_second_scan(qtbot, window, project)
+    host = multi_scan_mark
     camera = [(70., 60., 55.), (0., 0., 5.), (0., 0., 1.)]
     host.window().view3d.plotter.camera_position = camera
     host.window().view3d.plotter.camera.SetViewAngle(22.)
@@ -143,8 +150,9 @@ def test_reopening_a_scan_restores_its_view(qtbot, window, project):
     np.testing.assert_allclose(host.window().view3d.plotter.camera_position.to_list(), camera)
 
 
-def test_scan_switch_renders_once(qtbot, window, project, monkeypatch):
-    host = add_second_scan(qtbot, window, project)
+def test_scan_switch_renders_once(multi_scan_mark, monkeypatch):
+    host = multi_scan_mark
+    window = host.window()
     plotter = window.view3d.plotter
     original = plotter.render
     rendered = []
@@ -159,23 +167,23 @@ def test_scan_switch_renders_once(qtbot, window, project, monkeypatch):
     assert rendered == [window.view3d.camera_state()]
 
 
-def test_failed_cloud_does_not_block_next(qtbot, window, project):
+def test_failed_cloud_does_not_block_next(multi_scan_mark):
     """Opening a scan after an unreadable cloud."""
-    host = add_second_scan(qtbot, window, project)
+    host = multi_scan_mark
     with pytest.raises(ValueError, match="unreadable point cloud"):
         host.scans.open_prepared_scan("second", ValueError("unreadable point cloud"))
 
     host.scans.switch_scan("sample")
 
-    assert window.view3d.plotter.actors["base"].GetMapper().GetInput().GetNumberOfPoints() > 0
+    assert host.window().view3d.plotter.actors["base"].GetMapper().GetInput().GetNumberOfPoints() > 0
 
 
-def test_marker_filter_can_open_another_scan(qtbot, window, project):
+def test_marker_filter_can_open_another_scan(qtbot, multi_scan_mark, project):
     """MK-036
 
     Marker filter opens a circle from another scan.
     """
-    host = add_second_scan(qtbot, window, project)
+    host = multi_scan_mark
     put_sticker(host, project[1], name="First")
     open_scan(qtbot, host, "second")
     group = put_sticker(host, project[1], name="Second")
@@ -195,12 +203,12 @@ def test_marker_filter_can_open_another_scan(qtbot, window, project):
     assert host.edits.selected_circle == 0
 
 
-def test_nearby_stickers_share_preview_name(qtbot, window, project):
+def test_nearby_stickers_share_preview_name(qtbot, multi_scan_mark, project):
     """MK-037
 
     Nearby stickers share a preview name.
     """
-    host = add_second_scan(qtbot, window, project)
+    host = multi_scan_mark
     put_sticker(host, project[1], name="Preferred", x=0.0)
     open_scan(qtbot, host, "second")
     put_sticker(host, project[1], name="", x=0.3)

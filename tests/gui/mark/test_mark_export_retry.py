@@ -37,7 +37,7 @@ def test_failed_export_stays_pending(mark_window, monkeypatch, retry_from):
     monkeypatch.setattr(sticker_export, "export_markers", fail_once)
     monkeypatch.setattr(window.dialogs, "run", save)
     window.actions.raise_errors = False
-    window.ws_buttons["register"].click()
+    window.toolbar.commands["register"].trigger()
     assert window.workspace == "mark" and recording.export_pending and not host.scans.has_dirty_planes()
     assert "Sticker export still pending" in window.actions.errors[-1]
     assert not load_plane_doc(host.state.project_dir, gid)["fit"].get("circles")
@@ -47,7 +47,7 @@ def test_failed_export_stays_pending(mark_window, monkeypatch, retry_from):
 
     if retry_from == "save_all":
         host.browser.save_all_btn.click()
-    window.ws_buttons["register"].click()
+    window.toolbar.commands["register"].trigger()
     assert window.workspace == "register" and not recording.export_pending
     assert len(prompts) == (2 if retry_from == "workspace" else 1)
     if retry_from == "workspace":
@@ -89,7 +89,7 @@ def test_unreadable_scan_stays_pending(mark_export_window, monkeypatch):
     monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QMessageBox.Save)
 
     window.actions.raise_errors = False
-    window.ws_buttons["register"].click()
+    window.toolbar.commands["register"].trigger()
     assert window.workspace == "mark"
     assert not load_plane_doc(host.state.project_dir, gid)["fit"].get("circles")
     assert broken_indices.read_bytes() == damaged
@@ -104,7 +104,7 @@ def test_unreadable_scan_stays_pending(mark_export_window, monkeypatch):
     window.actions.raise_errors = True
     assert host.browser.save_all_btn.isEnabled()
     host.browser.save_all_btn.click()
-    window.ws_buttons["register"].click()
+    window.toolbar.commands["register"].trigger()
     assert window.workspace == "register"
     assert_sticker_removed(window)
 

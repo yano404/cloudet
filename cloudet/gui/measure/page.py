@@ -1,7 +1,7 @@
 """Connect Measure's Browser, result panes and shared placed view."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QPushButton, QToolBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.data.objects import Objects
 from cloudet.gui.measure.browser import MeasureBrowser
@@ -65,16 +65,6 @@ class MeasurePage(QWidget):
     def _shared_choice_changed(self, parts):
         if "selection" in parts and self.window.workspace == "measure":
             self.selection_view.present_mark_guide()
-
-    def stage_toolbar(self):
-        """Offer the Measure stage controls in a fixed toolbar."""
-        toolbar = QToolBar("Measure stages", self.window)
-        toolbar.setObjectName("measureStages")
-        toolbar.setMovable(False)
-        toolbar.setFloatable(False)
-        toolbar.toggleViewAction().setVisible(False)
-        toolbar.addWidget(self.stages)
-        return toolbar
 
     @property
     def placed(self):

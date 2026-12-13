@@ -103,8 +103,8 @@ class ProjectWindow(QMainWindow):
         self.setWindowTitle("cloudet")
         self.resize(1240, 700)
 
-        toolbar = WindowToolbar(self, self.dockset.layouts, self._select_workspace)
-        self.ws_group, self.ws_buttons = toolbar.group, toolbar.buttons
+        toolbar = self.toolbar = WindowToolbar(self, self.dockset.layouts, self._select_workspace)
+        toolbar.show_workspace(self.workspace)
         self.context_label, self.solution_label, self.frame_label = toolbar.context, toolbar.solution, toolbar.frame
         self._assemble_viewport()
         self.objects_model = ObjectsModel(self.project_state, self.placed_view.colour, self)
@@ -142,11 +142,11 @@ class ProjectWindow(QMainWindow):
 
     def _open_project(self, project_dir):
         if not self.files.open_project(project_dir):
-            self.ws_buttons["mark"].setEnabled(False)
+            self.toolbar.commands["mark"].setEnabled(False)
             self.rules_action.setEnabled(False)
             return
         editable = not self.files.read_only
-        self.ws_buttons["mark"].setEnabled(editable)
+        self.toolbar.commands["mark"].setEnabled(editable)
         self.rules_action.setEnabled(editable)
         self.setWindowTitle(f"cloudet - {self.project_state.view.root.name}")
         self.placed_view.clear_project()
