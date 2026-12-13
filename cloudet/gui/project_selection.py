@@ -2,6 +2,54 @@
 
 from dataclasses import dataclass, field
 
+from cloudet.measure.source_identity import SourceIdentity
+
+
+@dataclass(frozen=True)
+class ObjectKey:
+    """A saved object, or the unassigned scope when its ID is absent."""
+
+    identity: str | None
+
+
+@dataclass(frozen=True)
+class FaceKey:
+    """The globally unique ID of an object face."""
+
+    identity: str
+
+
+@dataclass(frozen=True)
+class FaceInputKey:
+    """A face's measured source, or its photogrammetry group."""
+
+    face: str
+    source: SourceIdentity | None = None
+
+
+@dataclass(frozen=True)
+class PhotoPointKey:
+    """A photogrammetry point, or its unassigned group."""
+
+    name: str | None
+
+
+@dataclass(frozen=True)
+class ReferenceConeKey:
+    """The reference cones, one cone, or one of its scan observations."""
+
+    name: str | None = None
+    scan: str | None = None
+
+
+@dataclass(frozen=True)
+class MarkerKey:
+    """A sticker selected on a face or observed in a scan."""
+
+    name: str
+    scan: str | None = None
+    face: str | None = None
+
 
 @dataclass(frozen=True)
 class OverlapKey:
@@ -26,7 +74,7 @@ class ObservationKey:
     record: tuple[str, ...]
 
 
-SelectionKey = OverlapKey | ObservationKey
+SelectionKey = ObjectKey | FaceKey | FaceInputKey | PhotoPointKey | ReferenceConeKey | MarkerKey | OverlapKey | ObservationKey
 
 
 @dataclass(frozen=True)
@@ -35,6 +83,11 @@ class ProjectSelection:
 
     keys: tuple[SelectionKey, ...] = field(default_factory=tuple)
     current: SelectionKey | None = None
+
+    @property
+    def photo_names(self):
+        """Return the selected photogrammetry point names."""
+        return {key.name for key in self.of_type(PhotoPointKey) if key.name is not None}
 
     def of_type(self, key_type):
         """Return the selected items of a kind in selection order."""

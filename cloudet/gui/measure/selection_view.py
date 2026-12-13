@@ -1,18 +1,18 @@
 """Coordinate the catalogue choice displayed in Measure's panes."""
 
 from cloudet.gui.common.mark_assignment import face_title
+from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.measure.browser import face_sources_text
 from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
 from cloudet.gui.measure.stages import MeasureStage
 
 
 class MeasureSelectionView:
-    """Own the selected catalogue row and the offered Mark plane."""
+    """Present the shared catalogue selection and the offered Mark plane."""
 
     def __init__(self, page):
         self.page = page
         self.window = page.window
-        self.choice = None
         self.mark_guide = None
 
     def face_name(self, identity):
@@ -26,23 +26,30 @@ class MeasureSelectionView:
         return scan is None, rank, scan or "", label
 
     @property
+    def choice(self):
+        """Resolve the chosen catalogue item in the displayed revision."""
+        state = self.window.project_state
+        return CatalogueSelection.resolve(self.page.objects, state.selection.first(MEASURE_TYPES),
+                                          state.view.input_revision)
+
+    @property
     def selected_face(self):
         """The face selected for edits, Pick and the result panes."""
-        return self.choice.face_id if self.choice is not None else None
+        choice = self.choice
+        return choice.face_id if choice is not None else None
 
-    def select(self, key):
-        """Adopt one catalogue choice and present it to all Measure panes."""
-        previous = self.selected_face
+    def present_choice(self, previous_key):
+        """Present the shared catalogue selection to the Measure panes."""
         version = self.window.project_state.view.input_revision
-        choice = CatalogueSelection.resolve(self.page.objects, key, version)
-        self.choice = choice
+        previous = CatalogueSelection.resolve(self.page.objects, previous_key, version)
+        choice = self.choice
         self.mark_guide = None
         self.page.add_mark_plane.hide()
         self.page.edits.refresh_actions()
         self._show_catalogue_choice(choice)
         face = choice.face if choice is not None else None
         title = "" if choice is None else choice.face_title
-        if face is not None and face.id != previous:
+        if face is not None and (previous is None or face.id != previous.face_id):
             self.page.assembly.choose_face(face.id)
             acquisition = self.page.face_search.result(face.id)
             if acquisition is not None and acquisition.sticker_names:

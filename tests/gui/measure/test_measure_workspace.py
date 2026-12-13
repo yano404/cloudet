@@ -58,6 +58,29 @@ def test_pick_destination_follows_selection(measuring):
     assert page.next_pick.destination.text() == "Base · P adds to this face"
 
 
+def test_register_face_stays_selected(qtbot, project):
+    """Measure opens on the face selected in Register."""
+    with open_window(qtbot, project) as window:
+        browser = window.register_panes.objects_tab
+        wait_for_result(qtbot, lambda: ("face", "top") in browser.items)
+        browser.tree.setCurrentItem(browser.items["face", "top"])
+
+        window.set_workspace("measure")
+
+        assert window.measure_page.selected_face == "top"
+
+
+def test_measured_face_is_shared(measuring, qtbot):
+    """Register shows the face chosen after entering Measure."""
+    window = measuring
+    window.measure_page.browser.choose_face("side")
+    window.set_workspace("register")
+    browser = window.register_panes.objects_tab
+    wait_for_result(qtbot, lambda: ("face", "side") in browser.items)
+
+    assert browser.tree.currentItem() is browser.items["face", "side"]
+
+
 @pytest.fixture
 def colliding_face_names(project):
     objects = load_objects(project)

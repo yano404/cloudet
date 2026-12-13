@@ -13,7 +13,7 @@ from cloudet.data.scans import ScanSet
 from cloudet.data.settings import CloudetSettings
 from cloudet.mark.plane_model import ProjectModel
 from cloudet.gui.project_catalogue import ProjectCatalogue
-from cloudet.gui.project_selection import ObservationKey, OverlapKey, ProjectSelection
+from cloudet.gui.project_selection import ObservationKey, OverlapKey, PhotoPointKey, ProjectSelection
 from cloudet.register.results import RegistrationResult
 from cloudet.surfaces.mark_guides import MarkGuideCache
 
@@ -172,6 +172,11 @@ class ProjectState:
         self.selection = after
         overlap_changed = before.first(OverlapKey) != after.first(OverlapKey)
         self._notify("selection", *(("overlap",) if overlap_changed else ()))
+
+    def select_photo_points(self, names, *, primary=None):
+        """Share the photo points selected by a click or a drag."""
+        keys = tuple(PhotoPointKey(name) for name in sorted(names))
+        self.update_selection(PhotoPointKey, keys, current=PhotoPointKey(primary) if primary in names else None)
 
     def registration_versions(self) -> tuple:
         """Identify the settings and inputs used by the registration calculations."""

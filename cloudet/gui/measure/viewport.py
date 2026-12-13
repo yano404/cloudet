@@ -23,7 +23,11 @@ class MeasureViewport:
         self.placed = placed
         self.coordinates = ViewCoordinates(self.window.view3d, self._redraw_coordinates)
         self.scan_scene = None
-        self.photos = set()
+
+    @property
+    def photos(self):
+        """Return the photo points selected in either workspace."""
+        return self.window.project_state.selection.photo_names
 
     def refresh_scene(self):
         """Refresh the marks without replacing the displayed scan geometry."""
@@ -86,7 +90,8 @@ class MeasureViewport:
                 self.page.assembly.choose_face(identity)
         elif item.kind is SceneItemKind.PHOTO:
             face = self.page.objects.face_of_photo(identity)
-            self.photos = selected_marks(self.photos, (identity,), modifiers)
+            selected = selected_marks(self.photos, (identity,), modifiers)
+            self.window.project_state.select_photo_points(selected, primary=identity)
             if not modifiers & Qt.ShiftModifier:
                 self.page.browser.choose_face(face.id)
             self.refresh_scene()
@@ -101,7 +106,8 @@ class MeasureViewport:
 
     def choose_photo_region(self, items, modifiers):
         """Add or replace the selection with the photo points inside the rectangle."""
-        self.photos = selected_marks(self.photos, (item.identity for item in items), modifiers, rectangle=True)
+        selected = selected_marks(self.photos, (item.identity for item in items), modifiers, rectangle=True)
+        self.window.project_state.select_photo_points(selected)
         self.refresh_scene()
 
     def escape(self):
@@ -112,9 +118,8 @@ class MeasureViewport:
         if self.page.mark_guide is not None:
             self.page.selection_view.choose_mark_guide(None)
             return
-        self.photos.clear()
-        self.page.browser.tree.setCurrentItem(None)
-        self.page.browser.tree.clearSelection()
+        self.window.project_state.select_photo_points(())
+        self.page.browser.clear_catalogue_choice()
         self.refresh_scene()
 
     def survey_poses(self):

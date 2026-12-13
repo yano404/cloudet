@@ -23,11 +23,11 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.data.observation_ownership import observation_owner
+from cloudet.gui.common.catalogue_selection import CatalogueTreeSelection, CATALOGUE_TYPES, catalogue_row_key
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.common.scan_row import set_scan_dot
-from cloudet.gui.common.tree_updates import (
-    append_tree_row, clear_tree, current_tree_key, rebuild_tree, reveal_tree_key,
-)
+from cloudet.gui.common.tree_updates import append_tree_row, clear_tree, rebuild_tree
+from cloudet.gui.project_selection import FaceInputKey, FaceKey, PhotoPointKey
 from cloudet.gui.register.objects_ops import proposal_flag, proposal_text
 from cloudet.gui.register.object_scene import link_counts
 from cloudet.gui.register.object_scene_actions import ObjectSceneActions
@@ -127,6 +127,8 @@ class ObjectsTab:
         self._completion = None
         self.items: dict = {}  # data tuple -> item (tests find rows)
         self.photo_rows = {}
+        self.tree_selection = CatalogueTreeSelection(window.project_state, t, self._selection_row,
+                                                     key_types=CATALOGUE_TYPES)
         self.scene_actions = ObjectSceneActions(self)
         t.setContextMenuPolicy(Qt.CustomContextMenu)
         t.customContextMenuRequested.connect(self.scene_actions.browser_context)
@@ -142,14 +144,23 @@ class ObjectsTab:
                                    "No name rules yet: Name rules… first.")
 
     def _selection_changed(self):
-        return self.window.guard(lambda: self._adopt_tree_selection(focus=True))
+        def adopt():
+            if self.tree_selection.take_from_view():
+                self.scene_actions.disarm_pairing()
+                self.present_catalogue_selection(focus=True)
+        return self.window.guard(adopt)
 
-    def _adopt_tree_selection(self, *, focus=False):
-        rows = self.tree.selectedItems()
-        current = self.tree.currentItem()
-        item = current if current in rows else next(iter(rows), None)
-        names = {key[1] for row in rows if (key := row.data(0, Qt.UserRole)) and key[0] == "photo"}
-        self.scene_actions.browser_selection(names, focus=focus)
+    def _selection_row(self, key):
+        if isinstance(key, PhotoPointKey) and key.name is not None:
+            return self.photo_rows.get(key.name)
+        if isinstance(key, FaceInputKey):
+            key = FaceKey(key.face)
+        return self.items.get(catalogue_row_key(key))
+
+    def present_catalogue_selection(self, *, focus=False, scroll=False):
+        """Present the shared catalogue choice in the tree, scene and card."""
+        item = self.tree_selection.present_rows(scroll=scroll)
+        self.scene_actions.show_selected_photos(focus=focus)
         self.selected(item)
 
     # ---------------------------------------------------------------- reading
@@ -173,7 +184,7 @@ class ObjectsTab:
         if pending is None and self._shown_inputs is not None and all(
                 current is shown for current, shown in zip(inputs, self._shown_inputs)):
             if self.shows_objects():
-                self._adopt_tree_selection()
+                self.present_catalogue_selection()
             return
         request = _ObjectsRead(view.root, view.input_revision, view)
         message = "Reading the objects …" if self._current_completion() is None else "Updating Objects…"
@@ -269,7 +280,7 @@ class ObjectsTab:
         self.objs, self.refs = browser.objects, browser.references
         if browser is previous or (only_objects and self._update_labels(previous, browser)):
             if self.shows_objects():
-                self._adopt_tree_selection()
+                self.present_catalogue_selection()
         else:
             self.fill(browser.tree, browser.summary, browser.reference_error)
 
@@ -287,7 +298,6 @@ class ObjectsTab:
 
     def fill(self, top, summary, reference_error) -> None:
         t = self.tree
-        current_key = current_tree_key(t)
         self.items = {}
         self.photo_rows = {}
         self.levels = {}
@@ -344,14 +354,8 @@ class ObjectsTab:
         reference_notes = reference_error or self.add_references()
         self.summary.setText(reference_notes)
         self.summary.setToolTip(summary.text())
-        with QSignalBlocker(t):
-            if current_key and current_key[0] == "photo":
-                row = self.photo_rows.get(current_key[1])
-                current_key = row.data(0, Qt.UserRole) if row is not None else None
-            reveal_tree_key(t, self.items, tuple(current_key) if current_key is not None else None)
-            self.scene_actions.restore_photo_rows()
         if self.shows_objects():
-            self._adopt_tree_selection()
+            self.present_catalogue_selection()
 
     # ---------------------------------------------------------------- REFERENCE POINTS (the cones)
 
@@ -399,7 +403,6 @@ class ObjectsTab:
 
     def selected(self, item) -> None:
         data = None if item is None else item.data(0, Qt.UserRole)
-        self.window.project_state.select("objects", tuple(data) if data else None)
         if data and data[0] in ("cones", "cone", "cone_obs"):
             try:
                 self.cones.show(data, self.refs)

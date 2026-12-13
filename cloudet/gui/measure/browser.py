@@ -9,13 +9,13 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.data.scan_colours import object_colour
+from cloudet.gui.common.catalogue_selection import CatalogueTreeSelection, MEASURE_TYPES, catalogue_row_key
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.status_marks import test_colour
-from cloudet.gui.common.tree_updates import (
-    append_tree_row, current_tree_key, rebuild_tree, reveal_tree_key,
-)
+from cloudet.gui.common.tree_updates import append_tree_row, rebuild_tree
 from cloudet.gui.measure.inspection_panel import issue_label
 from cloudet.gui.measure.next_pick import FaceNameEditor
+from cloudet.gui.project_selection import FaceInputKey, FaceKey
 from cloudet.measure.inspection import IssueKind
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.source_identity import SourceIdentity
@@ -44,7 +44,7 @@ def displayed_scan_sources(face, acquired):
 class MeasureBrowser(QTabWidget):
     """Present the saved object tree and retain its selection on reload."""
 
-    def __init__(self, settings, colour, selected, source_order):
+    def __init__(self, settings, colour, state, selected, source_order):
         super().__init__()
         self.colour = colour
         self.selected = selected
@@ -59,7 +59,8 @@ class MeasureBrowser(QTabWidget):
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Interactive)
         header.resizeSection(1, self.tree.fontMetrics().horizontalAdvance("✓ 99 scans") + self.tree.indentation())
-        self.tree.currentItemChanged.connect(lambda *_: self.selected(current_tree_key(self.tree)))
+        self.tree_selection = CatalogueTreeSelection(state, self.tree, self._catalogue_item, key_types=MEASURE_TYPES)
+        self.tree.itemSelectionChanged.connect(self._take_catalogue_choice)
         self.notice = QLabel()
         self.notice.setTextFormat(Qt.PlainText)
         self.notice.setWordWrap(True)
@@ -131,7 +132,7 @@ class MeasureBrowser(QTabWidget):
 
     def fill(self, objects):
         """Show objects, unassigned faces and one row per saved source."""
-        selection = current_tree_key(self.tree)
+        previous = self.tree_selection.displayed_key()
         expanded = {key: row.isExpanded() for key, row in self.items.items() if key[0] == "object"}
         with rebuild_tree(self.tree):
             self.items.clear()
@@ -146,12 +147,41 @@ class MeasureBrowser(QTabWidget):
                 for face in scope.faces:
                     self._face(node, face)
                 node.setExpanded(expanded.get(key, True))
-        if reveal_tree_key(self.tree, self.items, selection) is None:
-            self.selected(None)
+        self.tree_selection.present_rows()
+        self.selected(previous)
 
     def choose_face(self, face_id):
         """Select and reveal a face after an edit or a Pick."""
-        reveal_tree_key(self.tree, self.items, ("face", face_id), scroll=True)
+        if ("face", face_id) in self.items:
+            self._set_catalogue_choice((FaceKey(face_id),))
+
+    def clear_catalogue_choice(self):
+        """Clear the face or object selected in Measure."""
+        self._set_catalogue_choice(())
+
+    def show_catalogue_choice(self):
+        """Adopt the selection made in another workspace."""
+        previous = self.tree_selection.displayed_key()
+        self.tree_selection.present_rows()
+        if previous != self.tree_selection.displayed_key():
+            self.selected(previous)
+
+    def _set_catalogue_choice(self, keys):
+        previous = self.tree_selection.displayed_key()
+        self.tree_selection.state.update_selection(MEASURE_TYPES, keys)
+        self.tree_selection.present_rows(scroll=True)
+        self.selected(previous)
+
+    def _take_catalogue_choice(self):
+        previous = self.tree_selection.state.selection.first(MEASURE_TYPES)
+        if self.tree_selection.take_from_view():
+            self.selected(previous)
+
+    def _catalogue_item(self, key):
+        item = self.items.get(catalogue_row_key(key))
+        if item is None and isinstance(key, FaceInputKey):
+            return self.items.get(("face", key.face))
+        return item
 
     def _row(self, key, title, flag="", *, parent=None):
         item = append_tree_row(self.tree, [title, flag], key, parent=parent)

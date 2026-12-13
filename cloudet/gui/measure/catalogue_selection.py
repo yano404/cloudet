@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from cloudet.data.object_faces import Face, Obj
+from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
 from cloudet.measure.source_identity import SourceIdentity
 
 
@@ -29,17 +30,21 @@ class CatalogueSelection:
 
     @classmethod
     def resolve(cls, objects, key, revision):
-        """Resolve a Browser row to the object, face and original source it names."""
-        if not key:
+        """Resolve a shared key against the objects this page is displaying."""
+        try:
+            match key:
+                case ObjectKey(None):
+                    return cls(CatalogueRow.UNASSIGNED, revision)
+                case ObjectKey(identity):
+                    return cls(CatalogueRow.OBJECT, revision, owner=objects.object(identity))
+                case FaceKey(identity):
+                    return cls(CatalogueRow.FACE, revision, objects.owner(identity), objects.face(identity))
+                case FaceInputKey(identity, source):
+                    kind = CatalogueRow.SOURCE if source is not None else CatalogueRow.PHOTOGRAMMETRY
+                    return cls(kind, revision, objects.owner(identity), objects.face(identity), source)
+        except KeyError:
             return None
-        kind = CatalogueRow(key[0])
-        identity = key[1]
-        if kind is CatalogueRow.OBJECT:
-            if identity is None:
-                return cls(CatalogueRow.UNASSIGNED, revision)
-            return cls(kind, revision, owner=objects.object(identity))
-        source = key[2] if kind is CatalogueRow.SOURCE else None
-        return cls(kind, revision, objects.owner(identity), objects.face(identity), source)
+        return None
 
     @property
     def face_id(self):
