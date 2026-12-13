@@ -4,8 +4,7 @@ from functools import partial
 
 from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt
 
-from cloudet.data.files import project_reader
-from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
+from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.selection import selected_marks
@@ -39,7 +38,7 @@ class ObjectSceneActions:
         self._outlines = ()
         self._outline_reads = self.window.job_queue.latest(
             JobPurpose.REQUEST, self._prepare_object_outlines, self._adopt_object_outlines,
-            options=RequestOptions(access=JobAccess.PROJECT_RECORDS, current=self._wants_object_outlines),
+            options=RequestOptions(current=self._wants_object_outlines),
         )
 
     def load(self, browser):
@@ -102,7 +101,7 @@ class ObjectSceneActions:
             self._outline_reads.cancel()
             return
         state = self.window.project_state
-        self._outline_reads.request(state.request("Object outlines", (view.root, scans), version))
+        self._outline_reads.request(state.request("Object outlines", scans, version))
 
     def _wants_object_outlines(self, request):
         return self.tab.shows_objects() and self.window.project_state.accepts(request)
@@ -110,15 +109,12 @@ class ObjectSceneActions:
     def _prepare_object_outlines(self, request):
         state = self.window.project_state
         view = state.view
-        root, scans = request.selection
+        scans = request.selection
         transforms = {scan: view.transforms[scan] for scan in scans if scan in view.transforms}
         planes, cache = view.catalogue.mark_planes, state.mark_guides
 
-        def collect(_job):
-            with project_reader(root):
-                return cache.place_guides(planes, transforms)
-
-        return collect
+        # Saved outline attachments have their own versioned paths.
+        return lambda job: cache.place_guides(planes, transforms, cancelled=job.cancelled)
 
     def _adopt_object_outlines(self, request, worker):
         if worker.error is not None:

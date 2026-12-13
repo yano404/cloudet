@@ -42,7 +42,7 @@ class DisplayGuideInputs:
         inputs = AcquisitionInputs(acquisition_photo_points(records.photo, self.registration),
                                    plane_pair_observations(objects, records.markers, records.matches),
                                    self.settings, {surface.mark.key: surface for surface in surfaces})
-        return objects, inputs, self.outlines.place_guides(planes, self.transforms)
+        return objects, inputs
 
 
 def read_face_guides(root, *, display: DisplayGuideInputs | None = None):
@@ -56,6 +56,9 @@ def read_face_guides(root, *, display: DisplayGuideInputs | None = None):
             outlines = read_mark_guides(root, snapshot.pose.transforms)
         else:
             identity = display.identity
-            objects, inputs, outlines = display.from_open_records()
+            objects, inputs = display.from_open_records()
         keys = {face.id: json_digest(inputs.for_face(face)) for _, face in objects.faces()}
-        return FaceGuides(inputs.photos, outlines, load_face_acquisition(root, identity, listing=True, versions=keys))
+        acquired = load_face_acquisition(root, identity, listing=True, versions=keys)
+    if display is not None:
+        outlines = display.outlines.place_guides(display.catalogue.mark_planes, display.transforms)
+    return FaceGuides(inputs.photos, outlines, acquired)

@@ -1,6 +1,7 @@
 """Read and assign the placed outlines of saved Mark planes."""
 
 from dataclasses import dataclass, replace
+from threading import Lock
 
 import numpy as np
 
@@ -40,21 +41,25 @@ class MarkGuideCache:
 
     def __init__(self):
         self._outlines = {}
+        self._reading = Lock()
 
-    def place_guides(self, planes, transforms):
+    def place_guides(self, planes, transforms, *, cancelled=None):
         """Read a changed outline only when its scan is requested for display."""
         guides = []
         for saved in planes:
+            if cancelled is not None and cancelled():
+                break
             transform = transforms.get(saved.scan)
             if transform is None:
                 continue
             record = saved.record
             key = saved.scan, record.plane_id
             version = record.ply, record.indices
-            cached = self._outlines.get(key)
-            if cached is None or cached[0] != version:
-                cached = version, _local_mark_outline(record)
-                self._outlines[key] = cached
+            with self._reading:
+                cached = self._outlines.get(key)
+                if cached is None or cached[0] != version:
+                    cached = version, _local_mark_outline(record)
+                    self._outlines[key] = cached
             if cached[1] is not None:
                 guides.append(_placed_guide(saved, cached[1], transform))
         return tuple(guides)
