@@ -3,8 +3,9 @@
 from functools import partial
 from time import perf_counter
 
-from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QDialog, QMessageBox
 
+from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
@@ -110,10 +111,43 @@ class PlaneTreeEdits:
 
     def delete_active_selection(self):
         """Delete the active item according to the selection and workspace."""
+        model = self.page.window().project_state.mark
+        view = model.view()
+        if view.focus == "circle":
+            self.confirm_delete_circles(model.open_sid, [(view.active_plane_id, view.circle_index)])
+            return
         ids = self.selected_plane_ids()
         if not ids and self.page.edits.active_plane_id is not None:
             ids = [self.page.edits.active_plane_id]
         self.delete_planes(ids)
+
+    def confirm_delete_circles(self, scan, targets):
+        """Confirm the named markers and reject a change to them while asking."""
+        window = self.page.window()
+        model = window.project_state.mark
+        if model.open_sid != scan or window.job_queue.sequence.busy:
+            return
+        circles = [(plane, index, model.plane(plane, scan).entity("circle", index)) for plane, index in targets]
+        circles = [entry for entry in circles if entry[2] is not None]
+        if not circles:
+            return
+        names = [circle_label(circle) for _, _, circle in circles]
+        prompt = f"Delete {names[0]}?" if len(names) == 1 else f"Delete {len(names)} markers?\n" + ", ".join(names)
+        dialog = QMessageBox(QMessageBox.Question, "Delete marker", prompt,
+                             QMessageBox.Yes | QMessageBox.Cancel, self.page)
+        dialog.button(QMessageBox.Yes).setText("Delete")
+        dialog.setDefaultButton(QMessageBox.Cancel)
+        follow_button_colours(dialog)
+        reply = window.dialogs.run(dialog)
+        dialog.deleteLater()
+        if reply != QMessageBox.Yes or self.page.closed:
+            return
+        if window.project_state.mark is not model or model.open_sid != scan or not all(
+            self.page.edits.get_plane(plane) is not None and model.plane(plane, scan).entity("circle", index) is circle
+            for plane, index, circle in circles
+        ):
+            raise UserError("The selected markers changed. Select them again.")
+        self.delete_circles([(plane, index) for plane, index, _ in circles])
 
     def delete_circles(self, targets: list[tuple[int, int]]):
         """Remove the selected circles and refresh the edit selection."""

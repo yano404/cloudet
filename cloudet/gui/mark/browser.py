@@ -74,6 +74,10 @@ class Browser:
         self.merge_btn.setEnabled(selected >= 2 and has_cloud and self.page.merge_preview.result is not None
                                   and not self.page.window().job_queue.sequence.busy)
         self.delete_btn.setEnabled(active)
+        self.delete_btn.setToolTip(
+            "Delete the selected marker (Backspace)."
+            if self.page.edits.selected_circle is not None else "Delete the selected planes (Backspace)."
+        )
         can_save = self.page.scans.has_dirty_planes() or self.page.sticker_recording.export_pending
         self.save_all_btn.setEnabled(can_save and not self.page.window().files.read_only)
 
@@ -311,9 +315,6 @@ class Browser:
         toolbar.addWidget(self.merge_btn, 0, 2)
         self.delete_btn = QPushButton("Delete")
         self.delete_btn.setObjectName("dangerBtn")
-        self.delete_btn.setToolTip(
-            "Delete the selected planes. Backspace does the same. Double-click a name to rename it."
-        )
         self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.edits.delete_active_selection, workspace="mark"))
         toolbar.addWidget(self.delete_btn, 0, 3)
         layout.addLayout(toolbar)

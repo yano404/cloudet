@@ -262,7 +262,7 @@ def test_face_marker_selects_browser_row(face_with_circle):
     )
 
 
-def test_delete_key_requests_confirmation_for_the_selected_circle(qtbot, face_with_circle, monkeypatch):
+def test_delete_key_confirms_marker(qtbot, face_with_circle, monkeypatch):
     """MK-035"""
     face = face_with_circle
     table = face.face.face_markers
@@ -280,6 +280,34 @@ def test_delete_key_requests_confirmation_for_the_selected_circle(qtbot, face_wi
     QTest.keyClick(table, Qt.Key_Delete)
     wait_for_result(qtbot, lambda: not marker_circles(face))
     assert selections
+
+
+@pytest.mark.parametrize("method", ["button", "Backspace"])
+def test_deleting_marker_keeps_plane(qtbot, face_with_circle, monkeypatch, method):
+    page = face_with_circle
+    tree = page.browser.tree
+    model = page.window().project_state.mark
+    plane_id = page.edits.active_plane_id
+    circle, = marker_circles(page)
+    plane = tree_row(tree, ("plane", plane_id))
+    plane.setExpanded(True)
+    tree.setCurrentItem(plane.child(0))
+    prompts = []
+
+    def confirm(dialog):
+        prompts.append(dialog.text())
+        return QMessageBox.Yes
+
+    monkeypatch.setattr(page.window().dialogs, "run", confirm)
+    if method == "button":
+        page.browser.delete_btn.click()
+    else:
+        tree.setFocus()
+        QTest.keyClick(tree, Qt.Key_Backspace)
+
+    wait_for_result(qtbot, lambda: model.plane(plane_id).entity("circle", circle["circle_index"]) is None)
+    assert len(model.planes()) == 1
+    assert prompts and prompts[0].startswith("Delete ")
 
 
 def test_selecting_a_group_clears_the_face_target(face):

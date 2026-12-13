@@ -11,13 +11,12 @@ import numpy as np
 from PySide6.QtCore import QEvent, QItemSelectionModel, QRectF, QSignalBlocker, QSize, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QContextMenuEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QMenu, QMessageBox, QSizePolicy,
+    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QMenu, QSizePolicy,
     QStyledItemDelegate, QTableWidget, QTableWidgetItem,
 )
 import pyqtgraph as pg
 
 from cloudet.gui.common.jobs import JobPurpose, RequestOptions
-from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.core.circle_feature import FeatureFrame
 from cloudet.data.schema import plane_from_json
 from cloudet.mark.stickers import is_marker_circle
@@ -407,22 +406,9 @@ class PlaneMarkers(QTableWidget):
         if expected_face is not None and face != expected_face:
             return
         indices = {index.data(Qt.UserRole) for index in self.selectionModel().selectedRows(_NAME_COLUMN)}
-        markers = [marker for marker in self.markers if marker.index in indices]
-        if not markers:
-            return
-        prompt = f"Delete {markers[0].name}?" if len(markers) == 1 else (
-            f"Delete {len(markers)} markers?\n" + ", ".join(marker.name for marker in markers)
-        )
-        box = QMessageBox(QMessageBox.Question, "Delete marker", prompt,
-                          QMessageBox.Yes | QMessageBox.Cancel, self)
-        box.button(QMessageBox.Yes).setText("Delete")
-        box.setDefaultButton(QMessageBox.Cancel)
-        follow_button_colours(box)
-        reply = self.page.window().dialogs.run(box)
-        box.deleteLater()
-        if reply == QMessageBox.Yes and self.face == face and not self.page.closed:
-            targets = [(face[1], marker.index) for marker in markers]
-            self.page.window().guard(lambda: self.page.browser.plane_tree.edits.delete_circles(targets), workspace="mark")
+        targets = [(face[1], marker.index) for marker in self.markers if marker.index in indices]
+        edits = self.page.browser.plane_tree.edits
+        self.page.window().guard(lambda: edits.confirm_delete_circles(face[0], targets), workspace="mark")
 
     def _select_circle(self, index):
         if self.face is None:
