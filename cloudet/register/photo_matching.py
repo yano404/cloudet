@@ -30,6 +30,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from dataclasses import dataclass, replace
+
 import numpy as np
 
 from cloudet.data.markers import load_markers
@@ -59,6 +61,7 @@ __all__ = [
     "LLP_POINT_SIGMA_MM",
     "MatchPair",
     "MatchResult",
+    "PhotoMatchOptions",
     "PhotoPoint",
     "PhotoSet",
     "Similarity",
@@ -286,19 +289,21 @@ def _split_previous(previous: MatchResult | None, llp, photo):
     return fixed, kept
 
 
-def match_auto(
-    llp: dict,
-    photo: dict,
-    *,
-    tolerance_mm: float = PHOTO_MATCH_MM,
-    sigma_mm: float = 0.3,
-    fixed_scale: bool = False,
-    previous: MatchResult | None = None,
-    neighbours: int = 7,
-    max_hypotheses: int = 4000,
-    seed: int = 0,
-    near_mm: float | None = None,
-) -> MatchResult:
+@dataclass(frozen=True)
+class PhotoMatchOptions:
+    """Choose the search, scale and distance limits for photogrammetry pairing."""
+
+    tolerance_mm: float = PHOTO_MATCH_MM
+    sigma_mm: float = 0.3
+    fixed_scale: bool = False
+    neighbours: int = 7
+    max_hypotheses: int = 4000
+    seed: int = 0
+    near_mm: float | None = None
+
+
+def match_auto(llp: dict, photo: dict, *, options: PhotoMatchOptions = PhotoMatchOptions(),
+               previous: MatchResult | None = None) -> MatchResult:
     """Match photogrammetry points to LLP stickers by their layout alone.
 
     ``llp``: ``{sticker: xyz}`` in the common frame (mm, see
@@ -320,11 +325,11 @@ def match_auto(
     fixed_idx = [(ia[p.marker], ib[p.photo]) for p in fixed]
     free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in kept if p.marker in ia}
     free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
-    tol_side = float(np.sqrt(2.0) * sigma_mm)
+    tol_side = float(np.sqrt(2.0) * options.sigma_mm)
 
     scored = []
-    for S in _hypotheses(A, B, tol_side, fixed_scale, neighbours, max_hypotheses, seed):
-        hits = _assign(A, B, S, tolerance_mm, free_a, free_b)
+    for S in _hypotheses(A, B, tol_side, options.fixed_scale, options.neighbours, options.max_hypotheses, options.seed):
+        hits = _assign(A, B, S, options.tolerance_mm, free_a, free_b)
         scored.append((len(hits), S, frozenset((a, b) for a, b, _ in hits)))
     if not scored:
         raise ValueError("no layout match found (too few points, or triangles too regular); give 3 pairs by hand")
@@ -333,9 +338,9 @@ def match_auto(
     second = _competing_overlay_size(best_set, scored[1:])
     if best_n < 3:
         raise ValueError(f"no layout match found (best overlay matches {best_n} points); give 3 pairs by hand")
-    S, pairs = _refine(A, B, best_S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
-    res = _result(names_a, names_b, A, B, S, tolerance_mm, pairs, fixed_idx, kept, fixed_scale,
-                  len(pairs) + len(fixed_idx), second, _notes(previous), near_mm)
+    S, pairs = _refine(A, B, best_S, options.tolerance_mm, free_a, free_b, fixed_idx, options.fixed_scale)
+    res = _result(names_a, names_b, A, B, S, options.tolerance_mm, pairs, fixed_idx, kept, options.fixed_scale,
+                  len(pairs) + len(fixed_idx), second, _notes(previous), options.near_mm)
     res.edits = list(previous.edits) if previous else []
     return res
 
@@ -353,16 +358,8 @@ def _competing_overlay_size(best, alternatives):
     return 0
 
 
-def match_from_pairs(
-    llp: dict,
-    photo: dict,
-    pairs,
-    *,
-    tolerance_mm: float = PHOTO_MATCH_MM,
-    fixed_scale: bool = False,
-    previous: MatchResult | None = None,
-    near_mm: float | None = None,
-) -> MatchResult:
+def match_from_pairs(llp: dict, photo: dict, pairs, *, options: PhotoMatchOptions = PhotoMatchOptions(),
+                     previous: MatchResult | None = None) -> MatchResult:
     """Match from ``pairs`` given by hand (``(sticker, point)``, at least 3):
     their similarity, then every other point paired as in :func:`match_auto`.
     The given pairs are ``fixed``."""
@@ -388,12 +385,12 @@ def match_from_pairs(
     # the hand-given pairs replace what the previous matches said about their points and stickers
     kept = [p for p in kept if p.photo not in given_p and p.marker not in given_m]
     fixed_idx = [(ia[m], ib[p]) for m, p in pairs]
-    S = fit_similarity(B[[b for _, b in fixed_idx]], A[[a for a, _ in fixed_idx]], fixed_scale=fixed_scale)
+    S = fit_similarity(B[[b for _, b in fixed_idx]], A[[a for a, _ in fixed_idx]], fixed_scale=options.fixed_scale)
     free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in kept if p.marker in ia}
     free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
-    S, found = _refine(A, B, S, tolerance_mm, free_a, free_b, fixed_idx, fixed_scale)
-    res = _result(names_a, names_b, A, B, S, tolerance_mm, found, fixed_idx, kept, fixed_scale,
-                  len(found) + len(fixed_idx), 0, _notes(previous), near_mm)
+    S, found = _refine(A, B, S, options.tolerance_mm, free_a, free_b, fixed_idx, options.fixed_scale)
+    res = _result(names_a, names_b, A, B, S, options.tolerance_mm, found, fixed_idx, kept, options.fixed_scale,
+                  len(found) + len(fixed_idx), 0, _notes(previous), options.near_mm)
     res.edits = list(previous.edits) if previous else []
     return res
 
@@ -429,12 +426,16 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
             raise ValueError(f"only {len(llp)} registered sticker(s); at least 3 are needed")
         photo = {p.name: np.asarray(p.xyz) for p in points.used()}
         previous = load_matches(root)
-    kw = dict(tolerance_mm=float(params.photogrammetry_match_mm), fixed_scale=bool(params.photogrammetry_fixed_scale),
-              previous=previous, near_mm=near_mm)
+    options = PhotoMatchOptions(
+        tolerance_mm=float(params.photogrammetry_match_mm),
+        fixed_scale=bool(params.photogrammetry_fixed_scale),
+        near_mm=near_mm,
+    )
     if pairs:
-        res = match_from_pairs(llp, photo, pairs, **kw)
-    else:  # triangles' sides: the photogrammetry noise and the stickers' (≈ 0.2 mm per point)
-        res = match_auto(llp, photo, sigma_mm=float(np.hypot(params.photogrammetry_sigma_mm, LLP_POINT_SIGMA_MM)), **kw)
+        res = match_from_pairs(llp, photo, pairs, options=options, previous=previous)
+    else:  # The triangles' sides include the noise of both the photos and the stickers.
+        noise = float(np.hypot(params.photogrammetry_sigma_mm, LLP_POINT_SIGMA_MM))
+        res = match_auto(llp, photo, options=replace(options, sigma_mm=noise), previous=previous)
     if save:
         save_matches(root, res, inputs=record_inputs(root, records))
     return res

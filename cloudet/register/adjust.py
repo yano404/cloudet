@@ -38,8 +38,7 @@ links from a fixed scan.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Mapping, Sequence
+from typing import Sequence
 
 import numpy as np
 
@@ -60,6 +59,7 @@ from cloudet.register.adjustment_diagnostics import (
 )
 from cloudet.register.adjustment_solver import solve_adjustment
 from cloudet.register.adjustment_types import (
+    AdjustOptions,
     AdjustmentCancelled,
     PairEdge,
     PhotoObservations,
@@ -109,32 +109,6 @@ def point_to_plane_information(
     return (J.T @ J) / float(sigma_mm) ** 2
 
 
-@dataclass(frozen=True)
-class AdjustOptions:
-    """Choose the datum, starting values, and weights for the adjustment.
-
-    ``fixed_variance`` keeps the weights of the specified classes and their
-    subclasses unchanged during variance component estimation. The
-    ``initial_weights`` and ``initial_transforms`` can warm-start a solve.
-    A photogrammetry datum requires fixed scale and uses the survey frame
-    in place of a fixed scan. It solves near the exported scan frames and
-    projects poses, markers and covariance back into the survey frame.
-    """
-
-    default_sigma_mm: float | None = None
-    centers: Mapping[str, Sequence[float]] | None = None
-    origin: Sequence[float] | None = None
-    variance_components: bool = False
-    fixed_variance: Sequence[str] = ()
-    photogrammetry_datum: bool = False
-    initial_weights: Mapping[str, float] | None = None
-    initial_transforms: Mapping[str, np.ndarray] | None = None
-    cone_position_shifts: bool = False
-    shift_positions: Sequence[str] | None = None
-    max_iterations: int = 50
-    tol: float = 1e-9
-
-
 def adjust(
     scans: ScanSet,
     markers: MarkerSet | None = None,
@@ -151,21 +125,9 @@ def adjust(
     """
     if cancelled is not None and cancelled():
         raise AdjustmentCancelled
-    problem = prepare_adjustment(
-        scans, markers, edges, default_sigma_mm=options.default_sigma_mm, centers=options.centers, origin=options.origin,
-        variance_components=options.variance_components, fixed_variance=options.fixed_variance,
-        photogrammetry=photogrammetry, photogrammetry_datum=options.photogrammetry_datum,
-        initial_weights=options.initial_weights, initial_transforms=options.initial_transforms,
-        cone_position_shifts=options.cone_position_shifts, shift_positions=options.shift_positions,
-    )
-    cone_shifts = problem.solution.cone_shift_columns
+    problem = prepare_adjustment(scans, markers, edges, photogrammetry=photogrammetry, options=options)
     try:
-        fit = solve_adjustment(
-            problem.observations, problem.solution, problem.class_keys, problem.held_classes,
-            variance_components=options.variance_components, max_iterations=options.max_iterations, tol=options.tol,
-            names=problem.unknown_names, vce_rounds=60 if cone_shifts else 20,
-            vce_tol=1e-6 if cone_shifts else 1e-3, cancelled=cancelled,
-        )
+        fit = solve_adjustment(problem, options, cancelled=cancelled)
     except UndeterminedScans as error:
         position_of = problem.solution.position_of
         unlinked = [scan for scan in problem.scans if position_of[scan] in error.scans]

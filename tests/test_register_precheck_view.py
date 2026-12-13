@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("open3d")
 
 from cloudet.data.settings import load_settings
-from cloudet.register.overlap_faces import FacesFound, OverlapFace, directions
+from cloudet.register.overlap_faces import OverlapFaceOptions, FacesFound, OverlapFace, directions
 from cloudet.register.precheck import OverlapHold, PreCheck, ScanTies, changes, precheck
 from window_actions import wait_for_result
 from adjustment_window_testbed import adjusted, project, qapp, walls
@@ -155,7 +155,12 @@ def test_the_icp_points_found_again_are_the_icp_s_own(project):
         pts, _n, r, n_corr = icp_points(B, A, rec.result.transform, overlap_mm=params.overlap_mm)
         assert (n_corr, len(pts)) == (rec.result.n_correspondences, rec.result.n_inliers)  # as the ICP counted
         assert float(np.sqrt(np.mean(r ** 2))) == pytest.approx(rec.result.rmse_mm, rel=1e-6)
-        found = overlap_faces(B, A, rec.result.transform, overlap_mm=params.overlap_mm)
+        found = overlap_faces(
+            B,
+            A,
+            rec.result.transform,
+            options=OverlapFaceOptions(overlap_mm=params.overlap_mm),
+        )
         assert len(found.labels) == len(found.points) == found.n_overlap and found.faces
         assert (found.labels >= 0).sum() == sum(f.n_points for f in found.faces)
 

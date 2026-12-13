@@ -8,6 +8,7 @@ import sys
 import numpy as np
 import pytest
 from cloudet.register.adjust import adjust
+from cloudet.register.loo import CheckOptions
 from cloudet.data.markers import MarkerSet
 from cloudet.core.se3 import skew
 from photo_network_testbed import photo_observations
@@ -194,7 +195,12 @@ def test_the_exact_check_adjusts_again_without_each_observation(tmp_path):
     assert words.endswith(" (old)") and tip.startswith("OLD") and "quick" in tip
     assert tables.judgement(res["photogrammetry"][p0["name"]])[0] in tables.LEVEL_WORDS.values()
     seen = []
-    res = leave_one_out(root, vc, kinds=("photogrammetry",), progress=lambda m, f: seen.append(f))
+    res = leave_one_out(
+        root,
+        vc,
+        options=CheckOptions(kinds=("photogrammetry",)),
+        progress=lambda m, f: seen.append(f),
+    )
     assert len(res["photogrammetry"]) == 30 and not res["observations"] and seen[-1] == 1.0
     assert leave_one_out(root, vc, cancelled=lambda: True) is None
 
@@ -251,7 +257,7 @@ def test_the_check_saves_nothing_when_the_registration_changes_meanwhile(tmp_pat
             adjust_project(root, HELD)
 
     with pytest.raises(ValueError, match="changed during the check"):
-        leave_one_out(root, HELD, kinds=("photogrammetry",), progress=progress)
+        leave_one_out(root, HELD, options=CheckOptions(kinds=("photogrammetry",)), progress=progress)
     assert not list((root / "registration" / "checks").glob("*.json"))
 
 
@@ -350,9 +356,9 @@ def checked_reference(tmp_path):
 def test_parallel_refits_preserve_results_in_input_order(checked_reference):
     from cloudet.register.loo import leave_one_out
 
-    settings = dict(kinds=("photogrammetry", "cones"), save=False)
-    before = leave_one_out(checked_reference, HELD, **settings)
-    after = leave_one_out(checked_reference, HELD, workers=2, **settings)
+    options = CheckOptions(kinds=("photogrammetry", "cones"), save=False)
+    before = leave_one_out(checked_reference, HELD, options=options)
+    after = leave_one_out(checked_reference, HELD, options=replace(options, workers=2))
     assert before["photogrammetry"] and before["observations"]
     assert json.dumps(after) == json.dumps(before)
 
@@ -362,9 +368,9 @@ def screened_photo_checks(adjusted_with_a_moved_photo_point):
     from cloudet.register.loo import CheckMode, leave_one_out
 
     root, name, _ = adjusted_with_a_moved_photo_point
-    options = dict(kinds=("photogrammetry",), save=False)
-    exact = leave_one_out(root, HELD, **options)
-    screened = leave_one_out(root, HELD, mode=CheckMode.SCREEN, **options)
+    options = CheckOptions(kinds=("photogrammetry",), save=False)
+    exact = leave_one_out(root, HELD, options=options)
+    screened = leave_one_out(root, HELD, options=replace(options, mode=CheckMode.SCREEN))
     return exact["photogrammetry"], screened["photogrammetry"], name
 
 
@@ -385,10 +391,10 @@ def test_screening_uses_the_projects_suspect_threshold(adjusted_with_a_moved_pho
     from cloudet.register import loo
 
     root, name, _ = adjusted_with_a_moved_photo_point
-    options = dict(kinds=("photogrammetry",), save=False)
+    options = CheckOptions(kinds=("photogrammetry",), save=False)
     settings = load_settings(root)
     save_settings(root, replace(settings, rules=replace(settings.rules, suspect_p=0.10)))
-    exact = loo.leave_one_out(root, HELD, **options)
+    exact = loo.leave_one_out(root, HELD, options=options)
     fixed = loo.fixed_weight_tests
 
     def with_probability(adjustment):
@@ -397,7 +403,7 @@ def test_screening_uses_the_projects_suspect_threshold(adjusted_with_a_moved_pho
         return {**tests, key: replace(tests[key], p=0.07)}
 
     monkeypatch.setattr(loo, "fixed_weight_tests", with_probability)
-    screened = loo.leave_one_out(root, HELD, mode=loo.CheckMode.SCREEN, **options)
+    screened = loo.leave_one_out(root, HELD, options=replace(options, mode=loo.CheckMode.SCREEN))
     row = screened["photogrammetry"][name]
     assert row == exact["photogrammetry"][name]
     assert row["p"] < 0.10
@@ -406,14 +412,14 @@ def test_screening_uses_the_projects_suspect_threshold(adjusted_with_a_moved_pho
 def test_screening_preserves_saved_exact_probabilities(checked_reference, monkeypatch):
     from cloudet.register import loo
 
-    options = dict(kinds=("photogrammetry",))
-    exact = loo.leave_one_out(checked_reference, HELD, **options)
+    options = CheckOptions(kinds=("photogrammetry",))
+    exact = loo.leave_one_out(checked_reference, HELD, options=options)
 
     def recalculate(*_args):
         pytest.fail("A saved exact check was recomputed")
 
     monkeypatch.setattr(loo.CheckRefits, "evaluate", recalculate)
-    screened = loo.leave_one_out(checked_reference, HELD, mode=loo.CheckMode.SCREEN, **options)
+    screened = loo.leave_one_out(checked_reference, HELD, options=replace(options, mode=loo.CheckMode.SCREEN))
     assert screened["photogrammetry"] == exact["photogrammetry"]
     assert all(row["exact"] for row in screened["photogrammetry"].values())
 
@@ -435,8 +441,14 @@ def test_cancelling_parallel_refits_leaves_no_record(checked_reference, stop_at)
         done, total = counts[-1]
         return done >= (1 if stop_at == "first result" else total)
 
-    result = leave_one_out(checked_reference, HELD, kinds=("photogrammetry",), workers=2,
-                           completed=completed, cancelled=cancelled, progress=lambda message, _: started.append(message))
+    result = leave_one_out(
+        checked_reference,
+        HELD,
+        options=CheckOptions(kinds=("photogrammetry",), workers=2),
+        completed=completed,
+        cancelled=cancelled,
+        progress=lambda message, _: started.append(message),
+    )
 
     done, total = counts[-1]
     assert total > 1
@@ -454,12 +466,12 @@ def test_parallel_check_works_at_inherited_low_priority(checked_reference):
 import os
 import sys
 from cloudet.data.settings import load_settings
-from cloudet.register.loo import leave_one_out
+from cloudet.register.loo import CheckOptions, leave_one_out
 
 project = sys.argv[1]
 assert os.getpriority(os.PRIO_PROCESS, 0) >= 15
 rows = leave_one_out(project, load_settings(project).registration,
-                     kinds=("photogrammetry",), workers=2, save=False)
+                     options=CheckOptions(kinds=("photogrammetry",), workers=2, save=False))
 assert len(rows["photogrammetry"]) > 1
 """
     inherited = os.getpriority(os.PRIO_PROCESS, 0)

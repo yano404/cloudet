@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from cloudet.core.circle_features import MarkerDotOptions
 from cloudet.core.circle import Circle
 from sticker_testbed import STICKER_RADIUS_MM, sticker_circle, dot_record
 
@@ -106,7 +107,12 @@ def test_narrow_dot_settings_exclude_printed_ring(small_dot_scene):
     from cloudet.core.circle import marker_dot
 
     points, circle = small_dot_scene
-    result = marker_dot(points, circle, up=circle.normal, dot_radius_mm=1.4, ring=(1.4, 2.4))
+    result = marker_dot(
+        points,
+        circle,
+        options=MarkerDotOptions(dot_radius_mm=1.4, ring=(1.4, 2.4)),
+        up=circle.normal,
+    )
     assert result["height_mm"] == pytest.approx(0.2, abs=0.003)
     assert result["params"]["ring"] == [1.4, 2.4]
     assert result["params"]["dot_radius_mm"] == 1.4
@@ -170,7 +176,7 @@ def test_marker_dot_drops_what_is_not_the_face_or_the_dot():
     uv = rng.uniform(-30, 30, (20000, 2))
     a = np.cross(wall_n, [0.0, 1.0, 0.0]); a /= np.linalg.norm(a)
     wall = np.array([5.0, -3.0, 0.0]) + uv[:, :1] * a + uv[:, 1:2] * np.array([0.0, 1.0, 0.0])
-    steep = marker_dot(wall, c, up=c.normal, slab_mm=50.0)
+    steep = marker_dot(wall, c, options=MarkerDotOptions(slab_mm=50.0), up=c.normal)
     assert steep["face_xyz"] is None and steep["reason"] == "face_tilted"
 
 

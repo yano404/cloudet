@@ -33,7 +33,8 @@ from cloudet.core.se3 import transform_rows
 from cloudet.register.overlap_analysis import voxel_key
 from cloudet.data.formats import load_cache
 
-__all__ = ["FacesFound", "LABELS", "OverlapFace", "cached_thinned_cloud", "cell_planes", "directions", "face_hint",
+__all__ = ["FacesFound", "LABELS", "OverlapFace", "OverlapFaceOptions", "cached_thinned_cloud", "cell_planes",
+           "directions", "face_hint",
            "icp_points", "named_faces", "overlap_faces"]
 
 NULL_REL = 1e-12  # information below this share of the largest: a direction not held at all (1σ ∞)
@@ -129,9 +130,19 @@ def cell_planes(pts, cell_mm: float = CELL_MM):
     return keys, c, v[:, :, 0], np.sqrt(np.clip(w[:, 0], 0, None)), cnt
 
 
-def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = OVERLAP_RADIUS_MM, cell_mm: float = CELL_MM,
-                  max_deg: float = FACE_DEG, grow_deg: float = GROW_DEG, plane_deg: float = PLANE_DEG,
-                  cylinder_deg: float = CYLINDER_DEG) -> FacesFound:
+@dataclass(frozen=True)
+class OverlapFaceOptions:
+    """Set the spatial and angular thresholds for classifying overlap surfaces."""
+
+    overlap_mm: float = OVERLAP_RADIUS_MM
+    cell_mm: float = CELL_MM
+    max_deg: float = FACE_DEG
+    grow_deg: float = GROW_DEG
+    plane_deg: float = PLANE_DEG
+    cylinder_deg: float = CYLINDER_DEG
+
+
+def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, options: OverlapFaceOptions = OverlapFaceOptions()) -> FacesFound:
     """The ICP's points of the overlap (the target's frame) and their faces, most points first.
 
     The planar cells (each scan's points of the 10 mm cell alone planar, the two scans' planes within ``max_deg``)
@@ -140,13 +151,13 @@ def overlap_faces(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = OVERLA
     ``plane_deg`` about their mean → a plane; they all lie within ``cylinder_deg`` of one plane (⟂ one axis) → a
     cylinder (its axis and radius fitted to its points: :func:`cloudet.core.cylinder.refine_cylinder_geometric`);
     else a curved surface whose shape is not told."""
-    pts, _n, r, n_corr = icp_points(src_xyz, tgt_xyz, icp_transform, overlap_mm=overlap_mm)
+    pts, _n, r, n_corr = icp_points(src_xyz, tgt_xyz, icp_transform, overlap_mm=options.overlap_mm)
     labels = np.full(len(pts), -1, int)
     rms = float(np.sqrt(np.mean(r ** 2))) * 1e3 if len(r) else None
     if not len(pts):
         return FacesFound([], 0, pts, labels, n_corr, rms)
-    grid = _make_grid(pts, src_xyz, tgt_xyz, icp_transform, cell_mm, max_deg)
-    faces = _separate_shapes(grid, pts, cell_mm, grow_deg, plane_deg, cylinder_deg)
+    grid = _make_grid(pts, src_xyz, tgt_xyz, icp_transform, options.cell_mm, options.max_deg)
+    faces = _separate_shapes(grid, pts, options.cell_mm, options.grow_deg, options.plane_deg, options.cylinder_deg)
     faces.sort(key=lambda part: -part[1].n_points)
     labels_by_cell = np.full(len(grid.keys), -1, int)
     for rank, (members, _face) in enumerate(faces):

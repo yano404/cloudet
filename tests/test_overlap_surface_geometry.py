@@ -5,12 +5,10 @@ import pytest
 
 pytest.importorskip("open3d")
 
-
+from cloudet.register.overlap_faces import OverlapFaceOptions, overlap_faces
 
 @pytest.fixture(scope="module")
 def mixed_surfaces():
-    from cloudet.register.overlap_faces import overlap_faces
-
     rng = np.random.default_rng(3)
     angle = rng.uniform(0, np.pi, 40_000)
     height = rng.uniform(0, 400, 40_000)
@@ -19,7 +17,7 @@ def mixed_surfaces():
     wall = np.c_[np.full(30_000, 1300.0), lateral[:, 0], lateral[:, 1] - 200]
     target = np.vstack([cylinder, wall])
     source = target + rng.normal(scale=0.01, size=target.shape)
-    return overlap_faces(source, target, np.eye(4), overlap_mm=3.0)
+    return overlap_faces(source, target, np.eye(4), options=OverlapFaceOptions(overlap_mm=3.0))
 
 
 def test_a_cylinder_grows_as_one_face(mixed_surfaces):
@@ -51,8 +49,6 @@ def _noisy(A, seed=1):
 @pytest.mark.parametrize("shape", ["fillet", "tangent", "crease"])
 def test_planes_joined_by_a_smooth_turn_are_split_again_not_one_curved_face(shape):
     """One face, one shape: a part grown over smooth turns is split into its planes (and cylinder)."""
-    from cloudet.register.overlap_faces import overlap_faces
-
     rng = np.random.default_rng(1)
     N = 60000
     if shape == "fillet":  # two perpendicular walls joined by an r 80 mm fillet
@@ -74,7 +70,7 @@ def test_planes_joined_by_a_smooth_turn_are_split_again_not_one_curved_face(shap
         A = np.vstack([np.c_[g[:, 0], g[:, 1], np.zeros(N)],
                        np.c_[-g[:, 0] * np.cos(a), g[:, 1], g[:, 0] * np.sin(a)]])
         want = {"plane": 2}
-    found = overlap_faces(_noisy(A), A, np.eye(4), overlap_mm=3.0)
+    found = overlap_faces(_noisy(A), A, np.eye(4), options=OverlapFaceOptions(overlap_mm=3.0))
     big = [f for f in found.faces if f.n_points >= 0.1 * found.n_overlap]
     got = {k: sum(f.kind == k for f in big) for k in ("plane", "cylinder", "curved")}
     assert all(got[k] == v for k, v in want.items()) and got["curved"] == 0, got
@@ -82,15 +78,13 @@ def test_planes_joined_by_a_smooth_turn_are_split_again_not_one_curved_face(shap
 
 def test_each_icp_point_s_label_is_its_own_face():
     """The labels and the faces agree: a cylinder's label is on the cylinder's points, a plane's on the plane's."""
-    from cloudet.register.overlap_faces import overlap_faces
-
     rng = np.random.default_rng(3)
     t = rng.uniform(0, np.pi, 40000)
     cyl = np.c_[1000 + 150 * np.cos(t), rng.uniform(0, 400, 40000), 150 * np.sin(t)]
     g = rng.uniform(0, 400, (30000, 2))
     wall = np.c_[np.full(30000, 1300.0), g[:, 0], g[:, 1] - 200]
     A = np.vstack([cyl, wall])
-    found = overlap_faces(_noisy(A, 3), A, np.eye(4), overlap_mm=3.0)
+    found = overlap_faces(_noisy(A, 3), A, np.eye(4), options=OverlapFaceOptions(overlap_mm=3.0))
     for k, f in enumerate(found.faces[:2]):
         P = found.points[found.labels == k]
         if f.kind == "cylinder":
@@ -109,8 +103,6 @@ def relocated_cylinder_review(tmp_path_factory):
     from cloudet.register.overlap_review import OverlapLook
     from cloudet.core.plyio import write_ply_xyz
     from cloudet.data.scans import Scan, ScanSet, save_scans
-    from cloudet.register.overlap_faces import overlap_faces
-
     rng = np.random.default_rng(5)
     angle = rng.uniform(0, np.pi, 60_000)
     height = rng.uniform(0, 300, 60_000)
@@ -123,7 +115,12 @@ def relocated_cylinder_review(tmp_path_factory):
     write_ply_xyz(root / "ply" / "t.ply", cylinder(120.0))
     write_ply_xyz(root / "ply" / "s.ply", cylinder(120.2))
     save_scans(root, ScanSet([Scan("t", "ply/t.ply", fixed=True), Scan("s", "ply/s.ply")]))
-    found = overlap_faces(cylinder(120.2), cylinder(120.0), np.eye(4), overlap_mm=3.0)
+    found = overlap_faces(
+        cylinder(120.2),
+        cylinder(120.0),
+        np.eye(4),
+        options=OverlapFaceOptions(overlap_mm=3.0),
+    )
     look = OverlapLook("s", "t", np.eye(4), found)
     placement = np.eye(4)
     placement[:3, :3] = Rotation.from_euler("xyz", [20, -35, 50], degrees=True).as_matrix()

@@ -9,7 +9,7 @@ agree at the micrometre level.
 import numpy as np
 import pytest
 
-from cloudet.core.plane import normalize_ransac_backend, robust_fit_plane, run_ransac
+from cloudet.core.plane import PlaneFitOptions, normalize_ransac_backend, robust_fit_plane, run_ransac
 
 try:
     import open3d  # noqa: F401
@@ -77,7 +77,7 @@ def test_backends_agree_after_refit():
         seed_plane, _ = run_ransac(
             pts, threshold=0.1, n_iterations=1000, seed=0, backend=backend
         )
-        fits[backend] = robust_fit_plane(pts, threshold=0.1, init=seed_plane)
+        fits[backend] = robust_fit_plane(pts, options=PlaneFitOptions(threshold=0.1), init=seed_plane)
 
     a, b = fits["seeded_cpu"].plane, fits["open3d"].plane
     assert a.angle_to(b) < 1e-5           # < 10 urad

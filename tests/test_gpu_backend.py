@@ -1,5 +1,7 @@
 """CuPy GPU backend parity and resolution tests."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -11,8 +13,8 @@ from cloudet.core.array_backend import (
     resolve_compute_backend,
 )
 from cloudet.core.neighbors import display_indices, resolve_display_backend, voxel_downsample_indices
-from cloudet.core.residual_maps import residual_uv_map
-from cloudet.core.plane import Plane, robust_fit_plane, run_ransac
+from cloudet.core.residual_maps import ResidualMapOptions, residual_uv_map
+from cloudet.core.plane import PlaneFitOptions, Plane, robust_fit_plane, run_ransac
 
 try:
     import cupy as cp
@@ -63,10 +65,16 @@ def test_robust_fit_plane_cpu_gpu_parity():
     pts, true = _synthetic_plane()
     init = true
     cpu = robust_fit_plane(
-        pts, threshold=0.2, init=init, compute_backend="numpy"
+        pts,
+        options=PlaneFitOptions(threshold=0.2),
+        init=init,
+        compute_backend="numpy",
     )
     gpu = robust_fit_plane(
-        pts, threshold=0.2, init=init, compute_backend="cupy"
+        pts,
+        options=PlaneFitOptions(threshold=0.2),
+        init=init,
+        compute_backend="cupy",
     )
     assert cpu.plane.angle_to(gpu.plane) < 1e-4
     assert cpu.n_inliers == gpu.n_inliers
@@ -76,8 +84,8 @@ def test_robust_fit_plane_cpu_gpu_parity():
 @pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")
 def test_residual_uv_map_cpu_gpu_parity():
     pts, plane = _synthetic_plane(n_pts=60_000)
-    cpu = residual_uv_map(pts, plane, bins=50, compute_backend="numpy")
-    gpu = residual_uv_map(pts, plane, bins=50, compute_backend="cupy")
+    cpu = residual_uv_map(pts, plane, options=ResidualMapOptions(bins=50), compute_backend="numpy")
+    gpu = residual_uv_map(pts, plane, options=ResidualMapOptions(bins=50), compute_backend="cupy")
     filled = cpu["counts"] > 0
     assert np.nanmax(np.abs(cpu["mean"][filled] - gpu["mean"][filled])) < 5 * SIGMA
     assert cpu["n_used"] == gpu["n_used"]
@@ -116,17 +124,15 @@ def test_robust_fit_fit_mask_matches_subset():
     fit_mask[::17] = False
     sub = robust_fit_plane(
         pts[fit_mask],
-        threshold=0.2,
+        options=PlaneFitOptions(threshold=0.2, min_inlier_fraction=0.0),
         init=init,
         compute_backend="numpy",
-        min_inlier_fraction=0.0,
     )
     full = robust_fit_plane(
         pts,
-        threshold=0.2,
+        options=PlaneFitOptions(threshold=0.2, min_inlier_fraction=0.0),
         init=init,
         compute_backend="numpy",
-        min_inlier_fraction=0.0,
         fit_mask=fit_mask,
     )
     assert sub.plane.angle_to(full.plane) < 1e-9
@@ -140,7 +146,10 @@ def test_robust_fit_plane_adaptive_threshold_gpu():
     """Adaptive threshold calls mad_sigma on masked CuPy residuals."""
     pts, init = _synthetic_plane()
     gpu = robust_fit_plane(
-        pts, threshold=None, init=init, compute_backend="cupy"
+        pts,
+        options=PlaneFitOptions(threshold=None),
+        init=init,
+        compute_backend="cupy",
     )
     assert gpu.n_inliers >= 3
     assert np.isfinite(gpu.threshold)
@@ -164,9 +173,9 @@ def test_extract_main_plane_gpu_connectivity():
 def test_robust_fit_subsample_matches_full_on_plane():
     """Large clouds refit on a subsample then score once on the full input."""
     pts, init = _synthetic_plane(n_pts=800_000)
-    kw = dict(threshold=0.2, init=init, min_inlier_fraction=0.0, seed=3)
-    full = robust_fit_plane(pts, max_fit_points=None, compute_backend="numpy", **kw)
-    sub = robust_fit_plane(pts, max_fit_points=120_000, compute_backend="numpy", **kw)
+    options = PlaneFitOptions(threshold=0.2, min_inlier_fraction=0.0, seed=3)
+    full = robust_fit_plane(pts, options=replace(options, max_fit_points=None), init=init, compute_backend="numpy")
+    sub = robust_fit_plane(pts, options=replace(options, max_fit_points=120_000), init=init, compute_backend="numpy")
     assert full.plane.angle_to(sub.plane) < 1e-3
     assert abs(full.n_inliers - sub.n_inliers) / full.n_inliers < 0.02
 

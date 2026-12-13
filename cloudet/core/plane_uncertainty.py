@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from dataclasses import dataclass
+
 import numpy as np
 from cloudet.core.cell_means import cell_means
 from cloudet.core.constants import DEFAULT_SURFACE_SIGMA_MM
@@ -155,27 +157,38 @@ def region_offsets(points: np.ndarray, plane: _FaceGeometry, *, grid: int = 3, m
     return means[:, 0], counts
 
 
-def gap_fit_uncertainty(jc, Q, c2, face_gap_surface_sigma_mm, face_gap_block_mm,
-                        X, use, cu, cv, origin, u, v, pose_origin, n, have_tilt):
+@dataclass(frozen=True, eq=False)
+class GapTiltSupport:
+    """Design and positions of the bins retained in the measured tilt."""
+
+    design: np.ndarray
+    uv_mm: np.ndarray
+    points_mm: np.ndarray
+    normal: np.ndarray
+    pose_origin_mm: np.ndarray
+
+
+def gap_fit_uncertainty(center_jacobian, pose_covariance, coefficient_norm_squared, surface_sigma_mm,
+                        surface_block_mm, *, tilt: GapTiltSupport | None = None):
     """Gap and tilt errors from the relative pose and correlated surface bins."""
-    var = max(float(jc @ Q @ jc), 0.0)
+    variance = max(float(center_jacobian @ pose_covariance @ center_jacobian), 0.0)
+    surface_variance = coefficient_norm_squared * surface_sigma_mm ** 2
     out = {}
-    out["sigma_um"] = float(np.sqrt(var)) * 1e3
-    out["sigma_with_surface_um"] = float(np.sqrt(var + c2 * face_gap_surface_sigma_mm ** 2)) * 1e3
-    if have_tilt:
-        # the fit's 3 × 3 covariance only: L (3 × N) times the bins' gap covariance, never N × N
-        L = np.linalg.pinv(X[use])
-        C = np.c_[cu, cv][use]
-        P3 = origin + C[:, :1] * u + C[:, 1:] * v
-        J = np.c_[np.cross(P3 - pose_origin, n), np.tile(n, (len(P3), 1))]  # gap per bin over the pose (6)
-        LJ = L @ J
-        Cg = LJ @ Q @ LJ.T
-        # each scan's surface error, common within a square of side face_gap_block_mm: sum L's columns per square
-        cell = np.floor(C / face_gap_block_mm).astype(np.int64)
-        _u, ids = np.unique(cell, axis=0, return_inverse=True)
-        W = np.zeros((3, len(_u)))
-        np.add.at(W.T, ids.ravel(), L.T)
-        Cgd = Cg + c2 * face_gap_surface_sigma_mm ** 2 * (W @ W.T)
-        for name, M in (("tilt_sigma_urad", Cg), ("tilt_sigma_with_surface_urad", Cgd)):
-            out[name] = float(np.sqrt(max(np.linalg.eigvalsh(M[1:, 1:]).max(), 0.0))) * 1e6
+    out["sigma_um"] = float(np.sqrt(variance)) * 1e3
+    out["sigma_with_surface_um"] = float(np.sqrt(variance + surface_variance)) * 1e3
+    if tilt is not None:
+        # Apply the linear estimator without forming the full covariance of the bins.
+        estimator = np.linalg.pinv(tilt.design)
+        jacobians = np.c_[np.cross(tilt.points_mm - tilt.pose_origin_mm, tilt.normal),
+                          np.tile(tilt.normal, (len(tilt.points_mm), 1))]
+        pose_estimator = estimator @ jacobians
+        covariance = pose_estimator @ pose_covariance @ pose_estimator.T
+        # Share the surface variance across bins in the same square block.
+        cell = np.floor(tilt.uv_mm / surface_block_mm).astype(np.int64)
+        blocks, ids = np.unique(cell, axis=0, return_inverse=True)
+        block_estimator = np.zeros((3, len(blocks)))
+        np.add.at(block_estimator.T, ids.ravel(), estimator.T)
+        with_surface = covariance + surface_variance * (block_estimator @ block_estimator.T)
+        for name, matrix in (("tilt_sigma_urad", covariance), ("tilt_sigma_with_surface_urad", with_surface)):
+            out[name] = float(np.sqrt(max(np.linalg.eigvalsh(matrix[1:, 1:]).max(), 0.0))) * 1e6
     return out

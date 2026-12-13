@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 from typing import Callable
@@ -24,6 +25,7 @@ __all__ = [
     "leave_one_out",
     "load_leave_one_out",
     "CheckMode",
+    "CheckOptions",
 ]
 
 _REFIT_BELOW_P = 0.05  # Always refit this fixed-weight tail, even with narrower display thresholds.
@@ -44,12 +46,21 @@ class CheckMode(Enum):
 # estimated again (an outlier inflates its kind's variance factor and so hides itself: without it, the
 # factor is the others'), and compares the observation with that prediction.
 
+@dataclass(frozen=True)
+class CheckOptions:
+    """Select observation classes, the refit policy and how the result is saved."""
+
+    kinds: tuple[str, ...] = ("photogrammetry", "cones", "stickers", "edges")
+    save: bool = True
+    workers: int = 1
+    mode: CheckMode = CheckMode.EXACT
+
+
 def leave_one_out(root: str | Path, params: RegistrationParams, *,
-                  kinds=("photogrammetry", "cones", "stickers", "edges"),
+                  options: CheckOptions = CheckOptions(), name: str = ACTIVE_SOLUTION,
                   progress: Callable[[str, float], None] | None = None,
-                  cancelled: Callable[[], bool] | None = None, save: bool = True, name: str = ACTIVE_SOLUTION,
-                  workers: int = 1, completed: Callable[[int, int], None] | None = None,
-                  mode: CheckMode = CheckMode.EXACT) -> dict | None:
+                  cancelled: Callable[[], bool] | None = None,
+                  completed: Callable[[int, int], None] | None = None) -> dict | None:
     """Test a saved solution against its other observations.
 
     Screen mode preserves fixed-weight tests above the refit threshold. Exact
@@ -68,28 +79,28 @@ def leave_one_out(root: str | Path, params: RegistrationParams, *,
         used, inp = inputs_in_use(root, params, name)
         rules = load_settings(root).rules
     adjustment_id = doc.get("adjustment_id")
-    check_path = leave_one_out_path(root, adjustment_id) if save else None
+    check_path = leave_one_out_path(root, adjustment_id) if options.save else None
     snapshot = InputSnapshot(root, records)
     if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
     snapshot.require(provenance, observations=doc.get("observation_versions"))
     cutoff = max(_REFIT_BELOW_P, rules.suspect_p, rules.strong_p)
-    previous = check_for_adjustment(root, adjustment_id) if mode is CheckMode.SCREEN else None
+    previous = check_for_adjustment(root, adjustment_id) if options.mode is CheckMode.SCREEN else None
     try:
-        out = _test_observations(inp, used, doc, kinds, progress, cancelled, workers, completed,
-                                 mode, cutoff, previous)
+        out = _test_observations(inp, used, doc, options, cutoff, previous,
+                                 progress=progress, cancelled=cancelled, completed=completed)
     except AdjustmentCancelled:
         return None
     if cancelled():
         return None
-    if save:
+    if options.save:
         with project_writer(root):
             if (load_registration(root, name) or {}).get("adjustment_id") != out["adjustment_id"]:
                 raise ValueError("the registration changed during the check: its result is not saved")
             snapshot.require_current()
             if cancelled():
                 return None
-            if mode is CheckMode.SCREEN:
+            if options.mode is CheckMode.SCREEN:
                 _carry_exact_rows(out, check_for_adjustment(root, adjustment_id))
             store_payload(check_path, CHECK, out, root=root, inputs=record_inputs(root, records))
     return out
@@ -99,18 +110,17 @@ def _nothing_cancelled():
     return False
 
 
-def _test_observations(inputs, used, document, kinds, progress, cancelled, workers, completed,
-                       mode, cutoff, previous):
+def _test_observations(inputs, used, document, options, cutoff, previous, *, progress, cancelled, completed):
     full = inputs.adjust(used, cancelled=cancelled)
-    omissions = tuple(testable_observations(inputs, full, kinds))
-    selected, retained = _check_plan(full, omissions, mode, cutoff, previous)
+    omissions = tuple(testable_observations(inputs, full, options.kinds))
+    selected, retained = _check_plan(full, omissions, options.mode, cutoff, previous)
     refits = CheckRefits.from_adjustment(inputs, used, full)
 
     def started(index, omission):
         if progress is not None:
             progress(f"{omission.label} left out", index / len(selected))
 
-    results = refit_observations(refits, selected, workers=workers, cancelled=cancelled,
+    results = refit_observations(refits, selected, workers=options.workers, cancelled=cancelled,
                                 started=started, completed=completed or _ignore_progress)
     checks = {**retained, **dict(zip(selected, results))}
     output = {"version": CHECK.version, "adjustment_id": document.get("adjustment_id"),

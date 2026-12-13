@@ -239,7 +239,7 @@ def _faces_for(root, inp, params, face_cache, clouds, cancelled=None):
     """pair -> (FacesFound | None, why none) for each overlap used: its faces from the ICP's thinned clouds
     (cached ones only). An explanation only: nothing here stops the Pre-check (a failure is said)."""
     # Load fitted overlap geometry only when a Pre-check needs particular faces.
-    from cloudet.register.overlap_faces import cached_thinned_cloud, overlap_faces
+    from cloudet.register.overlap_faces import OverlapFaceOptions, cached_thinned_cloud, overlap_faces
 
     by_id = {s.id: s for s in inp.scans.scans}
     out = {}
@@ -260,8 +260,10 @@ def _faces_for(root, inp, params, face_cache, clouds, cancelled=None):
             out[(e.source, e.target)] = (None, why)
             continue
         try:
-            found = overlap_faces(clouds[e.source][0], clouds[e.target][0], e.transform,
-                                  overlap_mm=float(params.overlap_mm))
+            found = overlap_faces(
+                clouds[e.source][0], clouds[e.target][0], e.transform,
+                options=OverlapFaceOptions(overlap_mm=float(params.overlap_mm)),
+            )
         except Exception as err:  # noqa: BLE001 - said on the overlap's row, never stops the Pre-check
             out[(e.source, e.target)] = (None, f"faces could not be found ({type(err).__name__}: {err})")
             continue

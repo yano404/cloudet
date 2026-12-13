@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from cloudet.core.residual_maps import residual_uv_map
+from cloudet.core.residual_maps import ResidualMapFrame, ResidualMapOptions, residual_uv_map
 from cloudet.core.se3 import transform_rows
 from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.object_storage import load_objects
@@ -74,9 +74,12 @@ class FaceSamples:
         """Bin signed distances in the same local coordinates as the saved fit."""
         points = tuple((self.scans or self.photos).values())
         chart = self.fitted.chart
-        grid = residual_uv_map(np.concatenate(points), self.fitted.plane,
-                               bin_size_mm=RESIDUAL_CELL_MM,
-                               u_axis=chart.axes[:, 0], v_axis=chart.axes[:, 1], center=chart.origin)
+        grid = residual_uv_map(
+            np.concatenate(points),
+            self.fitted.plane,
+            options=ResidualMapOptions(bin_size_mm=RESIDUAL_CELL_MM),
+            frame=ResidualMapFrame(u_axis=chart.axes[:, 0], v_axis=chart.axes[:, 1], center=chart.origin),
+        )
         mean = grid["mean"] if self.scans else np.full_like(grid["mean"], np.nan)
         return ResidualField(mean, grid["u_edges"], grid["v_edges"], grid["r"])
 

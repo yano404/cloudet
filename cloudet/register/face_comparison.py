@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from cloudet.core.surface_sections import bin_spread
 from cloudet.register.constants import FEW_BINS
-from cloudet.core.plane_uncertainty import gap_fit_uncertainty
+from cloudet.core.plane_uncertainty import GapTiltSupport, gap_fit_uncertainty
 from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
 from cloudet.register.face_descriptions import words
 from cloudet.register.gap_uncertainty import MedianGapSampler, median_reference_weights
@@ -85,8 +85,12 @@ def gap_summary(d: np.ndarray, grid: GapGrid, uncertainty: GapUncertainty, *,
     if (pose := uncertainty.pose) is not None:
         jc = np.r_[np.cross(centre - pose.origin, n), n]
         Q = _combination(pose, coeffs)
-        out.update(gap_fit_uncertainty(jc, Q, c2, uncertainty.surface_sigma_mm, uncertainty.block_mm,
-                                      X, use, cu, cv, origin, u, v, pose.origin, n, "tilt_urad" in out))
+        tilt = None
+        if "tilt_urad" in out:
+            uv = np.c_[cu, cv][use]
+            points = origin + uv[:, :1] * u + uv[:, 1:] * v
+            tilt = GapTiltSupport(X[use], uv, points, n, pose.origin)
+        out.update(gap_fit_uncertainty(jc, Q, c2, uncertainty.surface_sigma_mm, uncertainty.block_mm, tilt=tilt))
         if median_sigma_mm is not None:
             out["sigma_um"] = median_sigma_mm * 1e3
             out["sigma_with_surface_um"] = float(np.hypot(median_sigma_mm, np.sqrt(c2) * uncertainty.surface_sigma_mm)) * 1e3

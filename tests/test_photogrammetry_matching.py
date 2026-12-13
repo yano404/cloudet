@@ -8,7 +8,7 @@ from cloudet.data.input_versions import input_versions
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.photo_matches import load_matches, matches_path, save_matches
 from cloudet.data.solutions import check_solution, record_solution
-from cloudet.register.photo_matching import llp_sticker_points, match_auto, match_from_pairs
+from cloudet.register.photo_matching import PhotoMatchOptions, llp_sticker_points, match_auto, match_from_pairs
 from cloudet.core.se3 import so3_exp
 from cloudet.data.markers import MarkerSet
 from dataclasses import replace
@@ -68,7 +68,7 @@ def test_stickers_are_matched_by_their_layout_alone(scale, fixed_scale):
     photo, truth = _photo_of(rng, llp, scale=scale)
     stickers = _llp_dict(llp, rng)
     extra_llp = {f"X{k}": p for k, p in enumerate(rng.uniform(llp.min(0), llp.max(0), (30, 3)))}
-    res = match_auto({**stickers, **extra_llp}, photo, fixed_scale=fixed_scale)
+    res = match_auto({**stickers, **extra_llp}, photo, options=PhotoMatchOptions(fixed_scale=fixed_scale))
     got = {p.photo: p.marker for p in res.pairs}
     assert got == {k: v for k, v in truth.items() if v in stickers}
     assert res.similarity.scale == pytest.approx(1 / scale, rel=1e-4) if not fixed_scale else res.similarity.scale == 1.0

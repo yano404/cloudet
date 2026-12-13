@@ -9,7 +9,7 @@ from cloudet.core.se3 import pose_in_shifted_frames, transform_point
 from cloudet.data.markers import DEFAULT_CLASS, STICKER_CLASS
 from cloudet.data.scans import ScanSet
 from cloudet.register import adjustment_observations as obs_mod
-from cloudet.register.adjustment_types import UndeterminedScans
+from cloudet.register.adjustment_types import AdjustOptions, UndeterminedScans
 from cloudet.register.observation_linearization import ObservationKind, SolverState, class_order
 
 
@@ -29,42 +29,42 @@ class AdjustmentProblem:
     size_without_cone_shifts: int
 
 
-def prepare_adjustment(scans, markers, edges, *, default_sigma_mm, centers, origin,
-                       variance_components, fixed_variance, photogrammetry, photogrammetry_datum,
-                       initial_weights, initial_transforms, cone_position_shifts, shift_positions) -> AdjustmentProblem:
+def prepare_adjustment(scans, markers, edges, *, photogrammetry, options: AdjustOptions) -> AdjustmentProblem:
     """Assemble the enabled scans, their observations and their initial unknowns."""
-    enabled, known, fixed = _datum_scans(scans, photogrammetry_datum)
+    enabled, known, fixed = _datum_scans(scans, options.photogrammetry_datum)
     position_of = scans.position_representatives()
     poses = list(dict.fromkeys(position_of.values()))
     fixed_poses = list(dict.fromkeys(position_of[s] for s in fixed))
     between_positions = [edge for edge in edges
                          if position_of.get(edge.source, edge.source) != position_of.get(edge.target, edge.target)]
     observations = obs_mod.build(known, set(enabled), markers=markers, edges=between_positions,
-                                 photogrammetry=photogrammetry, default_sigma_mm=default_sigma_mm,
-                                 photogrammetry_datum=photogrammetry_datum)
+                                 photogrammetry=photogrammetry, default_sigma_mm=options.default_sigma_mm,
+                                 photogrammetry_datum=options.photogrammetry_datum)
     sighted = [sighting for observation in observations for sighting in observation.sightings()]
     class_keys = class_order(kind for observation in observations for kind, _, _ in observation.classes())
     parents = {child: parent for observation in observations for child, parent in observation.parents().items()}
-    hops = _linked(enabled, fixed_poses, sighted, observations, photogrammetry_datum, position_of)
+    hops = _linked(enabled, fixed_poses, sighted, observations, options.photogrammetry_datum, position_of)
 
-    centers_xyz = _centers(enabled, sighted, centers)
-    if origin is None:
+    centers_xyz = _centers(enabled, sighted, options.centers)
+    if options.origin is None:
         known_centers = [center for center in centers_xyz.values() if center is not None]
         origin = np.mean(known_centers, axis=0) if known_centers else np.zeros(3)
     else:
-        origin = np.asarray(origin, dtype=np.float64)
+        origin = np.asarray(options.origin, dtype=np.float64)
     free, pose_col, marker_names, marker_col, size, extra_names = _unknowns(poses, fixed_poses, sighted, observations, origin)
     scan_col = {s: pose_col[p] for s, p in position_of.items() if p in pose_col}
     transforms, marker_points = _start(enabled, free, marker_names, sighted, origin,
-                                       None if photogrammetry_datum else initial_transforms, position_of)
+                                       None if options.photogrammetry_datum else options.initial_transforms, position_of)
 
     shift_columns = {}
-    if cone_position_shifts:
-        eligible = set(shift_positions) if shift_positions is not None else _cone_shift_positions(observations, position_of)
+    if options.cone_position_shifts:
+        eligible = set(options.shift_positions) if options.shift_positions is not None else _cone_shift_positions(observations, position_of)
         shift_columns = {p: size + 3 * i for i, p in enumerate(p for p in poses if p in eligible)}
         extra_names += [f"{p} cone shift {axis}" for p in shift_columns for axis in "xyz"]
 
-    scales, held = _class_weights(class_keys, parents, fixed_variance, initial_weights, variance_components)
+    scales, held = _class_weights(
+        class_keys, parents, options.fixed_variance, options.initial_weights, options.variance_components,
+    )
     solution = SolverState(origin, transforms, marker_points, scan_col, marker_col, scales,
                                 size + 3 * len(shift_columns), position_of=position_of,
                                 cone_shift_columns=shift_columns,

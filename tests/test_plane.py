@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.plane import (
+    PlaneFitOptions,
     Plane,
     fit_plane_lsq,
     fit_plane_lsq_device,
@@ -105,7 +106,7 @@ def test_robust_fit_symmetric_outliers():
     outliers = center + out_uv[:, :1] * u + out_uv[:, 1:] * v + out_h[:, None] * normal
     all_pts = np.vstack([pts, outliers])
 
-    fit = robust_fit_plane(all_pts, threshold=0.1)
+    fit = robust_fit_plane(all_pts, options=PlaneFitOptions(threshold=0.1))
     assert fit.converged
     assert fit.plane.angle_to(true_plane) < 5e-5
     assert abs(fit.plane.d - true_plane.d) < 2e-3
@@ -122,7 +123,7 @@ def test_robust_fit_asymmetric_outliers():
     naive = fit_plane_lsq(all_pts)
     assert abs(naive.d - true_plane.d) > 0.02  # visibly biased
 
-    fit = robust_fit_plane(all_pts, threshold=0.1)
+    fit = robust_fit_plane(all_pts, options=PlaneFitOptions(threshold=0.1))
     assert abs(fit.plane.d - true_plane.d) < 3e-3
     assert fit.plane.angle_to(true_plane) < 1e-4
 
@@ -131,7 +132,7 @@ def test_robust_fit_adaptive_threshold():
     rng = np.random.default_rng(6)
     pts, true_plane = make_plane_points(rng, n=100_000)
     ghost, _ = make_plane_points(rng, n=15_000, offset=250.0 + 0.5)
-    fit = robust_fit_plane(np.vstack([pts, ghost]), threshold=None, sigma_factor=3.0)
+    fit = robust_fit_plane(np.vstack([pts, ghost]), options=PlaneFitOptions(threshold=None, sigma_factor=3.0))
     assert abs(fit.plane.d - true_plane.d) < 3e-3
     # adaptive threshold should settle near 3 sigma
     assert fit.threshold == pytest.approx(3 * SIGMA, rel=0.25)
@@ -162,7 +163,7 @@ def test_ransac_finds_the_dominant_plane(cloud_with_a_dominant_plane):
 
 def test_refit_recovers_the_dominant_plane_offset(cloud_with_a_dominant_plane):
     cloud, true_plane, plane, _ = cloud_with_a_dominant_plane
-    fit = robust_fit_plane(cloud, threshold=0.1, init=plane)
+    fit = robust_fit_plane(cloud, options=PlaneFitOptions(threshold=0.1), init=plane)
     assert abs(fit.plane.d - true_plane.d) < 3e-3
 
 

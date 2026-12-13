@@ -38,7 +38,7 @@ import numpy as np
 from cloudet.core.se3 import transform_rows
 from cloudet.core.pose_uncertainty import PoseCovariance, gap_pose_variance, scan_block
 
-__all__ = ["OverlapCell", "OverlapResult", "check_overlap", "check_overlap_points", "local_planes",
+__all__ = ["OverlapCell", "OverlapCheckOptions", "OverlapResult", "check_overlap", "check_overlap_points", "local_planes",
            "voxel_key", "write_overlap"]
 
 
@@ -123,11 +123,23 @@ def local_planes(pts: np.ndarray, local_mm: float, min_points: int, max_rms_mm: 
     return keys, c, normal, planar
 
 
+@dataclass(frozen=True)
+class OverlapCheckOptions:
+    """Choose the sample support and surface error for the overlap check."""
+
+    block_mm: float = 100.0
+    overlap_mm: float = 3.0
+    local_mm: float = 10.0
+    min_points: int = 50
+    min_local_points: int = 20
+    max_rms_mm: float = 0.3
+    max_angle_deg: float = 10.0
+    min_local_planes: int = 5
+    face_gap_surface_sigma_mm: float = 0.05
+
+
 def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, pose: PoseCovariance, *,
-                         block_mm: float = 100.0, overlap_mm: float = 3.0, local_mm: float = 10.0,
-                         min_points: int = 50, min_local_points: int = 20, max_rms_mm: float = 0.3,
-                         max_angle_deg: float = 10.0, min_local_planes: int = 5,
-                         face_gap_surface_sigma_mm: float = 0.05) -> OverlapResult:
+                         options: OverlapCheckOptions = OverlapCheckOptions()) -> OverlapResult:
     """Group signed point-to-plane gaps in the registered frame and estimate their uncertainty.
 
     Require planar patches with agreeing normals in both scans. Reject blocks
@@ -136,24 +148,24 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
     pts_a = np.asarray(pts_a, dtype=np.float64)
     pts_b = np.asarray(pts_b, dtype=np.float64)
     reference_rows, d, nrm, foot = _planar_overlap_samples(
-        pts_a, pts_b, local_mm, min_local_points, max_rms_mm, max_angle_deg, overlap_mm)
+        pts_a, pts_b, options.local_mm, options.min_local_points, options.max_rms_mm, options.max_angle_deg, options.overlap_mm)
     cells = []
     if len(foot):
-        ck = voxel_key(np.floor(foot / block_mm).astype(np.int64))
+        ck = voxel_key(np.floor(foot / options.block_mm).astype(np.int64))
         order = np.argsort(ck, kind="stable")
         ks = ck[order]
         starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
-        cos_max = np.cos(np.radians(max_angle_deg))
+        cos_max = np.cos(np.radians(options.max_angle_deg))
         for s0, s1 in zip(starts, np.r_[starts[1:], len(ks)]):
             idx = order[s0:s1]
-            if len(idx) < min_points:
+            if len(idx) < options.min_points:
                 continue
             M = nrm[idx].T @ nrm[idx]
             n_cell = np.linalg.eigh(M)[1][:, -1]
             n_cell = n_cell * np.sign(n_cell[np.argmax(np.abs(n_cell))])
             dots = nrm[idx] @ n_cell
             keep = np.abs(dots) >= cos_max
-            if keep.sum() < min_points:
+            if keep.sum() < options.min_points:
                 continue
             dd = d[idx][keep] * np.sign(dots[keep])
             med = float(np.median(dd))
@@ -161,15 +173,15 @@ def check_overlap_points(a: str, b: str, pts_a: np.ndarray, pts_b: np.ndarray, p
             centre = foot[idx][keep].mean(axis=0)
             var = gap_pose_variance(centre, centre, n_cell, pose, b, a)
             n_a = int(np.unique(reference_rows[idx][keep]).size)  # A's local planes used
-            if n_a < min_local_planes:
+            if n_a < options.min_local_planes:
                 continue
             cells.append(OverlapCell(tuple(map(float, centre)), tuple(map(float, n_cell)), n_a, int(keep.sum()),
                                      med * 1e3, spread * 1e3, float(np.sqrt(var)) * 1e3,
-                                     float(np.sqrt(var + 2 * face_gap_surface_sigma_mm ** 2)) * 1e3))
-    params = {"block_mm": block_mm, "overlap_mm": overlap_mm, "local_mm": local_mm, "min_points": min_points,
-              "max_rms_mm": max_rms_mm, "max_angle_deg": max_angle_deg, "min_local_planes": min_local_planes,
-              "face_gap_surface_sigma_mm": face_gap_surface_sigma_mm}
-    return OverlapResult(a, b, cells, _summary(cells, pose, a, b, face_gap_surface_sigma_mm), params)
+                                     float(np.sqrt(var + 2 * options.face_gap_surface_sigma_mm ** 2)) * 1e3))
+    params = {"block_mm": options.block_mm, "overlap_mm": options.overlap_mm, "local_mm": options.local_mm, "min_points": options.min_points,
+              "max_rms_mm": options.max_rms_mm, "max_angle_deg": options.max_angle_deg, "min_local_planes": options.min_local_planes,
+              "face_gap_surface_sigma_mm": options.face_gap_surface_sigma_mm}
+    return OverlapResult(a, b, cells, _summary(cells, pose, a, b, options.face_gap_surface_sigma_mm), params)
 
 
 def _planar_overlap_samples(reference, moving, cell_mm, min_points, max_rms_mm, max_angle_deg, band_mm):
@@ -282,7 +294,7 @@ def check_overlap(root: str | Path, a: str, b: str, *, params=None, clouds: dict
     kw.setdefault("block_mm", float(params.face_gap_block_mm))
     kw.setdefault("overlap_mm", float(params.overlap_mm))
     kw.setdefault("face_gap_surface_sigma_mm", float(params.face_gap_surface_sigma_mm))
-    return check_overlap_points(a, b, clouds[a], clouds[b], pose, **kw)
+    return check_overlap_points(a, b, clouds[a], clouds[b], pose, options=OverlapCheckOptions(**kw))
 
 
 _OVERLAP_COLUMNS = ("x_mm", "y_mm", "z_mm", "nx", "ny", "nz", "n_a", "n_b", "median_um", "spread_um",

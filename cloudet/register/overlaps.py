@@ -30,7 +30,7 @@ from cloudet.data.files import (
     write_atomic,
     write_npy_atomic,
 )
-from cloudet.register.icp import IcpResult, pair_icp
+from cloudet.register.icp import IcpOptions, IcpResult, pair_icp
 from cloudet.register.overlap_cache import reusable_edges, same_cloud, scan_cloud_identity
 from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path
 
@@ -390,11 +390,12 @@ def _compute_pair(source, target, source_points, target_points, params):
     if overlap >= params.min_overlap_points:
         try:
             result = pair_icp(
-                source_points,
-                target_points,
-                max_distance_mm=params.overlap_mm,
-                icp_block_mm=params.icp_block_mm,
-                max_iterations=params.max_iterations,
+                source_points, target_points,
+                options=IcpOptions(
+                    max_distance_mm=params.overlap_mm,
+                    icp_block_mm=params.icp_block_mm,
+                    max_iterations=params.max_iterations,
+                ),
             )
         except ValueError as error:
             return EdgeRecord(source, target, "failed", overlap, str(error))

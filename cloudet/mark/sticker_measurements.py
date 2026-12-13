@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 import numpy as np
+from cloudet.core.circle_features import MarkerDotOptions
 from cloudet.data.marker_types import marker_point
 from cloudet.mark.constants import FEW_DOT_POINTS, RIM_MAX_MOVE_MM, SPARSE_LINES_MM
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
@@ -329,14 +330,13 @@ def rim_check_warnings(c: Mapping, *, centre_warning_mm: float = DETECT_DISAGREE
     return out
 
 
-def measure_marker_point(c: Mapping, plane_points: np.ndarray, **settings) -> dict:
+def measure_marker_point(c: Mapping, plane_points: np.ndarray, options: MarkerDotOptions = MarkerDotOptions()) -> dict:
     """The ``dot`` record of a saved circle measured on its plane's points.
 
     The circle's fit is kept as it is; the local face's normal is turned to
-    the side of :func:`height_normal`. ``settings`` go to
-    :func:`cloudet.core.circle.marker_dot` (``ring``, ``dot_radius_mm``, …).
+    the side of :func:`height_normal`. Options control sampling around the dot.
     """
-    return marker_dot(plane_points, circle_from_json(dict(c)), up=np.asarray(height_normal(c)), **settings)
+    return marker_dot(plane_points, circle_from_json(dict(c)), up=np.asarray(height_normal(c)), options=options)
 
 
 def height_normal(c: Mapping) -> tuple[float, float, float]:

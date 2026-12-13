@@ -5,17 +5,31 @@ from __future__ import annotations
 import numpy as np
 from cloudet.core.se3 import twist_retract
 from cloudet.register.adjustment_diagnostics import (ClassStats)
-from cloudet.register.adjustment_types import AdjustmentCancelled, UndeterminedScans
+from cloudet.register.adjustment_problem import AdjustmentProblem
+from cloudet.register.adjustment_types import AdjustOptions, AdjustmentCancelled, UndeterminedScans
 
 
 _SINGULAR_REL = 1e-12
 
 
-def solve_adjustment(observations, sol, class_keys, held, *, variance_components, max_iterations, tol, names,
-           vce_rounds=20, vce_tol=1e-3, cancelled=None):
-    """Gauss–Newton to convergence; with ``variance_components`` the classes' weights are re-estimated
-    (except the ``held`` ones) and solved again, up to 20 rounds. Moves ``sol``'s poses and markers.
-    Returns (iterations, converged, each class's statistics, the inverse normal matrix and the VCE outcome)."""
+# Additional VCE rounds and tighter tolerance when cone shifts are estimated.
+_CONE_SHIFT_VCE_ROUNDS = 60
+_CONE_SHIFT_VCE_TOL = 1e-6
+# VCE rounds and tolerance for a solve with fixed cone positions.
+_VCE_ROUNDS = 20
+_VCE_TOL = 1e-3
+
+
+def solve_adjustment(problem: AdjustmentProblem, options: AdjustOptions, *, cancelled=None):
+    """Refine the prepared poses, then report convergence, weights and covariance."""
+    sol = problem.solution
+    observations = problem.observations
+    class_keys = problem.class_keys
+    names = problem.unknown_names
+    held = problem.held_classes
+    shifts = bool(sol.cone_shift_columns)
+    vce_rounds = _CONE_SHIFT_VCE_ROUNDS if shifts else _VCE_ROUNDS
+    vce_tol = _CONE_SHIFT_VCE_TOL if shifts else _VCE_TOL
     n = sol.n
     counts = {c: 0 for c in class_keys}
     dofs = {c: 0 for c in class_keys}
@@ -28,11 +42,11 @@ def solve_adjustment(observations, sol, class_keys, held, *, variance_components
     Ninv = np.zeros((n, n))
     poses = {s: sol.scan_col[s] for s in names[0]}
     aliases = {s: p for s, p in sol.position_of.items() if s != p}
-    rounds = vce_rounds if variance_components else 1
+    rounds = vce_rounds if options.variance_components else 1
     vce_status = "not requested"
     for round_index in range(rounds):
         converged = n == 0
-        for _ in range(max_iterations if n else 0):
+        for _ in range(options.max_iterations if n else 0):
             if cancelled is not None and cancelled():
                 raise AdjustmentCancelled
             iterations += 1
@@ -41,7 +55,7 @@ def solve_adjustment(observations, sol, class_keys, held, *, variance_components
                 _check_singular(N, *names)
             delta = np.linalg.solve(N, -b)
             _apply_adjustment_step(sol, poses, aliases, observations, delta)
-            if float(np.max(np.abs(delta))) < tol:
+            if float(np.max(np.abs(delta))) < options.tol:
                 converged = True
                 break
 
@@ -57,7 +71,7 @@ def solve_adjustment(observations, sol, class_keys, held, *, variance_components
             stats[c] = ClassStats(count=counts[c], dof=dofs[c], chi2=chi[c], redundancy=red,
                                   variance_factor=vf / sol.scale[c] if np.isfinite(vf) else vf,
                                   weight_scale=sol.scale[c])
-        if not variance_components:
+        if not options.variance_components:
             break
         if not converged:
             vce_status = "pose did not converge"

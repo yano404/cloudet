@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from cloudet.core.residual_maps import residual_uv_map
+from cloudet.core.residual_maps import ResidualMapFrame, ResidualMapOptions, residual_uv_map
 from cloudet.core.plane import Plane
 
 SIGMA = 0.03
@@ -21,7 +21,7 @@ def _clean_plane_patch(n_pts: int = 20_000, seed: int = 0):
 
 def test_residual_uv_map():
     pts, plane = _clean_plane_patch()
-    uv = residual_uv_map(pts, plane, bins=50)
+    uv = residual_uv_map(pts, plane, options=ResidualMapOptions(bins=50))
     assert uv["mean"].shape == (50, 50)
     filled = uv["counts"] > 0
     assert np.nanmax(np.abs(uv["mean"][filled])) < 5 * SIGMA
@@ -30,7 +30,7 @@ def test_residual_uv_map():
 def test_residual_uv_map_bin_size_mm():
     """bin_size_mm chooses a grid from the face span (~100×100 mm here)."""
     pts, plane = _clean_plane_patch()
-    uv = residual_uv_map(pts, plane, bin_size_mm=2.0)
+    uv = residual_uv_map(pts, plane, options=ResidualMapOptions(bin_size_mm=2.0))
     nu, nv = uv["bins_uv"]
     assert uv["mean"].shape == (nu, nv)
     # 100 mm / 2 mm → ~50 bins (allow clamp / extent jitter).
@@ -49,7 +49,7 @@ def test_residual_uv_map_aligns_rotated_rectangle():
     R = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
     pts = pts0 @ R.T
     plane = Plane.from_array([0.0, 0.0, 1.0, 0.0])
-    uv = residual_uv_map(pts, plane, bins=40, return_points=True)
+    uv = residual_uv_map(pts, plane, options=ResidualMapOptions(bins=40, return_points=True))
     u_span = float(uv["u"].max() - uv["u"].min())
     v_span = float(uv["v"].max() - uv["v"].min())
     long_s, short_s = max(u_span, v_span), min(u_span, v_span)
@@ -77,7 +77,7 @@ def test_residual_uv_map_aligns_despite_density_bias():
     R = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
     pts = pts0 @ R.T
     plane = Plane.from_array([0.0, 0.0, 1.0, 0.0])
-    uv = residual_uv_map(pts, plane, return_points=True)
+    uv = residual_uv_map(pts, plane, options=ResidualMapOptions(return_points=True))
     # Corners of the true rectangle in the aligned frame should sit near
     # the AABB corners (small empty corners ⇒ low tilt).
     u_span = float(uv["u"].max() - uv["u"].min())
@@ -101,18 +101,16 @@ def test_residual_uv_map_locked_axes_keep_source_orientation():
     ys = rng.uniform(-10, 10, size=12_000)
     pts = np.column_stack([xs, ys, rng.normal(0.0, 0.01, size=12_000)])
     plane = Plane.from_array([0.0, 0.0, 1.0, 0.0])
-    full = residual_uv_map(pts, plane, return_points=True)
+    full = residual_uv_map(pts, plane, options=ResidualMapOptions(return_points=True))
     # Left strip is taller than wide → unconstrained min-rect swaps u/v.
     subset = pts[pts[:, 0] < -25.0]
-    swapped = residual_uv_map(subset, plane, return_points=True)
+    swapped = residual_uv_map(subset, plane, options=ResidualMapOptions(return_points=True))
     assert abs(float(swapped["u_axis"] @ full["u_axis"])) < 0.5
     locked = residual_uv_map(
         subset,
         plane,
-        return_points=True,
-        u_axis=full["u_axis"],
-        v_axis=full["v_axis"],
-        center=full["center"],
+        options=ResidualMapOptions(return_points=True),
+        frame=ResidualMapFrame(u_axis=full["u_axis"], v_axis=full["v_axis"], center=full["center"]),
     )
     assert float(locked["u_axis"] @ full["u_axis"]) > 0.99
     assert float(locked["v_axis"] @ full["v_axis"]) > 0.99

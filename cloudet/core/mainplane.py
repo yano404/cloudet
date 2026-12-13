@@ -21,13 +21,13 @@ use the compute backend when set to cupy.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.array_backend import DevicePoints, get_context
-from cloudet.core.plane import FitResult, Plane, robust_fit_plane, run_ransac
+from cloudet.core.plane import FitResult, Plane, PlaneFitOptions, robust_fit_plane, run_ransac
 
 __all__ = [
     "MainPlaneParams",
@@ -238,32 +238,19 @@ def _bounded_robust_fit(
     fit_mask: np.ndarray | None = None,
 ) -> FitResult:
     """Adaptive robust fit, but never let the threshold exceed the ceiling."""
-    kw = dict(
-        threshold=None,
+    options = PlaneFitOptions(
         sigma_factor=params.sigma_factor,
         max_iterations=params.max_iterations,
-        init=init,
         min_inlier_fraction=0.0,
-        compute_backend=params.compute_backend,
-        device_points=device_points,
-        fit_mask=fit_mask,
         max_fit_points=params.fit_max_points,
         seed=params.seed,
     )
-    fit = robust_fit_plane(points, **kw)
+    fit = robust_fit_plane(points, options=options, init=init, compute_backend=params.compute_backend,
+                           device_points=device_points, fit_mask=fit_mask)
     if fit.threshold > params.max_threshold_mm:
-        fit = robust_fit_plane(
-            points,
-            threshold=params.max_threshold_mm,
-            max_iterations=params.max_iterations,
-            init=init,
-            min_inlier_fraction=0.0,
-            compute_backend=params.compute_backend,
-            device_points=device_points,
-            fit_mask=fit_mask,
-            max_fit_points=params.fit_max_points,
-            seed=params.seed,
-        )
+        fixed = replace(options, threshold=params.max_threshold_mm)
+        fit = robust_fit_plane(points, options=fixed, init=init, compute_backend=params.compute_backend,
+                               device_points=device_points, fit_mask=fit_mask)
     return fit
 
 

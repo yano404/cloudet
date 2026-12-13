@@ -6,13 +6,15 @@ face's minimum-area bounding rectangle.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from cloudet.core.array_backend import get_context
 from cloudet.core.constants import MAX_SURFACE_MAP_BINS
 from cloudet.core.plane_geometry import Plane, inplane_basis
 
-__all__ = ["residual_uv_map", "grid_bins_for_span"]
+__all__ = ["ResidualMapFrame", "ResidualMapOptions", "residual_uv_map", "grid_bins_for_span"]
 
 # Residual-map grid limits when resolving ``bin_size_mm`` → bin counts.
 _MAP_MIN_BINS = 8
@@ -221,32 +223,47 @@ def align_inplane_frame(
     return u, v
 
 
+@dataclass(frozen=True)
+class ResidualMapOptions:
+    """Choose the grid resolution and whether to keep each point's coordinates."""
+
+    bins: int | tuple[int, int] | None = None
+    bin_size_mm: float | None = None
+    return_points: bool = False
+
+
+@dataclass(frozen=True, eq=False)
+class ResidualMapFrame:
+    """Preserve a previous map's axes and centre in the next calculation."""
+
+    u_axis: np.ndarray
+    v_axis: np.ndarray
+    center: np.ndarray | None = None
+
+
 def residual_uv_map(
     points: np.ndarray,
     plane: Plane,
     mask: np.ndarray | None = None,
-    bins: int | tuple[int, int] | None = None,
     *,
-    bin_size_mm: float | None = None,
-    return_points: bool = False,
+    options: ResidualMapOptions = ResidualMapOptions(),
     compute_backend: str = "auto",
-    u_axis: np.ndarray | None = None,
-    v_axis: np.ndarray | None = None,
-    center: np.ndarray | None = None,
+    frame: ResidualMapFrame | None = None,
 ) -> dict:
     """Bin signed residuals in a frame aligned to the patch's minimum-area rectangle.
 
-    Supply both axes to preserve an earlier fit's orientation. Set the grid
+    Supply a frame to preserve an earlier fit's orientation. Set the grid
     by bin pitch in millimetres or by explicit counts. The result contains
     means, counts, signed residuals and the frame and bounds in u, v, n.
-    Set ``return_points`` to include each point's in-plane coordinates.
+    Set ``options.return_points`` to include each point's in-plane coordinates.
     """
     pts = np.asarray(points if mask is None else points[mask], dtype=np.float64)
     ctx = get_context(compute_backend, n_points=len(pts))
-    u, v, center, uu, vv = _map_coordinates(pts, plane, u_axis, v_axis, center)
+    axes = (None, None, None) if frame is None else (frame.u_axis, frame.v_axis, frame.center)
+    u, v, center, uu, vv = _map_coordinates(pts, plane, *axes)
     normal = np.asarray(plane.normal, dtype=np.float64)
     nn = (pts - center) @ normal
-    grid, nu, nv = _map_grid(uu, vv, bins, bin_size_mm)
+    grid, nu, nv = _map_grid(uu, vv, options.bins, options.bin_size_mm)
     counts, sums, ue, ve, r = _residual_histograms(ctx, pts, plane, uu, vv, grid)
     with np.errstate(invalid="ignore"):
         mean_map = np.where(counts > 0, sums / np.maximum(counts, 1), np.nan)
@@ -266,9 +283,9 @@ def residual_uv_map(
         "extents_uvn": (lo, hi),
         "n_used": int(len(r)),
         "bins_uv": (int(nu), int(nv)),
-        "bin_size_mm": None if bin_size_mm is None else float(bin_size_mm),
+        "bin_size_mm": None if options.bin_size_mm is None else float(options.bin_size_mm),
     }
-    if return_points:
+    if options.return_points:
         out["u"] = uu
         out["v"] = vv
     return out

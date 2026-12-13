@@ -143,7 +143,7 @@ def cylinder_review_result(tmp_path_factory):
     from cloudet.register.overlap_review import OverlapLook
     from cloudet.core.plyio import write_ply_xyz
     from cloudet.data.scans import Scan, ScanSet, save_scans
-    from cloudet.register.overlap_faces import overlap_faces
+    from cloudet.register.overlap_faces import OverlapFaceOptions, overlap_faces
 
     rng = np.random.default_rng(5)
     angles = rng.uniform(0, np.pi, 60_000)
@@ -158,7 +158,7 @@ def cylinder_review_result(tmp_path_factory):
     write_ply_xyz(root / "ply" / "t.ply", target)
     write_ply_xyz(root / "ply" / "s.ply", source)
     save_scans(root, ScanSet([Scan("t", "ply/t.ply", fixed=True), Scan("s", "ply/s.ply")]))
-    found = overlap_faces(source, target, np.eye(4), overlap_mm=3.0)
+    found = overlap_faces(source, target, np.eye(4), options=OverlapFaceOptions(overlap_mm=3.0))
     surface = found.faces[0]
     assert surface.kind == "cylinder" and surface.radius_mm == pytest.approx(120.1, abs=0.2)
     look = OverlapLook("s", "t", np.eye(4), found)

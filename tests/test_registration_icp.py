@@ -10,7 +10,7 @@ pytest.importorskip("open3d")
 from cloudet.data.scans import Scan, ScanSet  # noqa: E402
 from cloudet.register.adjust import adjust  # noqa: E402
 from cloudet.core.se3 import information_rank as _rank  # noqa: E402
-from cloudet.register.icp import pair_icp  # noqa: E402
+from cloudet.register.icp import IcpOptions, pair_icp  # noqa: E402
 from cloudet.core.se3 import apply, make_transform, so3_exp, so3_log  # noqa: E402
 
 BASE = np.array([2500.0, -800.0, 3200.0])
@@ -60,14 +60,14 @@ def test_recovers_transform_far_from_origin():
 
 def test_sensor_floor_bounds_sigma():
     source, target = _pair(planes=(0, 1, 2), cylinder=False)
-    res = pair_icp(source, target, sensor_sigma_mm=0.05)
+    res = pair_icp(source, target, options=IcpOptions(sensor_sigma_mm=0.05))
     assert res.rmse_mm < 0.05
     assert res.sigma_mm == pytest.approx(0.05)
 
 
 def test_robust_kernel_removes_corner_bias():
     source, target = _pair(seed=3)
-    plain = pair_icp(source, target, robust_k_mm=None)
+    plain = pair_icp(source, target, options=IcpOptions(robust_k_mm=None))
     robust = pair_icp(source, target)
     assert robust.n_inliers < robust.n_correspondences
     assert _max_error(robust.transform, source) < 0.2 * _max_error(plain.transform, source)
@@ -132,7 +132,7 @@ def _wavy(points, amplitude, wavelength, seed):
 def test_block_information_matches_iid_noise():
     source, target = _pair(noise=0.03, seed=4, cylinder=False)
     iid = pair_icp(source, target)
-    blk = pair_icp(source, target, icp_block_mm=50.0)
+    blk = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0))
     assert blk.n_blocks > 20
     assert np.allclose(blk.transform, iid.transform)
     ratio = _rot_std(blk.information) / _rot_std(iid.information)
@@ -147,7 +147,7 @@ def test_blocks_see_errors_shorter_than_the_overlap():
     source, target = _pair(noise=0.01, seed=5, cylinder=False)
     target = _wavy(target, amplitude=0.05, wavelength=300.0, seed=100)
     iid = pair_icp(source, target)
-    blk = pair_icp(source, target, icp_block_mm=50.0)
+    blk = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0))
     assert _rot_std(blk.information) > 5 * _rot_std(iid.information)
     assert _rot_error(blk.transform) < 2 * _rot_std(blk.information)
 
@@ -155,17 +155,17 @@ def test_blocks_see_errors_shorter_than_the_overlap():
 def test_long_errors_need_the_given_sigma():
     source, target = _pair(noise=0.01, seed=7, cylinder=False)
     target = _wavy(target, amplitude=0.05, wavelength=600.0, seed=102)
-    blk = pair_icp(source, target, icp_block_mm=50.0)
+    blk = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0))
     err = _rot_error(blk.transform)
     assert err > 3 * _rot_std(blk.information)  # a tilt of the whole patch hides in the transform
-    both = pair_icp(source, target, icp_block_mm=50.0, icp_shared_sigma_mm=0.03)
+    both = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0, icp_shared_sigma_mm=0.03))
     assert err < 2 * _rot_std(both.information)
 
 
 def test_with_shared_sigma_matches_pair_icp_option():
     source, target = _pair(noise=0.01, seed=7, cylinder=False)
-    blk = pair_icp(source, target, icp_block_mm=50.0)
-    both = pair_icp(source, target, icp_block_mm=50.0, icp_shared_sigma_mm=0.03)
+    blk = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0))
+    both = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0, icp_shared_sigma_mm=0.03))
     tol = 1e-6 * np.abs(both.information).max()
     assert np.allclose(blk.with_shared_sigma(0.03), both.information, rtol=1e-6, atol=tol)
     edge = blk.to_edge("a", "b", information=blk.with_shared_sigma(0.03))
@@ -174,7 +174,7 @@ def test_with_shared_sigma_matches_pair_icp_option():
 
 def test_long_sigma_keeps_unconstrained_directions_free():
     source, target = _pair(planes=(2,), cylinder=False)
-    res = pair_icp(source, target, icp_block_mm=50.0, icp_shared_sigma_mm=0.03)
+    res = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0, icp_shared_sigma_mm=0.03))
     assert _rank(res.information) == 3
 
 
@@ -182,7 +182,7 @@ def test_long_sigma_keeps_unconstrained_directions_free():
 def test_correlated_options_must_be_positive(kw):
     source, target = _pair()
     with pytest.raises(ValueError, match=next(iter(kw))):
-        pair_icp(source, target, **kw)
+        pair_icp(source, target, options=IcpOptions(**kw))
 
 
 def test_no_overlap_is_an_error():

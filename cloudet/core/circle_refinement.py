@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 from cloudet.core.circle_geometry import circle_from_three_points
-from cloudet.core.plane import Plane, fit_plane_lsq, mad_sigma, residual_stats, robust_fit_plane
+from cloudet.core.plane import PlaneFitOptions, Plane, fit_plane_lsq, mad_sigma, residual_stats, robust_fit_plane
 
 
 def _sample_indices(n: int, size: int, rng: np.random.Generator) -> np.ndarray:
@@ -324,7 +324,7 @@ def robust_fit_circle(
         if init is not None:
             plane = init.plane
         else:
-            pr = robust_fit_plane(pts, threshold=threshold, seed=seed)
+            pr = robust_fit_plane(pts, options=PlaneFitOptions(threshold=threshold, seed=seed))
             plane = pr.plane
 
     cir0, mask0 = _initial_circle(pts, plane, diameter_mm, fixed, init, threshold, ransac_iterations, seed)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 from cloudet.core.plane import Plane
 from cloudet.core.circle_refinement import (
@@ -147,19 +149,21 @@ def _fit_plane(p: np.ndarray, start_normal: np.ndarray, *, iterations: int = 5) 
     return n, float(n @ c), keep
 
 
-def marker_dot(
-    points: np.ndarray,
-    circle: Circle,
-    *,
-    up: np.ndarray,
-    ring: tuple[float, float] = FACE_RING,
-    dot_radius_mm: float = DOT_RADIUS_MM,
-    slab_mm: float = 2.0,
-    min_ring: int = 20,
-    min_dot: int = 5,
-    n_bootstrap: int = 200,
-    seed: int = 0,
-) -> dict:
+@dataclass(frozen=True)
+class MarkerDotOptions:
+    """Set the marker's surrounding ring, dot sampling and bootstrap settings."""
+
+    ring: tuple[float, float] = FACE_RING
+    dot_radius_mm: float = DOT_RADIUS_MM
+    slab_mm: float = 2.0
+    min_ring: int = 20
+    min_dot: int = 5
+    n_bootstrap: int = 200
+    seed: int = 0
+
+
+def marker_dot(points: np.ndarray, circle: Circle, *, up: np.ndarray,
+               options: MarkerDotOptions = MarkerDotOptions()) -> dict:
     """Measure the silver dot relative to a plane fitted to its surrounding ring.
 
     The local face can tilt relative to the group's plane. The marker point
@@ -170,40 +174,40 @@ def marker_dot(
     out = {
         "face_xyz": None, "normal": None, "height_mm": None, "n_dot": 0, "height_sigma_mm": None,
         "n_ring": 0, "ring_rms_mm": None, "ring_coverage": 0.0, "ring_outlier_frac": None, "reason": None,
-        "params": {"ring": [float(ring[0]), float(ring[1])], "dot_radius_mm": float(dot_radius_mm),
-                   "slab_mm": float(slab_mm)},
+        "params": {"ring": [float(options.ring[0]), float(options.ring[1])], "dot_radius_mm": float(options.dot_radius_mm),
+                   "slab_mm": float(options.slab_mm)},
     }
-    fitted = _local_marker_face(pts, circle, up, ring, slab_mm, min_ring, out)
+    fitted = _local_marker_face(pts, circle, up, options, out)
     if fitted is None:
         return out
     face, normal = fitted
     height = (pts - face) @ normal
     radial = np.linalg.norm((pts - face) - height[:, None] * normal, axis=1)
-    dot = height[(np.abs(height) <= slab_mm) & (radial < dot_radius_mm)]
+    dot = height[(np.abs(height) <= options.slab_mm) & (radial < options.dot_radius_mm)]
     out["n_dot"] = int(len(dot))
-    if len(dot) < min_dot:
+    if len(dot) < options.min_dot:
         out["reason"] = "few_dot_points"
         return out
     out["height_mm"] = float(np.median(dot))
-    rng = np.random.default_rng(int(seed))
-    meds = np.median(dot[rng.integers(0, len(dot), (int(n_bootstrap), len(dot)))], axis=1)
+    rng = np.random.default_rng(int(options.seed))
+    meds = np.median(dot[rng.integers(0, len(dot), (int(options.n_bootstrap), len(dot)))], axis=1)
     out["height_sigma_mm"] = float(np.std(meds))
     return out
 
 
-def _local_marker_face(points, circle, up, ring, slab_mm, min_ring, report):
+def _local_marker_face(points, circle, up, options, report):
     """Fit the ring and project the circle centre onto that local plane."""
     cn = np.asarray(circle.normal, dtype=np.float64)
     c0 = np.asarray(circle.center, dtype=np.float64)
     R = circle.radius_mm
     h0 = (points - c0) @ cn
-    near = points[np.abs(h0) <= slab_mm]
+    near = points[np.abs(h0) <= options.slab_mm]
     u, v = plane_uv_basis(cn)
     xy = _to_uv(near, c0, u, v)
     r = np.linalg.norm(xy, axis=1)
-    in_ring = (r >= ring[0] * R) & (r <= ring[1] * R)
+    in_ring = (r >= options.ring[0] * R) & (r <= options.ring[1] * R)
     report["n_ring"] = int(in_ring.sum())
-    if report["n_ring"] < min_ring:
+    if report["n_ring"] < options.min_ring:
         report["reason"] = "few_ring_points"
         return None
     sectors = np.floor((np.arctan2(xy[in_ring, 1], xy[in_ring, 0]) + np.pi) / (2 * np.pi) * 12).astype(int) % 12

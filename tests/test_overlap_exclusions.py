@@ -13,7 +13,7 @@ from cloudet.data.overlap_exclusions import (
 )
 from cloudet.data.settings import CloudetSettings, save_settings
 from cloudet.data.registration_files import edges_dir, load_registration
-from cloudet.register.loo import leave_one_out
+from cloudet.register.loo import CheckOptions, leave_one_out
 from cloudet.register.results import adjust_project
 from cloudet.register.overlaps import compute_edges
 from support import read_project_json
@@ -116,7 +116,7 @@ def test_adjust_records_which_overlap_was_excluded(adjusted_with_excluded_overla
 
 def test_check_uses_only_the_overlaps_in_the_saved_adjustment(adjusted_with_excluded_overlap):
     root, _ = adjusted_with_excluded_overlap
-    outcome = leave_one_out(root, OVERLAP_SETTINGS, kinds=("edges",))
+    outcome = leave_one_out(root, OVERLAP_SETTINGS, options=CheckOptions(kinds=("edges",)))
     assert set(outcome["edges"]) <= {"a/c", "b/c"} and "a/b" not in outcome["edges"]
 
 
@@ -139,7 +139,7 @@ def test_check_follows_the_overlaps_the_adjustment_in_use_left_out_not_the_recor
     assert once.edge_status[("b", "c")] == (False, "excluded: left out for this run only (--exclude-edge)")
     assert [e.pair for e in edge_exclusions_in_use(root)] == [frozenset("bc")]
     add_edge_exclusion(root, "a", "c", "decided after the adjustment")
-    loo = leave_one_out(root, OVERLAP_SETTINGS, kinds=("edges",))  # raises if it adjusted otherwise than the one in use
+    loo = leave_one_out(root, OVERLAP_SETTINGS, options=CheckOptions(kinds=("edges",)))  # raises if it adjusted otherwise than the one in use
     assert "b/c" not in loo["edges"] and "a/c" in loo["edges"]  # a–c was used by it: tested
 
 

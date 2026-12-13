@@ -35,7 +35,7 @@ def face_key(rec, params) -> tuple:
 
 def look_at_overlap(root: str | Path, params, scans, rec, cache: dict | None = None) -> OverlapLook:
     """The ICP's points of the overlap ``rec`` (an EdgeRecord with its result) and their faces."""
-    from cloudet.register.overlap_faces import FacesFound, cached_thinned_cloud, overlap_faces
+    from cloudet.register.overlap_faces import OverlapFaceOptions, FacesFound, cached_thinned_cloud, overlap_faces
 
     T = np.asarray(rec.result.transform, float)
     key = face_key(rec, params)
@@ -46,7 +46,7 @@ def look_at_overlap(root: str | Path, params, scans, rec, cache: dict | None = N
     b, why_b = cached_thinned_cloud(root, by_id[rec.target], params.voxel_mm)
     if a is None or b is None:
         return OverlapLook(rec.source, rec.target, T, FacesFound([], 0), why_a or why_b, has_thinned_clouds=False)
-    found = overlap_faces(a, b, T, overlap_mm=float(params.overlap_mm))
+    found = overlap_faces(a, b, T, options=OverlapFaceOptions(overlap_mm=float(params.overlap_mm)))
     why = "" if found.faces else "no planar patch among the ICP's points"
     if cache is not None:
         cache[key] = (found, why)

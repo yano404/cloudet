@@ -3,9 +3,37 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Mapping, Sequence
+
 import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.photo_matches import Similarity
+
+
+@dataclass(frozen=True)
+class AdjustOptions:
+    """Choose the datum, starting values, and weights for the adjustment.
+
+    ``fixed_variance`` keeps the weights of the specified classes and their
+    subclasses unchanged during variance component estimation. The
+    ``initial_weights`` and ``initial_transforms`` can warm-start a solve.
+    A photogrammetry datum requires fixed scale and uses the survey frame
+    in place of a fixed scan. It solves near the exported scan frames and
+    projects poses, markers and covariance back into the survey frame.
+    """
+
+    default_sigma_mm: float | None = None
+    centers: Mapping[str, Sequence[float]] | None = None
+    origin: Sequence[float] | None = None
+    variance_components: bool = False
+    fixed_variance: Sequence[str] = ()
+    photogrammetry_datum: bool = False
+    initial_weights: Mapping[str, float] | None = None
+    initial_transforms: Mapping[str, np.ndarray] | None = None
+    cone_position_shifts: bool = False
+    shift_positions: Sequence[str] | None = None
+    max_iterations: int = 50
+    tol: float = 1e-9
 
 
 class AdjustmentCancelled(Exception):

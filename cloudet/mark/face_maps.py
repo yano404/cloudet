@@ -13,7 +13,7 @@ from typing import Mapping
 import numpy as np
 
 from cloudet.core.residual_histogram import residual_histogram
-from cloudet.core.residual_maps import residual_uv_map
+from cloudet.core.residual_maps import ResidualMapFrame, ResidualMapOptions, residual_uv_map
 from cloudet.data.schema import plane_from_json
 
 __all__ = ["face_samples", "plane_uv_data"]
@@ -36,15 +36,15 @@ def plane_uv_data(
 ) -> dict:
     """The u–v residual map of a plane over ``pts[mask]`` (``basis``: keep these u/v axes and centre)."""
     plane = plane_from_json(plane_entry)
-    kw = {}
+    frame = None
     if basis is not None and basis.get("u") is not None and basis.get("v") is not None:
-        kw["u_axis"] = basis["u"]
-        kw["v_axis"] = basis["v"]
-        if basis.get("center") is not None:
-            kw["center"] = basis["center"]
+        frame = ResidualMapFrame(basis["u"], basis["v"], basis.get("center"))
     # Map + hist only; per-point u/v samples are built lazily on selection.
-    uv = residual_uv_map(pts, plane, mask=mask, bin_size_mm=bin_mm, return_points=False,
-                         compute_backend=compute_backend, **kw)
+    uv = residual_uv_map(
+        pts, plane, mask,
+        options=ResidualMapOptions(bin_size_mm=bin_mm),
+        compute_backend=compute_backend, frame=frame,
+    )
     lo, hi = uv["extents_uvn"]
     nu, nv = uv.get("bins_uv") or (uv["mean"].shape[0], uv["mean"].shape[1])
     return {
@@ -84,7 +84,9 @@ def face_samples(points, entry, local, basis, bin_mm, backend):
         residuals = plane.signed_distances(selected)
     else:
         projected = residual_uv_map(
-            selected, plane, mask=None, bin_size_mm=bin_mm, return_points=True, compute_backend=backend,
+            selected, plane,
+            options=ResidualMapOptions(bin_size_mm=bin_mm, return_points=True),
+            compute_backend=backend,
         )
         u, v, residuals = projected["u"], projected["v"], projected["r"]
     return {
