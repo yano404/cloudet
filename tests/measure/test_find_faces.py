@@ -30,18 +30,20 @@ def find(root, *, cancelled=lambda: False):
     return find_faces(root, cancelled=cancelled, progress=lambda *_: None)
 
 
-@pytest.mark.parametrize("small_face", [False, True])
-def test_keeps_vertex_ids_in_both_scans(tmp_path, monkeypatch, small_face):
+@pytest.mark.parametrize("patch_shape", [None, (23, 23), (48, 59)])
+def test_keeps_vertex_ids_in_both_scans(tmp_path, monkeypatch, patch_shape):
     """Keeps original vertex numbers in both scans."""
     project = tmp_path
     photogrammetry_search_project(project)
-    if small_face:
-        monkeypatch.setattr(coarse_face_search, "MAX_SAMPLE_POINTS", 120)
-        axis = np.linspace(-11., 11., 23)
-        across, along = np.meshgrid(axis, axis)
+    if patch_shape is not None:
+        monkeypatch.setattr(coarse_face_search, "MAX_SAMPLE_POINTS", 60)
+        across, along = np.meshgrid(*(np.arange(length) - (length - 1) / 2 for length in patch_shape))
         patch = np.c_[across.ravel(), along.ravel(), np.zeros(across.size)]
         rows, columns = np.meshgrid(np.arange(122), np.arange(98))
         distant = np.c_[rows.ravel() + 2050., columns.ravel(), np.zeros(rows.size)]
+        corners = ((-6., -6., .28), (6., -6., .28), (6., 6., .28), (-6., 6., .28))
+        save_photogrammetry(project, PhotoSet([PhotoPoint(f"P{number}", point)
+                                              for number, point in enumerate(corners, start=1)]))
         for scan in ("first", "second"):
             write_ply_xyz(project / f"{scan}.ply", np.vstack((patch, distant)))
 
@@ -49,7 +51,7 @@ def test_keeps_vertex_ids_in_both_scans(tmp_path, monkeypatch, small_face):
 
     saved = load_face_acquisition(project, "placed").faces["top"]
     assert saved.scans == ("first", "second")
-    if small_face:
+    if patch_shape is not None:
         assert all(np.array_equal(source.region, np.arange(len(patch))) for source in saved.sources)
     else:
         assert all(len(source.region) >= 500 and source.region.max() < 201 ** 2 for source in saved.sources)
