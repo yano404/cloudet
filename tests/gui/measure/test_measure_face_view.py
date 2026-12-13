@@ -14,6 +14,7 @@ from cloudet.gui.measure import face_details
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.surfaces.catalogue_edits import edit_objects
+from cloudet.gui.project_selection import FaceKey
 from tests.support.survey_testbed import fixed_adjustment, picked_project
 from cloudet.gui.measure.stages import MeasureStage
 from tests.support.register_testbed import open_window
@@ -32,8 +33,8 @@ def fitted(tmp_path, qtbot, capsys, request):
     with open_window(qtbot, root) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        qtbot.waitUntil(lambda: ("face", "front") in page.browser.items)
-        page.browser.tree.setCurrentItem(page.browser.items["face", "front"])
+        qtbot.waitUntil(lambda: page.browser.catalogue_index(FaceKey("front")).isValid())
+        page.browser.tree.setCurrentIndex(page.browser.catalogue_index(FaceKey("front")))
         qtbot.waitUntil(lambda: page.faces.record is not None)
         yield window, root, report
 
@@ -71,8 +72,7 @@ def test_click_selects_measured_face(fitted, qtbot):
     """Short click on a measured face selects its row."""
     window, _, _ = fitted
     page = window.measure_page
-    page.browser.tree.clearSelection()
-    page.browser.tree.setCurrentItem(None)
+    page.browser.clear_catalogue_choice()
     qtbot.waitUntil(lambda: page.inspection.ready and page.face_search.reads.worker is None
                     and page.placed.reads.worker is None and any(
                         target.key == SceneItem(SceneItemKind.FACE, "front") for target in page.placed.content.targets))
@@ -89,7 +89,7 @@ def test_click_selects_measured_face(fitted, qtbot):
     qtbot.mouseClick(canvas, Qt.LeftButton,
                      pos=QPoint(round(x * canvas.width() / width), round((1 - y / height) * canvas.height())))
 
-    qtbot.waitUntil(lambda: page.browser.tree.currentItem() is page.browser.items["face", "front"])
+    qtbot.waitUntil(lambda: page.browser.tree.currentIndex() == page.browser.catalogue_index(FaceKey("front")))
 
 
 def show_review(details, qtbot):
@@ -130,7 +130,7 @@ def test_excluding_source_clears_highlight(tmp_path, qtbot):
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        qtbot.waitUntil(lambda: ("face", "panel") in page.browser.items and page.faces.record is not None)
+        qtbot.waitUntil(lambda: page.browser.catalogue_index(FaceKey("panel")).isValid() and page.faces.record is not None)
         page.browser.choose_face("panel")
         review = show_review(page.faces, qtbot)
         review.view.choose("source 0")

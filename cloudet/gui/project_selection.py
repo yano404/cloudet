@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from cloudet.measure.source_identity import SourceIdentity
+from cloudet.data.object_faces import SourceIdentity
 
 
 @dataclass(frozen=True)

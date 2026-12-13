@@ -19,7 +19,7 @@ from cloudet.measure.face_source_points import points_digest, read_source_points
 from cloudet.measure.measure_records import RecordedFace
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.review_sources import review_sources
-from cloudet.measure.source_identity import SourceIdentity
+from cloudet.data.object_faces import SourceIdentity
 from cloudet.measure.survey_solution import identify_adjustment
 
 

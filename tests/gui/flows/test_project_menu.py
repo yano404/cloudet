@@ -11,6 +11,7 @@ from cloudet.cli import main
 from cloudet.data.scans import ScanSet, load_scans, save_scans
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.common.workers import ComputeWorker
+from cloudet.gui.project_selection import FaceKey
 from tests.support.project_menu_testbed import choose, edited_mark, windows
 
 
@@ -238,7 +239,7 @@ def test_switch_restores_pane(windows, tmp_path, monkeypatch, qtbot, workspace, 
         from cloudet.gui.measure.stages import MeasureStage
         page = successor.measure_page
         page.choose_stage(MeasureStage.INSPECT)
-        qtbot.waitUntil(lambda: ("face", "front") in page.browser.items and page.faces.record is not None)
+        qtbot.waitUntil(lambda: page.browser.catalogue_index(FaceKey("front")).isValid() and page.faces.record is not None)
         page.browser.choose_face("front")
     successor.dockset.raise_(pane)
     dock = successor.dockset.docks[pane]

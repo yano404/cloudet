@@ -1,6 +1,6 @@
 """Drive Qt controls and inspect the values they present."""
 
-from PySide6.QtCore import QPoint, QPointF, QEvent, Qt
+from PySide6.QtCore import QModelIndex, QPoint, QPointF, QEvent, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -28,18 +28,35 @@ def headers(table):
 
 def tree_command(tree, row, caption):
     """Open the right-click menu for a revealed row and run one command."""
-    parent = row.parent()
-    while parent is not None:
-        parent.setExpanded(True)
-        parent = parent.parent()
-    tree.scrollToItem(row)
-    tree.customContextMenuRequested.emit(tree.visualItemRect(row).center())
+    if isinstance(row, QModelIndex):
+        parent = row.parent()
+        while parent.isValid():
+            tree.expand(parent)
+            parent = parent.parent()
+        tree.scrollTo(row)
+        point = tree.visualRect(row).center()
+    else:
+        parent = row.parent()
+        while parent is not None:
+            parent.setExpanded(True)
+            parent = parent.parent()
+        tree.scrollToItem(row)
+        point = tree.visualItemRect(row).center()
+    tree.customContextMenuRequested.emit(point)
     menu = QApplication.activePopupWidget()
     assert menu is not None
     try:
         next(action for action in menu.actions() if action.text() == caption).trigger()
     finally:
         menu.close()
+
+
+def tree_rows(model, parent=QModelIndex()):
+    """Visit the indices of the Qt model in display order."""
+    for row in range(model.rowCount(parent)):
+        index = model.index(row, 0, parent)
+        yield index
+        yield from tree_rows(model, index)
 
 
 def tab(tabs, caption):

@@ -10,6 +10,7 @@ from cloudet.gui.mark.page import MarkPage
 from cloudet.gui.register.summary import SummaryPanel
 from cloudet.measure.survey_workflow import run_survey
 
+from cloudet.gui.project_selection import FaceKey
 from tests.support.project_menu_testbed import choose, edited_mark, windows
 from tests.support.survey_testbed import picked_project
 
@@ -120,7 +121,7 @@ def test_project_switch_clears_measured_rows(windows, tmp_path, qtbot, monkeypat
     original = windows.current
     original.set_workspace("measure")
     old_measure = original.measure_page
-    qtbot.waitUntil(lambda: ("face", "front") in old_measure.browser.items)
+    qtbot.waitUntil(lambda: old_measure.browser.catalogue_index(FaceKey("front")).isValid())
     old_measure.browser.choose_face("front")
     old_measure.faces.open_review()
     qtbot.waitUntil(lambda: old_measure.faces.review.legend is not None)
@@ -128,7 +129,7 @@ def test_project_switch_clears_measured_rows(windows, tmp_path, qtbot, monkeypat
     choose(windows, target, monkeypatch, "Open Project…")
 
     measure = windows.current.measure_page
-    assert ("face", "front") not in measure.browser.items
+    assert not measure.browser.catalogue_index(FaceKey("front")).isValid()
     assert measure.faces.review.legend is None
 
 

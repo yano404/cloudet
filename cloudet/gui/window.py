@@ -26,6 +26,7 @@ from cloudet.gui.common.icons import app_icon
 from cloudet.gui.common.qt_helpers import install_qt_message_filter
 from cloudet.gui.common.mark_assignment import MarkPlaneRequests
 from cloudet.gui.common.messages import WindowActions, WindowStatus
+from cloudet.gui.common.objects_model import ObjectsModel
 from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.preferences import DISPLAY_FIELDS, POINT_SIZE_FIELDS
 from cloudet.gui.common.viewport import View3D
@@ -106,6 +107,7 @@ class ProjectWindow(QMainWindow):
         self.ws_group, self.ws_buttons = toolbar.group, toolbar.buttons
         self.context_label, self.solution_label, self.frame_label = toolbar.context, toolbar.solution, toolbar.frame
         self._assemble_viewport()
+        self.objects_model = ObjectsModel(self.project_state, self.placed_view.colour, self)
         self.keys = WorkspaceKeys(self)
         self.lifetime.detach.callback(self.keys.select, None)
         self.pages = WorkspacePages()

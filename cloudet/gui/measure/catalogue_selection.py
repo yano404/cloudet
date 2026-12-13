@@ -5,7 +5,7 @@ from enum import Enum
 
 from cloudet.data.object_faces import Face, Obj
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
-from cloudet.measure.source_identity import SourceIdentity
+from cloudet.data.object_faces import SourceIdentity
 
 
 class CatalogueRow(str, Enum):

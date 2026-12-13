@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
+
+from cloudet.gui.project_selection import FaceInputKey
+from tests.support.window_actions import tree_command, tree_rows
+
 
 def settle_window(qtbot, window):
     from cloudet.gui.common.workers import Worker
@@ -16,14 +21,14 @@ def settle_window(qtbot, window):
 
 
 def visit_measure(qtbot, window):
-    from tests.support.window_actions import tree_command
-
     window.set_workspace("measure")
     settle_window(qtbot, window)
     page = window.measure_page
-    for item in _items(page.browser.tree):
-        page.browser.tree.setCurrentItem(item)
-    photo_row = next((row for key, row in page.browser.items.items() if key[0] == "photogrammetry"), None)
+    rows = tuple(tree_rows(page.browser.tree.model()))
+    for index in rows:
+        page.browser.tree.setCurrentIndex(index)
+    photo_row = next((row for row in rows if isinstance(key := row.data(Qt.UserRole), FaceInputKey)
+                      and key.source is None), None)
     if photo_row is not None:
         tree_command(page.browser.tree, photo_row, "Move points to…")
         settle_window(qtbot, window)

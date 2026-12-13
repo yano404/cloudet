@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.data.observation_ownership import observation_owner
-from cloudet.gui.common.catalogue_selection import CatalogueTreeSelection, CATALOGUE_TYPES, catalogue_row_key
+from cloudet.gui.common.catalogue_selection import CATALOGUE_TYPES, catalogue_row_key, decode_catalogue_row
+from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.tree_updates import append_tree_row, clear_tree, rebuild_tree
@@ -127,8 +128,9 @@ class ObjectsTab:
         self._completion = None
         self.items: dict = {}  # data tuple -> item (tests find rows)
         self.photo_rows = {}
-        self.tree_selection = CatalogueTreeSelection(window.project_state, t, self._selection_row,
-                                                     key_types=CATALOGUE_TYPES)
+        self.tree_selection = ItemSelectionBinding(window.project_state, t, key_types=CATALOGUE_TYPES,
+                                                   index_for=lambda key: t.indexFromItem(self._selection_row(key)),
+                                                   key_for=lambda index: decode_catalogue_row(index.data(Qt.UserRole)))
         self.scene_actions = ObjectSceneActions(self)
         t.setContextMenuPolicy(Qt.CustomContextMenu)
         t.customContextMenuRequested.connect(self.scene_actions.browser_context)
@@ -159,7 +161,7 @@ class ObjectsTab:
 
     def present_catalogue_selection(self, *, focus=False, scroll=False):
         """Present the shared catalogue choice in the tree, scene and card."""
-        item = self.tree_selection.present_rows(scroll=scroll)
+        item = self.tree.itemFromIndex(self.tree_selection.present_rows(scroll=scroll))
         self.scene_actions.show_selected_photos(focus=focus)
         self.selected(item)
 

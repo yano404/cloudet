@@ -32,8 +32,8 @@ class MeasurePage(QWidget):
         self.stage = MeasureStage.FACES
         self._shown_panes = ()
         self.settings = PickSettings(window, lambda: self.inspection.refresh(self.faces.record))
-        self.browser = MeasureBrowser(self.settings, placed.colour, window.project_state,
-                                      self.selection_view.present_choice, self.selection_view.source_order)
+        self.browser = MeasureBrowser(self.settings, window.objects_model, window.project_state,
+                                      self.selection_view.present_choice)
         self.faces = FaceDetails(self)
         self.next_pick = NextPick()
         self.add_mark_plane = QPushButton("Add Mark plane to this face")
@@ -302,7 +302,7 @@ class MeasurePage(QWidget):
 
     def _show_objects(self, objects):
         self.objects = objects
-        self.browser.fill(objects)
+        self.browser.refresh_catalogue()
         self.show_fit_usage(self.faces.record, retained=self.faces.retained)
 
     def show_fit_usage(self, record, *, retained=None):

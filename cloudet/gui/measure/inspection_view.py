@@ -308,4 +308,4 @@ class InspectionView:
         self.shown_inputs = (target.record, rules, saved_version)
         self.show_result(self.result.with_approval(target.face, rules.inspect_scan_faces))
         if not self.issues:
-            self.page.browser.tree.setCurrentItem(None)
+            self.page.browser.clear_catalogue_choice()

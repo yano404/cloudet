@@ -11,7 +11,7 @@ from cloudet.core.surface_review import (
 from cloudet.core.surface_sections import bin_medians_dense
 from cloudet.measure.face_residuals import RESIDUAL_CELL_MM, FaceResiduals, read_face_residuals
 from cloudet.measure.review_sources import ReviewSource, review_sources
-from cloudet.measure.source_identity import SourceIdentity
+from cloudet.data.object_faces import SourceIdentity
 
 
 @dataclass(frozen=True)

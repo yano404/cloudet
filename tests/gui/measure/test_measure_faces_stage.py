@@ -13,6 +13,7 @@ from cloudet.gui.measure.scene import SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
 from cloudet.measure.survey_workflow import run_survey
+from cloudet.gui.project_selection import FaceKey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import photogrammetry_search_project
 
@@ -36,7 +37,7 @@ def test_finding_faces_shows_acquired_scans(search_project, qtbot, button_name):
         qtbot.waitUntil(lambda: button.isVisible() and button.isEnabled())
         button.click()
         qtbot.waitUntil(lambda: not page.face_search.running)
-        assert page.browser.items["face", "top"].text(1) == "✓ 2 scans"
+        assert page.browser.catalogue_index(FaceKey("top")).siblingAtColumn(1).data() == "✓ 2 scans"
         assert load_face_acquisition(search_project, "placed").faces["top"].scans == ("first", "second")
         assert not load_objects(search_project).face("top").sources
 

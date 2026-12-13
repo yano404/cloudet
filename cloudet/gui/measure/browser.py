@@ -2,23 +2,22 @@
 
 from collections import Counter, defaultdict, deque
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSortFilterProxyModel, Qt
 from PySide6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QTabWidget, QTreeWidget,
+    QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QTabWidget, QTreeView,
     QVBoxLayout, QWidget,
 )
 
-from cloudet.data.scan_colours import object_colour
-from cloudet.gui.common.catalogue_selection import CatalogueTreeSelection, MEASURE_TYPES, catalogue_row_key
-from cloudet.gui.common.scan_row import set_scan_dot
+from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
+from cloudet.gui.common.item_selection import ItemSelectionBinding
+from cloudet.gui.common.objects_model import CatalogueNote, SORT_ROLE
 from cloudet.gui.common.status_marks import test_colour
-from cloudet.gui.common.tree_updates import append_tree_row, rebuild_tree
 from cloudet.gui.measure.inspection_panel import issue_label
 from cloudet.gui.measure.next_pick import FaceNameEditor
-from cloudet.gui.project_selection import FaceInputKey, FaceKey
+from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
 from cloudet.measure.inspection import IssueKind
 from cloudet.measure.review_sources import review_sources
-from cloudet.measure.source_identity import SourceIdentity
+from cloudet.data.object_faces import SourceIdentity
 
 
 def face_sources_text(face):
@@ -44,23 +43,29 @@ def displayed_scan_sources(face, acquired):
 class MeasureBrowser(QTabWidget):
     """Present the saved object tree and retain its selection on reload."""
 
-    def __init__(self, settings, colour, state, selected, source_order):
+    def __init__(self, settings, model, state, selected):
         super().__init__()
-        self.colour = colour
         self.selected = selected
-        self.source_order = source_order
-        self.items = {}
+        self.model = model
         page = QWidget()
         layout = self.objects_layout = QVBoxLayout(page)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["object › face", "found"])
+        self.tree = QTreeView()
+        self.proxy = QSortFilterProxyModel(self.tree)
+        self.proxy.setSourceModel(model)
+        self.proxy.setSortRole(SORT_ROLE)
+        self.tree.setModel(self.proxy)
+        self.tree.setSortingEnabled(True)
+        self.tree.sortByColumn(-1, Qt.AscendingOrder)
         header = self.tree.header()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Interactive)
         header.resizeSection(1, self.tree.fontMetrics().horizontalAdvance("✓ 99 scans") + self.tree.indentation())
-        self.tree_selection = CatalogueTreeSelection(state, self.tree, self._catalogue_item, key_types=MEASURE_TYPES)
-        self.tree.itemSelectionChanged.connect(self._take_catalogue_choice)
+        self.tree_selection = ItemSelectionBinding(state, self.tree, key_types=MEASURE_TYPES,
+                                                   index_for=self._visible_choice)
+        self.tree.selectionModel().selectionChanged.connect(self._take_catalogue_choice)
+        self.proxy.rowsInserted.connect(self._expand_objects)
+        self.tree.expandToDepth(0)
         self.notice = QLabel()
         self.notice.setTextFormat(Qt.PlainText)
         self.notice.setWordWrap(True)
@@ -130,29 +135,24 @@ class MeasureBrowser(QTabWidget):
             self.objects_layout.insertWidget(self.objects_layout.indexOf(self.card), self.inspection.face_card)
         self.inspection.setVisible(active)
 
-    def fill(self, objects):
-        """Show objects, unassigned faces and one row per saved source."""
+    def refresh_catalogue(self):
+        """Refresh the panels that describe the selected catalogue record."""
         previous = self.tree_selection.displayed_key()
-        expanded = {key: row.isExpanded() for key, row in self.items.items() if key[0] == "object"}
-        with rebuild_tree(self.tree):
-            self.items.clear()
-            ids = tuple(owner.id for owner in objects.objects)
-            for scope in objects.scopes(include_empty=True):
-                count = len(scope.faces)
-                flag = str(count) if scope.owner is None else f"{count} face" if count == 1 else f"{count} faces"
-                key = ("object", scope.identity)
-                node = self._row(key, scope.name, flag)
-                if scope.owner is not None:
-                    set_scan_dot(node, scope.identity, lambda identity: object_colour(identity, ids))
-                for face in scope.faces:
-                    self._face(node, face)
-                node.setExpanded(expanded.get(key, True))
         self.tree_selection.present_rows()
         self.selected(previous)
 
+    def _expand_objects(self, parent, first, last):
+        if not parent.isValid():
+            for row in range(first, last + 1):
+                self.tree.expand(self.proxy.index(row, 0))
+
+    def catalogue_index(self, key):
+        """Return the view index of a saved object, face or source."""
+        return self.proxy.mapFromSource(self.model.source_index(key))
+
     def choose_face(self, face_id):
         """Select and reveal a face after an edit or a Pick."""
-        if ("face", face_id) in self.items:
+        if self.catalogue_index(FaceKey(face_id)).isValid():
             self._set_catalogue_choice((FaceKey(face_id),))
 
     def clear_catalogue_choice(self):
@@ -177,28 +177,11 @@ class MeasureBrowser(QTabWidget):
         if self.tree_selection.take_from_view():
             self.selected(previous)
 
-    def _catalogue_item(self, key):
-        item = self.items.get(catalogue_row_key(key))
-        if item is None and isinstance(key, FaceInputKey):
-            return self.items.get(("face", key.face))
-        return item
-
-    def _row(self, key, title, flag="", *, parent=None):
-        item = append_tree_row(self.tree, [title, flag], key, parent=parent)
-        item.setToolTip(0, title)
-        self.items[key] = item
-        return item
-
-    def _face(self, parent, face):
-        node = self._row(("face", face.id), face.name, face_sources_text(face), parent=parent)
-        ordered = sorted(face.sources, key=lambda source: self.source_order(source.scan, source.label()))
-        for source in ordered:
-            title = source.label()
-            flag = "no saved points" if source.kind == "pick" and source.point_count is None else ""
-            item = self._row(("source", face.id, SourceIdentity.attached(source)), title, flag, parent=node)
-            set_scan_dot(item, source.scan, self.colour)
-        if face.photo:
-            self._row(("photogrammetry", face.id), f"photogrammetry · {len(face.photo)} points", parent=node)
+    def _visible_choice(self, key):
+        index = self.catalogue_index(key)
+        if not index.isValid() and isinstance(key, FaceInputKey):
+            return self.catalogue_index(FaceKey(key.face))
+        return index
 
     def show_card(self, text):
         """Show the selected row's short description."""
@@ -219,22 +202,22 @@ class MeasureBrowser(QTabWidget):
             for source in comparisons:
                 labels[source.comparison.label].append(source)
             warnings = "\n".join(fitted.warnings) if fitted else ""
-            group = self.items["face", face.id]
             disagrees = any(source.comparison.disagrees for source in comparisons)
-            group.setText(1, "⚠ sources disagree" if disagrees else face_sources_text(face))
-            group.setForeground(1, test_colour("suspect" if disagrees else "ok"))
-            group.setToolTip(1, face_sources_text(face))
+            sources = face_sources_text(face)
+            self.model.set_catalogue_note(FaceKey(face.id), CatalogueNote(
+                "⚠ sources disagree" if disagrees else sources, sources, test_colour("suspect" if disagrees else "ok"),
+            ))
             for source in face.sources:
-                item = self.items.get(("source", face.id, SourceIdentity.attached(source)))
-                if item is not None:
-                    self._flag_source(item, source.label(), labels, fitted, warnings,
-                                      missing=source.kind == "pick" and source.point_count is None)
-            photo = self.items.get(("photogrammetry", face.id))
-            if photo is not None:
-                self._flag_source(photo, "photogrammetry", labels, fitted, warnings)
+                key = FaceInputKey(face.id, SourceIdentity.attached(source))
+                note = self._source_note(source.label(), labels, fitted, warnings,
+                                         missing=source.kind == "pick" and source.point_count is None)
+                self.model.set_catalogue_note(key, note)
+            if face.photo:
+                note = self._source_note("photogrammetry", labels, fitted, warnings)
+                self.model.set_catalogue_note(FaceInputKey(face.id), note)
 
     @staticmethod
-    def _flag_source(item, label, labels, fitted, warnings, *, missing=False):
+    def _source_note(label, labels, fitted, warnings, *, missing=False):
         review_source = labels[label].popleft() if labels[label] else None
         if review_source is not None and review_source.comparison.disagrees:
             text, tip = "⚠", review_source.advice or "Check this source in Review."
@@ -242,41 +225,32 @@ class MeasureBrowser(QTabWidget):
             text, tip = "not fitted", warnings
         else:
             text, tip = ("no saved points" if missing else ""), ""
-        item.setText(1, text)
-        item.setToolTip(1, tip)
-        item.setForeground(1, test_colour("suspect" if text == "⚠" else "ok"))
+        return CatalogueNote(text, tip, test_colour("suspect" if text == "⚠" else "ok"))
 
 
     def show_acquisition(self, objects, result, photo_available, *, issues=(), approved=()):
         """Show acquired scan counts and explain why an empty face was not found."""
-        if not self.items:
-            return
         findings = defaultdict(list)
         for issue in issues:
             for identity in issue.faces:
                 findings[identity].append(issue)
         found_in = Counter()
         for owner, face in objects.faces():
-            item = self.items["face", face.id]
             found = result(face.id)
             sources = displayed_scan_sources(face, found)
             scans = {source.scan for source in sources}
             if scans:
                 found_in[owner.id if owner is not None else None] += 1
             if face.id in approved:
-                item.setText(1, "checked")
-                item.setToolTip(1, "Checked in Inspect.")
-                item.setForeground(1, test_colour("ok"))
+                self.model.set_catalogue_note(FaceKey(face.id), CatalogueNote("checked", "Checked in Inspect.", test_colour("ok")))
                 continue
             marks = any(source.kind == "mark" for source in sources)
             text, tip = _face_acquisition_text(face, found, photo_available, scans, marks, findings[face.id])
-            item.setText(1, text)
-            item.setToolTip(1, tip)
-            item.setForeground(1, test_colour("suspect" if findings[face.id] or (found and not scans) else "ok"))
+            colour = test_colour("suspect" if findings[face.id] or (found and not scans) else "ok")
+            self.model.set_catalogue_note(FaceKey(face.id), CatalogueNote(text, tip, colour))
         for scope in objects.scopes(include_empty=True):
-            row = self.items["object", scope.identity]
-            row.setText(1, f"{found_in[scope.identity]} / {len(scope.faces)}" if scope.faces else "0")
-            row.setToolTip(1, "Faces with scan points / all faces")
+            text = f"{found_in[scope.identity]} / {len(scope.faces)}" if scope.faces else "0"
+            self.model.set_catalogue_note(ObjectKey(scope.identity), CatalogueNote(text, "Faces with scan points / all faces"))
 
 
 def _face_acquisition_text(face, found, photo_available, scans, marks, findings):

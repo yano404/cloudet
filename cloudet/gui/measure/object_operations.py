@@ -12,6 +12,7 @@ from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination,
 from cloudet.gui.measure.catalogue_selection import CatalogueRow
 from cloudet.gui.measure.scene import SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
+from cloudet.gui.project_selection import FaceInputKey, FaceKey
 from cloudet.surfaces.mark_guides import MarkGuideChange
 from cloudet.measure.inspection_edits import apply_inspection_edit, move_measured_face_points
 from cloudet.measure.survey_workflow import refit_after_edit
@@ -119,18 +120,16 @@ class ObjectOperations:
 
     def _face_menu(self, point):
         tree = self.page.browser.tree
-        row = tree.itemAt(point)
-        if row is None:
+        row = tree.indexAt(point)
+        key = row.data(Qt.UserRole) if row.isValid() else None
+        if not isinstance(key, (FaceKey, FaceInputKey)):
             return
-        key = row.data(0, Qt.UserRole)
-        if not key or key[0] not in ("face", "source", "photogrammetry"):
-            return
-        identity = key[1]
-        tree.setCurrentItem(row)
+        identity = key.identity if isinstance(key, FaceKey) else key.face
+        tree.setCurrentIndex(row)
         editable = not self.window.files.read_only
         move = ("Move points to…", (lambda: self._guard(self.move_to_face)) if editable else None)
         commands = (move,)
-        if key[0] == "face":
+        if isinstance(key, FaceKey):
             commands = (
                 ("Rename face…", (lambda: self._guard(partial(self._rename_face, identity))) if editable else None),
                 ("Delete face", (lambda: self._guard(partial(self._delete_face, identity))) if editable else None),

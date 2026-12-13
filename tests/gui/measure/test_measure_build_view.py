@@ -12,6 +12,7 @@ from cloudet.gui.common.viewport import PointerRay
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
+from cloudet.gui.project_selection import ObjectKey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import opposing_faces_project
 
@@ -26,8 +27,8 @@ def assembly(tmp_path, qtbot):
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        qtbot.waitUntil(lambda: ("object", "housing") in page.browser.items)
-        page.browser.tree.setCurrentItem(page.browser.items["object", "housing"])
+        qtbot.waitUntil(lambda: page.browser.catalogue_index(ObjectKey("housing")).isValid())
+        page.browser.tree.setCurrentIndex(page.browser.catalogue_index(ObjectKey("housing")))
         page.choose_stage(MeasureStage.BUILD)
         qtbot.waitUntil(page.assembly.actions.commands["centre"].isEnabled)
         yield window, tmp_path
@@ -59,8 +60,8 @@ def test_dimensions_show_object_names(tmp_path, qtbot):
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        qtbot.waitUntil(lambda: ("object", "internal housing") in page.browser.items)
-        page.browser.tree.setCurrentItem(page.browser.items["object", "internal housing"])
+        qtbot.waitUntil(lambda: page.browser.catalogue_index(ObjectKey("internal housing")).isValid())
+        page.browser.tree.setCurrentIndex(page.browser.catalogue_index(ObjectKey("internal housing")))
         page.choose_stage(MeasureStage.BUILD)
         qtbot.waitUntil(page.assembly.actions.commands["centre"].isEnabled)
 

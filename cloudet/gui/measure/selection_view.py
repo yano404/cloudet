@@ -19,12 +19,6 @@ class MeasureSelectionView:
         """Describe the face in its object's scope."""
         return face_title(self.page.objects, identity)
 
-    def source_order(self, scan, label):
-        """Put scan sources in catalogue order and photogrammetry last."""
-        catalogue = self.window.project_state.view.scans.scans
-        rank = next((index for index, entry in enumerate(catalogue) if entry.id == scan), len(catalogue))
-        return scan is None, rank, scan or "", label
-
     @property
     def choice(self):
         """Resolve the chosen catalogue item in the displayed revision."""

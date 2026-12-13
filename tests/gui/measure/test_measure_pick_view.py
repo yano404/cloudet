@@ -8,6 +8,7 @@ from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.gui.project_selection import FaceKey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import placed_scan_project
 
@@ -27,7 +28,7 @@ def test_one_viewport_pick_publishes_a_fit(tmp_path, qtbot, monkeypatch):
         window.set_workspace("measure")
         page = window.measure_page
         qtbot.waitUntil(lambda: page.placed.points.keys() >= {"first", "second"}
-                        and ("face", "u1") in page.browser.items)
+                        and page.browser.catalogue_index(FaceKey("u1")).isValid())
         page.browser.choose_face("u1")
 
         page.picks.start()
@@ -90,7 +91,7 @@ def projected_window(tmp_path, qtbot):
         window.set_workspace("measure")
         page = window.measure_page
         qtbot.waitUntil(lambda: page.placed.points.keys() >= {"first", "second"}
-                        and ("face", "u1") in page.browser.items)
+                        and page.browser.catalogue_index(FaceKey("u1")).isValid())
         page.browser.choose_face("u1")
         yield window
 

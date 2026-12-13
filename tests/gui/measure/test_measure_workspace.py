@@ -11,6 +11,7 @@ from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.common.object_dialogs import face_options
 from cloudet.gui.measure.stages import MeasureStage
+from cloudet.gui.project_selection import FaceInputKey, FaceKey
 
 from tests.support.register_testbed import basic_project, open_window
 from tests.support.window_actions import tree_command, visible_scans, wait_for_result
@@ -35,17 +36,18 @@ def project(tmp_path):
 def measuring(qtbot, project):
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
-        qtbot.waitUntil(lambda: ("face", "top") in window.measure_page.browser.items)
+        qtbot.waitUntil(lambda: window.measure_page.browser.catalogue_index(FaceKey("top")).isValid())
         yield window
 
 
 def test_browser_lists_saved_sources(measuring):
     """Browser lists the recorded face sources."""
-    tree = measuring.measure_page.browser.tree
-    face = tree.topLevelItem(0).child(0)
+    browser = measuring.measure_page.browser
+    model = browser.tree.model()
+    face = browser.catalogue_index(FaceKey("top"))
 
-    assert face.text(0) == "Top"
-    assert [face.child(index).text(0) for index in range(face.childCount())] == [
+    assert face.data() == "Top"
+    assert [model.index(row, 0, face).data() for row in range(model.rowCount(face))] == [
         "a: P (6 points)", "b: Mark plane p1", "photogrammetry · 3 points",
     ]
 
@@ -95,7 +97,7 @@ def test_pick_keeps_selected_identity(qtbot, colliding_face_names):
     with open_window(qtbot, colliding_face_names) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        wait_for_result(qtbot, lambda: ("face", "loose_end") in page.browser.items)
+        wait_for_result(qtbot, lambda: page.browser.catalogue_index(FaceKey("loose_end")).isValid())
 
         page.browser.choose_face("rail_end")
         assert page.selected_face == "rail_end"
@@ -107,8 +109,9 @@ def test_move_uses_chosen_face_id(qtbot, colliding_face_names, monkeypatch, face
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
         measure = window.measure_page
-        wait_for_result(qtbot, lambda: ("face", "loose_end") in measure.browser.items)
-        measure.browser.tree.setCurrentItem(measure.browser.items["photogrammetry", "top"])
+        wait_for_result(qtbot, lambda: measure.browser.catalogue_index(FaceKey("loose_end")).isValid())
+        photo = measure.browser.catalogue_index(FaceInputKey("top"))
+        measure.browser.tree.setCurrentIndex(photo)
 
         def choose(dialog):
             options = face_options(pair for pair in measure.objects.faces() if pair[1].id != "top")
@@ -117,7 +120,7 @@ def test_move_uses_chosen_face_id(qtbot, colliding_face_names, monkeypatch, face
             return dialog.DialogCode.Accepted
 
         monkeypatch.setattr(window.dialogs, "run", choose)
-        tree_command(measure.browser.tree, measure.browser.items["photogrammetry", "top"], "Move points to…")
+        tree_command(measure.browser.tree, photo, "Move points to…")
         wait_for_result(qtbot, lambda: load_objects(project).face(face_id).photo == ("P1", "P2", "P3"))
         assert load_objects(project).face(other_id).photo == ()
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
@@ -132,21 +135,22 @@ def test_round_trip_keeps_source_order(project, qtbot):
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
         browser = window.measure_page.browser
-        qtbot.waitUntil(lambda: ("face", "top") in browser.items)
-        face = browser.items[("face", "top")]
+        qtbot.waitUntil(lambda: browser.catalogue_index(FaceKey("top")).isValid())
+        face = browser.catalogue_index(FaceKey("top"))
+        model = browser.tree.model()
 
-        assert [face.child(index).text(0) for index in range(face.childCount())] == [
+        assert [model.index(row, 0, face).data() for row in range(model.rowCount(face))] == [
             "a: P (6 points)", "b: Mark plane p1", "photogrammetry · 3 points",
         ]
 
 
 def test_source_uses_catalogue_colour(measuring):
     """Scan source has the catalogue colour."""
-    from cloudet.measure.source_identity import SourceIdentity
+    from cloudet.data.object_faces import SourceIdentity
 
     browser = measuring.measure_page.browser
-    source = browser.items["source", "top", SourceIdentity("pick", "a")]
-    pixmap = source.icon(0).pixmap(11, 11).toImage()
+    source = browser.catalogue_index(FaceInputKey("top", SourceIdentity("pick", "a")))
+    pixmap = source.data(Qt.DecorationRole).pixmap(11, 11).toImage()
 
     assert pixmap.pixelColor(5, 5).name() == measuring.placed_view.colour("a")
 

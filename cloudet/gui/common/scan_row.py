@@ -9,14 +9,18 @@ DOT_SIZE = 11
 
 def set_scan_dot(item, scan_id, colour):
     """Mark a scan row using the same colour lookup as its point cloud."""
-    if scan_id is None:
-        return
+    if scan_id is not None:
+        item.setIcon(0, scan_dot(colour(scan_id)))
+
+
+def scan_dot(colour):
+    """Make the small swatch used beside a source or an object."""
     dot = QPixmap(DOT_SIZE, DOT_SIZE)
     dot.fill(Qt.transparent)
     painter = QPainter(dot)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(colour(scan_id)))
+    painter.setBrush(QColor(colour))
     painter.drawEllipse(0, 0, DOT_SIZE, DOT_SIZE)
     painter.end()
-    item.setIcon(0, QIcon(dot))
+    return QIcon(dot)

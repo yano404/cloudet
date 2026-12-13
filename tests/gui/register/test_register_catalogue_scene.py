@@ -18,6 +18,7 @@ from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_ph
 from cloudet.data.registration_files import transforms_path
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.surfaces.catalogue_edits import edit_objects
+from cloudet.gui.project_selection import FaceKey
 from tests.support.register_testbed import objects_root, open_window, root
 from tests.support.project_records import save_plane
 from tests.support.window_actions import drag, screen_point, tab, wait_for_result
@@ -413,7 +414,7 @@ def measure_mark(qtbot, catalogue_project):
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        wait_for_result(qtbot, lambda: ("face", "front") in page.browser.items
+        wait_for_result(qtbot, lambda: page.browser.catalogue_index(FaceKey("front")).isValid()
                         and any(guide.key == ("a", 1) for guide in page.face_search.guides.marks), timeout=5_000)
         page.browser.choose_face("front")
         key = SceneItem(SceneItemKind.MARK_PLANE, "a", 1)

@@ -17,6 +17,7 @@ from cloudet.measure.survey_workflow import run_survey
 from cloudet.register.overlaps import compute_edges
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.register.results import adjust_project
+from cloudet.gui.project_selection import FaceKey
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, write_overlap_project
 from tests.support.photo_testbed import qapp
 from tests.support.register_testbed import open_window
@@ -70,7 +71,7 @@ def test_review_opens_scan_after_photo_edit(qtbot, tmp_path):
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        qtbot.waitUntil(lambda: ("face", "front") in page.browser.items)
+        qtbot.waitUntil(lambda: page.browser.catalogue_index(FaceKey("front")).isValid())
         page.browser.choose_face("front")
         review = page.faces.review
         page.faces.open_review()
