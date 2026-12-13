@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 import pyqtgraph as pg
 
 from cloudet.gui.common.jobs import JobPurpose, RequestOptions
+from cloudet.gui.common.item_selection import select_rows
 from cloudet.core.circle_feature import FeatureFrame
 from cloudet.data.schema import plane_from_json
 from cloudet.mark.stickers import is_marker_circle
@@ -25,6 +26,7 @@ from cloudet.gui.mark.marker_view_glyphs import MarkerViewDelegate, SECTOR_DEGRE
 from cloudet.core.constants import ANNULUS_SECTORS
 from cloudet.mark.marker_views import MarkerLocation, measure_marker_views
 from cloudet.gui.mark.entity_labels import circle_label
+from cloudet.gui.project_selection import CircleKey
 
 __all__ = ["PlaneMarkers"]
 
@@ -226,42 +228,44 @@ class PlaneMarkers(QTableWidget):
         marker = self.page.edits.selected_marker
         selected = marker[2] if marker is not None and marker[:2] == face else None
         self.highlight.hide()
-        with QSignalBlocker(self):
-            request = self._view_request(face, markers) if markers else None
-            inputs = request.key if request is not None else None
-            if (face, markers, inputs) != (self.face, self.markers, self._view_inputs):
-                selected_rows = {i.data(Qt.UserRole) for i in self.selectionModel().selectedRows(_NAME_COLUMN)}
-                if face != self.face:
-                    selected_rows.clear()
+        request = self._view_request(face, markers) if markers else None
+        inputs = request.key if request is not None else None
+        if (face, markers, inputs) != (self.face, self.markers, self._view_inputs):
+            with QSignalBlocker(self):
                 self.face, self.markers, self._view_inputs = face, markers, inputs
                 self._fill()
-                self.clearSelection()
-                for row in range(self.rowCount()):
-                    item = self.item(row, _NAME_COLUMN)
-                    if item.data(Qt.UserRole) in selected_rows:
-                        self.selectionModel().select(self.indexFromItem(item),
-                                                     QItemSelectionModel.Select | QItemSelectionModel.Rows)
-                if request is not None and inputs in self._view_cache:
-                    self._view_jobs.cancel()
-                    self._view_cache.move_to_end(inputs)
-                    self._apply_views(self._view_cache[inputs])
-                elif request is not None:
-                    self._view_jobs.request(request)
-                else:
-                    self._view_jobs.cancel()
-            for row in range(self.rowCount()):
-                if self.item(row, _NAME_COLUMN).data(Qt.UserRole) == selected:
-                    if not self.selectionModel().isRowSelected(row):
-                        self.selectRow(row)
-                    self.setCurrentCell(row, _NAME_COLUMN, QItemSelectionModel.NoUpdate)
-                    marker = next(m for m in markers if m.index == selected)
-                    self.highlight.setRect(QRectF(marker.u - marker.radius, marker.v - marker.radius,
-                                                 2 * marker.radius, 2 * marker.radius))
-                    self.highlight.show()
-                    break
+            if request is not None and inputs in self._view_cache:
+                self._view_jobs.cancel()
+                self._view_cache.move_to_end(inputs)
+                self._apply_views(self._view_cache[inputs])
+            elif request is not None:
+                self._view_jobs.request(request)
             else:
-                self.clearSelection()
-                self.setCurrentCell(-1, -1)
+                self._view_jobs.cancel()
+        self._present_circles(selected)
+
+    def _present_circles(self, primary):
+        selected = self._visible_circle_ids()
+        items = {self.item(row, _NAME_COLUMN).data(Qt.UserRole): self.item(row, _NAME_COLUMN)
+                 for row in range(self.rowCount())}
+        item = items.get(primary)
+        row = item.row() if item is not None else -1
+        self.setCurrentCell(row, _NAME_COLUMN, QItemSelectionModel.NoUpdate)
+        model = self.selectionModel()
+        displayed = {index.data(Qt.UserRole) for index in model.selectedRows(_NAME_COLUMN)}
+        if displayed != selected:
+            select_rows(model, (self.indexFromItem(items[index]) for index in selected))
+        if item is not None:
+            marker = next(marker for marker in self.markers if marker.index == primary)
+            self.highlight.setRect(QRectF(marker.u - marker.radius, marker.v - marker.radius,
+                                         2 * marker.radius, 2 * marker.radius))
+            self.highlight.show()
+
+    def _visible_circle_ids(self):
+        selection = self.page.window().project_state.selection
+        available = {marker.index for marker in self.markers}
+        return {key.index for key in selection.of_type(CircleKey)
+                if (key.scan, key.plane) == self.face and key.index in available}
 
     def _fill(self):
         self.setSortingEnabled(False)
@@ -363,9 +367,16 @@ class PlaneMarkers(QTableWidget):
 
     def _select_row(self):
         rows = self.selectionModel().selectedRows(_NAME_COLUMN)
-        if rows:
-            current = next((index for index in rows if index.row() == self.currentRow()), rows[0])
-            self._select_circle(current.data(Qt.UserRole))
+        if self.face is None:
+            return
+        indices = {index.data(Qt.UserRole) for index in rows}
+        if indices == self._visible_circle_ids():
+            return
+        current = next((index for index in rows if index.row() == self.currentRow()), next(iter(rows), None))
+        keys = (CircleKey(*self.face, index) for index in indices)
+        primary = CircleKey(*self.face, current.data(Qt.UserRole)) if current is not None else None
+        project = self.page.window().project_state
+        self.page.window().guard(lambda: project.select_mark_circles(keys, primary=primary), workspace="mark")
 
     def event(self, event):
         # Keep the project window's Browser Backspace shortcut out of the table.
@@ -406,7 +417,7 @@ class PlaneMarkers(QTableWidget):
             return
         if expected_face is not None and face != expected_face:
             return
-        indices = {index.data(Qt.UserRole) for index in self.selectionModel().selectedRows(_NAME_COLUMN)}
+        indices = self._visible_circle_ids()
         targets = [(face[1], marker.index) for marker in self.markers if marker.index in indices]
         edits = self.page.browser.plane_tree.edits
         self.page.window().guard(lambda: edits.confirm_delete_circles(face[0], targets), workspace="mark")

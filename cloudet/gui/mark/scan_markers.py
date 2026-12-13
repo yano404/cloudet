@@ -126,9 +126,9 @@ class ScanMarkers:
         clouds, meshes, labels, stickers = self._geometry
         if not stickers:
             return clouds, meshes, labels, ()
-        selected = self.page.edits.selected_marker
-        centres = tuple(sticker_symbol(CircleKey(scan, *key), position, name, selected=(scan, *key) == selected)
-                        for key, position, name in stickers)
+        selected = set(self.page.window().project_state.selection.of_type(CircleKey))
+        keys = ((CircleKey(scan, *key), position, name) for key, position, name in stickers)
+        centres = tuple(sticker_symbol(key, position, name, selected=key in selected) for key, position, name in keys)
         return clouds, meshes, labels, centres
 
     @staticmethod

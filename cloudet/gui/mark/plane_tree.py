@@ -14,7 +14,7 @@ from cloudet.gui.common.tree_updates import rebuild_tree
 from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.mark.entity_labels import circle_label
 from cloudet.gui.mark.plane_tree_edits import PlaneTreeEdits
-from cloudet.gui.project_selection import PlaneKey, ScanKey
+from cloudet.gui.project_selection import CircleKey, PlaneKey, ScanKey
 from cloudet.mark.stickers import is_marker_circle
 
 
@@ -197,8 +197,9 @@ class PlaneTree(QObject):
         rows = [row for identity in self.selected_plane_ids()
                 if identity != active_plane or sticker is None
                 if (row := self.plane_rows.get((scan, identity))) is not None]
-        if sticker is not None:
-            rows.append(active)
+        selection = self.page.window().project_state.selection
+        rows.extend(stored[0] for key in selection.of_type(CircleKey) if key.scan == scan
+                    and (stored := self.sticker_rows.get(key.record_key)) is not None)
         return rows, active if active in rows else None
 
     def _restore_tree_selection(self, *, reveal_sticker=False):
@@ -242,7 +243,10 @@ class PlaneTree(QObject):
         data = [item.data(0, Qt.UserRole) for item in selected]
         rows = {PlaneKey(scan, key[1]) for key in data if key and key[0] == "plane"}
         key = current.data(0, Qt.UserRole) if current is not None else None
-        if key and current.isSelected() and key[0] in ("sticker", "disk_sticker"):
+        if key and current.isSelected() and key[0] == "sticker":
+            circles = (CircleKey(*row[1:]) for row in data if row and row[0] == "sticker")
+            project.select_mark_circles(circles, primary=CircleKey(*key[1:]))
+        elif key and current.isSelected() and key[0] == "disk_sticker":
             self._select_sticker(key)
         else:
             if key and key[0] == "scan" and current in selected:
@@ -251,12 +255,7 @@ class PlaneTree(QObject):
             project.select_mark_planes(rows, primary=primary)
 
     def _select_sticker(self, key):
-        kind, *parts = key
-        marker = tuple(parts)
-        if kind == "sticker":
-            self.page.edits.select_marker(marker)
-        else:
-            self.edit_requested.emit(lambda: self._open_sticker_scan(key, marker))
+        self.edit_requested.emit(lambda: self._open_sticker_scan(key, key[1:]))
 
     def _open_sticker_scan(self, key, marker):
         current = self.tree.currentItem()

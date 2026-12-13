@@ -139,7 +139,7 @@ class ProjectState:
         current = PlaneKey(scan, view.active_plane_id) if view.active_plane_id in view.selected_planes else None
         if view.focus == "circle" and view.active_plane_id is not None:
             current = CircleKey(scan, view.active_plane_id, view.circle_index)
-            plane_keys += (current,)
+            plane_keys += tuple(CircleKey(scan, view.active_plane_id, index) for index in sorted(view.selected_circles))
         kinds = PlaneKey, CircleKey
         if plane_keys == self.selection.of_type(kinds) and current == self.selection.first(kinds):
             return False
@@ -159,9 +159,21 @@ class ProjectState:
 
     def select_mark_circle(self, key):
         """Focus a circle in the open scan while retaining the edit snapshot."""
+        self.select_mark_circles((key,), primary=key)
+
+    def select_mark_circles(self, keys, *, primary=None):
+        """Apply the circle selection from the Browser, Markers table or map."""
         session = self.mark
-        if session is not None and session.open_sid == key.scan and self.selection.first(CircleKey) != key:
-            session.select(key.plane, "circle", key.index, sid=key.scan)
+        if session is None or session.open_sid is None:
+            return
+        if primary is None:
+            view = session.view()
+            if view.active_plane_id is not None and view.focus == "circle":
+                session.select(view.active_plane_id)
+            return
+        if primary.scan == session.open_sid:
+            indices = {key.index for key in keys if (key.scan, key.plane) == (primary.scan, primary.plane)}
+            session.select(primary.plane, "circle", primary.index, sid=primary.scan, circle_indices=indices)
 
     def focus_selected_mark_plane(self):
         """Apply a placed plane choice if its scan is already open in Mark."""
@@ -169,6 +181,12 @@ class ProjectState:
         if isinstance(current, PlaneKey):
             planes = (key for key in self.selection.of_type(PlaneKey) if key.scan == current.scan)
             self.select_mark_planes(planes, primary=current)
+
+    def open_mark_scan(self, scan):
+        """Open a Mark scan with its shared plane choice in one notification."""
+        with self.mark.transaction():
+            self.mark.open_scan(scan)
+            self.focus_selected_mark_plane()
 
     def select_overlap(self, pair) -> None:
         """Choose an overlap, preserving its face if the same pair is selected."""

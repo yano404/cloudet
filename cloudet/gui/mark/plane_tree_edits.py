@@ -10,6 +10,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
 from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.gui.mark.entity_labels import circle_label
+from cloudet.gui.project_selection import CircleKey
 from cloudet.mark.merge_fit import fit_merged_plane, merged_region
 
 
@@ -110,10 +111,12 @@ class PlaneTreeEdits:
 
     def delete_active_selection(self):
         """Delete the active item according to the selection and workspace."""
-        model = self.page.window().project_state.mark
+        project = self.page.window().project_state
+        model = project.mark
         view = model.view()
         if view.focus == "circle":
-            self.confirm_delete_circles(model.open_sid, [(view.active_plane_id, view.circle_index)])
+            keys = project.selection.of_type(CircleKey)
+            self.confirm_delete_circles(model.open_sid, [(key.plane, key.index) for key in keys if key.scan == model.open_sid])
             return
         ids = self.selected_plane_ids()
         if not ids and self.page.edits.active_plane_id is not None:

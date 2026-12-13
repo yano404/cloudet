@@ -5,10 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QItemSelectionModel
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLineEdit
 
+from cloudet.gui.project_selection import CircleKey
 from tests.support.mark_face_testbed import fitted_face
 from tests.support.photo_testbed import make_photo_window, mark_window, photo_window, qapp  # noqa: F401 - fixtures
 from tests.support.window_actions import wait_for_result
@@ -139,6 +140,19 @@ def test_selecting_a_row_focuses_its_circle(face_with_named_markers):
     table = host.face.face_markers
     table.selectRow(_marker_row(table, "High"))
     assert (host.edits.focus_kind, host.edits.circle_index) == ("circle", 1)
+
+
+@pytest.mark.rendering
+def test_second_circle_is_shared(face_with_named_markers):
+    """Selecting two marker rows exposes both circles in the project selection."""
+    host, plane_id = face_with_named_markers
+    table = host.face.face_markers
+    table.selectRow(_marker_row(table, "Low"))
+    index = table.model().index(_marker_row(table, "High"), 0)
+    table.selectionModel().select(index, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+
+    keys = host.window().project_state.selection.of_type(CircleKey)
+    assert set(keys) == {CircleKey(host.state.open_scan, plane_id, index) for index in (0, 1)}
 
 
 @pytest.mark.rendering

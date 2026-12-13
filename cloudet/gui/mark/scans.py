@@ -297,7 +297,7 @@ class MarkScans:
         d.mkdir(parents=True, exist_ok=True)
         self.page.state.set_work_dir(d)
         self.page.state.set_cloud_source(str(cloud))
-        self.page.window().project_state.mark.open_scan(sid)
+        self.page.window().project_state.open_mark_scan(sid)
         if keep_cloud:
             pass  # the same cloud: the planes follow the model's notification
         elif load_cloud:

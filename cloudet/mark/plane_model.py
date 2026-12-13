@@ -232,19 +232,25 @@ class ProjectModel:
             updated = document.evolve(planes=(*remaining, *replacements))
             self._put(sid, updated, "planes")
 
-    def select(self, gid: int, kind: str = "plane", index: int | None = None, *, sid: str | None = None) -> None:
-        """Select a plane or one of the markers that belongs to it."""
+    def select(self, gid: int, kind: str = "plane", index: int | None = None, *, sid: str | None = None,
+               circle_indices=None) -> None:
+        """Select a plane or its circles, with one circle active for editing."""
         if kind not in FOCUS_KINDS:
             raise ValueError(f"unknown focus kind {kind!r}")
         with self._command():
-            sid, d = self._target(sid)
-            g = d.plane(gid)
-            view = replace(d.view, active_plane_id=g.id, focus=kind, selected_planes=frozenset({g.id}))
+            scan, document = self._target(sid)
+            plane = document.plane(gid)
+            previous = document.view
+            view = replace(previous, active_plane_id=plane.id, focus=kind, selected_planes=frozenset({plane.id}),
+                           selected_circles=previous.selected_circles if previous.active_plane_id == gid else frozenset())
             if kind == "circle" and index is not None:
-                if g.entity(kind, index) is None:
-                    raise IndexError(f"plane {gid} has no {kind} {index}")
-                view = replace(view, circle_index=int(index))
-            self._put(sid, d.evolve(view=view), "view")
+                selected = frozenset(circle_indices or ()) | {int(index)}
+                missing = selected.difference(entity_indices(plane.fit, kind))
+                if missing:
+                    raise IndexError(f"plane {gid} has no {kind} {min(missing)}")
+                view = replace(view, circle_index=int(index), selected_circles=selected)
+            if view != previous:
+                self._put(scan, document.evolve(view=view), "view")
 
     def select_planes(self, gids, active=None, *, sid: str | None = None) -> None:
         """Select any set of planes, with one plane active for the face map."""
@@ -269,7 +275,9 @@ class ProjectModel:
             sid, d = self._target(sid)
             d.plane(gid)
             selected = d.view.selected_planes if gid in d.view.selected_planes else frozenset({gid})
-            self._put(sid, d.evolve(view=replace(d.view, active_plane_id=int(gid), selected_planes=selected)), "view")
+            circles = d.view.selected_circles if gid == d.view.active_plane_id else frozenset()
+            self._put(sid, d.evolve(view=replace(d.view, active_plane_id=int(gid), selected_planes=selected,
+                                                selected_circles=circles)), "view")
 
     def set_hidden(self, gids, hidden: bool = True, *, sid: str | None = None) -> None:
         gids = {int(g) for g in gids}

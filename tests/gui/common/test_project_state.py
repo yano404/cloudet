@@ -1,8 +1,9 @@
 """Project changes notify consumers independently of the window."""
 
 from cloudet.gui.common.jobs import JobName
-from cloudet.gui.project_selection import ObservationKey, OverlapKey
+from cloudet.gui.project_selection import ObservationKey, OverlapKey, PlaneKey
 from cloudet.gui.project_state import ProjectState
+from tests.support.mark_model_testbed import plane_model, plane_region
 
 
 def test_new_project_drops_previous_request(tmp_path):
@@ -77,3 +78,18 @@ def test_open_drops_chosen_items():
     state.open(None)
 
     assert state.selection.keys == ()
+
+
+def test_mark_opens_on_chosen_plane():
+    """The first Mark view publishes the existing plane choice immediately."""
+    state = ProjectState()
+    model, _ = plane_model(scan=(plane_region(0), plane_region(1)))
+    picked = PlaneKey("scan", 1)
+    state.update_selection(PlaneKey, (picked,))
+    state.bind_mark(model)
+    displayed = []
+    state.subscribe(lambda fields: displayed.append(model.active_plane_id) if "mark" in fields else None)
+
+    state.open_mark_scan("scan")
+
+    assert displayed == [1]

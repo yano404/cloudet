@@ -236,6 +236,7 @@ class ScanView:
     circle_index: int = 0
     hidden: frozenset[int] = frozenset()
     selected_planes: frozenset[int] = frozenset()
+    selected_circles: frozenset[int] = frozenset()
 
 def _normalize_view(view: ScanView, planes: Sequence[PlaneRegion]) -> ScanView:
     ids = [g.id for g in planes]
@@ -252,12 +253,18 @@ def _normalize_view(view: ScanView, planes: Sequence[PlaneRegion]) -> ScanView:
     focus = view.focus if view.focus in FOCUS_KINDS else "plane"
     if focus == "circle" and not circles:
         focus = "plane"
+    selected_circles = frozenset()
+    if focus == "circle":
+        selected_circles = frozenset({circle})
+        if active == view.active_plane_id:
+            selected_circles |= view.selected_circles.intersection(circles)
     return ScanView(
         active_plane_id=active,
         focus=focus,
         circle_index=circle,
         hidden=frozenset(view.hidden) & set(ids),
         selected_planes=selected,
+        selected_circles=selected_circles,
     )
 
 
