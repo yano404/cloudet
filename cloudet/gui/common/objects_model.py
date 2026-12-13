@@ -2,13 +2,13 @@
 
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QAbstractItemModel, QModelIndex, Qt
+from PySide6.QtCore import QAbstractItemModel, QModelIndex, Qt, Signal
 
+from cloudet.data.object_faces import SourceIdentity
 from cloudet.data.objects import Objects
 from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.scan_row import scan_dot
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
-from cloudet.data.object_faces import SourceIdentity
 
 
 KEY_ROLE = Qt.UserRole
@@ -22,6 +22,7 @@ class CatalogueNote:
     text: str | int = ""
     tooltip: str = ""
     colour: object = None
+    sort_value: int | float | str | None = None
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,8 @@ class _Row:
 class ObjectsModel(QAbstractItemModel):
     """Publish saved objects, their faces and their existing measurement sources."""
 
+    rows_reconciled = Signal()
+
     def __init__(self, state, scan_colour, parent=None):
         super().__init__(parent)
         self._state = state
@@ -52,6 +55,7 @@ class ObjectsModel(QAbstractItemModel):
         self._icons = {}
         self._scan_order = {}
         self._empty = Objects()
+        self._reconciling = False
         state.subscribe(self._records_changed)
         self._records_changed({"project"})
 
@@ -62,8 +66,21 @@ class ObjectsModel(QAbstractItemModel):
             self._scan_order = {scan.id: rank for rank, scan in enumerate(view.scans.scans)}
             identities = tuple(owner.id for owner in objects.objects)
             entries = tuple(self._scope_entry(scope, identities) for scope in objects.scopes(include_empty=True))
+            self._publish_rows(entries)
+
+    @property
+    def reconciling(self):
+        """Whether Qt is adjusting rows to a new set of project records."""
+        return self._reconciling
+
+    def _publish_rows(self, entries):
+        self._reconciling = True
+        try:
             self._reconcile(self._root, entries)
             self._remove_absent(self._root, self._entry_keys(entries))
+            self.rows_reconciled.emit()
+        finally:
+            self._reconciling = False
 
     def _scope_entry(self, scope, identities):
         identity = scope.identity
@@ -202,5 +219,5 @@ class ObjectsModel(QAbstractItemModel):
             Qt.DisplayRole: row.note.text,
             Qt.ToolTipRole: row.note.tooltip,
             Qt.ForegroundRole: row.note.colour,
-            SORT_ROLE: row.note.text,
+            SORT_ROLE: row.note.text if row.note.sort_value is None else row.note.sort_value,
         }.get(role)

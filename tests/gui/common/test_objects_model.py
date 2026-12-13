@@ -1,11 +1,14 @@
 """Check the shared catalogue's Qt model without opening a window."""
 
-from PySide6.QtCore import QPersistentModelIndex
+import pytest
+from PySide6.QtCore import QPersistentModelIndex, Qt
 from PySide6.QtTest import QAbstractItemModelTester
+from PySide6.QtWidgets import QWidget
 
 from cloudet.data.object_faces import Face, Obj
 from cloudet.data.objects import Objects
-from cloudet.gui.common.objects_model import ObjectsModel
+from cloudet.gui.common.objects_model import CatalogueNote, ObjectsModel
+from cloudet.gui.measure.browser import MeasureBrowser
 from cloudet.gui.project_selection import FaceKey, ObjectKey
 from cloudet.gui.project_state import ProjectState
 
@@ -34,3 +37,38 @@ def test_move_keeps_the_face_identity(qapp):
     state.publish_objects(Objects([Obj("box", "Box", faces=[face])]))
 
     assert row.parent() == catalogue.source_index(ObjectKey("box"))
+
+
+@pytest.fixture
+def browser(qtbot):
+    state = ProjectState()
+    catalogue = ObjectsModel(state, lambda _scan: "#000000")
+    view = MeasureBrowser(QWidget(), catalogue, state, lambda _previous: None)
+    qtbot.addWidget(view)
+    return state, catalogue, view
+
+
+def test_deleted_choice_stays_empty(browser):
+    """Qt's fallback row after deletion is never adopted as a project choice."""
+    state, _, view = browser
+    faces = [Face(f"face-{number}", f"Face {number}") for number in range(10)]
+    state.publish_objects(Objects([Obj("box", "Box", faces=faces)]))
+    view.choose_face("face-1")
+    assert state.selection.current == FaceKey("face-1")
+
+    state.publish_objects(Objects([Obj("box", "Box", faces=[face for face in faces if face.id != "face-1"])]))
+
+    assert state.selection.current is None
+    assert not view.tree.selectionModel().hasSelection()
+
+
+def test_counts_sort_by_value(browser):
+    """Counts in the found column are compared numerically."""
+    state, catalogue, view = browser
+    state.publish_objects(Objects([Obj("larger", "Larger"), Obj("smaller", "Smaller")]))
+    for identity, count in (("larger", 10), ("smaller", 2)):
+        catalogue.set_catalogue_note(ObjectKey(identity), CatalogueNote(f"{count} / {count}", sort_value=count))
+
+    view.tree.sortByColumn(1, Qt.AscendingOrder)
+
+    assert view.catalogue_index(ObjectKey("smaller")).row() < view.catalogue_index(ObjectKey("larger")).row()

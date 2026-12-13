@@ -65,6 +65,7 @@ class MeasureBrowser(QTabWidget):
         self.tree_selection = ItemSelectionBinding(state, self.tree, key_types=MEASURE_TYPES,
                                                    index_for=self._visible_choice)
         self.tree.selectionModel().selectionChanged.connect(self._take_catalogue_choice)
+        self.model.rows_reconciled.connect(self.tree_selection.present_rows)
         self.proxy.rowsInserted.connect(self._expand_objects)
         self.tree.expandToDepth(0)
         self.notice = QLabel()
@@ -174,6 +175,8 @@ class MeasureBrowser(QTabWidget):
         self.selected(previous)
 
     def _take_catalogue_choice(self):
+        if self.model.reconciling:
+            return
         previous = self.tree_selection.state.selection.first(MEASURE_TYPES)
         if self.tree_selection.take_from_view():
             self.selected(previous)
@@ -207,6 +210,7 @@ class MeasureBrowser(QTabWidget):
             sources = face_sources_text(face)
             self.model.set_catalogue_note(FaceKey(face.id), CatalogueNote(
                 "⚠ sources disagree" if disagrees else sources, sources, test_colour("suspect" if disagrees else "ok"),
+                len({source.scan for source in face.sources}),
             ))
             for source in face.sources:
                 key = FaceInputKey(face.id, SourceIdentity.attached(source))
@@ -243,15 +247,18 @@ class MeasureBrowser(QTabWidget):
             if scans:
                 found_in[owner.id if owner is not None else None] += 1
             if face.id in approved:
-                self.model.set_catalogue_note(FaceKey(face.id), CatalogueNote("checked", "Checked in Inspect.", test_colour("ok")))
+                self.model.set_catalogue_note(FaceKey(face.id), CatalogueNote(
+                    "checked", "Checked in Inspect.", test_colour("ok"), len(scans)))
                 continue
             marks = any(source.kind == "mark" for source in sources)
             text, tip = _face_acquisition_text(face, found, photo_available, scans, marks, findings[face.id])
             colour = test_colour("suspect" if findings[face.id] or (found and not scans) else "ok")
-            self.model.set_catalogue_note(FaceKey(face.id), CatalogueNote(text, tip, colour))
+            self.model.set_catalogue_note(FaceKey(face.id), CatalogueNote(text, tip, colour, len(scans)))
         for scope in objects.scopes(include_empty=True):
-            text = f"{found_in[scope.identity]} / {len(scope.faces)}" if scope.faces else "0"
-            self.model.set_catalogue_note(ObjectKey(scope.identity), CatalogueNote(text, "Faces with scan points / all faces"))
+            count = found_in[scope.identity]
+            text = f"{count} / {len(scope.faces)}" if scope.faces else "0"
+            self.model.set_catalogue_note(ObjectKey(scope.identity), CatalogueNote(
+                text, "Faces with scan points / all faces", sort_value=count))
 
 
 def _face_acquisition_text(face, found, photo_available, scans, marks, findings):
