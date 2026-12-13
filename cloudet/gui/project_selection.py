@@ -174,3 +174,8 @@ class ProjectSelection:
         if current not in kept + selected:
             current = self.current if not selected and self.current in kept else next(iter(selected or kept), None)
         return ProjectSelection(kept + selected, current)
+
+    def retaining(self, available):
+        """Drop removed keys while keeping the current key if it still exists."""
+        keys = tuple(key for key in self.keys if available(key))
+        return ProjectSelection(keys, self.current if self.current in keys else next(iter(keys), None))

@@ -14,7 +14,8 @@ from cloudet.data.settings import CloudetSettings
 from cloudet.mark.plane_model import ProjectModel
 from cloudet.gui.project_catalogue import ProjectCatalogue
 from cloudet.gui.project_selection import (
-    CircleKey, ObservationKey, OverlapKey, PhotoPointKey, PlaneKey, POSITION_TYPES, PositionKey, ProjectSelection,
+    CircleKey, FaceInputKey, FaceKey, ObjectKey, ObservationKey, OverlapKey, PhotoPointKey, PlaneKey,
+    POSITION_TYPES, PositionKey, ProjectSelection,
 )
 from cloudet.register.results import RegistrationResult
 from cloudet.surfaces.mark_guides import MarkGuideCache
@@ -105,7 +106,34 @@ class ProjectState:
         """Adopt new records and notify only the consumers of changed values."""
         parts = self.view.catalogue.changed_records(catalogue)
         self.view = replace(self.view, catalogue=catalogue, **(changes or {}))
-        self._notify(*(f"catalogue_{name}" for name in parts), *(changes or {}))
+        selection = self._retain_catalogue_keys(catalogue, parts)
+        selection_changed = self.selection != selection
+        self.selection = selection
+        self._notify(*(f"catalogue_{name}" for name in parts), *(changes or {}),
+                     *(("selection",) if selection_changed else ()))
+
+    def _retain_catalogue_keys(self, catalogue, changes):
+        if not self.selection.keys or not changes.intersection(("objects", "photo")):
+            return self.selection
+        objects, photo = catalogue.objects, catalogue.photo
+        owners = {owner.id for owner in objects.objects} if objects is not None else set()
+        faces = {face.id: face for _, face in objects.faces()} if objects is not None else {}
+
+        def exists(key):
+            if "objects" in changes:
+                if isinstance(key, ObjectKey):
+                    return key.identity is None or key.identity in owners
+                if isinstance(key, FaceKey):
+                    return key.identity in faces
+                if isinstance(key, FaceInputKey):
+                    face = faces.get(key.face)
+                    return face is not None and (bool(face.photo) if key.source is None
+                                                 else key.source.index_in(face.sources) is not None)
+            if "photo" in changes and isinstance(key, PhotoPointKey) and key.name is not None:
+                return photo is not None and photo.get(key.name) is not None
+            return True
+
+        return self.selection.retaining(exists)
 
     def revise_catalogue(self, **records):
         """Adopt records returned by a successful save or Undo."""

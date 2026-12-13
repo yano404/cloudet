@@ -157,6 +157,16 @@ def nearest_mark(marks, projection, size, pointer):
     return chosen
 
 
+def click_key(pressed, shown, projection, size, pointer):
+    """Keep a queued click through a redraw only when it still hits the same action."""
+    if shown is None or (shown.on_pick, shown.on_context) != (pressed.on_pick, pressed.on_context):
+        return None
+    key = nearest_mark(shown.targets, projection, size, pointer)
+    if shown is not pressed and key != nearest_mark(pressed.targets, projection, size, pointer):
+        return None
+    return key
+
+
 def _mark_score(target, projected, pointer):
     screen, visible, depths = projected
     depth = (_depth_inside_face(screen, depths, pointer)

@@ -1,7 +1,9 @@
 """Project changes notify consumers independently of the window."""
 
+from cloudet.data.object_faces import Face
+from cloudet.data.objects import Objects
 from cloudet.gui.common.jobs import JobName
-from cloudet.gui.project_selection import ObservationKey, OverlapKey, PlaneKey
+from cloudet.gui.project_selection import FaceKey, ObservationKey, OverlapKey, PlaneKey
 from cloudet.gui.project_state import ProjectState
 from tests.support.mark_model_testbed import plane_model, plane_region
 
@@ -93,3 +95,16 @@ def test_mark_opens_on_chosen_plane():
     state.open_mark_scan("scan")
 
     assert displayed == [1]
+
+
+def test_deleted_face_loses_its_choice():
+    """A saved face deletion retires its selection before notifying views."""
+    state = ProjectState()
+    state.publish_objects(Objects(unassigned=[Face("top", "Top")]))
+    state.update_selection(FaceKey, (FaceKey("top"),))
+    seen = []
+    state.subscribe(lambda _parts: seen.append(state.selection.current))
+
+    state.publish_objects(Objects())
+
+    assert seen == [None]

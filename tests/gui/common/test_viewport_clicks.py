@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 
-import numpy as np
+from cloudet.gui.common.scene_content import PickTarget, SceneContent
+from cloudet.gui.common.selection import click_key
 
 
 def test_hit_tests_projected_segments():
@@ -58,3 +62,12 @@ def test_interior_click_selects_face():
     target = PickTarget("front", vertices, filled=True)
 
     assert nearest_mark((target,), np.eye(4), (200, 200), (105, 100)) == "front"
+
+
+@pytest.mark.parametrize("name, expected", (("panel", "panel"), ("edge", None)))
+def test_redraw_respects_the_pressed_mark(name, expected):
+    """Only the same mark can receive a click queued before the redraw."""
+    pressed = SceneContent(targets=(PickTarget("panel", np.zeros((1, 3))),), on_pick=list().append)
+    redrawn = replace(pressed, targets=(PickTarget(name, np.zeros((1, 3))),))
+
+    assert click_key(pressed, redrawn, np.eye(4), (200, 200), (100, 100)) == expected

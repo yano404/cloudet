@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QLabel, QToolTip, QVBoxLayout, QWidget
 
 from .render_surface import mount_render_view
 from .scene import Scene
-from .selection import MarkSelection, marks_in_rectangle, nearest_mark
+from .selection import MarkSelection, click_key, marks_in_rectangle, nearest_mark
 from .viewport_prompt import ViewportPrompt
 
 __all__ = ["View3D"]
@@ -294,15 +294,19 @@ class View3D(QWidget):
         return shown if shown is not None and any((shown.on_pick, shown.on_context, shown.on_region, shown.on_escape)) else None
 
     def _click(self, position, focus, button, modifiers):
-        if self._selection_target() is not focus or self._receive_mark is None:
+        scene = self._selection_target()
+        if scene is None or self._receive_mark is None:
             return
-        key = self._mark_at(position, focus.targets)
-        open_actions = any(target.key == key and target.open_actions for target in focus.targets)
-        if key is not None and (button == Qt.RightButton or open_actions) and focus.on_context is not None:
+        projection, size = self._projection()
+        key = click_key(focus, scene, projection, size, (position.x(), position.y()))
+        if key is None:
+            return
+        open_actions = any(target.key == key and target.open_actions for target in scene.targets)
+        if (button == Qt.RightButton or open_actions) and scene.on_context is not None:
             global_point = self.plotter.mapToGlobal(position.toPoint())
-            self._receive_mark(lambda: focus.on_context(key, global_point))
-        elif key is not None and focus.on_pick is not None:
-            self._receive_mark(lambda: focus.on_pick(key, modifiers))
+            self._receive_mark(lambda: scene.on_context(key, global_point))
+        elif scene.on_pick is not None:
+            self._receive_mark(lambda: scene.on_pick(key, modifiers))
 
     def _mark_at(self, position, targets):
         projection, size = self._projection()
