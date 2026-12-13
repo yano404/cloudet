@@ -1,7 +1,7 @@
 """Draw the overlaps used by Pre-check as selectable connections."""
 
 from collections import defaultdict
-from math import cos, hypot, isfinite, sin, tau
+from math import cos, hypot, isfinite, sin, sqrt, tau
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
@@ -21,6 +21,7 @@ GRAPH_HEIGHT_PX = 125
 NODE_RADIUS_PX = 4
 LABEL_CLEARANCE_PX = 2  # Separate a label from nearby dots and other labels.
 LINK_PICK_RADIUS_PX = 8
+NODE_SPACING_PX = NODE_RADIUS_PX * 2 + LABEL_CLEARANCE_PX
 COINCIDENT_LINK_SPACING_PX = 6  # Preserve separate click targets when projected lines coincide.
 COINCIDENT_NODE_LOOP_PX = 14  # Make links viewable when both of their endpoints project to the same point.
 STALE_GRAPH_OPACITY = 0.45  # The graph still shows the previous check while it is disabled.
@@ -67,7 +68,8 @@ class OverlapConnections(QFrame):
             return
         centres = projected_centres(self.result, registration)
         frame = "the solution shown" if registration is not None else "the Pre-check placement"
-        detail = (f"Centres viewed along y in {frame}: x to the right, z upwards."
+        detail = (f"Centres viewed along y in {frame}: x to the right, z upwards. "
+                  "Axes are scaled separately and nearby centres may be spread apart."
                   if centres else "Centres or placements are unavailable. The layout is schematic.")
         self.diagram.set_centres(centres, f"{detail} {GRAPH_HELP}")
 
@@ -139,14 +141,8 @@ class _ConnectionsDiagram(QWidget):
         radius_x = max(1, self.width() / 2 - GRAPH_MARGIN_PX)
         radius_y = max(1, self.height() / 2 - GRAPH_MARGIN_PX)
         if self._projected:
-            coords = np.array([self._projected[name] for name in self._nodes])
-            low, high = coords.min(axis=0), coords.max(axis=0)
-            extent = (high - low) / 2
-            scale = min((radius / span for radius, span in zip((radius_x, radius_y), extent) if span > 0),
-                        default=1.0)
-            xz = (coords - (high + low) / 2) * scale
-            return {name: QPointF(self.width() / 2 + x, self.height() / 2 - z)
-                    for name, (x, z) in zip(self._nodes, xz)}
+            return _projected_positions(self._projected, self._nodes, self.width() / 2, self.height() / 2,
+                                        radius_x, radius_y)
         angles = ((name, tau * index / len(self._nodes)) for index, name in enumerate(self._nodes))
         return {name: QPointF(self.width() / 2 + radius_x * cos(angle),
                               self.height() / 2 + radius_y * sin(angle)) for name, angle in angles}
@@ -235,6 +231,38 @@ class _ConnectionsDiagram(QWidget):
         distance, source, target = min(choices)
         if distance <= LINK_PICK_RADIUS_PX ** 2:
             self.overlap_chosen.emit((source, target))
+
+
+def _projected_positions(centres, scans, middle_x, middle_y, radius_x, radius_y):
+    unique = sorted({centres[scan] for scan in scans})
+    coords = np.array(unique)
+    low, high = coords.min(axis=0), coords.max(axis=0)
+    half_span = (high - low) / 2
+    scale = np.divide((radius_x, radius_y), half_span, out=np.zeros(2), where=half_span > 0)
+    horizontal, vertical = ((coords - (high + low) / 2) * scale).T
+    # Coincident centres share a dot and already have separate paths. Spread only
+    # distinct dots that would otherwise overlap, keeping their horizontal order.
+    _spread_nearby(horizontal, vertical, radius_x)
+    points = dict(zip(unique, (QPointF(middle_x + x, middle_y - z) for x, z in zip(horizontal, vertical))))
+    return {scan: points[centres[scan]] for scan in scans}
+
+
+def _spread_nearby(horizontal, vertical, radius):
+    if len(horizontal) < 2:
+        return
+    spacing = min(NODE_SPACING_PX, 2 * radius / (len(horizontal) - 1))
+
+    def gap(first, second):
+        height = abs(vertical[first] - vertical[second])
+        return sqrt(max(0.0, spacing ** 2 - height ** 2))
+
+    for index in range(1, len(horizontal)):
+        left = max(horizontal[other] + gap(other, index) for other in range(index))
+        horizontal[index] = max(horizontal[index], left)
+    horizontal[-1] = min(horizontal[-1], radius)
+    for index in range(len(horizontal) - 2, -1, -1):
+        right = min(horizontal[other] - gap(index, other) for other in range(index + 1, len(horizontal)))
+        horizontal[index] = min(horizontal[index], right)
 
 
 def _distance_squared(point, start, end):

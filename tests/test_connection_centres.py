@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 
 from cloudet.core.se3 import make_transform
 from cloudet.gui.register.overlap_connections import OverlapConnections, projected_centres
@@ -67,3 +67,36 @@ def test_coincident_ends_have_distinct_links(qtbot, network):
         qtbot.mouseClick(graph.diagram, Qt.LeftButton, pos=graph.diagram.link_point(pair).toPoint())
 
     assert selected == pairs
+
+
+def test_tall_projection_fills_width(qtbot, network):
+    graph = OverlapConnections()
+    qtbot.addWidget(graph)
+    network.scan_centres["B"] = (10., 0., 100_000.)
+    graph.resize(300, graph.sizeHint().height())
+    graph.show_result(network)
+    graph.show()
+
+    points = graph.diagram.node_positions()
+
+    assert points["A"].x() < graph.diagram.width() / 4
+    assert points["B"].x() > graph.diagram.width() * 3 / 4
+
+
+def test_nearby_links_can_be_clicked(qtbot, network):
+    graph = OverlapConnections()
+    qtbot.addWidget(graph)
+    network.overlaps.extend([OverlapHold("A", "C", ()), OverlapHold("C", "D", ())])
+    network.transforms.update(C=make_transform(), D=make_transform())
+    network.scan_centres = {"A": (0., 0., 0.), "B": (500., 0., 10_000.),
+                            "C": (1., 0., 1.), "D": (-400., 0., 6000.)}
+    graph.resize(300, graph.sizeHint().height())
+    graph.show_result(network)
+    graph.show()
+    points = graph.diagram.node_positions()
+
+    assert points["A"].x() < points["C"].x()
+    for pair in [("A", "B"), ("A", "C"), ("C", "D")]:
+        with qtbot.waitSignal(graph.overlap_chosen, check_params_cb=lambda chosen: chosen == pair):
+            point = graph.diagram.link_point(pair).toPoint()
+            qtbot.mouseClick(graph.diagram, Qt.LeftButton, pos=point + QPoint(0, 2))
