@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cloudet.gui.common.appearance import CAUTION_COLOUR, MUTED_TEXT_COLOUR
+from cloudet.gui.common.appearance import CAUTION_COLOUR, muted_text
 from cloudet.gui.register.cone_shifts import ConeShiftCard
 from cloudet.gui.register.overlap_connections import OverlapConnections
 from cloudet.gui.register.observations import summary_lines
@@ -296,7 +296,8 @@ class SummaryPanel:
             text = f"{len(rows)} of {len(tests)} below p {rules.suspect_p:g} · {strong} below p {rules.strong_p:g}"
             expected = floor(len(tests) * rules.suspect_p + 0.5)
             chance = f"about {expected} expected by chance at p {rules.suspect_p:g}"
-            text += f'<br><span style="color:{MUTED_TEXT_COLOUR}">{chance}</span>'
+            colour = muted_text(self.cards["findings"].palette()).name()
+            text += f'<br><span style="color:{colour}">{chance}</span>'
         else:
             text = "No test values in this solution (an Adjust makes them)."
         self.cards["findings"].setText(f"<b>OBSERVATIONS THAT DISAGREE</b><br>{text}")

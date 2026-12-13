@@ -13,7 +13,7 @@ from math import isclose
 
 from cloudet.data.settings import CloudetSettings
 from cloudet.gui.common.action_row import ActionRow
-from cloudet.gui.common.appearance import MUTED_TEXT_COLOUR
+from cloudet.gui.common.appearance import muted_text
 from cloudet.gui.common.cards import InformationCard
 from cloudet.gui.common.settings_draft import SettingsForm
 from cloudet.gui.mark.detection_form import DetectionForm
@@ -90,7 +90,7 @@ class MarkSettings:
     def _build_help(self, layout):
         card = InformationCard("HELP", margins=(10, 8, 10, 8))
         help_layout = card.layout()
-        instructions = QLabel(_SETTINGS_HELP.format(muted_colour=MUTED_TEXT_COLOUR))
+        instructions = QLabel(_SETTINGS_HELP.format(muted_colour=muted_text(card.palette()).name()))
         instructions.setWordWrap(True)
         instructions.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         instructions.setMinimumWidth(0)

@@ -1,5 +1,6 @@
 """Install the application's shared appearance once."""
 
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 
@@ -7,7 +8,6 @@ SEPARATOR_PX = 7  # Width of the drag target for dock and Review separators.
 PROBLEM_COLOUR = "#b00020"
 CAUTION_COLOUR = "#b45309"
 QUIET_COLOUR = "#555555"
-MUTED_TEXT_COLOUR = "#666666"
 
 _REVIEW_CONTROLS = ", ".join(
     f"QWidget#{header} {control}"
@@ -15,7 +15,16 @@ _REVIEW_CONTROLS = ", ".join(
     for control in ("QComboBox", "QCheckBox", "QLabel", "QPushButton", "QDoubleSpinBox")
 )
 
-_APPEARANCE = f"""
+def muted_text(palette):
+    """Blend the text and background roles for readable secondary text."""
+    foreground, background = palette.color(QPalette.Text), palette.color(QPalette.Base)
+    text_weight = 0.64  # Keep captions softer than headings while retaining contrast.
+    return QColor.fromRgbF(*(text_weight * text + (1 - text_weight) * base
+                             for text, base in zip(foreground.getRgbF(), background.getRgbF())))
+
+
+def _appearance(palette):
+    return f"""
 QLabel#card, QFrame#card {{
     background: palette(base);
     border: 1px solid palette(mid);
@@ -29,7 +38,7 @@ QLabel#sectionTitle, QToolButton#sectionTitle {{
 }}
 QToolButton#sectionTitle {{ border: none; background: transparent; padding: 0; }}
 QToolButton#sectionTitle:hover {{ color: palette(highlight); }}
-QLabel#muted {{ color: {MUTED_TEXT_COLOUR}; }}
+QLabel#muted {{ color: {muted_text(palette).name()}; }}
 QLabel#keyBadge {{
     border: 1px solid palette(mid);
     border-radius: 4px;
@@ -58,5 +67,5 @@ def install_appearance():
     """Apply common window roles without styling ordinary push buttons."""
     app = QApplication.instance()
     if not app.property("cloudetAppearance"):
-        app.setStyleSheet(_APPEARANCE)
+        app.setStyleSheet(_appearance(app.palette()))
         app.setProperty("cloudetAppearance", True)

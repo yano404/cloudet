@@ -5,16 +5,11 @@ from __future__ import annotations
 import numpy as np
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QLabel
 
 
-def muted_text(palette):
-    """Blend the text and background roles for readable secondary text."""
-    foreground, background = palette.color(QPalette.Text), palette.color(QPalette.Base)
-    text_weight = 0.64  # Keep captions softer than headings while retaining contrast.
-    return QColor.fromRgbF(*(text_weight * text + (1 - text_weight) * base
-                             for text, base in zip(foreground.getRgbF(), background.getRgbF())))
+from cloudet.gui.common.appearance import muted_text
 
 
 def muted_label(text):

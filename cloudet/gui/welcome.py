@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
 
 import cloudet
 from cloudet.gui.common.icons import app_icon, project_folder_icon
-from cloudet.gui.common.widgets import muted_label, muted_text
+from cloudet.gui.common.appearance import muted_text
+from cloudet.gui.common.widgets import muted_label
 
 
 _BRAND_ICON_PX = 44  # Logical size of the Cloudet mark in the opening panel.
