@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import partial
 
 import numpy as np
+from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.array_backend import ArrayContext, DevicePoints, cupy_available, get_context
 from cloudet.core.plane_geometry import (Plane)
 
@@ -74,7 +75,7 @@ def ransac_plane(
         if cnt > best_count:
             best_count, best_i = cnt, i
     if best_i < 0:
-        raise ValueError("RANSAC failed: no valid hypothesis")
+        raise DegenerateGeometry("RANSAC failed: no valid hypothesis")
 
     plane = Plane(normals[best_i], float(ds[best_i]))
     if not return_inlier_mask:
@@ -115,7 +116,7 @@ def ransac_plane_cupy(
     norms = np.linalg.norm(normals, axis=1)
     valid = norms > 1e-12
     if not np.any(valid):
-        raise ValueError("RANSAC failed: no valid hypothesis")
+        raise DegenerateGeometry("RANSAC failed: no valid hypothesis")
     normals[valid] /= norms[valid, None]
     ds = -np.einsum("ij,ij->i", normals, samples[:, 0])
 

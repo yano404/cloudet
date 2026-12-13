@@ -14,6 +14,7 @@ from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
+from cloudet.core.calculation_errors import SurfaceExtractionRefused
 from cloudet.core.plane_outline import outline
 from cloudet.register.assign import mark_links
 from cloudet.register.mark_guides import MAX_OUTLINE_SAMPLES
@@ -84,6 +85,7 @@ def _candidates(root, inputs, seed, crops):
 def _find_points(root, inputs, seed, crops, excluded_scans, cancelled, preview):
     rules = inputs.settings.rules
     collected = {}
+    refusals = []
     for candidate in _candidates(root, inputs, seed, crops):
         if candidate.scan in collected:
             continue
@@ -91,7 +93,8 @@ def _find_points(root, inputs, seed, crops, excluded_scans, cancelled, preview):
             break
         try:
             grown = collect_connected_surface(root, candidate, inputs.scans, inputs.transforms, inputs.settings, crops)
-        except InvalidMeasurement:
+        except SurfaceExtractionRefused as error:
+            refusals.append(f"{candidate.scan}: {error}")
             continue
         if not seed.agrees(grown, rules.pick_same_face_mm, rules.pick_angle_mrad):
             continue
@@ -100,7 +103,7 @@ def _find_points(root, inputs, seed, crops, excluded_scans, cancelled, preview):
             if scan in excluded_scans or len(region.index) < MIN_SURFACE_POINTS:
                 continue
             collected[scan] = (region.index, (grown, region) if preview else None)
-    return collected
+    return collected, refusals
 
 
 def _preview_outline(region, available):
@@ -120,7 +123,7 @@ def _find_one(root, inputs, face, links, claims, crops, cancelled, preview):
         reason = str(error) if not marks else ""
         return AcquiredFace(marks, reason, stickers, names), {}
     marked_scans = {source.scan for source in (*face.sources, *marks) if source.kind == "mark"}
-    regions = _find_points(root, inputs, seed, crops, marked_scans, cancelled, preview)
+    regions, refusals = _find_points(root, inputs, seed, crops, marked_scans, cancelled, preview)
     sources, outlines = [], {}
     for scan, (rows, region) in regions.items():
         available = claims.available(face.id, scan, rows)
@@ -128,7 +131,12 @@ def _find_one(root, inputs, face, links, claims, crops, cancelled, preview):
             sources.append(Source("pick", scan, region=available))
             if region is not None:
                 outlines[scan] = _preview_outline(region, available)
-    reason = "" if marks or sources else ("taken by another face" if regions else "not found in any scan")
+    reason = ""
+    if not (marks or sources):
+        if regions:
+            reason = "taken by another face"
+        else:
+            reason = next(iter(refusals), "not found in any scan")
     return AcquiredFace((*marks, *sources), reason, stickers, names), outlines
 
 

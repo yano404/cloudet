@@ -13,6 +13,7 @@ from dataclasses import replace
 import numpy as np
 
 from cloudet.core.array_backend import DevicePoints, get_context
+from cloudet.core.calculation_errors import SurfaceExtractionRefused
 from cloudet.core.plane import Plane, fit_plane_lsq
 
 __all__ = [
@@ -219,7 +220,7 @@ def _accumulate_with_refit(
     pool, idx, select = _accumulation_candidates(points, clicked, plane, params, compute_backend, device_points)
     dist_s = time.perf_counter() - start
     if len(idx) == 0:
-        raise ValueError("accumulation selected no points")
+        raise SurfaceExtractionRefused("accumulation selected no points")
     idx, plane, extra_dist_s, lsq_s = _stabilize_candidates(points, idx, plane, params, compute_backend, select)
     dist_s += extra_dist_s
     connect_s = 0.0

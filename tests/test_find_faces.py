@@ -6,12 +6,19 @@ import numpy as np
 import pytest
 
 from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
+from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
+from cloudet.data.scans import Scan, load_scans, save_scans
+from cloudet.data.solutions import record_solution, save_solution
 from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.find_faces import find_faces
+from cloudet.measure.survey_workflow import refit_after_switch
+from cloudet.register.solution_store import use_in_measure
 from cloudet.register.assign import mark_links
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
 from cloudet.register.assign import MarkPlane
@@ -30,6 +37,62 @@ def test_keeps_original_vertex_numbers_in_both_scans(tmp_path):
     saved = load_face_acquisition(tmp_path, "placed").faces["top"]
     assert saved.scans == ("first", "second")
     assert all(len(source.region) >= 500 and source.region.max() < 201 ** 2 for source in saved.sources)
+
+
+@pytest.fixture
+def sparse_face_project(tmp_path):
+    photogrammetry_search_project(tmp_path)
+    rows, columns = np.meshgrid(np.arange(10), np.arange(6))
+    sparse_cloud = np.c_[500 + rows.ravel(), columns.ravel(), np.zeros(rows.size)]
+    write_ply_xyz(tmp_path / "sparse.ply", sparse_cloud)
+    scans = load_scans(tmp_path)
+    scans.scans.append(Scan("sparse", "sparse.ply", fixed=True))
+    save_scans(tmp_path, scans)
+    registration = load_registration(tmp_path)
+    registration["transforms"]["sparse"] = np.eye(4).tolist()
+    registration["scans"]["sparse"] = {"fixed": True}
+    store_payload(transforms_path(tmp_path), TRANSFORMS, registration, root=tmp_path)
+    photos = load_photogrammetry(tmp_path)
+    corners = ((499., -1., .28), (510., -1., .28), (510., 6., .28), (499., 6., .28))
+    sparse_photo = [PhotoPoint(f"S{index}", corner) for index, corner in enumerate(corners)]
+    save_photogrammetry(tmp_path, PhotoSet([*photos.points, *sparse_photo]))
+    objects = load_objects(tmp_path)
+    objects.objects[0].faces.insert(0, Face("sparse", "Sparse", photo=tuple(point.name for point in sparse_photo)))
+    save_objects(tmp_path, objects)
+    return tmp_path
+
+
+def test_sparse_face_keeps_its_reason(sparse_face_project):
+    result = find(sparse_face_project)
+
+    assert "60 points near the pick, fewer than 200" in result.faces["sparse"].reason
+
+
+def test_find_continues_to_the_next_face(sparse_face_project):
+    result = find(sparse_face_project)
+
+    assert result.faces["top"].scans == ("first", "second")
+    assert not result.faces["top"].reason
+
+
+def test_switch_measures_the_remaining_faces(sparse_face_project):
+    root = sparse_face_project
+    find(root)
+    name = "s0002"
+    registration = load_registration(root)
+    registration["adjustment_id"] = "switched"
+    registration["transforms"]["second"][1][3] = 0.1
+    target = transforms_path(root, name)
+    store_payload(target, TRANSFORMS, registration, root=root)
+    with np.load(covariance_path(root), allow_pickle=False) as archive:
+        np.savez(covariance_path(root, name), **{**dict(archive), "adjustment_id": "switched"})
+    save_solution(root, record_solution(name, {}, adjustment_id="switched", transforms=target.name))
+    use_in_measure(root, name)
+
+    result = refit_after_switch(root, "switched", "placed")
+
+    assert result.face("top").plane is not None
+    assert result.face("sparse").plane is None
 
 
 def test_reacquiring_keeps_manual_points(tmp_path):

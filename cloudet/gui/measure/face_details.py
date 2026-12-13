@@ -157,6 +157,8 @@ class FaceDetails:
         if worker.error is not None:
             message = f"Could not read Measure results: {worker.error}"
             if self._switch_from is not None:
+                self.retained = None
+                self.show_record(None)
                 self.page.show_solution_notice(message, retry=self.reload)
             self.window.status(message, workspace="measure")
             return
@@ -183,6 +185,8 @@ class FaceDetails:
         self.page.show_previous_solution(before)
         if self.window.files.read_only:
             if existing is None or not existing.is_current:
+                self.retained = None
+                self.show_record(existing)
                 self.page.show_solution_notice(change + "\nNo current results for this read-only project.")
                 return
             self._adopt_switch(existing, previous, change, reused=True)
@@ -192,6 +196,7 @@ class FaceDetails:
             self.page.show_solution_notice(change)
         else:
             self.page.show_solution_notice(change + "\nFinding and measuring faces for this solution …")
+        self.page.inspection.refresh(None, retain=True)
         self.window.status_now(f"Measuring the faces and assembly with {current} …", workspace="measure")
         request = self.project.request("measure solution", (root, identity, previous, change, existing))
         self.switch_reads.request(request)
@@ -208,6 +213,8 @@ class FaceDetails:
     def _switched(self, request, worker):
         _, _, previous, change, existing = request.selection
         if worker.error is not None:
+            self.retained = None
+            self.show_record(existing)
             message = f"Measure could not finish: {worker.error}"
             self.page.show_solution_notice(f"{change}\n{message}", retry=self.reload)
             self.window.status(message, workspace="measure")

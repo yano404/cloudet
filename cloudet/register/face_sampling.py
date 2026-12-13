@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import numpy as np
 from cloudet.core.surface_sections import bin_medians_dense
-from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.calculation_errors import DegenerateGeometry, SurfaceExtractionRefused
 from cloudet.register.constants import (
     DENSE_NORMAL_MAX_CELLS,
     GAP_BIN_MM as BIN_MM,
@@ -170,13 +170,13 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
               crop_centre=None, cube_mm: float = CUBE_MM, bin_mm: float = BIN_MM,
               min_points: int = MIN_POINTS) -> OverlapFaceSamples:
     """Mark's pick on S's points (registered frame; ``index``: their vertex numbers) at x, then the
-    range and h_S (§3). Raises ValueError("could not extract a face") when the pick is too small."""
+    range and h_S (§3). A pick without a usable region raises SurfaceExtractionRefused."""
     from cloudet.core.picking import pick_plane_region
     from cloudet.core.plane import mad_sigma
 
     P = np.asarray(points_reg, dtype=np.float64)
     if not len(P):
-        raise ValueError("no point of this scan here")
+        raise SurfaceExtractionRefused("no point of this scan here")
     x = np.asarray(x, dtype=np.float64)
 
     def d2(c):  # squared distances to c, without an (N, 3) temporary
@@ -191,15 +191,16 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
     det = detection
     nb = np.flatnonzero(d2(seed) <= float(det.local_radius_mm) ** 2)
     if len(nb) < int(det.min_neighbor_points):
-        raise ValueError(f"could not extract a face ({len(nb)} points near the pick, fewer than "
-                         f"{int(det.min_neighbor_points)})")
+        raise SurfaceExtractionRefused(
+            f"could not extract a face ({len(nb)} points near the pick, fewer than {int(det.min_neighbor_points)})"
+        )
     try:
         idx, plane = pick_plane_region(P, seed, nb, det, compute_backend=det.compute_backend)
-    except (ValueError, RuntimeError) as e:
-        raise ValueError(f"could not extract a face ({e})") from e
+    except (SurfaceExtractionRefused, DegenerateGeometry) as error:
+        raise SurfaceExtractionRefused(f"could not extract a face ({error})") from error
     idx = np.asarray(idx, dtype=np.int64)
     if len(idx) < int(det.min_neighbor_points):
-        raise ValueError(f"could not extract a face ({len(idx)} points)")
+        raise SurfaceExtractionRefused(f"could not extract a face ({len(idx)} points)")
     F = P[idx]
     n0 = np.asarray(plane.normal, dtype=np.float64)
     n0 = n0 / np.linalg.norm(n0)
@@ -231,7 +232,7 @@ class Region:
     seed_h_mm: float  # its seed's height above P
 
 
-class RegionRefused(CalculationRefused):
+class RegionRefused(SurfaceExtractionRefused):
     """Another scan's pick that is not taken as the face (the reason, for the legend and the status)."""
 
 
@@ -270,8 +271,8 @@ def scan_region(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndar
         raise RegionRefused(f"too few points at the pick ({len(nb)}, fewer than {int(detection.min_neighbor_points)})")
     try:
         idx, plane = pick_plane_region(P, seed, nb, detection, compute_backend=detection.compute_backend)
-    except (ValueError, RuntimeError) as e:
-        raise RegionRefused(f"the pick failed ({e})") from e
+    except (SurfaceExtractionRefused, DegenerateGeometry) as error:
+        raise RegionRefused(f"the pick failed ({error})") from error
     idx = np.asarray(idx, dtype=np.int64)
     if len(idx) < int(detection.min_neighbor_points):
         raise RegionRefused(f"the pick took too few points ({len(idx)})")

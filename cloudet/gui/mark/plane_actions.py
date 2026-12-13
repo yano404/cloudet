@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import re
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 import numpy as np
 
+from cloudet.core.calculation_errors import DegenerateGeometry, SurfaceExtractionRefused
 from cloudet.core.plane import mad_sigma
 from cloudet.data.schema import plane_from_json
 from cloudet.gui.common.depth_candidates import DepthCandidates
@@ -17,19 +17,13 @@ from cloudet.mark.plane_fitting import fit_plane, separate_planes
 from cloudet.mark.plane_picking import DepthLayer, pick_depth_layers, pick_mark_plane
 
 
-# A weak seed is a routine refusal. Other fitting errors need a traceback.
-_PICK_REFUSALS = re.compile(r"^too few |^accumulation selected no points")
-
-
 @contextmanager
 def pick_refusal():
     """A pick on a spot that cannot seed a region is a refusal for the user."""
     try:
         yield
-    except ValueError as e:
-        if isinstance(e, np.linalg.LinAlgError) or not _PICK_REFUSALS.search(str(e)):
-            raise
-        raise UserError(f"nothing picked here: {e}") from e
+    except (SurfaceExtractionRefused, DegenerateGeometry) as error:
+        raise UserError(f"nothing picked here: {error}") from error
 
 
 def _fit_detail(fit: dict) -> str:

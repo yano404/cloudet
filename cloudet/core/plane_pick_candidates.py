@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import numpy as np
+from cloudet.core.calculation_errors import SurfaceExtractionRefused
 from cloudet.core.array_backend import DevicePoints, get_context
 from cloudet.core.mainplane import label_components
 from cloudet.core.plane_geometry import inplane_basis
@@ -97,7 +98,7 @@ def _fit_local_plane(
     neighbors: np.ndarray, params: PickParams, *, compute_backend: str = "auto"
 ) -> Plane:
     if len(neighbors) < params.min_neighbor_points:
-        raise ValueError(
+        raise SurfaceExtractionRefused(
             f"too few neighbor points: {len(neighbors)} < {params.min_neighbor_points}"
         )
     plane, inlier_mask = run_ransac(
@@ -110,7 +111,7 @@ def _fit_local_plane(
     )
     n_in = int(np.count_nonzero(inlier_mask))
     if n_in < params.min_local_inliers:
-        raise ValueError(f"too few local inliers: {n_in} < {params.min_local_inliers}")
+        raise SurfaceExtractionRefused(f"too few local inliers: {n_in} < {params.min_local_inliers}")
     return fit_plane_lsq(neighbors[inlier_mask], compute_backend=compute_backend)
 
 

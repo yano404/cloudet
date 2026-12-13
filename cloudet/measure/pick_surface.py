@@ -17,7 +17,7 @@ from cloudet.measure.survey_solution import SurveySolution, identify_adjustment
 from cloudet.register.constants import GAP_CUBE_MM, GAP_MAX_CUBE_MM, GAP_SCREEN_MIN
 from cloudet.register.face_collection import FaceSeed, RegionOptions, collect_face_regions
 from cloudet.register.face_crops import CropCache
-from cloudet.register.face_sampling import OverlapFaceSamples, RegionRefused
+from cloudet.register.face_sampling import OverlapFaceSamples
 
 
 @dataclass(frozen=True, eq=False)
@@ -108,15 +108,11 @@ def collect_connected_surface(project, seed, visible, transforms, settings, crop
     size = GAP_CUBE_MM
     while True:
         crops.begin()
-        try:
-            options = RegionOptions(cube_mm=size, display=shown, screen_min=GAP_SCREEN_MIN,
-                                    band_mm=rules.pick_same_face_mm, same_face=tolerance)
-            collected = collect_face_regions(
-                project, seed, visible,
-                transforms=transforms, detection=detection, cache=crops, options=options,
-            )
-        except RegionRefused as error:
-            raise InvalidMeasurement(str(error)) from error
+        options = RegionOptions(cube_mm=size, display=shown, screen_min=GAP_SCREEN_MIN,
+                                band_mm=rules.pick_same_face_mm, same_face=tolerance)
+        collected = collect_face_regions(
+            project, seed, visible, transforms=transforms, detection=detection, cache=crops, options=options,
+        )
         if not collected.face.beyond or size * 2 > GAP_MAX_CUBE_MM:
             return collected.face
         size *= 2

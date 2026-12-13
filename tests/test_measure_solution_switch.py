@@ -122,6 +122,23 @@ def test_failed_switch_can_recalculate_from_try_again(measured, qtbot, monkeypat
     qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "second")
 
 
+def test_failed_switch_releases_the_inspection_list(measured, qtbot, monkeypatch):
+    window, _, _ = measured
+
+    def refuse(*_args, **_options):
+        raise CalculationRefused("The project is busy.")
+
+    monkeypatch.setattr(face_details, "refit_after_switch", refuse)
+    _choose(window, qtbot, "s0002")
+    page = window.measure_page
+    page.choose_stage(MeasureStage.INSPECT)
+    qtbot.waitUntil(page.retry_solution.isVisible)
+
+    assert page.inspection.panel.issues.isEnabled()
+    assert not page.inspection.updating_text
+    assert "The project is busy." in page.solution_notice.text()
+
+
 @pytest.fixture
 def measuring_another_solution(measured, qtbot, monkeypatch):
     window, _, _ = measured
