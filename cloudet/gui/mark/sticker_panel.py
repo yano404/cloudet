@@ -56,7 +56,7 @@ class StickerPanel:
         page = self.page
         actions = MarkerActions(
             open_row=lambda row: page.window().guard(lambda: self._open_row(row), workspace="mark"),
-            refresh=lambda: page.window().guard(lambda: self._refresh(reload_disk=True), workspace="mark"),
+            refresh=lambda: page.window().guard(self._refresh_saved_markers, workspace="mark"),
             measure=lambda: page.window().guard(self.measure_marker_points, workspace="mark"),
             export=lambda: page.window().guard(self._export, workspace="mark"),
             options_changed=lambda: page.window().guard(self._refresh, workspace="mark"),
@@ -95,6 +95,11 @@ class StickerPanel:
     def refresh_marker_rows(self, *, reload_disk=False):
         self._refresh(reload_disk=reload_disk)
         self.page.face.refresh_markers()
+
+    def _refresh_saved_markers(self):
+        # An explicit Refresh adopts disk changes before rebuilding from the shared records.
+        self.page.window().files.inputs_changed(precheck=False, records=("markers",))
+        self.refresh_marker_rows()
 
     @property
     def sticker_panel_rows(self):
