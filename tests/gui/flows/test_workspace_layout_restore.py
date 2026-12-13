@@ -1,0 +1,139 @@
+"""Open projects with dock arrangements saved by an earlier composition."""
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDockWidget, QMainWindow
+
+from cloudet.gui.common import docks
+from cloudet.gui.project_workspaces import WORKSPACE_LAYOUTS
+from tests.support.photo_testbed import make_photo_window  # noqa: F401 - fixture
+
+
+pytestmark = pytest.mark.rendering
+
+
+def save_layout(qtbot, workspace, version, entries):
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    window.setCorner(Qt.BottomLeftCorner, Qt.BottomDockWidgetArea)
+    for name, area, visible in entries:
+        pane = QDockWidget(window)
+        pane.setObjectName(name)
+        window.addDockWidget(area, pane)
+        pane.setVisible(visible)
+    settings = docks.layout_settings()
+    settings.setValue(f"layout/{workspace}", window.saveState(version))
+    settings.sync()
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_mark_old_layout_restores_defaults(qtbot, make_photo_window, version):
+    """Mark restores the default panes from a previous layout."""
+    save_layout(qtbot, "mark", version, (
+        ("dockBrowser", Qt.LeftDockWidgetArea, True),
+        ("dockFace", Qt.LeftDockWidgetArea, False),
+        ("dockMarkers", Qt.RightDockWidgetArea, False),
+        ("dockReview", Qt.RightDockWidgetArea, True),
+    ))
+    window = make_photo_window()
+    window.show()
+    window.set_workspace("mark")
+
+    host = window.mark_page
+    assert host.state.open_scan == "scan_1"
+    assert all(pane.isVisible() for pane in (host.browser.dock, host.face.dock, host.stickers.dock))
+    assert window.dockWidgetArea(host.face.dock) == Qt.RightDockWidgetArea
+    assert window.dockWidgetArea(host.stickers.dock) == Qt.BottomDockWidgetArea
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_old_register_layout_restores_tree(qtbot, make_photo_window, version):
+    """Register restores the default browser from a previous layout."""
+    save_layout(qtbot, "register", version, (("n2_dock_browser", Qt.RightDockWidgetArea, False),))
+    window = make_photo_window()
+    window.show()
+
+    browser = window.dockset.docks["browser"]
+    assert browser.isVisible()
+    assert window.dockWidgetArea(browser) == Qt.LeftDockWidgetArea
+
+
+def test_mark_table_stays_between_side_panes(qtbot, make_photo_window):
+    """The mark table sits between the two full height side panes."""
+    window = make_photo_window()
+    window.show()
+    window.set_workspace("mark")
+
+    assert window.corner(Qt.BottomLeftCorner) == Qt.LeftDockWidgetArea
+    assert window.corner(Qt.BottomRightCorner) == Qt.RightDockWidgetArea
+    assert window.dockWidgetArea(window.mark_page.stickers.dock) == Qt.BottomDockWidgetArea
+
+
+def test_workspaces_show_only_own_docks(qtbot, make_photo_window):
+    """Workspaces only show their own project docks."""
+    window = make_photo_window()
+    window.show()
+
+    for workspace, inactive in (("mark", "register"), ("register", "mark"), ("mark", "register")):
+        window.set_workspace(workspace)
+        for name in window.dockset.names_of(workspace):
+            assert window.dockset.docks[name].parentWidget() is window
+        assert all(window.dockset.docks[name].isHidden() for name in window.dockset.names_of(inactive))
+
+
+def test_floating_compare_stays_in_register(make_photo_window):
+    """A floating compare pane does not follow measure."""
+    window = make_photo_window()
+    window.show()
+    compare = window.dockset.docks["compare"]
+    compare.setFloating(True)
+    compare.move(100, 100)
+
+    window.set_workspace("measure")
+
+    assert compare.isHidden()
+
+
+def test_changed_pane_set_uses_defaults(qtbot, make_photo_window):
+    """A native state from the same version lacks a Build pane."""
+    from cloudet.gui.measure.stages import MeasureStage
+
+    layout = WORKSPACE_LAYOUTS["measure"]
+    names = {name for group in layout["areas"].values() for name in group}
+    missing = "measure_build"
+    old = QMainWindow()
+    qtbot.addWidget(old)
+    for name in names - {missing}:
+        pane = QDockWidget(old)
+        pane.setObjectName(f"n2_dock_{name}")
+        old.addDockWidget(Qt.TopDockWidgetArea, pane)
+    saved = {"panes": sorted(names - {missing}), "state": old.saveState(layout["version"])}
+    docks.layout_settings().setValue("layout/measure", saved)
+
+    window = make_photo_window()
+    window.show()
+    window.set_workspace("measure")
+    window.measure_page.choose_stage(MeasureStage.BUILD)
+
+    for side, group in layout["areas"].items():
+        area = {"left": Qt.LeftDockWidgetArea, "right": Qt.RightDockWidgetArea, "bottom": Qt.BottomDockWidgetArea}[side]
+        assert all(window.dockWidgetArea(window.dockset.docks[name]) == area for name in group)
+    browser = window.dockset.docks["measure_browser"]
+    built = window.dockset.docks[missing]
+    assert built.isVisible()
+    assert not built.geometry().intersects(browser.geometry())
+    assert not built.geometry().intersects(window.centralWidget().geometry())
+
+
+def test_same_pane_set_keeps_arrangement(qtbot, make_photo_window):
+    """A window can reopen its layout when the available panes match."""
+    window = make_photo_window()
+    window.show()
+    browser = window.dockset.docks["browser"]
+    window.addDockWidget(Qt.RightDockWidgetArea, browser)
+    window.dock_layout.save()
+    window.addDockWidget(Qt.LeftDockWidgetArea, browser)
+
+    window.dock_layout.restore()
+
+    assert window.dockWidgetArea(browser) == Qt.RightDockWidgetArea

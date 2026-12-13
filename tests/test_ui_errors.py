@@ -13,7 +13,7 @@ CONFTEST = (Path(__file__).with_name("conftest.py")).read_text(encoding="utf-8")
 
 def _run(pytester, ui_errors, body: str):
     pytester.makeconftest(CONFTEST)
-    pytester.syspathinsert(Path(__file__).parent)  # tests/ui_test_hooks.py
+    pytester.syspathinsert(Path(__file__).resolve().parents[1])
     pytester.makepyfile(test_inner=body)
     res = pytester.runpytest_inprocess("-q", "-p", "no:cacheprovider")
     ui_errors.seen.clear()  # the inner test's reports reached this test's listener too

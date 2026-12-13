@@ -1,0 +1,287 @@
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from tests.support.photo_testbed import qapp, sample_edges
+from tests.support.photo_testbed import make_photo_window
+from tests.support.register_view_testbed import window
+
+
+@pytest.fixture
+def overlap_row_examples():
+    from cloudet.gui.register.overlap_rows import overlap_rows
+    from cloudet.data.settings import RegistrationParams
+    from cloudet.data.overlap_exclusions import EdgeExclusion
+
+    overlaps = sample_edges({("scan_8", "scan_11"): (40, 9000), ("scan_13", "scan_12"): (30, 8000),
+                             ("scan_5", "scan_13"): (2, 1300)})
+    document = {"edges": [{"source": "scan_8", "target": "scan_11", "used": True, "chi2": 23.0, "dof": 6,
+                           "test": {"chi2": 25.3, "dof": 6, "p": 3e-4}},
+                          {"source": "scan_13", "target": "scan_12", "used": True, "chi2": 6.0, "dof": 6}]}
+    exclusions = [EdgeExclusion(("scan_12", "scan_13"), "target cell", "2026-11-28")]
+    return {row.pair: row for row in overlap_rows(overlaps, RegistrationParams(), exclusions, document)}
+
+
+def test_no_row_without_overlap(overlap_row_examples):
+    """No row is shown for scans without overlap."""
+    assert ("scan_1", "scan_9") not in overlap_row_examples
+
+
+def test_used_overlap_shows_the_saved_fit(overlap_row_examples):
+    row = overlap_row_examples["scan_8", "scan_11"]
+    assert row.used_next and row.flag() == "✓ · 0.0003"
+    assert row.chi2_dof == pytest.approx(23 / 6) and row.blocks == 40
+
+
+def test_exclusion_shows_next_adjustment(overlap_row_examples):
+    """Excluded overlap distinguishes the next adjustment."""
+    row = overlap_row_examples["scan_13", "scan_12"]
+    assert row.excluded and not row.used_next and row.differs and row.flag() == "✗ left out"
+    assert row.why == "excluded 2026-11-28: target cell"
+
+
+def test_card_explains_acceptance_rule(overlap_row_examples):
+    """Overlap below the acceptance threshold explains the rule."""
+    row = overlap_row_examples["scan_5", "scan_13"]
+    assert not row.used_next and not row.excluded and row.flag() == "rule: " + row.why
+    assert "blocks" in row.why
+
+
+@pytest.mark.rendering
+def test_solution_help_names_frame(window):
+    """The solution label includes the frame in its help."""
+    assert "adjustment of 2026-12-01" in window.solution_label.text()
+    assert "scan_1 fixed" in window.solution_label.toolTip()
+    assert window.frame_label.isHidden()
+
+
+@pytest.mark.rendering
+def test_summary_does_not_repeat_inputs(window):
+    """Summary names the solution without repeating its inputs."""
+    summary = window.register_panes.summary
+    assert summary.convergence.isHidden()
+    assert "uses:" not in summary.solution.toolTip()
+    assert summary.solution.text().startswith("Solution shown:")
+    assert len(summary.solution.text().split("<br>")) <= 4
+
+
+@pytest.mark.rendering
+def test_fit_card_help_lists_weights(window):
+    """Fit card lists weight scales in its help."""
+    fit = window.register_panes.summary.cards["overall_fit"]
+    assert "OVERALL FIT" in fit.text()
+    assert "cones 1.030" in fit.toolTip() and "ICP overlaps 0.890" in fit.toolTip()
+
+
+@pytest.mark.rendering
+def test_unfiltered_table_shows_all_types(window):
+    """Unfiltered table shows each observation type."""
+    table = window.register_panes.table.table
+    kinds = [table.item(row, 1).text() for row in range(table.rowCount())]
+    assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
+
+
+@pytest.mark.rendering
+def test_overlap_pair_has_no_point_sigma(window):
+    """Overlap filter shows the pair without a point sigma."""
+    observations = window.register_panes.table
+    observations.set_kind("ICP overlap")
+    table = observations.table
+    assert table.rowCount() == 1 and table.item(0, 2).text() == "1 ↔ 2"
+    assert table.item(0, 5).text() == "—"
+
+
+@pytest.mark.rendering
+def test_cone_filter_shows_the_default_sigma(window):
+    observations = window.register_panes.table
+    observations.set_kind("cone")
+    assert observations.table.item(0, 5).text() == "0.03 (file default)"
+
+
+@pytest.mark.rendering
+@pytest.mark.parametrize("kind, labels", [
+    ("ICP overlap", set()),
+    ("cone", {"Edit table…", "Import…"}),
+    ("photogrammetry", {"Edit table…", "Read file…"}),
+    ("sticker", set()),
+])
+def test_input_buttons_follow_filter(window, kind, labels):
+    """Input buttons match the observation filter."""
+    observations = window.register_panes.table
+    observations.set_kind(kind)
+    assert {label for label, (button, _) in observations.input_buttons.items() if button.isVisibleTo(window)} == labels
+
+
+@pytest.mark.rendering
+def test_header_explains_posterior_sigma(window):
+    """Observation header explains the post adjustment sigma."""
+    assert "σ obs / √(weight scale)" in window.register_panes.table.table.horizontalHeader().toolTip()
+
+
+@pytest.mark.rendering
+def test_return_from_mark_restores_docks(window):
+    """Returning from mark restores the register docks."""
+    window.set_workspace("mark")
+    assert window.pages.currentWidget() is window.view3d
+    assert window.mark_page.isVisibleTo(window)
+    assert all(not window.dockset.docks[name].isVisibleTo(window) for name in window.dockset.names_of("register"))
+    window.set_workspace("register")
+    assert window.pages.currentWidget() is window.view3d and window.dockset.docks["observations"].isVisibleTo(window)
+    tabs = window.register_panes.tabs
+    assert [tabs.tabText(index) for index in range(tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]
+
+
+@pytest.mark.rendering
+def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
+    from cloudet.data.overlap_exclusions import load_edge_exclusions
+
+    w = window
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
+    st = w.register_panes.scans_tab
+    item = st.items[("scan_1", ("scan_1", "scan_2"))]
+    assert item.text(1) == "✓ · 0.3"
+    st.tree.setCurrentItem(item)
+    assert "OVERLAP 1 ↔ 2" in w.register_panes.card.text() and "20 blocks" in w.register_panes.card.toolTip()  # the ICP's settings: on hovering
+    assert len(w.register_panes.card.text().split("<br>")) == 3  # OVERLAP · ICP · test
+    assert "χ²/dof" in w.register_panes.card.text() and ", p " in w.register_panes.card.text()
+    assert w.register_panes.card_check is not None and w.register_panes.card_check.isChecked()  # the card's use: the table's check box
+    st.exclude(("scan_1", "scan_2"), "mirror faces only")
+    assert [e.reason for e in load_edge_exclusions(w.project_state.view.root)] == ["mirror faces only"]
+    item = st.items[("scan_1", ("scan_1", "scan_2"))]
+    assert item.text(1) == "✗ left out"  # the use and the p only: no "*"
+    st.tree.setCurrentItem(item)
+    assert "left out · the solution used it" in w.register_panes.card.text()  # in words
+    assert "Adjust now: left out (use unticked" in w.register_panes.card.toolTip()
+    assert "left out" not in w.register_panes.summary.solution.toolTip()
+    st.include(("scan_1", "scan_2"))
+    assert load_edge_exclusions(w.project_state.view.root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ · 0.3"
+
+
+@pytest.fixture
+def window_with_findings(window):
+    doc = window.project_state.view.registration
+    doc["observations"][0]["test"] = {"p": 3e-10, "chi2": .3, "dof": 3}
+    doc["edges"][0]["test"] = {"p": .0001, "chi2": .3, "dof": 6}
+    doc["photogrammetry"] = {"points": [{"name": "ZBOXL11", "test": {"p": .006, "chi2": .3, "dof": 3}},
+                                       *({"name": f"P{i}", "test": {"p": .4}} for i in range(47))]}
+    window.register_panes.summary.fill()
+    return window
+
+
+@pytest.mark.rendering
+def test_findings_sort_by_probability(window_with_findings):
+    """Significant observations are listed in p order."""
+    window = window_with_findings
+    summary = window.register_panes.summary
+    table = summary.findings
+    assert "Compare solutions…" not in summary.buttons
+    assert summary.convergence.isHidden() and "uses:" not in summary.solution.toolTip()
+    assert "test" not in window.register_panes.table.HEADERS
+    findings = summary.cards["findings"].text()
+    assert "OBSERVATIONS THAT DISAGREE" in findings
+    assert "3 of 50 below p 0.01 · 2 below p 0.001" in findings
+    assert "about 1 expected by chance at p 0.01" in findings
+    assert [table.item(row, 0).text() for row in range(table.rowCount())] == ["cone", "ICP", "photo"]
+    assert [table.item(row, 2).text() for row in range(table.rowCount())] == ["● 3e-10", "● 0.0001", "● 0.006"]
+
+
+@pytest.mark.rendering
+def test_findings_show_full_probability(window_with_findings):
+    """Findings keep the full p column visible."""
+    from PySide6.QtWidgets import QHeaderView
+
+    header = window_with_findings.register_panes.summary.findings.horizontalHeader()
+    assert header.sectionResizeMode(2) == QHeaderView.ResizeToContents
+    assert header.sectionResizeMode(1) == QHeaderView.Stretch
+
+
+def _choose_finding(window, kind):
+    from PySide6.QtCore import Qt
+
+    table = window.register_panes.summary.findings
+    key = next(table.item(row, 0) for row in range(table.rowCount()) if table.item(row, 0).data(Qt.UserRole)[0] == kind)
+    table.itemClicked.emit(key)
+
+
+@pytest.mark.rendering
+def test_cone_finding_selects_observation(window_with_findings):
+    """Choosing a cone finding selects its observation."""
+    window = window_with_findings
+    _choose_finding(window, "cone")
+    observations = window.register_panes.table
+    assert observations.kind == "cone"
+    assert observations.selected_keys() == [("cone", "scan_1", "T1")]
+
+
+@pytest.mark.rendering
+def test_overlap_finding_selects_pair(window_with_findings):
+    """Choosing an overlap finding selects its pair."""
+    window = window_with_findings
+    _choose_finding(window, "ICP overlap")
+    panes = window.register_panes
+    assert panes.tabs.currentWidget() is panes.scans_tab.page
+    assert panes.scans_tab.current_pair() == ("scan_1", "scan_2")
+
+
+@pytest.mark.rendering
+def test_no_tests_show_explanation(window):
+    """Solution with no test values has only the explanation."""
+    doc = window.project_state.view.registration
+    for row in doc["observations"] + doc["edges"]:
+        row.pop("test")
+    summary = window.register_panes.summary
+    summary.fill()
+    heading = summary.cards["findings"]
+    assert "No test values in this solution (an Adjust makes them)." in heading.text()
+    assert "0 of 0" not in heading.text() and "expected by chance" not in heading.text()
+    assert summary.findings.isHidden()
+    assert summary.findings.parentWidget() is heading.parentWidget() is summary.findings_card
+
+
+@pytest.mark.rendering
+def test_cone_table_shows_all_estimates(window):
+    """Cone shifts show all estimated positions on request."""
+    from PySide6.QtCore import Qt
+
+    doc = window.project_state.view.registration
+    doc["scans"] = {scan: {} for scan in ("a", "b", "c", "d", "e", "f", "g")}
+    doc["device_positions"] = {"a": "pos-a", "b": "pos-a"}
+    doc["params"] = {"cone_position_shifts": True}
+    doc["cone_shifts"] = {
+        scan: {"position": f"位置 {index}", "b_mm": [-magnitude, 0., 0.],
+               "magnitude_mm": magnitude, "direction_sigma_mm": .104, "p": p}
+        for scan, index, magnitude, p in (
+            ("d", 4, .009, .3), ("a", 1, .050, .00994219), ("c", 3, .683, 3e-10),
+            ("e", 5, .007, .7), ("f", 6, .101, .1))
+    }
+    summary = window.register_panes.summary
+    summary.fill()
+    card = summary.cone_shifts
+    assert not card.isHidden()
+    assert card.summary.text() == "Cones shifted at 5 of 6 positions — up to 683 µm (位置 3)"
+    assert card.details.isHidden() and card.toggle.arrowType() == Qt.RightArrow
+    card.toggle.click()
+    assert not card.details.isHidden() and card.toggle.arrowType() == Qt.DownArrow
+    table = card.table
+    assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == [
+        "position", "shift µm", "x", "y", "z", "±1σ µm", "p"]
+    assert table.rowCount() == 5
+    assert [table.item(0, i).text() for i in range(7)] == ["位置 3", "683", "−683", "+0", "+0", "104", "● 3e-10"]
+    tip = table.horizontalHeaderItem(6).toolTip()
+    assert "χ², 3 degrees of freedom" in tip and "Red: p < 0.001" in tip
+    assert "Orange: 0.001 ≤ p < 0.01" in tip and "Grey: within the error (p ≥ 0.01)" in tip
+    assert all(not table.item(0, i).toolTip() for i in range(table.columnCount()))
+    table.sortItems(6, Qt.AscendingOrder)
+    assert [table.item(i, 6).text() for i in range(5)] == [
+        "● 3e-10", "● 0.0099", "● 0.1", "● 0.3", "● 0.7"]
+    assert table.item(0, 6).foreground() != table.item(1, 6).foreground()
+    assert table.item(0, 6).foreground() != table.item(4, 6).foreground()
+    table.sortItems(1, Qt.AscendingOrder)
+    assert [table.item(i, 1).text() for i in range(5)] == ["7", "9", "50", "101", "683"]
+    card.toggle.click()
+    assert card.details.isHidden()
+    doc["cone_shifts"] = {}
+    summary.fill()
+    assert card.isHidden()

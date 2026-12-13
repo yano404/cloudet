@@ -10,7 +10,7 @@ import pytest
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.osfiles import glob_files, is_os_junk, list_dir
-from source_files import python_sources
+from tests.support.source_files import python_sources
 
 APPLEDOUBLE = b"\x00\x05\x16\x07" + b"\x00" * 4092  # what macOS writes as ._<name> on exFAT
 
@@ -90,7 +90,7 @@ def test_group_readers_ignore_junk(tmp_path):
 
 @pytest.fixture
 def group_files_with_junk(tmp_path):
-    from support import save_plane
+    from tests.support.project_records import save_plane
 
     points = np.zeros((4, 3))
     save_plane(tmp_path, 1, "p1", points=points, indices=np.arange(4), coarse_plane=None, clicked=None)
@@ -110,7 +110,7 @@ def test_group_names_reject_appledouble(group_files_with_junk):
 
 def test_saving_a_group_ignores_os_junk(tmp_path, group_files_with_junk):
     from cloudet.data.mark_planes.storage import load_plane_indices
-    from support import save_plane
+    from tests.support.project_records import save_plane
 
     group_dir, _, points = group_files_with_junk
     junk = {path.name: path.read_bytes() for path in group_dir.iterdir() if is_os_junk(path)}

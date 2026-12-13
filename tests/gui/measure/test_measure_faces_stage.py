@@ -1,0 +1,234 @@
+"""Find scan regions from the Measure workspace."""
+
+from threading import Event
+
+import pytest
+
+from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.data.object_storage import load_objects
+from cloudet.gui.measure import face_search, inspection_view
+from cloudet.gui.measure.stages import MeasureStage
+from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
+from cloudet.measure.survey_workflow import run_survey
+from tests.support.register_testbed import open_window
+from tests.support.survey_testbed import photogrammetry_search_project
+
+
+pytestmark = pytest.mark.rendering
+
+
+@pytest.mark.parametrize("button_name", ("find", "prompt_find"))
+def test_finding_faces_shows_acquired_scans(tmp_path, qtbot, button_name):
+    photogrammetry_search_project(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        button = getattr(page.stages, button_name)
+        qtbot.waitUntil(lambda: button.isVisible() and button.isEnabled())
+        button.click()
+        qtbot.waitUntil(lambda: not page.face_search.running)
+        assert page.browser.items["face", "top"].text(1) == "✓ 2 scans"
+        assert load_face_acquisition(tmp_path, "placed").faces["top"].scans == ("first", "second")
+        assert not load_objects(tmp_path).face("top").sources
+
+
+def test_find_count_matches_stage(tmp_path, qtbot):
+    """Find counts agree with the faces stage."""
+    photogrammetry_search_project(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        qtbot.waitUntil(page.stages.find.isEnabled)
+        page.stages.find.click()
+        qtbot.waitUntil(lambda: "Found 1 of 1 faces (1 new)." in window.statusBar().currentMessage())
+        assert page.stages.buttons[MeasureStage.FACES].text() == "1 Faces · 1 / 1"
+
+
+def test_first_inspection_reports_update(tmp_path, qtbot, monkeypatch):
+    """First inspection shows the list is updating."""
+    examining, release = Event(), Event()
+    photogrammetry_search_project(tmp_path)
+    run_survey(tmp_path)
+
+    def inspect(*_args, **_kwargs):
+        examining.set()
+        assert release.wait(10)
+        return InspectionResult()
+
+    monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
+    with open_window(qtbot, tmp_path) as window:
+        try:
+            window.set_workspace("measure")
+            page = window.measure_page
+            page.choose_stage(MeasureStage.INSPECT)
+            qtbot.waitUntil(examining.is_set)
+            assert page.inspection.panel.details.text() == "Updating the list…"
+            assert page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect…"
+        finally:
+            release.set()
+
+
+def test_find_waits_for_the_inspection(tmp_path, qtbot, monkeypatch):
+    examining, release, acquiring = Event(), Event(), Event()
+    photogrammetry_search_project(tmp_path)
+    run_survey(tmp_path)
+    original_find = face_search.find_faces
+
+    def inspect(*_args, **_kwargs):
+        examining.set()
+        assert release.wait(10)
+        return InspectionResult()
+
+    def find(*args, **kwargs):
+        acquiring.set()
+        return original_find(*args, **kwargs)
+
+    monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
+    monkeypatch.setattr(face_search, "find_faces", find)
+    with open_window(qtbot, tmp_path) as window:
+        try:
+            window.set_workspace("measure")
+            page = window.measure_page
+            qtbot.waitUntil(lambda: examining.is_set() and page.stages.find.isEnabled())
+            page.stages.find.click()
+            assert window.statusBar().currentMessage() == "Waiting for the inspection…"
+            assert not acquiring.is_set()
+        finally:
+            release.set()
+        qtbot.waitUntil(lambda: acquiring.is_set() and not page.face_search.running)
+
+
+def test_finding_retains_the_inspection_rows(tmp_path, qtbot, monkeypatch):
+    finding, release = Event(), Event()
+    photogrammetry_search_project(tmp_path)
+    run_survey(tmp_path)
+    issue = InspectionIssue(IssueKind.SCAN, ("top",), "first", .2, .001)
+    original_find = face_search.find_faces
+
+    def find(*args, **kwargs):
+        finding.set()
+        assert release.wait(10)
+        return original_find(*args, **kwargs)
+
+    monkeypatch.setattr(inspection_view, "inspect_faces", lambda *_args, **_kw: InspectionResult((issue,)))
+    monkeypatch.setattr(face_search, "find_faces", find)
+    with open_window(qtbot, tmp_path) as window:
+        try:
+            window.set_workspace("measure")
+            page = window.measure_page
+            qtbot.waitUntil(lambda: page.inspection.ready and page.stages.find.isEnabled())
+            page.stages.find.click()
+            qtbot.waitUntil(finding.is_set)
+            page.choose_stage(MeasureStage.INSPECT)
+            assert page.inspection.panel.issues.count() == 1
+            assert not page.inspection.panel.issues.isEnabled()
+            assert not page.inspection.commands()
+        finally:
+            release.set()
+
+
+def test_missing_objects_links_to_register(tmp_path, qtbot):
+    """Missing objects opens register objects."""
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        window.measure_page.stages.open_objects.click()
+        assert window.workspace == "register"
+        assert window.register_panes.tabs.currentWidget() is window.register_panes.objects_tab.page
+
+
+def test_return_reopens_last_stage(tmp_path, qtbot):
+    """A return opens the last measure stage."""
+    from cloudet.gui.measure.stages import MeasureStage
+
+    photogrammetry_search_project(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        page.stages.buttons[MeasureStage.INSPECT].click()
+        window.set_workspace("register")
+        window.set_workspace("measure")
+
+        assert page.stages.buttons[MeasureStage.INSPECT].isChecked()
+
+
+def test_inspection_keeps_count_when_busy(tmp_path, qtbot, monkeypatch):
+    """Inspection keeps the previous count while checking found faces."""
+    checking, release = Event(), Event()
+    photogrammetry_search_project(tmp_path)
+    run_survey(tmp_path)
+    issue = InspectionIssue(IssueKind.SCAN, ("top",), "first", .2, .001)
+    first = True
+
+    def inspect(*_args, **_kwargs):
+        nonlocal first
+        if first:
+            first = False
+            return InspectionResult((issue,))
+        checking.set()
+        assert release.wait(10)
+        return InspectionResult()
+
+    monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        try:
+            qtbot.waitUntil(lambda: page.inspection.ready and page.stages.find.isEnabled())
+            page.stages.find.click()
+            qtbot.waitUntil(checking.is_set, timeout=10_000)
+            page.choose_stage(MeasureStage.INSPECT)
+
+            assert page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · 1 to look at…"
+            assert page.inspection.panel.details.text() == "Checking the found faces…"
+        finally:
+            release.set()
+        qtbot.waitUntil(lambda: page.stages.buttons[MeasureStage.INSPECT].text() == "2 Inspect · done")
+
+
+def test_cancel_preview_keeps_saved_faces(tmp_path, qtbot, monkeypatch):
+    """Cancelling after the first preview keeps the saved acquisition."""
+    from cloudet.data.face_acquisition import face_acquisition_path
+    from cloudet.data.object_faces import Face
+    from cloudet.data.object_storage import save_objects
+
+    photogrammetry_search_project(tmp_path)
+    acquire = face_search.find_faces
+    acquire(tmp_path, cancelled=lambda: False, progress=lambda *_: None)
+    saved = face_acquisition_path(tmp_path, "placed")
+    before = saved.read_bytes()
+    objects = load_objects(tmp_path)
+    objects.add_face(Face("other", "Other"), "fixture")
+    save_objects(tmp_path, objects)
+    run_survey(tmp_path)
+    first, release = Event(), Event()
+
+    def pause_after_one(root, *, progress, **options):
+        def report(count, total):
+            progress(count, total)
+            if count == 1:
+                first.set()
+                assert release.wait(10)
+        return acquire(root, progress=report, **options)
+
+    monkeypatch.setattr(face_search, "find_faces", pause_after_one)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        qtbot.waitUntil(page.stages.find.isEnabled)
+        try:
+            assert page.stages.find.isVisible()
+            page.stages.find.click()
+            qtbot.waitUntil(first.is_set)
+            page.stages.buttons[MeasureStage.INSPECT].click()
+            assert not page.inspection.commands()
+            assert page.stages.cancel.isEnabled()
+            page.stages.cancel.click()
+        finally:
+            release.set()
+        page.stages.buttons[MeasureStage.FACES].click()
+        qtbot.waitUntil(lambda: not page.stages.cancel.isVisible() and page.stages.find.isEnabled())
+        qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.is_current
+                        and not window.job_queue.sequence.busy)
+
+        assert saved.read_bytes() == before
+        assert tuple(load_face_acquisition(tmp_path, "placed").faces) == ("top",)

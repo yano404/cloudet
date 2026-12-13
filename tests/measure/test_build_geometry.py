@@ -1,0 +1,159 @@
+"""Evaluate the same geometry in a preview and a saved survey recipe."""
+
+from pathlib import Path
+import json
+
+import numpy as np
+import pytest
+
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+from cloudet.data.object_faces import Face, Obj, Source
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.objects import Objects
+from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.measure.build_geometry import construction_preview, match_measurement
+from cloudet.measure.centre_size_recipe import add_centre_sizes, opposite_face_pairs
+from cloudet.measure.editable_recipe import (
+    GeometryChoice, add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
+)
+from cloudet.measure.measure_export import export_measure
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.recipe_checks import build_frame_spec
+from cloudet.measure.recipe_files import load_recipe, save_portable_recipe, scoped_face_recipe
+from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from tests.support.survey_testbed import opposing_faces_project, picked_project
+
+
+@pytest.fixture
+def fitted(tmp_path):
+    opposing_faces_project(tmp_path)
+    run_survey(tmp_path)
+    record = load_active_survey(tmp_path)
+    return tmp_path, record, {choice.identity: choice for choice in available_geometry(record, {})}
+
+
+def test_saves_the_previewed_offset(fitted):
+    """Offset preview is the plane saved by apply."""
+    root, record, choices = fitted
+    recipe = add_operation(recipe_from_result(record), action="offset", name="limit", choices={"plane": choices["left"]},
+                           values={"distance_mm": 2.5})
+    shape = construction_preview(record, recipe, "limit")
+    save_survey_recipe(root, record, recipe)
+    saved = run_survey(root).assembly.planes["limit"]
+
+    assert shape.value.d == pytest.approx(saved["d"], abs=1e-12)
+
+
+def test_measurement_uses_operand_types():
+    """Measurement chooses operand fields by type."""
+    plane = GeometryChoice("face", "Face", "plane", "face")
+    point = GeometryChoice("datum", "Datum", "point")
+
+    operation, operands = match_measurement("distance", (plane, point))
+
+    assert operation == "distance_point_plane"
+    assert operands == {"plane": plane, "point": point}
+
+
+def test_recipe_resolves_names_after_move(fitted):
+    """Portable recipe binds scoped names in a different project."""
+    root, record, choices = fitted
+    recipe = add_operation(recipe_from_result(record), action="offset", name="limit", choices={"plane": choices["left"]},
+                           values={"distance_mm": 2.5})
+    original = load_objects(root)
+    destination = save_portable_recipe(root, root / "recipe.json", recipe, original)
+    saved = json.loads(destination.read_bytes())
+    assert saved["version"] == 2
+    assert saved["faces"]["face:left"] == {"object": "Housing", "face": "Left"}
+    another = Objects([Obj("replacement", "Housing", faces=[Face("different", "Left")]),
+                       Obj("unrelated", "Other housing", faces=[Face("other", "Left")])])
+
+    rebound = scoped_face_recipe(load_recipe(destination), another)
+
+    assert rebound["faces"]["face:left"]["face_id"] == "different"
+
+
+def test_lists_transitive_dependents():
+    """Removing a construction lists its transitive dependents."""
+    recipe = {"faces": {"body": {"face_id": "first"}},
+              "construct": [{"id": "a", "op": "offset", "plane": "body"}, {"id": "b", "op": "offset", "plane": "a"}],
+              "measures": [{"id": "angle", "op": "angle_planes", "plane_a": "a", "plane_b": "b"}]}
+    lost = operation_dependents(recipe, "a")
+    assert lost == ("b", "angle")
+
+    change_operation(recipe, "a", remove=lost)
+
+    assert not recipe["construct"] and not recipe["measures"]
+
+
+def test_rename_keeps_the_operand_reference():
+    recipe = {"faces": {"body": {"face_id": "first"}}, "measures": [],
+              "construct": [{"id": "a", "op": "offset", "plane": "body"}, {"id": "b", "op": "offset", "plane": "a"}]}
+
+    renamed = change_operation(recipe, "a", rename="Moved")
+
+    assert renamed["construct"][1]["plane"] == "Moved"
+
+
+def _measured_box(root):
+    picked_project(root)
+    cloud_file = root / "sample.ply"
+    base = read_ply_xyz(cloud_file)
+    count = len(base)
+    faces, points = [], []
+    for axis, names in enumerate(("LR", "TB", "UD")):
+        for index, name in enumerate(names):
+            plane = np.roll(base, axis + 1, axis=1)
+            plane[:, axis] += (index * 2 - 1) * (axis + 1) * 15.
+            rows = np.arange(count) + len(points) * count
+            faces.append(Face(name, name, direction=name, sources=[Source("pick", "scan", region=rows)]))
+            points.append(plane)
+    write_ply_xyz(cloud_file, np.concatenate(points))
+    save_objects(root, Objects([Obj("box", "Box", faces=faces)]))
+    return faces
+
+
+def test_one_object_yields_three_widths(tmp_path):
+    faces = _measured_box(tmp_path)
+    run_survey(tmp_path)
+    record = load_active_survey(tmp_path)
+    choices = available_geometry(record, {})
+    recipe = add_centre_sizes(recipe_from_result(record), "box", "Box", opposite_face_pairs(record, faces, choices))
+    save_survey_recipe(tmp_path, record, recipe)
+
+    geometry = run_survey(tmp_path).assembly
+    assert [row["value"] for row in geometry.measurements] == pytest.approx([30., 60., 90.], abs=.01)
+    assert geometry.points["centre:box:point"]["xyz"] == pytest.approx([0., 0., 0.], abs=.01)
+
+
+def test_aligned_export_keeps_survey_point(fitted):
+    """Aligned export keeps the survey point."""
+    root, record, choices = fitted
+    faces = load_objects(root).object("housing").faces
+    recipe = add_centre_sizes(recipe_from_result(record), "housing", "Housing", opposite_face_pairs(record, faces, choices.values()))
+    recipe["frame"] = build_frame_spec(axis="centre:housing:x:axis", origin="centre:housing:x:far")
+    save_survey_recipe(root, record, recipe)
+    run_survey(root)
+
+    name = "centre:housing:x:centre"
+    path = export_measure(root, root / "geometry.json", chosen=(name,), aligned=True)
+    body = json.loads(Path(path).read_bytes())["body"]
+
+    assert body["points"][name]["xyz"] != body["aligned"]["points"][name]["xyz"]
+    assert body["solution"]["adjustment_id"] == record.solution.identity
+
+
+def test_explains_centre_operands(tmp_path):
+    """Centre operands show their purpose in each table."""
+    faces = _measured_box(tmp_path)
+    run_survey(tmp_path)
+    record = load_active_survey(tmp_path)
+    choices = available_geometry(record, {})
+    recipe = add_centre_sizes(recipe_from_result(record), "box", "Box", opposite_face_pairs(record, faces, choices))
+    save_survey_recipe(tmp_path, record, recipe)
+    run_survey(tmp_path)
+
+    record = load_active_survey(tmp_path)
+    for include_helpers in (False, True):
+        rows = {row.identity: row for row in assembly_rows(record, include_helpers=include_helpers)}
+        assert rows["centre:box:point"].sources == ("Box x mid-plane", "Box y mid-plane", "Box z mid-plane")

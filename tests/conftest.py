@@ -8,7 +8,7 @@ would only print a traceback and the test would pass. Those sites call
 outside ``guard``, or in a thread), and fails the test that caused it.
 
 The hooks, and keeping tests off the user's preferences and clipboard, are
-in ``tests/ui_test_hooks.py`` (the real-window scenarios install the same).
+in ``tests/support/ui_test_hooks.py`` (the real-window scenarios install the same).
 
 A test that provokes an error on purpose declares it::
 
@@ -69,7 +69,7 @@ class UiErrors:
 
 @pytest.fixture(autouse=True)
 def ui_errors(tmp_path):
-    from ui_test_hooks import catch_gui_exceptions, isolate_user_state
+    from tests.support.ui_test_hooks import catch_gui_exceptions, isolate_user_state
 
     errors = UiErrors()
     uncatch = catch_gui_exceptions(errors.add)
@@ -88,7 +88,7 @@ def qt_lifetime(ui_errors, request):
     """Dispose of Qt objects and drain native graphics releases after each test."""
     from contextlib import nullcontext
 
-    from ui_test_hooks import dispose_test_windows, offscreen_cocoa_pool, qt_test_baseline
+    from tests.support.ui_test_hooks import dispose_test_windows, offscreen_cocoa_pool, qt_test_baseline
 
     native_resources = offscreen_cocoa_pool() if request.node.get_closest_marker("rendering") else nullcontext()
     with native_resources:

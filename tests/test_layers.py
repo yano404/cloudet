@@ -6,7 +6,7 @@ from __future__ import annotations
 import ast
 from importlib.util import resolve_name
 from pathlib import Path
-from source_files import python_sources
+from tests.support.source_files import python_sources
 
 ROOT = Path(__file__).resolve().parents[1] / "cloudet"
 

@@ -1,0 +1,294 @@
+from __future__ import annotations
+
+import os
+import numpy as np
+import pytest
+
+pytest.importorskip("open3d")
+
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.core.se3 import apply
+from cloudet.register import overlaps as edges_mod
+from cloudet.register.results import adjust_project
+from cloudet.register.overlaps import compute_edges, load_edges
+from cloudet.data.registration_files import load_transforms, transforms_path
+from tests.support.project_records import read_project_json
+from tests.support.overlap_testbed import OVERLAP_SETTINGS, TRUE_POSES, overlapping_walls, project
+
+
+def test_compute_prepares_review_points(project):
+    """Computing overlaps prepares review points."""
+    from cloudet.data.block_cache import has_source_blocks
+
+    root, edges = project
+    participating = {scan for pair, edge in edges.records.items() if edge.result is not None for scan in pair}
+    assert participating
+    assert all(has_source_blocks(root, scan) for scan in participating)
+
+
+def test_overlap_catalogue_records_each_pair(project):
+    _, overlaps = project
+    assert sorted(overlaps.records) == [("a", "b"), ("a", "c"), ("b", "c")]
+    assert all(record.status == "ok" for record in overlaps.records.values())
+    assert set(overlaps.centers) == {"a", "b", "c"}
+
+
+@pytest.fixture(scope="module")
+def adjusted_overlaps(project, tmp_path_factory):
+    import shutil
+
+    source, overlaps = project
+    root = tmp_path_factory.mktemp("adjusted_overlaps") / "project"
+    shutil.copytree(source, root)
+    return root, overlaps, adjust_project(root, OVERLAP_SETTINGS)
+
+
+def test_adjustment_recovers_the_scan_poses(adjusted_overlaps):
+    _, _, result = adjusted_overlaps
+    assert all(ok for ok, _ in result.edge_status.values())
+    probe = np.array([[2100.0, -400.0, 1100.0], [2450.0, -50.0, 1300.0]])
+    for scan, transform in result.adjustment.transforms.items():
+        errors = np.linalg.norm(apply(transform, probe) - apply(TRUE_POSES[scan], probe), axis=1)
+        assert errors.max() < 0.02, scan
+
+
+def test_saved_transforms_match_adjustment(adjusted_overlaps):
+    """Saved transforms match the adjustment."""
+    root, _, result = adjusted_overlaps
+    saved = load_transforms(root)
+    for scan in TRUE_POSES:
+        np.testing.assert_allclose(saved[scan], result.adjustment.transforms[scan], atol=1e-8)
+
+
+def test_adjustment_records_overlap_inputs(adjusted_overlaps):
+    """Saved adjustment records its overlap inputs."""
+    root, overlaps, _ = adjusted_overlaps
+    document = read_project_json(transforms_path(root))
+    assert document["params"]["icp_block_mm"] == 50.0
+    assert {(edge["source"], edge["target"]) for edge in document["edges"] if edge["used"]} == set(overlaps.records)
+    assert document["scans"]["a"]["fixed"] is True
+
+
+def test_saved_covariance_covers_free_scans(adjusted_overlaps):
+    root, _, _ = adjusted_overlaps
+    with np.load(root / "registration" / "covariance.npz") as covariance:
+        assert set(covariance["scan_ids"]) == {"b", "c"}
+        assert covariance["covariance"].shape[0] >= 12
+
+
+def test_cache_validates_its_inputs(project, monkeypatch):
+    """Cached edges are reused until a cloud or icp setting changes."""
+    from dataclasses import replace
+
+    root, _ = project
+    calls = []
+    real = edges_mod.pair_icp
+
+    def counting(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(edges_mod, "pair_icp", counting)
+
+    again = compute_edges(root, replace(OVERLAP_SETTINGS, icp_shared_sigma_mm=0.01, min_blocks=3))
+    assert calls == [] and len(again.accepted(OVERLAP_SETTINGS)) == 3
+
+    loaded = load_edges(root)
+    r0, r1 = loaded.records[("a", "b")].result, again.records[("a", "b")].result
+    np.testing.assert_allclose(r0.information, r1.information)
+    np.testing.assert_allclose(r0.shape_information, r1.shape_information)
+
+    st = os.stat(root / "ply" / "c.ply")
+    os.utime(root / "ply" / "c.ply", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    compute_edges(root, OVERLAP_SETTINGS)
+    assert calls == []  # touched, not changed: the same cloud
+    from cloudet.core.plyio import read_ply_xyz
+
+    write_ply_xyz(root / "ply" / "c.ply", read_ply_xyz(root / "ply" / "c.ply") + 1e-9)  # changed
+    compute_edges(root, OVERLAP_SETTINGS)
+    assert len(calls) == 2  # a-c and b-c only
+
+    compute_edges(root, replace(OVERLAP_SETTINGS, icp_block_mm=60.0))
+    assert len(calls) == 5
+    compute_edges(root, OVERLAP_SETTINGS, force=True)
+    assert len(calls) == 8
+
+
+def test_registration_ignores_junk_files(project, tmp_path):
+    """exFAT on macOS: ._<name> beside every file, .DS_Store in every folder.
+
+    Os files in the registration folders change nothing.
+    """
+    import shutil
+
+    from cloudet.data.scans import load_scans
+
+    root, _ = project
+    copy = tmp_path / "copy"
+    shutil.copytree(root, copy)
+    for d in [copy, copy / "ply", copy / "registration", copy / "registration" / "edges"]:
+        for f in list(d.iterdir()):
+            (d / f"._{f.name}").write_bytes(b"\x00\x05\x16\x07" + b"\x00" * 60)
+        (d / ".DS_Store").write_bytes(b"Bud1")
+    a, b = load_edges(root), load_edges(copy)
+    assert sorted(a.records) == sorted(b.records)
+    assert all(b.records[p].status == a.records[p].status == "ok" for p in a.records)
+    assert [s.id for s in load_scans(copy).scans] == [s.id for s in load_scans(root).scans]
+    res = adjust_project(copy, OVERLAP_SETTINGS)
+    assert all(ok for ok, _ in res.edge_status.values())
+
+
+def test_project_move_keeps_overlaps(project, tmp_path, monkeypatch):
+    """A relocated project keeps its overlaps even when cloud mtimes change.
+
+    Moving a project preserves its overlaps.
+    """
+    import os
+    import shutil
+
+    root, overlaps = project
+    copied = tmp_path / "moved"
+    shutil.copytree(root, copied)
+    for ply in (copied / "ply").glob("*.ply"):
+        stamp = ply.stat()
+        os.utime(ply, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 7_000_000_000))
+    calls = []
+    calculate = edges_mod.pair_icp
+
+    def count_calls(*args, **kwargs):
+        calls.append(1)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(edges_mod, "pair_icp", count_calls)
+    moved = compute_edges(copied, OVERLAP_SETTINGS)
+    assert calls == []
+    assert sorted(moved.records) == sorted(overlaps.records)
+
+
+def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
+    """An index written before the identity was by content is reused while its clouds have not moved.
+
+    Edges recorded with absolute paths still match clouds in place.
+    """
+    import json
+    import shutil
+
+    root, _ = project
+    copy = tmp_path / "legacy"
+    shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
+    index = copy / "registration" / "edges" / "index.json"
+    doc = read_project_json(index)
+    for sid, fp in doc["scans"].items():
+        ply = (copy / "ply" / f"{sid}.ply").resolve()
+        doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
+    index.write_text(json.dumps(doc))
+    from cloudet.register.overlap_cache import edge_freshness
+
+    assert not edge_freshness(copy, OVERLAP_SETTINGS).stale
+    moved = tmp_path / "moved"
+    shutil.copytree(copy, moved)  # the older records name clouds that are not these: unverifiable, not "changed"
+    f = edge_freshness(moved, OVERLAP_SETTINGS)
+    assert f.stale and f.legacy_unverified and sorted(f.stale_scans) == ["a", "b", "c"]
+    calls = []
+    real = edges_mod.pair_icp
+    monkeypatch.setattr(edges_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    compute_edges(copy, OVERLAP_SETTINGS)
+    assert calls == []
+    from cloudet.core.plyio import read_ply_xyz
+
+    a_ply = copy / "ply" / "a.ply"
+    write_ply_xyz(a_ply, read_ply_xyz(a_ply) + 0.001)  # a cloud that did change (same size)
+    compute_edges(copy, OVERLAP_SETTINGS)
+    assert calls  # its edges are computed again
+
+
+def test_rejects_too_few_inliers(project):
+    """Overlap acceptance rejects too few inliers."""
+    from dataclasses import replace
+
+    _, overlaps = project
+    accepted, reason = overlaps.records[("a", "b")].acceptance(replace(OVERLAP_SETTINGS, min_inliers=10**9))
+    assert not accepted and "inliers" in reason
+
+
+def test_block_threshold_can_unlink_scans(project):
+    """Adjustment refuses scans unlinked by the block threshold."""
+    from dataclasses import replace
+
+    root, _ = project
+    with pytest.raises(ValueError, match="not linked"):
+        adjust_project(root, replace(OVERLAP_SETTINGS, min_blocks=10**6), save=False)
+
+
+def test_shared_noise_raises_rotation_sigma(project):
+    """Shared overlap noise increases the rotation uncertainty."""
+    from dataclasses import replace
+
+    root, _ = project
+    no_delta = adjust_project(root, replace(OVERLAP_SETTINGS, icp_shared_sigma_mm=0.0, variance_components=False), save=False)
+    with_delta = adjust_project(root, replace(OVERLAP_SETTINGS, icp_shared_sigma_mm=0.2, variance_components=False), save=False)
+    assert with_delta.adjustment.scans["b"].rotation_std_max_rad > no_delta.adjustment.scans["b"].rotation_std_max_rad
+
+
+def test_cancelled_run_leaves_stale_edges(project, tmp_path):
+    """A cancelled (or failed) compute_edges leaves pairs to compute: the edges are not fresh.
+
+    Edges left after a cancelled run are stale.
+    """
+    import shutil
+
+    from cloudet.core.plyio import read_ply_xyz
+    from cloudet.register.overlap_cache import edge_freshness
+
+    root = tmp_path / "copy"
+    shutil.copytree(project[0], root)
+    assert not edge_freshness(root, OVERLAP_SETTINGS).stale
+    write_ply_xyz(root / "ply" / "b.ply", read_ply_xyz(root / "ply" / "b.ply") + 1e-9)
+    assert edge_freshness(root, OVERLAP_SETTINGS).stale_scans == ["b"]
+    compute_edges(root, OVERLAP_SETTINGS, cancelled=lambda: True)  # stopped before any pair
+    f = edge_freshness(root, OVERLAP_SETTINGS)
+    assert f.stale and sorted(f.missing_pairs) == [("a", "b"), ("b", "c")]
+    compute_edges(root, OVERLAP_SETTINGS)
+    assert not edge_freshness(root, OVERLAP_SETTINGS).stale
+
+
+def test_no_overlap_pairs_are_recorded(tmp_path):
+    rng = np.random.default_rng(2)
+    w = overlapping_walls(rng, 20000)
+    write_ply_xyz(tmp_path / "a.ply", w)
+    write_ply_xyz(tmp_path / "b.ply", w + 5000.0)
+    save_scans(tmp_path, ScanSet([Scan("a", "a.ply", fixed=True), Scan("b", "b.ply")]))
+    edges = compute_edges(tmp_path, OVERLAP_SETTINGS)
+    rec = edges.records[("a", "b")]
+    assert rec.status == "no_overlap" and rec.result is None
+    assert rec.acceptance(OVERLAP_SETTINGS) == (False, "no overlap")
+
+
+def test_compute_replaces_a_damaged_overlap(project, tmp_path):
+    import shutil
+
+    root = tmp_path / "project"
+    shutil.copytree(project[0], root)
+    folder = root / "registration" / "edges"
+    cached = folder / "a__b.npz"
+    cached.write_bytes(b"invalid")
+    result = compute_edges(root, OVERLAP_SETTINGS)
+    assert result.records[("a", "b")].result is not None
+    assert load_edges(root).records[("a", "b")].result is not None
+
+
+@pytest.mark.parametrize("points", [np.empty((0, 3)), np.array([[0.0, 0.0, np.nan]])])
+def test_recomputes_an_invalid_thinned_cloud(project, tmp_path, points):
+    import shutil
+
+    from cloudet.data.cache_paths import registration_points_paths
+
+    root = tmp_path / "project"
+    shutil.copytree(project[0], root)
+    cached, metadata = registration_points_paths(root, "a", OVERLAP_SETTINGS.voxel_mm)
+    assert metadata.is_file()
+    np.save(cached, points)
+    overlaps = compute_edges(root, OVERLAP_SETTINGS, force=True)
+    assert np.isfinite(overlaps.centers["a"]).all()
+    assert len(np.load(cached, allow_pickle=False)) > 0

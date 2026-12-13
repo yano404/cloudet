@@ -1,0 +1,131 @@
+"""Keep a measured recipe and compare geometry only in verified coordinate frames."""
+
+import json
+
+import numpy as np
+import pytest
+
+from cloudet.data.files import read_bytes
+from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.input_versions import InputSnapshot
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
+from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.measure.measure_records import compare_measure_results, load_active_survey
+from cloudet.measure.survey_workflow import refit_after_switch, run_survey
+from cloudet.register.solution_commands import use_in_measure
+from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project, picked_project
+
+
+def test_switch_back_reuses_recipe(tmp_path):
+    """Switching back reuses the explicit recipe."""
+    project = tmp_path / "project"
+    project.mkdir()
+    opposing_scans_project(project)
+    use_in_measure(project, "s0001")
+    recipe = tmp_path / "inspection.json"
+    recipe.write_text(json.dumps({
+        "faces": {"left": {"face_id": "left"}, "right": {"face_id": "right"}},
+        "construct": [{"op": "intersect_normal_plane", "id": "limit",
+                       "source_plane": "left", "destination_plane": "right"}],
+        "measures": [{"op": "distance_point_plane", "id": "clearance", "point": "limit", "plane": "left"}],
+    }))
+    original = run_survey(project, recipe_path=recipe).assembly.measurements
+
+    use_in_measure(project, "s0002")
+    second = refit_after_switch(project, "second", "first")
+    assert second.body["assembly"]["measurements"][0]["id"] == "clearance"
+    use_in_measure(project, "s0001")
+    restored = refit_after_switch(project, "first")
+
+    assert restored.body["assembly"]["measurements"] == list(original)
+    assert next(entry["recipe_selection"] for entry in restored.inputs if "recipe_selection" in entry) == "../inspection.json"
+
+
+def _measure_in_photo_frame(root, suffix, name, height, point_height, *, versioned=True):
+    photo_path = photogrammetry_path(root)
+    save_photogrammetry(root, PhotoSet([PhotoPoint("datum", (0., 0., point_height))]))
+    fixed_adjustment(root, name, name=suffix, height=height)
+    registration = load_registration(root, suffix)
+    registration["reference"] = {"kind": "photogrammetry"}
+    registration["photogrammetry"] = {
+        "similarity": {"rotation": np.eye(3).tolist(), "translation": [0., 0., 0.], "scale": 1.},
+    }
+    if versioned:
+        snapshot = InputSnapshot(root, {photo_path: read_bytes(photo_path)})
+        registration["observation_versions"] = snapshot.observation_versions()
+    store_payload(transforms_path(root, suffix), TRANSFORMS, registration, root=root)
+    run_survey(root, solution=suffix)
+
+
+@pytest.mark.parametrize("second_height", [0.0, 100.0])
+def test_absolute_change_needs_shared_photo(tmp_path, second_height):
+    """Absolute change requires matching photogrammetry coordinates."""
+    picked_project(tmp_path)
+    _measure_in_photo_frame(tmp_path, "s0001", "first", 0.0, 0.0)
+    _measure_in_photo_frame(tmp_path, "s0002", "second", 100.0, second_height)
+
+    _, _, changes, _ = compare_measure_results(tmp_path, "s0001", "s0002")
+
+    if second_height:
+        assert not changes
+    else:
+        assert dict((name, delta) for name, delta, _ in changes)["face front"] == pytest.approx(100.0, abs=.01)
+
+
+def test_unrecorded_datum_cannot_prove_frame(tmp_path):
+    """An unrecorded datum does not prove a shared frame."""
+    picked_project(tmp_path)
+    _measure_in_photo_frame(tmp_path, "s0001", "first", 0.0, 0.0, versioned=False)
+    _measure_in_photo_frame(tmp_path, "s0002", "second", 100.0, 0.0, versioned=False)
+
+    _, _, changes, notes = compare_measure_results(tmp_path, "s0001", "s0002")
+
+    assert not changes
+    assert any("shared photogrammetry frame could not be verified" in note for note in notes)
+
+
+def test_unavailable_face_names_failed_step(tmp_path):
+    """An unavailable face names the failed step."""
+    from cloudet.data.object_storage import load_objects, save_objects
+
+    opposing_scans_project(tmp_path)
+    use_in_measure(tmp_path, "s0001")
+    recipe = tmp_path / "build.json"
+    recipe.write_text(json.dumps({
+        "faces": {"left": {"face_id": "left"}, "right": {"face_id": "right"}},
+        "construct": [{"op": "offset", "id": "from left", "plane": "left", "distance_mm": 2.},
+                      {"op": "offset", "id": "from right", "plane": "right", "distance_mm": 2.}],
+    }))
+    objects = load_objects(tmp_path)
+    objects.face("right").sources.clear()
+    save_objects(tmp_path, objects)
+    run_survey(tmp_path, recipe_path=recipe)
+
+    rows = {row.identity: row for row in assembly_rows(load_active_survey(tmp_path), solution_label="Revised")}
+    assert rows["from left"].values
+    assert rows["from right"].warning == "Housing › Right is not found in Revised."
+
+
+def test_switch_reacquires_automatic_faces(tmp_path):
+    """Switching reacquires automatic faces under the new adjustment."""
+    from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
+    from cloudet.measure.find_faces import find_faces
+    from tests.support.survey_testbed import photogrammetry_search_project
+
+    photogrammetry_search_project(tmp_path)
+    find_faces(tmp_path, cancelled=lambda: False, progress=lambda *_: None)
+    run_survey(tmp_path)
+    before = face_acquisition_path(tmp_path, "placed").read_bytes()
+    photo = load_registration(tmp_path)["photogrammetry"]
+    fixed_adjustment(tmp_path, "second", name="s0001", translations={"first": (0, 0, 0), "second": (0, 0, .04)})
+    second = load_registration(tmp_path, "s0001")
+    second.update(reference={"kind": "photogrammetry"}, photogrammetry=photo)
+    store_payload(transforms_path(tmp_path, "s0001"), TRANSFORMS, second, root=tmp_path)
+
+    use_in_measure(tmp_path, "s0001")
+    result = refit_after_switch(tmp_path, "second", "placed")
+
+    assert result.solution.identity == "second"
+    assert load_face_acquisition(tmp_path, "second").faces["top"].scans == ("first", "second")
+    assert face_acquisition_path(tmp_path, "placed").read_bytes() == before

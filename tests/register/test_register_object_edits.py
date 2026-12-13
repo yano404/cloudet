@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from cloudet.data.object_storage import load_objects
+from tests.support.photo_testbed import qapp
+from tests.support.window_actions import wait_for_result
+from tests.support.photo_testbed import make_photo_window
+from tests.support.register_view_testbed import window
+
+
+def accept_dialog(**values):
+    """A run_dialog that fills a dialog and accepts it (QInputDialog: text / item)."""
+    from PySide6.QtWidgets import QDialog, QInputDialog
+
+    def run(dlg):
+        if isinstance(dlg, QInputDialog):
+            dlg.setTextValue(values.get("text", ""))
+        elif "fill" in values:
+            values["fill"](dlg)
+        return QDialog.Accepted
+    return run
+
+
+@pytest.mark.rendering
+def test_cones_end_objects_tree(qtbot, window, qapp):
+    """The cones are the last section of the objects tree."""
+    w = window
+    w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
+    tab = w.register_panes.objects_tab
+    wait_for_result(qtbot, lambda: ("cones",) in tab.items and ("cone", "T1") in tab.items, timeout=30_000)
+    tab.tree.setCurrentItem(tab.items[("cones",)])
+    assert "1 cones · 2 probe values" in w.register_panes.card.text()
+    tab.tree.setCurrentItem(tab.items[("cone_obs", "T1", "scan_2")])
+    assert "REFERENCE POINT" in w.register_panes.card.text() and "0.03 mm (file default)" in w.register_panes.card.text()
+    assert w.placed_view.content is not None and len(w.placed_view.content.points) == 2  # both scans' T1, registered
+    assert sorted(w.register_panes.table.selected_keys()) == [("cone", "scan_1", "T1"), ("cone", "scan_2", "T1")]
+    opened = []
+    w.dialogs.run = lambda dlg: opened.append((dlg.tabs.currentIndex(), dlg.cones.table.currentRow())) or 0
+    w.register_panes.card_button["Edit in table…"].click()
+    assert opened == [(2, 1)]  # Probe values per scan, the scan_2 row
+
+
+@pytest.fixture
+def objects_without_name_rules(qtbot, window, qapp):
+    tab = window.register_panes.objects_tab
+    window.register_panes.tabs.setCurrentWidget(tab.page)
+    wait_for_result(qtbot, lambda: tab.reads.worker is None and ("photo", "ZBOXL12", None) in tab.items, timeout=30_000)
+    return tab
+
+
+@pytest.mark.rendering
+def test_creating_from_names_requires_a_rule(window, objects_without_name_rules):
+    tab = objects_without_name_rules
+    assert load_objects(window.project_state.view.root) is None
+    assert not tab.create_btn.isEnabled()
+    assert "Name rules" in tab.create_btn.toolTip() and not tab.set_rules_btn.isHidden()
+
+
+@pytest.fixture
+def named_rail(window, objects_without_name_rules):
+    window.dialogs.run = accept_dialog(text="Rail")
+    objects_without_name_rules.actions.new_object()
+    return objects_without_name_rules
+
+
+@pytest.mark.rendering
+def test_new_object_accepts_manual_name(window, named_rail):
+    """The new object can be named manually."""
+    assert load_objects(window.project_state.view.root).object("Rail").name == "Rail"
+
+
+@pytest.fixture
+def rail_in_the_name_rule_dialog(qtbot, window, named_rail):
+    from cloudet.gui.register.name_rules_dialog import NameRulesDialog
+
+    window.name_rules.edit()
+    dialog = window.name_rules.dialog
+    assert isinstance(dialog, NameRulesDialog) and not dialog.isModal()
+    window.name_rules.edit()
+    assert window.name_rules.dialog is dialog
+    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and ("object", "Rail") in named_rail.items)
+    named_rail.tree.setCurrentItem(named_rail.items[("object", "Rail")])
+    window.dialogs.run = accept_dialog(text="Rail bracket")
+    window.register_panes.card_button["New face here…"].click()
+    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and ("face", "Rail_bracket") in named_rail.items,
+                    timeout=30_000)
+    return named_rail, dialog
+
+
+@pytest.mark.rendering
+def test_open_rules_show_new_face(rail_in_the_name_rule_dialog):
+    """A new face appears in the open rule dialog."""
+    _, dialog = rail_in_the_name_rule_dialog
+    items = (dialog.tree.topLevelItem(index) for index in range(dialog.tree.topLevelItemCount()))
+    assert any(item.text(0) == "Rail" and item.child(0).text(0) == "Rail bracket" for item in items)
+
+
+@pytest.fixture
+def rail_with_manually_placed_photo_points(window, rail_in_the_name_rule_dialog):
+    tab, dialog = rail_in_the_name_rule_dialog
+    photos = ("ZBOXL12", "ZBOXL13")
+    tab.actions.edit("move photo", photos, "Rail_bracket")
+    return tab, dialog, photos
+
+
+@pytest.mark.rendering
+def test_preview_respects_manual_assignments(window, rail_with_manually_placed_photo_points):
+    """The rule preview respects manual photo assignments."""
+    _, dialog, photos = rail_with_manually_placed_photo_points
+    assert load_objects(window.project_state.view.root).face("Rail_bracket").photo == photos
+    shown = {dialog.preview_table.item(row, 0).text(): dialog.preview_table.item(row, 1).text()
+             for row in range(dialog.preview_table.rowCount())}
+    assert all(shown[name] == "Rail › Rail bracket" for name in photos)
+
+
+@pytest.fixture
+def objects_from_rules(qtbot, window, rail_with_manually_placed_photo_points):
+    from cloudet.data.settings import load_settings
+    from tests.support.project_records import sample_name_rules
+
+    tab, dialog, photos = rail_with_manually_placed_photo_points
+    root = window.project_state.view.root
+    dialog.example_button.click()
+    assert dialog.tree.topLevelItem(0).text(0) == "Frame"
+    dialog.fill(sample_name_rules())
+    dialog.apply_button.click()
+    assert window.name_rules.dialog is None
+    assert any(obj.name == "FRAME" and "FR" in obj.symbols for obj in load_settings(root).name_rules.objects)
+    assert tab.create_btn.isEnabled()
+    assert load_objects(root).face("Rail_bracket").photo == photos
+    wait_for_result(qtbot, lambda: tab.reads.worker is None and ("face", "BL1_D") in tab.items, timeout=30_000)
+    return tab, root
+
+
+@pytest.mark.rendering
+def test_apply_places_points_on_rule_faces(objects_from_rules):
+    """Applying name rules places points on the proposed faces."""
+    _, root = objects_from_rules
+    objects = load_objects(root)
+    assert {face.name for face in objects.object("BL1").faces} == {"downstream", "downstream flange"}
+    assert objects.face_of_photo("ZBL1D21").name == "downstream flange"
+    assert objects.face_of_photo("ZBL1D23").name == "downstream"
+
+
+@pytest.mark.rendering
+def test_renamed_proposal_updates_project(window, objects_from_rules):
+    """Renaming a proposed face updates the project."""
+    tab, root = objects_from_rules
+    window.dialogs.run = accept_dialog(text="BOX inside")
+    tab.actions.ask_rename("face", "BOX_L", "left")
+    assert load_objects(root).face("BOX_L").name == "BOX inside"
+
+
+@pytest.fixture
+def name_pattern_dialog(qapp):
+    from cloudet.gui.register.name_rules_dialog import NameRulesDialog
+    from tests.support.project_records import sample_name_rules
+    from cloudet.data.settings import CloudetSettings
+
+    return NameRulesDialog(None, CloudetSettings(name_rules=sample_name_rules()),
+                           ["ZBL1D21", "ZBL1-D21"])
+
+
+@pytest.fixture
+def pattern_with_an_inserted_symbol(name_pattern_dialog):
+    dialog = name_pattern_dialog
+    assert dialog.preview_table.item(0, 1).text() == "Block One › downstream flange"
+    dialog.pattern.setPlainText("Z-{face}{num}")
+    cursor = dialog.pattern.textCursor()
+    cursor.setPosition(1)
+    dialog.pattern.setTextCursor(cursor)
+    dialog.token_buttons["sym"].click()
+    return dialog
+
+
+def test_pattern_inserts_token_at_cursor(pattern_with_an_inserted_symbol):
+    """Name pattern token is inserted at the cursor."""
+    assert pattern_with_an_inserted_symbol.pattern.toPlainText() == "Z{sym}-{face}{num}"
+
+
+def test_preview_follows_edited_pattern(qtbot, pattern_with_an_inserted_symbol):
+    """Preview updates to match the edited pattern."""
+    dialog = pattern_with_an_inserted_symbol
+    wait_for_result(qtbot, lambda: dialog.preview_table.item(1, 1).text() == "Block One › downstream flange",
+                    timeout=30_000)
+    assert dialog.preview_table.item(1, 2).text() == "21"
+    assert dialog.preview_table.item(1, 3).text() == "rule"
+
+
+@pytest.fixture
+def pattern_with_a_repeated_symbol(pattern_with_an_inserted_symbol):
+    dialog = pattern_with_an_inserted_symbol
+    assert dialog.token_buttons["sym"].isEnabled()
+    dialog.token_buttons["sym"].click()
+    dialog.accept()
+    return dialog
+
+
+def test_a_repeated_symbol_is_refused(pattern_with_a_repeated_symbol):
+    from PySide6.QtWidgets import QDialog
+
+    dialog = pattern_with_a_repeated_symbol
+    assert dialog.result() != QDialog.Accepted
+    assert "more than once" in dialog.pattern_error.text()
+
+
+@pytest.mark.parametrize(("pattern", "error"), [("Z{symbol}", "Unknown"), ("Z{face}{num}", "must include")])
+def test_a_bad_pattern_cannot_be_saved(pattern_with_a_repeated_symbol, pattern, error):
+    from PySide6.QtWidgets import QDialog
+
+    dialog = pattern_with_a_repeated_symbol
+    dialog.pattern.setPlainText(pattern)
+    dialog.accept()
+    assert dialog.result() != QDialog.Accepted and error in dialog.pattern_error.text()
+
+
+def test_pattern_save_keeps_measure_rules(pattern_with_a_repeated_symbol):
+    """Corrected pattern saves without changing measure rules."""
+    from PySide6.QtWidgets import QDialog
+
+    dialog = pattern_with_a_repeated_symbol
+    dialog.pattern.setPlainText("Z{sym}-{face}{num}")
+    dialog.accept()
+    assert dialog.result() == QDialog.Accepted and not dialog.pattern_error.text()
+    assert dialog.settings.name_rules.pattern == "Z{sym}-{face}{num}"
+    assert dialog.settings.rules.pick_angle_mrad == 2.0
+    assert dialog.settings.rules.same_plane_deg == dialog.settings.rules.circle_plane_deg == 10
