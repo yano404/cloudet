@@ -157,6 +157,7 @@ class ProjectWorkspaces:
         if first:
             page.start_project()
         else:
+            self.window.project_state.focus_selected_mark_plane()
             page.stickers.refresh_marker_rows()
         page.show_plane_warnings()
         page.show_workspace_caption()

@@ -60,6 +60,11 @@ class MeasurePage(QWidget):
         self.assembly.build.comparison_changed.connect(self.show_stage_panes)
         window.catalogue_edits.subscribe("measure", self._restore_catalogue, fitted=self.faces.show_record,
                                          reload_fit=self.faces.reload)
+        window.project_state.subscribe(self._shared_choice_changed)
+
+    def _shared_choice_changed(self, parts):
+        if "selection" in parts and self.window.workspace == "measure":
+            self.selection_view.present_mark_guide()
 
     def stage_toolbar(self):
         """Offer the Measure stage controls in a fixed toolbar."""
@@ -84,7 +89,7 @@ class MeasurePage(QWidget):
     @property
     def mark_guide(self):
         """The Mark plane currently offered for face assignment."""
-        return self.selection_view.mark_guide
+        return self.selection_view.offered_mark_guide
 
     def _mount_cards(self):
         self.solution_notice = QLabel()
@@ -204,7 +209,6 @@ class MeasurePage(QWidget):
         self.next_pick.new_face.setVisible(stage is MeasureStage.FACES)
         if stage is not MeasureStage.FACES or before is not stage:
             self.browser.face_name_editor.hide()
-        self.add_mark_plane.hide()
         self.browser.show_inspection(stage is MeasureStage.INSPECT)
         self.show_stage_panes(force=True)
         if stage is MeasureStage.INSPECT:
@@ -259,6 +263,7 @@ class MeasurePage(QWidget):
         self.browser.show_acquisition(self.objects, self.face_search.result, bool(self.face_search.guides.photos),
                                       issues=self.inspection.issues if self.inspection.ready else (),
                                       approved=self.inspection.approved if self.inspection.ready else ())
+        self.selection_view.present_mark_guide()
         self.update_face_stage()
         self.viewport.refresh_scene()
 

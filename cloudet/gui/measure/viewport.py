@@ -12,6 +12,7 @@ from cloudet.gui.measure.face_marks import face_marks
 from cloudet.gui.measure.scene import SceneItemKind, compose_scene, review_marks
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.measure.view_coordinates import ViewCoordinates
+from cloudet.gui.project_selection import PlaneKey
 
 
 class MeasureViewport:
@@ -110,7 +111,7 @@ class MeasureViewport:
         elif item.kind is SceneItemKind.INSPECTION_PART:
             self.page.inspection.choose_part(identity)
         elif item.kind is SceneItemKind.MARK_PLANE:
-            self.page.selection_view.choose_mark_guide((identity, item.plane_id))
+            self.page.selection_view.choose_mark_guide(PlaneKey(identity, item.plane_id))
 
     def choose_photo_region(self, items, modifiers):
         """Add or replace the selection with the photo points inside the rectangle."""

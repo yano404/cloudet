@@ -5,6 +5,7 @@ from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.measure.browser import face_sources_text
 from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
 from cloudet.gui.measure.stages import MeasureStage
+from cloudet.gui.project_selection import CircleKey, PlaneKey
 
 
 class MeasureSelectionView:
@@ -13,7 +14,6 @@ class MeasureSelectionView:
     def __init__(self, page):
         self.page = page
         self.window = page.window
-        self.mark_guide = None
 
     def face_name(self, identity):
         """Describe the face in its object's scope."""
@@ -38,13 +38,20 @@ class MeasureSelectionView:
         choice = self.choice
         return choice.face_id if choice is not None else None
 
+    @property
+    def offered_mark_guide(self):
+        """Resolve the selected Mark plane as a guide for the current face."""
+        current = self.window.project_state.selection.current
+        if isinstance(current, PlaneKey) and self.page.stage is MeasureStage.FACES:
+            return next((guide for guide in self.page.face_search.guides.marks
+                         if guide.key == (current.scan, current.identity)), None)
+        return None
+
     def present_choice(self, previous_key):
         """Present the shared catalogue selection to the Measure panes."""
         version = self.window.project_state.view.input_revision
         previous = CatalogueSelection.resolve(self.page.objects, previous_key, version)
         choice = self.choice
-        self.mark_guide = None
-        self.page.add_mark_plane.hide()
         self.page.edits.refresh_actions()
         self._show_catalogue_choice(choice)
         face = choice.face if choice is not None else None
@@ -82,8 +89,12 @@ class MeasureSelectionView:
         """Offer the selected Mark plane as a source for the current face."""
         if self.page.stage is not MeasureStage.FACES:
             return
-        self.mark_guide = next((guide for guide in self.page.face_search.guides.marks if guide.key == key), None)
-        self.page.add_mark_plane.setVisible(self.mark_guide is not None and self.selected_face is not None)
+        self.window.project_state.update_selection((PlaneKey, CircleKey), (key,) if key is not None else ())
+        guide = self.offered_mark_guide
+        if guide is not None:
+            self.window.status(f"Mark plane {guide.title} on {guide.scan} selected.", workspace="measure")
+
+    def present_mark_guide(self):
+        """Offer the assignment while both its face and its plane are available."""
+        self.page.add_mark_plane.setVisible(self.offered_mark_guide is not None and self.selected_face is not None)
         self.page.add_mark_plane.setEnabled(not self.window.files.read_only)
-        if self.mark_guide is not None:
-            self.window.status(f"Mark plane {self.mark_guide.title} on {self.mark_guide.scan} selected.", workspace="measure")

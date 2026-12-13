@@ -14,7 +14,7 @@ from cloudet.gui.common.tree_updates import rebuild_tree
 from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.mark.entity_labels import circle_label
 from cloudet.gui.mark.plane_tree_edits import PlaneTreeEdits
-from cloudet.gui.project_selection import PlaneKey
+from cloudet.gui.project_selection import PlaneKey, ScanKey
 from cloudet.mark.stickers import is_marker_circle
 
 
@@ -245,6 +245,8 @@ class PlaneTree(QObject):
         if key and current.isSelected() and key[0] in ("sticker", "disk_sticker"):
             self._select_sticker(key)
         else:
+            if key and key[0] == "scan" and current in selected:
+                project.update_selection(ScanKey, (ScanKey(key[1]),))
             primary = PlaneKey(scan, key[1]) if key and key[0] == "plane" and current in selected else None
             project.select_mark_planes(rows, primary=primary)
 

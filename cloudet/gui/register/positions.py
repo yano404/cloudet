@@ -5,7 +5,7 @@ from functools import partial
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget
 
 from cloudet.gui.project_selection import OverlapKey, POSITION_TYPES
@@ -104,6 +104,14 @@ class Positions:
         return self.window.guard(partial(self._edit_position, item, column))
 
     def _selection_changed(self, item, _previous):
+        data = item.data(0, Qt.UserRole) if item is not None else None
+        selection = self.window.project_state.selection
+        overlap = selection.first(OverlapKey)
+        if overlap is not None and data and data[0] == "overlap" and overlap.matches(data[1:]):
+            return
+        position = position_selection_key(data)
+        if overlap is None and position is not None and position == selection.first(POSITION_TYPES):
+            return
         return self.window.guard(partial(self.selected, item))
 
     def shown(self) -> None:
@@ -128,9 +136,9 @@ class Positions:
         self.window.position_visibility.load(root)
         self._describe()
         selection = self.window.project_state.selection.first((OverlapKey, *POSITION_TYPES))
-        if self.index.fill(scans, self.membership, self.rows, self.window.files.read_only,
-                           self.window.position_visibility.includes, selection) is None:
-            self._show_position_choice(None)
+        item = self.index.fill(scans, self.membership, self.rows, self.window.files.read_only,
+                               self.window.position_visibility.includes, selection)
+        self._show_position_choice(item)
 
     def _describe(self):
         scans = self.window.project_state.view.scans
@@ -185,14 +193,13 @@ class Positions:
         current = self.index.current_pair()
         if selection is None:
             if current is not None:
-                with QSignalBlocker(self.tree):
-                    item = self.index.select_overview()
+                fallback = self.window.project_state.selection.first(POSITION_TYPES)
+                item = self.index.reveal_position_key(fallback)
                 if self.window.register_panes.tabs.currentWidget() is self.page:
                     self._show_position_choice(item)
             return
         if current is None or not selection.matches(current):
-            with QSignalBlocker(self.tree):
-                item = self.index.select_overlap(selection.pair)
+            item = self.index.select_overlap(selection.pair)
             if item is not None:
                 self._show_position_choice(item)
         elif selection.face is not None:

@@ -97,6 +97,11 @@ def test_cone_selection_replaces_overlap(qtbot, network, device):
     assert "a ↔ b" not in connection.note.text()
     assert window.placed_view.content.label.startswith("All positions")
 
+    panes.scans_tab.refresh()
+
+    assert panes.scans_tab.tree.currentItem().text(0) == "All positions"
+    assert window.project_state.selection.current == ObservationKey(chosen[0])
+
 
 def test_exit_positions_skips_late_overview(qtbot, network, monkeypatch):
     """Leaving positions does not draw its overview."""
@@ -115,6 +120,16 @@ def test_exit_positions_skips_late_overview(qtbot, network, monkeypatch):
     tab(panes.tabs, "Objects")
 
     assert all(not label.startswith("All positions") for label in scenes)
+
+
+def test_pair_stays_chosen_across_tabs(network):
+    """A tab with no overlap rows keeps the selected pair."""
+    window, panes, connection, pair = network
+    choose_line(connection, pair)
+    tab(panes.tabs, "Settings")
+    tab(panes.tabs, "Positions")
+
+    assert window.project_state.selection.first(OverlapKey).matches(pair)
 
 
 def test_review_selects_same_overlap_face(qtbot, network):

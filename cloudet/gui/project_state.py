@@ -14,7 +14,7 @@ from cloudet.data.settings import CloudetSettings
 from cloudet.mark.plane_model import ProjectModel
 from cloudet.gui.project_catalogue import ProjectCatalogue
 from cloudet.gui.project_selection import (
-    CircleKey, ObservationKey, OverlapKey, PhotoPointKey, PlaneKey, POSITION_TYPES, ProjectSelection,
+    CircleKey, ObservationKey, OverlapKey, PhotoPointKey, PlaneKey, POSITION_TYPES, PositionKey, ProjectSelection,
 )
 from cloudet.register.results import RegistrationResult
 from cloudet.surfaces.mark_guides import MarkGuideCache
@@ -152,7 +152,8 @@ class ProjectState:
         """Apply a tree or viewport selection to the open scan's edit context."""
         session = self.mark
         planes = tuple(planes)
-        if session is None or session.open_sid is None or any(key.scan != session.open_sid for key in planes):
+        document = session.doc() if session is not None else None
+        if document is None or any(key.scan != session.open_sid or key.identity not in document.ids for key in planes):
             return
         session.select_planes((key.identity for key in planes), primary.identity if primary is not None else None)
 
@@ -162,15 +163,19 @@ class ProjectState:
         if session is not None and session.open_sid == key.scan and self.selection.first(CircleKey) != key:
             session.select(key.plane, "circle", key.index, sid=key.scan)
 
+    def focus_selected_mark_plane(self):
+        """Apply a placed plane choice if its scan is already open in Mark."""
+        current = self.selection.current
+        if isinstance(current, PlaneKey):
+            planes = (key for key in self.selection.of_type(PlaneKey) if key.scan == current.scan)
+            self.select_mark_planes(planes, primary=current)
+
     def select_overlap(self, pair) -> None:
         """Choose an overlap, preserving its face if the same pair is selected."""
         overlap = self.selection.first(OverlapKey)
-        if pair is not None and overlap is not None and overlap.matches(pair):
+        if overlap is not None and overlap.matches(pair):
             return
-        if pair is None:
-            self.update_selection(OverlapKey, ())
-        else:
-            self.update_selection((OverlapKey, ObservationKey, *POSITION_TYPES), (OverlapKey(pair),))
+        self.update_selection((OverlapKey, ObservationKey, *POSITION_TYPES), (OverlapKey(pair),))
 
     def select_overlap_face(self, pair, index, placement) -> None:
         """Choose a face of the active overlap."""
@@ -182,10 +187,13 @@ class ProjectState:
         """Publish a changed selection once for all its views."""
         before = self.selection
         after = before.replace(key_types, keys, current=current)
+        previous_overlap, overlap = before.first(OverlapKey), after.first(OverlapKey)
+        if previous_overlap is not None and overlap is None and after.first(POSITION_TYPES) is None:
+            after = after.replace(POSITION_TYPES, (PositionKey(None),), current=after.current)
         if after == before:
             return
         self.selection = after
-        overlap_changed = before.first(OverlapKey) != after.first(OverlapKey)
+        overlap_changed = previous_overlap != overlap
         self._notify("selection", *(("overlap",) if overlap_changed else ()))
 
     def select_photo_points(self, names, *, primary=None):

@@ -66,3 +66,14 @@ def test_reselecting_emits_one_notification():
     state.update_selection(ObservationKey, (record,), current=record)
 
     assert notifications == [frozenset({"selection"})]
+
+
+def test_open_drops_chosen_items():
+    """Opening another project clears the preceding project selection."""
+    state = ProjectState()
+    record = ObservationKey(("cone", "second", "C1"))
+    state.update_selection(ObservationKey, (record,))
+
+    state.open(None)
+
+    assert state.selection.keys == ()

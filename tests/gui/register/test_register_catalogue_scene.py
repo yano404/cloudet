@@ -16,6 +16,7 @@ from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import transforms_path
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.support.register_testbed import objects_root, open_window, root
 from tests.support.project_records import save_plane
@@ -400,7 +401,6 @@ def test_blank_face_name_disables_create(qtbot, catalogue, monkeypatch):
 @pytest.fixture
 def measure_mark(qtbot, catalogue_project):
     from cloudet.data.registration_files import covariance_path
-    from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 
     project = catalogue_project
     path = transforms_path(project)
@@ -433,7 +433,10 @@ def assigned_measure_mark(qtbot, measure_mark):
     page = window.measure_page
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy
                     and page.face_search.reads.wanted is None and page.faces.record_reads.wanted is None
-                    and page.placed.reads.wanted is None)
+                    and page.faces.map_reads.wanted is None and page.placed.reads.wanted is None)
+    target = next(mark for mark in page.placed.content.targets if mark.key == SceneItem(SceneItemKind.MARK_PLANE, "a", 1))
+    viewport = window.view3d.plotter
+    point = min(target.points, key=lambda xyz: (screen_point(viewport, xyz) - viewport.rect().center()).manhattanLength())
     return window, project, point
 
 
@@ -484,8 +487,6 @@ def test_stale_menu_refuses_changed_plane(qtbot, request, workspace):
     if workspace == "register":
         choose_menu(qtbot, window, point, Qt.RightButton, command, before_command=rename_in_mark)
     else:
-        from cloudet.gui.measure.scene import SceneItem, SceneItemKind
-
         viewport = window.view3d.plotter
         scene = window.measure_page.placed.content
         mark = SceneItem(SceneItemKind.MARK_PLANE, "a", 1)

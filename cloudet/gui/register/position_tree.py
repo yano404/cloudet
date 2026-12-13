@@ -81,17 +81,17 @@ class PositionTree:
             self._fill_scans(scans, rows, parents)
             self._fill_cones(scans, membership.files, parents)
             self._fill_stickers(membership, parents)
-        if isinstance(selection, OverlapKey):
-            return self.select_overlap(selection.pair)
-        return self._select_visible(self.nodes.get(selected_key))
+            return self.reveal_position_key(selection)
 
     def select_overlap(self, pair):
         """Reveal and choose an overlap in the tree."""
         return self._select_visible(self.overlap_items.get(frozenset(pair)))
 
-    def select_overview(self):
-        """Choose the position overview after leaving an overlap."""
-        return self._select_visible(self.nodes.get(ALL_POSITIONS))
+    def reveal_position_key(self, selection):
+        """Show the selected position row, including an overlap or the overview."""
+        if isinstance(selection, OverlapKey):
+            return self.select_overlap(selection.pair)
+        return self._select_visible(self.nodes.get(_position_row_key(selection)))
 
     def select_scan(self, scan_id):
         """Reveal and select a scan under its measuring position."""

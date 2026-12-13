@@ -5,7 +5,6 @@ from pathlib import Path
 from time import monotonic
 
 import numpy as np
-from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QColor
 
 from cloudet.gui.project_selection import OverlapKey
@@ -284,16 +283,14 @@ class OverlapCard:
         selection = self.window.project_state.selection.first(OverlapKey)
         if selection is not None and selection.matches((look.source, look.target)) and selection.face is not None:
             table = self.window.register_panes.card_table
-            with QSignalBlocker(table):
-                table.selectRow(selection.face)
+            table.selectRow(selection.face)
 
     def highlight(self, index):
         """Emphasize the chosen face and keep the camera."""
         scene = self.look_spec
         if scene is not None and 0 <= index < len(scene.targets):
             table = self.window.register_panes.card_table
-            with QSignalBlocker(table):
-                table.selectRow(index)
+            table.selectRow(index)
             clouds = tuple(replace(cloud, size=HIGHLIGHT_POINT_SIZE) if cloud.key == index
                            else replace(cloud, colour=_dimmed(cloud.colour), size=FAINT_POINT_SIZE)
                            for cloud in scene.clouds)

@@ -171,8 +171,6 @@ class ProjectSelection:
         """Replace the items owned by one selector, retaining other selections."""
         kept = tuple(key for key in self.keys if not isinstance(key, key_types))
         selected = tuple(dict.fromkeys(keys))
-        if not selected and self.current in kept:
-            current = self.current
-        elif current not in selected:
-            current = next(iter(selected or kept), None)
+        if current not in kept + selected:
+            current = self.current if not selected and self.current in kept else next(iter(selected or kept), None)
         return ProjectSelection(kept + selected, current)
