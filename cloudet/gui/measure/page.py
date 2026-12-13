@@ -238,7 +238,8 @@ class MeasurePage(QWidget):
         elif not has_photo and not found:
             notice = "No photogrammetry\nSelect a face and add its points with P."
         elif not found:
-            notice = "No faces measured yet"
+            notice = ("No faces measured yet\nFind faces from photogrammetry locates faces in all registered scans. "
+                      "Inspect shows the measured faces and where their sources disagree.")
         can_find = bool(has_photo and self.survey_poses() and not self.window.files.read_only)
         if self.window.workspace != "measure":
             return

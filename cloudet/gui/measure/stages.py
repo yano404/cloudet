@@ -69,9 +69,11 @@ class MeasureStages(QWidget):
         self.open_solutions.clicked.connect(open_solutions)
         self.find = QPushButton("Find faces from photogrammetry")
         self.find.clicked.connect(find)
+        self.prompt_find = QPushButton(self.find.text())
+        self.prompt_find.clicked.connect(find)
         self.cancel = QPushButton("Cancel")
         self.cancel.clicked.connect(cancel)
-        for action in (self.open_objects, self.open_solutions):
+        for action in (self.open_objects, self.open_solutions, self.prompt_find):
             prompt_layout.addWidget(action, 0, Qt.AlignHCenter)
         self.show_build_hint("")
         self.show_context(MeasureStage.FACES, "", None, False, False)
@@ -104,5 +106,6 @@ class MeasureStages(QWidget):
         finding = faces_stage and destination is None and can_find and not running
         self.find.setVisible(faces_stage)
         self.find.setEnabled(finding)
+        self.prompt_find.setVisible(finding and bool(message))
         self.cancel.setVisible(faces_stage and running)
         self.prompt.setVisible(bool(message) and not running and faces_stage)

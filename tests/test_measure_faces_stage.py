@@ -17,13 +17,15 @@ from survey_testbed import photogrammetry_search_project
 pytestmark = pytest.mark.rendering
 
 
-def test_finding_faces_shows_acquired_scans(tmp_path, qtbot):
+@pytest.mark.parametrize("button_name", ("find", "prompt_find"))
+def test_finding_faces_shows_acquired_scans(tmp_path, qtbot, button_name):
     photogrammetry_search_project(tmp_path)
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        qtbot.waitUntil(page.stages.find.isEnabled)
-        page.stages.find.click()
+        button = getattr(page.stages, button_name)
+        qtbot.waitUntil(lambda: button.isVisible() and button.isEnabled())
+        button.click()
         qtbot.waitUntil(lambda: not page.face_search.running)
         assert page.browser.items["face", "top"].text(1) == "✓ 2 scans"
         assert load_face_acquisition(tmp_path, "placed").faces["top"].scans == ("first", "second")

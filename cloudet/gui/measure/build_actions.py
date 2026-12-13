@@ -22,10 +22,19 @@ class BuildActions(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(QLabel("CONSTRUCT"))
+        layout.addLayout(self._construction_grid())
+        layout.addLayout(self._file_grid())
+        self._add_editor(layout)
+        follow_button_colours(self, writes=(self.apply_button, self.save_recipe, self.export))
+        self.parameters_by_key = {}
+        self.editor.hide()
+        self.hide()
+
+    def _construction_grid(self):
         grid = QGridLayout()
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
-        layout.addWidget(QLabel("CONSTRUCT"))
         self.menus = {}
         for index, (title, kind) in enumerate((("Planes", "plane"), ("Lines", "line"), ("Points", "point"))):
             button = self.menus[kind] = QPushButton(title)
@@ -51,8 +60,9 @@ class BuildActions(QWidget):
         grid.addWidget(self.commands["align"], 3, 0)
         grid.addWidget(self.commands["survey"], 3, 1)
         self.commands["survey"].hide()
-        layout.addLayout(grid)
+        return grid
 
+    def _file_grid(self):
         files = QGridLayout()
         self.fit = QPushButton("Measure faces")
         self.load_recipe = QPushButton("Load recipe…")
@@ -70,8 +80,9 @@ class BuildActions(QWidget):
         files.addWidget(self.export_hint, 4, 0, 1, 2)
         files.setColumnStretch(0, 1)
         files.setColumnStretch(1, 1)
-        layout.addLayout(files)
+        return files
 
+    def _add_editor(self, layout):
         self.editor = QWidget()
         form = QVBoxLayout(self.editor)
         form.setContentsMargins(0, 0, 0, 0)
@@ -95,10 +106,6 @@ class BuildActions(QWidget):
         buttons.addWidget(self.cancel_button)
         form.addLayout(buttons)
         layout.addWidget(self.editor)
-        follow_button_colours(self, writes=(self.apply_button, self.save_recipe, self.export))
-        self.parameters_by_key = {}
-        self.editor.hide()
-        self.hide()
 
     def present_files(self, record, *, editable, marked, retained):
         """Offer recipe and export actions for the currently displayed measurement."""
