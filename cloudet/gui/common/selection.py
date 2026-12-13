@@ -148,29 +148,19 @@ def nearest_mark(marks, projection, size, pointer):
         positions = np.asarray(target.points, float).reshape(-1, 3)
         if not len(positions):
             continue
-        projected = _projected_marks(positions, projection, size)
-        score = _mark_score(target, projected, pointer, projection, size)
+        if target.contains_world is not None:
+            score = _surface_score(target, positions, pointer, projection, size)
+        else:
+            score = _mark_score(target, _projected_marks(positions, projection, size), pointer)
         if score is not None and score < best:
             best, chosen = score, target.key
     return chosen
 
 
-def _mark_score(target, projected, pointer, projection, size):
+def _mark_score(target, projected, pointer):
     screen, visible, depths = projected
     depth = (_depth_inside_face(screen, depths, pointer)
              if target.filled and len(screen) >= 3 and np.all(visible) else None)
-    if target.contains_world is not None:
-        # A patch with holes or gaps uses its actual surface, with no edge tolerance.
-        if depth is None:
-            return None
-        device = (np.asarray(pointer) * 2 / size - 1) * [1, -1]
-        try:
-            world = np.linalg.solve(projection, [*device, depth, 1.])
-        except np.linalg.LinAlgError:
-            return None
-        if world[3] == 0 or not target.contains_world(world[:3] / world[3]):
-            return None
-        return target.priority, 0., depth
     offset = screen - pointer
     distances = np.where(visible, np.sum(offset ** 2, axis=1), np.inf)
     if target.connected and len(screen) > 1:
@@ -184,6 +174,32 @@ def _mark_score(target, projected, pointer, projection, size):
     if distances[index] < MARK_RADIUS_PIXELS ** 2:
         return target.priority, distances[index], depths[index]
     return None
+
+
+def _surface_score(target, positions, pointer, projection, size):
+    if len(positions) < 3:
+        return None
+    origin = positions[0]
+    normal = np.cross(positions[1] - origin, positions[-1] - origin)
+    device = (np.asarray(pointer) * 2 / size - 1) * [1, -1]
+    # Intersect the viewing ray with the plane before testing the editable cells.
+    # The ray can hit a visible cell even when the surrounding plane is clipped.
+    clip_ray = np.array([[*device, 0., 1.], [0., 0., 1., 0.]])
+    try:
+        world_origin, world_step = np.linalg.solve(projection, clip_ray.T).T
+    except np.linalg.LinAlgError:
+        return None
+    plane_offset = origin @ normal
+    along_ray = world_step[:3] @ normal - world_step[3] * plane_offset
+    if along_ray == 0:
+        return None
+    depth = (world_origin[3] * plane_offset - world_origin[:3] @ normal) / along_ray
+    if not -1 <= depth <= 1:
+        return None
+    world = world_origin + depth * world_step
+    if world[3] <= 0 or not target.contains_world(world[:3] / world[3]):
+        return None
+    return target.priority, 0., depth
 
 
 def _distance_to_segments(screen, start_offset, visible, depths):

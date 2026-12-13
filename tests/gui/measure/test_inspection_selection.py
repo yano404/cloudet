@@ -81,11 +81,13 @@ def test_finding_names_observation(findings, index, text):
     assert page.inspection.panel.issues.item(index).text() == text
 
 
-@pytest.mark.parametrize(("cells", "outside"), (
-    ([[1, 1], [1, 0]], (80., 20.)),
-    ([[1, 1, 1], [1, 0, 1], [1, 1, 1]], (50., 50.)),
+@pytest.mark.parametrize(("cells", "outside", "tilt", "depth"), (
+    ([[1, 1], [1, 0]], (80., 20.), 0., 0.),
+    ([[1, 1, 1], [1, 0, 1], [1, 1, 1]], (50., 50.), 0., 0.),
+    ([[1, 1], [1, 0]], (80., 20.), 2., .8),
+    ([[1, 1], [1, 0]], (80., 80.), 2., .8),
 ))
-def test_patch_click_respects_missing_cells(cells, outside):
+def test_patch_click_respects_visible_cells(cells, outside, tilt, depth):
     mask = np.asarray(cells, dtype=bool)
     edges = np.linspace(-.9, .9, len(mask) + 1)
     patch = FacePatch(mask, edges, edges, .2, .5)
@@ -94,8 +96,10 @@ def test_patch_click_respects_missing_cells(cells, outside):
     target = SceneItem(SceneItemKind.INSPECTION_PART, "panel")
     scene = patch_scene(target, patch, frame, lambda points: points)
 
-    assert nearest_mark(scene.targets, np.eye(4), (100, 100), (20., 80.)) == target
-    assert nearest_mark(scene.targets, np.eye(4), (100, 100), outside) is None
+    projection = np.eye(4)
+    projection[2, 0], projection[2, 3] = tilt, depth
+    assert nearest_mark(scene.targets, projection, (100, 100), (20., 80.)) == target
+    assert nearest_mark(scene.targets, projection, (100, 100), outside) is None
 
 
 def test_face_menu_omits_part_commands(findings):
