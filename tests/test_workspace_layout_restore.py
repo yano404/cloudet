@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDockWidget, QMainWindow
 
 from cloudet.gui.common import docks
+from cloudet.gui.project_workspaces import WORKSPACE_LAYOUTS
 from photo_testbed import make_photo_window  # noqa: F401 - fixture
 
 
@@ -91,3 +92,48 @@ def test_floating_compare_stays_in_register(make_photo_window):
     window.set_workspace("measure")
 
     assert compare.isHidden()
+
+
+def test_changed_pane_set_uses_defaults(qtbot, make_photo_window):
+    """A native state from the same version lacks a Build pane."""
+    from cloudet.gui.measure.stages import MeasureStage
+
+    layout = WORKSPACE_LAYOUTS["measure"]
+    names = {name for group in layout["areas"].values() for name in group}
+    missing = "measure_build"
+    old = QMainWindow()
+    qtbot.addWidget(old)
+    for name in names - {missing}:
+        pane = QDockWidget(old)
+        pane.setObjectName(f"n2_dock_{name}")
+        old.addDockWidget(Qt.TopDockWidgetArea, pane)
+    saved = {"panes": sorted(names - {missing}), "state": old.saveState(layout["version"])}
+    docks.layout_settings().setValue("layout/measure", saved)
+
+    window = make_photo_window()
+    window.show()
+    window.set_workspace("measure")
+    window.measure_page.choose_stage(MeasureStage.BUILD)
+
+    for side, group in layout["areas"].items():
+        area = {"left": Qt.LeftDockWidgetArea, "right": Qt.RightDockWidgetArea, "bottom": Qt.BottomDockWidgetArea}[side]
+        assert all(window.dockWidgetArea(window.dockset.docks[name]) == area for name in group)
+    browser = window.dockset.docks["measure_browser"]
+    built = window.dockset.docks[missing]
+    assert built.isVisible()
+    assert not built.geometry().intersects(browser.geometry())
+    assert not built.geometry().intersects(window.centralWidget().geometry())
+
+
+def test_same_pane_set_keeps_arrangement(qtbot, make_photo_window):
+    """A window can reopen its layout when the available panes match."""
+    window = make_photo_window()
+    window.show()
+    browser = window.dockset.docks["browser"]
+    window.addDockWidget(Qt.RightDockWidgetArea, browser)
+    window.dock_layout.save()
+    window.addDockWidget(Qt.LeftDockWidgetArea, browser)
+
+    window.dock_layout.restore()
+
+    assert window.dockWidgetArea(browser) == Qt.RightDockWidgetArea

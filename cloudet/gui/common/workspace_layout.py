@@ -1,5 +1,7 @@
 """Own dock arrangements as the project window changes workspace."""
 
+from PySide6.QtCore import QByteArray, Qt
+
 from cloudet.gui.common.docks import LAYOUT_VERSION
 
 
@@ -28,12 +30,29 @@ class WorkspaceLayout:
         saved = self.saved.get(self.workspace)
         if saved is None:
             saved = self.docks.settings().value(self._key)
-        if saved is None or not self.window.restoreState(saved, self._version):
+        if not self._restore_saved(saved):
             self._default()
         else:
             self._size_after_show = None
         self._arranged = True
         self._finish_arrangement()
+
+    def _restore_saved(self, saved):
+        if not isinstance(saved, dict) or saved.get("panes") != self._pane_names():
+            return False
+        state = saved.get("state")
+        if not isinstance(state, QByteArray) or not self.window.restoreState(state, self._version):
+            return False
+        return all(self._is_placed(self.docks.docks[name]) for name in self._pane_names())
+
+    def _is_placed(self, dock):
+        return dock.isFloating() or self.window.dockWidgetArea(dock) != Qt.NoDockWidgetArea
+
+    def _pane_names(self):
+        return sorted(self.docks.names_of(self.workspace))
+
+    def _capture_state(self):
+        return {"panes": self._pane_names(), "state": self.window.saveState(self._version)}
 
     @property
     def _key(self):
@@ -65,7 +84,7 @@ class WorkspaceLayout:
         """Store the panes currently displayed, once they have been arranged."""
         if self._arranged:
             preferences = self.docks.settings()
-            state = self.window.saveState(self._version)
+            state = self._capture_state()
             self.saved[self.workspace] = state
             preferences.setValue(self._key, state)
             preferences.sync()
@@ -73,7 +92,7 @@ class WorkspaceLayout:
     def capture(self):
         """Capture the active workspace and its layout for the replacement window."""
         if self._arranged:
-            return self.workspace, self.window.saveState(self._version)
+            return self.workspace, self._capture_state()
         return None
 
     def reset(self):
