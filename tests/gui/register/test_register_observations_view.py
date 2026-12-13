@@ -101,6 +101,34 @@ def test_cone_filter_shows_the_default_sigma(window):
 
 
 @pytest.mark.rendering
+def test_cleared_rows_stay_clear(window):
+    """Explicitly deselected observations do not come back on refresh."""
+    observations = window.register_panes.table
+    observations.set_kind("cone")
+    records = [row.key for row in observations.rows]
+    assert observations.select_keys(records) == 2
+
+    observations.table.selectionModel().clearSelection()
+    observations.fill()
+
+    assert observations.selected_keys() == []
+
+
+@pytest.mark.rendering
+def test_filter_retains_hidden_rows(window):
+    """A filter hides the selected rows until they are visible again."""
+    observations = window.register_panes.table
+    observations.set_kind("cone")
+    records = [row.key for row in observations.rows]
+    assert observations.select_keys(records) == 2
+
+    observations.set_kind("photogrammetry")
+    observations.set_kind(None)
+
+    assert set(observations.selected_keys()) == set(records)
+
+
+@pytest.mark.rendering
 @pytest.mark.parametrize("kind, labels", [
     ("ICP overlap", set()),
     ("cone", {"Edit table…", "Import…"}),

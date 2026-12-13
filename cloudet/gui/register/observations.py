@@ -265,11 +265,13 @@ class ObservationsTable:
 
     def _remember_selection(self) -> None:
         selected = self.selected_keys()
-        if not any(key[0] == "overlap" for key in selected):
-            state = self.window.project_state
-            keys = tuple(ObservationKey(key) for key in selected)
-            if keys:
-                state.update_selection((ObservationKey, OverlapKey), keys)
+        if set(selected) == self._projected_keys() or any(key[0] == "overlap" for key in selected):
+            return
+        state = self.window.project_state
+        visible = {row.key for row in self.rows}
+        hidden = tuple(key for key in state.selection.of_type(ObservationKey) if key.record not in visible)
+        chosen = tuple(ObservationKey(key) for key in selected)
+        state.update_selection((ObservationKey, OverlapKey), chosen + hidden, current=next(iter(chosen), None))
 
     def _choose_overlap(self, item):
         key = item.data(Qt.UserRole + 1)
@@ -278,14 +280,18 @@ class ObservationsTable:
 
     def reflect_selection(self, *, reveal_overlap=False):
         """Show the shared observation or overlap wherever it passes the filter."""
-        selection = self.window.project_state.selection
-        overlap = selection.first(OverlapKey)
+        overlap = self.window.project_state.selection.first(OverlapKey)
         if reveal_overlap and overlap is not None:
             self.set_position(None)
             if self.kind not in (None, "ICP overlap"):
                 self.set_kind("ICP overlap")
-        records = {key.record for key in selection.of_type(ObservationKey)}
-        keys = {row.key for row in self.rows if row.key in records
-                or (overlap is not None and row.key[0] == "overlap" and overlap.matches(row.key[1:]))}
+        keys = self._projected_keys()
         if keys != set(self.selected_keys()):
             self.select_keys(keys)
+
+    def _projected_keys(self):
+        selection = self.window.project_state.selection
+        overlap = selection.first(OverlapKey)
+        records = {key.record for key in selection.of_type(ObservationKey)}
+        return {row.key for row in self.rows if row.key in records
+                or (overlap is not None and row.key[0] == "overlap" and overlap.matches(row.key[1:]))}
