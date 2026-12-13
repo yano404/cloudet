@@ -3,7 +3,7 @@
 from collections import Counter
 from typing import NamedTuple
 
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog, QLabel, QMessageBox
+from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QInputDialog, QLabel, QMessageBox
 
 from cloudet.gui.common.button_colours import follow_button_colours
 
@@ -69,16 +69,39 @@ def face_options(faces):
 
 def choose_face_destination(window, faces):
     """Ask which face should receive the chosen points."""
-    options = {option.label: option.identity for option in face_options(faces)}
-    if not options:
+    choice = _choose_destination(window, "Move points to", "Destination face", face_options(faces), {})
+    return choice.identity if choice is not None else None
+
+
+def choose_object_destination(window, scopes, blocked):
+    """Offer each object, explaining any name conflict before it can be chosen."""
+    options = _distinct_destinations([
+        (Destination(scope.identity, scope.name), f"Object: {scope.name} [{scope.identity}]")
+        for scope in scopes
+    ])
+    return _choose_destination(window, "Move face to another object", "Destination object", options, blocked)
+
+
+def _choose_destination(window, title, prompt, options, blocked):
+    first = next((choice for choice in options if choice.identity not in blocked), None)
+    if first is None:
         return None
     dialog = QInputDialog(window)
-    dialog.setWindowTitle("Move points to")
-    dialog.setLabelText("Destination face")
-    dialog.setComboBoxItems(list(options))
+    dialog.setWindowTitle(title)
+    dialog.setLabelText(prompt)
+    dialog.setComboBoxItems([option.label for option in options])
     dialog.setOkButtonText("Move")
+    if blocked:
+        model = dialog.findChild(QComboBox).model()
+        for index, option in enumerate(options):
+            if option.identity in blocked:
+                row = model.item(index)
+                row.setEnabled(False)
+                row.setToolTip(blocked[option.identity])
+    dialog.setTextValue(first.label)
     if window.dialogs.run(dialog) == QDialog.Accepted:
-        return options.get(dialog.textValue())
+        return next((option for option in options
+                     if option.label == dialog.textValue() and option.identity not in blocked), None)
     return None
 
 

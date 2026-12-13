@@ -6,11 +6,12 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox
 
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
+from cloudet.data.object_faces import Obj
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
@@ -206,16 +207,26 @@ def side_destination(photo_destination, objects_root):
     save_objects(objects_root, objects)
 
 
-@pytest.mark.usefixtures("side_destination")
-def test_clicking_a_destination_moves_the_face_to_its_object(qtbot, catalogue):
-    window, objects = catalogue
-    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
-                "Move face to another object")
+@pytest.fixture
+def empty_destination(objects_root):
+    objects = load_objects(objects_root)
+    objects.objects.append(Obj("empty", "Empty"))
+    save_objects(objects_root, objects)
 
-    plotter = window.view3d.plotter
-    QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, (50., 59., 30.)))
+
+@pytest.mark.usefixtures("empty_destination")
+def test_move_face_to_empty_object(qtbot, catalogue, monkeypatch):
+    window, _ = catalogue
+
+    def choose(dialog):
+        dialog.setTextValue("Empty")
+        return dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(window.dialogs, "run", choose)
+    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Move face to another object…")
+
     project = window.project_state.view.root
-    qtbot.waitUntil(lambda: load_objects(project).owner("front").id == "rail")
+    assert load_objects(project).owner("front").id == "empty"
 
 
 @pytest.fixture
@@ -226,14 +237,21 @@ def duplicate_face_name(side_destination, objects_root):
 
 
 @pytest.mark.usefixtures("duplicate_face_name")
-def test_explains_blocked_face_move(qtbot, catalogue):
-    _, objects = catalogue
-    menu = open_face_menu(qtbot, objects, "front")
+def test_duplicate_owner_cannot_be_chosen(qtbot, catalogue, monkeypatch):
+    window, objects = catalogue
+    conflicts = []
 
-    command = next(action for action in menu.actions() if action.text() == "Move face to another object")
-    assert not command.isEnabled()
-    assert "already exists in Rail" in command.toolTip()
-    menu.close()
+    def inspect(dialog):
+        combo = dialog.findChild(QComboBox)
+        row = combo.model().item(combo.findText("Rail"))
+        conflicts.append((row.isEnabled(), row.toolTip()))
+        return dialog.DialogCode.Rejected
+
+    monkeypatch.setattr(window.dialogs, "run", inspect)
+    open_face_menu(qtbot, objects, "front")
+    run_open_menu(qtbot, "Move face to another object…", None)
+
+    assert conflicts == [(False, "Rail already has a face named Front.")]
 
 
 @pytest.mark.usefixtures("side_destination")
@@ -243,26 +261,10 @@ def test_face_menu_keeps_commands(qtbot, catalogue):
     select_unassigned_points(qtbot, window)
     menu = open_face_menu(qtbot, objects, "front")
 
-    assert {"Move face to another object", "Move points to…", "Delete face"} <= {
+    assert {"Move face to another object…", "Move points to…", "Delete face"} <= {
         action.text() for action in menu.actions() if action.isEnabled()
     }
     menu.close()
-
-
-@pytest.mark.usefixtures("side_destination")
-def test_escape_cancels_moves_first(qtbot, catalogue):
-    window, objects = catalogue
-    select_unassigned_points(qtbot, window)
-    open_face_menu(qtbot, objects, "front")
-    run_open_menu(qtbot, "Move face to another object", None)
-    plotter = window.view3d.plotter
-
-    QTest.keyClick(plotter, Qt.Key_Escape)
-    qtbot.waitUntil(lambda: not objects.scene_actions.face_moves.pending)
-    assert objects.scene_actions.photos == {"Q1", "Q2", "Q3"}
-
-    QTest.keyClick(plotter, Qt.Key_Escape)
-    qtbot.waitUntil(lambda: not objects.scene_actions.photos)
 
 
 @pytest.mark.usefixtures("photo_destination")

@@ -168,7 +168,7 @@ class MeasurePage(QWidget):
         """Draw the current Review selection in both views."""
         self.viewport.refresh_review_marks()
 
-    def choose_scene_item(self, item, modifiers=None):
+    def choose_scene_item(self, item, modifiers=Qt.NoModifier):
         """Dispatch an action on a mark in the placed view."""
         self.viewport.choose_scene_item(item, modifiers)
 

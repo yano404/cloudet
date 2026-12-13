@@ -9,7 +9,7 @@ from cloudet.data.object_storage import objects_path
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.mark_assignment import face_title, mark_assignment_commands
-from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, confirm_delete_face
+from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, choose_object_destination, confirm_delete_face
 from cloudet.core.text import counted
 from cloudet.register.object_edits import edit_objects
 from cloudet.register.object_tree import require_browser_inputs
@@ -65,6 +65,22 @@ class ObjectSceneEdits:
         destination = choose_face_destination(self.window, candidates)
         if destination is not None:
             self.save_catalogue(browser, "Photogrammetry move", "move photo", names, destination)
+
+    def face_destinations(self, browser, identity):
+        """List the other scopes, including empty objects and Unassigned."""
+        objects = browser.objects
+        owner = objects.owner(identity)
+        name = objects.face(identity).name
+        scopes = [scope for scope in objects.scopes(include_empty=True) if scope.owner is not owner]
+        blocked = {scope.identity: f"{scope.name} already has a face named {name}."
+                   for scope in scopes if objects.face_name_taken(name, scope.owner)}
+        return scopes, blocked
+
+    def move_face(self, browser, identity, scopes, blocked):
+        """Collect the new owner and save against the catalogue the menu displayed."""
+        destination = choose_object_destination(self.window, scopes, blocked)
+        if destination is not None:
+            self.save_catalogue(browser, "Face move", "move face", identity, destination.identity)
 
     def new_face(self, browser, names, owner):
         sources = {browser.objects.face_of_photo(name).id for name in names

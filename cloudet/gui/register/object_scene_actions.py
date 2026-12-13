@@ -9,7 +9,6 @@ from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.selection import selected_marks
 from cloudet.core.text import counted
 from cloudet.gui.common.tree_updates import reveal_tree_key
-from cloudet.gui.register.face_placement import FacePlacement
 from cloudet.gui.register.object_scene import (
     ObjectTargetKind, catalogue_scene,
 )
@@ -34,7 +33,6 @@ class ObjectSceneActions:
         self.pair_photo = None
         self.edits = ObjectSceneEdits(tab, lambda: self.photos.clear())
         self.pair_edits = StickerPairEdits(tab)
-        self.face_moves = FacePlacement(tab, self.edits)
 
     def load(self, browser):
         """Use the scene and edit versions of one consistent Objects read."""
@@ -42,7 +40,6 @@ class ObjectSceneActions:
             self.pair_photo = None
         if self.browser is not None and self.browser.root != browser.root:
             self.photos.clear()
-            self.face_moves.reset()
             self.photo_frame = False
             self.show_unassigned_pairs = False
         self.browser = browser
@@ -113,14 +110,10 @@ class ObjectSceneActions:
     def pick(self, target, modifiers=Qt.NoModifier):
         """Select the exact indicated plane's face or one photogrammetry point."""
         if target.kind is ObjectTargetKind.STICKER:
-            if not self.face_moves.pending and self.pair_photo is not None:
+            if self.pair_photo is not None:
                 self.pair_edits.link(self.browser, self.pair_photo, target.identity)
             return
         face = self._target_face(target)
-        if self.face_moves.pending:
-            if face is not None:
-                self.face_moves.complete(self.browser, face)
-            return
         if target.kind is ObjectTargetKind.PHOTO:
             names = selected_marks(self.photos, (target.identity,), modifiers)
             clicked = None if modifiers & Qt.ShiftModifier else target.identity
@@ -130,9 +123,8 @@ class ObjectSceneActions:
 
     def select_photos(self, targets, modifiers=Qt.NoModifier):
         """Highlight the photogrammetry points inside the completed rectangle."""
-        if not self.face_moves.pending:
-            self._set_photos(selected_marks(self.photos, (target.identity for target in targets),
-                                            modifiers, rectangle=True))
+        self._set_photos(selected_marks(self.photos, (target.identity for target in targets),
+                                        modifiers, rectangle=True))
 
     def show_photo(self, name=None):
         """Show selected photo points, using their own frame when unregistered."""
@@ -226,13 +218,12 @@ class ObjectSceneActions:
         editable = not self.window.files.read_only
         commands = []
         if face is not None:
-            can_move, blocked = self.face_moves.destinations(browser, face)
-            tip = "Click a face of the destination object." if can_move else "No other object has an available face."
-            if blocked:
-                tip += " A face with this name already exists in " + ", ".join(blocked) + "."
-            move = self._guard(partial(self.face_moves.begin, browser, face)) if editable and can_move else None
+            scopes, blocked = self.edits.face_destinations(browser, face)
+            can_move = len(blocked) < len(scopes)
+            tip = "Choose an object in the list." if can_move else "No other object can receive this face."
+            move = self._guard(partial(self.edits.move_face, browser, face, scopes, blocked)) if editable and can_move else None
             delete = self._guard(partial(self.edits.delete_face, browser, face)) if editable else None
-            commands.extend((("Move face to another object", move, tip), ("Delete face", delete)))
+            commands.extend((("Move face to another object…", move, tip), ("Delete face", delete)))
             names = names or objects.face(face).photo
         if face is not None or names:
             names = tuple(sorted(names))
@@ -267,8 +258,6 @@ class ObjectSceneActions:
 
     def escape(self):
         """Cancel an armed edit, or clear the current scene selection."""
-        if self.face_moves.cancel():
-            return
         if self.pair_photo is not None:
             self.pair_photo = None
             self.show(self.face, unassigned=self.show_unassigned_pairs)

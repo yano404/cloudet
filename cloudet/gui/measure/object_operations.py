@@ -1,6 +1,5 @@
 """Edit the project faces and refresh their result through the common survey."""
 
-from dataclasses import dataclass
 from functools import partial
 
 from PySide6.QtCore import Qt
@@ -10,7 +9,7 @@ from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, confirm_delete_face
-from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
+from cloudet.gui.measure.catalogue_selection import CatalogueRow
 from cloudet.gui.measure.scene import SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.register.mark_guides import MarkGuideChange
@@ -21,19 +20,12 @@ from cloudet.register.object_source_edits import move_scan_sources
 from cloudet.register.object_undo import reversible_object_edit
 
 
-@dataclass(frozen=True)
-class _Move:
-    origin: CatalogueSelection
-    version: object
-
-
 class ObjectOperations:
     """Collect user choices, then let the saved model and survey own their effects."""
 
     def __init__(self, page):
         self.page = page
         self.window = page.window
-        self.pending = None
         self.only_face = None
         tree = page.browser.tree
         tree.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -42,7 +34,7 @@ class ObjectOperations:
             "v": lambda: self._guard(lambda: self.show_only(self.page.selected_face)),
         })
         for button, action in ((page.browser.new_object, self.new_object), (page.next_pick.new_face, self.new_face),
-                               (page.browser.move, self.move), (page.add_mark_plane, self.add_mark_plane)):
+                               (page.browser.move, self.move_to_face), (page.add_mark_plane, self.add_mark_plane)):
             button.clicked.connect(lambda _checked=False, command=action: self.window.guard(command, workspace="measure"))
 
     def select(self, selection):
@@ -79,50 +71,22 @@ class ObjectOperations:
     def _guard(self, command):
         self.window.guard(command, workspace="measure")
 
-    def move(self):
-        """Ask the operator to indicate the destination face in the scene."""
-        self.pending = self._move_selection()
-        self.only_face = None
-        self.page.assembly.cancel()
-        self.window.status("Click another face in 3D to move the points. Esc cancels.", workspace="measure")
-
-    def _move_selection(self):
+    def move_to_face(self):
+        """Choose the destination for the selected face or source."""
         selection = self.page.catalogue_selection
         if selection is None or selection.face is None:
             raise UserError("Select a face or one of its sources.")
         version = self.page.catalogue.require_version()
-        if not any(face.id != selection.face_id for _, face in self.page.objects.faces()):
+        faces = [(owner, face) for owner, face in self.page.objects.faces() if face.id != selection.face_id]
+        if not faces:
             raise UserError("Make a destination face first.")
-        return _Move(selection, version)
-
-    def move_to_face(self):
-        """Choose a face from the list for the Browser's move command."""
-        move = self._move_selection()
-        faces = [(owner, face) for owner, face in self.page.objects.faces() if face.id != move.origin.face_id]
         destination = choose_face_destination(self.window, faces)
         if destination is not None:
-            self._move_to(destination, move)
+            self.only_face = None
+            self.page.assembly.cancel()
+            self._move_to(destination, selection, version)
 
-    def cancel_move(self):
-        """Cancel choosing a destination without saving."""
-        if self.pending is not None:
-            self.pending = None
-            self.window.status("Move cancelled.", workspace="measure")
-            return True
-        return False
-
-    def finish_move(self, target):
-        """Save a move to the face deliberately indicated in the view."""
-        if self.pending is None:
-            return False
-        if target == self.pending.origin.face_id:
-            return True
-        pending, self.pending = self.pending, None
-        self._move_to(target, pending)
-        return True
-
-    def _move_to(self, target, move):
-        selection, version = move.origin, move.version
+    def _move_to(self, target, selection, version):
         origin = selection.face_id
         root = self.window.project_state.view.root
         face = self.page.objects.face(origin)

@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.gui.measure.scene import SceneItem, SceneItemKind
+from cloudet.gui.common.object_dialogs import face_options
 from register_testbed import basic_project, open_window
 from window_actions import visible_scans, wait_for_result
 
@@ -74,7 +74,7 @@ def test_pick_remembers_the_selected_identity(qtbot, colliding_face_names):
 
 
 @pytest.mark.parametrize("face_id,other_id", [("rail_end", "loose_end"), ("loose_end", "rail_end")])
-def test_move_uses_the_selected_face_id(qtbot, colliding_face_names, monkeypatch, face_id, other_id):
+def test_move_uses_chosen_face_id(qtbot, colliding_face_names, monkeypatch, face_id, other_id):
     project = colliding_face_names
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
@@ -83,8 +83,14 @@ def test_move_uses_the_selected_face_id(qtbot, colliding_face_names, monkeypatch
                         and measure.catalogue.objects.worker is None)
         measure.browser.tree.setCurrentItem(measure.browser.items["photogrammetry", "top"])
 
+        def choose(dialog):
+            options = face_options(pair for pair in measure.objects.faces() if pair[1].id != "top")
+            label = next(option.label for option in options if option.identity == face_id)
+            dialog.setTextValue(label)
+            return dialog.DialogCode.Accepted
+
+        monkeypatch.setattr(window.dialogs, "run", choose)
         measure.browser.move.click()
-        measure.choose_scene_item(SceneItem(SceneItemKind.FACE, face_id))
         wait_for_result(qtbot, lambda: load_objects(project).face(face_id).photo == ("P1", "P2", "P3"))
         assert load_objects(project).face(other_id).photo == ()
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)

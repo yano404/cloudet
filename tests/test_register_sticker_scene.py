@@ -138,6 +138,20 @@ def test_selecting_the_photo_row_only_focuses_its_pair(face_view):
     assert not any(target.key.kind is ObjectTargetKind.STICKER for target in window.placed_view.content.targets)
 
 
+def test_escape_cancels_pair_first(qtbot, face_view):
+    window, browser = face_view
+    plotter = window.view3d.plotter
+    click(window, ObjectTargetKind.PHOTO, "P1")
+    wait_for_result(qtbot, lambda: browser.scene_actions.pair_photo == "P1")
+
+    QTest.keyClick(plotter, Qt.Key_Escape)
+    wait_for_result(qtbot, lambda: browser.scene_actions.pair_photo is None)
+    assert browser.scene_actions.photos == {"P1"}
+
+    QTest.keyClick(plotter, Qt.Key_Escape)
+    wait_for_result(qtbot, lambda: not browser.scene_actions.photos)
+
+
 def test_cancelling_a_distant_pair_keeps_the_matches(qtbot, face_view, pairing_project, monkeypatch):
     window, _ = face_view
     original = load_matches(pairing_project)

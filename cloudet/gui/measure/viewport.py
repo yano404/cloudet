@@ -80,16 +80,12 @@ class MeasureViewport:
         """Dispatch a click to the action named by the clicked mark."""
         identity = item.identity
         if item.kind is SceneItemKind.FACE:
-            if self.page.edits.finish_move(identity):
-                return
             current = self.page.selected_face
             self.page.browser.choose_face(identity)
             if current == identity:
                 self.page.assembly.choose_face(identity)
         elif item.kind is SceneItemKind.PHOTO:
             face = self.page.objects.face_of_photo(identity)
-            if self.page.edits.finish_move(face.id):
-                return
             self.photos = selected_marks(self.photos, (identity,), modifiers)
             if not modifiers & Qt.ShiftModifier:
                 self.page.browser.choose_face(face.id)
@@ -110,8 +106,6 @@ class MeasureViewport:
 
     def escape(self):
         """Cancel a pending operation before clearing the selected geometry."""
-        if self.page.edits.cancel_move():
-            return
         if self.page.assembly.draft is not None:
             self.page.assembly.cancel()
             return
