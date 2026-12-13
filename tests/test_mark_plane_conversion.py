@@ -20,7 +20,7 @@ from cloudet.data.mark_planes.availability import old_mark_work
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
 from cloudet.data.project_updates import recover_project_update
 from cloudet.data.scans import Scan, ScanSet, save_scans
-from cloudet.register.object_inputs_view import mark_planes
+from cloudet.surfaces.mark_surfaces import mark_planes
 from survey_testbed import fixed_adjustment, picked_project
 
 

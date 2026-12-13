@@ -14,7 +14,8 @@ from cloudet.data.schema import plane_from_json
 from cloudet.gui.common.depth_candidates import DepthCandidates
 from cloudet.gui.common.errors import UserError
 from cloudet.mark.plane_fitting import fit_plane, separate_planes
-from cloudet.mark.plane_picking import DepthLayer, pick_depth_layers, pick_mark_plane
+from cloudet.core.depth_pick import DepthLayer, pick_depth_layers
+from cloudet.mark.plane_picking import pick_mark_plane
 
 
 @contextmanager

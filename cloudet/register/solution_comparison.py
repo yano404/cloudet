@@ -15,7 +15,7 @@ from cloudet.data.registration_files import registration_provenance
 from cloudet.data.solutions import SavedSolution, load_solutions
 from cloudet.register.observation_prediction import ObservationPrediction
 from cloudet.register.solution_align import aligned_moves
-from cloudet.register.solution_store import solution_doc
+from cloudet.data.solution_catalogue import solution_doc
 
 
 KIND_WORDS = {"use_cones": "cones", "use_stickers": "stickers", "use_edges": "ICP overlaps",

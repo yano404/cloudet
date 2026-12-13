@@ -19,7 +19,7 @@ __all__ = [
 ]
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.register.face_links import sticker_faces
+from cloudet.surfaces.face_links import sticker_faces
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 from cloudet.data.files import FileVersion, project_reader
 from cloudet.data.mark_planes.paths import parse_name, planes_dir
@@ -34,11 +34,12 @@ from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_transforms, transforms_path
 from cloudet.data.scans import load_scans, scans_path
 from cloudet.data.settings import load_settings
-from cloudet.register.assign import assign_mark_planes, mark_links
-from cloudet.register.mark_guides import read_mark_guides
+from cloudet.data.mark_assignment import assign_mark_planes, mark_links
+from cloudet.surfaces.mark_guides import read_mark_guides
 from cloudet.register.match_layout import MatchLayout, match_layout
-from cloudet.register.object_inputs_view import photogrammetry_similarity, read_mark_surfaces
-from cloudet.register.plane_levels import level_proposals
+from cloudet.register.object_report_inputs import photogrammetry_similarity
+from cloudet.surfaces.mark_surfaces import read_mark_surfaces
+from cloudet.surfaces.level_proposals import level_proposals
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
 

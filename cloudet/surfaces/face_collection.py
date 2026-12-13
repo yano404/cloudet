@@ -8,10 +8,10 @@ from numpy.typing import ArrayLike
 
 from cloudet.data.constants import REVIEW_BAND_MM, SAME_PLANE_DEG, SAME_PLANE_MM
 from cloudet.core.picking import PickParams
-from cloudet.register.constants import GAP_CUBE_MM, GAP_SCREEN_MIN
-from cloudet.register.face_consensus import CommonFace
-from cloudet.register.face_crops import prepare_pick_slab
-from cloudet.register.face_sampling import (
+from cloudet.surfaces.constants import GAP_CUBE_MM, GAP_SCREEN_MIN
+from cloudet.surfaces.face_consensus import CommonFace
+from cloudet.surfaces.face_crops import prepare_pick_slab
+from cloudet.surfaces.face_sampling import (
     OverlapFaceSamples, RegionRefused, pick_face, region_in_face_frame, scan_region, seen_count,
 )
 

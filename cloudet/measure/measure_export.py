@@ -15,7 +15,7 @@ from cloudet.measure.frame import is_aligned_id
 from cloudet.measure.measure_records import load_active_survey, read_recorded_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.ops import RECIPE_OPERAND_KEYS
-from cloudet.register.solution_store import solution_label, solution_names
+from cloudet.data.solution_catalogue import solution_label, solution_names
 
 
 ONE_SCAN_LIMIT_UM = 100.  # Maximum uncertainty of a distance measured within one scan.

@@ -42,8 +42,8 @@ def test_apply_reports_each_changed_value(monkeypatch, tmp_path):
 
     import cloudet.gui.register.observation_rows as observations
     import cloudet.gui.register.overlap_rows as overlaps
-    import cloudet.register.plane_levels as levels
-    import cloudet.register.object_inputs_view as project
+    import cloudet.surfaces.level_proposals as levels
+    import cloudet.surfaces.mark_surfaces as project
     from cloudet.data import object_storage
     from cloudet.data import photo_matches
     from cloudet.register import photo_matching as photo
@@ -101,7 +101,7 @@ def test_spread_change_refreshes_review(qtbot, window, qapp):
     import numpy as np
 
     from cloudet.data.settings import load_settings
-    from cloudet.register.face_sampling import OverlapFaceSamples
+    from cloudet.surfaces.face_sampling import OverlapFaceSamples
     from cloudet.register.overlap_faces import FacesFound, OverlapFace
     from cloudet.register.overlap_review import OverlapLook
 

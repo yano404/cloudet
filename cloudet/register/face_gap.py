@@ -11,11 +11,11 @@ import numpy as np
 
 from cloudet.data.pose_files import PoseSnapshot, project_pose
 from cloudet.data.settings import load_settings
-from cloudet.register.constants import GAP_MAX_CUBE_MM as MAX_CUBE_MM
-from cloudet.register.face_collection import FaceSeed, RegionOptions, WORKERS, collect_face_regions, time_call
+from cloudet.surfaces.constants import GAP_MAX_CUBE_MM as MAX_CUBE_MM
+from cloudet.surfaces.face_collection import FaceSeed, RegionOptions, WORKERS, collect_face_regions, time_call
 from cloudet.register.face_comparison import Gap, compare_scans
-from cloudet.register.face_crops import CropCache
-from cloudet.register.face_sampling import OverlapFaceSamples, band_points
+from cloudet.surfaces.face_crops import CropCache
+from cloudet.surfaces.face_sampling import OverlapFaceSamples, band_points
 
 
 @dataclass(frozen=True)

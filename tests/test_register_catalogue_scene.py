@@ -16,7 +16,7 @@ from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import transforms_path
-from cloudet.register.object_edits import edit_objects
+from cloudet.surfaces.catalogue_edits import edit_objects
 from register_testbed import objects_root, open_window, root
 from support import save_plane
 from window_actions import drag, screen_point, tab, wait_for_result

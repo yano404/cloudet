@@ -5,7 +5,7 @@ import numpy as np
 from cloudet.data.object_faces import Face, Obj
 from cloudet.data.objects import Objects
 from cloudet.data.rules import RuleValues
-from cloudet.register.plane_levels import level_proposals
+from cloudet.surfaces.level_proposals import level_proposals
 
 
 def square_points(name0: str, centre, u, v, n=4, size=200.0):

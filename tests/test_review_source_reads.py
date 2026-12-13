@@ -10,7 +10,7 @@ from cloudet.core.se3 import so3_exp
 from cloudet.data.block_cache import build_blocks, has_source_blocks
 from cloudet.data.formats import cache_document, load_cache
 from cloudet.data.scans import Scan, ScanSet, save_scans
-from cloudet.register.face_crops import CropCache, read_crop, read_slab
+from cloudet.surfaces.face_crops import CropCache, read_crop, read_slab
 from cloudet.register.overlap_review import OverlapLook, review_start_message
 
 

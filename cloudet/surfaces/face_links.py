@@ -10,8 +10,8 @@ from cloudet.data.photo_matches import load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.records import edit_timestamp
 from cloudet.data.settings import load_settings
-from cloudet.register.assign import assign_mark_planes, mark_links
-from cloudet.register.object_inputs_view import read_mark_surfaces
+from cloudet.data.mark_assignment import assign_mark_planes, mark_links
+from cloudet.surfaces.mark_surfaces import read_mark_surfaces
 
 
 def sticker_faces(objects, marks, links, pairs):

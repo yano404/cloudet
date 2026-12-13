@@ -17,7 +17,8 @@ from cloudet.data.settings import load_settings
 from cloudet.data.solutions import load_solutions
 from cloudet.register import overlap_review
 from cloudet.register.results import adjust_project
-from cloudet.register.solution_store import keep_solution, measure_solution, solution_names
+from cloudet.register.solution_commands import keep_solution
+from cloudet.data.solution_catalogue import measure_solution, solution_names
 from register_testbed import adjusted_template, objects_root, objects_window, open_window, overlap_root, overlap_window, register, root
 from test_mark_behavior import tree_row
 from window_actions import button, drag, headers, tab, table_rows

@@ -157,4 +157,5 @@ def _save_approval(root, target, expected_objects_version):
 
 def _restore_choice(undo, root):
     result = undo(root)
-    return RestoredCatalogue(result.objects, result.requires_fit, result.face_to_select)
+    refit = partial(refit_after_edit, root) if result.requires_fit else None
+    return RestoredCatalogue(result.objects, refit, result.face_to_select)

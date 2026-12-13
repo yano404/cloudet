@@ -4,9 +4,9 @@ from functools import partial
 
 from cloudet.data.files import project_writer
 from cloudet.data.settings import load_settings
-from cloudet.register import object_edits
+from cloudet.surfaces import catalogue_edits
 from cloudet.register.matching import rematch_project
-from cloudet.register.object_undo import reversible_object_edit
+from cloudet.data.object_undo import reversible_object_edit
 from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
@@ -24,7 +24,7 @@ class ObjectActions:
 
         root = self.window.project_state.view.root
         try:
-            command = partial(object_edits.edit_objects, root, op, target, value)
+            command = partial(catalogue_edits.edit_objects, root, op, target, value)
             objects, undo = reversible_object_edit(root, command)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e

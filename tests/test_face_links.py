@@ -5,8 +5,8 @@ import pytest
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.register.assign import MarkPlane
-from cloudet.register.face_links import FaceLinks
+from cloudet.data.mark_assignment import MarkPlane
+from cloudet.surfaces.face_links import FaceLinks
 
 
 @pytest.fixture

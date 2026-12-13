@@ -19,13 +19,12 @@ from cloudet.data.constants import (
     REVIEW_SUSPECT_MAD_UM,
     SAME_PLANE_DEG,
     SAME_PLANE_MM,
-    STEP_GAP_MM,
     STEP_LINE_MM,
     STEP_PARALLEL_DEG,
-    STEP_PLANE_MM,
     STRONG_P,
     SUSPECT_P,
 )
+from cloudet.core.constants import STEP_GAP_MM, STEP_PLANE_MM
 
 
 @dataclass(frozen=True)

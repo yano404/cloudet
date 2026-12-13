@@ -8,8 +8,8 @@ from cloudet.data.face_decisions import FaceExclusion
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.objects import Objects
-from cloudet.register.object_edits import edit_objects
-from cloudet.register.object_undo import reversible_object_edit
+from cloudet.surfaces.catalogue_edits import edit_objects
+from cloudet.data.object_undo import reversible_object_edit
 
 
 @pytest.fixture

@@ -11,9 +11,9 @@ from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.mark_assignment import face_title, mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, choose_object_destination, confirm_delete_face
 from cloudet.core.text import counted
-from cloudet.register.object_edits import edit_objects
+from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.register.object_tree import require_browser_inputs
-from cloudet.register.object_undo import reversible_object_edit
+from cloudet.data.object_undo import reversible_object_edit
 from cloudet.register.photo_inclusion import exclude_points_and_pairs
 
 

@@ -19,7 +19,8 @@ from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solutions import load_solutions
 from cloudet.gui.register.solutions import INPUTS_MARK, NAME
 from cloudet.register.results import adjust_project, adjustment_with_inputs
-from cloudet.register.solution_store import keep_solution, measure_solution, solution_names
+from cloudet.register.solution_commands import keep_solution
+from cloudet.data.solution_catalogue import measure_solution, solution_names
 
 from window_actions import wait_for_result
 from adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls

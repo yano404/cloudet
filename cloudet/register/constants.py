@@ -1,8 +1,5 @@
 """Defaults and limits used by this package."""
 
-# Half-width of the region displayed around a Registration marker (mm).
-FOCUS_HALF_MM = 80.0
-
 # Maximum angle between planes in an overlap cell (degrees).
 OVERLAP_FACE_DEG = 10.0
 
@@ -33,46 +30,8 @@ OVERLAP_MIN_CELL_POINTS = 10
 # Minimum fraction of overlap points for naming a face.
 OVERLAP_MIN_SHARE = 0.02
 
-# Side length of the bins used to compare a face (mm).
-GAP_BIN_MM = 5.0
-
-# Maximum deviation from the reference face normal (degrees).
-GAP_MAX_ANGLE_DEG = 10.0
-
-# Minimum points for a gap bin median.
-GAP_MIN_POINTS = 10
-
-# Default side length of a crop around a face pick (mm).
-GAP_CUBE_MM = 1500.0
-
-# Maximum side length of an expanded crop (mm).
-GAP_MAX_CUBE_MM = 3000.0
-
-# Maximum points held in face gap crops.
-MAX_CACHED_POINTS = 60_000_000
-
-# Maximum reusable points held from block caches.
-MAX_BLOCK_CROP_POINTS = 25_000_000
-# Maximum source vertices processed by one crop filter.
-CROP_CHUNK_POINTS = 4_000_000
-
-# Distance from the crop edge that triggers a range warning (mm).
-GAP_EDGE_MM = 10.0
-
 # Special warning for a gap measured over fewer bins.
 FEW_BINS = 20
-
-# Largest grid allocated by the dense normal filter (cells).
-DENSE_NORMAL_MAX_CELLS = 40_000_000
-
-# Voxel side length used to estimate local normals for a plane (mm).
-PLANE_NORMAL_CELL_MM = 10.0
-
-# Minimum local points for estimating the normal of a plane.
-PLANE_NORMAL_MIN_POINTS = 20
-
-# Maximum residual when estimating local plane normals (mm).
-PLANE_NORMAL_RMS_MM = 0.3
 
 # Voxel side length used when estimating cylinder surface normals (mm).
 CYLINDER_NORMAL_CELL_MM = 10.0
@@ -91,18 +50,6 @@ CYLINDER_REVIEW_MARGIN_MM = 10.0
 
 # Extra side length for the cylinder crop (mm).
 CYLINDER_CROP_PADDING_MM = 100.0
-
-# Minimum display points for considering a face visible.
-GAP_SCREEN_MIN = 20
-
-# Padding around a face when counting display points (mm).
-GAP_SCREEN_MARGIN_MM = 10.0
-
-# Distance from the seed plane for reading a second scan's pick (mm).
-PICK_SLAB_MM = 10.0
-
-# Minimum points for including a scan's plane in the mean.
-MEAN_PLANE_MIN_POINTS = 200
 
 # Minimum fraction of shared matches for a competing match to count as symmetric.
 SYMMETRY_SHARE = 0.8

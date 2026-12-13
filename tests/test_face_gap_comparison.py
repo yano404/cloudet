@@ -5,7 +5,7 @@ import pytest
 from cloudet.core.picking import PickParams
 from cloudet.register.face_descriptions import words
 from cloudet.register.face_plot import legend_entries, legend_rows
-from cloudet.register.face_sampling import pick_face
+from cloudet.surfaces.face_sampling import pick_face
 from cloudet.register.face_sections import face_gap_section
 from face_gap_testbed import DOWN, NORTH, compare_to_reference, compare_two_scans, sample_plane, scene
 
@@ -194,8 +194,8 @@ def test_dense_matches_sorted_sums():
     The dense grid sums are the sorted ones.
     """
     from cloudet.core.surface_sections import bin_medians_dense
-    from cloudet.register.face_sampling import local_normals_ok_dense
-    from cloudet.register.face_sampling import local_normals_exact as _local_normals_ok
+    from cloudet.surfaces.face_sampling import local_normals_ok_dense
+    from cloudet.surfaces.face_sampling import local_normals_exact as _local_normals_ok
 
     rng = np.random.default_rng(34)
     flat = sample_plane(rng, 200_000, size=400.0)

@@ -18,7 +18,7 @@ from cloudet.measure.face_scope import face_point_digest, restricted_face
 from cloudet.measure.face_source_points import source_vertex_numbers
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.register.object_source_edits import append_scan_source
+from cloudet.data.object_source_edits import append_scan_source
 
 
 class InspectionChange(Enum):

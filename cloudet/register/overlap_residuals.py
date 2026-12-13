@@ -31,7 +31,7 @@ class FaceD:
     the face's normal as found (a cylinder: + outside) — the source's side, as the Review's d of the source."""
 
     def __init__(self, src, tgt, icp, found, k_all):
-        from cloudet.register.overlap_analysis import voxel_key
+        from cloudet.core.local_planes import voxel_key
 
         f = found.faces[k_all]
         on = found.points[found.labels == k_all]

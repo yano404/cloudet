@@ -10,10 +10,13 @@ from pyvista import Arrow as ArrowMesh
 from pyvista import Color, Line, line_segments_from_points, lines_from_points
 
 from cloudet.core.se3 import transform_rows
-from cloudet.register.constants import FOCUS_HALF_MM
 
 from .foreground import Foreground
 from .scene_content import CameraFit, SceneContent, ScreenLabels
+
+# Half-width of the region displayed around a Registration marker (mm).
+FOCUS_HALF_MM = 80.0
+
 
 SECTION_COLOURS = ("#111111", "#7c3aed")  # Registered u and v section lines.
 

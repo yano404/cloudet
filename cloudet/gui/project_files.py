@@ -23,7 +23,8 @@ from cloudet.data.solutions import load_solutions
 from cloudet.register.loo import load_leave_one_out
 from cloudet.register.overlaps import read_index
 from cloudet.register.results import recover_registration_on_open
-from cloudet.register.solution_store import keep_solution, solution_doc, solution_for_registration, solution_label, solution_names
+from cloudet.register.solution_commands import keep_solution
+from cloudet.data.solution_catalogue import solution_doc, solution_for_registration, solution_label, solution_names
 from cloudet.register.tables import with_exact
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError

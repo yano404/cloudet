@@ -16,8 +16,8 @@ from cloudet.data.settings import load_settings
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.core.calculation_errors import SurfaceExtractionRefused
 from cloudet.core.plane_outline import outline
-from cloudet.register.assign import mark_links
-from cloudet.register.mark_guides import MAX_OUTLINE_SAMPLES
+from cloudet.data.mark_assignment import mark_links
+from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.measure.face_point_claims import FacePointClaims
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS

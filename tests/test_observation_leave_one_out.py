@@ -327,7 +327,7 @@ def test_exact_check_rotates_photo_point(tmp_path):
 
 def test_exhausted_vce_cannot_enter_measure(tmp_path):
     """Exhausting vce keeps the solution out of measure."""
-    from cloudet.register.solution_store import use_in_measure
+    from cloudet.register.solution_commands import use_in_measure
 
     root = saved_reference_project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
     active_id = load_registration(root)["adjustment_id"]
@@ -342,7 +342,8 @@ def test_exhausted_vce_cannot_enter_measure(tmp_path):
 def test_same_pairs_keep_adjustment_current(tmp_path):
     """Matching the same points keeps the adjustment current."""
     from cloudet.register.photo_matching import match_project
-    from cloudet.register.solution_store import keep_solution, solution_stale
+    from cloudet.register.solution_commands import keep_solution
+    from cloudet.data.solution_catalogue import solution_stale
 
     root = saved_reference_project(tmp_path)
     adjust_project(root, HELD)
@@ -358,7 +359,8 @@ def test_same_pairs_keep_adjustment_current(tmp_path):
 def test_restoring_use_restores_inputs(tmp_path):
     """Restoring an observations use restores the adjustments inputs."""
     from cloudet.data.markers import load_markers
-    from cloudet.register.solution_store import keep_solution, solution_stale
+    from cloudet.register.solution_commands import keep_solution
+    from cloudet.data.solution_catalogue import solution_stale
     from cloudet.register.use_switch import set_use
 
     root = saved_reference_project(tmp_path)

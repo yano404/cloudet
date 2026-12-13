@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.register.assign import MarkPlane
+from cloudet.data.mark_assignment import MarkPlane
 from cloudet.measure.pick_routing import PickInfo, add_pick, route_pick
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
@@ -187,7 +187,7 @@ def test_old_solutions_load_in_place(tmp_path):
     record = b'{"version": 1, "id": "r0001", "created": "2026-12-01T00:00:00+00:00", "inputs": {}}'
     old.write_bytes(record)
     names.write_text('{"names": {"r0001": "base"}}')
-    from cloudet.register.solution_store import solution_names
+    from cloudet.data.solution_catalogue import solution_names
 
     assert [r.id for r in load_solutions(tmp_path)] == ["r0001"]
     assert solution_names(tmp_path) == {"r0001": "base"}

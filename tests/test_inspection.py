@@ -162,7 +162,7 @@ def test_pick_adds_vertices_after_split(fitted_project):
     """Pick after a split adds vertices to the fit."""
     from cloudet.data.object_faces import Source
     from cloudet.data.object_storage import save_objects
-    from cloudet.register.object_source_edits import append_scan_source
+    from cloudet.data.object_source_edits import append_scan_source
 
     root = fitted_project
     extra = np.arange(2497, 2500)

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import NamedTuple
 import numpy as np
 from cloudet.core.plyio import read_ply_xyz_in_box
-from cloudet.register.constants import (
+from cloudet.surfaces.constants import (
     CROP_CHUNK_POINTS,
     GAP_CUBE_MM as CUBE_MM,
     MAX_BLOCK_CROP_POINTS,

@@ -13,11 +13,12 @@ ROOT = Path(__file__).resolve().parents[1] / "cloudet"
 ALLOWED = {
     "core": {"core"},
     "data": {"core", "data"},
-    "mark": {"core", "data", "mark"},
-    "register": {"core", "data", "mark", "register"},
-    "measure": {"core", "data", "mark", "register", "measure"},
+    "surfaces": {"core", "data", "surfaces"},
+    "mark": {"core", "data", "surfaces", "mark"},
+    "register": {"core", "data", "surfaces", "mark", "register"},
+    "measure": {"core", "data", "surfaces", "measure"},
     "migrate": {"core", "data", "migrate"},
-    "gui": {"core", "data", "mark", "register", "measure", "migrate", "gui"},
+    "gui": {"core", "data", "mark", "register", "measure", "migrate", "surfaces", "gui"},
 }
 GUI = ("PySide6", "pyvistaqt", "pyqtgraph", "shiboken6")
 
@@ -62,6 +63,8 @@ def test_workspaces_share_common_widgets():
         for path in python_sources(ROOT / "gui" / source):
             for module in _imports(path):
                 parts = module.split(".")
+                if source == "common" and parts[0] == "cloudet" and parts[1] in workspaces:
+                    problems.append(f"{path.relative_to(ROOT)}: {module}")
                 if parts[:2] == ["cloudet", "gui"] and len(parts) > 2 and parts[2] in workspaces - {source}:
                     problems.append(f"{path.relative_to(ROOT)}: {module}")
     assert not problems

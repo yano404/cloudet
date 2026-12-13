@@ -24,3 +24,9 @@ MICRORADIANS_PER_MILLIRADIAN = 1_000
 MICRORADIANS_PER_DEGREE = radians(1) * MICRORADIANS_PER_RADIAN
 
 MAX_SURFACE_MAP_BINS = 1024  # Maximum dense display cells along one surface axis.
+
+# Minimum gap between proposed levels (mm).
+STEP_GAP_MM = 3.0
+
+# Maximum thickness of one level (mm).
+STEP_PLANE_MM = 1.0

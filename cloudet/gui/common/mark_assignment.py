@@ -2,7 +2,7 @@
 
 from functools import partial
 
-from cloudet.register.mark_guides import MarkGuideChange
+from cloudet.surfaces.mark_guides import MarkGuideChange
 
 
 class MarkPlaneRequests:

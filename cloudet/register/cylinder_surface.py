@@ -6,7 +6,7 @@ import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.constants import REVIEW_BAND_MM
 from cloudet.data.scans import scan_cloud_path
-from cloudet.register import face_crops
+from cloudet.surfaces import face_crops
 from cloudet.register.constants import (
     CYLINDER_CROP_PADDING_MM,
     CYLINDER_NORMAL_CELL_MM,
@@ -14,13 +14,11 @@ from cloudet.register.constants import (
     CYLINDER_NORMAL_RMS_MM,
     CYLINDER_NORMAL_TOLERANCE_DEG,
     CYLINDER_REVIEW_MARGIN_MM,
-    GAP_BIN_MM,
-    GAP_CUBE_MM,
-    GAP_MIN_POINTS,
 )
+from cloudet.surfaces.constants import GAP_BIN_MM, GAP_CUBE_MM, GAP_MIN_POINTS
 from cloudet.register.face_comparison import compare_scans
-from cloudet.register.face_sampling import OverlapFaceSamples
-from cloudet.register.overlap_analysis import voxel_key
+from cloudet.surfaces.face_sampling import OverlapFaceSamples
+from cloudet.core.local_planes import voxel_key
 from cloudet.register.overlap_faces import cell_planes
 
 

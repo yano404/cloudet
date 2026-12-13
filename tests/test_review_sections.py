@@ -247,7 +247,8 @@ def test_review_falls_back_to_point_file(overlap_window, tmp_path, qtbot, monkey
 
 def test_close_skips_late_point_read(overlap_window, tmp_path, qtbot, monkeypatch):
     """Closing during block preparation skips the point file read."""
-    from cloudet.register import face_crops, review_blocks
+    from cloudet.register import review_blocks
+    from cloudet.surfaces import face_crops
 
     window = overlap_window
     _without_blocks(window.project_state.view.root, tmp_path / "previous-blocks")

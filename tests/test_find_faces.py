@@ -18,10 +18,10 @@ from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.survey_workflow import refit_after_switch
-from cloudet.register.solution_store import use_in_measure
-from cloudet.register.assign import mark_links
+from cloudet.register.solution_commands import use_in_measure
+from cloudet.data.mark_assignment import mark_links
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
-from cloudet.register.assign import MarkPlane
+from cloudet.data.mark_assignment import MarkPlane
 from survey_testbed import photogrammetry_search_project
 
 

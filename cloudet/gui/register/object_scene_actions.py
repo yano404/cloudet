@@ -15,8 +15,8 @@ from cloudet.gui.register.object_scene import (
 from cloudet.gui.register.object_scene_edits import ObjectSceneEdits
 from cloudet.gui.register.sticker_pair_edits import StickerPairEdits
 from cloudet.gui.register.sticker_pair_scene import pair_scene, pair_view_bounds
-from cloudet.register.constants import FOCUS_HALF_MM
-from cloudet.register.object_edits import photo_owners
+from cloudet.gui.common.scene import FOCUS_HALF_MM
+from cloudet.data.object_edits import photo_owners
 
 
 class ObjectSceneActions:

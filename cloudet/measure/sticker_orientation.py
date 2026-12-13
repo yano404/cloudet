@@ -5,7 +5,7 @@ import re
 import numpy as np
 
 from cloudet.core.se3 import rotate_vector
-from cloudet.register.plane_levels import height_reference_plane
+from cloudet.core.plane_levels import height_reference_plane
 
 
 STICKER_RE = re.compile(r"^(?P<head>[A-Za-z]+\d*[A-Za-z]+?)(?P<num>\d+)$")

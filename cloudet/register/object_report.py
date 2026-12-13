@@ -1,4 +1,4 @@
-"""The text ``cloudet objects`` prints for a :class:`~cloudet.register.object_inputs_view.ObjectReportInputs`."""
+"""The text ``cloudet objects`` prints for a :class:`~cloudet.register.object_report_inputs.ObjectReportInputs`."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import numpy as np
 
 if TYPE_CHECKING:
     # Load the record readers only when an object report is requested.
-    from cloudet.register.object_inputs_view import ObjectReportInputs
+    from cloudet.register.object_report_inputs import ObjectReportInputs
 
 
 def _source_text(source) -> str:

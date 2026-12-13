@@ -7,7 +7,7 @@ from cloudet.data.formats import TRANSFORMS
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.records import read_record
 from cloudet.data.registration_files import transforms_path
-from cloudet.register.solution_store import solution_names
+from cloudet.data.solution_catalogue import solution_names
 
 
 @dataclass(frozen=True)

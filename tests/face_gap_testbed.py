@@ -8,7 +8,7 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.core.picking import PickParams
 from cloudet.data import pose_files
 from cloudet.register.face_comparison import compare_scans
-from cloudet.register.face_sampling import band_points, pick_face
+from cloudet.surfaces.face_sampling import band_points, pick_face
 
 
 DOWN = np.array([0.0, 0.0, -1.0])  # a camera above, looking down
@@ -60,7 +60,7 @@ def write_placed_clouds(tmp_path, monkeypatch, clouds: dict):
 
     for k, v in clouds.items():
         write_ply_xyz(tmp_path / f"{k}.ply", v)
-    from cloudet.register import face_crops
+    from cloudet.surfaces import face_crops
 
     monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     ids = {k: 6 * i for i, k in enumerate(clouds)}

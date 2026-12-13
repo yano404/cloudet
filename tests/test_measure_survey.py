@@ -69,7 +69,7 @@ def test_an_old_pick_needs_to_be_made_again(tmp_path):
 @pytest.mark.parametrize("has_values", [False, True])
 def test_empty_object_keeps_fit_current(tmp_path, has_values):
     """An empty object keeps the saved fit current."""
-    from cloudet.register.object_edits import edit_objects
+    from cloudet.surfaces.catalogue_edits import edit_objects
 
     picked_project(tmp_path)
     saved = run_survey(tmp_path).saved
@@ -379,7 +379,7 @@ def test_refit_reuses_selected_recipe(linked_recipe):
     """Refitting a survey uses its selected recipe."""
     from cloudet.measure.measure_records import load_active_survey
     from cloudet.measure.survey_workflow import refit_stale
-    from cloudet.register.object_edits import edit_objects
+    from cloudet.surfaces.catalogue_edits import edit_objects
 
     project, selected, _ = linked_recipe
     run_survey(project, recipe_path=selected)

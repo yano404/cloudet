@@ -19,7 +19,7 @@ from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.mark.duplicate_stickers import DUPLICATE_COLOUR
 from cloudet.mark.sticker_measurements import measure_marker_point
 from cloudet.mark.sticker_table import sticker_table
-from cloudet.register.mark_guides import read_mark_guides
+from cloudet.surfaces.mark_guides import read_mark_guides
 from register_testbed import open_window
 from mark_face_testbed import sticker_face
 from sticker_testbed import sticker_circle

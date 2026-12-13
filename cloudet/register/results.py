@@ -98,7 +98,7 @@ def adjust_project(
             if not out.adjustment.converged:
                 # Keep the result for diagnosis without replacing Measure's adjustment.
                 # Load recovery and saved solution operations on the paths that manage their records.
-                from cloudet.register.solution_store import keep_solution
+                from cloudet.register.solution_commands import keep_solution
 
                 solution, _ = keep_solution(root, out, out.snapshot.versions())
                 out.saved_solution_id = solution.id

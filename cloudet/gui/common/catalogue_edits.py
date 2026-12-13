@@ -1,10 +1,9 @@
 """Coordinate saved catalogue edits with the workspace that displays them."""
 
 from dataclasses import dataclass
-from functools import partial
+from typing import Callable
 
 from cloudet.gui.common.edit_history import UndoRecord
-from cloudet.measure.survey_workflow import refit_after_edit
 
 
 @dataclass(frozen=True)
@@ -12,7 +11,7 @@ class RestoredCatalogue:
     """The catalogue adopted after Undo and the face to show, if any."""
 
     objects: object
-    refit: bool = False
+    refit: Callable | None = None
     face: str | None = None
 
 
@@ -27,7 +26,7 @@ class CatalogueEdits:
         """Register the active workspace's handlers for a restored catalogue."""
         self.listeners[workspace] = restore, fitted, reload_fit
 
-    def remember(self, label, root, undo, *, refit=False):
+    def remember(self, label, root, undo, *, refit=None):
         """Register a saved object or face edit."""
         if undo is not None:
             self.remember_choice(label, root, lambda project: RestoredCatalogue(undo(project), refit))
@@ -36,17 +35,17 @@ class CatalogueEdits:
         """Register a saved choice and its scoped inverse."""
         scope = None if face is None else ("inspection", face)
         self.window.edit_history.record(UndoRecord(
-            label, root, restore, partial(self._publish, root), scope=scope, kind=kind, background=True,
+            label, root, restore, self._publish, scope=scope, kind=kind, background=True,
         ))
 
-    def _publish(self, root, result, workspace):
+    def _publish(self, result, workspace):
         restore, fitted, reload_fit = self.listeners.get(workspace, (None, None, None))
         message = "Catalogue edit undone."
         if restore is not None:
             restore(result, message)
         if result.refit:
             try:
-                record = yield partial(refit_after_edit, root)
+                record = yield result.refit
             except (OSError, ValueError) as error:
                 message += f" Measure could not finish: {error}"
             else:

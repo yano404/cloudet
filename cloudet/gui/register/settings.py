@@ -16,7 +16,8 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.settings_draft import SettingsForm, SettingsRefresh
 from cloudet.gui.register import observation_rows, overlap_rows
-from cloudet.register import object_inputs_view, overlaps as registration_overlaps, photo_matching, plane_levels
+from cloudet.register import overlaps as registration_overlaps, photo_matching
+from cloudet.surfaces import level_proposals, mark_surfaces
 
 from .photo_exclusions import PhotoExclusions
 
@@ -311,13 +312,13 @@ def _effect_readers(root, scans, doc):
                 for p in matches.used_pairs()} if matches is not None else {}
 
     def planes(reg, rules):
-        return {f.key: f.circle_indices for f in object_inputs_view.mark_planes(root, values=rules)}
+        return {f.key: f.circle_indices for f in mark_surfaces.mark_planes(root, values=rules)}
 
     def splits(reg, rules):
         objects = object_storage.load_objects(root)
         points = photogrammetry.load_photogrammetry(root)
         photo = {p.name: p.xyz for p in points.points} if points is not None else {}
-        return plane_levels.level_proposals(objects, photo, rules) if objects is not None else {}
+        return level_proposals.level_proposals(objects, photo, rules) if objects is not None else {}
 
     def overlaps(reg, rules):
         return {row.pair: row.used_next for row in overlap_rows.overlap_rows(

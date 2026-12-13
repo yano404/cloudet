@@ -7,7 +7,7 @@ import numpy as np
 from scipy.spatial import ConvexHull
 
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.register.face_collection import FaceSeed
+from cloudet.surfaces.face_collection import FaceSeed
 
 
 MIN_PHOTO_POINTS = 3  # A plane and its initial extent need three distinct points.

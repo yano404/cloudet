@@ -51,14 +51,8 @@ PICK_SAME_FACE_MM = 3.0
 # Maximum angle when routing a pick to the same face (mrad).
 PICK_ANGLE_MRAD = 2.0
 
-# Minimum gap between proposed levels (mm).
-STEP_GAP_MM = 3.0
-
 # Maximum angle between parallel levels (degrees).
 STEP_PARALLEL_DEG = 1.0
-
-# Maximum thickness of one level (mm).
-STEP_PLANE_MM = 1.0
 
 # Maximum line spread of a level with undetermined tilt (mm).
 STEP_LINE_MM = 2.0
@@ -95,7 +89,6 @@ FACE_SIGMA_MM = 0.05
 
 # Largest manually assumed positional uncertainty for a measured face, in mm.
 MAX_ASSUMED_FACE_ERROR_MM = 100.0
-
 
 # Minimum discrepancy in position that needs inspection, in millimetres.
 INSPECT_SCAN_OFFSET_MM = 0.1

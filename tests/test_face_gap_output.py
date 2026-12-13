@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from cloudet.register.face_collection import FaceSeed
+from cloudet.surfaces.face_collection import FaceSeed
 from cloudet.register.face_gap import face_gap_project
 from cloudet.core.surface_sections import moving_median, step_line, thin
 from cloudet.register.face_sections import face_gap_section

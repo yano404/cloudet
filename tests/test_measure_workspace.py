@@ -103,7 +103,7 @@ def test_move_uses_chosen_face_id(qtbot, colliding_face_names, monkeypatch, face
 
 def test_round_trip_keeps_source_order(project, qtbot):
     """Sources keep catalogue order after a round trip."""
-    from cloudet.register.object_source_edits import move_scan_sources
+    from cloudet.data.object_source_edits import move_scan_sources
 
     move_scan_sources(project, "top", "side", source_index=0)
     move_scan_sources(project, "side", "top", source_index=0)

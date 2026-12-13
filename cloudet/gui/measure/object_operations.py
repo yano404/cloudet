@@ -12,12 +12,12 @@ from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination,
 from cloudet.gui.measure.catalogue_selection import CatalogueRow
 from cloudet.gui.measure.scene import SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
-from cloudet.register.mark_guides import MarkGuideChange
+from cloudet.surfaces.mark_guides import MarkGuideChange
 from cloudet.measure.inspection_edits import apply_inspection_edit, move_measured_face_points
 from cloudet.measure.survey_workflow import refit_after_edit
-from cloudet.register.object_edits import edit_objects
-from cloudet.register.object_source_edits import move_scan_sources
-from cloudet.register.object_undo import reversible_object_edit
+from cloudet.surfaces.catalogue_edits import edit_objects
+from cloudet.data.object_source_edits import move_scan_sources
+from cloudet.data.object_undo import reversible_object_edit
 
 
 class ObjectOperations:
@@ -241,7 +241,8 @@ class ObjectOperations:
         if undo is None and notices:
             self.window.status(" ".join(dict.fromkeys(notices)), workspace="measure")
             return
-        self.window.catalogue_edits.remember("Face catalogue edit", root, undo, refit=refit)
+        self.window.catalogue_edits.remember("Face catalogue edit", root, undo,
+                                             refit=partial(refit_after_edit, root) if refit else None)
         self.page.apply_objects(objects, refitting=refit)
         if route_to is not None:
             owner, name = route_to

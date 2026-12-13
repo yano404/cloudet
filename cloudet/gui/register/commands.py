@@ -6,11 +6,11 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.gui.common.work_activity import ProgressLabels
 from cloudet.gui.project_state import PendingAdjustment
-from cloudet.mark.sticker_export import pending_export_message
+from cloudet.data.sticker_export_status import pending_export_message
 from cloudet.register import loo, results, solution_comparison
 from cloudet.register.adjustment_inputs import adjusted_kinds_text
 from cloudet.register.check_refits import MAX_CHECK_WORKERS
-from cloudet.register.solution_store import measure_solution, solution_label, solution_names
+from cloudet.data.solution_catalogue import measure_solution, solution_label, solution_names
 
 
 class RegistrationCommands:

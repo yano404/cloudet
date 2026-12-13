@@ -33,7 +33,8 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.tree_updates import (
     current_tree_key, rebuild_tree, restore_selected_rows, select_tree_key,
 )
-from cloudet.register import solution_store
+from cloudet.data import solution_catalogue
+from cloudet.register.solution_commands import use_in_measure
 from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
 from cloudet.register.solution_comparison import left_out_text, uses_text
 
@@ -147,7 +148,7 @@ class SolutionsTab:
         root = self.window.project_state.view.root
         try:
             self.sols = load_solutions(root)
-            self.names = solution_store.solution_names(root)
+            self.names = solution_catalogue.solution_names(root)
         except (OSError, ValueError, KeyError) as e:
             self.window.files.note_read_problem("Solutions", e)
             self.note.setText(f"the solutions cannot be read: {e}")
@@ -155,7 +156,7 @@ class SolutionsTab:
             return
         self.window.files.note_read_problem("Solutions", None)
         self.note.hide()
-        used = solution_store.measure_solution(root, self.sols)
+        used = solution_catalogue.measure_solution(root, self.sols)
         t = self.tree
         current_id = current_tree_key(t)
         chosen = self.chosen()
@@ -196,7 +197,7 @@ class SolutionsTab:
         for sid in ids:
             doc = self.window.files.read_solution(sid, solutions=self.sols)
             if doc is None:
-                it = QTreeWidgetItem(["", solution_store.solution_label(sid, self.names)])
+                it = QTreeWidgetItem(["", solution_catalogue.solution_label(sid, self.names)])
                 it.setData(NAME, INPUTS_MARK, "⚠")
                 it.setToolTip(NAME, "See the file warning in the status bar.")
                 it.setData(0, Qt.UserRole, sid)
@@ -206,7 +207,7 @@ class SolutionsTab:
             if doc.get("converged") is not False:
                 selectable.add(sid)
             sol = next((r for r in self.sols if r.id == sid), None)
-            stale, changed = solution_store.solution_stale(root, sol) if sol is not None else (False, [])
+            stale, changed = solution_catalogue.solution_stale(root, sol) if sol is not None else (False, [])
             stale, changed = self._position_staleness(doc, stale, changed)
             unknown = sol is None or sol.extra.get("inputs_unknown")
             mark = "⚠" if stale else "?" if unknown else ""
@@ -223,7 +224,7 @@ class SolutionsTab:
             ref = doc.get("reference") or {}
             frame = ("photo" if ref.get("kind") == PHOTO_REFERENCE else ref.get("scan") or
                      next((s for s, pose in (doc.get("scans") or {}).items() if pose.get("fixed")), "—"))
-            it = QTreeWidgetItem(["", solution_store.solution_label(sid, self.names), *checks, frame])
+            it = QTreeWidgetItem(["", solution_catalogue.solution_label(sid, self.names), *checks, frame])
             it.setData(0, Qt.UserRole, sid)
             it.setData(NAME, Qt.UserRole, self.names.get(sid, ""))  # the name as saved (an edit refused: back to it)
             it.setData(NAME, INPUTS_MARK, mark)
@@ -276,13 +277,13 @@ class SolutionsTab:
     def card(self, sid) -> None:
         window = self.window
         root = window.project_state.view.root
-        text = f"<b>{escape(solution_store.solution_label(sid, self.names))}</b>"
+        text = f"<b>{escape(solution_catalogue.solution_label(sid, self.names))}</b>"
         doc = window.files.read_solution(sid, solutions=self.sols)
         if doc is None:
             window.register_panes.set_card(text)
             return
         sol = next((r for r in self.sols if r.id == sid), None)
-        stale, changed = solution_store.solution_stale(root, sol) if sol is not None else (False, [])
+        stale, changed = solution_catalogue.solution_stale(root, sol) if sol is not None else (False, [])
         stale, changed = self._position_staleness(doc, stale, changed)
         if stale:
             text += ("<br><span style='color:#b45309'>Inputs changed since this solution was made: "
@@ -318,30 +319,30 @@ class SolutionsTab:
         new = item.text(NAME).strip()
         before = item.data(NAME, Qt.UserRole) or ""
         root = self.window.project_state.view.root
-        if new == before or new == solution_store.solution_label(sid, self.names):
+        if new == before or new == solution_catalogue.solution_label(sid, self.names):
             return
 
         def back():
             self.tree.blockSignals(True)
-            item.setText(NAME, solution_store.solution_label(sid, self.names))
+            item.setText(NAME, solution_catalogue.solution_label(sid, self.names))
             self.tree.blockSignals(False)
 
         if not new:
             back()
             raise UserError("a solution's name cannot be empty (its id is shown when it has none)")
         try:
-            solution_store.check_solution_name(root, new, None if sid == ACTIVE_SOLUTION else sid)
+            solution_catalogue.check_solution_name(root, new, None if sid == ACTIVE_SOLUTION else sid)
             if sid == ACTIVE_SOLUTION:  # named: kept as a solution now
-                sol = solution_store.keep_in_use(root)
+                sol = solution_catalogue.keep_in_use(root)
                 if sol is None:
                     raise ValueError("the solution in use could not be kept")
                 sid = sol.id
-            solution_store.rename_solution(root, sid, new)
+            solution_catalogue.rename_solution(root, sid, new)
         except (OSError, ValueError) as e:
             back()
             raise UserError(f"not renamed: {e}") from e
         finally:  # what is on the disk now, shown (a step that did happen before a failure included)
-            self.names = solution_store.solution_names(root)
+            self.names = solution_catalogue.solution_names(root)
             self.refresh()
             self.window.files.reload_registration()
         self.window.status(f"solution {sid} is called {new}", workspace="register")
@@ -355,8 +356,8 @@ class SolutionsTab:
         root = self.window.project_state.view.root
         if sid == ACTIVE_SOLUTION:
             raise UserError("the solution in use is in use already")
-        now = solution_store.solution_label(self.used, self.names) if self.used is not None else "none"
-        chosen = solution_store.solution_label(sid, self.names)
+        now = solution_catalogue.solution_label(self.used, self.names) if self.used is not None else "none"
+        chosen = solution_catalogue.solution_label(sid, self.names)
         kept = "" if self.used is None else f' "{now}" was kept.'
         title = f'Choosing "{chosen}" for Measure …'
         self.window.status_now(title, workspace="register")
@@ -380,5 +381,5 @@ class SolutionsTab:
 
 def _switch_registration(root, identity, read):
     with project_writer(root):
-        solution_store.use_in_measure(root, identity)
+        use_in_measure(root, identity)
         return read()

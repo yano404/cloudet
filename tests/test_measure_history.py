@@ -13,7 +13,7 @@ from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.measure_records import compare_measure_results, load_active_survey
 from cloudet.measure.survey_workflow import refit_after_switch, run_survey
-from cloudet.register.solution_store import use_in_measure
+from cloudet.register.solution_commands import use_in_measure
 from survey_testbed import fixed_adjustment, opposing_scans_project, picked_project
 
 

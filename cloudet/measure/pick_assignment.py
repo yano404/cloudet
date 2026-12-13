@@ -23,7 +23,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.pick_routing import PickInfo, Routing, add_pick, face_geom, overlaps, route_pick
 from cloudet.measure.survey_solution import identify_adjustment
-from cloudet.register.object_inputs_view import register_planes
+from cloudet.data.mark_planes.catalogue import register_planes
 
 
 SHARED_REGION_FRACTION = 0.5  # Original rows shared with the smaller of two matching regions.

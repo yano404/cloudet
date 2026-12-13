@@ -8,7 +8,7 @@ from cloudet.data.photo_matches import load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.settings import CloudetSettings, load_settings
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
-from cloudet.register.object_inputs_view import MarkSurface, read_mark_surfaces
+from cloudet.surfaces.mark_surfaces import MarkSurface, read_mark_surfaces
 
 
 def placed_photo_points(root, snapshot):

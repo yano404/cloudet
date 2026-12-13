@@ -6,8 +6,9 @@ Cloudet separates point and pose calculations, persistent project data, the thre
 |---|---|
 | `cloudet.core` | Point-cloud I/O, spatial queries, geometry, fitting and coordinate transforms |
 | `cloudet.data` | Project state, typed records, validated reads, transactions, file layout and caches |
+| `cloudet.surfaces` | Sample and combine registered face regions, match Mark surfaces to objects and propose face levels |
 | `cloudet.mark` | Picking and fitting scan features, plane edits and sticker export |
-| `cloudet.register` | Observations, overlaps, adjustment and diagnostic comparisons, and assignment of Mark planes or photo points |
+| `cloudet.register` | Observations, overlaps, adjustment, and diagnostic comparisons |
 | `cloudet.measure` | Face fitting and source comparison, geometry construction, uncertainty propagation and quantity export |
 | `cloudet.migrate` | Explicit project format and Mark record conversion, with recovery copies |
 | `cloudet.gui` | Windows, workspaces, shared views and dispatch of user operations |
@@ -18,10 +19,11 @@ Cloudet separates point and pose calculations, persistent project data, the thre
 Read the dependency direction from left to right as “provides services to”:
 
 ```text
-core → data → mark → register → measure → gui
+core → data → surfaces → mark, register, measure → gui, cli
+                          mark → register (sticker export diagnostics)
 ```
 
-Each package can use packages to its left. The conversion tools use Core and Data. The GUI asks those tools for the opening notice, and regular record readers depend only on the data layer's availability check. Calculation and data modules do not import GUI widgets. The CLI calls the operations directly; it imports GUI code when launching a window. `tests/test_layers.py` checks these boundaries.
+Each workspace can use Core, Data and Surfaces. Register also uses Mark’s sticker calculations to diagnose export. The conversion tools use Core and Data. The GUI asks those tools for the opening notice, and regular record readers depend only on the data layer's availability check. Calculation and data modules do not import GUI widgets. The CLI calls the operations directly; it imports GUI code when launching a window. `tests/test_layers.py` checks these boundaries.
 
 ## State and records
 
@@ -39,7 +41,7 @@ An adjustment records the inputs and exclusions that produced it, including the 
 ### From Mark planes to measured quantities
 
 - A Mark **Plane** is a fit in one exported scan and retains its original scan vertex numbers. A Measure **Face** belongs to an object and owns assignments to Mark planes, Picks and photogrammetry points. Fit regions and exclusions limit the calculation while the assignment stays available for later edits.
-- Register's overlap analysis samples a surface in the common frame. `OverlapFaceSamples` holds the sample grid and its basis for comparison, independent of the object catalogue.
+- Register and Measure collect face regions through `cloudet.surfaces` in the common frame. `OverlapFaceSamples` holds the sample grid and its basis for comparison, independent of the object catalogue.
 - Measure's **Faces** fills available scan regions from photogrammetry and allows a Pick in the selected face. The survey reads those inputs and the chosen adjustment. **Inspect** uses the full fit support for its findings and displays residuals and source comparisons.
 - Register and Measure pass a `SurfaceReview` to the same plots. Each supplies its own reference and source values. The shared section calculations use local millimetre coordinates and show heights in micrometres.
 - **Build** uses the recorded face estimates to construct geometry and propagate uncertainty. The GUI and CLI publish the same geometry and quantity records.

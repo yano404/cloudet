@@ -11,7 +11,7 @@ from cloudet.core.plane_uncertainty import GapTiltSupport, gap_fit_uncertainty
 from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
 from cloudet.register.face_descriptions import words
 from cloudet.register.gap_uncertainty import MedianGapSampler, median_reference_weights
-from cloudet.register.face_sampling import (OverlapFaceSamples, region_size, scan_heights)
+from cloudet.surfaces.face_sampling import (OverlapFaceSamples, region_size, scan_heights)
 
 
 def _combination(pose: PoseCovariance, coeffs: dict) -> np.ndarray:

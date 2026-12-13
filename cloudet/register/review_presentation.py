@@ -5,7 +5,7 @@ import numpy as np
 from cloudet.core.surface_review import ReviewFrame, ReviewGrid, ReviewLabels, ReviewLegend, ReviewSeries, SurfaceReview
 from cloudet.register.face_descriptions import height_words
 from cloudet.register.face_plot import legend_entries
-from cloudet.register.face_sampling import datum_words
+from cloudet.surfaces.face_sampling import datum_words
 from cloudet.register.face_sections import shown_points
 
 

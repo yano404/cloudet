@@ -100,7 +100,7 @@ def _display_points(root: Path, scans) -> dict:
 def build_face_gap_parser() -> argparse.ArgumentParser:
     """A picked face and the shown scans' surfaces against it, as Register's Review dock shows them."""
     from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM
-    from cloudet.register.constants import GAP_CUBE_MM as CUBE_MM
+    from cloudet.surfaces.constants import GAP_CUBE_MM as CUBE_MM
 
     p = argparse.ArgumentParser(
         prog="cloudet face-gap",
@@ -137,12 +137,12 @@ def run_face_gap(args) -> int:
 
     import numpy as np
     from cloudet.data.scan_colours import scan_colour
-    from cloudet.register.constants import GAP_CUBE_MM as CUBE_MM, GAP_MAX_CUBE_MM as MAX_CUBE_MM
-    from cloudet.register.face_crops import CropCache
-    from cloudet.register.face_collection import FaceSeed, RegionOptions
+    from cloudet.surfaces.constants import GAP_CUBE_MM as CUBE_MM, GAP_MAX_CUBE_MM as MAX_CUBE_MM
+    from cloudet.surfaces.face_crops import CropCache
+    from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
     from cloudet.register.face_gap import FaceGapOptions, face_gap_project
     from cloudet.register.face_plot import save_pictures
-    from cloudet.register.face_sampling import datum_words
+    from cloudet.surfaces.face_sampling import datum_words
 
     scans = [s.strip() for s in args.scans.split(",") if s.strip()]
     try:
@@ -307,7 +307,7 @@ def build_objects_parser() -> argparse.ArgumentParser:
 
 def run_objects(args) -> int:
     """Show objects, sources and the status of solution inputs."""
-    from cloudet.register.object_inputs_view import object_report_inputs
+    from cloudet.register.object_report_inputs import object_report_inputs
     from cloudet.register.object_report import format_object_report
 
     try:

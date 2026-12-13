@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.core.picking import PickParams
-from cloudet.register.face_crops import CropCache, read_crop
-from cloudet.register.face_collection import FaceSeed, RegionOptions
+from cloudet.surfaces.face_crops import CropCache, read_crop
+from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
 from cloudet.register.face_gap import FaceGapOptions, face_gap_project
 from cloudet.register.face_plot import legend_entries, legend_rows
-from cloudet.register.face_sampling import band_points, pick_face
+from cloudet.surfaces.face_sampling import band_points, pick_face
 from face_gap_testbed import DOWN, NORTH, compare_two_scans, sample_plane, write_placed_clouds, provide_pose_snapshot
 
 
@@ -157,7 +157,7 @@ def crop_cloud(tmp_path_factory):
 
 @pytest.fixture
 def crop_cache_with_an_entry(tmp_path, monkeypatch, crop_cloud):
-    import cloudet.register.face_crops as pd
+    import cloudet.surfaces.face_crops as pd
 
     monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: crop_cloud)
     cache = CropCache(max_points=5_000)
@@ -181,7 +181,7 @@ def test_evicts_unused_crop_at_limit(tmp_path, crop_cache_with_an_entry):
 
 def _counting_cache(tmp_path, monkeypatch, scans, max_points):
     """A cache over identical PLY files (one per scan) that counts the reads."""
-    import cloudet.register.face_crops as pd
+    import cloudet.surfaces.face_crops as pd
 
     rng = np.random.default_rng(21)
     for sc in scans:
@@ -235,7 +235,7 @@ def test_other_scan_ignores_cached_reads(tmp_path, monkeypatch):
 
     Another scan sees the whole face whatever was read before.
     """
-    import cloudet.register.face_crops as pd
+    import cloudet.surfaces.face_crops as pd
 
     rng = np.random.default_rng(22)
     S = sample_plane(rng, 1_200_000, size=1000.0)  # to ±500 mm: the earlier crop of s (to +380) misses a part
@@ -263,7 +263,7 @@ def test_skips_scan_outside_display(tmp_path, monkeypatch):
 
     A scan whose display points miss the face is not read.
     """
-    import cloudet.register.face_crops as pd
+    import cloudet.surfaces.face_crops as pd
     from cloudet.core.pose_uncertainty import PoseCovariance
 
     rng = np.random.default_rng(33)
@@ -297,7 +297,7 @@ def test_slab_matches_whole_crop_gap(tmp_path, monkeypatch):
 
     The face slab from the blocks gives the gap of the whole crop.
     """
-    import cloudet.register.face_crops as pd
+    import cloudet.surfaces.face_crops as pd
     from cloudet.data.block_cache import build_blocks
 
     rng = np.random.default_rng(35)
@@ -382,7 +382,7 @@ def test_slab_keeps_tilted_points(tmp_path, monkeypatch):
 
     The face slab holds every point of a tilted face across block edges.
     """
-    import cloudet.register.face_crops as pd
+    import cloudet.surfaces.face_crops as pd
     from cloudet.data.block_cache import build_blocks
     from cloudet.core.se3 import so3_exp
 
@@ -418,7 +418,7 @@ def test_pick_slab_stays_near_pick(tmp_path, monkeypatch):
     other = np.vstack([sample_plane(rng, 100_000, z=0.2), sample_plane(rng, 100_000, z=30.0)])  # the face, and a plate 30 mm above
     write_placed_clouds(tmp_path, monkeypatch, {"ref": S, "other": other})
     seen = {}
-    from cloudet.register import face_crops
+    from cloudet.surfaces import face_crops
 
     real = face_crops.read_slab
     monkeypatch.setattr(face_crops, "read_slab", lambda *a, **k: seen.setdefault(a[1], real(*a, **k)))

@@ -7,8 +7,8 @@ from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_object_listing, load_objects, objects_version, save_objects
 from cloudet.data.objects import Objects
-from cloudet.register.object_edits import edit_objects
-from cloudet.register.object_source_edits import move_scan_sources
+from cloudet.surfaces.catalogue_edits import edit_objects
+from cloudet.data.object_source_edits import move_scan_sources
 
 
 @pytest.fixture

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from cloudet.register.face_collection import FaceSeed
+from cloudet.surfaces.face_collection import FaceSeed
 from cloudet.register.face_gap import face_gap_project
-from cloudet.register.face_sampling import band_points
+from cloudet.surfaces.face_sampling import band_points
 from face_gap_testbed import DOWN, NORTH, sample_half_plane, sample_plane, write_placed_clouds, scene
 
 
@@ -15,7 +15,7 @@ def test_pick_plane_preserves_gaps(tmp_path, monkeypatch):
 
     P as the common plane keeps the gaps between scans.
     """
-    from cloudet.register.face_sampling import datum_words
+    from cloudet.surfaces.face_sampling import datum_words
 
     rng = np.random.default_rng(51)
     tilt = sample_plane(rng, 150_000)
@@ -301,7 +301,7 @@ def test_cylinder_explains_sparse_bins(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from cloudet.data.scans import Scan, ScanSet, save_scans
-    from cloudet.register import face_crops
+    from cloudet.surfaces import face_crops
     from cloudet.register.cylinder_surface import cylinder_review
 
     point = np.array([5., 0., 0.])

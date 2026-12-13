@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from cloudet.core.surface_sections import bin_medians_dense
 from cloudet.core.calculation_errors import DegenerateGeometry, SurfaceExtractionRefused
-from cloudet.register.constants import (
+from cloudet.surfaces.constants import (
     DENSE_NORMAL_MAX_CELLS,
     GAP_BIN_MM as BIN_MM,
     GAP_CUBE_MM as CUBE_MM,
@@ -28,7 +28,7 @@ from cloudet.data.constants import SAME_PLANE_DEG as SAME_FACE_DEG, SAME_PLANE_M
 
 def local_normals_exact(pts: np.ndarray, n: np.ndarray, max_angle_deg: float) -> np.ndarray:
     """Whether each point's local surface (its 10 mm voxel and neighbours, as overlap.py) faces as n."""
-    from cloudet.register.overlap_analysis import local_planes, voxel_key
+    from cloudet.core.local_planes import local_planes, voxel_key
 
     if not len(pts):
         return np.zeros(0, dtype=bool)

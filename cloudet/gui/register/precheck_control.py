@@ -1,7 +1,7 @@
 """Own the results and requests for the network check before Adjust."""
 
 from cloudet.gui.common.jobs import JobName, JobOptions
-from cloudet.mark.sticker_export import pending_export_message
+from cloudet.data.sticker_export_status import pending_export_message
 from cloudet.register.precheck import PreCheck, precheck
 
 

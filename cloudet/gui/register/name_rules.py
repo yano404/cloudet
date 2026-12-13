@@ -10,8 +10,8 @@ from cloudet.data.settings import load_settings, save_settings_changes
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.register.name_rules_dialog import NameRulesDialog
 from cloudet.gui.register.objects_ops import name_rule_marker_rows
-from cloudet.register.object_edits import apply_marker_rows
-from cloudet.register.object_undo import reversible_object_edit
+from cloudet.data.object_edits import apply_marker_rows
+from cloudet.data.object_undo import reversible_object_edit
 
 
 class NameRulesEditor:

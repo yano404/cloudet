@@ -13,7 +13,7 @@ from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import face_details
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.register.object_edits import edit_objects
+from cloudet.surfaces.catalogue_edits import edit_objects
 from survey_testbed import fixed_adjustment, picked_project
 from cloudet.gui.measure.stages import MeasureStage
 from register_testbed import open_window

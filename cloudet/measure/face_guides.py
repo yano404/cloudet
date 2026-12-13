@@ -9,7 +9,7 @@ from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.objects import Objects
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.measure.survey_solution import identify_adjustment
-from cloudet.register.mark_guides import MarkGuide, read_mark_guides
+from cloudet.surfaces.mark_guides import MarkGuide, read_mark_guides
 
 
 @dataclass(frozen=True, eq=False)

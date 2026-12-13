@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 from cloudet.gui.register.objects_ops import name_rule_marker_rows
-from cloudet.register.object_edits import apply_marker_rows, edit_objects
+from cloudet.data.object_edits import apply_marker_rows
+from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects

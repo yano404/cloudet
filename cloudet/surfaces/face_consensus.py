@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from cloudet.register.face_sampling import OverlapFaceSamples, Region, scan_plane, view_axes
+from cloudet.surfaces.face_sampling import OverlapFaceSamples, Region, scan_plane, view_axes
 
 
 class CommonFace:

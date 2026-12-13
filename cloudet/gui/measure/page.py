@@ -287,7 +287,7 @@ class MeasurePage(QWidget):
         self.catalogue.refresh()
 
     def _restore_catalogue(self, restored, _message):
-        self.apply_objects(restored.objects, refitting=restored.refit)
+        self.apply_objects(restored.objects, refitting=restored.refit is not None)
         if restored.face is not None:
             self.browser.choose_face(restored.face)
 

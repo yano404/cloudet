@@ -10,7 +10,7 @@ import numpy as np
 from cloudet.core.surface_review import ReviewLegendEntry
 from cloudet.core.surface_sections import PointSection, SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM, height_range, thin
 from cloudet.register.face_comparison import (spread_per_bin)
-from cloudet.register.face_sampling import (OverlapFaceSamples)
+from cloudet.surfaces.face_sampling import (OverlapFaceSamples)
 from cloudet.register.face_sections import face_gap_section
 
 

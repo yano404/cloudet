@@ -22,7 +22,7 @@ def editable_solution_list(qtbot, adjusted, qapp):
 
 @pytest.mark.rendering
 def test_editing_solution_cell_saves_name(editable_solution_list):
-    from cloudet.register.solution_store import solution_names
+    from cloudet.data.solution_catalogue import solution_names
 
     window, solutions, other = editable_solution_list
     solutions.items[other].setText(1, "second")
@@ -31,7 +31,7 @@ def test_editing_solution_cell_saves_name(editable_solution_list):
 
 @pytest.mark.rendering
 def test_editing_to_taken_name_restores_cell(editable_solution_list):
-    from cloudet.register.solution_store import solution_names
+    from cloudet.data.solution_catalogue import solution_names
 
     window, solutions, other = editable_solution_list
     solutions.items[other].setText(1, "second")
@@ -49,7 +49,7 @@ def test_editing_to_taken_name_restores_cell(editable_solution_list):
 def test_renaming_active_keeps_it_in_use(editable_solution_list):
     """Naming current solution keeps it in use."""
     from cloudet.data.registration_files import ACTIVE_SOLUTION
-    from cloudet.register.solution_store import measure_solution, solution_names
+    from cloudet.data.solution_catalogue import measure_solution, solution_names
 
     window, solutions, _ = editable_solution_list
     assert ACTIVE_SOLUTION in solutions.items
@@ -87,7 +87,7 @@ def test_changed_inputs_are_flagged(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_incomplete_solution_cannot_be_used(qtbot, adjusted, qapp):
     """Use in measure is refused for a solution that is not whole."""
-    from cloudet.register.solution_store import use_in_measure
+    from cloudet.register.solution_commands import use_in_measure
     from cloudet.data.registration_files import covariance_path, transforms_path
 
     w = adjusted
@@ -102,7 +102,7 @@ def test_incomplete_solution_cannot_be_used(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_interrupted_switch_keeps_whole_fit(qtbot, adjusted, qapp):
     """Use in measure cut short leaves one whole solution in use."""
-    from cloudet.register.solution_store import use_in_measure
+    from cloudet.register.solution_commands import use_in_measure
     from cloudet.data.files import track_publications
     from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
@@ -154,7 +154,7 @@ def test_other_window_recovery_keeps_active(qtbot, adjusted, qapp):
     import subprocess
     import sys
 
-    from cloudet.register.solution_store import use_in_measure
+    from cloudet.register.solution_commands import use_in_measure
     from cloudet.data.files import track_publications
     from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
@@ -183,7 +183,8 @@ def test_other_window_recovery_keeps_active(qtbot, adjusted, qapp):
 def test_switch_preserves_unrecorded_fit(qtbot, adjusted, qapp):
     """The solution in use without a record is kept before it leaves measure."""
     from cloudet.gui.register.solutions import INPUTS_MARK, NAME
-    from cloudet.register.solution_store import measure_solution, solution_doc, use_in_measure
+    from cloudet.data.solution_catalogue import measure_solution, solution_doc
+    from cloudet.register.solution_commands import use_in_measure
     from cloudet.data.solutions import load_solutions
     from cloudet.data.registration_files import load_registration
 
@@ -208,7 +209,7 @@ def test_switch_preserves_unrecorded_fit(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_failed_name_keeps_saved_result(qtbot, adjusted, qapp, monkeypatch):
     """A name that fails after the record still leaves one saved solution."""
-    from cloudet.register import solution_store
+    from cloudet.data import solution_catalogue
     from cloudet.data.solutions import load_solutions
     from cloudet.gui.common.errors import UserError
 
@@ -218,7 +219,7 @@ def test_failed_name_keeps_saved_result(qtbot, adjusted, qapp, monkeypatch):
 
     def broken(*a, **k):
         raise OSError("disk full")
-    monkeypatch.setattr(solution_store, "rename_solution", broken)
+    monkeypatch.setattr(solution_catalogue, "rename_solution", broken)
     from PySide6.QtWidgets import QDialog, QInputDialog
 
     w.dialogs.run = lambda dlg: (dlg.setTextValue("base") if isinstance(dlg, QInputDialog) else None) or QDialog.Accepted
@@ -233,7 +234,7 @@ def test_keyboard_does_not_switch_measure(qtbot, adjusted, qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    from cloudet.register.solution_store import measure_solution
+    from cloudet.data.solution_catalogue import measure_solution
 
     w = adjusted
     adjust_and_save(w, qtbot, "base")
@@ -270,9 +271,9 @@ def test_damaged_solution_warns_inline(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_partial_rename_shows_disk_state(qtbot, adjusted, qapp, monkeypatch):
     """Naming the solution in use that fails halfway shows what is on the disk."""
-    from cloudet.register import solution_store
+    from cloudet.data import solution_catalogue
     from cloudet.data.registration_files import ACTIVE_SOLUTION
-    from cloudet.register.solution_store import measure_solution
+    from cloudet.data.solution_catalogue import measure_solution
 
     w = adjusted
     adjust_and_save(w, qtbot, "base")
@@ -282,7 +283,7 @@ def test_partial_rename_shows_disk_state(qtbot, adjusted, qapp, monkeypatch):
 
     def broken(*_a, **_k):
         raise OSError("disk full")
-    monkeypatch.setattr(solution_store, "rename_solution", broken)
+    monkeypatch.setattr(solution_catalogue, "rename_solution", broken)
     w.actions.raise_errors = False
     st.items[ACTIVE_SOLUTION].setText(1, "first")
     w.actions.raise_errors = True

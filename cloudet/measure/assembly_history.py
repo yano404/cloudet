@@ -11,7 +11,7 @@ from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.measure_records import (
     RESULT_ID, incompatible_assemblies, read_recorded_survey, same_photogrammetry_frame,
 )
-from cloudet.register.solution_store import solution_label, solution_names
+from cloudet.data.solution_catalogue import solution_label, solution_names
 
 
 @dataclass(frozen=True)

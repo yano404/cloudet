@@ -11,7 +11,7 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, load_settings
-from cloudet.mark.sticker_export import pending_export_message
+from cloudet.data.sticker_export_status import pending_export_message
 from test_mark_behavior import (
     BACK_Z, FRONT_Z, add_surface_group, front_indices, mark, pick_back, project,
     put_sticker, tree_row, wait_for_mark, wait_for_result, window,

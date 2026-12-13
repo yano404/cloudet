@@ -7,7 +7,7 @@ pytest.importorskip("PySide6")
 
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-from cloudet.register.plane_levels import propose_levels
+from cloudet.surfaces.level_proposals import propose_levels
 from object_samples import named_photo_points, sample_objects
 
 
@@ -34,7 +34,7 @@ def test_line_does_not_affect_parallelism(proposal_with_a_linear_level):
 
 @pytest.fixture
 def levels_with_a_moved_photo_point(tmp_path):
-    from cloudet.register.object_edits import edit_objects
+    from cloudet.surfaces.catalogue_edits import edit_objects
 
     points = named_photo_points()
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, tuple(xyz)) for name, xyz in points.items()]))
@@ -52,7 +52,7 @@ def test_moving_point_records_change(levels_with_a_moved_photo_point):
 
 @pytest.fixture
 def applied_split(tmp_path, levels_with_a_moved_photo_point):
-    from cloudet.register.object_edits import edit_objects
+    from cloudet.surfaces.catalogue_edits import edit_objects
 
     return edit_objects(tmp_path, "apply split", "BL1_D", at="t2")
 
@@ -65,7 +65,7 @@ def test_split_records_both_parts(applied_split):
 
 @pytest.fixture
 def undone_split(tmp_path, applied_split):
-    from cloudet.register.object_edits import edit_objects
+    from cloudet.surfaces.catalogue_edits import edit_objects
 
     return edit_objects(tmp_path, "undo split", "BL1_D", at="t3")
 
@@ -78,13 +78,13 @@ def test_undo_restores_the_unsplit_face(undone_split):
 
 @pytest.fixture
 def rejected_split(tmp_path, undone_split):
-    from cloudet.register.object_edits import edit_objects
+    from cloudet.surfaces.catalogue_edits import edit_objects
 
     return edit_objects(tmp_path, "reject split", "BL1_D", at="t4")
 
 
 def test_a_rejected_split_cannot_be_applied(tmp_path, rejected_split):
-    from cloudet.register.object_edits import edit_objects
+    from cloudet.surfaces.catalogue_edits import edit_objects
 
     assert rejected_split.proposals[0]["status"] == "rejected" and rejected_split.proposal("BL1_D") is None
     with pytest.raises(ValueError, match="no split is proposed"):
@@ -93,7 +93,7 @@ def test_a_rejected_split_cannot_be_applied(tmp_path, rejected_split):
 
 def test_reload_keeps_level_history(tmp_path, rejected_split):
     """Reloading keeps the history of level edits."""
-    from cloudet.register.object_edits import edit_objects
+    from cloudet.surfaces.catalogue_edits import edit_objects
 
     edit_objects(tmp_path, "new object", "chamber", "Chamber", at="t5")
     edit_objects(tmp_path, "rename face", "BOX_U", "BOX upstream", at="t6")
@@ -140,7 +140,7 @@ def test_default_spacing_keeps_split():
     from dataclasses import replace
 
     from cloudet.data.rules import RuleValues
-    from cloudet.register.plane_levels import split_by_height
+    from cloudet.core.plane_levels import split_by_height
 
     points = named_photo_points()
     names = [name for name in points if name.startswith("ZBL1D")]
@@ -155,7 +155,7 @@ def test_level_names_use_project_rules():
     """Level names use only the projects rules."""
     from cloudet.data.object_faces import Face
     from cloudet.data.objects import Objects
-    from cloudet.register.plane_levels import level_proposals
+    from cloudet.surfaces.level_proposals import level_proposals
     from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
     from cloudet.data.rules import RuleValues
 

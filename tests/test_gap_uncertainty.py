@@ -38,9 +38,9 @@ def test_even_median_splits_middle_weight():
 def test_gap_sigma_matches_median_simulation(scales, correlation):
     """Reported gap sigma follows the simulated median."""
     from cloudet.core.pose_uncertainty import PoseCovariance
-    from cloudet.register.constants import GAP_MIN_POINTS
+    from cloudet.surfaces.constants import GAP_MIN_POINTS
     from cloudet.register.face_comparison import compare_scans
-    from cloudet.register.face_sampling import OverlapFaceSamples
+    from cloudet.surfaces.face_sampling import OverlapFaceSamples
 
     positions = ["target", "a", "b", "c"]
     heights = np.array([[0, 100, 200], [0, 200, 100], [100, 0, 200], [200, 100, 0]]) * 0.01

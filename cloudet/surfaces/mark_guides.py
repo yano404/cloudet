@@ -11,8 +11,8 @@ from cloudet.core.se3 import transform_rows
 from cloudet.data.files import capture_reads, content_digest, project_writer
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.records import edit_timestamp
-from cloudet.register.face_links import FaceLinks
-from cloudet.register.object_inputs_view import register_planes
+from cloudet.surfaces.face_links import FaceLinks
+from cloudet.data.mark_planes.catalogue import register_planes
 
 
 MAX_OUTLINE_SAMPLES = 2048  # Retain the extent without adding a second display cloud.

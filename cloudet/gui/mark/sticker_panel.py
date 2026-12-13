@@ -7,7 +7,8 @@ from cloudet.data.markers import STICKER_CLASS, ChangedMeanwhile
 from cloudet.gui.common.button_colours import follow_button_colours
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
-from cloudet.mark.sticker_export import ExportPreviewChanged, StickerExportOptions, pending_export_message
+from cloudet.mark.sticker_export import ExportPreviewChanged, StickerExportOptions
+from cloudet.data.sticker_export_status import pending_export_message
 from cloudet.mark.sticker_table import build_sticker_panel_rows, sticker_table
 
 from .marker_measurements import measure_points

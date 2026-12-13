@@ -188,7 +188,7 @@ def test_map_unrolls_circumference(cylinder_review_result):
 def test_legend_names_radial_directions(cylinder_review_result):
     """Cylinder legend describes radial directions."""
     from cloudet.register.face_plot import legend_entries
-    from cloudet.register.face_sampling import datum_words
+    from cloudet.surfaces.face_sampling import datum_words
 
     _, face, gaps, _ = cylinder_review_result
     assert face.surface == "cylinder" and "the cylinder" in datum_words(face, short=True)
@@ -214,7 +214,7 @@ def test_apply_refreshes_cylinder_band(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.register import overlap_review
     from cloudet.data.settings import load_settings
     from cloudet.register.overlap_faces import FacesFound, OverlapFace
-    from cloudet.register.face_sampling import OverlapFaceSamples
+    from cloudet.surfaces.face_sampling import OverlapFaceSamples
 
     w = adjusted
     view = w.register_panes.face_review

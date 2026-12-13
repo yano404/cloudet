@@ -175,7 +175,7 @@ def _change_saved_pair(root, operation, photo, marker, reason, required, matches
 def _measure_link(root, matches, pair, *, require_placement=False):
     # Layout uses the matching calculation to place stickers; defer the geometry dependencies.
     from cloudet.register.match_layout import pair_distance, photo_in_alignment
-    from cloudet.register.object_inputs_view import photogrammetry_similarity
+    from cloudet.register.object_report_inputs import photogrammetry_similarity
     from cloudet.register.photo_matching import llp_sticker_points
 
     points = load_photogrammetry(root)
