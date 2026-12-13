@@ -1,5 +1,6 @@
 """Expose the project's saved catalogue as one Qt item model."""
 
+from collections import Counter
 from dataclasses import dataclass, field, replace
 
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
@@ -17,6 +18,7 @@ SORT_ROLE = Qt.UserRole + 1
 REGISTER_ROW_ROLE = Qt.UserRole + 2
 _REGISTER_PRESENTATION = Qt.UserRole + 3
 _MEASURE_ROW = Qt.UserRole + 4
+_REGISTER_SORT = Qt.UserRole + 5
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,29 @@ class _Entry:
     colour: str | None = None
     children: tuple = ()
     registration: RegisteredRow | None = None
+    selection: object = None
+
+
+@dataclass(frozen=True)
+class _RepeatedRow:
+    """Distinguish two visible rows that refer to the same saved record."""
+
+    key: object
+    occurrence: int
+
+
+def _unique_entries(entries):
+    occurrences = Counter()
+
+    def identify(entry):
+        ordinal = occurrences[entry.key]
+        occurrences[entry.key] += 1
+        children = tuple(identify(child) for child in entry.children)
+        if ordinal:
+            return replace(entry, key=_RepeatedRow(entry.key, ordinal), selection=entry.key, children=children)
+        return replace(entry, children=children)
+
+    return tuple(identify(entry) for entry in entries)
 
 
 @dataclass(eq=False)
@@ -139,6 +164,7 @@ class ObjectsModel(QAbstractItemModel):
         return self._reconciling
 
     def _publish_rows(self, entries):
+        entries = _unique_entries(entries)
         self._reconciling = True
         try:
             self._reconcile(self._root, entries)
@@ -197,7 +223,8 @@ class ObjectsModel(QAbstractItemModel):
         if origin is parent and previous == offset:
             return
         destination = offset + int(origin is parent and previous < offset)
-        self.beginMoveRows(self._row_index(origin), previous, previous, self._row_index(parent), destination)
+        if not self.beginMoveRows(self._row_index(origin), previous, previous, self._row_index(parent), destination):
+            raise RuntimeError("Qt refused to move the catalogue row")
         origin.children.pop(previous)
         parent.children.insert(offset, row)
         row.parent = parent
@@ -286,8 +313,14 @@ class ObjectsModel(QAbstractItemModel):
             return entry.registration
         if role == _MEASURE_ROW:
             return entry.name is not None
+        if role == _REGISTER_SORT and entry.registration is not None:
+            if index.column() == 0:
+                return entry.name if entry.name is not None else entry.registration.name.for_role(SORT_ROLE)
+            return entry.registration.detail.for_role(SORT_ROLE)
         if role == KEY_ROLE:
-            return entry.key if entry.name is not None else entry.registration.selection
+            if entry.name is not None:
+                return entry.key if entry.selection is None else entry.selection
+            return entry.registration.selection
         if index.column() == 0:
             if role == Qt.DecorationRole and entry.colour is not None:
                 return self.colour_icon(entry.colour)
@@ -302,7 +335,7 @@ class ObjectsProxy(QSortFilterProxyModel):
         super().__init__(parent)
         self._registration = registration
         self.setSourceModel(objects)
-        self.setSortRole(SORT_ROLE)
+        self.setSortRole(_REGISTER_SORT if registration else SORT_ROLE)
 
     def filterAcceptsRow(self, row, parent):
         """Show only rows with evidence available in the selected view."""

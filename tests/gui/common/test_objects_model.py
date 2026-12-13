@@ -89,3 +89,53 @@ def test_registration_evidence_is_filtered(browser):
     assert view.proxy.mapToSource(fitted_face) == registration.mapToSource(register_face)
     assert view.proxy.index(0, 0, fitted_face).data() == "photogrammetry · 1 points"
     assert registration.index(0, 0, register_face).data() == "P1"
+
+
+def test_registration_sorts_photo_names(browser):
+    """The name column compares the photos shown in Register."""
+    state, catalogue, view = browser
+    owner, face = ObjectKey("box"), FaceKey("top")
+    state.publish_objects(Objects([Obj("box", "Box", faces=[Face("top", "Top", photo=("P1", "P2"))])]))
+    photos = tuple(RegisteredRow(PhotoPointKey(name), PhotoPointKey(name), ("photo", name, None), CatalogueNote(name))
+                   for name in ("P1", "P2"))
+    panel = RegisteredRow(face, face, ("face", "top"), CatalogueNote(""), children=photos)
+    catalogue.show_registration((RegisteredRow(owner, owner, ("object", "box"), CatalogueNote(""), children=(panel,)),))
+    registration = ObjectsProxy(catalogue, view, registration=True)
+
+    registration.sort(0, Qt.DescendingOrder)
+    register_face = registration.mapFromSource(catalogue.registration_index(face))
+
+    assert registration.index(0, 0, register_face).data() == "P2"
+
+
+def test_registration_sorts_scan_counts(browser):
+    """The flag column compares the measurement counts as numbers."""
+    state, catalogue, view = browser
+    owner = ObjectKey("box")
+    counts = (("top", 10), ("side", 2))
+    state.publish_objects(Objects([Obj("box", "Box", faces=[Face(name, name.title()) for name, _ in counts])]))
+    panels = tuple(RegisteredRow(FaceKey(name), FaceKey(name), ("face", name), CatalogueNote(""),
+                                 CatalogueNote(f"{count} scans", sort_value=count)) for name, count in counts)
+    catalogue.show_registration((RegisteredRow(owner, owner, ("object", "box"), CatalogueNote(""), children=panels),))
+    registration = ObjectsProxy(catalogue, view, registration=True)
+
+    registration.sort(1, Qt.AscendingOrder)
+    register_owner = registration.mapFromSource(catalogue.registration_index(owner))
+
+    assert registration.index(0, 1, register_owner).data() == "2 scans"
+
+
+def test_repeated_photo_has_two_rows(browser):
+    """Repeated observations leave both visible rows addressable."""
+    state, catalogue, view = browser
+    owner, face, photo = ObjectKey("box"), FaceKey("top"), PhotoPointKey("P1")
+    state.publish_objects(Objects([Obj("box", "Box", faces=[Face("top", "Top", photo=("P1", "P1"))])]))
+    QAbstractItemModelTester(catalogue, QAbstractItemModelTester.FailureReportingMode.Warning, catalogue)
+    point = RegisteredRow(photo, photo, ("photo", "P1", None), CatalogueNote("P1"))
+    panel = RegisteredRow(face, face, ("face", "top"), CatalogueNote(""), children=(point, point))
+    catalogue.show_registration((RegisteredRow(owner, owner, ("object", "box"), CatalogueNote(""), children=(panel,)),))
+    registration = ObjectsProxy(catalogue, view, registration=True)
+    register_face = registration.mapFromSource(catalogue.registration_index(face))
+    first, second = (registration.index(row, 0, register_face) for row in range(2))
+
+    assert first != second and first.data() == second.data() == "P1"
