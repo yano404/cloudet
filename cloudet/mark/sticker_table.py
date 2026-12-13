@@ -25,6 +25,7 @@ from cloudet.mark.stickers import (
 )
 
 RESIDUAL_COORDINATE_TOLERANCE_MM = 0.00002  # Stored estimates and residuals are rounded separately.
+_READ_EXISTING_MARKERS = object()
 
 
 @dataclass
@@ -115,6 +116,8 @@ def sticker_table(
     sigma_mm: float = 0.1,
     manual: Sequence | None = None,
     unreadable: Mapping[str, Mapping] | None = None,
+    existing=_READ_EXISTING_MARKERS,
+    preserve_review: bool = False,
 ) -> tuple[list[StickerTableRow], StickerMerge]:
     """Circles of all scans, and the markers :func:`export_markers` would write.
 
@@ -148,9 +151,10 @@ def sticker_table(
         else:
             circles += circles_from_docs(d, sid, select=lambda c: _exported(c, select))
         rows += scan_rows
-    existing = load_markers(root)
+    if existing is _READ_EXISTING_MARKERS:
+        existing = load_markers(root)
     replaced = [sid for sid in scan_ids if sid not in held]
-    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=replaced)
+    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=replaced, preserve_review=preserve_review)
     merged.replaced_scans = frozenset(replaced)
     if manual is not None:
         stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]

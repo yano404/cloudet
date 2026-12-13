@@ -80,6 +80,8 @@ class PlaneTreeEdits:
 
     def _record_merge(self, model, scan, merged, previous, view):
         window = self.page.window()
+        recording = self.page.sticker_recording
+        sticker_edit = recording.undo.track(scan, previous, merged)
 
         def problem():
             if window.project_state.mark is not model:
@@ -91,7 +93,7 @@ class PlaneTreeEdits:
                 return "an original plane has been restored"
             return None
 
-        def restore(_root):
+        def restore_planes():
             ids = {plane.id for plane in previous}
             with model.transaction():
                 model.replace_planes((merged.id,), previous, sid=scan)
@@ -100,7 +102,8 @@ class PlaneTreeEdits:
                 model.select_planes(view.selected_planes, view.active_plane_id, sid=scan)
 
         window.edit_history.record(UndoRecord(
-            "Merge planes", window.project_state.view.root, restore,
+            "Merge planes", window.project_state.view.root,
+            lambda _root: recording.restore_edit(sticker_edit, restore_planes),
             lambda _result, workspace: window.status("Restored the original planes and stickers.", workspace=workspace),
             unavailable_reason=problem,
         ))

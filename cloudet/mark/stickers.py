@@ -272,6 +272,7 @@ def merge_stickers(
     warn_mm: float = 15.0,
     prefix: str = "S",
     scans: Iterable[str] | None = None,
+    preserve_review: bool = False,
 ) -> StickerMerge:
     """Replace sticker observations for the scans being exported.
 
@@ -310,7 +311,7 @@ def merge_stickers(
         if old_name is not None and name != old_name:
             warnings.append(f"{circle.scan} {circle.source}: was {old_name}, now {name}")
 
-    observations, by_name = _sticker_observation_list(circles, names, inherited, sigma_mm, warnings)
+    observations, by_name = _sticker_observation_list(circles, names, inherited, sigma_mm, warnings, preserve_review)
     rows = _sticker_rows(circles, by_name, centers, auto, warnings, match_mm=match_mm)
     sigma_default = None if existing is None else existing.sigma_mm
     matched = set(matches.previous_measurement_rows.values())
@@ -397,7 +398,7 @@ def _fitted_twice(circles, P, match_mm) -> list[str]:
     return warnings
 
 
-def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings):
+def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings, preserve_review):
     """Write fresh fit values while keeping decisions about the same measurement."""
     observations = []
     by_name = {}
@@ -405,7 +406,7 @@ def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings):
         by_name.setdefault(name, []).append(index)
         old = inherited.get(index)
         keep_excluded = old is not None and _kept_unused(old)
-        carried = old if circle.merge_source else None
+        carried = old if circle.merge_source or preserve_review else None
         if keep_excluded:
             warnings.append(f"{circle.scan} {circle.source} {name}: kept not used ({old.note})")
         observations.append(Observation(
@@ -423,8 +424,6 @@ def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings):
             face_xyz=circle.face_xyz,
             offset_n=circle.offset_n,
             offset_sigma_mm=circle.offset_sigma_mm,
-            sigma_n_mm=None if carried is None else carried.sigma_n_mm,
-            sigma_t_mm=None if carried is None else carried.sigma_t_mm,
             xyz_detect=circle.center_detect,
             plane_id=circle.plane_id,
             circle_index=circle.circle_index,

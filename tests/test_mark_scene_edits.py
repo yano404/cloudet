@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QDialog, QLabel, QToolButton
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.marker_types import marker_point
-from cloudet.data.markers import MarkerSet, Observation, save_markers
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
 from cloudet.data.objects import Objects
@@ -146,7 +146,7 @@ def test_unfitted_planes_require_merge_confirmation(qtbot, mark_scene, monkeypat
 
 
 @pytest.fixture
-def merge_with_stickers(tmp_path, qtbot, monkeypatch):
+def merge_with_stickers(tmp_path, qtbot, monkeypatch, request):
     centres = ((-35., 0., 0.), (35., 0., 0.))
     cloud = sticker_face(tuple((x, y, 0.3) for x, y, _ in centres))
     write_ply_xyz(tmp_path / "sample.ply", cloud)
@@ -170,6 +170,19 @@ def merge_with_stickers(tmp_path, qtbot, monkeypatch):
                                             offset_mm=dot["height_mm"], plane_id=plane, circle_index=0,
                                             sigma_mm=0.12, note="Hand reviewed"))
         save_markers(tmp_path, MarkerSet(observations))
+        if getattr(request, "param", False):
+            from cloudet.mark import merge_fit
+
+            remeasure = merge_fit.measure_scan_markers
+
+            def shifted(planes, *args):
+                edits, unavailable = remeasure(planes, *args)
+                second = planes[0].entities("circle")[1]
+                dot = {**second["dot"], "height_mm": second["dot"]["height_mm"] + 0.02}
+                edits.append((planes[0].id, second["circle_index"], {"dot": dot}))
+                return edits, unavailable
+
+            monkeypatch.setattr(merge_fit, "measure_scan_markers", shifted)
         previous = model.planes()
         model.select_planes({plane.id for plane in previous})
         monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QDialog.Accepted)
@@ -205,6 +218,25 @@ def test_one_undo_restores_the_original_fits(merge_with_stickers):
     window.edit_history.action.trigger()
 
     assert tuple(plane.digest for plane in model.planes()) == tuple(plane.digest for plane in previous)
+
+
+@pytest.mark.parametrize("merge_with_stickers", [True], indirect=True)
+def test_undo_after_save_restores_the_sticker_decision(tmp_path, qtbot, merge_with_stickers):
+    window, _, _ = merge_with_stickers
+    mark = window.mark_page
+    mark.stickers.include_warned.setChecked(True)
+    mark.browser.save_all_btn.click()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    assert all(row.marker != "Sticker 1" for row in load_markers(tmp_path))
+
+    window.edit_history.action.trigger()
+    mark.browser.save_all_btn.click()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+
+    restored, = (row for row in load_markers(tmp_path) if row.marker == "Sticker 1")
+    assert not restored.use
+    assert restored.note == "Hand reviewed"
+    assert restored.sigma_mm == 0.12
 
 
 @pytest.fixture
