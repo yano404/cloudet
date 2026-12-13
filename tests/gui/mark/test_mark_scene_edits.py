@@ -17,6 +17,7 @@ from cloudet.data.settings import CloudetSettings, RegistrationParams, save_sett
 from cloudet.data.objects import Objects
 from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.mark.duplicate_stickers import DUPLICATE_COLOUR
+from cloudet.gui.project_selection import CircleKey, PlaneKey
 from cloudet.mark.sticker_measurements import measure_marker_point
 from cloudet.mark.sticker_table import sticker_table
 from cloudet.surfaces.mark_guides import read_mark_guides
@@ -97,6 +98,8 @@ def test_shift_click_updates_browser_rows(qtbot, mark_scene):
     wait_for_result(qtbot, lambda: mark_scene.browser.plane_tree.selected_plane_ids() == [0, 1], timeout=5_000)
 
     assert all(tree_row(tree, ("plane", index)).isSelected() for index in (0, 1))
+    selected = mark_scene.window().project_state.selection
+    assert set(selected.of_type(PlaneKey)) == {PlaneKey("sample", 0), PlaneKey("sample", 1)}
 
 
 def test_first_mark_visit_reveals_target(tmp_path, qtbot):
@@ -442,6 +445,7 @@ def test_browser_selects_face_marker(qtbot, sticker_rows):
 
     wait_for_result(qtbot, lambda: page.face.has_current_map and table.currentItem() is not None)
     assert page.edits.selected_circle == 0
+    assert page.window().project_state.selection.current == CircleKey("sample", 0, 0)
     assert table.currentItem().text() == "S001"
     assert table.highlight.isVisible()
 

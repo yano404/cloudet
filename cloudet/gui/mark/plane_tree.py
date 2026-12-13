@@ -7,12 +7,14 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTreeWidgetItem
 
 from cloudet.data.marker_types import circle_key
+from cloudet.gui.common.item_selection import select_rows
 from cloudet.gui.common.scan_row import set_scan_dot
 from cloudet.gui.common.selection import selected_marks
 from cloudet.gui.common.tree_updates import rebuild_tree
 from cloudet.gui.common.widgets import set_visibility_checkbox
 from cloudet.gui.mark.entity_labels import circle_label
 from cloudet.gui.mark.plane_tree_edits import PlaneTreeEdits
+from cloudet.gui.project_selection import PlaneKey
 from cloudet.mark.stickers import is_marker_circle
 
 
@@ -37,15 +39,20 @@ class PlaneTree(QObject):
 
     def selected_plane_ids(self) -> list[int]:
         """Read the planes selected through either the tree or the canvas."""
-        model = self.page.window().project_state.mark
-        return sorted(model.view().selected_planes) if model is not None else []
+        project = self.page.window().project_state
+        scan = project.mark.open_sid if project.mark is not None else None
+        return sorted(project.selection.mark_plane_ids(scan))
 
-    def pick_planes(self, plane_ids, modifiers, *, rectangle=False):
-        """Use a 3D click or rectangle to select planes in the shared scan view."""
-        model = self.page.window().project_state.mark
-        valid = tuple(identity for identity in plane_ids if self.page.edits.get_plane(identity) is not None)
-        selection = selected_marks(model.view().selected_planes, valid, modifiers, rectangle=rectangle)
-        model.select_planes(selection, valid[0] if len(valid) == 1 else None)
+    def pick_planes(self, keys, modifiers, *, rectangle=False):
+        """Use the viewport's plane keys in the same selection as the Browser."""
+        project = self.page.window().project_state
+        scan = project.mark.open_sid
+        valid = tuple(key for key in keys if key.scan == scan and self.page.edits.get_plane(key.identity) is not None)
+        if keys and not valid:
+            return
+        previous = (PlaneKey(scan, identity) for identity in self.selected_plane_ids())
+        selection = selected_marks(previous, valid, modifiers, rectangle=rectangle)
+        project.select_mark_planes(selection, primary=valid[0] if len(valid) == 1 else None)
 
     def refresh_tree(self):
         """Rebuild the plane tree (the Browser in a multi-scan project) from the model; selection kept."""
@@ -184,19 +191,15 @@ class PlaneTree(QObject):
                 item.setText(1, " · ".join(details))
                 item.setToolTip(1, "\n".join(row.warnings) if row is not None else "")
 
-    def _iter_plane_rows(self):
-        """Yield live plane rows whether flat (single-scan) or under a scan parent."""
-        for i in range(self.tree.topLevelItemCount()):
-            item = self.tree.topLevelItem(i)
-            data = item.data(0, Qt.UserRole)
-            if data and data[0] == "scan":
-                for j in range(item.childCount()):
-                    child = item.child(j)
-                    child_data = child.data(0, Qt.UserRole)
-                    if child_data and child_data[0] == "plane":
-                        yield child
-            elif data and data[0] == "plane":
-                yield item
+    def _selection_rows(self, scan, active_plane):
+        sticker = self.sticker_rows.get(self.page.edits.selected_marker)
+        active = sticker[0] if sticker is not None else self.plane_rows.get((scan, active_plane))
+        rows = [row for identity in self.selected_plane_ids()
+                if identity != active_plane or sticker is None
+                if (row := self.plane_rows.get((scan, identity))) is not None]
+        if sticker is not None:
+            rows.append(active)
+        return rows, active if active in rows else None
 
     def _restore_tree_selection(self, *, reveal_sticker=False):
         """Reflect the model's current selection without issuing a command."""
@@ -204,45 +207,46 @@ class PlaneTree(QObject):
         if model is None:
             return
         view = model.view()
-        sticker = self.sticker_rows.get(self.page.edits.selected_marker)
-        active = sticker[0] if sticker is not None else None
-        for item, _circle in self.sticker_rows.values():
-            item.setSelected(item is active)
-        for row in self._iter_plane_rows():
-            plane_id = row.data(0, Qt.UserRole)[1]
-            selected = plane_id in view.selected_planes
-            row.setSelected(selected and (active is None or plane_id != view.active_plane_id))
-            row.setCheckState(0, Qt.Unchecked if plane_id in view.hidden else Qt.Checked)
-            font = row.font(0)
-            font.setBold(plane_id == view.active_plane_id)
-            row.setFont(0, font)
-            if active is None and selected and plane_id == view.active_plane_id:
-                active = row
+        rows, active = self._selection_rows(model.open_sid, view.active_plane_id)
+        # Painting the existing checkboxes must not invoke their edit command.
+        with QSignalBlocker(self.tree):
+            for (scan, plane_id), row in self.plane_rows.items():
+                if scan == model.open_sid:
+                    row.setCheckState(0, Qt.Unchecked if plane_id in view.hidden else Qt.Checked)
+                    font = row.font(0)
+                    font.setBold(plane_id == view.active_plane_id)
+                    row.setFont(0, font)
         if active is not None and active is not self.tree.currentItem():
-            if sticker is not None and reveal_sticker:
+            if reveal_sticker and self.page.edits.selected_marker in self.sticker_rows:
                 active.parent().setExpanded(True)
             self.tree.setCurrentItem(active, 0, QItemSelectionModel.NoUpdate)
+        if set(rows) != set(self.tree.selectedItems()):
+            select_rows(self.tree.selectionModel(), (self.tree.indexFromItem(row) for row in rows))
 
     def reflect_view(self):
         """Update live rows after a selection or visibility change."""
-        with QSignalBlocker(self.tree):
-            self._restore_tree_selection(reveal_sticker=True)
+        self._restore_tree_selection(reveal_sticker=True)
 
     def select_item(self):
         """Publish one tree selection, keeping Qt rows alive during the event."""
-        model = self.page.window().project_state.mark
+        project = self.page.window().project_state
+        model = project.mark
         if model is None or model.open_sid is None:
             return
-        data = [item.data(0, Qt.UserRole) for item in self.tree.selectedItems()]
-        rows = {key[1] for key in data if key and key[0] == "plane"}
+        selected = self.tree.selectedItems()
+        scan = model.open_sid
+        projected, active = self._selection_rows(scan, model.view().active_plane_id)
         current = self.tree.currentItem()
+        if set(selected) == set(projected) and (current is active or current not in selected):
+            return
+        data = [item.data(0, Qt.UserRole) for item in selected]
+        rows = {PlaneKey(scan, key[1]) for key in data if key and key[0] == "plane"}
         key = current.data(0, Qt.UserRole) if current is not None else None
         if key and current.isSelected() and key[0] in ("sticker", "disk_sticker"):
             self._select_sticker(key)
-        elif key and key[0] == "plane" and key[1] in rows:
-            model.select_planes(rows, key[1])
         else:
-            model.select_planes(rows)
+            primary = PlaneKey(scan, key[1]) if key and key[0] == "plane" and current in selected else None
+            project.select_mark_planes(rows, primary=primary)
 
     def _select_sticker(self, key):
         kind, *parts = key

@@ -16,6 +16,7 @@ from cloudet.gui.common.face_regions import face_regions
 from cloudet.gui.common.errors import report_exception
 from cloudet.gui.common.scene_content import CloudMark, MeshMark
 from cloudet.gui.mark.sticker_geometry import sticker_ring
+from cloudet.gui.project_selection import PlaneKey
 
 # Estimate display hulls without bringing all full-resolution points into each gesture.
 PLANE_OUTLINE_SAMPLE_POINTS = 4_096
@@ -104,8 +105,9 @@ class RenderPanel:
 
     def selectable_planes(self):
         """Return outlines and click targets for the visible plane clouds."""
-        model = self.page.window().project_state.mark
-        selection = model.view().selected_planes if model is not None else frozenset()
+        project = self.page.window().project_state
+        scan = project.mark.open_sid if project.mark is not None else None
+        selection = project.selection.mark_plane_ids(scan)
         names = {plane["id"]: plane["name"] for plane in self.page.edits.planes}
         strokes, meshes, targets = [], [], []
         prepared = {}
@@ -122,7 +124,7 @@ class RenderPanel:
             title = names[plane_id]
             if selected != was_selected or title != old_name:
                 colour = SELECTED_PLANE_OUTLINE_COLOUR if selected else cloud.colour
-                geometry = face_regions(("mark plane", plane_id), plane_id, title, (polygon,), colour, selected,
+                geometry = face_regions(("mark plane", plane_id), PlaneKey(scan, plane_id), title, (polygon,), colour, selected,
                                         np.asarray, fitted=True, region_selectable=True)
             prepared[plane_id] = (cloud.points, polygon, selected, title, geometry)
             for result, component in zip((strokes, meshes, targets), geometry):

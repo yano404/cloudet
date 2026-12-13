@@ -1,24 +1,16 @@
 """Prepare the open scan's sticker rims and cone observations."""
 
-from dataclasses import dataclass
-
 import numpy as np
 import pyvista as pv
 
 from cloudet.data.schema import circle_from_json
 from cloudet.gui.common.scene_content import CloudMark, MeshMark, PickTarget, ScreenLabels, sticker_symbol
 from cloudet.gui.mark.entity_labels import circle_label
+from cloudet.gui.project_selection import CircleKey
 from cloudet.mark.stickers import is_marker_circle
 
 # Marks use the open scan's colour.
 OPEN_SCAN_COLOUR = "#d1d1d1"
-
-
-@dataclass(frozen=True)
-class StickerTarget:
-    """A regular sticker centre, separate from the duplicate-name action."""
-
-    marker: tuple[str, int, int]
 
 
 def _rings(circles: list[dict], n: int = 64):
@@ -135,7 +127,7 @@ class ScanMarkers:
         if not stickers:
             return clouds, meshes, labels, ()
         selected = self.page.edits.selected_marker
-        centres = tuple(sticker_symbol(StickerTarget((scan, *key)), position, name, selected=(scan, *key) == selected)
+        centres = tuple(sticker_symbol(CircleKey(scan, *key), position, name, selected=(scan, *key) == selected)
                         for key, position, name in stickers)
         return clouds, meshes, labels, centres
 

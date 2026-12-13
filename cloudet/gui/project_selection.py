@@ -52,6 +52,28 @@ class MarkerKey:
 
 
 @dataclass(frozen=True)
+class PlaneKey:
+    """A Mark plane identified within the scan that contains it."""
+
+    scan: str
+    identity: int
+
+
+@dataclass(frozen=True)
+class CircleKey:
+    """A fitted circle on a Mark plane, including circles used as stickers."""
+
+    scan: str
+    plane: int
+    index: int
+
+    @property
+    def record_key(self):
+        """Return the key used by the Mark observation records."""
+        return self.scan, self.plane, self.index
+
+
+@dataclass(frozen=True)
 class OverlapKey:
     """An unordered scan pair and, optionally, the face open in Review."""
 
@@ -74,7 +96,10 @@ class ObservationKey:
     record: tuple[str, ...]
 
 
-SelectionKey = ObjectKey | FaceKey | FaceInputKey | PhotoPointKey | ReferenceConeKey | MarkerKey | OverlapKey | ObservationKey
+SelectionKey = (
+    ObjectKey | FaceKey | FaceInputKey | PhotoPointKey | ReferenceConeKey | MarkerKey | OverlapKey | ObservationKey
+    | PlaneKey | CircleKey
+)
 
 
 @dataclass(frozen=True)
@@ -88,6 +113,10 @@ class ProjectSelection:
     def photo_names(self):
         """Return the selected photogrammetry point names."""
         return {key.name for key in self.of_type(PhotoPointKey) if key.name is not None}
+
+    def mark_plane_ids(self, scan):
+        """Return the chosen plane IDs for the visible Mark scan."""
+        return {key.identity for key in self.of_type(PlaneKey) if key.scan == scan}
 
     def of_type(self, key_type):
         """Return the selected items of a kind in selection order."""

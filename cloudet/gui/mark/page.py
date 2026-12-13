@@ -29,8 +29,9 @@ from cloudet.gui.mark.browser import Browser
 from cloudet.gui.mark.render_panel import RenderPanel
 from cloudet.gui.mark.scans import MarkScans
 from cloudet.gui.mark.scan_import import ScanImport
-from cloudet.gui.mark.scan_markers import ScanMarkers, StickerTarget
+from cloudet.gui.mark.scan_markers import ScanMarkers
 from cloudet.gui.mark.sticker_panel import StickerPanel
+from cloudet.gui.project_selection import CircleKey, PlaneKey
 from cloudet.mark.sticker_export import StickerRecording
 
 __all__ = ["MarkPage"]
@@ -247,10 +248,10 @@ class MarkPage(QWidget):
         ), camera=camera)
 
     def _pick_scene_mark(self, identity, modifiers):
-        if isinstance(identity, int):
+        if isinstance(identity, PlaneKey):
             self.browser.plane_tree.pick_planes((identity,), modifiers)
-        elif isinstance(identity, StickerTarget):
-            self.edits.select_marker(identity.marker)
+        elif isinstance(identity, CircleKey):
+            self.window().project_state.select_mark_circle(identity)
         else:
             self.duplicate_stickers.rename(identity)
 
@@ -261,7 +262,7 @@ class MarkPage(QWidget):
         if self.face.uv_fit_circle_btn.isChecked():
             self.face.uv_fit_circle_btn.setChecked(False)
             return
-        self.window().project_state.mark.select_planes(())
+        self.window().project_state.select_mark_planes(())
 
     def _edit_changed(self, change):
         with self.window().view3d.rendering_held():

@@ -7,7 +7,7 @@ from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 
 import numpy as np
-from cloudet.data.marker_types import circle_key
+from cloudet.gui.project_selection import CircleKey
 from cloudet.mark.plane_model import FrozenDict, ProjectModel, entity_indices, thaw
 from cloudet.gui.common.widgets import plane_color
 
@@ -143,12 +143,8 @@ class MarkEdits:
     def selected_marker(self):
         """Return the selected circle's scan, plane and index together."""
         model = self.project.mark
-        if model is None:
-            return None
-        view = model.view()
-        if view.focus == "circle":
-            return circle_key(model.open_sid, view.active_plane_id, view.circle_index)
-        return None
+        key = self.project.selection.first(CircleKey)
+        return key.record_key if model is not None and key is not None and key.scan == model.open_sid else None
 
     @property
     def selected_circle(self) -> int | None:
@@ -158,10 +154,7 @@ class MarkEdits:
 
     def select_marker(self, marker):
         """Select a marker on the currently open scan."""
-        scan, plane, circle = marker
-        model = self.project.mark
-        if model is not None and model.open_sid == scan and self.selected_marker != marker:
-            model.select(plane, "circle", circle, sid=scan)
+        self.project.select_mark_circle(CircleKey(*marker))
 
     def get_plane(self, gid):
         for g in self.planes:

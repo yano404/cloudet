@@ -13,7 +13,7 @@ from cloudet.data.scans import ScanSet
 from cloudet.data.settings import CloudetSettings
 from cloudet.mark.plane_model import ProjectModel
 from cloudet.gui.project_catalogue import ProjectCatalogue
-from cloudet.gui.project_selection import ObservationKey, OverlapKey, PhotoPointKey, ProjectSelection
+from cloudet.gui.project_selection import CircleKey, ObservationKey, OverlapKey, PhotoPointKey, PlaneKey, ProjectSelection
 from cloudet.register.results import RegistrationResult
 from cloudet.surfaces.mark_guides import MarkGuideCache
 
@@ -131,11 +131,41 @@ class ProjectState:
         self.mark = session
 
         def mark_changed(change):
+            selection_changed = session.open_sid in change.sids and self._adopt_mark_focus(session)
             if "saved" in change.kinds and saved is not None:
                 saved(change.sids)
-            self._notify("mark")
+            self._notify("mark", *(("selection",) if selection_changed else ()))
 
         self._unsubscribe_mark = None if session is None else session.subscribe(mark_changed)
+
+    def _adopt_mark_focus(self, session):
+        scan, view = session.open_sid, session.view()
+        plane_keys = tuple(PlaneKey(scan, identity) for identity in sorted(view.selected_planes))
+        current = PlaneKey(scan, view.active_plane_id) if view.active_plane_id in view.selected_planes else None
+        if view.focus == "circle" and view.active_plane_id is not None:
+            current = CircleKey(scan, view.active_plane_id, view.circle_index)
+            plane_keys += (current,)
+        kinds = PlaneKey, CircleKey
+        if plane_keys == self.selection.of_type(kinds) and current == self.selection.first(kinds):
+            return False
+        updated = self.selection.replace(kinds, plane_keys, current=current)
+        changed = updated != self.selection
+        self.selection = updated
+        return changed
+
+    def select_mark_planes(self, planes, *, primary=None):
+        """Apply a tree or viewport selection to the open scan's edit context."""
+        session = self.mark
+        planes = tuple(planes)
+        if session is None or session.open_sid is None or any(key.scan != session.open_sid for key in planes):
+            return
+        session.select_planes((key.identity for key in planes), primary.identity if primary is not None else None)
+
+    def select_mark_circle(self, key):
+        """Focus a circle in the open scan while retaining the edit snapshot."""
+        session = self.mark
+        if session is not None and session.open_sid == key.scan and self.selection.first(CircleKey) != key:
+            session.select(key.plane, "circle", key.index, sid=key.scan)
 
     def select(self, area: str, value: tuple | None) -> None:
         """Keep the selection key used by a workspace's current operation."""
