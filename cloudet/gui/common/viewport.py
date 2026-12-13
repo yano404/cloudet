@@ -81,7 +81,8 @@ class View3D(QWidget):
         self._set_axes()
         plotter.installEventFilter(self)
         self.scene = Scene(plotter)
-        self.selection = MarkSelection(plotter, self._selection_target, self._click, self._select_region, self._escape)
+        self.selection = MarkSelection(plotter, self._selection_target, self._click,
+                                       self._select_region, self._escape, projection=self._projection)
 
     def mount_controls(self, widget, *, visible):
         """Put a presentation's controls above the canvas."""
@@ -293,12 +294,12 @@ class View3D(QWidget):
         shown = self._displayed
         return shown if shown is not None and any((shown.on_pick, shown.on_context, shown.on_region, shown.on_escape)) else None
 
-    def _click(self, position, focus, button, modifiers):
+    def _click(self, position, focus, pressed_key, button, modifiers):
         scene = self._selection_target()
         if scene is None or self._receive_mark is None:
             return
         projection, size = self._projection()
-        key = click_key(focus, scene, projection, size, (position.x(), position.y()))
+        key = click_key(focus, scene, pressed_key, projection, size, (position.x(), position.y()))
         if key is None:
             return
         open_actions = any(target.key == key and target.open_actions for target in scene.targets)

@@ -36,7 +36,8 @@ def test_returning_drag_is_not_click(qtbot):
     qtbot.addWidget(viewport)
     received = []
     target = object()
-    gesture = MarkSelection(viewport, lambda: target, lambda _point, selected: received.append(selected))
+    gesture = MarkSelection(viewport, lambda: target, lambda _point, _scene, key, *_: received.append(key),
+                            projection=lambda: (np.eye(4), (40, 40)))
     viewport.show()
     start = QPoint(20, 20)
 
@@ -70,4 +71,14 @@ def test_redraw_respects_the_pressed_mark(name, expected):
     pressed = SceneContent(targets=(PickTarget("panel", np.zeros((1, 3))),), on_pick=list().append)
     redrawn = replace(pressed, targets=(PickTarget(name, np.zeros((1, 3))),))
 
-    assert click_key(pressed, redrawn, np.eye(4), (200, 200), (100, 100)) == expected
+    assert click_key(pressed, redrawn, "panel", np.eye(4), (200, 200), (100, 100)) == expected
+
+
+def test_camera_change_rejects_another_mark():
+    """Moving the camera before delivery cannot redirect a click to another mark."""
+    marks = (PickTarget("front", np.zeros((1, 3))), PickTarget("back", np.array([[.5, 0., 0.]])))
+    scene = SceneContent(targets=marks)
+    projection = np.eye(4)
+    projection[0, 3] = -.5
+
+    assert click_key(scene, scene, "front", projection, (200, 200), (100, 100)) is None

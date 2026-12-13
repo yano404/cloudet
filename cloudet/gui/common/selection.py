@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QRect, Qt, Signal
 from PySide6.QtWidgets import QRubberBand
@@ -27,16 +29,26 @@ def selected_marks(current, hits, modifiers, *, rectangle=False):
     return set(current) | hits if rectangle else set(current) ^ hits
 
 
+@dataclass(frozen=True)
+class _Press:
+    position: QPointF
+    scene: object
+    button: Qt.MouseButton
+    projection: np.ndarray
+    size: tuple[int, int]
+
+
 class MarkSelection(QObject):
     """Let VTK handle all pointer events before delivering a completed click."""
 
-    clicked = Signal(QPointF, object, object, object)
+    clicked = Signal(QPointF, object, object, object, object)
     region = Signal(QRect, object, object)
     escaped = Signal(object)
 
-    def __init__(self, plotter, current_target, on_click, on_region=None, on_escape=None):
+    def __init__(self, plotter, current_target, on_click, on_region=None, on_escape=None, *, projection):
         super().__init__(plotter)
         self.current_target = current_target
+        self.projection = projection
         self._press = None
         self._rectangle = None
         self._rubber = None
@@ -66,16 +78,19 @@ class MarkSelection(QObject):
             button = event.button()
             supported = target is not None and (button == Qt.LeftButton or
                                                  (button == Qt.RightButton and target.on_context is not None))
-            self._press = (event.position(), target, button) if supported else None
+            self._press = _Press(event.position(), target, button, *self.projection()) if supported else None
         elif kind == QEvent.MouseMove and self._press is not None:
-            if (event.position() - self._press[0]).manhattanLength() > CLICK_MOVEMENT_PIXELS:
+            if (event.position() - self._press.position).manhattanLength() > CLICK_MOVEMENT_PIXELS:
                 self.cancel()
         elif kind == QEvent.MouseButtonRelease:
             press = self._press
             self.cancel()
-            if press is not None and event.button() == press[2] and (
-                    event.position() - press[0]).manhattanLength() <= CLICK_MOVEMENT_PIXELS:
-                self.clicked.emit(event.position(), press[1], press[2], event.modifiers())
+            if press is not None and event.button() == press.button and (
+                    event.position() - press.position).manhattanLength() <= CLICK_MOVEMENT_PIXELS:
+                pointer = press.position.x(), press.position.y()
+                key = nearest_mark(press.scene.targets, press.projection, press.size, pointer)
+                if key is not None:
+                    self.clicked.emit(event.position(), press.scene, key, press.button, event.modifiers())
         return super().eventFilter(watched, event)
 
     def _escape(self):
@@ -157,14 +172,12 @@ def nearest_mark(marks, projection, size, pointer):
     return chosen
 
 
-def click_key(pressed, shown, projection, size, pointer):
+def click_key(pressed, shown, pressed_key, projection, size, pointer):
     """Keep a queued click through a redraw only when it still hits the same action."""
     if shown is None or (shown.on_pick, shown.on_context) != (pressed.on_pick, pressed.on_context):
         return None
     key = nearest_mark(shown.targets, projection, size, pointer)
-    if shown is not pressed and key != nearest_mark(pressed.targets, projection, size, pointer):
-        return None
-    return key
+    return key if key == pressed_key else None
 
 
 def _mark_score(target, projected, pointer):
