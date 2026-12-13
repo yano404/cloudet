@@ -133,6 +133,7 @@ class StickerCircle:
     plane_id: int | None = None
     circle_index: int | None = None
     diameter_mm: float | None = None
+    merge_source: str | None = ""
 
 
 @dataclass
@@ -204,6 +205,7 @@ def circles_from_docs(
                     plane_id=plane_id,
                     circle_index=ci,
                     diameter_mm=_opt_float(c.get("diameter_mm")),
+                    merge_source=c.get("merge_source", ""),
                 )
             )
     return out
@@ -331,7 +333,7 @@ def merge_stickers(
 
 
 def _sticker_point(circle):
-    radius = None if circle.diameter_mm is None else circle.diameter_mm / 2
+    radius = None if circle.diameter_mm is None or circle.merge_source != "" else circle.diameter_mm / 2
     return StickerPoint(circle.scan, circle.center, circle_key(circle.scan, circle.plane_id, circle.circle_index), radius)
 
 
@@ -403,6 +405,7 @@ def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings):
         by_name.setdefault(name, []).append(index)
         old = inherited.get(index)
         keep_excluded = old is not None and _kept_unused(old)
+        carried = old if circle.merge_source else None
         if keep_excluded:
             warnings.append(f"{circle.scan} {circle.source} {name}: kept not used ({old.note})")
         observations.append(Observation(
@@ -410,7 +413,7 @@ def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings):
             marker=name,
             xyz=circle.center,
             use=not keep_excluded,
-            sigma_mm=sigma_mm,
+            sigma_mm=sigma_mm if carried is None or carried.sigma_mm is None else carried.sigma_mm,
             note=_observation_note(old, circle, keep_excluded),
             source="" if old is None else old.source,
             kind=STICKER_CLASS,
@@ -420,6 +423,8 @@ def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings):
             face_xyz=circle.face_xyz,
             offset_n=circle.offset_n,
             offset_sigma_mm=circle.offset_sigma_mm,
+            sigma_n_mm=None if carried is None else carried.sigma_n_mm,
+            sigma_t_mm=None if carried is None else carried.sigma_t_mm,
             xyz_detect=circle.center_detect,
             plane_id=circle.plane_id,
             circle_index=circle.circle_index,

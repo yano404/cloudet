@@ -220,6 +220,18 @@ class ProjectModel:
                 view = replace(view, active_plane_id=None, focus="plane")
             self._put(sid, d.evolve(planes=[g for g in d.planes if g.id not in gids], view=view), "planes")
 
+    def replace_planes(self, removed, replacements, *, sid: str | None = None) -> None:
+        """Replace a set of planes, including restoring their original identifiers."""
+        removed = frozenset(removed)
+        with self._command():
+            sid, document = self._target(sid)
+            missing = removed - set(document.ids)
+            if missing:
+                raise KeyError(f"no planes {sorted(missing)}")
+            remaining = tuple(plane for plane in document.planes if plane.id not in removed)
+            updated = document.evolve(planes=(*remaining, *replacements))
+            self._put(sid, updated, "planes")
+
     def select(self, gid: int, kind: str = "plane", index: int | None = None, *, sid: str | None = None) -> None:
         """Select a plane or one of the markers that belongs to it."""
         if kind not in FOCUS_KINDS:

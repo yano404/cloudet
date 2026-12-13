@@ -52,6 +52,7 @@ _CIRCLE_FIELDS = (
     "rim_check",
     "rim_refit",
     "rim_finish",
+    "merge_source",
 )
 
 

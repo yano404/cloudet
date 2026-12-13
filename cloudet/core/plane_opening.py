@@ -1,6 +1,7 @@
 """Measure how far two fitted planes open over their observed points."""
 
 from dataclasses import dataclass
+from math import atan2
 
 import numpy as np
 
@@ -17,6 +18,8 @@ class PlaneOpening:
 
     distance_mm: float
     sigma_mm: float
+    offset_mm: float = 0.0
+    tilt_mrad: float = 0.0
 
     @property
     def lower_mm(self):
@@ -74,7 +77,9 @@ def _opening_at_observed_points(common, first, second):
     distance, position = max(extremes, key=lambda extreme: extreme[0])
     jacobian = np.r_[1., position]
     variance = jacobian @ (left_covariance + right_covariance) @ jacobian
-    return PlaneOpening(distance, float(np.sqrt(max(0., variance))))
+    left_normal, right_normal = first.fit.chart.normal, second.fit.chart.normal
+    tilt = atan2(np.linalg.norm(np.cross(left_normal, right_normal)), abs(left_normal @ right_normal))
+    return PlaneOpening(distance, float(np.sqrt(max(0., variance))), abs(float(delta[0])), tilt * 1e3)
 
 
 def _largest_at_points(chart, delta, points):

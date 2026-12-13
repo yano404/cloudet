@@ -1,8 +1,8 @@
 """Apply the Mark Browser's plane and sticker edits."""
 
 from functools import partial
+from time import perf_counter
 
-import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from cloudet.gui.common.edit_history import UndoRecord
@@ -10,6 +10,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
 from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.gui.mark.entity_labels import circle_label
+from cloudet.mark.merge_fit import fit_merged_plane, merged_region
 
 
 class PlaneTreeEdits:
@@ -38,27 +39,71 @@ class PlaneTreeEdits:
         reason = self.page.merge_preview.unchecked_reason()
         if reason is not None or warning is not None:
             measured = "" if warning is None else f"The measured opening reaches {warning.distance_mm:.3g} mm."
-            summary = (f"The opening could not be checked: {reason}. Merge anyway?" if reason is not None
-                       else f"The planes open by up to {warning.distance_mm:.3g} mm. Merge them?")
+            summary = (f"The opening could not be checked: {reason}. Merge anyway?" if reason is not None else
+                       f"These planes are up to {warning.distance_mm:.3g} mm apart where they have points "
+                       f"(offset {warning.offset_mm:.3g} mm, tilt {warning.tilt_mrad:.3g} mrad). "
+                       "Merge them into one plane?")
             dialog = LongMessage(self.page, "Merge planes", summary, measured if reason is not None else "", ok="Merge")
             if self.page.window().dialogs.run(dialog) != QDialog.Accepted:
                 self.page.window().status("Merge cancelled.", workspace="mark")
                 return
-        self._merge_planes(planes)
+        self.page.run_mark_operation(self._merge_steps(ids))
 
-    def _merge_planes(self, planes):
-        target, *others = planes
-        merged = target["indices"]
-        for other in others:
-            merged = np.union1d(merged, other["indices"])
-        with self.page.window().project_state.mark.transaction():
-            self.page.window().project_state.mark.update_plane(target["id"], indices=merged, fit=None)
-            self.page.window().project_state.mark.delete_planes([g["id"] for g in others])
-            self.page.window().project_state.mark.select(target["id"])
-        self.page.window().status(
-            f"merged {len(planes)} planes into {target['name']} "
-            f"({len(merged):,} pts) — press Fit to refit", workspace="mark"
+    def _merge_steps(self, ids):
+        page = self.page
+        window = page.window()
+        model = window.project_state.mark
+        scan = model.open_sid
+        previous_view = model.view()
+        previous = tuple(model.plane(identity) for identity in ids)
+        cloud, settings = page.state.full_points, page.state.settings
+        window.status(f"Combining {len(ids)} planes …", workspace="mark")
+        region = yield lambda: merged_region(previous)
+        detection = page.detection_for_work(len(region.indices))
+        window.status(f"fitting {region.name} ({len(region.indices):,} pts, {detection.compute_backend}) ...",
+                      workspace="mark")
+        started = perf_counter()
+        result = yield lambda: fit_merged_plane(
+            scan, cloud, region, previous, detection, settings.features, settings.markers.rim_max_move_mm,
         )
+        yield from page.face.cache.prepare(result.plane.to_dict(), result.plane.fit["plane"])
+        with model.transaction():
+            model.replace_planes(ids, (result.plane,))
+            model.select(region.id)
+        self._record_merge(model, scan, result.plane, previous, previous_view)
+        details = (*[f"Carried {source}" for source in result.carried], *result.refused)
+        heading = f"Merged and fitted {len(ids)} planes as {region.name}"
+        elapsed = perf_counter() - started
+        page.feedback.append_fit_log(f"{heading} ({elapsed:.3f}s) · " + " · ".join(details))
+        window.status(f"{heading} · {len(result.carried)} carried · Undo", workspace="mark",
+                      details="\n".join(details))
+
+    def _record_merge(self, model, scan, merged, previous, view):
+        window = self.page.window()
+
+        def problem():
+            if window.project_state.mark is not model:
+                return "the Mark editing session was closed"
+            current = {plane.id: plane for plane in model.planes(scan)}
+            if merged.id not in current or current[merged.id].digest != merged.digest:
+                return "the merged plane changed"
+            if any(plane.id in current for plane in previous if plane.id != merged.id):
+                return "an original plane has been restored"
+            return None
+
+        def restore(_root):
+            ids = {plane.id for plane in previous}
+            with model.transaction():
+                model.replace_planes((merged.id,), previous, sid=scan)
+                model.set_hidden(ids - view.hidden, False, sid=scan)
+                model.set_hidden(ids & view.hidden, True, sid=scan)
+                model.select_planes(view.selected_planes, view.active_plane_id, sid=scan)
+
+        window.edit_history.record(UndoRecord(
+            "Merge planes", window.project_state.view.root, restore,
+            lambda _result, workspace: window.status("Restored the original planes and stickers.", workspace=workspace),
+            unavailable_reason=problem,
+        ))
 
     def delete_active_selection(self):
         """Delete the active item according to the selection and workspace."""

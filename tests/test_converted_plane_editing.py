@@ -5,7 +5,7 @@ from threading import Event
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QDialog, QLabel
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.layout import scan_dir
@@ -77,7 +77,7 @@ def test_cancelling_a_merge_keeps_the_planes(tmp_path, qtbot, monkeypatch):
         wait_for_result(qtbot, lambda: mark.state.open_scan == "a" and mark.state.base_display_xyz is not None)
 
         def cancel(dialog):
-            prompts.append(dialog.windowTitle())
+            prompts.append((dialog.windowTitle(), dialog.findChild(QLabel).text()))
             return QDialog.Rejected
 
         monkeypatch.setattr(window.dialogs, "run", cancel)
@@ -86,7 +86,10 @@ def test_cancelling_a_merge_keeps_the_planes(tmp_path, qtbot, monkeypatch):
         wait_for_result(qtbot, mark.browser.merge_btn.isEnabled)
         mark.browser.merge_btn.click()
 
-        assert prompts == ["Merge planes"]
+        (title, heading), = prompts
+        assert title == "Merge planes"
+        assert "apart where they have points (offset" in heading
+        assert "tilt " in heading and "mrad). Merge them into one plane?" in heading
         assert len(mark.edits.planes) == 2
 
 

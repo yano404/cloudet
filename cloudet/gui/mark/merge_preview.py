@@ -54,7 +54,7 @@ class MergePreview:
         elif self.result.maximum is None:
             self.label.setText(f"{len(selected)} planes · opening unavailable")
         else:
-            self.label.setText(f"{len(selected)} planes · max opening {self.result.maximum.distance_mm:.3g} mm")
+            self.label.setText(f"{len(selected)} planes · up to {self.result.maximum.distance_mm:.3g} mm apart")
         self.label.setToolTip(self.label.text())
 
     def _set_request(self, selected):

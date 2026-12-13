@@ -10,13 +10,19 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QLabel, QToolButton
 
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.marker_types import marker_point
+from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
 from cloudet.data.objects import Objects
 from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.mark.duplicate_stickers import DUPLICATE_COLOUR
+from cloudet.mark.sticker_measurements import measure_marker_point
+from cloudet.mark.sticker_table import sticker_table
 from cloudet.register.mark_guides import read_mark_guides
 from register_testbed import open_window
+from mark_face_testbed import sticker_face
+from sticker_testbed import sticker_circle
 from test_mark_behavior import tree_row
 from window_actions import screen_point, wait_for_result
 
@@ -116,7 +122,8 @@ def test_a_tree_selection_previews_the_opening_before_merge(qtbot, mark_scene):
     wait_for_result(qtbot, mark_scene.browser.merge_btn.isEnabled)
 
     assert mark_scene.merge_preview.result.maximum.distance_mm == pytest.approx(0.08, abs=0.005)
-    assert "2 planes · max opening" in mark_scene.merge_preview.label.text()
+    assert "2 planes · up to 0.08" in mark_scene.merge_preview.label.text()
+    assert mark_scene.merge_preview.label.text().endswith("mm apart")
 
 
 def test_unfitted_planes_require_merge_confirmation(qtbot, mark_scene, monkeypatch):
@@ -136,6 +143,68 @@ def test_unfitted_planes_require_merge_confirmation(qtbot, mark_scene, monkeypat
 
     assert shown == ["The opening could not be checked: some planes have no fit with enough points. Merge anyway?"]
     assert len(mark_scene.edits.planes) == 2
+
+
+@pytest.fixture
+def merge_with_stickers(tmp_path, qtbot, monkeypatch):
+    centres = ((-35., 0., 0.), (35., 0., 0.))
+    cloud = sticker_face(tuple((x, y, 0.3) for x, y, _ in centres))
+    write_ply_xyz(tmp_path / "sample.ply", cloud)
+    save_scans(tmp_path, ScanSet([Scan("sample", "sample.ply", fixed=True)]))
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("mark")
+        mark = window.mark_page
+        wait_for_result(qtbot, lambda: mark.state.base_display_xyz is not None)
+        model = window.project_state.mark
+        points = mark.state.full_points
+        observations = []
+        for index, centre in enumerate(centres):
+            indices = np.flatnonzero((points[:, 0] < 0) if index == 0 else (points[:, 0] >= 0))
+            circle = sticker_circle(0, centre, name=f"Sticker {index}", reasons=["circular_feature"])
+            circle["dot"] = dot = measure_marker_point(circle, points[indices])
+            geometry = {"normal": [0., 0., 1.], "d": 0., "status": "ok", "n_points": len(indices),
+                        "inlier_local": np.arange(len(indices)), "threshold_mm": 0.1, "mad_sigma_mm": 0.015}
+            plane = model.add_plane(indices, name=f"Patch {index}", fit={"plane": geometry, "circles": [circle]})
+            observations.append(Observation("sample", circle["name"], marker_point(circle), use=index == 0,
+                                            kind="sticker", normal=dot["normal"], face_xyz=dot["face_xyz"],
+                                            offset_mm=dot["height_mm"], plane_id=plane, circle_index=0,
+                                            sigma_mm=0.12, note="Hand reviewed"))
+        save_markers(tmp_path, MarkerSet(observations))
+        previous = model.planes()
+        model.select_planes({plane.id for plane in previous})
+        monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QDialog.Accepted)
+        wait_for_result(qtbot, mark.browser.merge_btn.isEnabled)
+        mark.browser.merge_btn.click()
+        wait_for_result(qtbot, lambda: len(model.planes()) == 1 and not window.job_queue.sequence.busy, timeout=30_000)
+        yield window, model, previous
+
+
+def test_merge_fits_the_combined_region(merge_with_stickers):
+    _, model, previous = merge_with_stickers
+    merged, = model.planes()
+
+    assert merged.fit["plane"]["n_points"] > max(len(plane.indices) for plane in previous)
+    np.testing.assert_array_equal(merged.indices, np.union1d(*[plane.indices for plane in previous]))
+
+
+def test_merge_keeps_the_stickers_and_their_reviewed_values(tmp_path, merge_with_stickers):
+    _, model, _ = merge_with_stickers
+    merged, = model.planes()
+    model.save()
+    _, proposed = sticker_table(tmp_path, ["sample"], include_warned=True)
+    first, second = proposed.markers.observations
+
+    assert (first.marker, second.marker) == ("Sticker 0", "Sticker 1")
+    assert not second.use and second.note == "Hand reviewed" and second.sigma_mm == 0.12
+    assert merged.fit["circles"][1]["merge_source"] == "Patch 1/Sticker 1"
+
+
+def test_one_undo_restores_the_original_fits(merge_with_stickers):
+    window, model, previous = merge_with_stickers
+
+    window.edit_history.action.trigger()
+
+    assert tuple(plane.digest for plane in model.planes()) == tuple(plane.digest for plane in previous)
 
 
 @pytest.fixture
@@ -227,7 +296,7 @@ def test_a_failed_opening_can_be_retried(qtbot, failed_opening):
     label.linkActivated.emit("retry")
     wait_for_result(qtbot, failed_opening.browser.merge_btn.isEnabled, timeout=5_000)
 
-    assert "max opening" in label.text()
+    assert "mm apart" in label.text()
 
 
 def test_the_same_sticker_name_warns_only_within_one_scan(tmp_path, qtbot):
@@ -287,4 +356,5 @@ def test_merge_uses_the_replacement_selection_after_a_late_opening(qtbot, mark_s
 
     monkeypatch.setattr(mark_scene.window().dialogs, "run", unexpected_confirmation)
     mark_scene.browser.merge_btn.click()
+    wait_for_result(qtbot, lambda: not mark_scene.window().job_queue.sequence.busy)
     assert tuple(plane["id"] for plane in mark_scene.edits.planes) == (0, 2)
