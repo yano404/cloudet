@@ -177,4 +177,3 @@ class ProjectWorkspaces:
     def _display_edit(self):
         with self.window.job_queue.editing(), self.window.view3d.rendering_held():
             yield
-

@@ -23,6 +23,7 @@ from cloudet.gui.common.frame import (
 )
 from cloudet.gui.common.icons import app_icon
 from cloudet.gui.common.qt_helpers import install_qt_message_filter
+from cloudet.gui.common.mark_assignment import MarkPlaneRequests
 from cloudet.gui.common.messages import WindowActions, WindowStatus
 from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.preferences import DISPLAY_FIELDS, POINT_SIZE_FIELDS
@@ -84,6 +85,7 @@ class ProjectWindow(QMainWindow):
         self.files = ProjectFiles(self)
         self.lifetime.files.callback(self.files.presence.close)
         self.catalogue_edits = CatalogueEdits(self)
+        self.mark_plane_requests = MarkPlaneRequests(self.set_workspace)
         self.name_rules = NameRulesEditor(self)
         self.lifetime.detach.callback(self.name_rules.close)
         self.registration = RegistrationCommands(self)

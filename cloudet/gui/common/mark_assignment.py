@@ -5,6 +5,28 @@ from functools import partial
 from cloudet.register.mark_guides import MarkGuideChange
 
 
+class MarkPlaneRequests:
+    """Deliver a requested scan and plane after Mark has opened."""
+
+    def __init__(self, activate):
+        self._activate = activate
+        self._display = None
+
+    def subscribe(self, display):
+        """Register the Mark workspace's display callback."""
+        self._display = display
+
+    def close(self):
+        """Release the callback when Mark is closed."""
+        self._display = None
+
+    def show(self, scan, plane):
+        """Enter Mark before notifying the page of the requested plane."""
+        self._activate("mark")
+        if self._display is not None:
+            self._display(scan, plane)
+
+
 def face_title(objects, face_id):
     """Name a face in the scope of its object."""
     face, owner = objects.face(face_id), objects.owner(face_id)
@@ -29,11 +51,5 @@ def mark_assignment_commands(window, guide, selected, linked, objects, save):
         actions = [(label, guarded(command))]
     else:
         actions = [("Select the destination face in the Browser", None)]
-    actions.append(("Show in Mark", guarded(partial(_show_in_mark, window, guide))))
+    actions.append(("Show in Mark", guarded(partial(window.mark_plane_requests.show, guide.scan, guide.plane_id))))
     return tuple(actions)
-
-
-def _show_in_mark(window, guide):
-    window.set_workspace("mark")
-    page = window.mark_page
-    page.scans.open_scan(guide.scan, on_open=lambda: window.project_state.mark.select(guide.plane_id))

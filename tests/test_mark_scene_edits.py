@@ -12,7 +12,10 @@ from PySide6.QtWidgets import QDialog, QLabel, QToolButton
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
+from cloudet.data.objects import Objects
+from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.mark.duplicate_stickers import DUPLICATE_COLOUR
+from cloudet.register.mark_guides import read_mark_guides
 from register_testbed import open_window
 from test_mark_behavior import tree_row
 from window_actions import screen_point, wait_for_result
@@ -87,6 +90,23 @@ def test_shift_click_selects_the_same_rows_in_the_browser(qtbot, mark_scene):
     wait_for_result(qtbot, lambda: mark_scene.browser.plane_tree.selected_plane_ids() == [0, 1], timeout=5_000)
 
     assert all(tree_row(tree, ("plane", index)).isSelected() for index in (0, 1))
+
+
+def test_show_in_mark_selects_the_requested_plane_on_first_entry(tmp_path, qtbot):
+    count = write_mark_scene(tmp_path)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("mark")
+        page = window.mark_page
+        wait_for_result(qtbot, lambda: page.state.base_display_xyz is not None)
+        add_mark_regions(page, count)
+        window.project_state.mark.save()
+    guide = next(guide for guide in read_mark_guides(tmp_path, {"sample": np.eye(4)}) if guide.plane_id == 1)
+
+    with open_window(qtbot, tmp_path) as window:
+        assert window.mark_page is None
+        commands = dict(mark_assignment_commands(window, guide, None, None, Objects(), save=None))
+        commands["Show in Mark"]()
+        wait_for_result(qtbot, lambda: window.mark_page.browser.plane_tree.selected_plane_ids() == [guide.plane_id])
 
 
 def test_a_tree_selection_previews_the_opening_before_merge(qtbot, mark_scene):

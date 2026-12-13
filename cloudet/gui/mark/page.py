@@ -86,6 +86,8 @@ class MarkPage(QWidget):
         self._work.callback(self.face.features.close_review)
         self.scan_markers = ScanMarkers(self)
         self.scans = MarkScans(self)
+        window.mark_plane_requests.subscribe(self.show_requested_plane)
+        self._work.callback(window.mark_plane_requests.close)
         window.lifetime.views.callback(self.scans.release_clouds)
         self.scan_import = ScanImport(self)
         self.sticker_recording = StickerRecording(window.project_state.view.root)
@@ -116,6 +118,10 @@ class MarkPage(QWidget):
         window.view_sessions.attach_controls(window.mark_view.presentation, self, self.browser.plane_actions.pick_point)
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
         window.project_state.subscribe(self._project_changed)
+
+    def show_requested_plane(self, scan, plane):
+        """Select the requested plane after its scan has been opened."""
+        self.scans.open_scan(scan, on_open=lambda: self.window().project_state.mark.select(plane))
 
     def _build_point_sizes(self, header):
         self.point_sizes = PointSizes(self.state.view_settings, self.state.set_point_sizes)
