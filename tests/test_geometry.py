@@ -332,18 +332,18 @@ def test_normal_axis_rotation_has_no_effect():
     assert rotated.d == pytest.approx(plane.d, abs=1e-12)
 
 
-def test_rotate_point_about_line():
-    pt = np.array([1.0, 0.0, 0.0])
-    axis = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
-    rotated = rotate_point_about_line(pt, axis, 90.0)
-    assert np.allclose(rotated, [0.0, 1.0, 0.0], atol=1e-12)
+@pytest.mark.parametrize(
+    ("point", "axis_origin", "axis_direction", "expected"),
+    [
+        pytest.param((1, 0, 0), (0, 0, 0), (0, 0, 1), (0, 1, 0), id="through-origin"),
+        pytest.param((0, 0, 0), (0, 0, 10), (1, 0, 0), (0, 10, 10), id="offset"),
+    ],
+)
+def test_rotates_point_about_line(point, axis_origin, axis_direction, expected):
+    axis = Line(np.array(axis_origin, dtype=float), np.array(axis_direction, dtype=float))
+    rotated = rotate_point_about_line(np.array(point, dtype=float), axis, 90.0)
 
-
-def test_rotate_point_about_offset_axis():
-    pt = np.array([0.0, 0.0, 0.0])
-    axis = Line(np.array([0.0, 0.0, 10.0]), np.array([1.0, 0.0, 0.0]))
-    rotated = rotate_point_about_line(pt, axis, 90.0)
-    assert np.allclose(rotated, [0.0, 10.0, 10.0], atol=1e-12)
+    assert np.allclose(rotated, expected, atol=1e-12)
 
 
 def test_rotate_point_360_returns_original():

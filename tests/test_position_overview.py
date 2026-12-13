@@ -456,13 +456,14 @@ def test_position_rows_have_no_scan_dot(overview):
     assert overview.register_panes.scans_tab.nodes["position", "datum"].icon(0).isNull()
 
 
-def test_sticker_scan_rows_have_a_dot(overview):
+@pytest.mark.parametrize(
+    "node_key",
+    [
+        pytest.param(("obs", "a", "S001"), id="sticker"),
+        pytest.param(("cone_obs", "T1", "a"), id="cone"),
+    ],
+)
+def test_observation_rows_have_scan_dot(overview, node_key):
     objects = overview.register_panes.objects_tab
 
-    assert not objects.items["obs", "a", "S001"].icon(0).isNull()
-
-
-def test_cone_scan_rows_have_a_dot(overview):
-    objects = overview.register_panes.objects_tab
-
-    assert not objects.items["cone_obs", "T1", "a"].icon(0).isNull()
+    assert not objects.items[node_key].icon(0).isNull()
