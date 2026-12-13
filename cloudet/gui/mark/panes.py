@@ -6,9 +6,9 @@ from cloudet.gui.common.docks import Pane, PaneLayout
 
 
 MARK_LAYOUT = PaneLayout("mark", (
-    Pane("mark_browser", "Browser", Qt.LeftDockWidgetArea, width=380, required=True),
-    Pane("mark_face", "Plane", Qt.RightDockWidgetArea, width=390, scroll=False, required=True),
-    Pane("mark_markers", "Markers of this scan", Qt.BottomDockWidgetArea, height=0.30, scroll=False, required=True),
+    Pane("mark_browser", "Browser", Qt.LeftDockWidgetArea, width=380),
+    Pane("mark_face", "Plane", Qt.RightDockWidgetArea, width=390, scroll=False),
+    Pane("mark_markers", "Markers of this scan", Qt.BottomDockWidgetArea, height=0.30, scroll=False),
 ))
 
 

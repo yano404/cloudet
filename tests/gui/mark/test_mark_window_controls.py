@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from cloudet.gui.common.jobs import JobName
+from cloudet.gui.window import ProjectWindow
 import pytest
 from tests.support.photo_testbed import make_photo_window, mark_window, qapp
-from tests.support.project_records import read_project_json
 
 
 pytestmark = pytest.mark.rendering
@@ -227,7 +227,6 @@ def test_reset_layout_keeps_register_layout(qtbot, mark_with_a_floating_face):
     from PySide6.QtCore import Qt
 
     from cloudet.gui.common import docks
-    from cloudet.gui.window import ProjectWindow
 
     window = mark_with_a_floating_face
     window.set_workspace("register")
@@ -246,20 +245,27 @@ def test_reset_layout_keeps_register_layout(qtbot, mark_with_a_floating_face):
     assert reopened.close()
 
 
-def test_saved_layout_reopens_scan_docks(mark_window):
-    """Mark reopens the scan docks in a saved layout."""
-    host = mark_window.mark_page
-    host.face.dock.close()
-    host.stickers.dock.close()
+def test_hidden_panes_stay_closed(mark_window):
+    """A saved layout with closed panes offers the View menu."""
 
-    mark_window.set_workspace("register")
-    mark_window.set_workspace("mark")
+    root = mark_window.project_state.view.root
+    for name in mark_window.dockset.names_of("mark"):
+        mark_window.dockset.docks[name].close()
 
-    assert all(dock.isVisible() for dock in (host.browser.dock, host.face.dock, host.stickers.dock))
+    assert mark_window.close()
+    reopened = ProjectWindow(root)
+    reopened.show()
+    reopened.set_workspace("mark")
+
+    prompt = reopened.mark_view.presentation.prompt.widget
+    assert prompt.isVisible() and "View menu" in prompt.text()
+    reopened.view_controls.actions["mark_browser"].trigger()
+    assert prompt.isHidden()
+    assert reopened.close()
 
 
-def test_opening_scan_restores_tools(mark_window, qtbot):
-    """Opening a scan restores the closed tools."""
+def test_scan_respects_closed_panes(mark_window, qtbot):
+    """Opening a scan preserves the pane visibility."""
     host = mark_window.mark_page
     host.face.dock.close()
     host.stickers.dock.close()
@@ -271,7 +277,7 @@ def test_opening_scan_restores_tools(mark_window, qtbot):
     host.browser.tree.itemDoubleClicked.emit(scan, 0)
     qtbot.waitUntil(lambda: host.state.open_scan == "scan_2")
 
-    assert host.face.dock.isVisible() and host.stickers.dock.isVisible()
+    assert host.face.dock.isHidden() and host.stickers.dock.isHidden()
 
 
 def test_clean_mark_leaves_without_prompt(mark_window, monkeypatch):
@@ -352,25 +358,26 @@ def test_register_reads_sticker_on_exit(sticker_saved_on_leaving_mark):
     assert any("SAVED_MARK" in observations.table.item(row, 3).text() for row in range(observations.table.rowCount()))
 
 
-def test_mark_reads_latest_registration(sticker_saved_on_leaving_mark):
-    """Returning to mark reads the latest registration."""
-    import json
-
+def test_mark_keeps_saved_snapshot(sticker_saved_on_leaving_mark):
+    """A direct file edit is read by the next window."""
     from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 
     window = sticker_saved_on_leaving_mark
     root = window.project_state.view.root
     markers = load_markers(root)
     save_markers(root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
-    transform_file = root / "registration" / "transforms.json"
-    solution = read_project_json(transform_file)
-    solution["created"] = "2026-12-03T03:00:00+00:00"
-    solution["reference"] = {"kind": "photogrammetry"}
-    transform_file.write_text(json.dumps(solution))
     window.set_workspace("mark")
     table = window.mark_page.stickers.table
+    assert all(table.item(row, 2).text() != "FROM_REGISTER" for row in range(table.rowCount()))
+    assert window.close()
+
+    reopened = ProjectWindow(root)
+    reopened.show()
+    reopened.set_workspace("mark")
+    reopened.mark_page.scans.open_cloud_now("scan_1")
+    table = reopened.mark_page.stickers.table
     assert any(table.item(row, 2).text() == "FROM_REGISTER" for row in range(table.rowCount()))
-    assert "Frame: the photogrammetry frame." in window.solution_label.toolTip()
+    assert reopened.close()
 
 
 def test_register_waits_for_mark_edit(mark_window, qtbot):

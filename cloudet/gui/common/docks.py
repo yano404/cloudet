@@ -23,7 +23,6 @@ class Pane:
     width: int | None = None
     height: int | float | None = None
     scroll: bool = True
-    required: bool = False
     stale_help: str = "From the previous selection."
 
 
@@ -194,12 +193,6 @@ class DockSet:
         for n, d in self.docks.items():
             if self.workspace_of[n] != workspace:
                 d.setVisible(False)
-
-    def show_required(self, workspace):
-        """Reopen the required panes when a workspace or its content is opened."""
-        for name in self.names_of(workspace):
-            if self.panes[name].required and self.docks[name].isHidden():
-                self.docks[name].show()
 
     def bring_back_lost(self, workspace=None) -> None:
         """A floating dock whose place is on no screen now (a display taken away): docked into the window again."""

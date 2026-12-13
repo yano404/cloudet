@@ -81,6 +81,7 @@ class MarkPage(QWidget):
         window.frame_label.setText("frame: the scan's own (as exported)")
         window.context_label.show()
         window.frame_label.show()
+        self._update_pane_prompt()
 
     def build(self) -> None:
         # The stack has already allocated this page's geometry. In particular,
@@ -127,8 +128,28 @@ class MarkPage(QWidget):
             follow_button_colours(pane, writes=writes)
         self._bind_keys(window.keys)
         window.view_sessions.attach_controls(window.mark_view.presentation, self, self.browser.plane_actions.pick_point)
+        self._mount_pane_prompt()
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
         window.project_state.subscribe(self._project_changed)
+
+    def _mount_pane_prompt(self):
+        window = self.window()
+        prompt = QLabel("Use the View menu to reopen a pane.")
+        prompt.setObjectName("card")
+        prompt.setAutoFillBackground(True)
+        prompt.setAttribute(Qt.WA_TransparentForMouseEvents)
+        window.view_sessions.attach_prompt(window.mark_view.presentation, prompt)
+        for name in window.dockset.names_of("mark"):
+            window.dockset.docks[name].visibilityChanged.connect(self._update_pane_prompt)
+        self._update_pane_prompt()
+
+    def _update_pane_prompt(self):
+        window = self.window()
+        presentation = window.mark_view.presentation
+        panes = window.dockset.names_of("mark")
+        presentation.prompt.widget.setVisible(
+            window.view_sessions.active is presentation and all(window.dockset.docks[name].isHidden() for name in panes)
+        )
 
     def show_requested_plane(self, scan, plane):
         """Select the requested plane after its scan has been opened."""

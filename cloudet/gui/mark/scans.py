@@ -210,7 +210,6 @@ class MarkScans:
     def open_scan(self, scan_id, on_open=None):
         """Open a scan for the user, reading an uncached cloud off thread."""
         if scan_id == self.page.state.open_scan and len(self.page.state.full_points):
-            self.page.window().dockset.show_required("mark")
             if on_open is not None:
                 on_open()
             return
@@ -279,7 +278,6 @@ class MarkScans:
         cloud = self.scan_cloud_path(sid)
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
-        page.window().dockset.show_required("mark")
         prev = self.page.state.open_scan
         keep_cloud = load_cloud and sid == prev and len(self.page.state.full_points) > 0
         cached = None

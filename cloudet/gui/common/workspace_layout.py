@@ -77,7 +77,6 @@ class WorkspaceLayout:
 
     def _finish_arrangement(self):
         self.docks.hide_other_workspaces(self.workspace)
-        self.docks.show_required(self.workspace)
         self.docks.bring_back_lost(self.workspace)
 
     def save(self):
