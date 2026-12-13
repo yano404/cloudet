@@ -129,7 +129,7 @@ class FaceDetails:
         self.map = self.map_target = None
         sources = () if face is None else tuple(sorted(
             review_sources(self.record, face.id),
-            key=lambda source: self.page.source_order(source.scan, source.comparison.label),
+            key=lambda source: self.page.selection_view.source_order(source.scan, source.comparison.label),
         ))
         self.review.clear()
         if face is None:

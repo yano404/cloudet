@@ -1,0 +1,114 @@
+"""Show placed Measure scans and dispatch actions on their marks."""
+
+from dataclasses import replace
+
+from cloudet.core.se3 import make_transform
+from cloudet.data.pose_files import lone_scan
+from cloudet.gui.common.scene_content import CameraFit, SceneContent
+from cloudet.gui.measure.face_marks import face_marks
+from cloudet.gui.measure.scene import SceneItemKind, compose_scene, review_marks
+from cloudet.gui.measure.view_coordinates import ViewCoordinates
+
+
+class MeasureViewport:
+    """Own the placed scene and the coordinates it displays."""
+
+    def __init__(self, page, placed):
+        self.page = page
+        self.window = page.window
+        self.placed = placed
+        self.coordinates = ViewCoordinates(self.window.view3d, self._redraw_coordinates)
+        self.scan_scene = None
+
+    def refresh_scene(self):
+        """Refresh the marks without replacing the displayed scan geometry."""
+        self._restyle_scene(self._review_marks())
+
+    def refresh_review_marks(self):
+        """Draw the support for the current Review selection in both views."""
+        review = self._review_marks()
+        self.page.faces.residuals.highlight_points(review.section, review.photo_marks)
+        self._restyle_scene(review)
+
+    def _review_marks(self):
+        source, point = self.page.faces.review.highlighted()
+        target = self.page.faces.map_target
+        current = target is not None and target.face == self.page.selected_face and target.record == self.page.faces.record
+        return review_marks(self.page.faces.map if current else None, source, point, self.coordinates.points, self.placed.colour)
+
+    def _restyle_scene(self, review):
+        if self.window.workspace == "measure" and self.scan_scene is not None:
+            base = replace(self.scan_scene, fit=CameraFit.KEEP)
+            self.placed.restyle(self._compose_scene(base, review))
+
+    def show_scans(self, view):
+        """Show the scans and marks in the current display coordinates."""
+        poses = self.survey_poses()
+        fixed = not view.transforms and bool(poses)
+        placed = tuple(scan for scan in view.scans if scan.id in poses)
+        visible = tuple(scan.id for scan in placed if self.window.position_visibility.includes(scan.position_key))
+        label = "scans shown: all" if visible and len(placed) == len(visible) else f"scans shown: {len(visible)}"
+        fit = CameraFit.SCENE if self.placed.content is None else CameraFit.KEEP
+        prefix = "scan's own axes · " if fixed else "registered · "
+        transforms = None
+        if self.coordinates.frame is not None:
+            prefix = "display axes · "
+            transforms = self.coordinates.frame.place_transforms(poses)
+        self.scan_scene = SceneContent(scans=visible, label=label, scan_opacity=1.0, fit=fit,
+                                       own_axes=fixed and transforms is None, transforms=transforms, caption_prefix=prefix)
+        self.placed.show_focus(self._compose_scene(self.scan_scene, self._review_marks()))
+
+    def _compose_scene(self, base, review):
+        catalogue = face_marks(self.page.objects, self.page.faces.record, self.page.face_search, base.scans, self.page.selected_face,
+                               self.coordinates.points, only=self.page.edits.only_face)
+        inspection = self.page.inspection.patch_marks(self.coordinates.points)
+        assembly = self.page.assembly.scene(self.coordinates.points)
+        draft = self.page.assembly.draft
+        can_pick_faces = draft is None or "plane" in draft.possible_kinds()
+        return compose_scene(base, catalogue, review, inspection, assembly, can_pick_faces=can_pick_faces,
+                             on_pick=self.choose_scene_item, on_context=self.page.edits.scene_menu)
+
+    def choose_scene_item(self, item, _modifiers=None):
+        """Dispatch a click to the action named by the clicked mark."""
+        identity = item.identity
+        if item.kind is SceneItemKind.FACE:
+            if self.page.edits.finish_move(identity):
+                return
+            current = self.page.selected_face
+            self.page.browser.choose_face(identity)
+            if current == identity:
+                self.page.assembly.choose_face(identity)
+        elif item.kind is SceneItemKind.QUANTITY:
+            self.page.assembly.choose_quantity(identity)
+        elif item.kind is SceneItemKind.EXPORT_MARK:
+            self.page.assembly.toggle_export(identity)
+        elif item.kind is SceneItemKind.INSPECTION_PART:
+            self.page.inspection.choose_part(identity)
+        elif item.kind is SceneItemKind.MARK_PLANE:
+            self.page.selection_view.choose_mark_guide((identity, item.plane_id))
+
+    def survey_poses(self):
+        """Return placements used by measurement, including a lone unadjusted scan."""
+        view = self.window.project_state.view
+        if view.transforms:
+            return view.transforms
+        fixed = lone_scan(view.root, view.scans)
+        return {fixed: make_transform()} if fixed else {}
+
+    def focus(self, point):
+        """Focus on a point specified in the measured survey coordinates."""
+        self.window.view3d.focus_at(self.coordinates.points(point))
+
+    def show_display_axes(self, enabled):
+        """Use aligned coordinates when the displayed assembly has a frame."""
+        saved = self.page.faces.record
+        frame = saved.body["assembly"].get("frame") if enabled and saved is not None else None
+        self.coordinates.use(frame)
+
+    def _redraw_coordinates(self):
+        self.show_scans(self.window.project_state.view)
+        self.refresh_review_marks()
+
+    def survey_ray(self):
+        """Return the shared pointer ray expressed in the saved survey frame."""
+        return self.coordinates.survey_ray()

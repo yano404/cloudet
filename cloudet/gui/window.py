@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import sys
-from contextlib import contextmanager, nullcontext
-from dataclasses import replace
 from html import escape
 from functools import partial
 from pathlib import Path
@@ -15,12 +13,13 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from cloudet.gui.project_state import ProjectState
+from cloudet.gui.project_workspaces import ProjectWorkspaces, WORKSPACE_LAYOUTS
 from cloudet.gui.common.docks import DockSet
 from cloudet.gui.common.catalogue_edits import CatalogueEdits
 from cloudet.gui.common.edit_history import EditHistory
 from cloudet.gui.common.frame import (
-    CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar, WorkspaceNavigation,
-    WorkspaceEntry, WorkspaceKeys, WorkspacePages,
+    CARD_STYLE, DOCK_SEPARATOR_STYLE, ViewMenu, WindowToolbar,
+    WorkspaceKeys, WorkspacePages,
 )
 from cloudet.gui.common.icons import app_icon
 from cloudet.gui.common.qt_helpers import install_qt_message_filter
@@ -74,11 +73,9 @@ class ProjectWindow(QMainWindow):
         self.preferences = self.projects.preferences
         self.dockset = DockSet(self)
         self.lifetime.detach.callback(self.dockset.close_floating)
-        self.dock_layout = WorkspaceLayout(self, self.dockset, self.WORKSPACE_LAYOUTS, initial="register",
+        self.dock_layout = WorkspaceLayout(self, self.dockset, WORKSPACE_LAYOUTS, initial="register",
                                            captured=workspace_layout)
-        self.mark_page = None
-        self.measure_page = None
-        self._workspace_entries = {}
+        self.workspaces = ProjectWorkspaces(self)
         self.actions = WindowActions(self, partial(self.status, workspace="register"), lambda: self.job_queue.sequence.busy)
         self.project_state = ProjectState()
         self.lifetime.detach.callback(self.project_state.close)
@@ -112,18 +109,7 @@ class ProjectWindow(QMainWindow):
         self.pages.addWidget(self.view3d)
         self.setCentralWidget(self.pages)
         self.position_visibility = PositionVisibility(lambda: self.dockset.settings())
-        self._workspace_entries = {
-            "register": WorkspaceEntry(self.view3d, self.register_panes.build, self._show_register),
-            "mark": WorkspaceEntry(self.view3d, self._build_mark_page, self._show_mark,
-                                   refresh=partial(self.files.refresh_from_disk, precheck=False),
-                                   leaving=self._leave_mark, command_scope=self._display_edit),
-            "measure": WorkspaceEntry(self.view3d, self._build_measure_page, self._show_measure,
-                                      leaving=self._leave_measure),
-        }
-        self._workspace_entries["register"].build()
-        self.navigation = WorkspaceNavigation(
-            self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
-        )
+        self.workspaces.build(self.mark_view.presentation)
         self._build_view_menu()
         preference_changes = self.preferences.changed.connect(self._preferences_changed)
         self.lifetime.detach.callback(QObject.disconnect, preference_changes)
@@ -133,6 +119,21 @@ class ProjectWindow(QMainWindow):
     def workspace(self):
         """The workspace displayed by this window."""
         return self.dock_layout.workspace
+
+    @property
+    def mark_page(self):
+        """Editing workspace, once its controls have been built."""
+        return self.workspaces.mark_page
+
+    @property
+    def measure_page(self):
+        """Measurement workspace, once its controls have been built."""
+        return self.workspaces.measure_page
+
+    def set_workspace(self, workspace: str) -> None:
+        """Show a workspace if the current page can be left."""
+        self.workspaces.select(workspace)
+        self._update_workspace_menu(workspace=self.workspace)
 
     def _open_project(self, project_dir):
         if not self.files.open_project(project_dir):
@@ -156,16 +157,7 @@ class ProjectWindow(QMainWindow):
         self.view_sessions = ViewportSessions(self.view3d, placed)
         self.lifetime.views.callback(self.view_sessions.close)
         self.mark_view = MarkScene(self.view3d, self.view_sessions, partial(self.guard, workspace="mark"))
-        self._presentations = {"register": placed, "mark": self.mark_view.presentation, "measure": replace(placed)}
-        self.placed_view = self._bind_placed("register")
-
-    def _bind_placed(self, workspace, *, cache=True):
-        return self.view_sessions.bind_placed(
-            self._presentations[workspace], self.project_state, self.job_queue, workspace=workspace,
-            preferences=self.preferences,
-            can_cache=lambda: cache and not self.files.read_only,
-            status=partial(self.status, workspace=workspace), status_now=partial(self.status_now, workspace=workspace),
-        )
+        self.placed_view = self.workspaces.bind_viewport(placed)
 
     def _receive_mark(self, command):
         if not self.closed:
@@ -173,27 +165,6 @@ class ProjectWindow(QMainWindow):
 
     def _select_workspace(self, workspace):
         self.guard(lambda: self.set_workspace(workspace))
-
-    WORKSPACE_LAYOUTS = {
-        "register": {
-            "areas": {"left": ["browser"], "right": ["registration"],
-                      "bottom": ["observations", "review", "precheck", "compare"]},
-            "sizes": {"browser": (300, None), "registration": (300, None), "observations": (None, 300)},
-        },
-        "mark": {
-            "areas": {"left": ["mark_browser"], "right": ["mark_face"], "bottom": ["mark_markers"]},
-            "sizes": {"mark_browser": (380, None), "mark_face": (390, None), "mark_markers": (None, 0.30)},
-        },
-        "measure": {
-            "version": 4,
-            "areas": {"left": ["measure_browser"], "right": ["measure_card"],
-                      "bottom": ["measure_residuals", "measure_review", "measure_build", "measure_dimensions"]},
-            "splits": (("measure_residuals", "measure_review", Qt.Horizontal),),
-            "tabs": (("measure_build", "measure_dimensions"),),
-            "width_groups": ({"measure_residuals": 260, "measure_review": 280},),
-            "sizes": {"measure_browser": (300, None), "measure_card": (300, None), "measure_residuals": (None, 220)},
-        },
-    }
 
     def _build_view_menu(self) -> None:
         self.settings_action = add_application_menu(self, self.projects)
@@ -245,46 +216,6 @@ class ProjectWindow(QMainWindow):
         super().showEvent(event)
         self.dock_layout.shown()
 
-    def set_workspace(self, workspace: str) -> None:
-        """Show a workspace if the current page can be left."""
-        with self.view3d.rendering_held():
-            self.navigation.select(self.workspace, workspace)
-        self._update_workspace_menu(workspace=self.workspace)
-
-    def _highlight_workspace(self, workspace):
-        self.ws_buttons[workspace].setChecked(True)
-
-    def _may_enter_workspace(self, workspace):
-        return workspace != "mark" or not self.files.read_only
-
-    def _leave_workspace(self, workspace):
-        leaving = self._workspace_entries[workspace].leaving
-        if leaving is not None and not leaving():
-            return False
-        self.dock_layout.save()
-        return True
-
-    def _activate_workspace(self, workspace, *, changed):
-        if changed:
-            self.dock_layout.select(workspace)
-        if workspace != "mark":
-            self.mark_path.hide()
-        self.keys.select(workspace)
-        self.view_sessions.select(self._presentations.get(workspace))
-        self.frame_label.setVisible(workspace == "mark")
-        if changed:
-            self.status_line.clear()
-        self._highlight_workspace(workspace)
-        self._show_workspace(self._workspace_entries[workspace], changed=changed)
-        self.show_solution_caption()
-
-    def _show_workspace(self, entry, *, changed):
-        shown = entry.prepare() if changed else None
-        self.pages.setCurrentWidget(entry.widget)
-        if shown is not None:
-            self.dock_layout.restore()
-            shown()
-
     def _update_workspace_menu(self, workspace):
         available = self.measure_page.stage_panes() if workspace == "measure" and self.measure_page is not None else None
         self.view_controls.select(workspace, available=available)
@@ -298,63 +229,9 @@ class ProjectWindow(QMainWindow):
         if mark_active:
             self.mark_page.scan_import.sync_actions()
 
-    def _show_register(self, _first):
-        self.register_panes.enter()
-
-    def _build_measure_page(self):
-        # Load the survey operations and plots when the workspace is first opened.
-        from cloudet.gui.measure.page import MeasurePage
-
-        self.measure_page = MeasurePage(self, self._bind_placed("measure", cache=False))
-        presentation = self._presentations["measure"]
-        self.view_sessions.attach_controls(presentation, self.measure_page.stages)
-        self.view_sessions.attach_prompt(presentation, self.measure_page.stages.prompt)
-
-    def _show_measure(self, _first):
-        self.measure_page.enter()
-
-    def _leave_mark(self):
-        return self.mark_page is None or self.mark_page.confirm_leave()
-
-    def _leave_measure(self):
-        if self.measure_page is not None:
-            self.measure_page.leave()
-        return True
-
-    def _show_mark(self, first: bool) -> None:
-        page = self.mark_page
-        self.layout().activate()
-        self.pages.layout().activate()
-        if first:
-            page.start_project()
-        else:
-            page.stickers.refresh_marker_rows(reload_disk=True)
-        page.show_plane_warnings()
-        self._show_mark_path()
-        self.frame_label.setText("frame: the scan's own (as exported)")
-        self.mark_path.show()
-
-    def _build_mark_page(self):
-        # Load Mark's editing controls when the workspace is first opened.
-        from cloudet.gui.mark.page import MarkPage
-
-        page = MarkPage(self)
-        self.lifetime.jobs.callback(page.finish_background)
-        page.build()
-        for name, dock in (("mark_browser", page.browser.dock), ("mark_face", page.face.dock),
-                           ("mark_markers", page.stickers.dock)):
-            self.dockset.attach(name, dock, workspace="mark", required=True)
-            self.view_controls.add_dock(name)
-        self.mark_page = page
-
-    def _show_mark_path(self) -> None:
-        scan = self.mark_page.state.open_scan
-        self.mark_path.setText(f"Scan: {scan}" if scan is not None else "Add scans to begin")
-        self.mark_path.setToolTip(f"scans/{scan}/\nregistration/markers.json" if scan is not None else "")
-
     def _project_changed(self, fields) -> None:
         if "mark" in fields and self.workspace == "mark" and self.mark_page is not None:
-            self._show_mark_path()
+            self.workspaces.show_mark_path()
         if "registration" in fields:
             self.show_solution_caption()
 
@@ -389,9 +266,8 @@ class ProjectWindow(QMainWindow):
         """Run a user command through the window's shared error reporter."""
         if self.closed:
             return False
-        entry = self._workspace_entries.get(workspace)
-        status = partial(self.status, workspace=workspace) if entry is not None else None
-        scope = entry.command_scope if entry is not None else nullcontext
+        scope = self.workspaces.command_scope(workspace)
+        status = partial(self.status, workspace=workspace) if self.workspaces.includes(workspace) else None
         return self.actions.run(fn, status_line=status, scope=scope, completing=completing, on_blocked=self._show_busy)
 
     def run_steps(self, name, steps, *, workspace, snapshot=None):
@@ -400,11 +276,6 @@ class ProjectWindow(QMainWindow):
             snapshot = lambda: self.project_state.view.input_revision
         self.job_queue.sequence.start(name, steps, snapshot=snapshot,
                                       apply=partial(self.guard, workspace=workspace, completing=True))
-
-    @contextmanager
-    def _display_edit(self):
-        with self.job_queue.editing(), self.view3d.rendering_held():
-            yield
 
     def _show_busy(self):
         self.status_line.show_busy(self.job_queue.sequence.work_title)
