@@ -71,8 +71,9 @@ def _claim_sources(claims, identity, sources, mark_indices):
 
 def _find_points(inputs, seed, search, excluded_scans, cancelled, preview):
     rules = inputs.settings.rules
-    collected, refusals, references = {}, [], []
+    collected, refusals, references = {}, {}, []
     pending = [scan for scan in inputs.scans if scan not in excluded_scans]
+    band_mm, angle_mrad = rules.pick_same_face_mm, rules.pick_angle_mrad
     while pending and not cancelled():
         missed = []
         footprints = tuple(references)
@@ -80,22 +81,33 @@ def _find_points(inputs, seed, search, excluded_scans, cancelled, preview):
             if cancelled():
                 break
             try:
-                result = search.refine_surface(scan, seed, rules.pick_same_face_mm, rules.pick_angle_mrad, footprints)
+                result = search.refine_surface(scan, seed, band_mm, angle_mrad, footprints)
             except SurfaceExtractionRefused as error:
-                refusals.append(f"{scan}: {error}")
+                refusals[scan] = str(error)
                 missed.append(scan)
                 continue
             if result is None:
                 missed.append(scan)
                 continue
-            surface, region = result
-            if len(region.index) >= MIN_SURFACE_POINTS:
-                collected[scan] = (region.index, result if preview else None)
-                references.append(surface)
-        if len(missed) >= len(pending):
-            break
+            collected[scan] = (result[1].index, result if preview else None)
+            references.append(result[0])
+        made_progress = len(missed) < len(pending)
         pending = missed
-    return {scan: collected[scan] for scan in inputs.scans if scan in collected}, refusals
+        if not made_progress:
+            break
+    # Other scans can provide the full outline before the bounded original-point search.
+    for scan in pending:
+        if cancelled():
+            break
+        try:
+            result = search.refine_local_photo(scan, seed, band_mm, angle_mrad)
+        except SurfaceExtractionRefused as error:
+            refusals[scan] = str(error)
+            continue
+        if result is not None:
+            collected[scan] = (result[1].index, result if preview else None)
+    reasons = [f"{scan}: {error}" for scan, error in refusals.items()]
+    return {scan: collected[scan] for scan in inputs.scans if scan in collected}, reasons
 
 
 def _preview_outline(region, available):

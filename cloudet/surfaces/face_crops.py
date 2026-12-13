@@ -136,10 +136,11 @@ def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float
 
 
 def read_slab(path: str | Path, scan: str, T: np.ndarray, origin, n, u, v, us, vs, band_mm: float, blocks=None,
-              *, exact_blocks: bool = False) -> Crop:
+              *, exact_blocks: bool = False, sample_step: int | None = None) -> Crop:
     """A scan's points within ±``band_mm`` of the plane (``origin``, normal ``n``) over u in ``us`` and v
     in ``vs`` (registered frame, mm): from its block cache, only the blocks the plane passes through;
-    without one, through the whole file in chunks (only the slab's points are kept)."""
+    without one, through the whole file in chunks (only the slab's points are kept).
+    A sample step limits a block read to regularly spaced original points."""
 
     T = np.asarray(T, dtype=np.float64)
     R, t = T[:3, :3], T[:3, 3]
@@ -165,7 +166,11 @@ def read_slab(path: str | Path, scan: str, T: np.ndarray, origin, n, u, v, us, v
             half = blocks.block_mm / 2.0
             centre = blocks.corner(pos) + half
             pos = pos[np.abs((centre - o_e) @ n_e) <= half * np.abs(n_e).sum() + band_mm + pad]
-    if blocks is not None and exact_blocks:
+    if sample_step is not None:
+        vertices, rows = blocks.sample_points(pos, sample_step)
+        keep = inside(vertices - offset)
+        pts, idx, offset, via = vertices[keep], rows[keep], np.zeros(3), "blocks"
+    elif blocks is not None and exact_blocks:
         pts, idx = blocks.source_points(pos, lambda xyz: inside(xyz - offset), offset, chunk=CROP_CHUNK_POINTS)
         via = "blocks"
     elif blocks is not None:

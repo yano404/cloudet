@@ -20,13 +20,14 @@ MIN_SAMPLE_NEIGHBOURS = 12  # Minimum local support before a full-resolution rea
 
 
 class CoarseFaceSearch:
-    """Keep one bounded, positioned search sample from each scan for this Find."""
+    """Search within the spatial blocks near a face, then refine with original vertices."""
 
     def __init__(self, root, transforms, detection, crops):
         self.root = root
         self.transforms = transforms
         self.crops = crops
         self.scans = {}
+        self.reference_samples = {}
         self.detection = detection
         self.sample_detection = replace(detection, min_neighbor_points=MIN_SAMPLE_NEIGHBOURS,
                                         min_local_inliers=MIN_SAMPLE_NEIGHBOURS // 2,
@@ -34,7 +35,7 @@ class CoarseFaceSearch:
                                         cell_size_mm=max(SAMPLE_CELL_MM, detection.cell_size_mm),
                                         min_points_per_cell=1)
 
-    def _sample_scan(self, scan):
+    def _scan(self, scan):
         if scan not in self.scans:
             try:
                 source = scan_cloud_path(self.root, scan)
@@ -45,34 +46,61 @@ class CoarseFaceSearch:
                 raise SurfaceExtractionRefused(str(error)) from error
             if blocks is None:
                 raise SurfaceExtractionRefused("the scan's point blocks are not ready")
-            stride = max(1, (blocks.n_points + MAX_SAMPLE_POINTS - 1) // MAX_SAMPLE_POINTS)
-            sample_rows = slice(stride // 2, None, stride)
-            transform = self.transforms[scan]
-            points = transform_rows(transform, blocks.xyz[sample_rows])
-            self.scans[scan] = source, blocks, transform, points, blocks.index[sample_rows]
+            self.scans[scan] = source, blocks, self.transforms[scan]
         return self.scans[scan]
 
+    @staticmethod
+    def _sample_step(blocks):
+        return max(1, (blocks.n_points + MAX_SAMPLE_POINTS - 1) // MAX_SAMPLE_POINTS)
+
+    def _photo_slab(self, scan, seed, span, band_mm, *, sample_step=None):
+        source, blocks, transform = self._scan(scan)
+        axes = seed.axes
+        return read_slab(source, scan, transform, seed.centre, seed.normal, axes[0], axes[1],
+                         *span, max(band_mm, PICK_SLAB_MM), blocks, exact_blocks=True, sample_step=sample_step)
+
     def _photo_footprint(self, scan, seed, band_mm):
-        _, _, _, points, indices = self.scans[scan]
+        _, blocks, transform = self._scan(scan)
+        extent = GAP_MAX_CUBE_MM / 2
+        crop = self._photo_slab(scan, seed, ((-extent, extent),) * 2, band_mm,
+                                sample_step=self._sample_step(blocks))
+        points = crop.registered(transform)
         candidate = seed.candidate(scan, points, band_mm)
         if candidate is None:
             return None
-        relative = points - seed.centre
-        nearby = ((np.abs(relative @ seed.normal) <= PICK_SLAB_MM)
-                  & (np.max(np.abs(relative @ seed.axes.T), axis=1) <= GAP_MAX_CUBE_MM / 2))
-        region = pick_face(points[nearby], indices[nearby], candidate.point, candidate.direction, candidate.up,
+        region = pick_face(points, crop.index, candidate.point, candidate.direction, candidate.up,
                            self.sample_detection, scan=scan)
         return region, candidate.point, region.uvh[:, :2], True
 
+    def refine_local_photo(self, scan, seed, band_mm, angle_mrad):
+        """Try original points in the photo footprint when sparse search missed it."""
+        _, _, transform = self._scan(scan)
+        tangent = (seed.points - seed.centre) @ seed.axes.T
+        margin = max(SAMPLE_CELL_MM, self.detection.local_radius_mm)
+        span = tuple(zip(tangent.min(axis=0) - margin, tangent.max(axis=0) + margin))
+        crop = self._photo_slab(scan, seed, span, band_mm)
+        points = crop.registered(transform)
+        candidate = seed.candidate(scan, points, band_mm)
+        if candidate is None:
+            return None
+        exact = pick_face(points, crop.index, candidate.point, candidate.direction, candidate.up,
+                          self.detection, scan=scan)
+        return self._take_photo(exact, seed, band_mm, angle_mrad)
+
     def _reference_footprint(self, scan, reference, band_mm, angle_mrad):
-        _, _, _, points, indices = self.scans[scan]
+        if scan not in self.reference_samples:
+            _, blocks, transform = self._scan(scan)
+            step = self._sample_step(blocks)
+            rows = slice(step // 2, None, step)
+            self.reference_samples[scan] = transform_rows(transform, blocks.xyz[rows]), blocks.index[rows]
+        points, indices = self.reference_samples[scan]
         region = scan_region(reference, points, indices, reference.seed, self.sample_detection, scan=scan,
                              same_mm=band_mm, same_deg=degrees(angle_mrad * 1e-3))
         return reference, reference.to_world(*region.uvh.T).mean(axis=0), region.uvh[:, :2], False
 
     def refine_surface(self, scan, seed, band_mm, angle_mrad, previous):
         """Try the photogrammetry footprint and every available reference footprint."""
-        self._sample_scan(scan)
+        self._scan(scan)
         failure = None
         try:
             footprint = self._photo_footprint(scan, seed, band_mm)
@@ -98,7 +126,7 @@ class CoarseFaceSearch:
         surface, point, uv, from_photo = footprint
         margin = max(SAMPLE_CELL_MM, self.detection.local_radius_mm)
         lower, upper = uv.min(axis=0) - margin, uv.max(axis=0) + margin
-        source, blocks, transform, _, _ = self.scans[scan]
+        source, blocks, transform = self._scan(scan)
         crop = read_slab(source, scan, transform, surface.origin, surface.n, surface.u, surface.v,
                          (lower[0], upper[0]), (lower[1], upper[1]), PICK_SLAB_MM, blocks, exact_blocks=True)
         if not from_photo:
@@ -107,4 +135,10 @@ class CoarseFaceSearch:
             return surface, region
         exact = pick_face(crop.registered(transform), crop.index, point, -seed.normal, seed.axes[1],
                           self.detection, scan=scan)
-        return (exact, exact) if seed.agrees(exact, band_mm, angle_mrad) else None
+        return self._take_photo(exact, seed, band_mm, angle_mrad)
+
+    @staticmethod
+    def _take_photo(exact, seed, band_mm, angle_mrad):
+        if len(exact.index) >= MIN_SURFACE_POINTS and seed.agrees(exact, band_mm, angle_mrad):
+            return exact, exact
+        return None

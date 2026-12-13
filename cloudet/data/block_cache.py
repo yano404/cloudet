@@ -180,6 +180,15 @@ class Blocks:
         relative to ``offset``, vertex numbers)."""
         return self.read_positions(self.positions(lo, hi), offset)
 
+    def sample_points(self, positions, step):
+        """Take regularly spaced source rows from the blocks in a spatial query."""
+        starts = self.starts[positions]
+        stops = starts + self.counts[positions]
+        phase = step // 2
+        rows = [np.arange(start + (phase - start) % step, stop, step) for start, stop in zip(starts, stops)]
+        selected = np.concatenate(rows) if rows else np.empty(0, dtype=np.int64)
+        return self.xyz[selected], self.index[selected]
+
 
 def _load_header(path):
     try:

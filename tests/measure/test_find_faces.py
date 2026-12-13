@@ -19,6 +19,7 @@ from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.survey_workflow import refit_after_switch
 from cloudet.register.solution_commands import use_in_measure
+from cloudet.surfaces import coarse_face_search
 from cloudet.data.mark_assignment import mark_links
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
 from cloudet.data.mark_assignment import MarkPlane
@@ -29,15 +30,29 @@ def find(root, *, cancelled=lambda: False):
     return find_faces(root, cancelled=cancelled, progress=lambda *_: None)
 
 
-def test_keeps_vertex_ids_in_both_scans(tmp_path):
+@pytest.mark.parametrize("small_face", [False, True])
+def test_keeps_vertex_ids_in_both_scans(tmp_path, monkeypatch, small_face):
     """Keeps original vertex numbers in both scans."""
-    photogrammetry_search_project(tmp_path)
+    project = tmp_path
+    photogrammetry_search_project(project)
+    if small_face:
+        monkeypatch.setattr(coarse_face_search, "MAX_SAMPLE_POINTS", 120)
+        axis = np.linspace(-11., 11., 23)
+        across, along = np.meshgrid(axis, axis)
+        patch = np.c_[across.ravel(), along.ravel(), np.zeros(across.size)]
+        rows, columns = np.meshgrid(np.arange(122), np.arange(98))
+        distant = np.c_[rows.ravel() + 2050., columns.ravel(), np.zeros(rows.size)]
+        for scan in ("first", "second"):
+            write_ply_xyz(project / f"{scan}.ply", np.vstack((patch, distant)))
 
-    find(tmp_path)
+    find(project)
 
-    saved = load_face_acquisition(tmp_path, "placed").faces["top"]
+    saved = load_face_acquisition(project, "placed").faces["top"]
     assert saved.scans == ("first", "second")
-    assert all(len(source.region) >= 500 and source.region.max() < 201 ** 2 for source in saved.sources)
+    if small_face:
+        assert all(np.array_equal(source.region, np.arange(len(patch))) for source in saved.sources)
+    else:
+        assert all(len(source.region) >= 500 and source.region.max() < 201 ** 2 for source in saved.sources)
 
 
 @pytest.fixture
