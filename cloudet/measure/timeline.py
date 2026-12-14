@@ -7,7 +7,7 @@ from cloudet.data.object_storage import load_objects, objects_from_payload, obje
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import catalogue_seed_document, replay_catalogue_operations
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
-from cloudet.data.operations.operation_history import Operation, OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
@@ -117,7 +117,10 @@ def timeline_find_key(history, adjustment):
         return find_result_key(finds[-1])
     original = next((operation for operation in history.operations if is_find_action(operation)
                      and operation.values.get("adjustment") == adjustment), None)
-    return None if original is None else original.values.get("outcome", {}).get("previous_result_key")
+    if original is not None and "outcome" in original.values:
+        return original.values["outcome"].get("previous_result_key")
+    seed = next((operation for operation in history.operations if operation.kind == PROJECT_SEED), None)
+    return None if seed is None else seed.values["acquisitions"].get(adjustment)
 
 
 def _timeline_row(operation, number, objects, outcome):

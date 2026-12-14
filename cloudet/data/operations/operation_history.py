@@ -14,6 +14,7 @@ from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write
 
 
 OPERATION_HISTORY = RecordFormat("cloudet.operations", 1)
+PROJECT_SEED = "project.seed"
 
 
 def _required_operation_identity(value, field_name):

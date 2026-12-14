@@ -1,0 +1,65 @@
+"""Convert the current project to one baseline operation without changing its results."""
+
+from cloudet.cli import main
+from cloudet.data.formats import RECIPE, store_payload
+from cloudet.data.object_storage import load_objects, objects_path, undo_catalogue_action
+from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
+from cloudet.data.survey.paths import SURVEY_RECIPE
+from cloudet.measure.editable_recipe import add_operation, recipe_from_result
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from cloudet.migrate.project_formats import migrate_project
+from cloudet.surfaces.catalogue_edits import edit_objects
+from tests.measure.test_measure_assembly import fitted
+
+
+def test_preview_does_not_write(fitted, capsys):
+    root, _, _ = fitted
+
+    assert main(["migrate", str(root), "--dry-run", "--operation-history"]) == 0
+
+    assert "operations.json" in capsys.readouterr().out
+    assert read_operation_history(root) is None
+
+
+def test_second_conversion_is_idempotent(fitted):
+    root, _, _ = fitted
+    migrate_project(root, operation_history=True)
+    path = operation_history_path(root)
+    before = path.stat().st_mtime_ns, path.read_bytes()
+
+    assert migrate_project(root, operation_history=True) == []
+
+    assert (path.stat().st_mtime_ns, path.read_bytes()) == before
+
+
+def test_seed_retains_pick_after_deletion(fitted):
+    root, _, _ = fitted
+    before = objects_path(root).read_bytes()
+    migrate_project(root, operation_history=True)
+    assert objects_path(root).read_bytes() == before
+    edit_objects(root, "delete face", "left", authored=True)
+    seed, deletion = read_operation_history(root).operations
+    assert seed.kind == PROJECT_SEED
+
+    undo_catalogue_action(root, deletion.identity)
+
+    assert load_objects(root).face("left").picks()[0].point_count > 0
+
+
+def test_seed_replays_existing_build(fitted):
+    root, measured, faces = fitted
+    recipe = add_operation(recipe_from_result(measured), action="offset", name="Clearance",
+                           choices={"plane": faces["left"]}, values={"distance_mm": 4.5})
+    store_payload(root / SURVEY_RECIPE, RECIPE, recipe, root=root)
+    before = run_survey(root).assembly
+    migrate_project(root, operation_history=True)
+    assert run_survey(root).assembly.planes == before.planes
+    measured = load_active_survey(root)
+    updated = add_operation(recipe_from_result(measured), action="offset", name="Allowance",
+                            choices={"plane": faces["right"]}, values={"distance_mm": 9.0})
+    save_survey_recipe(root, measured, updated)
+
+    seed, edit = read_operation_history(root).operations
+
+    assert (seed.kind, edit.kind) == (PROJECT_SEED, "measure.recipe.edit")

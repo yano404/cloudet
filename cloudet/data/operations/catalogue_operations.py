@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
-from cloudet.data.operations.operation_history import OperationHistory
+from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
 
@@ -26,6 +26,8 @@ class CatalogueAction:
 
 
 def _apply_catalogue_operation(document, operation):
+    if operation.kind == PROJECT_SEED:
+        return operation.values["catalogue"]
     if operation.kind == _CATALOGUE_SEED:
         return operation.values["document"]
     try:
@@ -36,7 +38,7 @@ def _apply_catalogue_operation(document, operation):
 
 def replay_catalogue_operations(history):
     """Rebuild the catalogue at the history's current or selected version."""
-    catalogue = history.for_replay(lambda operation: operation.kind.startswith(_CATALOGUE_ACTION))
+    catalogue = history.for_replay(lambda operation: operation.kind == PROJECT_SEED or operation.kind.startswith(_CATALOGUE_ACTION))
     actions = {operation.kind: _apply_catalogue_operation for operation in catalogue.operations}
     return replay_operations({}, catalogue, actions)
 
@@ -49,7 +51,12 @@ def is_catalogue_edit(operation):
 
 def catalogue_seed_document(history):
     """Find the imported catalogue that existed before the first saved edit."""
-    return next((operation.values["document"] for operation in history.operations if operation.kind == _CATALOGUE_SEED), None)
+    for operation in history.operations:
+        if operation.kind == PROJECT_SEED:
+            return operation.values["catalogue"]
+        if operation.kind == _CATALOGUE_SEED:
+            return operation.values["document"]
+    return None
 
 
 def _catalogue_operation(kind, before, after, *, settings=None, workspace=None):
@@ -95,7 +102,9 @@ def prepare_catalogue_operation(history, before, after, action):
 
 
 def _historical_faces(operation):
-    if operation.kind == _CATALOGUE_SEED:
+    if operation.kind == PROJECT_SEED:
+        yield from stored_object_faces(operation.values["catalogue"])
+    elif operation.kind == _CATALOGUE_SEED:
         yield from stored_object_faces(operation.values["document"])
     elif operation.kind.startswith(_CATALOGUE_ACTION):
         changes = operation.values

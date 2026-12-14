@@ -21,6 +21,7 @@ from cloudet.migrate.check_locations import migrate_check_locations
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
 from cloudet.migrate.input_backups import convert_input_backups
 from cloudet.migrate.marker_records import migrate_markers_doc
+from cloudet.migrate.operation_seed import initialize_project_history
 from cloudet.migrate.position_records import migrate_position_records
 from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
@@ -45,6 +46,7 @@ def migrate_project(
     recipe_path: str | Path | None = None,
     geometry_path: str | Path | None = None,
     dry_run: bool = False,
+    operation_history: bool = False,
 ) -> list[str]:
     """Convert known project records, returning the files changed or planned."""
     root = Path(project_dir).resolve()
@@ -60,6 +62,9 @@ def migrate_project(
             raise ValueError("A solution save was interrupted. Recover it before converting this project.")
         migration.convert_directory(root, explicit)
         migration.convert_related_records()
+        if operation_history and not migration.errors:
+            if (history := initialize_project_history(root, dry_run=dry_run)) is not None:
+                migration.changed.append(str(history))
     if migration.errors:
         raise MigrationError(migration.changed, migration.errors)
     return migration.changed

@@ -64,6 +64,8 @@ def build_migrate_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="report files that would change without writing",
     )
+    p.add_argument("--operation-history", action="store_true",
+                   help="start the operation history from the converted project's current records")
     return p
 
 
@@ -123,6 +125,7 @@ def run_migrate(args) -> int:
             recipe_path=args.recipe,
             geometry_path=args.geometry,
             dry_run=args.dry_run,
+            operation_history=args.operation_history,
         )
     except MigrationError as e:  # the others were migrated: say both
         changed, errors = e.changed, e.errors

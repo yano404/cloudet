@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from cloudet.data.operations.operation_history import OperationHistory
+from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.measure.editable_recipe import change_operation, operation_dependents, recipe_from_result
@@ -13,6 +13,7 @@ from cloudet.measure.recipe_checks import frame_ref_ids
 
 
 _SEED = "measure.recipe.seed"
+_RECIPE_BASES = frozenset((PROJECT_SEED, _SEED))
 _EDIT = "measure.recipe.edit"
 _ROW_SECTIONS = ("construct", "measures")
 _SECTIONS = ("faces", "centre_sizes", "automatic_dimensions", *_ROW_SECTIONS)
@@ -148,11 +149,11 @@ def _edit_face_targets(recipe, delta):
 
 def replay_recipe(history, available_faces):
     """Rebuild the recipe in this catalogue and report any skipped Build edit."""
-    kinds = (_SEED, _EDIT)
+    kinds = (*_RECIPE_BASES, _EDIT)
     recipe_history = history.for_replay(lambda operation: operation.kind in kinds)
 
     def apply_edit(recipe, operation):
-        if operation.kind == _SEED:
+        if operation.kind in _RECIPE_BASES:
             return _seed_recipe(operation, available_faces)
         updated = _apply_recipe_edit(recipe, operation)
         _require_usable_recipe(updated, available_faces)
@@ -186,7 +187,7 @@ def prepare_recipe_edit(previous, proposed, history, available_faces):
     before = recipe_from_result(previous)
     prefix = () if history is None else history.operations
     operations = ()
-    if not any(op.kind == _SEED for op in prefix):
+    if not any(op.kind in _RECIPE_BASES for op in prefix):
         operations = (record_operation(_SEED, values={"recipe": before}),)
     else:
         before = replay_recipe(history, available_faces).state

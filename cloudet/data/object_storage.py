@@ -21,7 +21,7 @@ from cloudet.data.operations.catalogue_operations import (
     CatalogueAction, is_catalogue_edit, prepare_catalogue_operation, replay_catalogue_operations,
     retained_catalogue_regions,
 )
-from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
 from cloudet.data.osfiles import glob_files
@@ -219,6 +219,10 @@ def _catalogue_payload(root, path):
         history = read_operation_history(root)
     if envelope is None:
         if history is None:
+            return None
+        first = history.operations[0] if history.operations else None
+        if (first is not None and first.kind == PROJECT_SEED and not first.values["catalogue_saved"]
+                and not any(is_catalogue_edit(operation) for operation in history.operations)):
             return None
         return replay_catalogue_operations(history).state or None
     if history is None:
