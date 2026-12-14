@@ -8,6 +8,9 @@ import numpy as np
 import pytest
 
 from cloudet.data import exports
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.registration_files import transforms_path
+from cloudet.data.solution_catalogue import keep_in_use, measure_solution, rename_solution, solution_doc
 
 from cloudet.cli import main
 from cloudet.core.calculation_errors import CalculationRefused
@@ -16,7 +19,7 @@ from cloudet.measure.editable_recipe import add_operation, available_geometry, r
 from cloudet.measure.measure_export import export_choices, export_measure, measure_requirements
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
-from tests.support.survey_testbed import opposing_faces_project
+from tests.support.survey_testbed import fixed_adjustment, opposing_faces_project, opposing_scans_project
 
 
 @pytest.fixture
@@ -210,3 +213,55 @@ def test_distance_limit_follows_sources(dimensions, source_scans, scope, limit):
 
     assert requirement["scope"] == scope
     assert requirement.get("limit_um") == limit
+
+
+def test_explicit_id_checks_inputs(dimensions, capsys):
+    project, saved, destination = dimensions
+    objects = load_objects(project)
+    objects.face("left").sources = []
+    save_objects(project, objects)
+    assert main(["measure", "export", str(project), str(destination), "--solution", saved.stem]) == 1
+    assert "measured inputs changed" in capsys.readouterr().err
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("operation", ["build", "export"])
+def test_ambiguous_selector_is_refused(dimensions, capsys, operation):
+    project, _, destination = dimensions
+    opposing_scans_project(project)
+    run_survey(project, solution="s0001")
+    run_survey(project, solution="s0002")
+    rename_solution(project, "s0002", "first")
+    arguments = ["measure", operation, str(project)]
+    if operation == "export":
+        arguments.append(str(destination))
+    assert main([*arguments, "--solution", "first"]) == 1
+    assert "Ambiguous solution 'first'" in capsys.readouterr().err
+
+
+def test_old_poses_stay_separate(dimensions):
+    project, _, _ = dimensions
+    path = transforms_path(project)
+    path.parent.mkdir(exist_ok=True)
+    for shift in (1., 2.):
+        placement = np.eye(4)
+        placement[0, 3] = shift
+        path.write_text(json.dumps({"version": 1, "units": "mm", "transforms": {"scan": placement.tolist()},
+                                    "scans": {"scan": {"fixed": True}}}))
+        assert measure_solution(project) == ""
+        entry = keep_in_use(project)
+        assert measure_solution(project) == entry.id
+        assert solution_doc(project, entry.id)["transforms"]["scan"][0][3] == shift
+
+
+def test_kept_results_ignore_active_switch(dimensions):
+    project, _, destination = dimensions
+    opposing_scans_project(project)
+    fixed_adjustment(project, "active", translations={"scan": (0, 0, 0), "other": (0, 0, 0)})
+    run = run_survey(project, solution="s0001")
+    assert "registration/transforms.json" not in {entry["path"] for entry in run.reads.measurement_inputs()}
+    fixed_adjustment(project, "next", translations={"scan": (0, 0, 0), "other": (2, 0, 0)})
+    rename_solution(project, "s0001", "Renamed")
+    export_measure(project, destination, solution="Renamed")
+    exported = json.loads(destination.read_text())["body"]
+    assert exported["solution"]["adjustment_id"] == "first"

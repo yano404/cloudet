@@ -15,7 +15,7 @@ from cloudet.measure.frame import is_aligned_id
 from cloudet.measure.measure_records import load_active_survey, read_recorded_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.ops import RECIPE_OPERAND_KEYS
-from cloudet.data.solution_catalogue import solution_label, solution_names
+from cloudet.data.solution_catalogue import saved_solution_identity, solution_label, solution_names
 
 
 ONE_SCAN_LIMIT_UM = 100.  # Maximum uncertainty of a distance measured within one scan.
@@ -25,7 +25,7 @@ BETWEEN_SOURCES_LIMIT_UM = 200.  # Maximum uncertainty across scans or between a
 def _solution(project, record):
     identity = record.solution.identity
     names = solution_names(project)
-    solution = next((entry for entry in load_solutions(project) if entry.extra.get("adjustment_id") == identity), None)
+    solution = next((entry for entry in load_solutions(project) if saved_solution_identity(project, entry) == identity), None)
     initial = load_registration(project)
     active = active_adjustment_id(project, initial)
     suffix = record.solution.suffix if identity != active else ""
@@ -192,7 +192,7 @@ def export_measure(project, destination, *, solution=ACTIVE_SOLUTION, chosen=Non
     """Write the geometry and its summary from the same unchanged saved result."""
     root = Path(project).resolve(strict=True)
     with project_reader(root):
-        record = read_recorded_survey(root, solution) if solution else load_active_survey(root)
+        record = (read_recorded_survey(root, solution, validate_current=True) if solution else load_active_survey(root))
         if record is None:
             raise InvalidMeasurement("Measure this solution before exporting it.")
         if not record.is_current or (expected is not None and expected != record):

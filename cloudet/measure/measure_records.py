@@ -3,7 +3,6 @@
 from dataclasses import asdict, dataclass
 from os.path import abspath
 from pathlib import Path
-import re
 
 import numpy as np
 
@@ -19,9 +18,7 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_record_format import MEASURE_RESULTS, validate_survey_record
-from cloudet.measure.survey_solution import SurveySolution, adjustment_suffix, identify_adjustment
-
-RESULT_ID = re.compile(r"[A-Za-z0-9_-]+")
+from cloudet.measure.survey_solution import SurveySolution, identify_adjustment, resolve_survey_solution, result_path
 
 
 @dataclass(frozen=True)
@@ -75,15 +72,9 @@ class RecordedSurvey:
                             record.get("assumed_error_mm"))
 
 
-def _results_path(project, solution_id):
-    if not isinstance(solution_id, str) or RESULT_ID.fullmatch(solution_id) is None:
-        raise ValueError(f"invalid solution ID {solution_id!r}")
-    return Path(project) / "objects" / "measure_results" / f"{solution_id}.json"
-
-
 def has_recorded_survey(project, solution_id):
     """Check whether a solution already has a survey result."""
-    return _results_path(project, solution_id).is_file()
+    return result_path(project, solution_id).is_file()
 
 
 def _as_covariances(parts):
@@ -129,7 +120,7 @@ def save_measure_results(project, measured, comparisons, assembly, reads: Survey
     }
     if measured.photo_frame_version is not None:
         body["photo_frame_version"] = measured.photo_frame_version
-    path = _results_path(project, measured.solution.identity)
+    path = result_path(project, measured.solution.identity)
     validate_survey_record(body, measured.solution.identity)
     with track_publications(lambda _staged, _destination: reads.require_current()):
         return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.measurement_inputs())
@@ -137,24 +128,19 @@ def save_measure_results(project, measured, comparisons, assembly, reads: Survey
 
 def select_recorded_solution(project, selection):
     """Select a Measure result by its identity or the name of its adjustment."""
-    if RESULT_ID.fullmatch(selection) and _results_path(project, selection).is_file():
-        return SurveySolution(selection, None)
-    suffix = adjustment_suffix(project, selection)
-    with capture_reads() as reads:
-        registration = load_registration(project, suffix)
-        if registration is None:
-            raise InvalidMeasurement(f"no Measure result for {selection!r}; measure that solution first")
-        return identify_adjustment(project, suffix, registration, reads)
-
+    with project_reader(project):
+        return resolve_survey_solution(project, selection)
 
 def read_measure_result(project, solution: SurveySolution):
     """Load the record for the selected result identity."""
     return _read_measure_record(project, solution).body
 
 
-def read_recorded_survey(project, selection) -> RecordedSurvey:
-    """Load a selected saved result as it was recorded for that adjustment."""
-    return _read_measure_record(project, select_recorded_solution(project, selection))
+def read_recorded_survey(project, selection, *, validate_current=False) -> RecordedSurvey:
+    """Load a selected result, optionally checking that its inputs still apply."""
+    with project_reader(project):
+        record = _read_measure_record(project, resolve_survey_solution(project, selection))
+        return _check_survey(project, record) if validate_current else record
 
 
 def load_active_survey(project) -> RecordedSurvey | None:
@@ -166,10 +152,14 @@ def load_active_survey(project) -> RecordedSurvey | None:
                 return None
             registration = read_project_pose_snapshot(project).registration
         solution = identify_adjustment(project, "", registration, reads)
-        if not _results_path(project, solution.identity).is_file():
+        if not result_path(project, solution.identity).is_file():
             return None
         record = _read_measure_record(project, solution)
-        return RecordedSurvey(record.solution, record.body, record.inputs, _changed_inputs(project, record.inputs))
+        return _check_survey(project, record)
+
+
+def _check_survey(project, record):
+    return RecordedSurvey(record.solution, record.body, record.inputs, _changed_inputs(project, record.inputs))
 
 
 def _changed_inputs(project, inputs):
@@ -191,7 +181,7 @@ def _changed_inputs(project, inputs):
 
 def _read_measure_record(project, solution):
     try:
-        document = read_record(_results_path(project, solution.identity), MEASURE_RESULTS)
+        document = read_record(result_path(project, solution.identity), MEASURE_RESULTS)
     except FileNotFoundError:
         raise InvalidMeasurement(f"no Measure result for {solution.identity!r}; measure that solution first") from None
     try:

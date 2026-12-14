@@ -9,10 +9,10 @@ import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.pose_uncertainty import PoseCovariance, largest_point_sigma, scan_block, symmetric_covariance
 from cloudet.core.se3 import transform_point
-from cloudet.data.files import file_digest_if_readable, read_bytes
+from cloudet.data.files import read_bytes
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
-    covariance_path, load_registration, require_converged_solution, transforms_path,
+    covariance_path, load_registration, registration_identity, require_converged_solution, transforms_path,
 )
 
 
@@ -34,7 +34,7 @@ class PoseSnapshot:
         saved_id = self.registration.get("adjustment_id")
         if saved_id != registration.get("adjustment_id"):
             return False
-        return saved_id is not None or self.registration["transforms"] == registration["transforms"]
+        return bool(saved_id) or self.registration == registration
 
 
 # Roundoff in a correlation matrix reconstructed from the normal equations.
@@ -195,7 +195,7 @@ def active_adjustment_id(project, registration, scans=None):
     """Identify the poses in use without opening their covariance or measured results."""
 
     if registration is not None:
-        return registration.get("adjustment_id") or file_digest_if_readable(transforms_path(project))
+        return registration_identity(project, registration)
     fixed = lone_scan(project, scans)
     return f"scan-{fixed}" if fixed is not None else None
 

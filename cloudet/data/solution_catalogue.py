@@ -12,6 +12,7 @@ from cloudet.data.registration_files import (
     load_registration,
     perfect_photogrammetry_path,
     registration_dir,
+    registration_identity,
     transforms_path,
 )
 from cloudet.data.files import project_writer, reserve_number
@@ -123,7 +124,7 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> SavedSolution | N
                 temporary = target.with_name(target.name + ".tmp")
                 shutil.copy2(path_for(root), temporary)
                 temporary.replace(target)
-        sol = record_solution(sid, {}, at=at, adjustment_id=doc.get("adjustment_id"), transforms=transforms_path(root, sid).name,
+        sol = record_solution(sid, {}, at=at, adjustment_id=registration_identity(root, doc), transforms=transforms_path(root, sid).name,
                               settings=doc.get("params") or {}, excluded_edges=doc.get("excluded_edges") or [],
                               excluded_scans=doc.get("excluded_scans") or [], inputs_unknown=True,
                               made=str(doc.get("created", "")))
@@ -151,7 +152,9 @@ def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
     doc = load_registration(root, sid)
     if doc is None:
         raise ValueError(f"solution {sid}: transforms_{sid}.json is not there")
-    if doc.get("adjustment_id") != sol.extra.get("adjustment_id"):
+    expected = sol.extra.get("adjustment_id")
+    actual = registration_identity(root, doc, sid) if expected else doc.get("adjustment_id")
+    if actual != expected:
         raise ValueError(f"solution {sid}: transforms_{sid}.json is another adjustment than its record's")
     return doc
 
@@ -172,4 +175,17 @@ def solution_for_registration(root, doc, solutions=None) -> str | None:
     if not doc:
         return None
     rows = load_solutions(root) if solutions is None else solutions
-    return next((row.id for row in rows if row.extra.get("adjustment_id") == doc.get("adjustment_id")), ACTIVE_SOLUTION)
+    identity = registration_identity(root, doc)
+    return next((row.id for row in rows if saved_solution_identity(root, row) == identity), ACTIVE_SOLUTION)
+
+
+def saved_solution_identity(root, entry):
+    """Read the registered identity or derive it from a saved record without an ID."""
+    identity = entry.extra.get("adjustment_id")
+    if identity:
+        return identity
+    try:
+        document = load_registration(root, entry.id)
+        return registration_identity(root, document, entry.id) if document and not document.get("adjustment_id") else None
+    except (OSError, ValueError):
+        return None

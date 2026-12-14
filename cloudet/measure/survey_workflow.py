@@ -19,6 +19,7 @@ from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
+from cloudet.measure.survey_solution import resolve_survey_solution
 
 SURVEY_RECIPE = Path("objects", "measure_recipe.json")
 
@@ -49,29 +50,31 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
     root = Path(project).resolve(strict=True)
     if not root.is_dir():
         raise InvalidMeasurement(f"project directory does not exist: {root}")
-    with project_writer(root), capture_reads(include_missing=True) as records:
-        if cancelled is not None and cancelled():
-            return None
-        selected = root / SURVEY_RECIPE if recipe_path is None else Path(recipe_path)
-        location = RecipeLocation.capture(selected)
-        recipe = _assembly_recipe(location, optional=recipe_path is None)
-        if recipe is not None and any(not isinstance(spec, dict) or "face_id" not in spec
-                                      for spec in recipe.get("faces", {}).values()):
-            objects = load_objects(root)
-            if objects is None:
-                raise InvalidMeasurement("Create objects and faces before loading this recipe.")
-            recipe = scoped_face_recipe(recipe, objects)
-        measured = measure_survey(root, solution=solution, cancelled=cancelled, progress=progress)
-        if measured is None or (cancelled is not None and cancelled()):
-            return None
-        comparisons = compare_survey(measured)
-        if required_face is not None and not any(face.face_id == required_face for face, _ in comparisons):
-            raise InvalidMeasurement(f"no face {required_face!r}")
-        assembly = build_survey(measured, recipe)
-        reads = SurveyReadSet(root, records, location)
-        if cancelled is not None and cancelled():
-            return None
-        saved = save_measure_results(root, measured, comparisons, assembly, reads)
+    with project_writer(root):
+        selection = resolve_survey_solution(root, solution) if solution else ACTIVE_SOLUTION
+        with capture_reads(include_missing=True) as records:
+            if cancelled is not None and cancelled():
+                return None
+            selected = root / SURVEY_RECIPE if recipe_path is None else Path(recipe_path)
+            location = RecipeLocation.capture(selected)
+            recipe = _assembly_recipe(location, optional=recipe_path is None)
+            if recipe is not None and any(not isinstance(spec, dict) or "face_id" not in spec
+                                          for spec in recipe.get("faces", {}).values()):
+                objects = load_objects(root)
+                if objects is None:
+                    raise InvalidMeasurement("Create objects and faces before loading this recipe.")
+                recipe = scoped_face_recipe(recipe, objects)
+            measured = measure_survey(root, solution=selection, cancelled=cancelled, progress=progress)
+            if measured is None or (cancelled is not None and cancelled()):
+                return None
+            comparisons = compare_survey(measured)
+            if required_face is not None and not any(face.face_id == required_face for face, _ in comparisons):
+                raise InvalidMeasurement(f"no face {required_face!r}")
+            assembly = build_survey(measured, recipe)
+            reads = SurveyReadSet(root, records, location)
+            if cancelled is not None and cancelled():
+                return None
+            saved = save_measure_results(root, measured, comparisons, assembly, reads)
     return SurveyRun(measured, comparisons, assembly, saved, reads)
 
 

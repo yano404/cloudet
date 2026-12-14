@@ -25,7 +25,7 @@ from cloudet.measure.face_source_points import points_digest, read_source_points
 from cloudet.measure.measure_photo import fit_photo_plane, photo_source, survey_photo_inputs
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_solution import (
-    SurveySolution, adjustment_suffix, identify_adjustment, photogrammetry_frame_version,
+    SurveySolution, identify_adjustment, photogrammetry_frame_version, resolve_survey_solution,
 )
 
 
@@ -135,13 +135,22 @@ def _face_measurement(face, inputs, point_samples):
 def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None, progress=None):
     """Load one project generation and estimate every face, with its input versions."""
     root = Path(project).resolve(strict=True)
-    with project_reader(root), capture_reads() as records:
+    with project_reader(root):
+        if solution and not isinstance(solution, SurveySolution):
+            solution = resolve_survey_solution(root, solution)
+        suffix = solution.suffix if solution else ACTIVE_SOLUTION
+        if suffix is None:
+            raise InvalidMeasurement(f"no saved adjustment for {solution.identity!r}")
+        return _measure_saved_survey(root, suffix, cancelled, progress)
+
+
+def _measure_saved_survey(root, suffix, cancelled, progress):
+    with capture_reads() as records:
         objects = load_objects(root)
         scans = load_scans(root)
         if objects is None or scans is None:
             raise InvalidMeasurement("Measure needs saved objects and scans")
         settings = load_settings(root)
-        suffix = adjustment_suffix(root, solution)
         snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
         reference = identify_adjustment(root, suffix, snapshot.registration, records)
         clouds = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled()}

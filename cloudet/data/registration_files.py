@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.data.files import content_digest, read_bytes
 from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.records import read_record
 
@@ -17,6 +18,7 @@ __all__ = [
     "covariance_path",
     "perfect_photogrammetry_path",
     "load_registration",
+    "registration_identity",
     "load_transforms",
     "require_converged_solution",
 ]
@@ -61,6 +63,14 @@ def load_registration(root: str | Path, name: str = ACTIVE_SOLUTION) -> dict | N
     if not path.is_file():
         return None
     return load_payload(path, TRANSFORMS)
+
+
+def registration_identity(root, document, name=ACTIVE_SOLUTION, *, contents=None):
+    """Identify the saved adjustment by its ID or the bytes of a record without one."""
+    identity = document.get("adjustment_id")
+    if identity:
+        return identity
+    return content_digest(read_bytes(transforms_path(root, name)) if contents is None else contents)
 
 
 def photogrammetry_placement(document):
