@@ -1,7 +1,7 @@
 """Edit display and performance preferences without a project."""
 
 from PySide6.QtCore import QSignalBlocker, QRectF, QSize, Qt
-from PySide6.QtGui import QAction, QActionGroup, QPainter, QPalette
+from PySide6.QtGui import QAction, QActionGroup, QImage, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QComboBox, QDialog, QDoubleSpinBox, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSpinBox, QStackedWidget,
@@ -10,9 +10,13 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.array_backend import cupy_available
 
+from .appearance import DIFFERENCE_COLOURS, difference_colormap
 from .icons import chip_icon, cube_icon
 from .point_sizes import PointSizes
-from .preferences import CACHE_FIELD, COMPUTE_CHOICES, COMPUTE_FIELD, DISPLAY_FIELDS, DOWNSAMPLING_CHOICES, POINT_SIZE_FIELDS
+from .preferences import (
+    CACHE_FIELD, COMPUTE_CHOICES, COMPUTE_FIELD, DIFFERENCE_COLOURS_FIELD, DISPLAY_FIELDS,
+    DOWNSAMPLING_CHOICES, POINT_SIZE_FIELDS,
+)
 from .widgets import muted_label
 
 
@@ -22,6 +26,8 @@ _PAGE_BUTTON_SPACE_PX = 22  # Separate the two preference pages.
 _PAGE_CORNER_PX = 8  # Round the selected page indicator.
 _PAGE_HIGHLIGHT_ALPHA = 30  # A faint tint in light and dark palettes.
 _DIVIDER_HEIGHT_PX = 1  # A quiet edge between the page selector and its fields.
+_COLOUR_BAR_HEIGHT_PX = 12  # Make the gradient legible above its labels.
+_COLOUR_BAR_SAMPLES = 256  # Use the same colour resolution as the plots.
 
 
 class PreferencesDialog(QDialog):
@@ -95,8 +101,36 @@ class PreferencesDialog(QDialog):
         form.note("Register and Measure draw every placed scan with this limit.")
         self.downsampling = self._choice(form, "Downsampling method", "display_downsample_backend", DOWNSAMPLING_CHOICES)
         self._show_gpu_availability(self.downsampling)
-        self._footer(layout, (*POINT_SIZE_FIELDS, *DISPLAY_FIELDS))
+        form.heading("Difference maps", spaced=True)
+        self.difference_colours = self._choice(form, "Colours", DIFFERENCE_COLOURS_FIELD,
+                                               {name: name for name in DIFFERENCE_COLOURS})
+        self._add_difference_preview(form)
+        form.note("Mark, Register and Measure use these colours for every difference map.")
+        self._footer(layout, (*POINT_SIZE_FIELDS, *DISPLAY_FIELDS, DIFFERENCE_COLOURS_FIELD))
         return page
+
+    def _add_difference_preview(self, form):
+        preview = QWidget()
+        layout = QVBoxLayout(preview)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.difference_preview = QLabel()
+        self.difference_preview.setScaledContents(True)
+        self.difference_preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.difference_preview.setFixedHeight(_COLOUR_BAR_HEIGHT_PX)
+        layout.addWidget(self.difference_preview)
+        labels = QHBoxLayout()
+        for text, alignment in (("−", Qt.AlignLeft), ("0", Qt.AlignHCenter), ("+", Qt.AlignRight)):
+            label = muted_label(text)
+            label.setAlignment(alignment)
+            labels.addWidget(label, 1)
+        layout.addLayout(labels)
+        form.below_field(preview)
+
+    def _show_difference_preview(self, colours):
+        pixels = difference_colormap(colours).getLookupTable(nPts=_COLOUR_BAR_SAMPLES, alpha=True)
+        rgba = pixels.tobytes()
+        strip = QImage(rgba, len(pixels), 1, len(rgba), QImage.Format_RGBA8888)
+        self.difference_preview.setPixmap(QPixmap.fromImage(strip.scaled(len(pixels), _COLOUR_BAR_HEIGHT_PX)))
 
     def _performance_page(self):
         page, layout, form = self._page()
@@ -155,13 +189,16 @@ class PreferencesDialog(QDialog):
         numbers = ((self.voxel_size, view.display_voxel_size_mm),
                    (self.open_limit, view.display_max_points), (self.placed_limit, view.overlay_max_points),
                    (self.cache_limit, view.cloud_cache_max_points))
-        choices = ((self.downsampling, view.display_downsample_backend), (self.compute, self.preferences.compute_backend))
+        colours = self.preferences.difference_colours
+        choices = ((self.downsampling, view.display_downsample_backend), (self.compute, self.preferences.compute_backend),
+                   (self.difference_colours, colours))
         for editor, value in numbers:
             with QSignalBlocker(editor):
                 editor.setValue(value)
         for editor, value in choices:
             with QSignalBlocker(editor):
                 editor.setCurrentIndex(editor.findData(value))
+        self._show_difference_preview(colours)
 
 
 class _PreferencePages(QStackedWidget):
@@ -247,7 +284,11 @@ class _PreferencesForm(QGridLayout):
         label = muted_label(text)
         label.setWordWrap(True)
         label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.addWidget(label, self._row(), 1)
+        self.below_field(label)
+
+    def below_field(self, widget):
+        """Align supplementary content with the editors."""
+        self.addWidget(widget, self._row(), 1)
 
 
 class _DisplayVoxelSize(QDoubleSpinBox):

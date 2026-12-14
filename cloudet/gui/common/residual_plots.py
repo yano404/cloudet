@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QRectF, QSignalBlocker, Qt
+from PySide6.QtCore import QObject, QRectF, QSignalBlocker, Qt, Slot
 
 from .appearance import difference_colormap
 from .commands import REGION_GESTURE
@@ -24,14 +24,16 @@ def _compact_title(plot):
     plot.layout.setRowFixedHeight(0, 18)
 
 
-class ResidualPlots:
+class ResidualPlots(QObject):
     """Present a map and a histogram without reading the Mark edit model."""
 
-    def __init__(self, apply_region, click_map, half_range_mm, *, histogram_beside=False):
+    def __init__(self, apply_region, click_map, half_range_mm, *, preferences, histogram_beside=False):
+        super().__init__()
         pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
-        self._palette = difference_colormap()
+        palette = difference_colormap(preferences.difference_colours)
         self.histogram_beside = histogram_beside
         self.widget = pg.GraphicsLayoutWidget()
+        self.setParent(self.widget)
         self.widget.setBackground("#f7f7f5")
         self.widget.setMinimumHeight(SIDE_BY_SIDE_HEIGHT_PX if histogram_beside else STACKED_PLOT_HEIGHT_PX)
         view = UVSelectViewBox.create(apply_region, click_map)
@@ -43,7 +45,7 @@ class ResidualPlots:
         self.map.addItem(self._image)
         half_range_um = half_range_mm * 1e3
         self._scale = pg.ColorBarItem(
-            values=(-half_range_um, half_range_um), colorMap=self._palette,
+            values=(-half_range_um, half_range_um), colorMap=palette,
             label="µm", interactive=False, width=14,
         )
         self.widget.addItem(self._scale, row=0, col=1)
@@ -66,6 +68,22 @@ class ResidualPlots:
         self._hist_bar = None
         self._hist_lines = []
         self.clear()
+        preferences.difference_colours_changed.connect(self._recolour_residuals)
+
+    @Slot(str)
+    def _recolour_residuals(self, name):
+        palette = difference_colormap(name)
+        self._scale.setColorMap(palette)
+        self._image.setLookupTable(palette.getLookupTable(nPts=256))
+        if self._hist_bar is not None:
+            centers, _ = self._hist_bar.getData()
+            self._hist_bar.setOpts(brushes=self._histogram_brushes(centers, self._histogram_span_um))
+
+    def _histogram_brushes(self, centers, span_um):
+        palette = self._scale.colorMap()
+        limit = max(span_um, 1e-9)
+        positions = 0.5 + 0.5 * np.clip(centers / limit, -1.0, 1.0)
+        return [pg.mkBrush(colour) for colour in palette.map(positions, mode="qcolor")]
 
     def clear(self):
         """Empty both plots until a fitted face has a current residual map."""
@@ -99,7 +117,7 @@ class ResidualPlots:
         u_edges = np.asarray(map_data["u_edges"], dtype=np.float64)
         v_edges = np.asarray(map_data["v_edges"], dtype=np.float64)
         self._image.setImage(image, autoLevels=False)
-        self._image.setLookupTable(self._palette.getLookupTable(nPts=256))
+        self._image.setLookupTable(self._scale.colorMap().getLookupTable(nPts=256))
         self._image.setRect(QRectF(u_edges[0], v_edges[0], u_edges[-1] - u_edges[0], v_edges[-1] - v_edges[0]))
         self.set_range(float(map_data["vlim_mm"]))
         self.map.setLabel("bottom", "u (mm)")
@@ -136,13 +154,9 @@ class ResidualPlots:
             counts = np.asarray(hist["counts"], dtype=np.float64)
             centers = 0.5 * (edges_um[:-1] + edges_um[1:])
             width = float(edges_um[1] - edges_um[0]) if len(edges_um) > 1 else 1.0
-            brushes = []
-            pens = []
-            for c in centers:
-                t = 0.5 + 0.5 * float(np.clip(c / max(vlim_um, 1e-9), -1.0, 1.0))
-                qcol = self._palette.map(t, mode="qcolor")
-                brushes.append(pg.mkBrush(qcol))
-                pens.append(pg.mkPen("#4a4a4a", width=0.5))
+            self._histogram_span_um = vlim_um
+            brushes = self._histogram_brushes(centers, vlim_um)
+            pens = [pg.mkPen("#4a4a4a", width=0.5)] * len(centers)
             self._hist_bar = pg.BarGraphItem(
                 x=centers,
                 height=counts,

@@ -2,7 +2,7 @@
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QObject, QRectF, Qt, Slot
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem
 
@@ -39,15 +39,17 @@ def _thin_ticks(plot, px: float = 46.0) -> None:
     step = next(m * mag for m in (1.0, 2.0, 5.0, 10.0) if m * mag >= raw)
     plot.getAxis("bottom").setTickSpacing(major=step, minor=step / 2)
 
-class ReviewPlots:
+class ReviewPlots(QObject):
     """Render the local face in linked Qt plots."""
 
     def __init__(self, data, colour, click, choose, actions=None, *, strip=False):
+        super().__init__()
         self.data = data
         self.colour = colour
         self.strip = strip
         self.map_drawn = ()
         self._proj_bar = None
+        self._difference_palette = difference_colormap()
         self._section_marks = {}
         pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
         self.proj_plot = pg.PlotWidget()
@@ -92,6 +94,18 @@ class ReviewPlots:
             self.legend_list.setContextMenuPolicy(Qt.CustomContextMenu)
             self.legend_list.customContextMenuRequested.connect(lambda pos: self._legend_menu(pos, actions))
         self.widget = self._strip() if strip else self._grid()
+        self.setParent(self.widget)
+
+    def follow_difference_colours(self, preferences):
+        """Keep the open difference plot in sync with local display settings."""
+        self._recolour_comparison(preferences.difference_colours)
+        preferences.difference_colours_changed.connect(self._recolour_comparison)
+
+    @Slot(str)
+    def _recolour_comparison(self, name):
+        self._difference_palette = difference_colormap(name)
+        if self.data.face is not None and self.map_drawn[:1] == ("gaps",) and self.map_drawn[1] is not None:
+            self._proj_bar.setColorMap(self._difference_palette)
 
     def _strip(self):
         self.proj_plot.setLabel("bottom", "u (mm)")
@@ -224,7 +238,7 @@ class ReviewPlots:
         if source is not None:
             values = source.comparison_mm * MICROMETRES_PER_MILLIMETRE
             title = f"{self.data.source_label(source.key)}: {labels.comparison} ({labels.units})"
-            cmap = difference_colormap()
+            cmap = self._difference_palette
             limit = float(np.nanpercentile(np.abs(values), 98)) if np.isfinite(values).any() else 1.0
             levels = (-max(limit, 1.0), max(limit, 1.0))
         else:

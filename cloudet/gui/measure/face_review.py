@@ -33,6 +33,7 @@ class FaceReview(QWidget):
         self.view = ReviewView(
             window.guard, self._colour, lambda: window.preferences.view.base_point_size, lambda: None,
             own_canvas=window.lifetime.views.callback, actions=self.commands, focus_changed=self.choose, strip=True,
+            preferences=window.preferences,
         )
         self.contents.addWidget(self.view.widget, 1)
 

@@ -36,7 +36,8 @@ class PlaneView(QObject):
         self.page.window().job_queue.sequence.finished.connect(self._update_display)
 
     def _build_pane(self, dock):
-        self.plots = ResidualPlots(self.apply_map_region, self.click_map, PlaneMapSettings().range_mm)
+        self.plots = ResidualPlots(self.apply_map_region, self.click_map, PlaneMapSettings().range_mm,
+                                   preferences=self.page.window().preferences)
         self.region_selection.attach(self.plots.map)
         self.uv_meta_label = QLabel("Fit a plane to see residuals.")
         self.uv_meta_label.setObjectName("muted")

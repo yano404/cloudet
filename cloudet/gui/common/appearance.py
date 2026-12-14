@@ -9,6 +9,14 @@ SEPARATOR_PX = 7  # Width of the drag target for dock and Review separators.
 PROBLEM_COLOUR = "#b00020"
 CAUTION_COLOUR = "#b45309"
 QUIET_COLOUR = "#555555"
+DEFAULT_DIFFERENCE_COLOURS = "CET-D1"
+DIFFERENCE_COLOURS = (DEFAULT_DIFFERENCE_COLOURS, "RdBu")
+
+# ColorBrewer RdBu in blue-to-red order to keep the sign convention.
+_RDBU = (
+    "#053061", "#2166ac", "#4393c3", "#92c5de", "#d1e5f0", "#f7f7f7",
+    "#fddbc7", "#f4a582", "#d6604d", "#b2182b", "#67001f",
+)
 
 _REVIEW_CONTROLS = ", ".join(
     f"QWidget#{header} {control}"
@@ -71,6 +79,8 @@ def install_appearance():
         app.setProperty("cloudetAppearance", True)
 
 
-def difference_colormap():
+def difference_colormap(name=DEFAULT_DIFFERENCE_COLOURS):
     """Map negative geometric differences to blue and positive ones to red about zero."""
-    return pg.colormap.get("CET-D1")
+    if name == "RdBu":
+        return pg.ColorMap(None, _RDBU, name=name)
+    return pg.colormap.get(DEFAULT_DIFFERENCE_COLOURS)

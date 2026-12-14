@@ -33,7 +33,7 @@ class FaceDetails:
         self.window = window = page.window
         self.project = window.project_state
         self.card = FaceCard()
-        self.residuals = ResidualView()
+        self.residuals = ResidualView(window.preferences)
         self.review = FaceReview(window, lambda choice: self.page.inspection.edits.source_actions(self.map_target, choice))
         self.record = None
         self.retained = None

@@ -21,14 +21,15 @@ class ResidualView(QWidget):
 
     fit_requested = Signal(tuple)
 
-    def __init__(self):
+    def __init__(self, preferences):
         super().__init__()
         layout = QVBoxLayout(self)
         self.headline = QLabel()
         self.headline.setWordWrap(True)
         self.headline.setTextFormat(Qt.PlainText)
         layout.addWidget(self.headline)
-        self.plots = ResidualPlots(self.select_region, None, MIN_COLOUR_SPAN_MM, histogram_beside=True)
+        self.plots = ResidualPlots(self.select_region, None, MIN_COLOUR_SPAN_MM,
+                                   histogram_beside=True, preferences=preferences)
         self.plot = self.plots.widget
         self.regions = RegionOverlay(self.plots.map, self.select_region)
         self.highlight = pg.ScatterPlotItem(pxMode=True)

@@ -13,14 +13,15 @@ from .review_zoom import ReviewZoom
 class ReviewView:
     """Coordinate local display choices and publish the registered sections."""
 
-    def __init__(self, guard, colour, point_size, sections_changed, *, own_canvas, actions=None, focus_changed=None,
-                 strip=False):
+    def __init__(self, guard, colour, point_size, sections_changed, *, own_canvas, preferences, actions=None,
+                 focus_changed=None, strip=False):
         self.data = ReviewData()
         self.sections_changed = sections_changed
         self.focus_changed = focus_changed
         self.plots = ReviewPlots(self.data, colour,
                                  lambda u, v: guard(lambda: self.select_at(u, v)),
                                  lambda scan: guard(lambda: self.choose(scan)), actions, strip=strip)
+        self.plots.follow_difference_colours(preferences)
         self.zoom_view = ReviewZoom(self.data, colour, point_size)
         own_canvas(self.close)
         self.controls = ReviewControls(self, self.plots, self.data, guard)

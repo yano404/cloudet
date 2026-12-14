@@ -7,14 +7,22 @@ from PySide6.QtCore import QObject, Signal
 from cloudet.data.settings import ViewSettings
 
 from . import docks
+from .appearance import DEFAULT_DIFFERENCE_COLOURS, DIFFERENCE_COLOURS
 
 
 POINT_SIZE_FIELDS = ("base_point_size", "active_point_size", "inactive_point_size")
 DISPLAY_FIELDS = ("display_voxel_size_mm", "display_max_points", "overlay_max_points", "display_downsample_backend")
 COMPUTE_FIELD = "compute_backend"
 CACHE_FIELD = "cloud_cache_max_points"
+DIFFERENCE_COLOURS_FIELD = "difference_colours"
 COMPUTE_CHOICES = {"Auto": "auto", "CPU": "numpy", "GPU": "cupy"}
 DOWNSAMPLING_CHOICES = {"Auto": "auto", "CPU (NumPy)": "numpy", "GPU (CuPy)": "cupy", "Open3D": "open3d"}
+_LOCAL_DEFAULTS = {COMPUTE_FIELD: "auto", DIFFERENCE_COLOURS_FIELD: DEFAULT_DIFFERENCE_COLOURS}
+_CHOICES = {
+    COMPUTE_FIELD: COMPUTE_CHOICES.values(),
+    "display_downsample_backend": DOWNSAMPLING_CHOICES.values(),
+    DIFFERENCE_COLOURS_FIELD: DIFFERENCE_COLOURS,
+}
 _PREFERENCES = "preferences/"
 
 
@@ -22,38 +30,40 @@ class MacPreferences(QObject):
     """Publish local changes to open views without writing project data."""
 
     changed = Signal(object)
+    difference_colours_changed = Signal(str)
 
     def __init__(self, settings=None):
         super().__init__()
         self._settings = docks.layout_settings() if settings is None else settings
         self.view = ViewSettings(**{field.name: self._read(field.name, field.default) for field in fields(ViewSettings)})
-        self.compute_backend = self._read(COMPUTE_FIELD, "auto")
+        self.compute_backend = self._read(COMPUTE_FIELD, _LOCAL_DEFAULTS[COMPUTE_FIELD])
+        self.difference_colours = self._read(DIFFERENCE_COLOURS_FIELD, DEFAULT_DIFFERENCE_COLOURS)
 
     def _read(self, name, default):
         try:
             value = self._settings.value(_PREFERENCES + name, default, type=type(default))
         except (TypeError, ValueError):
             return default
-        if name == COMPUTE_FIELD:
-            return value if value in COMPUTE_CHOICES.values() else default
-        if name == "display_downsample_backend":
-            return value if value in DOWNSAMPLING_CHOICES.values() else default
-        return value
+        choices = _CHOICES.get(name)
+        return value if choices is None or value in choices else default
 
     def update(self, **values):
         """Save only changed fields, then let current views read the new values."""
         changed = {name: value for name, value in values.items()
-                   if value != (self.compute_backend if name == COMPUTE_FIELD else getattr(self.view, name))}
+                   if value != getattr(self if name in _LOCAL_DEFAULTS else self.view, name)}
         if not changed:
             return
-        if COMPUTE_FIELD in changed:
-            self.compute_backend = changed[COMPUTE_FIELD]
-        self.view = replace(self.view, **{name: value for name, value in changed.items() if name != COMPUTE_FIELD})
+        self.view = replace(self.view, **{name: value for name, value in changed.items() if name not in _LOCAL_DEFAULTS})
         for name, value in changed.items():
+            if name in _LOCAL_DEFAULTS:
+                setattr(self, name, value)
             self._settings.setValue(_PREFERENCES + name, value)
+        if DIFFERENCE_COLOURS_FIELD in changed:
+            self.difference_colours_changed.emit(self.difference_colours)
         self.changed.emit(frozenset(changed))
 
     def restore(self, names):
         """Restore the defaults for the selected preferences page."""
         defaults = ViewSettings()
-        self.update(**{name: "auto" if name == COMPUTE_FIELD else getattr(defaults, name) for name in names})
+        self.update(**{name: _LOCAL_DEFAULTS[name] if name in _LOCAL_DEFAULTS else getattr(defaults, name)
+                       for name in names})

@@ -43,7 +43,7 @@ class FaceReviewView(QWidget):
         self._heading_row = row
         self.review = ReviewView(window.guard, window.placed_view.colour,
                                  lambda: window.preferences.view.base_point_size, self.draw_sections,
-                                 own_canvas=window.lifetime.views.callback)
+                                 own_canvas=window.lifetime.views.callback, preferences=window.preferences)
         lay.addWidget(self.review.widget, 1)
         self.face_index = 0
         self.placement = "joint"
