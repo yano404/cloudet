@@ -49,6 +49,7 @@ from pathlib import Path, PurePath
 from typing import Iterable, Sequence
 from unicodedata import decimal
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.formats import SCANS, load_payload, store_payload
 
@@ -60,6 +61,7 @@ __all__ = [
     "ScanSet",
     "is_valid_scan_id",
     "load_scans",
+    "require_known_positions",
     "resolve_cloud_path",
     "save_scans",
     "scan_cloud_path",
@@ -295,6 +297,19 @@ def load_scans(project_dir: str | Path) -> ScanSet | None:
     except UnsupportedRecord as error:
         raise UnsupportedRecord(f"{path}: unsupported scans version or format ({error})") from error
     return scans_from_payload(path, doc)
+
+
+def require_known_positions(
+    root: str | Path, position_ids: Iterable[str | None], *, scans: ScanSet | None = None,
+) -> None:
+    """Ensure that position IDs on observations exist in the project's catalog."""
+    requested = {position_id for position_id in position_ids if position_id}
+    if not requested:
+        return
+    scans = load_scans(root) if scans is None else scans
+    known = {position.id for position in scans.positions} if scans is not None else set()
+    if unknown := requested - known:
+        raise CalculationRefused(f"observations name unknown positions: {', '.join(sorted(unknown))}")
 
 
 def scans_from_payload(path: Path, doc: dict) -> ScanSet:

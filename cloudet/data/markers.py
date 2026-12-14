@@ -69,7 +69,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.record_validation import validate_position_links
+from cloudet.data.scans import require_known_positions
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.formats import MARKERS, load_payload, store_payload
 
@@ -276,7 +276,7 @@ def load_markers(project_dir: str | Path, *, scans=None) -> MarkerSet | None:
     except UnsupportedRecord as error:
         raise UnsupportedRecord(f"{path}: unsupported markers version or format ({error})") from error
     markers = markers_from_payload(path, doc)
-    validate_position_links(project_dir, markers, scans=scans)
+    require_known_positions(project_dir, (marker.position_id for marker in markers), scans=scans)
     return markers
 
 

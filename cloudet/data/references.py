@@ -18,7 +18,7 @@ import numpy as np
 from cloudet.data.files import project_writer, read_bytes, write_atomic
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import edit_entry, record_backup_paths
-from cloudet.data.record_validation import validate_position_links
+from cloudet.data.scans import require_known_positions
 from cloudet.data.formats import REFERENCES, load_payload, store_payload
 
 __all__ = ["RefObservation", "RefPoint", "References", "WORLD_USES", "World",
@@ -274,6 +274,6 @@ def load_references(root: str | Path, *, scans=None) -> References | None:
         return None
     prior = _prior_observation_version(root, document)
     references = references_from_payload(document) if prior is None else _before_interrupted_save(path, prior)
-    validate_position_links(root, (observation for point in references.points for observation in point.observations),
-                            scans=scans)
+    position_ids = (observation.position_id for point in references.points for observation in point.observations)
+    require_known_positions(root, position_ids, scans=scans)
     return references

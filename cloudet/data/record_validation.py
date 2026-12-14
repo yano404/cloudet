@@ -206,16 +206,3 @@ def validate_settings_values(section: str, values: dict, defaults: dict) -> None
                 raise CalculationRefused(f"{location}: must be positive")
             if key in _NONNEGATIVE_REGISTRATION_SETTINGS and value < 0:
                 raise CalculationRefused(f"{location}: must be nonnegative")
-
-
-def validate_position_links(root, observations, *, scans=None) -> None:
-    """Ensure that position IDs on observations exist in the project's catalog."""
-    from cloudet.data.scans import load_scans
-
-    requested = {observation.position_id for observation in observations if observation.position_id}
-    if not requested:
-        return
-    scans = load_scans(root) if scans is None else scans
-    known = {position.id for position in scans.positions} if scans is not None else set()
-    if unknown := requested - known:
-        raise CalculationRefused(f"observations name unknown positions: {', '.join(sorted(unknown))}")
