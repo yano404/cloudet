@@ -8,9 +8,11 @@ import numpy as np
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes, catalogue_face_rows
 from cloudet.data.operations.catalogue_operations import is_catalogue_command, replay_catalogue_command
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES
+from cloudet.data.operations.catalogue_records import objects_path, projected_catalogue_regions
+from cloudet.data.operations.catalogue_scan_moves import MOVE_SCAN_SOURCES
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
 from cloudet.data.object_faces import Source
-from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record
+from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record, source_to_record
 from cloudet.data.object_storage import object_catalogue_payload, objects_from_payload
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
@@ -76,13 +78,13 @@ def _photo_use_operand(operation, objects):
     return (TimelineOperand(("photo_use", face.id), "Photogrammetry point", available),) if available else ()
 
 
-def _command_operand(operation, objects):
+def _command_operand(operation, objects, *, excluded=()):
     target = operation.targets[0]
     entity, _, identity = target.partition(":")
     choices = (_face_choices(objects) if entity == "face" else
                tuple(TargetChoice(owner.id, owner.name) for owner in objects.objects))
     label = next((choice.label for choice in choices if choice.identity == identity), f"{entity.capitalize()} to edit")
-    available = _available_choices(choices, (identity,))
+    available = _available_choices(choices, (identity, *excluded))
     return (TimelineOperand((f"{entity}s", identity), label, available),) if available else ()
 
 
@@ -90,6 +92,21 @@ def _destination_owner(objects, identity, owner):
     choices = tuple(TargetChoice(scope.identity, scope.name) for scope in objects.scopes(include_empty=True))
     available = _available_choices(choices, (owner,))
     return (TimelineOperand(("owner", identity), "Destination object", available),) if available else ()
+
+
+def _scan_move_origin(operation, objects):
+    origin = operation.values["source_face"]
+    destination = operation.targets[0].removeprefix("face:")
+    required = operation.values["scan_sources"]
+    choices = _available_choices(_face_choices(objects), (origin, destination))
+    compatible = []
+    for choice in choices:
+        records = tuple(map(source_to_record, objects.face(choice.identity).sources))
+        if all(source in records for source in required):
+            compatible.append(choice)
+    if compatible:
+        return (TimelineOperand(("scan_origin", origin), objects.face(origin).name, tuple(compatible)),)
+    return ()
 
 
 def _command_operands(operation, objects):
@@ -101,7 +118,10 @@ def _command_operands(operation, objects):
             owner = operation.targets[0].removeprefix("object:") if operation.targets else None
             return (*_destination_owner(objects, identity, owner), name)
         return (name,)
-    primary = _command_operand(operation, objects)
+    excluded = (operation.values["source_face"],) if operation.kind == MOVE_SCAN_SOURCES else ()
+    primary = _command_operand(operation, objects, excluded=excluded)
+    if operation.kind == MOVE_SCAN_SOURCES:
+        return (*primary, *_scan_move_origin(operation, objects))
     if operation.kind == "catalogue.move_face":
         face = operation.targets[0].removeprefix("face:")
         return (*primary, *_destination_owner(objects, face, operation.values["owner"]))
@@ -210,15 +230,19 @@ def _replace_catalogue_command(operation, role, destination):
     elif role == "photo_use":
         targets = (targets[0], f"photo:{destination}")
         values = {**values, "point": destination}
+    elif role == "scan_origin":
+        targets = (targets[0], f"face:{destination}", *targets[2:])
+        values = {**values, "source_face": destination}
     else:
         entity = targets[0].partition(":")[0]
         targets = (f"{entity}:{destination}", *targets[1:])
     return replace(operation, targets=targets, values=values)
 
 
-def catalogue_operand_edit(operation, document, location, destination, *, base, inspection=None):
+def catalogue_operand_edit(context, location, destination, *, inspection=None):
     """Apply the original decision to a replacement and validate its catalogue."""
-    objects = objects_from_payload(document, base, listing=True)
+    operation, document, base = context.action, context.document, context.base
+    objects = context.objects()
     selected = next((item for item in catalogue_operands(operation, objects) if item.location == location), None)
     if selected is None or (selected.text is None and all(choice.identity != destination for choice in selected.choices)):
         raise InvalidMeasurement("That target was not available at this point in the timeline.")
@@ -232,7 +256,9 @@ def catalogue_operand_edit(operation, document, location, destination, *, base, 
             values = {**values, "decision": {"approved": approval}}
         if support is not None:
             values = {**values, "mark_support": support.records}
-        replay_catalogue_command(document, replace(revised, values=values), base, regions=regions)
+        available = {**context.regions, **regions}
+        projected = replay_catalogue_command(document, replace(revised, values=values), base, regions=available)
+        regions = {**regions, **projected_catalogue_regions(objects_path(context.root), projected, available)}
         return {"targets": list(revised.targets), "values": values}, regions
     if location == ("faces", _receiving_face(operation)):
         return _retarget_point_destination(operation, document, base, selected, destination)

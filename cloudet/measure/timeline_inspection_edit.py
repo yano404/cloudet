@@ -48,7 +48,7 @@ def _inspection_face(context, identity):
     if solution.suffix is None:
         raise InvalidMeasurement("The adjustment used by this operation is no longer saved.")
     snapshot = read_project_pose_snapshot(root, solution.suffix)
-    objects = objects_from_payload(context.document, context.base)
+    objects = objects_from_payload(context.document, context.base, regions=context.regions)
     inputs = FitCatalogue(objects, timeline_find_key(context.prefix, adjustment))
     _, face = next(iter(owned_faces(root, adjustment, inputs, only=identity, snapshot=snapshot)))
     return adjustment, objects, face
@@ -70,7 +70,7 @@ def _selected_regions(action, source):
 
 
 def _require_vertices(context, face, selected):
-    sources = tuple(source_from_record(region, context.base, face.name) for region in selected)
+    sources = tuple(source_from_record(region, context.base, face.name, context.regions) for region in selected)
     if not contains_recorded_vertices(context.root, face, sources):
         raise InvalidMeasurement(f"{face.name} does not contain the points recorded by this operation.")
     return sources
@@ -91,6 +91,9 @@ def _require_exclusions(before, after, face):
 def inspection_replacement(context, location, destination):
     """Keep recorded regions on their original vertices and rebind an approval."""
     kind = context.action.kind.removeprefix("catalogue.")
+    if location[0] == "scan_origin":
+        require_timeline_point_versions(context)
+        return None
     if location[0] != "faces":
         return None
     if kind in {"move_scan_sources", "move_measured_points", "assign_mark_plane", "remove_mark_plane"}:

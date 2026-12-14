@@ -70,9 +70,10 @@ def measure_timeline(root, *, objects=None, adjustment=None):
     """Read the timeline and the outcomes of replaying its surviving actions."""
     with project_reader(root):
         history = read_operation_history(root) or OperationHistory()
-        catalogue = replay_catalogue_operations(history, base=objects_path(root).parent)
+        regions = {}
+        catalogue = replay_catalogue_operations(history, base=objects_path(root).parent, regions=regions)
         if objects is None:
-            objects = _catalogue_at(root, catalogue.state, history)
+            objects = _catalogue_at(root, catalogue.state, history, regions)
         record = load_active_survey(root)
         active = adjustment if adjustment is not None else active_adjustment_id(root, load_registration(root))
         return history, timeline_rows(history, objects, active, catalogue, record)
@@ -104,8 +105,9 @@ def preview_measure_action(root, history_version, operation_id, *, cancelled=Non
         if history is None or history.history_version != history_version:
             raise ValueError("The operation history changed. Select the timeline row again.")
         prefix = history.timeline_prefix(operation_id)
-        catalogue = replay_catalogue_operations(prefix, base=objects_path(root).parent)
-        objects = _catalogue_at(root, catalogue.state, history)
+        regions = {}
+        catalogue = replay_catalogue_operations(prefix, base=objects_path(root).parent, regions=regions)
+        objects = _catalogue_at(root, catalogue.state, history, regions)
         active = active_adjustment_id(root, load_registration(root))
         identity = timeline_adjustments(history, active).get(operation_id)
         if identity is None:
@@ -131,11 +133,11 @@ def preview_measure_action(root, history_version, operation_id, *, cancelled=Non
         return TimelineState(objects, RecordedSurvey(measured.solution, values, ()), poses, identity)
 
 
-def _catalogue_at(root, document, history):
+def _catalogue_at(root, document, history, regions):
     document = document or catalogue_seed_document(history)
     if document is None:
         return load_objects(root) or Objects()
-    return objects_from_payload(document, objects_path(root).parent)
+    return objects_from_payload(document, objects_path(root).parent, regions=regions)
 
 
 def _timeline_row(operation, number, adjustment, objects, outcome, geometry_unavailable):

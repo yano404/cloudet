@@ -10,6 +10,7 @@ from cloudet.data.operations.catalogue_inspection import INSPECTION_COMMANDS, ap
 from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command, mark_link_from_values
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, FACE_FROM_PHOTO, MOVE_PHOTO, apply_photo_move
 from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assignments
+from cloudet.data.operations.catalogue_scan_moves import MOVE_SCAN_SOURCES, apply_scan_source_move
 from cloudet.data.operations.inspection_evidence import inspection_replay_evidence, verify_inspection_vertices
 from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.files import json_digest
@@ -71,7 +72,7 @@ def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
     kind = operation.kind
     return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in INSPECTION_COMMANDS
-                                                or kind in (*MARK_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES))
+                                                or kind in (*MARK_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES, MOVE_SCAN_SOURCES))
 
 
 def record_catalogue_command(objects, name, identity, value, *, workspace=None, at=None):
@@ -145,6 +146,11 @@ def _apply_catalogue_command(objects, operation, *, base=None, regions=None):
         _create_catalogue_entity(objects, operation)
         return
     entity, _, identity = next(iter(operation.targets), "").partition(":")
+    if operation.kind == MOVE_SCAN_SOURCES:
+        if entity != "face" or not identity:
+            raise ValueError("The move needs its original destination face.")
+        apply_scan_source_move(objects, identity, operation.values, base, regions)
+        return
     if operation.kind in INSPECTION_COMMANDS:
         if entity != "face" or not identity:
             raise ValueError("The decision needs its original face identity.")
@@ -305,3 +311,4 @@ def _historical_catalogue_sources(operation):
         yield from decision_attachments(operation.values["decision"])
     values = operation.values.get("values", {}) if operation.kind == EDIT_OPERATION else operation.values
     yield from (source for source in values.get("mark_support", {}).values() if source is not None)
+    yield from values.get("scan_sources", ())

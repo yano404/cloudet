@@ -29,17 +29,19 @@ class _EditContext:
     prefix: object
     document: dict
     base: object
+    regions: dict
 
     def objects(self):
-        return objects_from_payload(self.document, self.base, listing=True)
+        return objects_from_payload(self.document, self.base, listing=True, regions=self.regions)
 
     def build_geometry(self):
         state = preview_measure_action(self.root, self.history.history_version, self.action.identity)
         return None if state.record is None else state.record.body
 
     def preceding_recipe(self, history):
-        before = replay_catalogue_operations(history, base=self.base).state or self.document
-        objects = objects_from_payload(before, self.base, listing=True)
+        regions = dict(self.regions)
+        before = replay_catalogue_operations(history, base=self.base, regions=regions).state or self.document
+        objects = objects_from_payload(before, self.base, listing=True, regions=regions)
         return replay_recipe(history, {face.id for _, face in objects.faces()}).state
 
     def geometry_edit(self, current_recipe):
@@ -75,10 +77,11 @@ def require_timeline_action(root, version, identity):
 def _edit_context(root, history, action):
     prefix = history.timeline_prefix(action.identity, include_selected=False)
     base = objects_path(root).parent
-    document = replay_catalogue_operations(prefix, base=base).state or catalogue_seed_document(history)
+    regions = {}
+    document = replay_catalogue_operations(prefix, base=base, regions=regions).state or catalogue_seed_document(history)
     if document is None:
         document = object_catalogue_payload(load_objects(root) or Objects())
-    return _EditContext(root, history, action, prefix, document, base)
+    return _EditContext(root, history, action, prefix, document, base, regions)
 
 
 def timeline_replacements(root, version, identity):
@@ -119,14 +122,14 @@ def prepare_timeline_replacement(root, history, action, location, destination):
             original = history.through(action.identity).operations[-1]
             return picked_operand_edit(action, original, context.document, context.base, (location, destination))
         inspection = inspection_replacement(context, location, destination)
-        return catalogue_operand_edit(action, context.document, location, destination, base=context.base, inspection=inspection)
+        return catalogue_operand_edit(context, location, destination, inspection=inspection)
     raise InvalidMeasurement("This action has no replaceable operand.")
 
 
 def prepare_retargeted_find(root, history, action, destination, *, cancelled):
     """Recompute a historical Find before exposing its new result."""
     context = _edit_context(root, history, action)
-    objects = objects_from_payload(context.document, context.base)
+    objects = objects_from_payload(context.document, context.base, regions=context.regions)
     if not isinstance(destination, (tuple, list)) or any(not isinstance(value, str) for value in destination):
         raise InvalidMeasurement("Choose faces for this Find.")
     original = history.through(action.identity).operations[-1]
