@@ -1,6 +1,5 @@
 """Display, measure and export the project's sticker observations."""
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit, QVBoxLayout
 
 from cloudet.data.markers import STICKER_CLASS, ChangedMeanwhile
@@ -60,7 +59,7 @@ class StickerPanel:
             measure=lambda: page.window().guard(self.measure_marker_points, workspace="mark"),
             export=lambda: page.window().guard(self._export, workspace="mark"),
             options_changed=lambda: page.window().guard(self._refresh, workspace="mark"),
-            class_changed=lambda: page.window().guard(self.fill_rows, workspace="mark"),
+            class_changed=self._filter_marker_kind,
             show_warnings=lambda: page.window().guard(self._show_warnings, workspace="mark"),
             scan_filter_changed=self._filter_marker_scan,
         )
@@ -71,6 +70,10 @@ class StickerPanel:
         self.classes, self.measure_button, self.export_button = controls.classes, controls.measure, controls.export
         self.all_scans = controls.all_scans
         return controls
+
+    def _filter_marker_kind(self, kind):
+        if self.table is not None:
+            self.table.show_kind(kind)
 
     def _filter_marker_scan(self):
         if self.table is not None:
@@ -132,7 +135,7 @@ class StickerPanel:
             self._rows, self._warnings = None, []
             self.page.duplicate_stickers.refresh(())
             if self.table is not None:
-                self.table.setRowCount(0)
+                self.table.records.present_records(())
                 self.summary.setText(f"markers.json cannot be read: {self.overlays.error}")
                 self.warnings_button.setText("Warnings…")
                 self.warnings_button.setEnabled(False)
@@ -188,14 +191,10 @@ class StickerPanel:
             self.table.set_observations(rows, self.classes)
             self._filter_marker_scan()
 
-    def _open_row(self, row: int) -> None:
+    def _open_row(self, marker) -> None:
         """Open the scan and circle behind the selected sticker."""
-        item = self.table.item(row, 0) if self.table is not None else None
-        m = None if item is None else item.data(Qt.UserRole)
-        if m is None:
-            return
-        if m.sticker is not None:
-            self.open_sticker_observation(m.sticker)
+        if marker is not None and marker.sticker is not None:
+            self.open_sticker_observation(marker.sticker)
 
     def open_sticker_observation(self, row):
         """Select the sticker once its scan is ready."""

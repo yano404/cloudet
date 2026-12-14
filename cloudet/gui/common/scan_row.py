@@ -7,12 +7,6 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 DOT_SIZE = 11
 
 
-def set_scan_dot(item, scan_id, colour):
-    """Mark a scan row using the same colour lookup as its point cloud."""
-    if scan_id is not None:
-        item.setIcon(0, scan_dot(colour(scan_id)))
-
-
 def scan_dot(colour):
     """Make the small swatch used beside a source or an object."""
     dot = QPixmap(DOT_SIZE, DOT_SIZE)

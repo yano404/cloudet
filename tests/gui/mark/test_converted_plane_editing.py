@@ -14,7 +14,7 @@ from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.gui.mark import merge_preview
 from tests.support.register_testbed import open_window
-from tests.gui.mark.test_mark_behavior import tree_row
+from tests.gui.mark.test_mark_behavior import select_tree_row
 from tests.support.window_actions import wait_for_result
 
 
@@ -83,7 +83,7 @@ def test_cancelling_a_merge_keeps_the_planes(tmp_path, qtbot, monkeypatch):
 
         monkeypatch.setattr(window.dialogs, "run", cancel)
         for plane_id in (0, 1):
-            tree_row(mark.browser.tree, ("plane", plane_id)).setSelected(True)
+            select_tree_row(mark.browser.tree, ("plane", plane_id))
         wait_for_result(qtbot, mark.browser.merge_btn.isEnabled)
         mark.browser.merge_btn.click()
 
@@ -114,7 +114,7 @@ def test_merge_waits_for_opening_check(tmp_path, qtbot, monkeypatch):
             wait_for_result(qtbot, lambda: mark.state.open_scan == "a" and mark.state.base_display_xyz is not None)
             monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QDialog.Rejected)
             for plane_id in (0, 1):
-                tree_row(mark.browser.tree, ("plane", plane_id)).setSelected(True)
+                select_tree_row(mark.browser.tree, ("plane", plane_id))
             button = mark.browser.merge_btn
             button.click()
             qtbot.waitUntil(began.is_set)

@@ -91,7 +91,7 @@ class FaceTrial:
     def choose_plane(self, identifier=None):
         """Choose a plane via the Browser."""
         identifier = self.plane_id if identifier is None else identifier
-        self.mark.browser.tree.setCurrentItem(tree_row(self.mark.browser.tree, ("plane", identifier)))
+        self.mark.browser.tree.setCurrentIndex(tree_row(self.mark.browser.tree, ("plane", identifier)))
         self.view.show_uv_for_selection()
 
     def wait_for_map(self):

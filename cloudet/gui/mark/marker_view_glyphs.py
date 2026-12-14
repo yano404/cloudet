@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QLabel, QStyle, QStyledItemDelegate
 from cloudet.core.constants import ANNULUS_RADIAL_CELLS, ANNULUS_SECTORS
 
 
+BANDS_ROLE = Qt.UserRole + 5
 SECTOR_DEGREES = 360 // ANNULUS_SECTORS
 _LEGEND_BANDS = ((0,) * 6 + (2,) * 4 + (ANNULUS_RADIAL_CELLS,) * 14, (ANNULUS_RADIAL_CELLS,) * ANNULUS_SECTORS)
 
@@ -16,7 +17,7 @@ class MarkerViewDelegate(QStyledItemDelegate):
         self.initStyleOption(option, index)
         style = option.widget.style()
         style.drawControl(QStyle.CE_ItemViewItem, option, painter, option.widget)
-        bands = index.data(Qt.UserRole)
+        bands = index.data(BANDS_ROLE)
         if bands is None:
             return
         _paint_view(painter, QRectF(option.rect), bands)

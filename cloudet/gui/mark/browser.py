@@ -7,7 +7,7 @@ from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QGridLayout, QHeaderView, QHBoxLayout,
     QLabel, QLineEdit, QMenu, QPushButton, QTabWidget, QToolTip,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QTreeView, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.common.cards import make_collapsible_card
@@ -22,7 +22,7 @@ class Browser:
     def __init__(self, page, settings_widget, *, on_grid_cache_read=None, save_pending_export=None):
         self.page = page
         self.cloud = CloudAccess(page, on_grid_cache_read)
-        self.tree = QTreeWidget()
+        self.tree = QTreeView()
         self.plane_tree = PlaneTree(page, self.tree, self.sync_action_states)
         self.plane_actions = PlaneActions(page, self, self.cloud, save_pending_export)
         self.dock = self._build_dock(settings_widget)
@@ -118,9 +118,9 @@ class Browser:
         if watched is not tree.viewport():
             return False
         if event.type() == QEvent.ToolTip and isinstance(event, QHelpEvent):
-            item = tree.itemAt(event.pos())
-            data = item.data(0, Qt.UserRole) if item is not None else None
-            tip = item.toolTip(1) if data and data[0] == "plane" else ""
+            index = tree.indexAt(event.pos())
+            data = index.siblingAtColumn(0).data(Qt.UserRole)
+            tip = index.siblingAtColumn(1).data(Qt.ToolTipRole) if data and data[0] == "plane" else ""
             if tip:
                 QToolTip.showText(event.globalPos(), tip, tree)
             else:
@@ -130,8 +130,8 @@ class Browser:
             QToolTip.hideText()
         return False
 
-    def _open_scan_row(self, item: QTreeWidgetItem, _column: int) -> None:
-        data = item.data(0, Qt.UserRole)
+    def _open_scan_row(self, index) -> None:
+        data = index.siblingAtColumn(0).data(Qt.UserRole)
         if not data or data[0] != "scan":
             return
         self.page.window().guard(lambda: self.page.scans.open_scan(data[1]), workspace="mark")
@@ -260,7 +260,6 @@ class Browser:
         heading.addWidget(plane_count_label)
         plane_count_label.hide()
         layout.addLayout(heading)
-        self.tree.setHeaderLabels(["name", "fit", "points", "markers"])
         self.tree.header().setStretchLastSection(False)
         for column in range(4):
             self.tree.header().setSectionResizeMode(column, QHeaderView.ResizeToContents)
@@ -270,12 +269,10 @@ class Browser:
         self.tree.setMouseTracking(True)
         self.tree.viewport().setMouseTracking(True)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.tree.itemChanged.connect(self.plane_tree.edit_item)
         layout.addWidget(self.tree, stretch=1)
         self.tree.setRootIsDecorated(True)
         self.tree.setExpandsOnDoubleClick(False)
-        self.tree.itemDoubleClicked.connect(self._open_scan_row)
-        self.tree.itemSelectionChanged.connect(self.plane_tree.select_item)
+        self.tree.doubleClicked.connect(self._open_scan_row)
 
         toolbar = QGridLayout()
         toolbar.setHorizontalSpacing(6)

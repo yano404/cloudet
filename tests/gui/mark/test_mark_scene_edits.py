@@ -24,7 +24,7 @@ from cloudet.surfaces.mark_guides import read_mark_guides
 from tests.support.register_testbed import open_window
 from tests.support.mark_face_testbed import sticker_face
 from tests.support.sticker_testbed import sticker_circle
-from tests.gui.mark.test_mark_behavior import tree_row
+from tests.gui.mark.test_mark_behavior import select_tree_row, tree_row
 from tests.support.window_actions import screen_point, wait_for_result
 
 
@@ -97,7 +97,7 @@ def test_shift_click_updates_browser_rows(qtbot, mark_scene):
     click_plane(mark_scene, 1, Qt.ShiftModifier)
     wait_for_result(qtbot, lambda: mark_scene.browser.plane_tree.selected_plane_ids() == [0, 1], timeout=5_000)
 
-    assert all(tree_row(tree, ("plane", index)).isSelected() for index in (0, 1))
+    assert all(tree.selectionModel().isSelected(tree_row(tree, ("plane", index))) for index in (0, 1))
     selected = mark_scene.window().project_state.selection
     assert set(selected.of_type(PlaneKey)) == {PlaneKey("sample", 0), PlaneKey("sample", 1)}
 
@@ -124,7 +124,7 @@ def test_selection_previews_merge_opening(qtbot, mark_scene):
     """A tree selection previews the opening before merge."""
     tree = mark_scene.browser.tree
     for index in (0, 1):
-        tree_row(tree, ("plane", index)).setSelected(True)
+        select_tree_row(tree, ("plane", index))
     wait_for_result(qtbot, mark_scene.browser.merge_btn.isEnabled)
 
     assert mark_scene.merge_preview.result.maximum.distance_mm == pytest.approx(0.08, abs=0.005)
@@ -238,9 +238,9 @@ def test_undo_restores_sticker_review(tmp_path, qtbot, merge_with_stickers, rena
 
     def rename_plane():
         merged, = model.planes()
-        item = mark.browser.tree.currentItem()
-        assert item.text(0) == merged.name
-        item.setText(0, "Renamed plane")
+        item = mark.browser.tree.currentIndex()
+        assert item.data() == merged.name
+        item.model().setData(item, "Renamed plane")
 
     if rename == "before Save All":
         rename_plane()
@@ -335,7 +335,7 @@ def failed_opening(qtbot, mark_scene, monkeypatch):
 
     monkeypatch.setattr(merge_preview, "measure_openings", fail)
     for index in (0, 1):
-        tree_row(mark_scene.browser.tree, ("plane", index)).setSelected(True)
+        select_tree_row(mark_scene.browser.tree, ("plane", index))
     wait_for_result(qtbot, lambda: "Opening check failed" in mark_scene.merge_preview.label.text(), timeout=5_000)
     monkeypatch.setattr(merge_preview, "measure_openings", measure)
     return mark_scene
@@ -426,34 +426,34 @@ def sticker_rows(duplicate_warning):
     page = duplicate_warning
     tree = page.browser.tree
     plane = tree_row(tree, ("plane", 0))
-    return page, plane, plane.child(0)
+    return page, plane, tree.model().index(0, 0, plane)
 
 
 def test_stickers_start_collapsed(sticker_rows):
-    _, plane, sticker = sticker_rows
+    page, plane, sticker = sticker_rows
 
-    assert not plane.isExpanded()
-    assert sticker.text(0) == "S001"
-    assert "h 0.30 mm" in sticker.text(1)
+    assert not page.browser.tree.isExpanded(plane)
+    assert sticker.data() == "S001"
+    assert "h 0.30 mm" in sticker.siblingAtColumn(1).data()
 
 
 def test_browser_selects_face_marker(qtbot, sticker_rows):
     page, plane, sticker = sticker_rows
-    plane.setExpanded(True)
-    page.browser.tree.setCurrentItem(sticker)
+    page.browser.tree.expand(plane)
+    page.browser.tree.setCurrentIndex(sticker)
     table = page.face.face_markers
 
-    wait_for_result(qtbot, lambda: page.face.has_current_map and table.currentItem() is not None)
+    wait_for_result(qtbot, lambda: page.face.has_current_map and table.currentIndex().isValid())
     assert page.edits.selected_circle == 0
     assert page.window().project_state.selection.current == CircleKey("sample", 0, 0)
-    assert table.currentItem().text() == "S001"
+    assert table.currentIndex().siblingAtColumn(1).data() == "S001"
     assert table.highlight.isVisible()
 
 
 def test_browser_renames_marker(qtbot, sticker_rows):
     page, plane, sticker = sticker_rows
-    plane.setExpanded(True)
-    sticker.setText(0, "S002")
+    page.browser.tree.expand(plane)
+    sticker.model().setData(sticker, "S002")
 
     model = page.window().project_state.mark
     wait_for_result(qtbot, lambda: model.plane(0).entity("circle", 0).get("name") == "S002")
@@ -482,7 +482,7 @@ def selectable_stickers(tmp_path, qtbot):
         model = window.project_state.mark
         page.edits.edit_entity(1, "circle", 0, name="Second")
         model.select(0, "circle", 0)
-        wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentItem() is not None)
+        wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentIndex().isValid())
         plotter = window.view3d.plotter
         plotter.camera_position = [(0., 0., 310.), (0., 0., 12.), (0., 1., 0.)]
         plotter.reset_camera_clipping_range()
@@ -490,10 +490,10 @@ def selectable_stickers(tmp_path, qtbot):
 
 
 def _assert_sticker_selection(page, identity, name):
-    current = page.browser.tree.currentItem()
-    assert current.isSelected() and current.text(0) == name
+    current = page.browser.tree.currentIndex()
+    assert page.browser.tree.selectionModel().isSelected(current) and current.data() == name
     assert page.edits.selected_marker == ("sample", identity, 0)
-    assert page.face.face_markers.currentItem().text() == name
+    assert page.face.face_markers.currentIndex().siblingAtColumn(1).data() == name
     _, _, _, centres = page.scan_markers.scene_geometry()
     assert [point.label for point in centres if point.size is not None] == [name]
 
@@ -503,13 +503,13 @@ def test_browser_replaces_previous_sticker(selectable_stickers, qtbot):
     tree = page.browser.tree
     for identity, name in ((1, "Second"), (0, "First")):
         plane = tree_row(tree, ("plane", identity))
-        plane.setExpanded(True)
-        row = plane.child(0)
-        tree.scrollToItem(row)
-        y = tree.visualItemRect(row).center().y()
+        page.browser.tree.expand(plane)
+        row = tree.model().index(0, 0, plane)
+        tree.scrollTo(row)
+        y = tree.visualRect(row).center().y()
         qtbot.mouseClick(tree.viewport(), Qt.LeftButton, pos=QPoint(tree.columnWidth(0) // 2, y))
         wait_for_result(qtbot, lambda: page.edits.selected_marker == ("sample", identity, 0), timeout=5_000)
-        wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentItem() is not None)
+        wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentIndex().isValid())
 
         _assert_sticker_selection(page, identity, name)
 
@@ -521,6 +521,6 @@ def test_view_replaces_previous_sticker(selectable_stickers, qtbot):
         point = screen_point(plotter, CENTRES[index])
         qtbot.mouseClick(plotter, Qt.LeftButton, pos=point)
         wait_for_result(qtbot, lambda: page.edits.selected_marker == ("sample", index, 0), timeout=5_000)
-        wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentItem() is not None)
+        wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentIndex().isValid())
 
         _assert_sticker_selection(page, index, name)

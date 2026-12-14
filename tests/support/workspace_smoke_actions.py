@@ -50,18 +50,6 @@ def visit_measure(qtbot, window):
     settle_window(qtbot, window)
 
 
-def _items(tree):
-    out = []
-
-    def walk(it):
-        out.append(it)
-        for k in range(it.childCount()):
-            walk(it.child(k))
-    for i in range(tree.topLevelItemCount()):
-        walk(tree.topLevelItem(i))
-    return out
-
-
 def _press_card(qtbot, w, reselect, pressed):
     """Every button of the card, each after selecting the row again (a button may change the card); its use
     check box off and on."""
@@ -279,10 +267,10 @@ def apply_workspace_settings(qtbot, w, root):
     settle_window(qtbot, w)
     host = w.mark_page
     mark = host.settings_panel
-    scan_item = next(item for item in _items(host.browser.tree)
-                     if (key := item.data(0, Qt.UserRole)) and key[0] == "scan" and key[1] != host.state.open_scan)
-    sid = scan_item.data(0, Qt.UserRole)[1]
-    host.browser.tree.itemDoubleClicked.emit(scan_item, 0)
+    scan_index = next(index for index in tree_rows(host.browser.tree.model())
+                      if (key := index.data(Qt.UserRole)) and key[0] == "scan" and key[1] != host.state.open_scan)
+    sid = scan_index.data(Qt.UserRole)[1]
+    host.browser.tree.doubleClicked.emit(scan_index)
     settle_window(qtbot, w)
     assert host.state.open_scan == sid
     host.browser.cloud.schedule_grid_build()

@@ -106,5 +106,6 @@ def open_scan(window, sid):
 
 def scan_rows(window):
     tree = window.browser.tree
-    return {row.data(0, Qt.UserRole)[1]: row
-            for index in range(tree.topLevelItemCount()) if (row := tree.topLevelItem(index)).data(0, Qt.UserRole)}
+    model = tree.model()
+    return {key[1]: row for index in range(model.rowCount())
+            if (key := (row := model.index(index, 0)).data(Qt.UserRole))}

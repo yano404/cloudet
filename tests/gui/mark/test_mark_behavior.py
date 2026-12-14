@@ -4,14 +4,15 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QFileDialog, QPlainTextEdit, QPushButton, QTreeWidgetItemIterator
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtWidgets import QDialog, QFileDialog, QPlainTextEdit, QPushButton
 
 from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.markers import load_markers, markers_path
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
+from tests.support.window_actions import tree_rows
 from tests.support.window_actions import wait_for_result
 
 
@@ -25,13 +26,13 @@ pytestmark = pytest.mark.rendering
 
 
 def tree_row(tree, key):
-    """Find one Browser row by its attached item data."""
-    iterator = QTreeWidgetItemIterator(tree)
-    while (row := iterator.value()) is not None:
-        if row.data(0, Qt.UserRole) == key:
-            return row
-        iterator += 1
-    raise AssertionError(f"no Browser row for {key!r}")
+    """Find a Browser index by its stable attached selection key."""
+    return next(index for index in tree_rows(tree.model()) if index.data(Qt.UserRole) == key)
+
+
+def select_tree_row(tree, key):
+    """Add the Browser row to the selection."""
+    tree.selectionModel().select(tree_row(tree, key), QItemSelectionModel.Select | QItemSelectionModel.Rows)
 
 
 def parallel_surfaces(random):
@@ -220,7 +221,7 @@ def test_separation_makes_one_row_per_plane(mark, project, qtbot, monkeypatch):
     first, second = mark.edits.planes
     assert not np.array_equal(first["color"], second["color"])
     rows = [tree_row(mark.browser.tree, ("plane", plane["id"])) for plane in (first, second)]
-    assert all(row.childCount() == 0 for row in rows)
+    assert all(row.model().rowCount(row) == 0 for row in rows)
     planes = [row["fit"]["plane"] for row in (first, second)]
     np.testing.assert_allclose(sorted(-plane["d"] / plane["normal"][2] for plane in planes),
                                [BACK_Z, FRONT_Z], atol=0.002)
@@ -233,8 +234,8 @@ def test_browser_changes_visibility(qtbot, mark, project):
     """
     plane_id = add_surface_group(mark, front_indices(project[1]))
     row = tree_row(mark.browser.tree, ("plane", plane_id))
-    assert row.checkState(0) == Qt.Checked
-    row.setCheckState(0, Qt.Unchecked)
+    assert row.data(Qt.CheckStateRole) == Qt.Checked
+    row.model().setData(row, Qt.Unchecked, Qt.CheckStateRole)
     wait_for_result(qtbot, lambda: not mark.edits.get_plane(plane_id)["visible"])
 
 
@@ -244,7 +245,7 @@ def test_merge_unites_selected_points(qtbot, mark, project, monkeypatch):
     first = add_surface_group(mark, front[::2])
     second = add_surface_group(mark, front[1::2])
     for plane_id in (first, second):
-        tree_row(mark.browser.tree, ("plane", plane_id)).setSelected(True)
+        select_tree_row(mark.browser.tree, ("plane", plane_id))
     monkeypatch.setattr(mark.window().dialogs, "run", lambda _dialog: QDialog.Accepted)
     mark.browser.merge_btn.click()
     wait_for_mark(qtbot, mark)

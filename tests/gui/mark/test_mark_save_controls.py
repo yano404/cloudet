@@ -16,7 +16,8 @@ def test_save_all_keeps_empty_scan(mark_export_window):
     window = mark_export_window
     plane_id = save_sticker(window)
     browser = window.mark_page.browser
-    browser.tree.setCurrentItem(browser.tree.topLevelItem(0).child(0))
+    model = browser.tree.model()
+    browser.tree.setCurrentIndex(model.index(0, 0, model.index(0, 0)))
     browser.delete_btn.click()
 
     assert browser.save_all_btn.isEnabled()
@@ -53,8 +54,8 @@ def picked_in_first_scan(qapp, qtbot, tmp_path):
             qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
             assert len(mark.edits.planes) == 1
 
-            second_scan = browser.tree.topLevelItem(1)
-            browser.tree.itemDoubleClicked.emit(second_scan, 0)
+            second_scan = browser.tree.model().index(1, 0)
+            browser.tree.doubleClicked.emit(second_scan)
             qtbot.waitUntil(lambda: mark.state.open_scan == "scan_2" and not window.job_queue.sequence.busy)
             yield mark
         finally:
@@ -72,6 +73,7 @@ def test_save_all_covers_other_scans(picked_in_first_scan):
 def test_dirty_badge_stays_with_scan(picked_in_first_scan):
     """Unsaved badge stays with the edited scan."""
     tree = picked_in_first_scan.browser.tree
-    badges = {tree.topLevelItem(row).text(0).split()[0] for row in range(tree.topLevelItemCount())
-              if "unsaved" in tree.topLevelItem(row).text(1)}
+    model = tree.model()
+    badges = {model.index(row, 0).data().split()[0] for row in range(model.rowCount())
+              if "unsaved" in model.index(row, 1).data()}
     assert badges == {"scan_1"}

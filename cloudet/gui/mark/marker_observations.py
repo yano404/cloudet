@@ -1,8 +1,9 @@
 """Present the sticker export preview and the other observed markers."""
 
-from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtGui import QBrush, QColor
-from PySide6.QtWidgets import QHeaderView, QTableWidget, QTableWidgetItem
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView
+
+from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel, RowFilter, numbered_records
 
 from cloudet.gui.mark.marker_quality import sigma_text
 
@@ -47,60 +48,68 @@ def _row_cells(marker):
     )
 
 
-class MarkerObservations(QTableWidget):
-    """A read-only table whose rows keep the identity of the displayed observations."""
+def _marker_identity(observation):
+    if observation.sticker is not None:
+        return observation.kind, observation.sticker.circle_key
+    return observation.kind, observation.scan, observation.name
+
+
+def _marker_record(identity, observation):
+    tip, displayed = _row_cells(observation)
+    sticker = observation.sticker
+    coordinates = observation.xyz or (None, None, None)
+    values = {
+        "Scans": observation.n_scans, "Use": observation.use,
+        **dict(zip(("x", "y", "z"), coordinates)),
+        "res n µm": observation.residual_normal_mm, "res t µm": observation.residual_tangent_mm,
+        "|res| µm": observation.residual_mm,
+    }
+    if sticker is not None:
+        values.update({"dot h µm": sticker.dot_height_mm, "dot n": sticker.dot_n,
+                       "print h µm": sticker.height_mm, "σ µm": sticker.sigma_mm, "mis %": sticker.mismatch})
+    colour = None if observation.use else QColor(140, 140, 140)
+    cells = tuple(RecordCell(text, tip, sort_value=values.get(column), colour=colour)
+                  for column, text in zip(MARKER_COLUMNS, displayed))
+    return RecordRow(identity, cells, observation)
+
+
+class MarkerObservations(RecordTable):
+    """Present marker records and filter them by kind or measuring scan."""
 
     def __init__(self, *, on_open, tooltip):
-        super().__init__(0, len(MARKER_COLUMNS))
-        self.setHorizontalHeaderLabels(list(MARKER_COLUMNS))
+        self.kind = ALL_CLASSES
+        self.scan = None
+        super().__init__(RecordTableModel(MARKER_COLUMNS), sortable=True, proxy=RowFilter(self._includes_marker))
         self.verticalHeader().setVisible(False)
-        self.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.setSelectionBehavior(QTableWidget.SelectRows)
-        self.setSortingEnabled(True)
+        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.setToolTip(tooltip)
-        self.cellDoubleClicked.connect(lambda row, _column: on_open(row))
+        self.doubleClicked.connect(lambda index: on_open(self.record_at(index)))
 
     def set_observations(self, rows, classes):
-        """Show matching rows and update the available marker classes."""
+        """Update the available marker records and the kinds that can be selected."""
         filters = [ALL_CLASSES, *sorted({row.kind for row in rows})]
         if filters != [classes.itemText(index) for index in range(classes.count())]:
             previous = classes.currentText() or ALL_CLASSES
-            with QSignalBlocker(classes):
-                classes.clear()
-                classes.addItems(filters)
-                classes.setCurrentText(previous if previous in filters else ALL_CLASSES)
-        current = classes.currentText()
-        visible = [row for row in rows if current == ALL_CLASSES or row.kind == current]
-        self._fill(visible)
+            classes.clear()
+            classes.addItems(filters)
+            classes.setCurrentText(previous if previous in filters else ALL_CLASSES)
+        self.records.present_records(_marker_record(identity, row) for identity, row in numbered_records(rows, _marker_identity))
 
-    def _fill(self, rows):
-        header = self.horizontalHeader()
-        # Measure column widths once after the refill rather than for every cell.
-        header.setSectionResizeMode(QHeaderView.Interactive)
-        self.setUpdatesEnabled(False)
-        try:
-            self.setSortingEnabled(False)
-            self.setRowCount(len(rows))
-            for index, row in enumerate(rows):
-                tip, cells = _row_cells(row)
-                for column, text in enumerate(cells):
-                    item = QTableWidgetItem(text)
-                    item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                    item.setToolTip(tip)
-                    if column == 0:
-                        item.setData(Qt.UserRole, row)
-                    if not row.use:
-                        item.setForeground(QBrush(QColor(140, 140, 140)))
-                    self.setItem(index, column, item)
-        finally:
-            self.setSortingEnabled(True)
-            header.setSectionResizeMode(QHeaderView.ResizeToContents)
-            self.setUpdatesEnabled(True)
+    def show_kind(self, kind):
+        """Filter the stored rows by class."""
+        if kind and kind != self.kind:
+            self.kind = kind
+            self.proxy.refresh_filter()
 
     def show_scan(self, scan):
-        """Keep only one scan's observations visible, or all if requested."""
-        column = MARKER_COLUMNS.index("Scan")
-        for index in range(self.rowCount()):
-            item = self.item(index, column)
-            self.setRowHidden(index, scan is not None and (item is None or item.text() != scan))
+        """Keep only one scan visible, or all if requested."""
+        if scan != self.scan:
+            self.scan = scan
+            self.proxy.refresh_filter()
+
+    def _includes_marker(self, index):
+        marker = index.model().payload_for_record(index.data(KEY_ROLE))
+        return ((self.kind == ALL_CLASSES or marker.kind == self.kind)
+                and (self.scan is None or marker.scan == self.scan))

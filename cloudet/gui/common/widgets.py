@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QLabel
 
@@ -30,9 +29,3 @@ GROUP_COLORS = [
 
 def plane_color(gid: int) -> np.ndarray:
     return np.asarray(GROUP_COLORS[gid % len(GROUP_COLORS)], dtype=np.float64)
-
-
-def set_visibility_checkbox(item, column, visible):
-    """Use the native Browser checkbox to indicate whether geometry is visible."""
-    item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-    item.setCheckState(column, Qt.Checked if visible else Qt.Unchecked)

@@ -1,5 +1,6 @@
 """Expose identified project records in Qt's standard trees and tables."""
 
+from collections import Counter
 from dataclasses import dataclass
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
@@ -14,7 +15,7 @@ BRANCH_ROLE = Qt.UserRole + 2
 class RowFilter(QSortFilterProxyModel):
     """Apply a predicate to source indices without replacing the records."""
 
-    def __init__(self, includes, parent=None):
+    def __init__(self, includes=None, parent=None):
         super().__init__(parent)
         self.includes = includes
         self.updating = False
@@ -29,7 +30,24 @@ class RowFilter(QSortFilterProxyModel):
 
     def filterAcceptsRow(self, row, parent):
         """Test the source row at its first column."""
-        return self.includes(self.sourceModel().index(row, 0, parent))
+        return self.includes is None or self.includes(self.sourceModel().index(row, 0, parent))
+
+    def lessThan(self, left, right):
+        """Compare vector components in order and use Qt's ordering for scalar cells."""
+        left_value = left.data(self.sortRole())
+        right_value = right.data(self.sortRole())
+        if isinstance(left_value, tuple) and isinstance(right_value, tuple):
+            return left_value < right_value
+        return super().lessThan(left, right)
+
+
+def numbered_records(records, identity):
+    """Keep repeated measurements separate without changing their recorded names."""
+    occurrences = Counter()
+    for record in records:
+        key = identity(record)
+        yield (key, occurrences[key]), record
+        occurrences[key] += 1
 
 
 @dataclass(frozen=True)
@@ -52,6 +70,9 @@ class RecordCell:
         """Return the value for a standard role or the shared sort role."""
         if role == Qt.ForegroundRole and self.colour is not None:
             return QBrush(self.colour)
+        for item_role, value in self.other_roles:
+            if item_role == role:
+                return value
         return {
             Qt.DisplayRole: self.text,
             Qt.EditRole: self.text,
@@ -60,7 +81,7 @@ class RecordCell:
             Qt.CheckStateRole: None if self.checked is None else (Qt.Checked if self.checked else Qt.Unchecked),
             Qt.TextAlignmentRole: self.alignment,
             SORT_ROLE: self.text if self.sort_value is None else self.sort_value,
-        }.get(role, dict(self.other_roles).get(role))
+        }.get(role)
 
 
 @dataclass(frozen=True)
@@ -99,10 +120,11 @@ class RecordTableModel(_RecordEdits, QAbstractTableModel):
     edited = Signal(object, int, object, object)
     rows_presented = Signal()
 
-    def __init__(self, headers, parent=None, *, header_help=None):
+    def __init__(self, headers, parent=None, *, header_help=None, first_sort=None):
         super().__init__(parent)
         self._headers = tuple(headers)
         self._header_help = dict(header_help or {})
+        self._first_sort = dict(first_sort or {})
         self._rows = []
         self._positions = {}
         self._presenting = False
@@ -195,6 +217,8 @@ class RecordTableModel(_RecordEdits, QAbstractTableModel):
                 return self._headers[section]
             if role == Qt.ToolTipRole:
                 return self._header_help.get(section)
+            if role == Qt.InitialSortOrderRole:
+                return self._first_sort.get(section)
         return super().headerData(section, orientation, role)
 
     def data(self, index, role=Qt.DisplayRole):
@@ -229,7 +253,7 @@ class RecordTable(QTableView):
             records.setParent(self)
         self.proxy = proxy
         if proxy is None and sortable:
-            self.proxy = QSortFilterProxyModel(self)
+            self.proxy = RowFilter(parent=self)
         if self.proxy is not None:
             self.proxy.setSourceModel(records)
             self.proxy.setSortRole(SORT_ROLE)

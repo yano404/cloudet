@@ -3,7 +3,6 @@ and test are of) and the solution's state and weights lines the right-hand summa
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import replace
 
 from PySide6.QtCore import Qt
@@ -22,7 +21,7 @@ from PySide6.QtWidgets import (
 from cloudet.gui.project_selection import ObservationKey, OverlapKey
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.item_selection import select_rows
-from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel, RowFilter
+from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel, RowFilter, numbered_records
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.register.observation_rows import TEST_NOTE, load_observation_rows
 from cloudet.register.use_switch import set_note, set_use
@@ -167,12 +166,7 @@ class ObservationsTable:
         else:
             window.files.note_read_problem("Observations", None)
         self._detail = f"{label} · residuals of the fit" if doc else "not adjusted: the inputs only"
-        occurrences = Counter()
-        records = []
-        for observation in rows:
-            identity = observation.key, occurrences[observation.key]
-            occurrences[observation.key] += 1
-            records.append(self._table_row(identity, observation))
+        records = (self._table_row(identity, row) for identity, row in numbered_records(rows, lambda row: row.key))
         self.table.records.present_records(records)
         self._records_pending = False
         self._sync_buttons()

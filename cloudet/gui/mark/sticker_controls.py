@@ -37,7 +37,6 @@ class StickerControls(QWidget):
         layout.addLayout(self._filters(commands))
         self.table = MarkerObservations(on_open=commands.open_row,
                                         tooltip="Double-click a sticker to open its scan and circle.")
-        self.table.model().layoutChanged.connect(commands.scan_filter_changed)
         layout.addWidget(self.table, stretch=1)
         layout.addLayout(self._buttons(commands))
 
@@ -82,7 +81,7 @@ class StickerControls(QWidget):
         self.classes = QComboBox()
         self.classes.addItem(ALL_CLASSES)
         self.classes.setToolTip("Show the markers of one class (sticker, cone, …) or all.")
-        self.classes.currentIndexChanged.connect(commands.class_changed)
+        self.classes.currentTextChanged.connect(commands.class_changed)
         display_options.addWidget(self.classes, 1)
         self.diameter.valueChanged.connect(commands.options_changed)
         self.sigma.valueChanged.connect(commands.options_changed)

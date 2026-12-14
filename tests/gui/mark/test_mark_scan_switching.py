@@ -59,7 +59,7 @@ def project_with_a_live_sticker(project_with_saved_sticker):
 def test_table_includes_unsaved_circle(project_with_a_live_sticker):
     """Marker table includes an unsaved sticker."""
     window, _ = project_with_a_live_sticker
-    assert window.stickers.table.rowCount() == 2
+    assert window.stickers.table.records.rowCount() == 2
     assert window.scans.has_dirty_planes()
 
 
@@ -77,7 +77,7 @@ def test_switch_keeps_unsaved_groups(project_after_scan_switch):
     assert window.state.open_scan == "scan_6" and len(window.edits.planes) == 1
     assert load_scan_docs(root, "scan_5") == []
     assert window.scans.has_dirty_planes()
-    assert scan_rows(window)["scan_5"].text(1) == "1 markers · unsaved"
+    assert scan_rows(window)["scan_5"].siblingAtColumn(1).data() == "1 markers · unsaved"
 
     open_scan(window, "scan_5")
     assert window.state.open_scan == "scan_5" and len(window.edits.planes) == 1
@@ -92,7 +92,7 @@ def test_save_all_keeps_previous_scan_edits(project_after_scan_switch):
     window.stickers.save_all_scans()
     assert not window.scans.has_dirty_planes()
     assert len(load_scan_docs(root, "scan_5")) == 1
-    assert scan_rows(window)["scan_5"].text(1) == "1 markers"
+    assert scan_rows(window)["scan_5"].siblingAtColumn(1).data() == "1 markers"
 
 
 @pytest.mark.rendering

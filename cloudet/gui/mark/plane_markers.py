@@ -8,21 +8,21 @@ from math import hypot, isfinite
 from weakref import ref
 
 import numpy as np
-from PySide6.QtCore import QEvent, QItemSelectionModel, QRectF, QSignalBlocker, QSize, Qt, Signal, Slot
+from PySide6.QtCore import QEvent, QItemSelectionModel, QModelIndex, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QContextMenuEvent
 from PySide6.QtWidgets import (
     QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QMenu, QSizePolicy,
-    QStyledItemDelegate, QTableWidget, QTableWidgetItem,
 )
 import pyqtgraph as pg
 
 from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.common.item_selection import select_rows
+from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel
 from cloudet.core.circle_feature import FeatureFrame
 from cloudet.data.schema import plane_from_json
 from cloudet.mark.stickers import is_marker_circle
 from cloudet.gui.mark.marker_quality import sigma_text
-from cloudet.gui.mark.marker_view_glyphs import MarkerViewDelegate, SECTOR_DEGREES
+from cloudet.gui.mark.marker_view_glyphs import BANDS_ROLE, MarkerViewDelegate, SECTOR_DEGREES
 from cloudet.core.constants import ANNULUS_SECTORS
 from cloudet.mark.marker_views import MarkerLocation, measure_marker_views
 from cloudet.gui.mark.entity_labels import circle_label
@@ -80,31 +80,15 @@ def _compute_views(request, cancelled):
     )
 
 
-class _SortCell(QTableWidgetItem):
-    def __init__(self, text, key):
-        super().__init__(text)
-        self.key = key
-
-    def __lt__(self, other):
-        return self.key < other.key if isinstance(other, _SortCell) else super().__lt__(other)
-
-
-class _NameDelegate(QStyledItemDelegate):
-    def setEditorData(self, editor, index):  # noqa: N802 (Qt)
-        editor.setText(index.data(Qt.UserRole + 1))
-
-    def setModelData(self, editor, model, index):  # noqa: N802 (Qt)
-        self.parent().rename(index.data(Qt.UserRole), editor.text())
-
-
-class PlaneMarkers(QTableWidget):
+class PlaneMarkers(RecordTable):
     """Show the markers of the active map and follow its selection."""
 
     _delete_requested = Signal(object)
-    _rename_requested = Signal(object, int, str)
 
     def __init__(self, panel):
-        super().__init__(0, 4)
+        records = RecordTableModel(("view", "name", "u, v (mm)", "status"), header_help={0: _VIEW_EXPLANATION},
+                                   first_sort={0: Qt.AscendingOrder})
+        super().__init__(records, sortable=True)
         self.panel = panel
         self.page = panel.page
         self.face = None
@@ -124,10 +108,6 @@ class PlaneMarkers(QTableWidget):
         self._cloud_versions = {}
         self._next_cloud_version = count()
         self._index_versions = OrderedDict()
-        self.setHorizontalHeaderLabels(("view", "name", "u, v (mm)", "status"))
-        view_header = self.horizontalHeaderItem(0)
-        view_header.setData(Qt.InitialSortOrderRole, Qt.AscendingOrder)
-        view_header.setToolTip(_VIEW_EXPLANATION)
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(28)
         header = self.horizontalHeader()
@@ -138,12 +118,9 @@ class PlaneMarkers(QTableWidget):
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setItemDelegateForColumn(0, MarkerViewDelegate(self))
-        self.setItemDelegateForColumn(_NAME_COLUMN, _NameDelegate(self))
-        self.setSortingEnabled(True)
         self.sortByColumn(_NAME_COLUMN, Qt.AscendingOrder)
-        self.itemSelectionChanged.connect(self._select_row)
-        # Editing can rebuild the table, so let the delegate finish using its row first.
-        self._rename_requested.connect(self._rename_current, Qt.QueuedConnection)
+        self.selectionModel().selectionChanged.connect(self._select_row)
+        records.edited.connect(self._rename_current)
         self._delete_requested.connect(self._delete_selected, Qt.QueuedConnection)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
@@ -161,7 +138,7 @@ class PlaneMarkers(QTableWidget):
     def _resize_to_rows(self, face_rows=0):
         header = self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth()
         row_height = self.verticalHeader().defaultSectionSize()
-        preferred_rows = max(3, min(8, max(self.rowCount(), face_rows)))
+        preferred_rows = max(3, min(8, max(self.model().rowCount(), face_rows)))
         self._preferred_height = header + preferred_rows * row_height
         self.setMinimumHeight(header + 3 * row_height)
         self._apply_height_budget()
@@ -231,9 +208,8 @@ class PlaneMarkers(QTableWidget):
         request = self._view_request(face, markers) if markers else None
         inputs = request.key if request is not None else None
         if (face, markers, inputs) != (self.face, self.markers, self._view_inputs):
-            with QSignalBlocker(self):
-                self.face, self.markers, self._view_inputs = face, markers, inputs
-                self._fill()
+            self.face, self.markers, self._view_inputs = face, markers, inputs
+            self._present_markers()
             if request is not None and inputs in self._view_cache:
                 self._view_jobs.cancel()
                 self._view_cache.move_to_end(inputs)
@@ -246,17 +222,14 @@ class PlaneMarkers(QTableWidget):
 
     def _present_circles(self, primary):
         selected = self._visible_circle_ids()
-        items = {self.item(row, _NAME_COLUMN).data(Qt.UserRole): self.item(row, _NAME_COLUMN)
-                 for row in range(self.rowCount())}
-        item = items.get(primary)
-        row = item.row() if item is not None else -1
-        self.setCurrentCell(row, _NAME_COLUMN, QItemSelectionModel.NoUpdate)
-        model = self.selectionModel()
-        displayed = {index.data(Qt.UserRole) for index in model.selectedRows(_NAME_COLUMN)}
-        if displayed != selected:
-            select_rows(model, (self.indexFromItem(items[index]) for index in selected))
-        if item is not None:
-            marker = next(marker for marker in self.markers if marker.index == primary)
+        active = self.index_for_row(CircleKey(*self.face, primary), _NAME_COLUMN) if primary is not None else QModelIndex()
+        selection = self.selectionModel()
+        selection.setCurrentIndex(active, QItemSelectionModel.NoUpdate)
+        visible = {index.data(KEY_ROLE).index for index in selection.selectedRows(_NAME_COLUMN)}
+        if visible != selected:
+            select_rows(selection, (self.index_for_row(CircleKey(*self.face, index)) for index in selected))
+        if active.isValid():
+            marker = self.record_at(active)
             self.highlight.setRect(QRectF(marker.u - marker.radius, marker.v - marker.radius,
                                          2 * marker.radius, 2 * marker.radius))
             self.highlight.show()
@@ -267,31 +240,28 @@ class PlaneMarkers(QTableWidget):
         return {key.index for key in selection.of_type(CircleKey)
                 if (key.scan, key.plane) == self.face and key.index in available}
 
-    def _fill(self):
-        self.setSortingEnabled(False)
-        self.setRowCount(len(self.markers))
-        for row, marker in enumerate(self.markers):
-            text = marker.name
-            if marker.export and marker.export != marker.name:
-                text += f" → {marker.export}"
-            name = QTableWidgetItem(text)
-            name.setData(Qt.UserRole, marker.index)
-            name.setData(Qt.UserRole + 1, marker.name)
-            name.setToolTip(f"{marker.name}\nSave as {marker.export}" if marker.export else marker.name)
-            pos = _SortCell(f"{marker.u:.1f}, {marker.v:.1f}", (marker.u, marker.v))
-            view = _SortCell("", (ANNULUS_SECTORS + 1, ANNULUS_SECTORS + 1))
-            view.setFlags(view.flags() & ~Qt.ItemIsEditable)
-            self.setItem(row, 0, view)
-            status = QTableWidgetItem("Warning" if marker.warnings else "OK")
-            if marker.warnings:
-                status.setForeground(QColor("#9a5700"))
-                status.setToolTip("\n".join(marker.warnings))
-            self.setItem(row, _NAME_COLUMN, name)
-            for column, cell in enumerate((pos, status), 2):
-                cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
-                self.setItem(row, column, cell)
-        self.setSortingEnabled(True)
+    def _present_markers(self, views=None):
+        self.records.present_records(self._marker_row(marker, views.get(marker.index) if views is not None else None)
+                                     for marker in self.markers)
         self._resize_to_rows(self._face_row_capacity())
+
+    def _marker_row(self, marker, bands):
+        name = marker.name
+        if marker.export and marker.export != marker.name:
+            name = f"{marker.name} → {marker.export}"
+        name_tip = f"{marker.name}\nSave as {marker.export}" if marker.export else marker.name
+        invisible = ANNULUS_SECTORS + 1
+        visibility = (invisible, invisible) if bands is None else tuple(sum(value > 0 for value in band) for band in bands)
+        view = RecordCell(tooltip=self._view_tip(marker, *visibility) if bands is not None else "",
+                          sort_value=visibility, other_roles=((BANDS_ROLE, bands),))
+        cells = (
+            view,
+            RecordCell(name, name_tip, editable=True, other_roles=((Qt.EditRole, marker.name),)),
+            RecordCell(f"{marker.u:.1f}, {marker.v:.1f}", sort_value=(marker.u, marker.v)),
+            RecordCell("Warning" if marker.warnings else "OK", "\n".join(marker.warnings),
+                       colour=QColor("#9a5700") if marker.warnings else None),
+        )
+        return RecordRow(CircleKey(*self.face, marker.index), cells, marker)
 
     def _view_request(self, face, markers):
         entry = self.panel.active_plane_entry()
@@ -340,18 +310,7 @@ class PlaneMarkers(QTableWidget):
         self._view_jobs.cancel()
 
     def _apply_views(self, result):
-        by_index = {marker.index: marker for marker in self.markers}
-        with QSignalBlocker(self):
-            self.setSortingEnabled(False)
-            for row in range(self.rowCount()):
-                marker = by_index[self.item(row, _NAME_COLUMN).data(Qt.UserRole)]
-                bands = result[marker.index]
-                rim, ring = (sum(value > 0 for value in band) for band in bands)
-                cell = self.item(row, 0)
-                cell.key = (rim, ring)
-                cell.setData(Qt.UserRole, bands)
-                cell.setToolTip(self._view_tip(marker, rim, ring))
-            self.setSortingEnabled(True)
+        self._present_markers(result)
 
     @staticmethod
     def _view_tip(marker, rim, ring):
@@ -366,17 +325,16 @@ class PlaneMarkers(QTableWidget):
                 f"Center σ · {sigma + ' µm' if sigma else '—'}\n{_SIGMA_NOTE}")
 
     def _select_row(self):
+        if self.face is None or self.records.presenting:
+            return
         rows = self.selectionModel().selectedRows(_NAME_COLUMN)
-        if self.face is None:
+        chosen = tuple(index.data(KEY_ROLE) for index in rows)
+        if {key.index for key in chosen} == self._visible_circle_ids():
             return
-        indices = {index.data(Qt.UserRole) for index in rows}
-        if indices == self._visible_circle_ids():
-            return
-        current = next((index for index in rows if index.row() == self.currentRow()), next(iter(rows), None))
-        keys = (CircleKey(*self.face, index) for index in indices)
-        primary = CircleKey(*self.face, current.data(Qt.UserRole)) if current is not None else None
+        current = self.currentIndex().siblingAtColumn(_NAME_COLUMN)
+        primary = current.data(KEY_ROLE) if current in rows else next(iter(chosen), None)
         project = self.page.window().project_state
-        self.page.window().guard(lambda: project.select_mark_circles(keys, primary=primary), workspace="mark")
+        self.page.window().guard(lambda: project.select_mark_circles(chosen, primary=primary), workspace="mark")
 
     def event(self, event):
         # Keep the project window's Browser Backspace shortcut out of the table.
@@ -438,11 +396,7 @@ class PlaneMarkers(QTableWidget):
         self._select_circle(marker.index)
         return True
 
-    def rename(self, index, text):
-        """Apply name changes after the editor returns control to the table."""
-        self._rename_requested.emit(self.face, index, text)
-
-    @Slot(object, int, str)
-    def _rename_current(self, face, index, text):
-        if self.face == face and face is not None and not self.page.closed:
-            self.page.window().guard(lambda: self.page.browser.plane_tree.edits.rename_circle(text, face[1], index), workspace="mark")
+    def _rename_current(self, key, column, text, _role):
+        if column == _NAME_COLUMN and self.face == (key.scan, key.plane) and not self.page.closed:
+            self.page.window().guard(
+                lambda: self.page.browser.plane_tree.edits.rename_circle(text, key.plane, key.index), workspace="mark")

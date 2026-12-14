@@ -10,6 +10,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLineEdit
 
 from cloudet.gui.project_selection import CircleKey
+from cloudet.gui.common.record_items import SORT_ROLE
+from cloudet.gui.mark.marker_view_glyphs import BANDS_ROLE
 from tests.support.mark_face_testbed import fitted_face
 from tests.support.photo_testbed import make_photo_window, mark_window, photo_window, qapp  # noqa: F401 - fixtures
 from tests.support.window_actions import wait_for_result
@@ -100,13 +102,13 @@ def face_with_named_markers(mark_window, qapp, qtbot):
                                        "circles": [circle(3, "Other plane", (80, 40), .2)]})
     model.select(plane_id)
     table = face.face_markers
-    wait_for_result(qtbot, lambda: table.item(0, 0) is not None and table.item(0, 0).data(Qt.UserRole) is not None,
+    wait_for_result(qtbot, lambda: table.model().index(0, 0).data(BANDS_ROLE) is not None,
                     timeout=30_000)
     return host, plane_id
 
 
 def _marker_row(table, name):
-    return next(row for row in range(table.rowCount()) if table.item(row, 1).text() == name)
+    return next(row for row in range(table.model().rowCount()) if table.model().index(row, 1).data() == name)
 
 
 def _click_marker(face, index):
@@ -119,8 +121,8 @@ def test_sorts_rows_by_quality(face_with_named_markers):
     """Marker rows sort by their quality key."""
     host, _ = face_with_named_markers
     table = host.face.face_markers
-    table.sortItems(0, Qt.AscendingOrder)
-    keys = [table.item(row, 0).key for row in range(table.rowCount())]
+    table.sortByColumn(0, Qt.AscendingOrder)
+    keys = [table.model().index(row, 0).data(SORT_ROLE) for row in range(table.model().rowCount())]
     assert keys == sorted(keys)
 
 
@@ -130,8 +132,8 @@ def test_marker_explains_uncertainty_warning(face_with_named_markers):
     host, _ = face_with_named_markers
     table = host.face.face_markers
     row = _marker_row(table, "High")
-    assert "105 µm" in table.item(row, 0).toolTip()
-    assert table.item(row, 3).text() == "Warning" and table.item(row, 3).toolTip()
+    assert "105 µm" in table.model().index(row, 0).data(Qt.ToolTipRole)
+    assert table.model().index(row, 3).data() == "Warning" and table.model().index(row, 3).data(Qt.ToolTipRole)
 
 
 @pytest.mark.rendering
@@ -163,7 +165,7 @@ def test_click_highlights_marker_row(face_with_named_markers):
     table.selectRow(_marker_row(table, "High"))
     _click_marker(host.face, 0)
     assert host.edits.circle_index == 0 and table.highlight.isVisible()
-    assert table.item(table.currentRow(), 1).text() == "Low"
+    assert table.currentIndex().siblingAtColumn(1).data() == "Low"
 
 
 @pytest.mark.rendering
@@ -198,19 +200,19 @@ def marker_with_an_export_name(face_with_named_markers):
 def test_shows_distinct_export_name(marker_with_an_export_name):
     """Marker row shows its different export name."""
     table = marker_with_an_export_name
-    assert table.item(table.currentRow(), 1).text() == "Low → Saved name"
+    assert table.currentIndex().siblingAtColumn(1).data() == "Low → Saved name"
 
 
 @pytest.mark.rendering
 def test_rename_targets_its_marker(qtbot, marker_with_an_export_name):
     """Editing a marker changes its own name."""
     table = marker_with_an_export_name
-    table.editItem(table.item(table.currentRow(), 1))
+    table.edit(table.currentIndex().siblingAtColumn(1))
     editor = table.findChild(QLineEdit)
     assert editor.text() == "Low"
     editor.setText("Renamed")
     QTest.keyClick(editor, Qt.Key_Return)
-    wait_for_result(qtbot, lambda: table.item(table.currentRow(), 1).text() == "Renamed", timeout=30_000)
+    wait_for_result(qtbot, lambda: table.currentIndex().siblingAtColumn(1).data() == "Renamed", timeout=30_000)
 
 
 @pytest.mark.rendering
@@ -219,7 +221,7 @@ def test_remove_marker_updates_table(face_with_named_markers):
     host, plane_id = face_with_named_markers
     table = host.face.face_markers
     host.browser.plane_tree.edits.delete_circles([(plane_id, 0)])
-    assert {table.item(row, 1).text() for row in range(table.rowCount())} == {"High", "Missing"}
+    assert {table.model().index(row, 1).data() for row in range(table.model().rowCount())} == {"High", "Missing"}
 
 
 @pytest.fixture
@@ -233,7 +235,7 @@ def face_with_refittable_region(mark_window, qapp, qtbot):
     circles = [{"circle_index": index, "name": f"S{index}", "center": [1000, 40 + index * 15, 60],
                 "normal": [1, 0, 0], "diameter_mm": 20.32, "status": "ok", "n_points": 100, "reasons": ["circular_feature"]} for index in range(4)]
     fitted_face(qtbot, page, circles)
-    qtbot.waitUntil(lambda: page.face.face_markers.rowCount() == 4)
+    qtbot.waitUntil(lambda: page.face.face_markers.model().rowCount() == 4)
     return page.face
 
 
@@ -278,7 +280,7 @@ def test_region_refit_keeps_markers(face_after_region_refit):
     """Refitting a region preserves the plane markers."""
     face = face_after_region_refit
     assert "selection_refit" in face.active_plane_entry()["reasons"]
-    assert face.face_markers.rowCount() == 4
+    assert face.face_markers.model().rowCount() == 4
 
 
 @pytest.mark.rendering
@@ -299,7 +301,7 @@ def test_undo_restores_original_fit(qtbot, face_after_region_refit):
     qtbot.waitUntil(lambda: face.has_current_map)
     fit = face.active_plane_entry()
     assert f"base MAD {fit['mad_sigma_mm'] * 1000:.0f} µm" in face.uv_meta_label.text()
-    assert face.face_markers.rowCount() == 4
+    assert face.face_markers.model().rowCount() == 4
     assert face.region_bounds is None and not undo.isEnabled()
 
 
@@ -324,7 +326,8 @@ def test_undo_drops_deleted_plane(qtbot, mark_window, face_with_selected_region)
     model = mark_window.project_state.mark
     fitted = page.edits.active_plane_id
     other = model.add_plane(model.plane(fitted).indices, name="Side")
-    tree_row(page.browser.tree, ("plane", other)).setText(0, "Side renamed")
+    index = tree_row(page.browser.tree, ("plane", other))
+    index.model().setData(index, "Side renamed")
     wait_for_result(qtbot, lambda: model.plane(other).name == "Side renamed")
     model.select(fitted)
     wait_for_result(qtbot, lambda: face.region_indices() is not None)
@@ -461,6 +464,6 @@ def test_table_replaces_previous_sticker(face_with_named_markers):
     for name in ("High", "Low"):
         table.selectRow(_marker_row(table, name))
 
-        assert tree.currentItem().text(0) == name
+        assert tree.currentIndex().data() == name
         _, _, _, centres = page.scan_markers.scene_geometry()
         assert [point.label for point in centres if point.size is not None] == [name]

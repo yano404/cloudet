@@ -70,7 +70,7 @@ def test_delete_removes_the_selected_group(mark, project, monkeypatch):
     first = add_surface_group(mark, front_indices(project[1])[::2])
     chosen = add_surface_group(mark, front_indices(project[1])[1::2])
     monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: QMessageBox.Yes)
-    mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("plane", chosen)))
+    mark.browser.tree.setCurrentIndex(tree_row(mark.browser.tree, ("plane", chosen)))
     mark.browser.delete_btn.click()
     assert [group["id"] for group in mark.edits.planes] == [first]
 
@@ -122,7 +122,7 @@ def multi_scan_mark(qtbot, project_with_two_scans, window):
 def open_scan(qtbot, mark, scan_id):
     """Activate a scan with the Browser's double-click action."""
     row = tree_row(mark.browser.tree, ("scan", scan_id))
-    mark.browser.tree.itemDoubleClicked.emit(row, 0)
+    mark.browser.tree.doubleClicked.emit(row)
     wait_for_result(qtbot, lambda: mark.state.open_scan == scan_id and mark.state.base_display_xyz is not None)
 
 
@@ -192,13 +192,12 @@ def test_marker_filter_can_open_another_scan(qtbot, multi_scan_mark, project):
     table = panel.table
     name_column = headers(table).index("Name")
     scan_column = headers(table).index("Scan")
-    assert {row[name_column] for i, row in enumerate(table_rows(table)) if not table.isRowHidden(i)} >= {"First"}
-    assert "Second" not in {row[name_column] for i, row in enumerate(table_rows(table)) if not table.isRowHidden(i)}
+    assert {row[name_column] for row in table_rows(table)} >= {"First"}
+    assert "Second" not in {row[name_column] for row in table_rows(table)}
     panel.all_scans.setChecked(True)
-    table.sortItems(scan_column, Qt.DescendingOrder)
+    table.sortByColumn(scan_column, Qt.DescendingOrder)
     row, = (i for i, values in enumerate(table_rows(table)) if values[name_column] == "Second")
-    assert not table.isRowHidden(row)
-    table.cellDoubleClicked.emit(row, name_column)
+    table.doubleClicked.emit(table.model().index(row, name_column))
     wait_for_result(qtbot, lambda: host.state.open_scan == "second" and host.edits.active_plane_id == group)
     assert host.edits.selected_circle == 0
 
@@ -230,7 +229,7 @@ def test_refresh_loads_cones_from_disk(mark, project):
     filters.setCurrentText("cone")
     table = mark.stickers.table
     name_column = headers(table).index("Name")
-    assert [row[name_column] for index, row in enumerate(table_rows(table)) if not table.isRowHidden(index)] == ["A1"]
+    assert [row[name_column] for row in table_rows(table)] == ["A1"]
 
 
 def test_export_previews_before_write(mark, project, monkeypatch):

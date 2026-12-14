@@ -3,6 +3,7 @@ from __future__ import annotations
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.window import ProjectWindow
 import pytest
+from tests.support.window_actions import headers, table_rows
 from tests.support.photo_testbed import make_photo_window, mark_window, qapp
 
 
@@ -38,9 +39,9 @@ def test_loading_scan_blocks_close(mark_window, qtbot, monkeypatch):
 
     monkeypatch.setattr(scans, "read_cloud_for_browser", held_read)
     tree = mark_window.mark_page.browser.tree
-    second = tree.topLevelItem(1)
+    second = tree.model().index(1, 0)
     try:
-        tree.itemDoubleClicked.emit(second, 0)
+        tree.doubleClicked.emit(second)
         qtbot.waitUntil(started.is_set)
 
         assert not mark_window.close()
@@ -64,7 +65,7 @@ def test_tools_surround_scan(mark_window):
     assert dock.windowTitle() == "Markers of this scan"
     assert mark_window.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
     assert mark_window.dockWidgetArea(page.face.dock) == Qt.RightDockWidgetArea
-    assert [table.horizontalHeaderItem(index).text() for index in range(table.columnCount())] == list(MARKER_COLUMNS)
+    assert headers(table) == list(MARKER_COLUMNS)
     assert {button.text() for button in dock.findChildren(QPushButton) if button.isVisibleTo(dock)} == {
         "Refresh", "Measure marker points", "Export markers…", "Warnings…",
     }
@@ -74,7 +75,7 @@ def _visible_marker_scans(table):
     from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
 
     scan_column = MARKER_COLUMNS.index("Scan")
-    return {table.item(row, scan_column).text() for row in range(table.rowCount()) if not table.isRowHidden(row)}
+    return {row[scan_column] for row in table_rows(table)}
 
 
 def test_markers_default_to_open_scan(mark_window):
@@ -94,7 +95,7 @@ def test_sort_keeps_scan_filter(mark_window):
     stickers = mark_window.mark_page.stickers
     stickers.all_scans.setChecked(True)
     stickers.all_scans.setChecked(False)
-    stickers.table.sortItems(MARKER_COLUMNS.index("Scan"), Qt.DescendingOrder)
+    stickers.table.sortByColumn(MARKER_COLUMNS.index("Scan"), Qt.DescendingOrder)
     assert _visible_marker_scans(stickers.table) == {"scan_1"}
 
 
@@ -113,9 +114,10 @@ def test_marker_row_focuses_circle(mark_window):
               "diameter_mm": 20.32, "reasons": ["circular_feature"]}
     plane_id = mark_window.project_state.mark.add_plane([0, 1, 2], fit={"circles": [circle]})
     table = page.stickers.table
-    row = next(row for row in range(table.rowCount()) if table.item(row, 2).text() == "Test sticker")
-    assert not table.isRowHidden(row)
-    table.cellDoubleClicked.emit(row, 2)
+    model = table.model()
+    index = next(model.index(row, 2) for row in range(model.rowCount())
+                 if model.index(row, 2).data() == "Test sticker")
+    table.doubleClicked.emit(index)
     assert (page.edits.active_plane_id, page.edits.focus_kind, page.edits.circle_index) == (plane_id, "circle", 0)
 
 
@@ -272,9 +274,10 @@ def test_scan_respects_closed_panes(mark_window, qtbot):
     qtbot.waitUntil(lambda: not host.window().job_queue.sequence.busy)
     assert host.face.dock.isHidden() and host.stickers.dock.isHidden()
 
-    scan = next(host.browser.tree.topLevelItem(index) for index in range(host.browser.tree.topLevelItemCount())
-                if host.browser.tree.topLevelItem(index).text(0) == "scan_2")
-    host.browser.tree.itemDoubleClicked.emit(scan, 0)
+    model = host.browser.tree.model()
+    scan = next(model.index(row, 0) for row in range(model.rowCount())
+                if model.index(row, 0).data() == "scan_2")
+    host.browser.tree.doubleClicked.emit(scan)
     qtbot.waitUntil(lambda: host.state.open_scan == "scan_2")
 
     assert host.face.dock.isHidden() and host.stickers.dock.isHidden()
@@ -369,7 +372,7 @@ def test_mark_keeps_saved_snapshot(sticker_saved_on_leaving_mark):
     save_markers(root, MarkerSet([*markers.observations, Observation("scan_1", "FROM_REGISTER", (0, 0, 0))]))
     window.set_workspace("mark")
     table = window.mark_page.stickers.table
-    assert all(table.item(row, 2).text() != "FROM_REGISTER" for row in range(table.rowCount()))
+    assert all(row[2] != "FROM_REGISTER" for row in table_rows(table))
     assert window.close()
 
     reopened = ProjectWindow(root)
@@ -377,7 +380,7 @@ def test_mark_keeps_saved_snapshot(sticker_saved_on_leaving_mark):
     reopened.set_workspace("mark")
     reopened.mark_page.scans.open_cloud_now("scan_1")
     table = reopened.mark_page.stickers.table
-    assert any(table.item(row, 2).text() == "FROM_REGISTER" for row in range(table.rowCount()))
+    assert any(row[2] == "FROM_REGISTER" for row in table_rows(table))
     assert reopened.close()
 
 
@@ -416,9 +419,11 @@ def test_workspace_switch_keeps_native_view(mark_window):
 def test_browser_shows_scan_dots(mark_window):
     """Browser shows a dot beside each scan."""
     tree = mark_window.mark_page.browser.tree
-    assert tree.topLevelItemCount() == 2
+    from PySide6.QtCore import Qt
 
-    assert all(not tree.topLevelItem(index).icon(0).isNull() for index in range(tree.topLevelItemCount()))
+    model = tree.model()
+    assert model.rowCount() == 2
+    assert all(not model.index(row, 0).data(Qt.DecorationRole).isNull() for row in range(model.rowCount()))
 
 
 def test_marker_actions_avoid_table_scroll(mark_window):

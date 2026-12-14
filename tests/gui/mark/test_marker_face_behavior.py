@@ -71,7 +71,7 @@ def face(qtbot, face_window):
     plane = {"normal": [0.0, 0.0, 1.0], "d": 0.0,
              "mad_sigma_mm": 0.015, "threshold_mm": 0.5, "n_points": len(mark.state.full_points), "status": "ok"}
     group = mark.window().project_state.mark.add_plane(np.arange(len(mark.state.full_points)), fit={"plane": plane})
-    mark.browser.tree.setCurrentItem(tree_row(mark.browser.tree, ("plane", group)))
+    mark.browser.tree.setCurrentIndex(tree_row(mark.browser.tree, ("plane", group)))
     wait_for_result(qtbot, lambda: mark.face.displayed_map is not None and mark.face.features.feat_detect_btn.isEnabled())
     return mark
 
@@ -268,7 +268,7 @@ def test_region_excludes_the_other_sticker(face, qtbot):
 def face_with_circle(qtbot, face):
     select_region(qtbot, face, MARKER_CENTRES_MM[0])
     face.face.fit_region_btn.click()
-    wait_for_result(qtbot, lambda: face.face.face_markers.rowCount() == 1)
+    wait_for_result(qtbot, lambda: face.face.face_markers.model().rowCount() == 1)
     return face
 
 
@@ -277,7 +277,7 @@ def test_face_marker_selects_browser_row(face_with_circle):
     face = face_with_circle
     face.face.face_markers.selectRow(0)
     assert face.edits.selected_circle == marker_circles(face)[0]["circle_index"]
-    assert face.browser.tree.currentItem().data(0, Qt.UserRole) == (
+    assert face.browser.tree.currentIndex().data(Qt.UserRole) == (
         "sticker", face.state.open_scan, face.edits.active_plane_id, face.edits.selected_circle,
     )
 
@@ -310,8 +310,8 @@ def test_deleting_marker_keeps_plane(qtbot, face_with_circle, monkeypatch, metho
     plane_id = page.edits.active_plane_id
     circle, = marker_circles(page)
     plane = tree_row(tree, ("plane", plane_id))
-    plane.setExpanded(True)
-    tree.setCurrentItem(plane.child(0))
+    tree.expand(plane)
+    tree.setCurrentIndex(tree.model().index(0, 0, plane))
     prompts = []
 
     def confirm(dialog):
@@ -337,7 +337,7 @@ def test_choosing_plane_clears_marker_focus(face):
     """
     plane_id = face.edits.active_plane_id
     assert face.face.displayed_map is not None
-    face.browser.tree.setCurrentItem(tree_row(face.browser.tree, ("plane", plane_id)))
+    face.browser.tree.setCurrentIndex(tree_row(face.browser.tree, ("plane", plane_id)))
     assert face.edits.active_plane_id == plane_id
     assert not face.face.fit_region_btn.isEnabled()
     assert face.edits.selected_circle is None

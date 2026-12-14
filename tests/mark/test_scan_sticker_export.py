@@ -362,7 +362,9 @@ def test_save_exports_every_scans_stickers(open_mark, tmp_path):
         ("cone", "scan_5"), ("cone", "scan_6"), ("sticker", "scan_5"), ("sticker", "scan_6")]
     assert any("Saved 2 stickers and 2 hand-entered" in s and "1 circle needs attention" in s
                for s in window.status_messages), window.status_messages
-    rows = [window.stickers.table.item(r, 0).data(Qt.UserRole) for r in range(window.stickers.table.rowCount())]
+    table = window.stickers.table
+    model = table.model()
+    rows = [table.record_at(model.index(row, 0)) for row in range(model.rowCount())]
     assert [r.sticker.source for r in rows if r.sticker is not None and not r.sticker.used] == ["p0/cir1"]
     # nothing to save: markers.json is not written again
     before = markers_path(root).stat().st_mtime_ns
