@@ -50,14 +50,13 @@ class MarkScans:
             detection_for=detection,
         )
         self.page.edits.open(repo)
-        self.page.scan_import.sync_actions()
         self.page.browser.plane_tree.refresh_tree()
         n = len(self.project_scan_ids())
         if n:
             self._open_first_scan(n)
         elif old_single:
             self.page.window().status("single-scan project: add its cloud under "
-                            "Add scans in Mark (Import copies its planes into a scan)", workspace="mark")
+                            "Add scans in Mark", workspace="mark")
         else:
             self.page.window().status("new project: add point clouds in Mark with Add scans (the top of its Browser)", workspace="mark")
         self.page.stickers.refresh_marker_rows(reload_disk=True)

@@ -9,14 +9,12 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.layout import scan_dir
 from cloudet.data.scan_projects import (
     add_scans,
-    import_single_project,
     is_multiscan,
     is_new_project,
     ply_files_in,
     propose_scans,
     scan_display_xyz,
 )
-from tests.support.project_records import load_scan_docs
 from cloudet.data.scans import load_scans
 from tests.support.scan_project_testbed import open_scan, sticker_feature, write_scan_project, scan_rows, write_saved_features, open_mark
 
@@ -67,39 +65,6 @@ def test_reopen_reuses_display_cache(tmp_path):
     assert (scan_dir(root, "scan_6") / "cache").is_dir()
 
 
-@pytest.fixture
-def source_for_single_scan_import(tmp_path):
-    project = write_scan_project(tmp_path)
-    source = tmp_path / "single"
-    write_saved_features(source, [sticker_feature(0, (0, 0, 0))])
-    return project, source
-
-
-def test_import_refuses_wrong_cloud_size(source_for_single_scan_import):
-    """Import refuses groups from a cloud of the wrong size."""
-    project, source = source_for_single_scan_import
-    with pytest.raises(ValueError, match="100"):
-        import_single_project(project, "scan_5", source, expected_n_points=99)
-
-
-def test_groups_import_to_selected_scan(source_for_single_scan_import):
-    """Import places groups in the selected scan."""
-    project, source = source_for_single_scan_import
-    destination = import_single_project(project, "scan_5", source, expected_n_points=100)
-    assert destination == scan_dir(project, "scan_5")
-    assert len(load_scan_docs(project, "scan_5")) == 1
-    assert (destination / "manifest.json").is_file()
-    assert is_multiscan(project) and not is_multiscan(source)
-    assert load_scan_docs(project, "scan_6") == []
-
-
-def test_import_refuses_to_overwrite_groups(source_for_single_scan_import):
-    project, source = source_for_single_scan_import
-    import_single_project(project, "scan_5", source, expected_n_points=100)
-    with pytest.raises(FileExistsError):
-        import_single_project(project, "scan_5", source, expected_n_points=100)
-
-
 @pytest.mark.rendering
 def test_open_loads_fixed_scan(open_mark, tmp_path):
     """The scan shown as open is: its groups and its cloud.
@@ -146,7 +111,8 @@ def test_new_folder_starts_multiscan(open_mark, tmp_path):
     root.mkdir()
     window = open_mark(root)
     assert not scan_rows(window)
-    assert not window.scan_import.import_action.isEnabled() and window.window().add_ply_files_action.isEnabled()
+    assert window.window().add_ply_files_action.isEnabled()
+    assert window.window().add_ply_folder_action.isEnabled()
 
     data = tmp_path / "data"
     data.mkdir()
@@ -154,7 +120,7 @@ def test_new_folder_starts_multiscan(open_mark, tmp_path):
         write_ply_xyz(data / f"s_{k}.ply", np.zeros((20 + k, 3)))
     assert window.scan_import.add_clouds(ply_files_in(data), confirm=False) == ["scan_5", "scan_6"]
     assert window.state.open_scan == "scan_5" and len(window.state.full_points) == 25
-    assert window.state.project_dir == scan_dir(root, "scan_5") and window.scan_import.import_action.isEnabled()
+    assert window.state.project_dir == scan_dir(root, "scan_5")
     assert list(scan_rows(window)) == ["scan_5", "scan_6"]
 
     window.scan_import.open_startup_cloud(data / "s_6.ply")
@@ -181,3 +147,18 @@ def test_converted_single_scan_opens(open_mark, tmp_path):
     assert any("single-scan project" in m for m in window.status_messages)
     assert window.window().close()
     assert {p.relative_to(d): p.read_bytes() for p in d.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.rendering
+def test_old_folder_accepts_an_added_cloud(open_mark, tmp_path):
+    project = tmp_path / "single"
+    write_saved_features(project, [sticker_feature(0, (0, 0, 0))])
+    saved = {path: path.read_bytes() for path in (project / "planes").iterdir()}
+    cloud = tmp_path / "scan.ply"
+    write_ply_xyz(cloud, np.zeros((100, 3)))
+    window = open_mark(project)
+
+    added = window.scan_import.add_clouds([cloud], confirm=False)
+
+    assert len(added) == 1 and load_scans(project).ids() == added
+    assert {path: path.read_bytes() for path in saved} == saved

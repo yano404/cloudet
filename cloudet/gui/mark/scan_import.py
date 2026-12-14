@@ -1,12 +1,11 @@
-"""Add clouds to the project and import saved planes."""
+"""Add point-cloud files to the project."""
 
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QHeaderView, QInputDialog, QLabel, QMessageBox, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QHeaderView, QLabel, QMessageBox, QVBoxLayout
 
-from cloudet.core.plyio import read_ply_count
-from cloudet.data.scan_projects import add_scans, import_single_project, ply_files_in, propose_scans
+from cloudet.data.scan_projects import add_scans, ply_files_in, propose_scans
 from cloudet.data.scans import ScanSet, resolve_cloud_path
 from cloudet.gui.common.record_items import RecordCell, RecordRow, RecordTable, RecordTableModel
 from cloudet.gui.common.errors import UserError
@@ -18,44 +17,6 @@ class ScanImport:
     def __init__(self, page):
         self.page = page
         self.scans = page.scans
-        self.import_action = page.window().import_mark_planes_action
-
-    def sync_actions(self) -> None:
-        """Enable plane import when the Mark page has a destination scan."""
-        window = self.page.window()
-        if window.workspace == "mark":
-            available = bool(self.scans.project_scan_ids()) and not window.files.read_only
-            self.import_action.setEnabled(available)
-            self.import_action.setToolTip(
-                "Copy the planes of a single-scan Cloudet project." if available else "Add a scan before importing planes."
-            )
-
-    def import_planes(self) -> None:
-        """Choose and import planes into an existing scan."""
-        ids = self.scans.project_scan_ids()
-        start = ids.index(self.page.state.open_scan) if self.page.state.open_scan in ids else 0
-        sid, ok = QInputDialog.getItem(self.page, "Import project", "into scan:", ids, start, False)
-        if not ok:
-            return
-        src = QFileDialog.getExistingDirectory(self.page, f"Single-scan project for {sid}", str(self.page.window().project_state.view.root))
-        if not src:
-            return
-        self._import_into(sid, Path(src))
-
-    def _import_into(self, sid: str, src: Path) -> None:
-        if sid == self.page.state.open_scan and len(self.page.state.full_points):
-            n = len(self.page.state.full_points)
-        else:
-            n = read_ply_count(resolve_cloud_path(self.page.window().project_state.view.root, self.page.window().project_state.view.scans.get(sid)))
-        if self.page.window().project_state.mark.planes(sid) or self.page.window().project_state.mark.is_dirty(sid):
-            raise FileExistsError(f"{sid} already has planes open; import into a scan without planes")
-        dest = import_single_project(self.page.window().project_state.view.root, sid, src, expected_n_points=n)
-        if self.page.window().project_state.mark.is_loaded(sid):
-            self.page.window().project_state.mark.discard(sid)  # read the imported planes
-        self.page.window().files.adopt_mark_planes({sid})
-        self.page.stickers.refresh_marker_rows()
-        self.page.window().status(f"imported {src} into {dest}", workspace="mark")
-
     def open_startup_cloud(self, path: Path) -> None:
         """Open the given point cloud, adding it to this project when necessary."""
         target = path.resolve()
@@ -95,7 +56,6 @@ class ScanImport:
                 return []
         self.page.window().files.reload_registration(scans=add_scans(self.page.window().project_state.view.root, proposed))
         self.page.state.old_single_project = False  # it is a multi-scan project now (the user added scans)
-        self.sync_actions()
         self.page.stickers.refresh_marker_rows(reload_disk=True)
         ids = [s.id for s in proposed]
         self.page.window().status(f"added {len(ids)} scans: {', '.join(ids)}", workspace="mark")
@@ -111,8 +71,7 @@ class ScanImport:
         dlg.setWindowTitle("Add scans")
         lay = QVBoxLayout(dlg)
         note = QLabel(
-            ("This folder is an older single-scan project: adding scans makes it a multi-scan project "
-             "(use Import Mark planes to copy its planes into a scan).\n"
+            ("Adding scans makes this folder a multi-scan project.\n"
              if self.page.state.old_single_project else "")
             + "The clouds stay in their current folders. Double-click a scan name to edit it."
         )

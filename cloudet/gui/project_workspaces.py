@@ -73,8 +73,6 @@ class ProjectWorkspaces:
             for command in commands:
                 command.setEnabled(owner == workspace and editable)
                 command.setToolTip("" if owner == workspace else f"Available in the {owner.title()} workspace.")
-        if workspace == "mark" and self.mark_page is not None and editable:
-            self.mark_page.scan_import.sync_actions()
 
     def _bind_placed(self, workspace, *, cache=True):
         return self.window.view_sessions.bind_placed(

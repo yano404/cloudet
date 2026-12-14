@@ -17,6 +17,4 @@ def mark_file_actions(window):
     return (
         ("add_ply_files_action", "Add PLY files…", lambda: window.mark_page.scan_import.add_files()),
         ("add_ply_folder_action", "Add all PLY files in a folder…", lambda: window.mark_page.scan_import.add_folder()),
-        ("import_mark_planes_action", "Import single-scan project into a scan…",
-         lambda: window.mark_page.scan_import.import_planes()),
     )

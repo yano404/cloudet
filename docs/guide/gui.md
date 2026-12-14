@@ -8,8 +8,6 @@ Run `cloudet`, then choose **New Project** or **Open Project**. You can change p
 2. Review the scan IDs and confirm. The first scan is fixed by default. Cloudet references the PLY files where they are, so keep those files accessible.
 3. Double-click a scan in the **Browser** to open it. If its cloud is unavailable, saved planes can still be listed. Picking requires the cloud.
 
-Use **File › Import single-scan project into a scan…** to bring saved planes from a single-scan project into a scan of an existing project. The destination scan must refer to the same cloud and have no saved planes.
-
 ## Mark surfaces and stickers
 
 1. Point at a surface in the 3D view and press **P** to pick a connected region. Use **Fit** if it was not fitted automatically.

@@ -17,11 +17,10 @@ goes through :func:`list_dir` / :func:`glob_files` (or checks
 
 from __future__ import annotations
 
-import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
-__all__ = ["is_os_junk", "list_dir", "glob_files", "copy_tree", "OS_JUNK_NAMES"]
+__all__ = ["is_os_junk", "list_dir", "glob_files", "OS_JUNK_NAMES"]
 
 # Compared in lower case: Windows names are case-insensitive.
 OS_JUNK_NAMES = frozenset(
@@ -59,12 +58,3 @@ def list_dir(folder: str | Path) -> list[Path]:
 def glob_files(folder: str | Path, pattern: str) -> Iterator[Path]:
     """``Path(folder).glob(pattern)`` without the operating system's entries."""
     return (p for p in Path(folder).glob(pattern) if not is_os_junk(p))
-
-
-def copy_tree(src: str | Path, dst: str | Path, *, copy_function: Callable = shutil.copy2,
-              dirs_exist_ok: bool = False) -> Path:
-    """``shutil.copytree`` without the operating system's entries (at any depth)."""
-    return Path(shutil.copytree(  # os-junk-ok
-        src, dst, copy_function=copy_function, dirs_exist_ok=dirs_exist_ok,
-        ignore=lambda _d, names: [n for n in names if is_os_junk(n)],
-    ))

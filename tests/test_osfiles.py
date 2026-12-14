@@ -132,24 +132,6 @@ def test_store_listings_ignore_junk(tmp_path):
     assert sorted(x.plane_id for x in groups) == [1, 2] and not bad
 
 
-def test_single_scan_import_skips_junk(tmp_path):
-    """Importing a single scan project does not copy junk."""
-    from cloudet.data.scan_projects import import_single_project
-
-    src = tmp_path / "single"
-    (src / "planes").mkdir(parents=True)
-    (src / "planes" / "plane_001.json").write_text(json.dumps(_group_doc(1)))
-    (src / "cache" / "display").mkdir(parents=True)
-    (src / "cache" / "display" / "meta.json").write_text("{}")
-    _junk(src / "planes", "plane_001.json")
-    _junk(src / "cache", "display")
-    _junk(src / "cache" / "display", "meta.json")
-    dest = import_single_project(tmp_path / "multi", "scan_1", src)
-    copied = [p for p in dest.rglob("*") if is_os_junk(p)]
-    assert copied == []
-    assert (dest / "planes" / "plane_001.json").is_file() and (dest / "cache" / "display" / "meta.json").is_file()
-
-
 def test_cache_save_keeps_other_files(tmp_path):
     """Display cache save preserves other files."""
     import numpy as np

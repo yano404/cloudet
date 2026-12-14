@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable, Sequence
 
 import numpy as np
 
-from cloudet.data.cache_paths import cache_dir
 from cloudet.data.files import project_write_lock_path, project_writer
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plyio import check_ply, read_ply_count, read_ply_xyz
 from cloudet.data.layout import scan_dir
-from cloudet.data.osfiles import copy_tree, glob_files, list_dir
+from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.scans import (
     Scan,
     ScanSet,
@@ -28,7 +26,6 @@ from cloudet.data.scans import (
 )
 from cloudet.data.display_points import prepare_display_points
 from cloudet.data.spatial_cache import display_key
-from cloudet.data.manifest import load_manifest
 
 
 def is_multiscan(root: str | Path) -> bool:
@@ -234,40 +231,3 @@ def add_scans(root: str | Path, new: Sequence[Scan]) -> ScanSet:
     for s in new:
         scan_dir(root, s.id).mkdir(parents=True, exist_ok=True)
     return scans
-
-
-def import_single_project(
-    root: str | Path,
-    scan_id: str,
-    source: str | Path,
-    *,
-    expected_n_points: int | None = None,
-) -> Path:
-    """Copy a single-scan project (manifest, planes, recipe, cache) to ``scans/<scan_id>``.
-
-    Refuses when the target already has planes, and when the project was
-    made on a cloud of a different size than ``expected_n_points`` (plane
-    point indices would not match the scan).
-    """
-    src = Path(source)
-    if not any(glob_files(src / "planes", "plane_*.json")):
-        raise ValueError(f"{src}: no saved planes. Run cloudet convert-project on older projects before importing.")
-    manifest = load_manifest(src) or {}
-    n_src = (manifest.get("source") or {}).get("n_points")
-    if expected_n_points is not None and n_src is not None and int(n_src) != int(expected_n_points):
-        raise ValueError(
-            f"{src}: made on a cloud of {int(n_src):,} points, scan {scan_id} has {int(expected_n_points):,}"
-        )
-    dest = scan_dir(root, scan_id)
-    if any(glob_files(dest / "planes", "plane_*.json")):
-        raise FileExistsError(f"scan {scan_id} already has planes in {dest}")
-    if dest.resolve() == src.resolve():
-        raise ValueError("source and target are the same folder")
-    dest.mkdir(parents=True, exist_ok=True)
-    copy_tree(src / "planes", dest / "planes", dirs_exist_ok=True)
-    for name in ("manifest.json", "recipe.json"):
-        if (src / name).is_file():
-            shutil.copy2(src / name, dest / name)
-    if cache_dir(src).is_dir():
-        copy_tree(cache_dir(src), cache_dir(dest), dirs_exist_ok=True)
-    return dest
