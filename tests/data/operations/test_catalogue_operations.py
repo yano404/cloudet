@@ -9,7 +9,7 @@ from cloudet.data import object_storage
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
-from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 
 
@@ -19,6 +19,7 @@ def saved_catalogue(tmp_path):
     objects = Objects()
     face = objects.add_face(Face("stone", "Stone", sources=[Source("pick", "scan", region=np.arange(20))]))
     object_storage.save_objects(project, objects, action="pick")
+    assert read_operation_history(project).operations[0].kind == PROJECT_SEED
     return project, face.id
 
 

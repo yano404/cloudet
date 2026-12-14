@@ -10,7 +10,7 @@ from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, MARK_PLANE, OBJECTS, 
 from cloudet.data.mark_planes.availability import previous_mark_record_number, require_mark_planes
 from cloudet.data.mark_planes.paths import parse_name
 from cloudet.data.mark_planes.reader import read_plane_record
-from cloudet.data.object_storage import object_region_attachments
+from cloudet.data.operations.catalogue_records import object_region_attachments
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.operations.project_seed import initialize_project_history
 from cloudet.data.project_updates import require_committed_update

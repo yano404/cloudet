@@ -11,30 +11,27 @@ import numpy as np
 from cloudet.data.files import (
     FileVersion, capture_reads, json_digest, project_reader, project_writer, read_bytes, write_atomic,
 )
-from cloudet.data.formats import OBJECTS, load_payload, store_payload, validate_payload
-from cloudet.data.object_face_records import (
-    face_from_record, face_source_records, face_to_record, measured_object_values, split_face_records, stored_object_faces,
-)
-from cloudet.data.object_faces import Obj
+from cloudet.data.formats import OBJECTS, load_payload, store_payload
+from cloudet.data.object_face_records import measured_object_values
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
     CatalogueAction, is_catalogue_edit, prepare_catalogue_operation, replay_catalogue_operations,
     retained_catalogue_regions,
 )
+from cloudet.data.operations.catalogue_records import (
+    object_catalogue_payload, objects_from_payload, objects_path, read_catalogue_projection,
+)
 from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
+from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import backup_contents
-from cloudet.data.records import previous_record_path, read_record
+from cloudet.data.records import previous_record_path
 from cloudet.data.survey.point_inputs import placed_point_inputs
 
 _PICK_FILE = re.compile(r"^[0-9a-f]{64}\.npy$")
 ANY_OBJECTS_VERSION = object()  # Edits that load their inputs afresh have no prior listing to check.
-
-
-def objects_path(root: str | Path) -> Path:
-    return Path(root) / "objects" / "objects.json"
 
 
 def objects_version(root: str | Path) -> FileVersion | None:
@@ -49,27 +46,6 @@ def require_saved_object_version(root, expected):
     """Reject an edit based on another version of the persisted catalogue."""
     if objects_version(root) != expected:
         raise ValueError("The object list changed. Read it again before editing.")
-
-
-def object_catalogue_payload(objs: Objects, regions: dict | None = None) -> dict:
-    """Encode assignments and collect the live and historical Pick regions."""
-    regions = {} if regions is None else regions
-    regions.update(objs.split_regions)
-    return {
-        "version": OBJECTS.version, "units": "mm",
-        **({"origin": dict(objs.origin)} if objs.origin else {}),
-        "objects": [{"id": o.id, "name": o.name, **({"symbol": o.symbol} if o.symbol else {}),
-                     "faces": [face_to_record(f, regions) for f in o.faces]} for o in objs.objects],
-        "unassigned": [face_to_record(f, regions) for f in objs.unassigned],
-        "proposals": [dict(p) for p in objs.proposals],
-        "edits": [dict(e) for e in objs.edits],
-    }
-
-
-def object_region_attachments(path: Path, document: dict) -> list[Path]:
-    """List the saved point index files referenced by a catalogue document."""
-    return sorted({path.parent / source["region"]["file"] for face in stored_object_faces(document)
-                   for source in face_source_records(face) if source.get("region")})
 
 
 def save_objects(root: str | Path, objs: Objects, *, action: str | CatalogueAction | None = None) -> Path:
@@ -105,7 +81,10 @@ def _record_objects(root, path, document, regions, action, history):
         versions = placed_point_inputs(root)
     except (OSError, ValueError):
         versions = {}  # Catalogue edits can repair inputs even without a readable adjustment.
-    projected, operations = prepare_catalogue_operation(history, previous, document, action, versions=versions)
+    starting = starting_operations(root, history)
+    base = history if not starting else OperationHistory(starting)
+    projected, actions = prepare_catalogue_operation(base, previous, document, action, versions=versions)
+    operations = (*starting, *actions)
     _publish_catalogue(root, path, projected, regions, history, operations)
     return operations
 
@@ -188,46 +167,13 @@ def _preserve_equivalent_measurement_input(path, document):
         write_atomic(backup, lambda file: file.write(previous), sync=True)
 
 
-def objects_from_payload(doc: dict, base: Path, *, listing=False, regions=None) -> Objects:
-    """The objects of ``doc`` (regions read from ``base``); refused when what must hold across faces does not."""
-    if int(doc.get("version", 1)) > OBJECTS.version:
-        raise ValueError(f"objects.json version {doc.get('version')} is newer than this cloudet reads")
-    objects = [
-        Obj(
-            str(owner["id"]), str(owner["name"]), owner.get("symbol"),
-            [face_from_record(face, base, listing=listing, regions=regions) for face in owner.get("faces") or ()],
-        )
-        for owner in doc.get("objects") or ()
-    ]
-    objs = Objects(
-        objects,
-        [face_from_record(face, base, listing=listing, regions=regions) for face in doc.get("unassigned") or ()],
-        [dict(proposal) for proposal in doc.get("proposals") or ()],
-        [] if listing else [dict(edit) for edit in doc.get("edits") or ()],
-        dict(doc.get("origin") or {}),
-    )
-    for face in split_face_records(objs.edits):
-        face_to_record(face_from_record(face, base, regions=regions), objs.split_regions)
-    bad = objs.problems()
-    if bad:
-        raise ValueError("objects.json: " + "; ".join(bad))
-    return objs
-
-
 def _catalogue_payload(root, path):
-    try:
-        envelope = read_record(path, OBJECTS)
-    except FileNotFoundError:
-        envelope = None
-    if envelope is not None:
-        projected = validate_payload(path, OBJECTS, envelope["body"], units=envelope["units"],
-                                     version=envelope["version"])
-        provenance = next((row for row in envelope["inputs"] if row["role"] == "operations"), None)
-        if provenance is None:
-            return projected
+    projected, provenance = read_catalogue_projection(path)
+    if projected is not None and provenance is None:
+        return projected
     with capture_reads(isolated=True):
         history = read_operation_history(root)
-    if envelope is None:
+    if projected is None:
         if history is None:
             return None
         first = history.operations[0] if history.operations else None

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from cloudet.data.formats import OBJECTS, load_payload
-from cloudet.data.object_storage import objects_path
+from cloudet.data.operations.catalogue_records import objects_path
 
 
 @dataclass(frozen=True)

@@ -9,8 +9,10 @@ from cloudet.data.files import project_reader, project_writer
 from cloudet.data.formats import EXCLUSIONS, MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, load_payload
 from cloudet.data.input_versions import input_versions
 from cloudet.data.markers import markers_path
-from cloudet.data.object_storage import load_objects, object_catalogue_payload, objects_path
 from cloudet.data.objects import Objects
+from cloudet.data.operations.catalogue_records import (
+    object_catalogue_payload, objects_from_payload, objects_path, read_catalogue_projection,
+)
 from cloudet.data.operations.operation_history import (
     PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history, save_operation_history,
 )
@@ -39,8 +41,12 @@ def initialize_project_history(root, *, dry_run=False):
             return None
         if dry_run:
             return operation_history_path(root)
-        seed = _project_seed(root)
-        return save_operation_history(root, OperationHistory((seed,)), expected_version=None)
+        return save_operation_history(root, OperationHistory(starting_operations(root, None)), expected_version=None)
+
+
+def starting_operations(root, history):
+    """Prepare the initial state for publication with a project's first operation."""
+    return (_project_seed(Path(root)),) if history is None else ()
 
 
 @contextmanager
@@ -50,15 +56,17 @@ def publish_project_actions(root, actions, targets):
     with project_writer(root):
         require_committed_update(root)
         previous = read_operation_history(root)
-        additions = tuple(actions)
-        if previous is None:
-            additions = (_project_seed(root), *additions)
+        additions = (*starting_operations(root, previous), *actions)
         with publish_operations(root, previous, additions, targets) as provenance:
             yield provenance
 
 
 def _project_seed(root):
-    catalogue = object_catalogue_payload(load_objects(root) or Objects())
+    path = objects_path(root)
+    projected, provenance = read_catalogue_projection(path)
+    if provenance is not None:
+        raise ValueError("The catalogue's operation history is missing.")
+    catalogue = object_catalogue_payload(Objects() if projected is None else objects_from_payload(projected, path.parent))
     recipe_path = root / SURVEY_RECIPE
     recipe = (read_export_or_record(recipe_path, FACE_RECIPE_EXPORT, RECIPE) if recipe_path.is_file()
               else {"units": "mm", "faces": {}, "construct": [], "measures": []})
@@ -66,7 +74,7 @@ def _project_seed(root):
         bind_recipe_faces(recipe, catalogue_face_names(catalogue))
     adjustment = active_adjustment_id(root, load_registration(root))
     values = {
-        "catalogue": catalogue, "catalogue_saved": objects_path(root).is_file(), "recipe": recipe,
+        "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe,
         "acquisitions": _saved_find_results(root),
         "adjustment": adjustment, "survey_inputs": recorded_point_inputs(root, adjustment),
         "register": _register_baseline(root),

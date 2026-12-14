@@ -6,7 +6,7 @@ from pathlib import Path
 from cloudet.data.formats import OBJECTS, load_payload
 from cloudet.data.layout import SCANS_SUBDIR
 from cloudet.data.object_face_records import face_source_records, stored_object_faces
-from cloudet.data.object_storage import objects_path
+from cloudet.data.operations.catalogue_records import objects_path
 from cloudet.data.osfiles import glob_files, list_dir
 
 
