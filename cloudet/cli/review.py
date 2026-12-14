@@ -1,20 +1,39 @@
-"""Command-line review of registered scans and saved Mark planes.
-
-Load the numerical comparison and plotting modules only for the selected review operation.
-"""
+"""Command-line review of registered scans and saved Mark planes."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 from contextlib import nullcontext
 from pathlib import Path
+
+import numpy as np
+
 from cloudet.core.se3 import transform_rows
+from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM
 from cloudet.data.exports import write_export
 from cloudet.data.files import capture_reads
-from cloudet.data.records import record_inputs
 from cloudet.data.formats import TRANSFORMS, load_payload
+from cloudet.data.pose_files import load_pose_covariance
+from cloudet.data.records import record_inputs
 from cloudet.data.registration_files import transforms_path
+from cloudet.data.scan_colours import scan_colour
+from cloudet.data.scan_projects import scan_display_xyz
+from cloudet.data.scans import load_scans
+from cloudet.data.settings import CLI_DISPLAY_SETTINGS
+from cloudet.register.face_gap import FaceGapOptions, face_gap_project
+from cloudet.register.face_plot import save_pictures
+from cloudet.register.object_report import format_object_report
+from cloudet.register.object_report_inputs import object_report_inputs
+from cloudet.register.overlap_analysis import check_overlap, write_overlap
+from cloudet.register.overlaps import load_edges
+from cloudet.register.saved_plane_review import evaluate_faces
+from cloudet.register.surface_error import estimate_delta
+from cloudet.surfaces.constants import GAP_CUBE_MM as CUBE_MM, GAP_MAX_CUBE_MM as MAX_CUBE_MM
+from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
+from cloudet.surfaces.face_crops import CropCache
+from cloudet.surfaces.face_sampling import datum_words
 
 
 def build_check_overlap_parser() -> argparse.ArgumentParser:
@@ -33,7 +52,6 @@ def build_check_overlap_parser() -> argparse.ArgumentParser:
 
 
 def run_check_overlap(args) -> int:
-    from cloudet.register.overlap_analysis import check_overlap, write_overlap
 
     root = Path(args.project_dir)
     pairs = [tuple(x) for x in args.pair]
@@ -44,8 +62,6 @@ def run_check_overlap(args) -> int:
             for e in reg.get("edges") or []:
                 edge_info[(e["source"], e["target"])] = e
             if args.all_edges:
-                from cloudet.register.overlaps import load_edges
-                from cloudet.data.scans import load_scans
 
                 edges = load_edges(root, load_scans(root))
                 if edges is None or not edges.records:
@@ -75,12 +91,7 @@ def run_check_overlap(args) -> int:
 
 def _display_points(root: Path, scans) -> dict:
     """Sample scans with fixed display limits for command-line face screening."""
-    import numpy as np
 
-    from cloudet.data.settings import CLI_DISPLAY_SETTINGS
-    from cloudet.data.scan_projects import scan_display_xyz
-    from cloudet.data.pose_files import load_pose_covariance
-    from cloudet.data.scans import load_scans
 
     view = CLI_DISPLAY_SETTINGS
     T = load_pose_covariance(root).transforms
@@ -99,8 +110,6 @@ def _display_points(root: Path, scans) -> dict:
 
 def build_face_gap_parser() -> argparse.ArgumentParser:
     """A picked face and the shown scans' surfaces against it, as Register's Review dock shows them."""
-    from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM
-    from cloudet.surfaces.constants import GAP_CUBE_MM as CUBE_MM
 
     p = argparse.ArgumentParser(
         prog="cloudet face-gap",
@@ -133,20 +142,10 @@ def build_face_gap_parser() -> argparse.ArgumentParser:
 
 
 def run_face_gap(args) -> int:
-    import time
 
-    import numpy as np
-    from cloudet.data.scan_colours import scan_colour
-    from cloudet.surfaces.constants import GAP_CUBE_MM as CUBE_MM, GAP_MAX_CUBE_MM as MAX_CUBE_MM
-    from cloudet.surfaces.face_crops import CropCache
-    from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
-    from cloudet.register.face_gap import FaceGapOptions, face_gap_project
-    from cloudet.register.face_plot import save_pictures
-    from cloudet.surfaces.face_sampling import datum_words
 
     scans = [s.strip() for s in args.scans.split(",") if s.strip()]
     try:
-        from cloudet.data.scans import load_scans
 
         with capture_reads() as reads:
             ids = [s.id for s in load_scans(Path(args.project_dir)).scans]
@@ -233,7 +232,6 @@ def build_evaluate_faces_parser() -> argparse.ArgumentParser:
 
 
 def _run_estimate_delta(args) -> int:
-    from cloudet.register.surface_error import estimate_delta
 
     try:
         with (capture_reads() if args.json else nullcontext()) as reads:
@@ -267,7 +265,6 @@ def _run_estimate_delta(args) -> int:
 
 
 def run_evaluate_faces(args) -> int:
-    from cloudet.register.saved_plane_review import evaluate_faces
 
     if args.estimate_delta:
         return _run_estimate_delta(args)
@@ -307,8 +304,6 @@ def build_objects_parser() -> argparse.ArgumentParser:
 
 def run_objects(args) -> int:
     """Show objects, sources and the status of solution inputs."""
-    from cloudet.register.object_report_inputs import object_report_inputs
-    from cloudet.register.object_report import format_object_report
 
     try:
         v = object_report_inputs(args.project, photo_csv=args.photogrammetry)

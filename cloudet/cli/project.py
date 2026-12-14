@@ -1,7 +1,4 @@
-"""Resolve a command's project access before it runs.
-
-Read scan-specific modules only when resolving a command that takes a scan.
-"""
+"""Resolve a command's project access before it runs."""
 
 from __future__ import annotations
 
@@ -9,6 +6,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import sys
 
+from cloudet.data.cloud_conversion import conversion_output_paths
 from cloudet.data.files import project_reader
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.presence import project_cli_writer
@@ -32,7 +30,6 @@ def _changes_project(command, args) -> bool:
 
 def _outputs(command, args) -> tuple[Path, ...]:
     if command == "convert":
-        from cloudet.data.cloud_conversion import conversion_output_paths
 
         return tuple(conversion_output_paths(args.inputs, args.output))
     if command == "register" and args.report:

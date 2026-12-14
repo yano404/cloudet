@@ -1,19 +1,44 @@
-"""Command-line entry points for registration, overlap inspection and exclusions.
-
-Load adjustment, overlap and report implementations only for the requested operation.
-"""
+"""Command-line entry points for registration, overlap inspection and exclusions."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from dataclasses import replace
+from datetime import date as _date
 from pathlib import Path
-from cloudet.data.registration_files import transforms_path
+
+import numpy as np
+
+from cloudet.data.checks import leave_one_out_path
 from cloudet.data.exports import identified_export, json_export, publish_exports
 from cloudet.data.files import capture_reads
+from cloudet.data.overlap_exclusions import (
+    exclusions_path,
+    load_edge_exclusions,
+    overlap_pair_label,
+    parse_pair,
+    temporary_exclusions,
+)
+from cloudet.data.photo_exclusions import photo_object_ids
 from cloudet.data.records import record_inputs
+from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.data.scans import load_scans
+from cloudet.data.settings import load_settings
 from cloudet.mark.sticker_table import unexported_stickers
+from cloudet.register.adjustment_inputs import (
+    edge_exclusions_in_use,
+    kinds_text,
+    observation_kinds,
+    reference_text,
+)
+from cloudet.register.adjustment_types import UndeterminedScans
+from cloudet.register.loo import leave_one_out
+from cloudet.register.overlaps import compute_edges, edge_freshness, load_edges
+from cloudet.register.report import format_report, registration_report
+from cloudet.register.results import adjust_project, restore_previous
+from cloudet.register.tables import LEVEL_WORDS, test_counts, with_exact
 from cloudet.register.use_switch import set_overlap_use
 
 
@@ -94,7 +119,6 @@ def build_register_parser() -> argparse.ArgumentParser:
 
 def run_register(args) -> int:
     project = Path(args.project_dir)
-    from cloudet.data.settings import load_settings
 
     if args.restore_previous:
         return _restore_registration(project, args)
@@ -123,8 +147,6 @@ def run_register(args) -> int:
 
 
 def _restore_registration(project, args):
-    from cloudet.register.adjustment_inputs import kinds_text
-    from cloudet.register.results import restore_previous
 
     others = [f for f, v in (("--force", args.force), ("--adjust-only", args.adjust_only), ("--report", args.report),
                              ("--leave-out-undetermined", args.leave_out_undetermined),
@@ -149,7 +171,6 @@ def _restore_registration(project, args):
 
 def _register_settings(project, args, params):
     """Apply command-line overrides without changing project settings."""
-    from dataclasses import replace
 
     overrides = {
         key: value
@@ -166,7 +187,6 @@ def _register_settings(project, args, params):
     if args.reference is not None:
         overrides["reference"] = "" if args.reference in ("", "scans.json") else args.reference
     if args.exclude_photogrammetry is not None:
-        from cloudet.data.photo_exclusions import photo_object_ids
 
         names = [name.strip() for name in args.exclude_photogrammetry.split(",") if name.strip()]
         try:
@@ -186,10 +206,6 @@ def _register_settings(project, args, params):
 
 
 def _adjust_for_register(project, args, params, exclude_edges):
-    from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
-    from cloudet.register.adjustment_types import UndeterminedScans
-    from cloudet.register.overlaps import compute_edges
-    from cloudet.register.results import adjust_project
 
     try:
         if args.adjust_only:
@@ -218,11 +234,7 @@ def _adjust_for_register(project, args, params, exclude_edges):
 
 
 def _show_registration(project, args, params, res):
-    import numpy as np
 
-    from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
-    from cloudet.data.registration_files import load_registration
-    from cloudet.register.adjustment_inputs import reference_text
 
     print(f"  reference: {reference_text(params.reference)}")
     print(f"  observations: {kinds_text({'used_observations': observation_kinds(params)})}"
@@ -264,8 +276,6 @@ def _show_registration(project, args, params, res):
 def _edge_exclusions_for_run(project: Path, pairs: list[str]) -> list:
     """The project's recorded overlaps left out, and those of ``--exclude-edge`` for this run (pairs of scans of
     scans.json; one recorded already is not repeated)."""
-    from cloudet.data.overlap_exclusions import load_edge_exclusions, parse_pair, temporary_exclusions
-    from cloudet.data.scans import load_scans
 
     recorded = load_edge_exclusions(project)
     if not pairs:
@@ -280,8 +290,6 @@ def _edge_exclusions_for_run(project: Path, pairs: list[str]) -> list:
 
 def _warn_no_edge(project: Path, scans, pairs) -> None:
     """Say on stderr when a pair to leave out has no ICP edge in the cache (it then changes nothing)."""
-    from cloudet.data.overlap_exclusions import overlap_pair_label
-    from cloudet.register.overlaps import load_edges
 
     edges = load_edges(project, scans)
     there = {frozenset(p) for p in (edges.records if edges else {})}
@@ -312,16 +320,7 @@ def build_edge_exclusions_parser() -> argparse.ArgumentParser:
 
 def run_edge_exclusions(args) -> int:
     project = Path(args.project_dir)
-    from datetime import date as _date
 
-    from cloudet.data.overlap_exclusions import (
-        exclusions_path,
-        load_edge_exclusions,
-        overlap_pair_label,
-        parse_pair,
-    )
-    from cloudet.register.adjustment_inputs import edge_exclusions_in_use
-    from cloudet.data.scans import load_scans
 
     try:
         scans = load_scans(project)
@@ -361,11 +360,6 @@ def run_edge_exclusions(args) -> int:
 
 def _run_check(project: Path) -> int:
     """The exact leave-one-out check of the registration in use, saved and listed."""
-    from cloudet.data.settings import load_settings
-    from cloudet.data.registration_files import load_registration
-    from cloudet.data.checks import leave_one_out_path
-    from cloudet.register.loo import leave_one_out
-    from cloudet.register.tables import with_exact
 
     try:
         doc = load_registration(project)
@@ -397,7 +391,6 @@ def _print_suspects(doc: dict, *, all_kinds: bool) -> None:
     """The leave-one-out test of the registration ``doc``: a summary per kind and the suspect
     observations, most suspect first (photogrammetry points and ICP edges; with ``all_kinds`` also cones
     and stickers)."""
-    from cloudet.register.tables import LEVEL_WORDS, test_counts
 
     counts = test_counts(doc)
     kinds = ("photogrammetry", "cones", "stickers", "edges") if all_kinds else ("photogrammetry", "edges")
@@ -427,7 +420,6 @@ def _print_suspects(doc: dict, *, all_kinds: bool) -> None:
 def _warn_stale_edges(project: Path, params) -> None:
     """Say on stderr when the saved ICP edges no longer match the clouds or the ICP settings, or
     pairs are left to compute (a cancelled run): when ``compute_edges`` would compute anything."""
-    from cloudet.register.overlaps import edge_freshness
 
     try:
         f = edge_freshness(project, params)
@@ -458,9 +450,6 @@ def _warn_stale_edges(project: Path, params) -> None:
 
 
 def _write_register_report(project: Path, params, path: str, *, computed: bool = True) -> int:
-    # Load the report calculations only for the report command.
-    from cloudet.register.report import format_report, registration_report
-
     try:
         with capture_reads() as reads:
             rep = registration_report(project, params, sticker_inspection=unexported_stickers)

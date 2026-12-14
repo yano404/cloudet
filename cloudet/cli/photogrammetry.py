@@ -1,7 +1,4 @@
-"""Cli photogrammetry.
-
-Load matching, comparison and file readers only for their selected subcommand.
-"""
+"""Import photogrammetry and report its matches to measured stickers."""
 
 from __future__ import annotations
 
@@ -9,6 +6,7 @@ import argparse
 import sys
 from contextlib import nullcontext
 from pathlib import Path
+
 from cloudet.data.exports import write_export
 from cloudet.data.files import capture_reads
 from cloudet.data.photo_edits import save_imported_points
@@ -16,6 +14,8 @@ from cloudet.data.photo_tables import describe_photogrammetry, read_photogrammet
 from cloudet.data.photogrammetry import PhotoSet, photogrammetry_path
 from cloudet.data.records import record_inputs
 from cloudet.data.settings import load_settings
+from cloudet.register.centres import compare_centres, format_comparison
+from cloudet.register.photo_matching import match_project
 
 
 def build_photogrammetry_parser() -> argparse.ArgumentParser:
@@ -44,7 +44,6 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
 
 def run_photogrammetry(args) -> int:
     project = Path(args.project_dir)
-    from cloudet.register.photo_matching import match_project
 
     params = load_settings(project).registration
     try:
@@ -61,7 +60,6 @@ def run_photogrammetry(args) -> int:
                 print("note: match again: pairs of points that changed stop the adjustment until then")
             return 0
         if args.action == "compare-centres":
-            from cloudet.register.centres import compare_centres, format_comparison
 
             with (capture_reads() if args.json else nullcontext()) as reads:
                 res = compare_centres(project, params)

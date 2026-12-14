@@ -1,14 +1,18 @@
-"""Cli storage.
-
-Load the point transformation, conversion or cache builder only for the specific command.
-"""
+"""Command-line conversion of project records and point-cloud files."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
+
+from cloudet.data.cloud_conversion import text_xyz_to_ply
+from cloudet.data.scan_projects import build_scan_caches
+from cloudet.data.scans import load_scans
+from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
+from cloudet.migrate.project_formats import MigrationError, migrate_project
 
 
 def build_convert_project_parser() -> argparse.ArgumentParser:
@@ -23,7 +27,6 @@ def build_convert_project_parser() -> argparse.ArgumentParser:
 
 def run_convert_project(args) -> int:
     """Convert the project and print its old-to-new plane table."""
-    from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
 
     converted = convert_mark_planes(args.project)
     if not converted:
@@ -113,7 +116,6 @@ def build_convert_parser() -> argparse.ArgumentParser:
 
 def run_migrate(args) -> int:
     project = Path(args.project_dir)
-    from cloudet.migrate.project_formats import MigrationError, migrate_project
 
     if not project.is_dir():
         print(f"error: project directory not found: {project}", file=sys.stderr)
@@ -162,10 +164,7 @@ def build_cache_parser() -> argparse.ArgumentParser:
 
 def run_cache(args) -> int:
     root = Path(args.project)
-    import time
 
-    from cloudet.data.scan_projects import build_scan_caches
-    from cloudet.data.scans import load_scans
 
     scans = load_scans(root)
     if scans is None:
@@ -199,7 +198,6 @@ def run_cache(args) -> int:
 
 def run_convert(args, destinations) -> int:
     """Convert each input to the destination for which writing was authorised."""
-    from cloudet.data.cloud_conversion import text_xyz_to_ply
 
     failed = 0
     for src, dst in zip(args.inputs, destinations, strict=True):
