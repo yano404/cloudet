@@ -15,6 +15,6 @@ MARK_LAYOUT = PaneLayout("mark", (
 def mark_file_actions(window):
     """Declare the scan commands even while the Mark page is deferred."""
     return (
-        ("add_ply_files_action", "Add PLY files…", lambda: window.mark_page.scan_import.add_files()),
-        ("add_ply_folder_action", "Add all PLY files in a folder…", lambda: window.mark_page.scan_import.add_folder()),
+        ("add_ply_files_action", "Add scan files…", lambda: window.mark_page.scan_import.add_files()),
+        ("add_ply_folder_action", "Add scans from a folder…", lambda: window.mark_page.scan_import.add_folder()),
     )

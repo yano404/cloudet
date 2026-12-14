@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QHeaderView, QLabel, QMessageBox, QVBoxLayout
 
+from cloudet.core.text import counted
 from cloudet.data.scan_projects import add_scans, ply_files_in, propose_scans
 from cloudet.data.scans import ScanSet, resolve_cloud_path
 from cloudet.gui.common.record_items import RecordCell, RecordRow, RecordTable, RecordTableModel
@@ -30,13 +31,13 @@ class ScanImport:
 
     def add_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
-            self.page, "Add scans: point clouds", str(self.page.window().project_state.view.root), "Point clouds (*.ply);;All files (*)"
+            self.page, "Add scan files", str(self.page.window().project_state.view.root), "Point clouds (*.ply);;All files (*)"
         )
         if files:
             self.add_clouds([Path(f) for f in files])
 
     def add_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self.page, "Add scans: folder of PLY files", str(self.page.window().project_state.view.root))
+        folder = QFileDialog.getExistingDirectory(self.page, "Add scans from a folder", str(self.page.window().project_state.view.root))
         if not folder:
             return
         files = ply_files_in(folder)
@@ -48,7 +49,7 @@ class ScanImport:
         """Add ``files`` as scans; open the first one when no scan is open. Returns the new ids."""
         proposed = propose_scans(self.page.window().project_state.view.root, files, self.page.window().project_state.view.scans)
         if not proposed:
-            self.page.window().status("those clouds are already scans of this project", workspace="mark")
+            self.page.window().status("These files are already scans in this project.", workspace="mark")
             return []
         if confirm:
             proposed = self._edit_scans(proposed)
@@ -58,7 +59,7 @@ class ScanImport:
         self.page.state.old_single_project = False  # it is a multi-scan project now (the user added scans)
         self.page.stickers.refresh_marker_rows(reload_disk=True)
         ids = [s.id for s in proposed]
-        self.page.window().status(f"added {len(ids)} scans: {', '.join(ids)}", workspace="mark")
+        self.page.window().status(f"Added {counted(len(ids), 'scan')}: {', '.join(ids)}", workspace="mark")
         if self.page.state.open_scan is None:
             self.scans.switch_scan(ids[0])
         else:

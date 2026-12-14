@@ -31,6 +31,18 @@ def test_reopening_keeps_session(window):
     assert window.mark_page is opened
 
 
+def test_add_scan_commands_share_names(mark):
+    window = mark.window()
+    browser = window.dockset.docks["mark_browser"]
+    button = next(button for button in browser.findChildren(QPushButton) if button.text() == "Add scans")
+    commands = button.menu().actions()
+
+    assert [(action, action.text()) for action in commands] == [
+        (window.add_ply_files_action, "Add scan files…"),
+        (window.add_ply_folder_action, "Add scans from a folder…"),
+    ]
+
+
 def test_add_scan_records_chosen_file(mark, project, monkeypatch):
     """MK-002
 

@@ -106,7 +106,7 @@ class MarkPage(QWidget):
         self._work.callback(self.merge_preview.close)
         self.browser = Browser(
             self, self.settings_panel.widget,
-            on_grid_cache_read=lambda: window.status_now("Checking for a cached spatial index …", workspace="mark"),
+            on_grid_cache_read=lambda: window.status_now("Preparing scan points …", workspace="mark"),
             save_pending_export=self._save_pending_sticker_export,
         )
         self._work.callback(self.browser.cloud.finish_background)

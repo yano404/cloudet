@@ -201,7 +201,7 @@ def test_view_menu_restores_markers(mark_window):
     """Mark view menu reopens the markers dock."""
     window = mark_window
     assert [action.text() for action in window.view_controls.menu.actions()
-            if action.isEnabled() and not action.isSeparator()] == [
+            if action.isVisible() and not action.isSeparator()] == [
         "Hide Browser Pane", "Hide Plane Pane", "Hide Markers Pane", "Reset Workspace Layout",
     ]
     action = window.view_controls.actions["mark_markers"]

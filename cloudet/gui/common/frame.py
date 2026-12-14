@@ -108,7 +108,6 @@ class ViewMenu:
         self.docks = docks
         self.actions = {}
         for layout in docks.layouts.values():
-            self.menu.addSection(layout.workspace.title())
             for pane in layout.panes:
                 action = self.menu.addAction(f"Show {pane.title} Pane")
                 action.setEnabled(False)
@@ -128,6 +127,7 @@ class ViewMenu:
         dock = self.docks.docks[name]
         action = dock.toggleViewAction()
         _PaneActionTitle(action, title)
+        action.setVisible(old_action.isVisible())
         self.menu.insertAction(old_action, action)
         self.menu.removeAction(old_action)
         old_action.deleteLater()
@@ -137,7 +137,9 @@ class ViewMenu:
         """Enable the panes available in the current workspace and stage."""
         for name, action in self.actions.items():
             owner = self.docks.workspace_of[name]
-            active = owner == workspace and name in self.docks.docks and (available is None or name in available)
+            active_workspace = owner == workspace
+            action.setVisible(active_workspace)
+            active = active_workspace and name in self.docks.docks and (available is None or name in available)
             action.setEnabled(active)
             action.setToolTip("" if active else f"Available in the {owner.title()} workspace.")
 
