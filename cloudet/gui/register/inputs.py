@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QDialog
 from cloudet.data import files, photo_edits, photogrammetry
 from cloudet.data.cone_sources import is_polyworks_cones
 from cloudet.data.photo_tables import describe_photogrammetry
+from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.records import record_inputs
 from cloudet.data.reference_tables import import_table
 from cloudet.data.references import RefPoint, References
@@ -61,7 +62,7 @@ class Inputs:
         pts, edits = photo_edits.apply_photo_rows(base, rows, points)
         try:
             with files.project_writer(self.root):
-                path = photo_edits.save_point_table(self.root, pts, edits, based_on=based_on)
+                path = photo_edits.save_point_table(self.root, pts, edits, based_on=based_on, authored=True)
                 digest = photo_edits.photogrammetry_digest(self.root)
         except (OSError, ValueError) as e:
             raise UserError(f"photogrammetry not saved: {e}") from e
@@ -75,7 +76,8 @@ class Inputs:
         base = state.references if world is state.references else References(world.points, world.edits)
         try:
             new = reference_points.apply_cone_rows(base, rows, parsed)
-            mpath, rpath = reference_points.save_reference_points(self.root, new, based_on=state.based_on)
+            action = record_operation("register.cones.edit", values={"changes": new.edits[len(state.references.edits):]})
+            mpath, rpath = reference_points.save_reference_points(self.root, new, based_on=state.based_on, operation=action)
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
         self.window.files.inputs_changed(records=("markers",))
@@ -115,8 +117,7 @@ class Inputs:
                         (f" · {' '.join(dlg.plan.notices)}" if dlg.plan.notices else ""), workspace="register")
 
     def import_cones_text(self, text: str, name: str) -> None:
-        """Import an observation file: what it holds said first; probe values replace those of the same scan and ID (the
-        others kept), world positions are set (used as none); rows with an error are not taken (said, line by line)."""
+        """Import probe readings or world coordinates after checking each row."""
         self.window.files.require_editable()
         st = self.saved_references()
         scans = self.scan_ids()
@@ -149,7 +150,8 @@ class Inputs:
                                            ok="Import")) != QDialog.Accepted:
             return
         try:
-            mpath, _ = reference_points.save_reference_points(self.root, new, based_on=st.based_on)
+            action = record_operation("register.cones.import", values={"file": name, "changes": new.edits[len(st.references.edits):]})
+            mpath, _ = reference_points.save_reference_points(self.root, new, based_on=st.based_on, operation=action)
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
         self.window.status(f"reference points imported from {name} into {mpath.name}", workspace="register")
@@ -192,7 +194,11 @@ class Inputs:
             if photo_edits.photogrammetry_digest(self.root) != based_on:
                 raise UserError("registration/photogrammetry.json changed during confirmation. Read file… again.")
             photos = photogrammetry.PhotoSet(points)
-            out = photogrammetry.save_photogrammetry(self.root, photos, inputs=record_inputs(self.root, records))
+            inputs = record_inputs(self.root, records)
+            action = record_operation("register.photo.import", values={"file": path.name, "inputs": inputs,
+                                                                      "points": photogrammetry.photogrammetry_payload(photos)})
+            with publish_authored_operation(self.root, action, photogrammetry.photogrammetry_update_paths(self.root)) as provenance:
+                out = photogrammetry.save_photogrammetry(self.root, photos, inputs=(*inputs, provenance))
             digest = photo_edits.photogrammetry_digest(self.root)
         self.window.project_state.revise_catalogue(photo=photos, photo_digest=digest)
         self.window.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"

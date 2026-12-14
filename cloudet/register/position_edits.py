@@ -112,9 +112,6 @@ def _cone_moves(scans, refs, old, filename, pid):
                 continue
             # Keep an unassigned file's storage key, even when its source scan has been moved.
             new_scan = target or obs.scan
-            if any(j != i and changes.get((point.name, j), other).scan == new_scan
-                   for j, other in enumerate(point.observations)):
-                raise ValueError(f"{point.name} already has an observation there.")
             changes[point.name, i] = replace(obs, scan=new_scan, position_id=pid)
     return changes
 

@@ -179,7 +179,7 @@ class RegisterPanes:
     def _show_precheck(self):
         self.show_centre(self.precheck_view)
         self._reflect_precheck()
-        self.precheck.run()
+        self.precheck.run(explicit=True)
 
     def _reflect_precheck(self):
         view = self.window.project_state.view

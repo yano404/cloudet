@@ -134,7 +134,7 @@ class ObjectsTab:
         self.add_object_command.setEnabled(editable)
         self.match_stickers.setEnabled(editable)
         self.create_from_names.setEnabled(configured and editable)
-        self.create_from_names.setToolTip("Preview additions from the project's naming rules." if configured else
+        self.create_from_names.setToolTip("Create objects and faces for unassigned markers using Name rules." if configured else
                                           "No name rules yet: Name rules… first.")
 
     def _selection_changed(self):

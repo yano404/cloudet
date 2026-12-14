@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from typing import ClassVar
 from pathlib import Path
 from cloudet.data.files import project_writer
+from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.record_validation import require_current_setting_fields, validate_settings_values
 from cloudet.data.constants import (
     FACE_GAP_BLOCK_MM,
@@ -200,7 +202,7 @@ def _write_settings_fields(section, stored, changed, values):
 
 
 def save_settings_changes(project_dir: str | Path, before: CloudetSettings, after: CloudetSettings,
-                          warn=print, *, sections=None) -> CloudetSettings:
+                          warn=print, *, sections=None, authored=False) -> CloudetSettings:
     """Put on settings.json, as it is now (read just before), only the fields that differ between ``before``
     and ``after`` (what this writer changed): two windows may have one project open, and what the other saved
     is kept. Returns what was written."""
@@ -212,7 +214,7 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
         document = None
         if sections is not None:
             document = load_payload(path, SETTINGS) if path.exists() else {"version": 1, "units": "mm"}
-        out = {}
+        out, edits = {}, {}
         for sec in SETTINGS_SECTIONS:
             b, a, n = getattr(before, sec), getattr(after, sec), getattr(now, sec)
             changed = {f.name: getattr(a, f.name) for f in fields(a) if getattr(a, f.name) != getattr(b, f.name)}
@@ -226,13 +228,21 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
                 out[sec] = with_registration_changes(n, changed) if changed else n
             else:
                 out[sec] = replace(n, **changed) if changed else n
-            if document is not None and changed:
-                _write_settings_fields(sec, document.setdefault(sec, {}), changed, out[sec])
+            if changed:
+                if document is not None:
+                    _write_settings_fields(sec, document.setdefault(sec, {}), changed, out[sec])
+                values = asdict(out[sec])
+                edits[sec] = {name: values[name] for name in changed}
         merged = CloudetSettings(**out)
-        if document is None:
-            save_settings(project_dir, merged)
-        else:
-            _write_settings_document(path, document)
+        transaction = nullcontext()
+        if authored and edits:
+            action = record_operation("register.settings.apply", values={"settings": edits})
+            transaction = publish_authored_operation(project_dir, action, (path,))
+        with transaction:
+            if document is None:
+                save_settings(project_dir, merged)
+            else:
+                _write_settings_document(path, document)
         return merged
 
 

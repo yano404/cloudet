@@ -1,10 +1,11 @@
 """Read PolyWorks probe observations without changing their exported coordinates."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 
-from cloudet.data.cone_sources import polyworks_position_number, source_file
+from cloudet.data.cone_sources import is_polyworks_cones, polyworks_position_number, source_file
 from cloudet.data.markers import DEFAULT_CLASS, Observation
 from cloudet.data.scans import DevicePosition, position_event
 
@@ -102,7 +103,6 @@ def apply_mappings(scans, mappings, *, decisions=None):
 
 def read_polyworks_cones(mappings, scans) -> PolyWorksImport:
     plan = PolyWorksImport([], [], [])
-    seen = set()
     for mapping in mappings:
         path, position = mapping.path, mapping.position
         key = mapping.position_id or position
@@ -119,9 +119,6 @@ def read_polyworks_cones(mappings, scans) -> PolyWorksImport:
             if point is None or len(xyz) != 3:
                 raise ValueError(f"{path.name}:{number}: expected P<number>-T<number>,x,y,z")
             marker = point[1].upper()
-            if (key, marker) in seen:
-                raise ValueError(f"{path.name}:{number}: {marker} appears twice at {position}")
-            seen.add((key, marker))
             source = f"{path.name}:{number} ({probe})"
             plan.observations.append(Observation(primary, marker, tuple(map(float, xyz)),
                                                  position_id=mapping.position_id, source=source))
@@ -130,27 +127,38 @@ def read_polyworks_cones(mappings, scans) -> PolyWorksImport:
     return plan
 
 
-def merge_polyworks_cones(existing, imported, scans):
-    """Replace the matching position/cone observations, retaining prior weights and use decisions."""
-    def location(o):
-        if o.position_key:
-            return o.position_key
-        scan = scans.get(o.scan) if o.scan in scans else None
-        return scan.position_key if scan is not None else None
+def _probe_source(source):
+    filename = source_file(source)
+    tag = source.rpartition("(")[2].rstrip(")")
+    return filename, tag.upper() if _PROBE.fullmatch(tag) else source
 
-    keys = {(o.position_key, o.marker): o for o in imported}
-    replaced = set(keys)
-    by_source = {(source_file(o.source), o.marker): key for key, o in keys.items()}
-    result = []
-    for o in existing:
-        key = (location(o), o.marker) if o.kind == DEFAULT_CLASS else None
-        if key not in replaced and o.kind == DEFAULT_CLASS and o.position_key:
-            key = by_source.get((source_file(o.source), o.marker), key)
-        if key not in keys:
-            # Any other legacy copies of a replaced observation belong to the same position.
-            if key not in replaced:
-                result.append(o)
-            continue
-        result.append(replace(keys.pop(key), use=o.use, sigma_mm=o.sigma_mm, note=o.note))
-    result.extend(replace(o, sigma_mm=0.017) for o in keys.values())
-    return result
+
+def merge_polyworks_cones(existing, imported, scans):
+    """Update the matching reading and retain every unrelated observation."""
+    def group(row):
+        scan = scans.get(row.scan) if row.scan in scans else None
+        position = row.position_key or (None if scan is None else scan.position_key)
+        return position, row.marker
+
+    output = list(existing)
+    previous = {index: row for index, row in enumerate(output) if row.kind == DEFAULT_CLASS}
+    counts = Counter(group(row) for row in imported)
+    for observation in imported:
+        matches = [index for index, row in previous.items()
+                   if row.marker == observation.marker and _probe_source(row.source) == _probe_source(observation.source)]
+        if len(matches) > 1:
+            matches = [index for index in matches if previous[index].source == observation.source]
+        if len(matches) != 1:
+            group_key = group(observation)
+            matches = [index for index, row in previous.items() if group(row) == group_key
+                       and not is_polyworks_cones(source_file(row.source))]
+            if len(matches) != 1 or counts[group_key] != 1:
+                matches = []
+        if matches:
+            index = matches[0]
+            row = previous.pop(index)
+            output[index] = replace(observation, use=row.use, sigma_mm=row.sigma_mm, note=row.note,
+                                    reading_id=row.reading_id)
+        else:
+            output.append(replace(observation, sigma_mm=0.017))
+    return output

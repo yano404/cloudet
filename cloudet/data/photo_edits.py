@@ -11,9 +11,10 @@ import numpy as np
 from cloudet.data.files import FileVersion, file_digest as digest_file
 from cloudet.data.files import project_writer
 from cloudet.data.records import edit_timestamp
+from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photo_tables import nearby_photo_points, parse_photogrammetry_text, photo_point_from_cells, photo_use
-from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, save_photogrammetry
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, photogrammetry_update_paths, save_photogrammetry
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_photo_rows", "validate_photo_rows", "photogrammetry_digest",
            "load_point_edits", "point_rows", "read_points_text", "save_point_table", "set_point_use"]
@@ -164,7 +165,7 @@ def apply_photo_rows(base: PhotoSet | None, rows: list[dict], points: list[Photo
     return PhotoSet(list(points), sigma_mm=None if base is None else base.sigma_mm), edits
 
 
-def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, based_on: str) -> Path:
+def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, based_on: str, authored=False) -> Path:
     """Write photogrammetry.json with the edits added to those it keeps, only over the file the table was read
     from (``based_on``: :func:`photogrammetry_digest` then): another writer's file is not overwritten
     (:class:`TableChangedMeanwhile`, nothing written)."""
@@ -172,7 +173,13 @@ def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, b
         if photogrammetry_digest(root) != based_on:
             raise TableChangedMeanwhile("registration/photogrammetry.json changed since the table was read (saved from "
                                         "another window or the CLI?): nothing was written; read it again")
-        return save_photogrammetry(root, points, edits=load_point_edits(root) + list(edits))
+        recorded = load_point_edits(root) + list(edits)
+        if not authored or not edits:
+            return save_photogrammetry(root, points, edits=recorded)
+        action = record_operation("register.photo.edit", targets=tuple(f"photo:{edit['target']}" for edit in edits),
+                                  values={"changes": edits})
+        with publish_authored_operation(root, action, photogrammetry_update_paths(root)) as provenance:
+            return save_photogrammetry(root, points, edits=recorded, inputs=(provenance,))
 
 
 def set_point_use(root, values, *, expected_version=None, expected_points=None):

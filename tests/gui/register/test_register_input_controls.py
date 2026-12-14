@@ -333,8 +333,7 @@ def test_invalid_photo_row_blocks_save(window):
 
 @pytest.mark.rendering
 def test_vendor_points_build_objects(open_inputs, tmp_path_factory):
-    """From the vendor file to the objects in the new window alone."""
-    from cloudet.gui.register.name_rules_dialog import NameRulesDialog
+    """Create objects directly from the imported photo points."""
     from cloudet.data.object_storage import load_objects
     from tests.support.project_records import sample_name_rules
     from cloudet.data.settings import CloudetSettings, save_settings
@@ -347,9 +346,7 @@ def test_vendor_points_build_objects(open_inputs, tmp_path_factory):
     w.register_panes.inputs.read_photogrammetry_file(csv)
     w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
     w.register_panes.objects_tab.actions.create()
-    dlg = w.name_rules.dialog
-    assert isinstance(dlg, NameRulesDialog) and dlg.preview_table.model().rowCount()
-    dlg.apply_button.click()
+    assert w.name_rules.dialog is None
     objs = load_objects(w.project_state.view.root)
     assert objs is not None
     assert {o.symbol for o in objs.objects} >= {"BL1", "BOX"}  # made from the names just read

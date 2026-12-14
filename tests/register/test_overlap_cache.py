@@ -12,7 +12,9 @@ from tests.support.project_records import write_project_record
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.cloud_identity import cloud_identity
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.settings import load_settings, save_settings
 from cloudet.core.se3 import apply
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.results import adjust_project
@@ -411,3 +413,12 @@ def test_faces_follow_the_open_project(overlap_copy):
     second = shared_overlap_faces(write_clouds(overlap_copy / "east", 7000.0), OVERLAP_SETTINGS, scans, geometry, cached)
 
     assert np.median(second.found.points[:, 0]) - np.median(first.found.points[:, 0]) == pytest.approx(7000.0)
+
+def test_computed_index_cites_the_action(overlap_copy):
+    save_settings(overlap_copy, replace(load_settings(overlap_copy), registration=OVERLAP_SETTINGS))
+    compute_edges(overlap_copy, OVERLAP_SETTINGS, authored=True)
+
+    action, = read_operation_history(overlap_copy).operations
+    document = read_record(overlap_copy / "registration" / "edges" / "index.json", EDGES)
+    assert action.kind == "register.overlaps.compute"
+    assert any(item.get("operation") == action.identity for item in document["inputs"])

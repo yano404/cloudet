@@ -53,12 +53,13 @@ def save_polyworks_import(root: str | Path, preview: PolyWorksPreview, mappings,
         known = {position.id for position in preview.scans.positions}
         imports = [{"file": mapping.path.name, "position": mapping.position_id, "scans": list(mapping.scan_ids),
                     "decided_by": decision} for mapping, decision in zip(bound, decisions)]
-        operation = record_operation("register.position.import_cones", values={"files": imports},
+        state = load_reference_points(root)
+        refs = apply_polyworks_cones(state.references, observations, scans)
+        edits = refs.edits[len(state.references.edits):]
+        operation = record_operation("register.position.import_cones", values={"files": imports, "readings": edits},
                                      creates=tuple(f"position:{position.id}" for position in scans.positions
                                                    if position.id not in known))
         with publish_authored_operation(root, operation, position_update_paths(root)):
-            state = load_reference_points(root)
-            refs = apply_polyworks_cones(state.references, observations, scans)
             timestamp = edit_timestamp()
             for proposal, mapping, position, decision in zip(preview.proposals, mappings, bound, decisions):
                 refs.edits.append({"at": timestamp, "op": "assign PolyWorks file", "target": mapping.path.name,

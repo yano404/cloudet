@@ -49,7 +49,7 @@ class RegistrationCommands:
             self.window.status("Adjustment inputs changed. Run Pre-check before Adjusting again.", workspace="register")
 
         self.window.job_queue.submit(
-            JobName.ADJUST, lambda _: results.adjustment_with_inputs(root, params), done,
+            JobName.ADJUST, lambda _: results.adjustment_with_inputs(root, params, authored=True), done,
             options=JobOptions(
                 inputs=self.window.project_state.request(JobName.ADJUST, versions=key),
                 reject_if_running=True,
@@ -99,7 +99,7 @@ class RegistrationCommands:
         def calculate(job):
             return loo.leave_one_out(
                 root, params, name=name, cancelled=job.cancelled, completed=job.report_progress,
-                options=loo.CheckOptions(workers=MAX_CHECK_WORKERS, mode=loo.CheckMode.SCREEN),
+                options=loo.CheckOptions(workers=MAX_CHECK_WORKERS, mode=loo.CheckMode.SCREEN, authored=True),
             )
 
         self.window.job_queue.submit(

@@ -10,6 +10,9 @@ from cloudet.data.references import references_path
 from cloudet.register.reference_points import (
     apply_cone_rows, load_reference_points, parse_rows, reference_observation_rows, save_reference_points, validate_cone_rows,
 )
+from cloudet.register.position_edits import edit_position, move_cone_file, move_scans
+from cloudet.register.polyworks_cones import apply_mappings, read_polyworks_cones
+from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import
 from cloudet.register.use_switch import set_note
 from tests.support.probe_testbed import reference_and_marker_exports
 
@@ -67,3 +70,57 @@ def test_table_edits_a_single_reading(reference_and_marker_exports):
     saved = {row.reading_id: row.xyz[2] for row in load_markers(root) if row.scan == "scan_5" and row.marker == "T1"}
     assert saved[second["reading_id"]] == 5.0
     assert sorted(saved.values()) == [3.0, 5.0]
+
+
+def test_partial_import_keeps_other_probe(reference_and_marker_exports):
+    root, _ = reference_and_marker_exports
+    markers = load_markers(root)
+    repeated = Observation("scan_5", "T1", (1.0, 2.0, 4.0), note="keep this reading")
+    save_markers(root, MarkerSet([*markers, repeated], sigma_mm=markers.sigma_mm))
+    state = load_reference_points(root)
+    rows, _ = parse_rows("scan,id,x,y,z,note\nscan_5,T1,1,2,3,checked\n", source="verification.csv")
+    parsed, _ = validate_cone_rows(rows, ["scan_5", "scan_6"])
+    edited = apply_cone_rows(state.references, rows, parsed, remove_missing=False)
+    save_reference_points(root, edited, based_on=state.based_on)
+
+    notes = {row.xyz[2]: row.note for row in load_markers(root) if row.scan == "scan_5" and row.marker == "T1"}
+    assert notes == {3.0: "checked", 4.0: "keep this reading"}
+
+@pytest.fixture
+def repeat_probe_file(reference_and_marker_exports):
+    root, _ = reference_and_marker_exports
+    markers = load_markers(root)
+    name = "markers_位置 7.txt"
+    repeated = [Observation("scan_5", "T7", (1.0, 2.0, height), reading_id=f"probe-{index}",
+                            source=f"{name}:{index} (P{index}-T7)", use=index == 1, note=f"row {index}")
+                for index, height in enumerate((3.0, 4.0), start=1)]
+    save_markers(root, MarkerSet([*markers, *repeated], sigma_mm=markers.sigma_mm))
+    return root, name, repeated
+
+
+def test_file_move_retains_repeated_probes(repeat_probe_file):
+    root, name, repeated = repeat_probe_file
+    destination = edit_position(root, None, "Right station")
+    move_scans(root, destination, ["scan_6"])
+
+    move_cone_file(root, "", name, destination)
+
+    readings = [row for row in load_markers(root) if row.marker == "T7"]
+    assert {(row.scan, row.position_id) for row in readings} == {("scan_6", destination)}
+    assert [(row.reading_id, row.use, row.note) for row in readings] == [
+        (row.reading_id, row.use, row.note) for row in repeated]
+
+
+def test_polyworks_keeps_independent_probes(repeat_probe_file):
+    root, _, repeated = repeat_probe_file
+    path = root / "markers_位置 6.txt"
+    path.write_text("P1-T6,1,2,3\nP2-T6,1,2,4\n", encoding="utf-8")
+    preview = preview_polyworks(root, [path])
+    scans, chosen = apply_mappings(preview.scans, preview.proposals)
+    readings = read_polyworks_cones(chosen, scans)
+
+    save_polyworks_import(root, preview, chosen, readings.observations)
+
+    stored = load_markers(root).observations
+    assert {row.reading_id for row in stored if row.marker == "T7"} == {row.reading_id for row in repeated}
+    assert sorted(row.xyz[2] for row in stored if row.marker == "T6") == [3.0, 4.0]

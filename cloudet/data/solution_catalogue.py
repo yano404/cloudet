@@ -27,6 +27,7 @@ from cloudet.data.solutions import (
     solutions_dir,
 )
 from cloudet.data.osfiles import glob_files
+from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.formats import SOLUTION_NAMES, load_payload, store_payload
 
 __all__ = ["check_solution_name", "keep_in_use", "measure_solution", "next_solution_id",
@@ -35,12 +36,13 @@ __all__ = ["check_solution_name", "keep_in_use", "measure_solution", "next_solut
 _ID = re.compile(r"^s(\d{4,})$")
 
 
-def _names_path(root) -> Path:
+def solution_names_path(root) -> Path:
+    """Locate the saved solution display names."""
     return solutions_dir(root) / NAMES_FILE
 
 
 def _load_names(root):
-    p = _names_path(root)
+    p = solution_names_path(root)
     if p.is_file():
         return load_payload(p, SOLUTION_NAMES)
     if (Path(root) / "objects" / "run_names.json").is_file():
@@ -75,18 +77,23 @@ def solution_stale(root: str | Path, sol: SavedSolution) -> tuple[bool, list[str
     return bool(changed), changed
 
 
-def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = None) -> None:
+def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = None, authored=False) -> None:
     """Give a solution a name (the name before kept in the file's edits)."""
     with project_writer(root):
         if sid not in {r.id for r in load_solutions(root)}:
             raise ValueError(f"no solution {sid!r}")
         name = check_solution_name(root, name, sid)
-        p = _names_path(root)
+        p = solution_names_path(root)
         doc = _load_names(root)
         names = doc.setdefault("names", {})
         doc.setdefault("edits", []).append(edit_entry("rename solution", sid, names.get(sid), name, at))
         names[sid] = name
-        store_payload(p, SOLUTION_NAMES, doc, root=root)
+        if authored:
+            action = record_operation("register.solution.rename", targets=(f"solution:{sid}",), values={"name": name})
+            with publish_authored_operation(root, action, (p,)) as provenance:
+                store_payload(p, SOLUTION_NAMES, doc, root=root, inputs=(provenance,))
+        else:
+            store_payload(p, SOLUTION_NAMES, doc, root=root)
 
 
 def solution_label(sid: str | None, names: dict) -> str:

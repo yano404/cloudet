@@ -1,14 +1,16 @@
 """Keep an adjustment and switch the active solution."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from cloudet.data.files import project_writer
+from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.overlap_exclusions import exclusions_doc
-from cloudet.data.registration_files import ACTIVE_SOLUTION, load_registration, require_converged_solution, transforms_path
+from cloudet.data.registration_files import (ACTIVE_SOLUTION, ADJUSTMENT_FILES, covariance_path, load_registration,
+                                              perfect_photogrammetry_path, registration_dir, require_converged_solution, transforms_path)
 from cloudet.data import solution_catalogue
 from cloudet.data.solution_catalogue import check_solution_name, next_solution_id, solution_doc
-from cloudet.data.solutions import SavedSolution, record_solution, save_solution
+from cloudet.data.solutions import SavedSolution, record_solution, save_solution, solutions_dir
 
 
 def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "") -> tuple[SavedSolution, str]:
@@ -17,24 +19,22 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
     name. Returns (the solution, why the name was not given: "" when it was). ``versions``: the inputs' versions
     taken when the adjustment read them. The name is checked before anything is written."""
     with project_writer(root):
-        from cloudet.register.adjustment_inputs import observation_kinds
         from cloudet.register.results import save_registration
 
         if name:
             name = check_solution_name(root, name)
         sid = next_solution_id(root)
         record_solution(sid, versions)  # its inputs readable, before anything is written
-        save_registration(root, res, name=sid)
-        doc = load_registration(root, sid)
-        markers = getattr(res, "markers", None)
-        left = sorted([o.scan, o.marker, o.kind] for o in (markers.observations if markers is not None else ())
-                      if not o.use)
-        sol = record_solution(sid, versions, note=note, adjustment_id=doc["adjustment_id"],
-                              transforms=transforms_path(root, sid).name, settings=asdict(res.params),
-                              kinds=observation_kinds(res.params), excluded_edges=exclusions_doc(res.edge_exclusions),
-                              excluded_scans=list(res.excluded), left_out_markers=left,
-                              **({"observation_versions": doc["observation_versions"]} if "observation_versions" in doc else {}))
-        save_solution(root, sol, inputs=getattr(res, "inputs", ()))  # saved from here on
+        action = record_operation("register.solution.keep", creates=(f"solution:{sid}",),
+                                  values={"name": name, "note": note, "versions": versions})
+        targets = (transforms_path(root, sid), covariance_path(root, sid), perfect_photogrammetry_path(root, sid),
+                   solutions_dir(root) / f"{sid}.json")
+        with publish_authored_operation(root, action, targets) as provenance:
+            published = replace(res, inputs=(*res.inputs, provenance))
+            save_registration(root, published, name=sid)
+            doc = load_registration(root, sid)
+            sol = _kept_solution(published, doc, sid, versions, note, transforms_path(root, sid).name)
+            save_solution(root, sol, inputs=published.inputs)
         if name:
             try:
                 solution_catalogue.rename_solution(root, sid, name)
@@ -42,6 +42,18 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
                 return sol, str(e)
         return sol, ""
 
+
+
+def _kept_solution(result, doc, identity, versions, note, transforms):
+    from cloudet.register.adjustment_inputs import observation_kinds
+
+    markers = getattr(result, "markers", None)
+    left = sorted([row.scan, row.marker, row.kind] for row in markers or () if not row.use)
+    return record_solution(identity, versions, note=note, adjustment_id=doc["adjustment_id"],
+                           transforms=transforms, settings=asdict(result.params), kinds=observation_kinds(result.params),
+                           excluded_edges=exclusions_doc(result.edge_exclusions), excluded_scans=list(result.excluded),
+                           left_out_markers=left,
+                           **({"observation_versions": doc["observation_versions"]} if "observation_versions" in doc else {}))
 
 def use_in_measure(root: str | Path, sid: str) -> dict:
     """Make a solution the one Measure uses (transforms.json): the one before kept in previous/. Refused when its
@@ -51,5 +63,10 @@ def use_in_measure(root: str | Path, sid: str) -> dict:
 
         if sid == ACTIVE_SOLUTION:
             raise ValueError("the solution in use is in use already")
-        require_converged_solution(solution_doc(root, sid))
-        return use_kept(root, sid, retain_in_use=True)
+        doc = solution_doc(root, sid)
+        require_converged_solution(doc)
+        action = record_operation("register.solution.use",
+                                  targets=(f"solution:{sid}", f"adjustment:{doc['adjustment_id']}"))
+        targets = tuple(registration_dir(root) / filename for filename in ADJUSTMENT_FILES)
+        with publish_authored_operation(root, action, targets):
+            return use_kept(root, sid, retain_in_use=True)

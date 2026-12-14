@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 
 from cloudet.data.name_rules import NameMatch
@@ -45,10 +46,12 @@ class NameRuleRow:
     suggestion: NameMatch | None = None
     problem: str = ""
     target_face: tuple[str, str] | None = None
+    conflicts_assignment: bool = False
 
 
 def name_rule_marker_rows(rules, names, objects):
     assigned = {name: (obj, face) for obj, face in objects.faces() for name in face.photo}
+    object_names = Counter(obj.name for obj in objects.objects)
     provenance = {}
     for edit in objects.edits:
         if edit.get("op") == "move photogrammetry point":
@@ -65,16 +68,21 @@ def name_rule_marker_rows(rules, names, objects):
             object_name = obj.name if obj else "Unassigned"
             source = provenance.get(name, "rule" if face.made.get("by") == "photo-names" else "hand")
             note = issue
-            if suggestion and (suggestion.object_name, suggestion.face_name) != (object_name, label):
+            conflicts = suggestion is not None and (suggestion.object_name, suggestion.face_name) != (object_name, label)
+            if conflicts:
                 note = f"The rule reads {suggestion.object_name} › {suggestion.face_name}; kept as assigned."
             name_number = match.marker if match else None
             rows.append(NameRuleRow(name, f"{object_name} › {label}", name_number, source, note,
-                                    target_face=(object_name, label)))
+                                    target_face=(object_name, label), conflicts_assignment=conflicts))
+        elif suggestion and object_names[match.object_name] > 1:
+            rows.append(NameRuleRow(name, note=f"Several objects are named {match.object_name}.",
+                                    problem="object name is shared"))
         elif suggestion:
             rows.append(NameRuleRow(name, f"{match.object_name} › {match.face_name}", match.marker,
                                   "rule", match.note, suggestion, target_face=(match.object_name, match.face_name)))
         elif match:
-            rows.append(NameRuleRow(name, match.object_name, match.marker, note="The pattern reads an object only."))
+            rows.append(NameRuleRow(name, match.object_name, match.marker, note="The pattern reads an object only.",
+                                    problem="no face in the pattern"))
         else:
             status = "two faces" if " in two faces:" in issue else "not read"
             rows.append(NameRuleRow(name, note=issue, problem=status))

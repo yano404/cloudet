@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
 from cloudet.data.markers import load_markers
+from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.registration_files import load_transforms
 from cloudet.register.constants import (
     LLP_POINT_SIGMA_MM,
@@ -24,6 +25,7 @@ from cloudet.data.photo_matches import (
     photo_coordinate_tuple,
     checked_pairs,
     load_matches,
+    matches_path,
     save_matches,
 )
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry
@@ -425,7 +427,7 @@ def _notes(previous: MatchResult | None) -> dict:
 # Noise of a registered sticker position (one point per sticker), for the matching's triangles.
 
 
-def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=True) -> MatchResult:
+def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=True, authored=False) -> MatchResult:
     """Match the project's photogrammetry points to its stickers and save
     ``photogrammetry_matches.json``.
 
@@ -468,5 +470,13 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
                     current = None
                 if current != previous_bytes:
                     raise ValueError(f"{record.name} changed during matching. Match again.")
-            save_matches(root, res, inputs=record_inputs(root, records))
+            inputs = record_inputs(root, records)
+            if authored:
+                action = record_operation("register.match.compute",
+                                          values={"settings": asdict(options), "inputs": inputs,
+                                                  "pairs": [list(pair) for pair in pairs or ()]})
+                with publish_authored_operation(root, action, (matches_path(root),)) as provenance:
+                    save_matches(root, res, inputs=(*inputs, provenance))
+            else:
+                save_matches(root, res, inputs=inputs)
     return res

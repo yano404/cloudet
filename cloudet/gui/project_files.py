@@ -259,7 +259,8 @@ class ProjectFiles(QObject):
         if validate is not None:
             validate(after)
         return save_settings_changes(self.state.view.root, baseline, after,
-                                     warn=partial(self.window.status, workspace="register") if warn is None else warn, sections=patch.sections)
+                                     warn=partial(self.window.status, workspace="register") if warn is None else warn,
+                                     sections=patch.sections, authored=self.window.workspace == "register")
 
     def publish_settings(self, saved, refresh=SettingsRefresh.VALUES):
         """Publish the settings with whichever related records the edit requires."""

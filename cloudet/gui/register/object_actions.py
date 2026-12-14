@@ -39,7 +39,7 @@ class ObjectActions:
 
     def create(self) -> None:
         self.window.files.require_editable()
-        self.window.name_rules.edit()
+        self.window.name_rules.create_from_names()
 
     def ask_rename(self, what: str, target: str, old: str) -> None:
         name = ask_text(self.window, f"Rename the {what}", f"New name of {old}:", old)

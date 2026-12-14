@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.records import previous_record_path
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload, store_payload
 
 
@@ -136,17 +137,27 @@ def _point_from_json(d: dict, index: int, unit: float) -> PhotoPoint:
         raise ValueError(f"points[{index}]: {e}") from e
 
 
-def save_photogrammetry(root: str | Path, points: PhotoSet, *, edits: list | None = None, inputs=()) -> Path:
-    """Write ``registration/photogrammetry.json`` (mm, atomic); return its path. ``edits``: the hand edits of the
-    points (the table's record: when, the value before; not read by the adjustment), kept in the file."""
-    doc: dict = {"version": PHOTOGRAMMETRY_VERSION, "units": "mm"}
+def photogrammetry_update_paths(root: str | Path) -> tuple[Path, Path]:
+    """Include the earlier copy replaced when saving the photo points."""
+    path = photogrammetry_path(root)
+    return path, previous_record_path(path)
+
+
+def photogrammetry_payload(points: PhotoSet, *, edits: list | None = None) -> dict:
+    """Encode the photo points and their optional edit records in millimetres."""
+    doc = {"version": PHOTOGRAMMETRY_VERSION, "units": "mm"}
     if points.sigma_mm is not None:
         doc["sigma_mm"] = float(points.sigma_mm)
-    doc["points"] = [_point_to_json(p) for p in points.points]
+    doc["points"] = [_point_to_json(point) for point in points.points]
     if edits:
         doc["edits"] = list(edits)
-    return store_payload(photogrammetry_path(root), PHOTOGRAMMETRY, doc, root=root, inputs=inputs,
-                         backup_previous=True)
+    return doc
+
+
+def save_photogrammetry(root: str | Path, points: PhotoSet, *, edits: list | None = None, inputs=()) -> Path:
+    """Save the photo points, keeping their prior file and optional edit records."""
+    return store_payload(photogrammetry_path(root), PHOTOGRAMMETRY, photogrammetry_payload(points, edits=edits),
+                         root=root, inputs=inputs, backup_previous=True)
 
 
 def load_photogrammetry(root: str | Path, *, contents=None) -> PhotoSet | None:

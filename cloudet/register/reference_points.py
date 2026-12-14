@@ -19,7 +19,7 @@ other scan observes (no other probe value, no sticker of that name) and that has
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import uuid4
@@ -303,6 +303,10 @@ def apply_cone_rows(base: References, rows: list[dict], parsed: References, *, a
     desired = [(point.name, reading) for point in parsed.points for reading in point.observations]
     if len(desired) != len(rows):
         raise ValueError("Rows that did not pass the checks cannot be saved.")
+    return _apply_probe_readings(base, desired, remove_missing=remove_missing, at=at)
+
+
+def _apply_probe_readings(base, desired, *, remove_missing, at=None):
     previous = {(point.name, index): reading for point in base.points for index, reading in enumerate(point.observations)}
     memberships = defaultdict(list)
     identities = {}
@@ -313,11 +317,14 @@ def apply_cone_rows(base: References, rows: list[dict], parsed: References, *, a
 
     revised = defaultdict(list)
     edits, assigned = list(base.edits), set()
-    imported_groups = {(name, reading.scan) for name, reading in desired}
+    requested = Counter((name, reading.scan) for name, reading in desired)
+    reserved = {reading.reading_id for _, reading in desired if reading.reading_id}
     for name, reading in desired:
-        candidates = [(location, previous[location]) for location in memberships[(name, reading.scan)]
-                      if location not in assigned]
-        location = _find_previous_reading(reading, identities, candidates, remove_missing=remove_missing)
+        group = (name, reading.scan)
+        candidates = [(location, previous[location]) for location in memberships[group]
+                      if location not in assigned and previous[location].reading_id not in reserved]
+        replaces_single = not remove_missing and requested[group] == len(memberships[group]) == 1
+        location = _find_previous_reading(reading, identities, candidates, replace_single=replaces_single)
         before = previous.get(location)
         updated = _edit_probe_reading(name, reading, location, before, edits, at)
         if location is not None:
@@ -328,7 +335,7 @@ def apply_cone_rows(base: References, rows: list[dict], parsed: References, *, a
         name = location[0]
         if location in assigned:
             continue
-        if remove_missing or (name, reading.scan) in imported_groups:
+        if remove_missing:
             edits.append(edit_entry("remove observation", f"{name}@{reading.scan}",
                                     reference_reading_payload(reading), None, at))
         else:
@@ -339,26 +346,30 @@ def apply_cone_rows(base: References, rows: list[dict], parsed: References, *, a
                        for name in names if revised[name] or worlds.get(name) is not None], edits)
 
 
-def _find_previous_reading(reading, identities, candidates, *, remove_missing):
+def _find_previous_reading(reading, identities, candidates, *, replace_single):
     if reading.reading_id:
         return identities.get(reading.reading_id)
-    if remove_missing:
-        return next((location for location, prior in candidates if not prior.reading_id and _same(prior, reading)), None)
-    if len(candidates) == 1:
-        return candidates[0][0]
-    same_source = [location for location, prior in candidates if prior.source and prior.source == reading.source]
-    if len(same_source) == 1:
-        return same_source[0]
-    return next((location for location, prior in candidates if _same(prior, reading)), None)
+    sources = [location for location, prior in candidates if prior.source and prior.source == reading.source]
+    if len(sources) == 1:
+        return sources[0]
+    same = [location for location, prior in candidates
+            if prior.kind == reading.kind and np.allclose(prior.xyz, reading.xyz, rtol=0, atol=_SAME_MM)]
+    if len(same) == 1:
+        return same[0]
+    return candidates[0][0] if replace_single and len(candidates) == 1 else None
 
 
 def _edit_probe_reading(name, reading, location, before, edits, at):
-    if before is not None and location[0] == name and before.scan == reading.scan and _same(before, reading):
+    explicit_position = bool(reading.position_key)
+    unchanged_position = not explicit_position or (
+        before is not None and before.position_key == reading.position_key and before.source == reading.source)
+    if before is not None and location[0] == name and before.scan == reading.scan and _same(before, reading) and unchanged_position:
         return before
     keeping_position = before is not None and before.scan == reading.scan and reading.kind == "cone"
-    after = replace(reading, reading_id=before.reading_id if before is not None and before.reading_id else uuid4().hex,
-                    position=before.position if keeping_position else "",
-                    position_id=before.position_id if keeping_position else "")
+    if keeping_position and not explicit_position:
+        reading = replace(reading, position=before.position, position_id=before.position_id)
+    identity = before.reading_id if before is not None and before.reading_id else reading.reading_id
+    after = replace(reading, reading_id=identity or uuid4().hex)
     edits.append(edit_entry("set observation", f"{name}@{after.scan}", None if before is None else
                             reference_reading_payload(before), reference_reading_payload(after), at))
     return after
@@ -391,22 +402,15 @@ def apply_polyworks_cones(base: References, imported, scans) -> References:
     # Load the PolyWorks reader and exporter only for an explicit cone import.
     from cloudet.register.polyworks_cones import merge_polyworks_cones
 
-    existing = [Observation(o.scan, p.name, o.xyz, use=o.use, sigma_mm=_sigma_of(o.covariance),
-                            note=o.note, kind=o.kind, position=o.position, position_id=o.position_id, source=o.source)
-                for p in base.points for o in p.observations]
+    existing = [Observation(row.scan, point.name, row.xyz, use=row.use, sigma_mm=_sigma_of(row.covariance),
+                            note=row.note, kind=row.kind, position=row.position, position_id=row.position_id,
+                            source=row.source, reading_id=row.reading_id)
+                for point in base.points for row in point.observations]
     merged = merge_polyworks_cones(existing, imported, scans)
-    by_key = {(o.scan, o.marker): o for o in existing}
-    wanted = {(o.scan, o.marker): o for o in merged}
-    if len(wanted) != len(merged):
-        raise ValueError("PolyWorks import would give a scan two observations of the same cone")
-    out = References([RefPoint(p.name, p.world, list(p.observations)) for p in base.points], list(base.edits))
-    for scan, marker in by_key.keys() - wanted.keys():
-        out.remove_observation(marker, scan)
-    for key, o in wanted.items():
-        if by_key.get(key) != o:
-            out.set_observation(o.marker, o.scan, o.xyz, covariance=_cov_of_sigma(o.sigma_mm), use=o.use,
-                                note=o.note, kind=o.kind, source=o.source, position=o.position, position_id=o.position_id)
-    return out
+    desired = [(row.marker, RefObservation(row.scan, row.xyz, _cov_of_sigma(row.sigma_mm), row.use, row.note,
+                                          row.source, row.kind, row.position, row.position_id, row.reading_id))
+               for row in merged]
+    return _apply_probe_readings(base, desired, remove_missing=True)
 
 
 def _manual_markers(root, references):

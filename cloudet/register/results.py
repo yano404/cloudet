@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from cloudet.data.project_updates import (
@@ -15,6 +15,7 @@ from cloudet.data.project_updates import (
 from cloudet.data.checks import retain_check
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
+from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.solution_catalogue import keep_in_use
 from cloudet.data.files import (
@@ -113,14 +114,23 @@ def adjust_project(
     return out
 
 
-def adjustment_with_inputs(root: str | Path, params: RegistrationParams) -> tuple[RegistrationResult, dict]:
+def adjustment_with_inputs(root: str | Path, params: RegistrationParams, *, authored=False) -> tuple[RegistrationResult, dict]:
     """Compute an unsaved adjustment and record the settings and inputs read by the worker."""
     root = Path(root)
     with project_writer(root), capture_reads() as checked_records:
         if load_settings(root).registration != params:
             raise ValueError("Registration settings changed. Run Pre-check again.")
         result = _compute_adjustment(root, params)
-        return result, InputSnapshot(root, checked_records).versions()
+        snapshot = InputSnapshot(root, checked_records)
+        if authored:
+            snapshot.require_current()
+            operation = record_operation("register.adjust", targets=tuple(result.adjustment.transforms), values={
+                "settings": asdict(params), "inputs": list(result.inputs),
+                "converged": result.adjustment.converged, "iterations": result.adjustment.iterations,
+            })
+            with publish_authored_operation(root, operation, ()) as provenance:
+                result.inputs = (*result.inputs, provenance)
+        return result, snapshot.versions()
 
 
 def _compute_adjustment(root, params, *, exclude=(), exclude_edges=None) -> RegistrationResult:

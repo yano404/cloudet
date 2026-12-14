@@ -10,11 +10,12 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.files import project_writer
+from cloudet.data.files import project_writer, remove_file
+from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.markers import load_markers
 from cloudet.data.photo_edits import set_point_use
 from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, matches_path, pair_input_problem, save_matches
-from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
+from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_update_paths
 from cloudet.data.project_updates import project_update
 from cloudet.data.registration_files import load_transforms
 
@@ -102,13 +103,17 @@ def _restore_matches(before, after, photo, root):
         current = load_matches(root)
         if current is None or replace(current, edits=[]) != replace(after, edits=[]):
             raise ValueError("The sticker matching changed after this edit.")
-        if before is None:
-            matches_path(root).unlink()
-            return
-        history = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "op": "undo",
-                   "photo": photo, "reason": "Undid a sticker match edit"}
-        restored = replace(before, edits=[*current.edits, history])
-        save_matches(root, restored)
+        record = matches_path(root)
+        targets = () if photo is None else (f"photo:{photo}",)
+        operation = record_operation("register.match.undo", targets=targets)
+        with publish_authored_operation(root, operation, (record,)):
+            if before is None:
+                remove_file(record)
+                return
+            history = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "op": "undo",
+                       "photo": photo, "reason": "Undid a sticker match edit"}
+            restored = replace(before, edits=[*current.edits, history])
+            save_matches(root, restored)
         return restored
 
 
@@ -119,7 +124,7 @@ def rematch_project(root, params, *, near_mm=None):
 
     with project_writer(root):
         before = load_matches(root)
-        after = match_project(root, params, near_mm=near_mm)
+        after = match_project(root, params, near_mm=near_mm, authored=True)
     return after, partial(_restore_matches, before, after, None)
 
 
@@ -133,18 +138,22 @@ class PairPublication:
     points: dict
 
 
-def publish_pair_edit(root, change, *, photo_use=None, expected_photo_version=None, expected_points=None):
+def publish_pair_edit(root, change, *, photo_use=None, expected_photo_version=None, expected_points=None, operation=None):
     """Read, check and save the requested pair and photo changes under one writer lock."""
     with project_writer(root):
         previous_matches = load_matches(root)
         matches = change(previous_matches)
         paths = []
         if photo_use:
-            paths.append(photogrammetry_path(root))
+            paths.extend(photogrammetry_update_paths(root))
         if matches is not previous_matches:
             paths.append(matches_path(root))
         previous_points, points = {}, {}
-        with project_update(root, paths) if len(paths) > 1 else nullcontext():
+        if operation is not None:
+            transaction = publish_authored_operation(root, operation, paths)
+        else:
+            transaction = project_update(root, paths) if len(paths) > 1 else nullcontext()
+        with transaction:
             if photo_use:
                 previous_points, points = set_point_use(root, photo_use, expected_version=expected_photo_version,
                                                        expected_points=expected_points)
@@ -156,7 +165,9 @@ def publish_pair_edit(root, change, *, photo_use=None, expected_photo_version=No
 def edit_project_match(root, op, photo, *, reason, marker=None, reason_required=True):
     """Write a hand edit, refusing a link to measurements that no longer match."""
     change = partial(_change_saved_pair, root, op, photo, marker, reason, reason_required)
-    publication = publish_pair_edit(root, change)
+    operation = record_operation(f"register.match.{op}", targets=(f"photo:{photo}",),
+                                 values={"marker": marker, "reason": reason})
+    publication = publish_pair_edit(root, change, operation=operation)
     return publication.matches, partial(_restore_matches, publication.previous_matches, publication.matches, photo)
 
 

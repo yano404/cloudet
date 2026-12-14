@@ -1,5 +1,6 @@
 """Keep one editable name-rules dialog current with the open project."""
 
+from collections import Counter
 from functools import partial
 
 from PySide6.QtCore import Qt
@@ -60,12 +61,24 @@ class NameRulesEditor:
         return self.window.guard(partial(self._apply_name_rules, before, after))
 
     def _apply_name_rules(self, before, after):
-        names = self._photo_names()
         current = load_settings(self.window.project_state.view.root, warn=partial(self.window.status, workspace="register"))
         if before.name_rules != after.name_rules:
             if current.name_rules not in (before.name_rules, after.name_rules):
                 raise UserError("Name rules were changed in another window. Close and reopen Name rules…")
-            current = save_settings_changes(self.window.project_state.view.root, before, after, warn=partial(self.window.status, workspace="register"))
+            current = save_settings_changes(self.window.project_state.view.root, before, after, authored=True,
+                                            warn=partial(self.window.status, workspace="register"))
+        self._create_catalogue_entries(current)
+
+    def create_from_names(self):
+        """Apply the saved project rule to the remaining unassigned markers."""
+        root = self.window.project_state.view.root
+        settings = load_settings(root, warn=partial(self.window.status, workspace="register"))
+        if not settings.name_rules.configured:
+            raise UserError("Set up Name rules… before creating objects from names.")
+        self._create_catalogue_entries(settings)
+
+    def _create_catalogue_entries(self, current):
+        names = self._photo_names()
         state = self.window.project_state
         state.update(settings=current)
         view = state.view
@@ -79,4 +92,12 @@ class NameRulesEditor:
             self.window.catalogue_edits.remember("Name rule assignments", root, undo)
             state.publish_objects(updated)
         self.window.register_panes.objects_tab.refresh_commands()
-        self.window.status(f"{count} empty marker rows filled · existing assignments kept", workspace="register")
+        objects_added = len(updated.objects) - len(snapshot.objects)
+        faces_added = sum(1 for _ in updated.faces()) - sum(1 for _ in snapshot.faces())
+        skipped = Counter(row.problem for row in rows if row.problem and not row.target_face)
+        details = [f"{number} skipped ({reason})" for reason, number in sorted(skipped.items())]
+        conflicts = sum(row.conflicts_assignment for row in rows)
+        if conflicts:
+            details.append(f"{conflicts} kept on their assigned face (rule gives a different face)")
+        summary = f"Created {objects_added} objects · {faces_added} faces · {count} marker assignments"
+        self.window.status(" · ".join([summary, *details]), workspace="register")
