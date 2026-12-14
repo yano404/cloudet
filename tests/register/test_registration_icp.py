@@ -10,7 +10,7 @@ pytest.importorskip("open3d")
 from cloudet.data.scans import Scan, ScanSet  # noqa: E402
 from cloudet.register.adjust import adjust  # noqa: E402
 from cloudet.core.se3 import information_rank as _rank  # noqa: E402
-from cloudet.register.icp import IcpOptions, pair_icp  # noqa: E402
+from cloudet.register.icp import IcpOptions, edge_from_icp, pair_icp  # noqa: E402
 from cloudet.core.se3 import apply, make_transform, so3_exp, so3_log  # noqa: E402
 
 BASE = np.array([2500.0, -800.0, 3200.0])
@@ -104,7 +104,7 @@ def test_information_rank_follows_geometry():
 
 def test_edge_feeds_the_joint_adjustment():
     source, target = _pair(seed=2)
-    edge = pair_icp(source, target).to_edge("scan_2", "scan_1")
+    edge = edge_from_icp("scan_2", "scan_1", pair_icp(source, target))
     scans = ScanSet([Scan("scan_1", "a.ply", fixed=True), Scan("scan_2", "b.ply")])
     res = adjust(scans, None, [edge])
     assert _max_error(res.transforms["scan_2"], source) < 2e-3
@@ -170,7 +170,7 @@ def test_shared_sigma_matches_pair_option():
     both = pair_icp(source, target, options=IcpOptions(icp_block_mm=50.0, icp_shared_sigma_mm=0.03))
     tol = 1e-6 * np.abs(both.information).max()
     assert np.allclose(blk.with_shared_sigma(0.03), both.information, rtol=1e-6, atol=tol)
-    edge = blk.to_edge("a", "b", information=blk.with_shared_sigma(0.03))
+    edge = edge_from_icp("a", "b", blk, information=blk.with_shared_sigma(0.03))
     assert np.allclose(edge.information, both.information, rtol=1e-6, atol=tol)
 
 

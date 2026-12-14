@@ -322,7 +322,7 @@ def test_compare_omits_aligning_edge(tmp_path, monkeypatch):
     import cloudet.register.surface_error as faces_mod
     import cloudet.register.adjustment_inputs as inputs_mod
     from cloudet.register.surface_error import estimate_delta
-    from cloudet.register.icp import IcpResult
+    from cloudet.data.overlap_files import IcpResult
     from cloudet.register.overlaps import EdgeRecord, EdgeSet
     from cloudet.data.registration_files import load_transforms
     from cloudet.core.se3 import make_transform, so3_exp

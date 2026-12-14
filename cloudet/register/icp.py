@@ -17,62 +17,25 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.core.plane_uncertainty import correlated_information, psd_pinv
+from cloudet.core.plane_uncertainty import correlated_information
 from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM
+from cloudet.data.overlap_files import IcpResult
 from cloudet.register.adjust import point_to_plane_information
 from cloudet.register.adjustment_types import PairEdge
 from cloudet.core.se3 import apply, pose_from_shifted_frames, pose_in_shifted_frames
 
-__all__ = ["IcpOptions", "IcpResult", "pair_icp"]
+__all__ = ["IcpOptions", "edge_from_icp", "pair_icp"]
 
 
-@dataclass(frozen=True)
-class IcpResult:
-    """One ICP edge.
-
-    ``n_inliers`` correspondences have ``|residual| <= robust_k_mm`` (all of
-    them without a robust kernel); ``rmse_mm`` is their point-to-plane RMS and
-    ``sigma_mm = max(rmse_mm, sensor_sigma_mm)`` the noise used for
-    ``information``. ``n_information`` counts the inliers left after thinning
-    (what ``information`` is built from); ``n_blocks`` is the number of blocks
-    behind a block (``icp_block_mm``) information, 0 without it.
-    ``shape_information`` is the mean per-inlier information for unit noise
-    (``A / N``, about ``information_origin``): the geometry of the overlap,
-    used by :meth:`with_shared_sigma`.
-    """
-
-    transform: np.ndarray
-    information: np.ndarray
-    information_origin: tuple[float, float, float]
-    n_correspondences: int
-    n_inliers: int
-    n_information: int
-    rmse_mm: float
-    sigma_mm: float
-    fitness: float
-    n_blocks: int = 0
-    shape_information: np.ndarray | None = None
-
-    def with_shared_sigma(self, icp_shared_sigma_mm: float) -> np.ndarray:
-        """``information`` plus an overlap-wide error of rms ``icp_shared_sigma_mm``.
-
-        Same term as ``IcpOptions.icp_shared_sigma_mm``, without re-running
-        ICP (for calibrating it). Do not combine with a result that already
-        has it.
-        """
-        if self.shape_information is None:
-            raise ValueError("no shape_information on this result")
-        cov = psd_pinv(self.information) + float(icp_shared_sigma_mm) ** 2 * psd_pinv(self.shape_information)
-        return psd_pinv(cov)
-
-    def to_edge(self, source: str, target: str, information=None) -> PairEdge:
-        return PairEdge(
-            source,
-            target,
-            self.transform,
-            self.information if information is None else information,
-            information_origin=self.information_origin,
-        )
+def edge_from_icp(source: str, target: str, result: IcpResult, information=None) -> PairEdge:
+    """Use an ICP result as a relative pose observation in Adjust."""
+    return PairEdge(
+        source,
+        target,
+        result.transform,
+        result.information if information is None else information,
+        information_origin=result.information_origin,
+    )
 
 
 def _cloud(o3d, xyz):

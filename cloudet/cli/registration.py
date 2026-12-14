@@ -427,7 +427,7 @@ def _print_suspects(doc: dict, *, all_kinds: bool) -> None:
 def _warn_stale_edges(project: Path, params) -> None:
     """Say on stderr when the saved ICP edges no longer match the clouds or the ICP settings, or
     pairs are left to compute (a cancelled run): when ``compute_edges`` would compute anything."""
-    from cloudet.register.overlap_cache import edge_freshness
+    from cloudet.register.overlaps import edge_freshness
 
     try:
         f = edge_freshness(project, params)
@@ -439,18 +439,20 @@ def _warn_stale_edges(project: Path, params) -> None:
         return
     if not f.stale:
         return
+    if f.unverified_generation:
+        print(f"warning: run `cloudet migrate {project}` to check whether the saved overlaps can be kept. "
+              "Computing them again can invalidate checks and comparisons of earlier solutions.", file=sys.stderr)
+        return
     why = []
     if f.params_changed:
         why.append("the ICP settings changed since")
-    elif f.stale_scans and f.legacy_unverified:
+    elif f.stale_scans and f.cloud_location_unverified:
         why.append(f"the clouds of {', '.join(f.stale_scans)} cannot be checked: the edges were saved in the "
                    "older form, by a path the clouds are not at now (the project was moved)")
     elif f.stale_scans:
         why.append(f"the clouds of {', '.join(f.stale_scans)} changed since")
     if f.missing_pairs:
         why.append(f"{len(f.missing_pairs)} pair(s) were never computed (a cancelled run?)")
-    if f.unverified_generation:
-        why.append("the saved overlap records need conversion to keep the previous results")
     print(f"warning: the saved ICP edges are stale ({'; '.join(why)}); compute them again and adjust "
           f"with `cloudet register {project}`", file=sys.stderr)
 

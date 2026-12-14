@@ -28,6 +28,7 @@ from cloudet.data.settings import (
 from cloudet.register.adjust import adjust
 from cloudet.register.adjustment_diagnostics import Adjustment
 from cloudet.register.adjustment_types import AdjustOptions, PhotoObservations
+from cloudet.register.icp import edge_from_icp
 from cloudet.data.markers import MarkerSet, load_markers
 from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import ScanSet, load_scans
@@ -134,9 +135,10 @@ def accepted_edges(edges: EdgeSet | None, params: RegistrationParams, *, exclusi
         ok, why = edge_acceptance(rec, params, exclusions, positions=positions)
         status[p] = (ok, why)
         if ok:
-            r = rec.result
-            info = r.with_shared_sigma(params.icp_shared_sigma_mm) if params.icp_shared_sigma_mm > 0 else None
-            use.append(r.to_edge(rec.source, rec.target, information=info))
+            result = rec.result
+            information = (result.with_shared_sigma(params.icp_shared_sigma_mm)
+                           if params.icp_shared_sigma_mm > 0 else None)
+            use.append(edge_from_icp(rec.source, rec.target, result, information=information))
     return use, status
 
 

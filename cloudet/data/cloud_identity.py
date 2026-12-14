@@ -207,3 +207,12 @@ def legacy_record_matches(record: dict, path: str | Path, *, path_key: str, size
                 and int(record.get("mtime_ns", -1)) == int(st.st_mtime_ns))
     except (OSError, TypeError, ValueError):
         return False
+
+
+def matches_cloud_identity(recorded, current, path) -> bool:
+    """Check a content identity or a scan record that predates content hashing."""
+    if not isinstance(recorded, dict):
+        return False
+    if "cloud" in recorded and "mtime_ns" in recorded:
+        return legacy_record_matches(recorded, path, path_key="cloud", size_key="size")
+    return current is not None and recorded == current

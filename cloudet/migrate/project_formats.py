@@ -2,7 +2,9 @@
 
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
+from typing import Callable
 
 from cloudet.data.exports import export_record
 from cloudet.data.files import project_reader, project_writer, read_bytes
@@ -26,6 +28,7 @@ from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
 from cloudet.migrate.input_backups import convert_input_backups
 from cloudet.migrate.marker_records import migrate_markers_doc
+from cloudet.migrate.overlap_generations import migrate_overlap_generation
 from cloudet.migrate.position_records import migrate_position_records
 from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
@@ -51,6 +54,7 @@ def migrate_project(
     geometry_path: str | Path | None = None,
     dry_run: bool = False,
     operation_history: bool = False,
+    warn: Callable[[str], None] | None = None,
 ) -> list[str]:
     """Convert known project records, returning the files changed or planned."""
     root = Path(project_dir).resolve()
@@ -60,7 +64,7 @@ def migrate_project(
     for kind, path in explicit.items():
         if not path.is_file():
             raise FileNotFoundError(f"Migration input is missing or is not a file: {selected[kind]}")
-    migration = _ProjectMigration(root, dry_run)
+    migration = _ProjectMigration(root, dry_run, warn=warn)
     access = project_reader if dry_run else project_writer
     folders = {root, *(path.parent for path in explicit.values() if not path.is_relative_to(root))}
     with ExitStack() as locks:
@@ -90,14 +94,15 @@ def migrate_project(
 class _ProjectMigration:
     root: Path
     dry_run: bool
+    warn: Callable[[str], None] | None = None
     changed: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     seen: set[Path] = field(default_factory=set)
 
     def convert_related_records(self):
         """Convert record sets after the individual records have been validated."""
-        for operation in (migrate_position_records, migrate_solution_locations,
-                          migrate_previous_adjustment, migrate_check_locations):
+        for operation in (migrate_position_records, migrate_solution_locations, migrate_previous_adjustment,
+                          migrate_check_locations, partial(migrate_overlap_generation, warn=self.warn)):
             try:
                 paths = operation(self.root, dry_run=self.dry_run)
             except (OSError, ValueError, KeyError, TypeError) as error:

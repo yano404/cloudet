@@ -126,6 +126,7 @@ def run_migrate(args) -> int:
             geometry_path=args.geometry,
             dry_run=args.dry_run,
             operation_history=args.operation_history,
+            warn=lambda message: print(f"warning: {message}", file=sys.stderr),
         )
     except MigrationError as e:  # the others were migrated: say both
         changed, errors = e.changed, e.errors

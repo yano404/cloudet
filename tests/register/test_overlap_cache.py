@@ -20,7 +20,7 @@ from cloudet.data.settings import load_settings, save_settings
 from cloudet.core.se3 import apply
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.results import adjust_project
-from cloudet.register.overlap_cache import edge_freshness
+from cloudet.register.overlaps import edge_freshness
 from cloudet.register.overlap_review import OverlapGeometry, shared_overlap_faces
 from cloudet.register.overlaps import compute_edges, load_edges
 from cloudet.data.registration_files import load_transforms, transforms_path
@@ -190,7 +190,7 @@ def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
     moved = tmp_path / "moved"
     shutil.copytree(copy, moved)  # the older records name clouds that are not these: unverifiable, not "changed"
     f = edge_freshness(moved, OVERLAP_SETTINGS)
-    assert f.stale and f.legacy_unverified and sorted(f.stale_scans) == ["a", "b", "c"]
+    assert f.stale and f.cloud_location_unverified and sorted(f.stale_scans) == ["a", "b", "c"]
     calls = []
     real = edges_mod.pair_icp
     monkeypatch.setattr(edges_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
@@ -447,6 +447,18 @@ def test_rebuilds_missing_review_blocks(overlap_copy):
     compute_edges(overlap_copy, OVERLAP_SETTINGS)
 
     assert has_source_blocks(overlap_copy, "a", exact=True)
+
+
+def test_missing_index_needs_no_hash(tmp_path, monkeypatch):
+    project_root = tmp_path
+    save_scans(project_root, ScanSet([Scan("a", "a.ply"), Scan("b", "b.ply")]))
+
+    def refuse_hash(*_args, **_kwargs):
+        pytest.fail("a missing index needs no source identities")
+
+    monkeypatch.setattr(edges_mod, "scan_cloud_identity", refuse_hash)
+
+    assert edge_freshness(project_root).todo == [("a", "b")]
 
 
 def test_source_change_discards_work(overlap_copy):

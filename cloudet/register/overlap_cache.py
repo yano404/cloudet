@@ -18,12 +18,11 @@ from pathlib import Path
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.block_cache import build_blocks, load_blocks
 from cloudet.data.cache_paths import scan_cache_dir
-from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches, prepare_cloud_identity
-from cloudet.data.settings import RegistrationParams
-from cloudet.data.scans import Scan, load_scans, resolve_cloud_path
-from cloudet.register.overlap_files import overlap_generation_ready
+from cloudet.data.cloud_identity import cloud_identity, matches_cloud_identity, prepare_cloud_identity
+from cloudet.data.scans import Scan, resolve_cloud_path
+from cloudet.data.overlap_files import overlap_generation_ready
 
-__all__ = ["EdgeFreshness", "ReusableEdges", "edge_freshness", "reusable_edges", "same_cloud", "scan_cloud_identity"]
+__all__ = ["ReusableEdges", "reusable_edges", "same_cloud", "scan_cloud_identity"]
 
 
 def scan_cloud_identity(root: Path, scan: Scan, *, write_memo: bool = True) -> dict:
@@ -52,11 +51,7 @@ def verify_overlap_cloud(scan, source):
 
 def same_cloud(recorded, fp: dict, root: Path, scan: Scan) -> bool:
     """``recorded`` (an index's or a thinned cloud's fingerprint) is the cloud ``fp`` describes."""
-    if not isinstance(recorded, dict):
-        return False
-    if "cloud" in recorded and "mtime_ns" in recorded:  # written before the identity was by content
-        return legacy_record_matches(recorded, resolve_cloud_path(root, scan), path_key="cloud", size_key="size")
-    return recorded == fp
+    return matches_cloud_identity(recorded, fp, resolve_cloud_path(root, scan))
 
 
 @dataclass
@@ -91,54 +86,6 @@ def reusable_edges(index: dict | None, fps: dict[str, dict], key: dict, root: Pa
             prior, pairs = pairs, {}
     todo = [p for p in itertools.combinations(list(fps), 2) if p not in pairs]
     return ReusableEdges(fresh, pairs, centers, todo, prior, unverified)
-
-
-@dataclass
-class EdgeFreshness:
-    """How the saved ICP edges stand against the clouds and the ICP settings now (read only)."""
-
-    computed: bool  # an edge index exists
-    stale_scans: list[str] = field(default_factory=list)  # enabled scans whose cloud is not the one used
-    params_changed: bool = False  # the ICP settings differ from the ones the edges were computed with
-    legacy_unverified: bool = False  # recorded in the older form, by a path that is not the cloud's now
-    missing_pairs: list[tuple[str, str]] = field(default_factory=list)  # to compute although nothing changed
-    todo: list[tuple[str, str]] = field(default_factory=list)  # every pair compute_edges would compute
-    unverified_generation: bool = False
-
-    @property
-    def stale(self) -> bool:
-        return not self.computed or bool(self.todo)
-
-
-def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -> EdgeFreshness:
-    """Whether :func:`~cloudet.register.overlaps.compute_edges` would compute anything, by its own rule
-    (:func:`reusable_edges`), without writing a cloud identity memo."""
-    # The overlap index uses this cache to locate its saved point files.
-    from cloudet.register.overlaps import edge_key, indexed_edges, overlap_resume_input
-
-    root = Path(root)
-    params = params or RegistrationParams()
-    scans = load_scans(root)
-    if scans is None:
-        return EdgeFreshness(computed=False)
-    published, current = indexed_edges(root, scans)
-    key = edge_key(params)
-    index, saved = overlap_resume_input(root, scans, key, published, current)
-    enabled = scans.enabled()
-    by_id = {s.id: s for s in enabled}
-    fps: dict[str, dict] = {}
-    for s in enabled:
-        try:
-            fps[s.id] = scan_cloud_identity(root, s, write_memo=False)
-        except OSError:  # the cloud is missing: it cannot match
-            fps[s.id] = {"missing": str(resolve_cloud_path(root, s))}
-    r = reusable_edges(index, fps, key, root, by_id, saved.records)
-    params_changed = published is not None and published.get("params") != key
-    stale = [] if index is None or index.get("params") != key else [sid for sid in fps if sid not in r.fresh]
-    recorded = index.get("scans", {}) if index is not None else {}
-    legacy = any(isinstance(recorded.get(sid), dict) and "mtime_ns" in recorded[sid] for sid in stale)
-    missing = [] if r.unverified_generation else [p for p in r.todo if p[0] in r.fresh and p[1] in r.fresh]
-    return EdgeFreshness(published is not None, stale, params_changed, legacy, missing, r.todo, r.unverified_generation)
 
 
 def prepare_review_blocks(root, scans, edges, progress, cancelled):

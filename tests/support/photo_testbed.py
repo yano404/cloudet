@@ -22,7 +22,7 @@ def project_walls(n_side=150, step=2.0):
 def sample_edges(pairs):
     """Provide constrained overlaps for tests that do not run ICP."""
     from cloudet.register.overlaps import EdgeRecord, EdgeSet
-    from cloudet.register.icp import IcpResult
+    from cloudet.data.overlap_files import IcpResult
 
     edges = EdgeSet()
     for (a, b), (blocks, inliers) in pairs.items():

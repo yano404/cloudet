@@ -1,5 +1,7 @@
 """Read and write the numeric results named by an overlap index."""
 
+from collections import Counter
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -7,14 +9,55 @@ from uuid import uuid4
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.plane_uncertainty import psd_pinv
 from cloudet.data.files import content_digest, json_digest, read_bytes, write_atomic
-from cloudet.data.formats import EDGES, store_payload
-from cloudet.data.records import record_inputs
-from cloudet.register.icp import IcpResult
+from cloudet.data.formats import EDGES, store_payload, validate_payload
+from cloudet.data.records import read_record, record_inputs
 
 
 OVERLAP_POINT_INDEX_PREFIX = "grid-"  # Counts use both directions of the overlap.
 RETAINED_OVERLAP_INDEX_PREFIX = "retained-"  # An explicit conversion verified the saved pairs.
+OVERLAP_CONVERSION_SOURCE = "overlap_conversion_source"
+
+
+@dataclass(frozen=True)
+class IcpResult:
+    """One ICP edge.
+
+    ``n_inliers`` correspondences have ``|residual| <= robust_k_mm`` (all of
+    them without a robust kernel); ``rmse_mm`` is their point-to-plane RMS and
+    ``sigma_mm = max(rmse_mm, sensor_sigma_mm)`` the noise used for
+    ``information``. ``n_information`` counts the inliers left after thinning
+    (what ``information`` is built from); ``n_blocks`` is the number of blocks
+    behind a block (``icp_block_mm``) information, 0 without it.
+    ``shape_information`` is the mean per-inlier information for unit noise
+    (``A / N``, about ``information_origin``): the geometry of the overlap,
+    used by :meth:`with_shared_sigma`.
+    """
+
+    transform: np.ndarray
+    information: np.ndarray
+    information_origin: tuple[float, float, float]
+    n_correspondences: int
+    n_inliers: int
+    n_information: int
+    rmse_mm: float
+    sigma_mm: float
+    fitness: float
+    n_blocks: int = 0
+    shape_information: np.ndarray | None = None
+
+    def with_shared_sigma(self, icp_shared_sigma_mm: float) -> np.ndarray:
+        """``information`` plus an overlap-wide error of rms ``icp_shared_sigma_mm``.
+
+        Same term as ``IcpOptions.icp_shared_sigma_mm``, without re-running
+        ICP (for calibrating it). Do not combine with a result that already
+        has it.
+        """
+        if self.shape_information is None:
+            raise ValueError("no shape_information on this result")
+        cov = psd_pinv(self.information) + float(icp_shared_sigma_mm) ** 2 * psd_pinv(self.shape_information)
+        return psd_pinv(cov)
 
 
 def overlap_generation_ready(index):
@@ -27,8 +70,7 @@ def overlap_attachment_name(source: str, target: str) -> str:
     return f"pair-{json_digest([source, target])}.npz"
 
 
-def previous_overlap_attachment_name(source, target):
-    """Locate the attachment of an older index where the name is unambiguous."""
+def _previous_attachment_name(source, target):
     return f"{source}__{target}.npz"
 
 
@@ -75,6 +117,53 @@ def read_overlap_result(path: Path, expected_digest=None) -> IcpResult:
             n_blocks=nb,
             shape_information=shape,
         )
+
+
+def read_overlap_index(path, *, contents=None):
+    """Read the pairs and the file digests in one index document."""
+    record = read_record(path, EDGES, contents=contents)
+    doc = validate_payload(path, EDGES, record["body"], units=record["units"], version=record["version"])
+    return doc, overlap_attachment_versions(record)
+
+
+def overlap_attachment_versions(document):
+    """Return the recorded versions of the pair files, excluding other provenance."""
+    return {entry["path"]: entry["digest"] for entry in document["inputs"] if entry["path"].endswith(".npz")}
+
+
+def previous_overlap_name_counts(pairs):
+    """Count old attachment names to reject pairs with indistinguishable file names."""
+    return Counter(_previous_attachment_name(row["source"], row["target"]).casefold()
+                   for row in pairs if row["status"] == "ok")
+
+
+def read_indexed_overlap(root, folder, row, older_name_counts, attachments):
+    """Read one positive pair and verify that its attachment agrees with the index."""
+    path, digest = _indexed_result_file(root, folder, row["source"], row["target"], older_name_counts, attachments)
+    if not path.resolve().is_relative_to(folder.resolve()):
+        raise ValueError("the overlap result points outside its folder")
+    result = read_overlap_result(path, digest)
+    if not _matches_index_row(result, row):
+        raise ValueError("the cached result differs from its index")
+    return result, path
+
+
+def _indexed_result_file(root, folder, source, target, older_name_counts, attachments):
+    canonical = folder / overlap_attachment_name(source, target)
+    old = folder / _previous_attachment_name(source, target)
+    canonical_digest = attachments.get(canonical.relative_to(root).as_posix())
+    if canonical_digest:
+        return canonical, canonical_digest
+    old_digest = attachments.get(old.relative_to(root).as_posix())
+    if older_name_counts[old.name.casefold()] == 1 and (not attachments or old_digest):
+        return old, old_digest
+    raise ValueError("the indexed overlap has no uniquely bound result")
+
+
+def _matches_index_row(result, row):
+    fields = {"n_inliers": result.n_inliers, "n_blocks": result.n_blocks,
+              "rmse_mm": round(result.rmse_mm, 6), "fitness": round(result.fitness, 6)}
+    return all(key not in row or abs(row[key] - value) <= 1e-6 for key, value in fields.items())
 
 
 def write_overlap_index(root: Path, folder: Path, edges, fps: dict, key: dict, *, inputs=()) -> None:
