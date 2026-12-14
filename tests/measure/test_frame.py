@@ -8,9 +8,11 @@ from cloudet.measure.frame import (
     aligned_axis_line,
     aligned_origin_point,
     aligned_plane,
+    axes_from_z,
     rotation_mapping_to_z,
     transform_record,
 )
+from cloudet.measure.differential import Differential, vector_dot
 from cloudet.measure.geometry import Line
 from cloudet.core.plane import Plane
 
@@ -27,6 +29,19 @@ def test_rotation_x_axis_to_z():
 def test_rotation_already_z_is_identity():
     r = rotation_mapping_to_z([0.0, 0.0, 4.0])
     assert np.allclose(r, np.eye(3))
+
+
+def test_nearly_vertical_axis_rotates_to_z():
+    direction = np.array([1e-6, 0.0, 1.0])
+    direction /= np.linalg.norm(direction)
+    assert rotation_mapping_to_z(direction) @ direction == pytest.approx([0, 0, 1], abs=1e-12)
+
+
+def test_vertical_axis_transmits_tilt():
+    direction = Differential(np.array([0., 0., 1.]), np.array([[1.], [0.], [0.]]))
+    _, _, z_axis = axes_from_z(direction)
+    point = Differential.constant(np.array([1000., 0., 30.]), 1)
+    assert vector_dot(z_axis, point).jacobian * 1e-4 == pytest.approx([0.1])
 
 
 def test_rotation_antiparallel_z():

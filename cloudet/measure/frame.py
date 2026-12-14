@@ -16,6 +16,7 @@ import numpy as np
 
 from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.se3 import make_transform
+from cloudet.measure.differential import Differential, vector_dot, vector_length
 from cloudet.measure.geometry import Line
 from cloudet.core.plane import Plane
 
@@ -32,6 +33,7 @@ __all__ = [
     "aligned_axis_line",
     "aligned_origin_point",
     "aligned_plane",
+    "axes_from_z",
     "is_aligned_axis_id",
     "is_aligned_id",
     "is_aligned_origin_id",
@@ -130,37 +132,29 @@ _YAW_XY = {
 }
 
 
-def _skew(v: np.ndarray) -> np.ndarray:
-    x, y, z = (float(v[0]), float(v[1]), float(v[2]))
-    return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]], dtype=np.float64)
+def axes_from_z(direction: Differential):
+    """Return the shortest-rotation frame's survey axes and their derivatives."""
+    width = direction.jacobian.shape[-1]
+    x_axis, y_axis, z_axis = tuple(Differential.constant(axis, width) for axis in np.eye(3))
+    cosine = vector_dot(z_axis, direction)
+    if cosine.value < -1.0 + _ALIGN_EPS:
+        # At the antipode, retain the convention of a half turn about a perpendicular.
+        perpendicular = x_axis - direction * vector_dot(x_axis, direction)
+        perpendicular = perpendicular / vector_length(perpendicular)
+        return tuple(2 * perpendicular * vector_dot(perpendicular, axis) - axis
+                     for axis in (x_axis, y_axis, z_axis))
+    correction = (direction + z_axis) / (1.0 + cosine)
+    return (x_axis - correction * vector_dot(x_axis, direction),
+            y_axis - correction * vector_dot(y_axis, direction), direction)
 
 
 def rotation_mapping_to_z(direction: np.ndarray) -> np.ndarray:
-    """Return the 3×3 rotation that maps ``direction`` onto ``(0, 0, 1)``.
-
-    Uses the smallest rotation (Rodrigues). If the direction is already +Z,
-    this is identity. If it is antiparallel, a 180° rotation about a stable
-    perpendicular is used.
-    """
-    a = np.asarray(direction, dtype=np.float64).reshape(3)
-    n = float(np.linalg.norm(a))
-    if not np.isfinite(n) or n == 0.0:
+    """Return the 3×3 rotation that maps the selected axis onto +Z."""
+    vector = np.asarray(direction, dtype=np.float64).reshape(3)
+    length = float(np.linalg.norm(vector))
+    if not np.isfinite(length) or length == 0.0:
         raise DegenerateGeometry("axis direction must be finite and non-zero")
-    a = a / n
-    z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-    c = float(a @ z)
-    if c > 1.0 - _ALIGN_EPS:
-        return np.eye(3, dtype=np.float64)
-    if c < -1.0 + _ALIGN_EPS:
-        perp = np.array([1.0, 0.0, 0.0], dtype=np.float64)
-        if abs(float(a @ perp)) > 0.9:
-            perp = np.array([0.0, 1.0, 0.0], dtype=np.float64)
-        perp = perp - (perp @ a) * a
-        perp = perp / float(np.linalg.norm(perp))
-        return 2.0 * np.outer(perp, perp) - np.eye(3, dtype=np.float64)
-    v = np.cross(a, z)
-    vx = _skew(v)
-    return np.eye(3, dtype=np.float64) + vx + (vx @ vx) * ((1.0 - c) / float(v @ v))
+    return np.stack([axis.value for axis in axes_from_z(Differential.constant(vector / length, 0))])
 
 
 def rotation_yaw_about_z(direction_view: np.ndarray, yaw_to: str) -> np.ndarray:

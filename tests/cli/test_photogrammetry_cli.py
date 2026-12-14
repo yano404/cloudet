@@ -118,6 +118,47 @@ def test_report_does_not_edit_registration(tmp_path, capsys):
     capsys.readouterr()
 
 
+def test_report_uses_saved_sticker_sigma(photo_match, tmp_path):
+    from cloudet.cli import main
+
+    root, _, _ = photo_match
+    command = ["register", str(root), "--no-edges", "--sticker-sigma-normal"]
+    assert main([*command, "0.07", "--adjust-only"]) == 0
+    out = tmp_path / "report.txt"
+    assert main([*command, "0.70", "--report", str(out)]) == 0
+    report = read_project_json(out.with_suffix(".json"))
+    normal = report["classes"]["markers:sticker:normal"]
+    assert normal["sigma_est_mm"] == pytest.approx(0.07 / normal["weight_scale"] ** 0.5)
+
+
+def test_sticker_report_projects_in_reference_axes():
+    import numpy as np
+
+    from cloudet.core.se3 import make_transform, so3_exp
+    from cloudet.data.markers import MarkerSet, Observation
+    from cloudet.data.scans import Scan, ScanSet
+    from cloudet.register.report import _sticker_only_pairs
+
+    rotation = so3_exp([0., np.pi / 2, 0.])
+    scans = ScanSet([Scan("a", "a.ply"), Scan("b", "b.ply")])
+    normal = np.array([0., 0., 1.])
+    points = np.array([[0., 0., 0.], [100., 0., 0.], [0., 100., 0.], [100., 100., 0.]])
+    observations = []
+    seen = {}
+    for index, point in enumerate(points):
+        name = f"S{index}"
+        observations.extend([
+            Observation("a", name, tuple(point), kind="sticker", normal=tuple(normal),
+                        sigma_n_mm=0.1, sigma_t_mm=0.1),
+            Observation("b", name, tuple(rotation.T @ point), kind="sticker", normal=tuple(rotation.T @ normal),
+                        sigma_n_mm=0.1, sigma_t_mm=0.1),
+        ])
+        seen[name] = {"a", "b"}
+    reference = {"transforms": {"a": np.eye(4), "b": make_transform(rotation, [0, 0, 0.1])}}
+    pair, = _sticker_only_pairs(reference, scans, MarkerSet(observations), None, seen, seen)
+    assert (pair["normal_rms_um"], pair["tangent_rms_um"]) == pytest.approx((100, 0), abs=1e-6)
+
+
 def test_report_protects_unrelated_companion(tmp_path, capsys):
     """Registration report preserves both outputs when its companion is unrelated."""
     from cloudet.cli import main

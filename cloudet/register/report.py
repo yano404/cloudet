@@ -101,7 +101,7 @@ def _not_exported(root: Path, scans) -> list[dict]:
 
 def registration_report(root: str | Path, params=None, *, previous: dict | None = None) -> dict:
     """The report (JSON-able) of the project's saved registration."""
-    from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, with_sticker_sigmas
+    from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, in_use, with_sticker_sigmas
     from cloudet.register.overlaps import load_edges
 
     root = Path(root)
@@ -117,18 +117,20 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
         snapshot = None
     if snapshot is not None and snapshot.matches(doc):
         doc = with_centre_sigmas(doc, centre_sigmas(snapshot))
-    params = params or load_settings(root).registration
+    params, _ = in_use(root, params or load_settings(root).registration)
     markers = load_markers(root) or MarkerSet()
     edges = load_edges(root, scans)
     ce_doc = load_registration(root, "cones_edges")
     rep: dict = {"transforms_created": doc.get("created"), "params": doc.get("params"),
                  "not_exported": _not_exported(root, scans)}
 
-    sigma0 = {"markers:sticker:normal": params.sticker_sigma_normal_mm, "markers:sticker:tangent": params.sticker_sigma_tangent_mm}
+    stored = doc.get("params") or {}
+    sticker_sigmas = {f"markers:sticker:{direction}": stored[f"sticker_sigma_{direction}_mm"]
+                      for direction in ("normal", "tangent") if stored.get(f"sticker_sigma_{direction}_mm") is not None}
     rep["classes"] = {k: {"count": c["count"], "variance_factor": c["variance_factor"],
                           "sigma_factor": float(np.sqrt(c["variance_factor"])) if c["variance_factor"] == c["variance_factor"] else None,
                           "weight_scale": c["weight_scale"],
-                          **({"sigma_est_mm": sigma0[k] / np.sqrt(c["weight_scale"])} if k in sigma0 else {})}
+                          **({"sigma_est_mm": sticker_sigmas[k] / np.sqrt(c["weight_scale"])} if k in sticker_sigmas else {})}
                       for k, c in doc["classes"].items()}
     rep["scans"] = {s: {"t_std_max_um": d["translation_std_max_mm"] * 1e3, "r_std_max_urad": d["rotation_std_max_urad"],
                         "hops": d["hops"]} for s, d in doc["scans"].items()}
@@ -227,16 +229,23 @@ def _sticker_only_pairs(reference, scans, markers, edges, common, seen):
             except ValueError as e:
                 pp.append({"pair": f"{sa}-{sb}", "n_stickers": len(mm), "error": str(e)})
                 continue
-            T_c = np.linalg.inv(T_ce[sa]) @ T_ce[sb]
-            pts = np.array([o.xyz for o in obs if o.scan == sb])
-            nrm = np.array([o.normal for o in obs if o.scan == sb])
-            d = np.array([apply(r.transforms[sb], p) - apply(T_c, p) for p in pts])
-            dn = np.einsum("ij,ij->i", d, nrm)
-            dt = np.linalg.norm(d - dn[:, None] * nrm, axis=1)
-            c = edges.centers.get(sb) if edges and edges.centers else None
-            pp.append({"pair": f"{sa}-{sb}", "n_stickers": len(mm), "at_stickers_mean_um": float(np.linalg.norm(d.mean(axis=0)) * 1e3),
-                       "normal_rms_um": float(np.sqrt(np.mean(dn ** 2)) * 1e3), "tangent_rms_um": float(np.sqrt(np.mean(dt ** 2)) * 1e3),
-                       "at_scan_center_um": None if c is None else float(np.linalg.norm(apply(r.transforms[sb], c) - apply(T_c, c)) * 1e3)})
+            comparison = np.linalg.inv(T_ce[sa]) @ T_ce[sb]
+            points = np.array([o.xyz for o in obs if o.scan == sb])
+            normals = np.array([o.normal for o in obs if o.scan == sb])
+            normals = rotate_vector(comparison, normals.T).T
+            sticker_pose = r.transforms[sb]
+            differences = apply(sticker_pose, points) - apply(comparison, points)
+            normal = np.einsum("ij,ij->i", differences, normals)
+            tangent = np.linalg.norm(differences - normal[:, None] * normals, axis=1)
+            centre = edges.centers.get(sb) if edges and edges.centers else None
+            pp.append({
+                "pair": f"{sa}-{sb}", "n_stickers": len(mm),
+                "at_stickers_mean_um": float(np.linalg.norm(differences.mean(axis=0)) * 1e3),
+                "normal_rms_um": float(np.sqrt(np.mean(normal ** 2)) * 1e3),
+                "tangent_rms_um": float(np.sqrt(np.mean(tangent ** 2)) * 1e3),
+                "at_scan_center_um": None if centre is None else float(
+                    np.linalg.norm(apply(sticker_pose, centre) - apply(comparison, centre)) * 1e3),
+            })
     return pp
 
 
