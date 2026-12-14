@@ -11,7 +11,7 @@ import numpy as np
 from cloudet.data.files import FileVersion, project_reader, project_writer, read_bytes, write_atomic
 from cloudet.data.formats import OBJECTS, load_payload, store_payload
 from cloudet.data.object_face_records import (
-    face_from_record, face_source_records, face_to_record, measured_object_values, split_face_records,
+    face_from_record, face_source_records, face_to_record, measured_object_values, split_face_records, stored_object_faces,
 )
 from cloudet.data.object_faces import Obj
 from cloudet.data.objects import Objects
@@ -55,20 +55,9 @@ def object_catalogue_payload(objs: Objects, regions: dict | None = None) -> dict
     }
 
 
-def _face_records(document):
-    for owner in document.get("objects") or ():
-        yield from owner.get("faces") or ()
-    yield from document.get("unassigned") or ()
-
-
-def _all_face_records(document):
-    yield from _face_records(document)
-    yield from split_face_records(document.get("edits") or ())
-
-
 def _pick_attachments(path: Path):
     document = load_payload(path, OBJECTS)
-    return sorted({path.parent / source["region"]["file"] for face in _all_face_records(document)
+    return sorted({path.parent / source["region"]["file"] for face in stored_object_faces(document)
                    for source in face_source_records(face) if source.get("region")})
 
 

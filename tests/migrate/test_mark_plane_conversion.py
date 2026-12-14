@@ -15,6 +15,7 @@ from cloudet.data.layout import scan_dir
 from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
+from cloudet.data.object_face_records import face_source_records
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.mark_planes.availability import old_mark_work
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
@@ -89,6 +90,22 @@ def test_links_track_supporting_plane(previous_project):
     convert_mark_planes(root)
     marker, = load_payload(markers_path(root), MARKERS)["observations"]
     assert (marker["plane_id"], marker["circle_index"], marker["note"]) == (2, 4, "p2/cir4; kept")
+
+
+def test_conversion_updates_decision_regions(previous_project):
+    root, _ = previous_project
+    path = objects_path(root)
+    document = json.loads(path.read_bytes())
+    face, = document["unassigned"]
+    source = dict(face["sources"][0])
+    face["decisions"] = {"scope": [dict(source)], "scope_photo": [],
+                         "excluded_regions": [{"region": dict(source), "reason": {"reason": "gap"}}]}
+    path.write_text(json.dumps(document))
+    convert_mark_planes(root)
+
+    face, = load_payload(path, OBJECTS)["unassigned"]
+    assert [row["plane_id"] for row in face_source_records(face)] == [2, 2, 2]
+    assert convert_mark_planes(root) == ()
 
 
 @pytest.fixture

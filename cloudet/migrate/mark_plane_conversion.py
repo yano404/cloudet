@@ -17,8 +17,8 @@ from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.marker_types import circle_key, marker_point
 from cloudet.data.sticker_correspondence import StickerPoint, correspond_stickers
 from cloudet.data.markers import markers_path
-from cloudet.data.object_face_records import stored_object_faces
-from cloudet.data.object_storage import objects_path
+from cloudet.data.object_face_records import face_source_records, stored_object_faces
+from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.mark_planes.availability import old_mark_work, previous_mark_folders, require_mark_planes
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX, previous_mark_records
@@ -289,7 +289,7 @@ def _converted_references(root, sources):
     if path.is_file():
         document = load_payload(path, OBJECTS)
         for face in stored_object_faces(document):
-            for source in face.get("sources", ()):
+            for source in face_source_records(face):
                 _move_source(source, ids, names)
         paths[path] = OBJECTS, document
     return paths, unresolved
@@ -372,6 +372,8 @@ def _publish_conversion(root, sources, planes, mapping, archives, report):
         updated, unresolved = _converted_references(root, sources)
         for path, (kind, document) in updated.items():
             store_payload(path, kind, document, root=root)
+        if objects_path(root) in updated:
+            load_objects(root)
         earlier = [entry for entry in report.get("converted", ()) if entry["scan"] not in sources]
         unresolved[:0] = [entry for entry in report.get("unassigned_markers", ()) if entry["scan"] not in sources]
         store_payload(mapping_path, MARK_PLANE_CONVERSION,
