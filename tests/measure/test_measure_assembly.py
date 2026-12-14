@@ -12,7 +12,8 @@ from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.recipe_operations import replay_recipe
-from cloudet.measure.survey_workflow import SURVEY_RECIPE, run_survey, save_survey_recipe
+from cloudet.data.survey.paths import SURVEY_RECIPE
+from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from tests.support.survey_testbed import opposing_faces_project
 
 

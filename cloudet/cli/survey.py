@@ -8,7 +8,7 @@ import numpy as np
 from cloudet.measure.face_covariance import FACE_COMPONENTS, covariance_parts_of_source, face_standard_errors
 from cloudet.measure.measure_export import export_measure, geometry_summary_path
 from cloudet.measure.measure_records import compare_measure_results
-from cloudet.measure.source_comparison import Investigation
+from cloudet.data.survey.investigations import Investigation
 from cloudet.measure.survey_workflow import run_survey
 
 def _print_faces(result):

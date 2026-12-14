@@ -5,7 +5,7 @@ from numbers import Real
 from cloudet.data.record_validation import validate_record_payload
 from cloudet.data.records import RecordFormat
 
-from cloudet.measure.source_comparison import Investigation
+from cloudet.data.survey.investigations import Investigation
 
 
 _INVESTIGATION_CODES = frozenset(reason.value for reason in Investigation)

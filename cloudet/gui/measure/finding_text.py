@@ -1,7 +1,7 @@
 """Describe measured discrepancies using the same terms throughout Measure."""
 
 from cloudet.core.text import counted
-from cloudet.measure.source_comparison import Investigation
+from cloudet.data.survey.investigations import Investigation
 
 
 def scan_difference(scan, reference):

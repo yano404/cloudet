@@ -25,7 +25,7 @@ from cloudet.measure import survey_reads
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.measure_records import load_active_survey, read_measure_result, select_recorded_solution
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.survey_record_format import MEASURE_RESULTS
+from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_workflow import run_survey
 from tests.support.survey_testbed import picked_project

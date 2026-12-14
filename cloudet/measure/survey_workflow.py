@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from copy import deepcopy
 from pathlib import Path
 
+from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.formats import RECIPE, store_payload
@@ -25,7 +26,6 @@ from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
 from cloudet.measure.survey_solution import resolve_survey_solution, result_path
 
-SURVEY_RECIPE = Path("objects", "measure_recipe.json")
 
 
 @dataclass(frozen=True)

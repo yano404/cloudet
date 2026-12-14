@@ -6,7 +6,7 @@ import pytest
 
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.review_sources import review_sources
-from cloudet.measure.source_comparison import Investigation
+from cloudet.data.survey.investigations import Investigation
 from cloudet.measure.survey_workflow import run_survey
 from tests.support.survey_testbed import picked_project
 

@@ -4,8 +4,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cloudet.data.files import project_reader, project_writer, read_bytes
-from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, OBJECTS, RECIPE, encode_payload, validate_payload
+from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, MARK_PLANE, OBJECTS, RECIPE, encode_payload, validate_payload
 from cloudet.data.mark_planes.availability import previous_mark_record_number
+from cloudet.data.mark_planes.paths import parse_name
+from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.markers import migrate_markers_doc
 from cloudet.data.object_storage import object_region_attachments
 from cloudet.data.osfiles import glob_files, list_dir
@@ -13,6 +15,7 @@ from cloudet.data.position_migration import migrate_positions
 from cloudet.data.project_updates import require_committed_update
 from cloudet.data.records import decode_record, write_record
 from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
+from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
 from cloudet.migrate.record_locations import project_records
@@ -104,21 +107,40 @@ class _ProjectMigration:
                 return
             body = source["body"] if changed is None else encode_payload(kind, changed)
             validate_payload(path, kind, body)
+            if kind is MEASURE_RESULTS:
+                validate_survey_record(body, path.stem)
+            attachments = _record_attachments(path, kind, payload)
             if not self.dry_run:
-                self.publish_conversion(path, kind, {**source, "body": body}, payload, backup_current=previous_version is None)
+                self.publish_conversion(
+                    path, kind, {**source, "body": body}, attachments, backup_current=previous_version is None,
+                )
             self.changed.append(str(path))
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.errors.append(f"{path}: {type(error).__name__}: {error}")
 
-    def publish_conversion(self, path, kind, document, payload, *, backup_current):
-        attachments = None
-        if kind is GROUP:
-            attachments = lambda: previous_mark_attachments(path)
-        elif kind is OBJECTS:
-            attachments = lambda: object_region_attachments(path, payload)
+    def publish_conversion(self, path, kind, document, attachments, *, backup_current):
         root = self.root if path.is_relative_to(self.root) else path.parent
         write_record(path, kind, document["body"], root=root, created=document["created"], inputs=document["inputs"],
-                     attachments=attachments, backup_previous=backup_current)
+                     attachments=(lambda: attachments) if attachments else None, backup_previous=backup_current)
+
+
+def _record_attachments(path, kind, payload):
+    if kind is GROUP:
+        files = tuple(previous_mark_attachments(path))
+    elif kind is MARK_PLANE:
+        owner = parse_name(path.name)
+        if owner is None or owner.role != "json":
+            raise ValueError("the plane record does not have a canonical name")
+        plane = read_plane_record(path.parent, owner.plane_id, path, document=payload)
+        files = tuple(attachment for attachment in (plane.ply, plane.indices, *plane.inliers.values()) if attachment)
+    elif kind is OBJECTS:
+        files = tuple(object_region_attachments(path, payload))
+    else:
+        return ()
+    for attachment in files:
+        if not attachment.is_file() or not attachment.resolve().is_relative_to(path.parent):
+            raise ValueError(f"cannot preserve the attachment {attachment.name}")
+    return files
 
 
 def _upgraded_payload(kind, payload):

@@ -62,13 +62,15 @@ class PlaneFiles:
         return {plane_record_name(self.plane_id), *(path.name for path in paths if path is not None)}
 
 
-def read_plane_record(folder: Path, plane_id: int, source: Path | None = None, *, editable=False) -> PlaneFiles:
+def read_plane_record(folder: Path, plane_id: int, source: Path | None = None, *,
+                      editable=False, document: dict | None = None) -> PlaneFiles:
     """Validate the record and the point files, reporting damaged input as unreadable."""
     folder = Path(folder)
     source = Path(source) if source is not None else folder / plane_record_name(plane_id)
     try:
         source_version = FileVersion.from_stat(source.stat())
-        document = load_payload(source, MARK_PLANE)
+        if document is None:
+            document = load_payload(source, MARK_PLANE)
         if document["plane_id"] != plane_id or document.get("files") != FILES_VERSION:
             raise ValueError("invalid plane number or storage generation")
         entries = _geometry_entries(document)

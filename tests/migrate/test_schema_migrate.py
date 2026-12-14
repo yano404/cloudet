@@ -10,8 +10,9 @@ import pytest
 from cloudet.cli import main
 from cloudet.cli.storage import build_migrate_parser
 from cloudet.core.plane import Plane
+from cloudet.data.files import read_json, write_json_atomic
 from cloudet.data.formats import (
-    EDGES, MARKERS, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES,
+    EDGES, MARKERS, MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES,
     SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS, load_payload, store_payload,
 )
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -22,7 +23,10 @@ from cloudet.data.references import RefObservation, RefPoint, References, load_r
 from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
 from cloudet.data.solution_catalogue import solution_names
 from cloudet.data.solutions import load_solutions
-from tests.support.project_records import read_project_json
+from cloudet.data.survey.result_format import MEASURE_RESULTS
+from cloudet.measure.survey_workflow import run_survey
+from tests.support.project_records import read_project_json, save_plane
+from tests.support.survey_testbed import picked_project
 from cloudet.data.schema import (
     RECIPE_VERSION,
     migrate_recipe,
@@ -305,6 +309,23 @@ def test_can_restore_pick_attachment(project_root):
     assert (restored.parent / "picks" / attachment.name).read_bytes() == attachment.read_bytes()
 
 
+def test_can_restore_plane_attachments(project_root):
+    points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+    record = save_plane(project_root, 0, "Plane", points, np.arange(len(points)), None, None)
+    payload = load_payload(record, MARK_PLANE)
+    record.write_text(json.dumps(payload), encoding="utf-8")
+    original = record.read_bytes()
+
+    assert migrate_project(project_root) == [str(record)]
+    restored_folder = project_root / "restore" / "planes"
+    backup, = (candidate for candidate in record_backup_paths(record, MARK_PLANE) if candidate.is_file())
+    restore_record_backup(backup, restored_folder / record.name)
+
+    assert (restored_folder / record.name).read_bytes() == original
+    for index in ("ply_file", "indices_file"):
+        assert (restored_folder / payload[index]).read_bytes() == (record.parent / payload[index]).read_bytes()
+
+
 def test_rejected_record_is_unchanged(project_root):
     invalid = write_flat(project_root, "settings.json", {"version": 99})
     original = invalid.read_bytes()
@@ -384,3 +405,20 @@ def test_relocation_is_idempotent(project_root, earlier_solution):
     before = snapshot(project_root)
     assert migrate_project(project_root) == []
     assert snapshot(project_root) == before
+
+
+def test_migrates_saved_comparison_text(project_root):
+    picked_project(project_root)
+    run = run_survey(project_root)
+    document = read_json(run.saved)
+    document["version"] = 1
+    values = document["body"]["comparisons"]["front"][0]
+    values.pop("investigation", None)
+    values["advice"] = "tilt not checked (one source)"
+    write_json_atomic(run.saved, document)
+
+    assert str(run.saved) in migrate_project(project_root)
+
+    updated = read_json(run.saved)
+    assert updated["version"] == MEASURE_RESULTS.version
+    assert updated["body"]["comparisons"]["front"][0]["investigation"] == "one_source"

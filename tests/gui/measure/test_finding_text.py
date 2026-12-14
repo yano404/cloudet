@@ -4,7 +4,8 @@ import pytest
 
 from cloudet.gui.measure.finding_text import source_finding
 from cloudet.measure.review_sources import ReviewSource
-from cloudet.measure.source_comparison import Investigation, PhotoPointComparison, SourceComparison
+from cloudet.data.survey.investigations import Investigation
+from cloudet.measure.source_comparison import PhotoPointComparison, SourceComparison
 
 
 @pytest.mark.parametrize(("reason", "scan", "wording"), (

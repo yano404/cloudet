@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import re
 
+from cloudet.data.survey.paths import SURVEY_RESULTS
 from cloudet.data.files import copy_atomic, json_digest, project_writer, write_npy_atomic
 from cloudet.data.object_face_records import source_from_record, source_to_record
 from cloudet.data.object_faces import Source
@@ -66,7 +67,7 @@ def face_acquisition_path(root, solution):
     """Locate the automatic result for an adjustment ID."""
     if not isinstance(solution, str) or ADJUSTMENT_ID.fullmatch(solution) is None:
         raise ValueError(f"invalid adjustment ID {solution!r}")
-    return Path(root) / "objects" / "measure_results" / solution / "face_acquisition.json"
+    return Path(root) / SURVEY_RESULTS / solution / "face_acquisition.json"
 
 
 def cached_face_acquisition_path(root, solution, result_key):

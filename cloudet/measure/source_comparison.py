@@ -1,27 +1,16 @@
 """Compare each observed source to the face it helps estimate."""
 
 from dataclasses import dataclass
-from enum import Enum
 from math import erfc, sqrt
 
 import numpy as np
 from scipy.stats import chi2
 
+from cloudet.data.survey.investigations import Investigation
 from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SIGMA_MM
 from cloudet.measure.face_covariance import RANK_TOLERANCE
 
 SIGNIFICANCE = 0.05  # Flag discrepancies with a two-sided probability below five percent.
-
-
-class Investigation(str, Enum):
-    """Identify what differed or why a comparison was unavailable."""
-
-    PHOTO_POINTS = "photo_points"
-    PHOTO_ASSIGNMENTS = "photo_assignments"
-    REGIONS = "regions"
-    REGISTER = "register"
-    UNAVAILABLE = "comparison_unavailable"
-    ONE_SOURCE = "one_source"
 
 
 @dataclass(frozen=True)

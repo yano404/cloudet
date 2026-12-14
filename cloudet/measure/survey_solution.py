@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
+from cloudet.data.survey.paths import SURVEY_RESULTS
 from cloudet.data.formats import TRANSFORMS
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.records import read_record
@@ -28,7 +29,7 @@ def result_path(project, identity):
     """Locate the measured result named by one adjustment identity."""
     if not isinstance(identity, str) or RESULT_ID.fullmatch(identity) is None:
         raise InvalidMeasurement(f"invalid solution ID {identity!r}")
-    return Path(project) / "objects" / "measure_results" / f"{identity}.json"
+    return Path(project) / SURVEY_RESULTS / f"{identity}.json"
 
 
 def identify_adjustment(project, suffix, registration, reads):

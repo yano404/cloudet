@@ -17,7 +17,7 @@ from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
 from cloudet.measure.survey_reads import SurveyReadSet
-from cloudet.measure.survey_record_format import MEASURE_RESULTS, validate_survey_record
+from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.measure.survey_solution import SurveySolution, identify_adjustment, resolve_survey_solution, result_path
 
 

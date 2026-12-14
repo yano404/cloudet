@@ -19,7 +19,8 @@ from cloudet.measure.editable_recipe import add_operation, available_geometry, r
 from cloudet.measure.measure_export import export_choices, export_measure, measure_requirements
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure import survey_workflow
-from cloudet.measure.survey_workflow import SURVEY_RECIPE, run_survey, save_survey_recipe
+from cloudet.data.survey.paths import SURVEY_RECIPE
+from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from tests.support.survey_testbed import fixed_adjustment, opposing_faces_project, opposing_scans_project
 
 

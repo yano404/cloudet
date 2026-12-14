@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 
 from cloudet.data.object_faces import SourceIdentity
-from cloudet.measure.source_comparison import Investigation, PhotoPointComparison, SourceComparison
+from cloudet.data.survey.investigations import Investigation
+from cloudet.measure.source_comparison import PhotoPointComparison, SourceComparison
 
 
 @dataclass(frozen=True)

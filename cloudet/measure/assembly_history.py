@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from cloudet.data.survey.paths import SURVEY_RESULTS
 from cloudet.data.files import project_reader
 from cloudet.data.osfiles import glob_files
 from cloudet.data.solutions import load_solutions
@@ -59,7 +60,7 @@ def saved_assemblies(project):
     """List results that can be selected without reading all their geometries."""
     with project_reader(project):
         names = assembly_names(project)
-        directory = Path(project) / "objects" / "measure_results"
+        directory = Path(project) / SURVEY_RESULTS
         if not directory.is_dir():
             return ()
         records = [SavedAssembly(path.stem, names.get(path.stem, path.stem))

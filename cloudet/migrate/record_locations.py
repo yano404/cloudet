@@ -3,10 +3,11 @@
 from pathlib import Path
 
 from cloudet.data.formats import (
-    CHECK, EDGES, EXCLUSIONS, EXPORT_PENDING, MANIFEST, MARKERS, MATCHES,
-    OBJECTS, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS,
+    CHECK, EDGES, EXCLUSIONS, EXPORT_PENDING, MANIFEST, MARKERS, MARK_PLANE, MATCHES,
+    OBJECTS, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS,
 )
 from cloudet.data.checks import CHECK_FILENAME
+from cloudet.data.mark_planes.paths import parse_name, planes_dir
 from cloudet.data.markers import markers_path
 from cloudet.data.object_storage import objects_path
 from cloudet.data.osfiles import glob_files
@@ -18,6 +19,8 @@ from cloudet.data.registration_files import edges_dir, registration_dir, transfo
 from cloudet.data.scans import scans_path
 from cloudet.data.solutions import NAMES_FILE, solutions_dir
 from cloudet.data.sticker_export_status import pending_path
+from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
+from cloudet.data.survey.result_format import MEASURE_RESULTS
 
 
 def project_records(root: Path):
@@ -39,14 +42,20 @@ def project_records(root: Path):
         edges_dir(root) / "index.json": EDGES,
         registration / CHECK_FILENAME: CHECK,
         solutions / NAMES_FILE: SOLUTION_NAMES,
+        root / SURVEY_RECIPE: RECIPE,
     }
     for folder, pattern, kind in (
         (registration, "transforms_*.json", TRANSFORMS),
         (registration, "leave_one_out_*.json", CHECK),
         (registration / "checks", "leave_one_out_*.json", CHECK),
         (solutions, "*.json", SOLUTION),
+        (root / SURVEY_RESULTS, "*.json", MEASURE_RESULTS),
     ):
         for path in sorted(glob_files(folder, pattern)):
             if not path.name.endswith(".bak.json"):
                 known.setdefault(path, kind)
+    for path in sorted(glob_files(planes_dir(root), "plane_*.json")):
+        parts = parse_name(path.name)
+        if parts is not None and parts.role == "json":
+            known[path] = MARK_PLANE
     return ((path, kind) for path, kind in known.items() if path.is_file())
