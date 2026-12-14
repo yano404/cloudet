@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from functools import partial
+
 import numpy as np
 import pytest
 from cloudet.surfaces.face_collection import FaceSeed
-from cloudet.register.face_gap import face_gap_project
+from cloudet.data.pose_files import project_pose
+from cloudet.register.face_gap import ReviewPlacement, face_gap_project
 from cloudet.core.surface_sections import moving_median, step_line, thin
 from cloudet.register.face_sections import face_gap_section
 from tests.support.face_gap_testbed import DOWN, NORTH, sample_half_plane, compare_two_scans, sample_plane, write_placed_clouds, scene
@@ -110,7 +113,12 @@ def test_line_step_stays_in_range(scene):
     assert step_line(face, "v", 0.0, -1) == -5.0
 
 
-def test_zoom_shows_each_scans_support(tmp_path, monkeypatch):
+@pytest.fixture
+def project_clouds(tmp_path, monkeypatch):
+    return tmp_path, partial(write_placed_clouds, tmp_path, monkeypatch)
+
+
+def test_zoom_shows_each_scans_support(project_clouds):
     """The zoomed view and the sections draw a scan's pick (the points its plane was fitted to), and a
     scan without a pick its band points; the legend says which.
 
@@ -119,11 +127,12 @@ def test_zoom_shows_each_scans_support(tmp_path, monkeypatch):
     from cloudet.register.face_plot import legend_entries
     from cloudet.register.face_sections import shown_points
 
+    root, write_clouds = project_clouds
     rng = np.random.default_rng(46)
     S = sample_half_plane(rng, 200_000, 50.0)
-    write_placed_clouds(tmp_path, monkeypatch, {"ref": S, "wide": sample_plane(rng, 200_000, z=0.1),
-                                          "far": sample_plane(rng, 40_000, z=0.2)})  # sparse: too few points for its own pick
-    face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["wide", "far"])
+    write_clouds({"ref": S, "wide": sample_plane(rng, 200_000, z=0.1),
+                  "far": sample_plane(rng, 40_000, z=0.2)})  # sparse: too few points for its own pick
+    face, gaps, info = face_gap_project(root, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["wide", "far"])
     ref, wide, far = gaps["ref"], gaps["wide"], gaps["far"]
     assert shown_points(ref) == (ref.uvh, "pick") or shown_points(ref)[1] == "pick"
     assert len(ref.uvh) == face.n_points and shown_points(wide)[1] == "pick"
@@ -131,3 +140,21 @@ def test_zoom_shows_each_scans_support(tmp_path, monkeypatch):
     rows, _ = legend_entries(face, gaps.values())
     detail = {entry.key: entry.detail for entry in rows}
     assert "its own pick of the face" in detail["ref"] and "passing the local plane test" in detail["far"]
+
+
+def test_relative_placement_omits_pose_sigma(project_clouds, scene):
+    """A placement without covariance still compares the measured differences."""
+    reference, clouds, _face = scene
+    root, write_clouds = project_clouds
+    write_clouds({"S": reference, "par": clouds["par"]})
+    pose = project_pose(root)
+    seed = FaceSeed("S", [0, 0, 0], DOWN, NORTH)
+    _face, joint, _info = face_gap_project(root, seed, ["par"])
+    placement = ReviewPlacement(pose.transforms, None)
+    _face, relative, _info = face_gap_project(root, seed, ["par"], placement=placement)
+
+    assert joint["par"].summary["sigma_um"] > 0
+    assert "sigma_um" not in relative["par"].summary
+    assert "times_sigma" not in relative["par"].summary
+    assert relative["par"].summary["median_um"] == joint["par"].summary["median_um"]
+    np.testing.assert_array_equal(relative["par"].d, joint["par"].d)

@@ -112,7 +112,7 @@ def test_pair_uses_icp_placement(qtbot, adjusted, qapp, monkeypatch):
     from cloudet.data.pose_files import read_pose_snapshot
 
     def spy(*args, placement, **kwargs):
-        seen[len(seen)] = placement.snapshot.pose.transforms if placement.transforms is None else placement.transforms
+        seen[len(seen)] = placement.transforms
         raise ValueError("stop here")
     monkeypatch.setattr(face_gap, "face_gap_project", spy)
     T = w.project_state.view.transforms

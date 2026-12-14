@@ -9,7 +9,8 @@ from time import perf_counter
 
 import numpy as np
 
-from cloudet.data.pose_files import PoseSnapshot, project_pose
+from cloudet.core.pose_uncertainty import PoseCovariance
+from cloudet.data.pose_files import project_pose
 from cloudet.data.settings import load_settings
 from cloudet.surfaces.constants import GAP_MAX_CUBE_MM as MAX_CUBE_MM
 from cloudet.surfaces.face_collection import FaceSeed, RegionOptions, WORKERS, collect_face_regions, time_call
@@ -31,8 +32,8 @@ class FaceGapOptions:
 class ReviewPlacement:
     """Keep the pose covariance tied to the placements used for the comparison."""
 
-    snapshot: PoseSnapshot
-    transforms: dict | None = None
+    transforms: dict[str, np.ndarray]
+    covariance: PoseCovariance | None
 
 
 def face_gap_project(root: str | Path, seed: FaceSeed, scans, *, options: FaceGapOptions = FaceGapOptions(),
@@ -58,10 +59,10 @@ def face_gap_project(root: str | Path, seed: FaceSeed, scans, *, options: FaceGa
 def _face_gap_once(root, seed, scans, *, options, cache, previous, placement, progress):
     """Collect points on the face and compare the scans over the common bins."""
     settings = load_settings(root)
-    pose = project_pose(root) if placement is None else placement.snapshot.pose
-    transforms = pose.transforms
-    if placement is not None and placement.transforms:
-        transforms = {**transforms, **placement.transforms}
+    if placement is None:
+        pose = project_pose(root)
+        placement = ReviewPlacement(pose.transforms, pose)
+    transforms = placement.transforms
     if seed.scan not in transforms:
         raise ValueError(f"{seed.scan} is not in the registration")
     detection = settings.detection
@@ -83,7 +84,7 @@ def _face_gap_once(root, seed, scans, *, options, cache, previous, placement, pr
     others = [name for name in scans if name != scan]
     say("comparing the scans on the face ...")
     seen = _face_points(root, scan, others, collection, cache, transforms, options.cube_mm, options.band_mm)
-    new, out = compare_scans(new, seen, pose=pose, face_gap_surface_sigma_mm=values.face_gap_surface_sigma_mm,
+    new, out = compare_scans(new, seen, pose=placement.covariance, face_gap_surface_sigma_mm=values.face_gap_surface_sigma_mm,
                              face_gap_block_mm=values.face_gap_block_mm)
     out = _reported_gaps(new, out, scan, scans, others, skipped, screen)
     return new, out, {"crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),

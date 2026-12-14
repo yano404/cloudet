@@ -106,7 +106,8 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
         band_mm=band_mm, same_face=(values.same_plane_mm, values.same_plane_deg),
     )
     options = FaceGapOptions(regions=regions, compute_backend=compute_backend)
-    placed = ReviewPlacement(snapshot, transforms if placement == "alone" else None)
+    placed = (ReviewPlacement(transforms, None) if placement == "alone" else
+              ReviewPlacement(snapshot.pose.transforms, snapshot.pose))
     face, gaps, _info = face_gap_project(root, FaceSeed(look.target, x, -n, up), [look.source],
                                         cache=cache, progress=progress, options=options, placement=placed)
     return face, gaps, lambda u, v: face.to_world(u, v)
