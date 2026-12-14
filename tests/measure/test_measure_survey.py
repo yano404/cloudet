@@ -30,6 +30,7 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_workflow import run_survey
+from cloudet.migrate.project_formats import migrate_project
 from tests.support.survey_testbed import picked_project
 
 
@@ -127,20 +128,22 @@ def test_empty_object_keeps_fit_current(tmp_path, has_values):
     """An empty object keeps the saved fit current."""
     from cloudet.surfaces.catalogue_edits import edit_objects
 
-    picked_project(tmp_path)
-    saved = run_survey(tmp_path).saved
+    project = tmp_path
+    picked_project(project)
+    saved = run_survey(project).saved
     if not has_values:
         document = json.loads(saved.read_bytes())
         for entry in document["inputs"]:
             if entry["path"] == "objects/objects.json":
                 entry.pop("values")
         saved.write_text(json.dumps(document))
+        migrate_project(project)
     before = saved.read_bytes()
 
-    edit_objects(tmp_path, "new object", "housing", "Housing")
-    edit_objects(tmp_path, "new object", "frame", "Frame")
+    edit_objects(project, "new object", "housing", "Housing")
+    edit_objects(project, "new object", "frame", "Frame")
 
-    assert load_active_survey(tmp_path).is_current
+    assert load_active_survey(project).is_current
     assert saved.read_bytes() == before
 
 

@@ -10,7 +10,8 @@ from cloudet.data.files import content_digest, project_writer
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.input_versions import measurement_version_changes
-from cloudet.data.records import conversion_backup_path, previous_record_path
+from cloudet.data.records import conversion_backup_path, previous_record_path, read_record
+from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.recipe_files import load_recipe
@@ -29,11 +30,12 @@ def test_requires_current_operands(former_recipe):
         check_recipe(former_recipe)
 
 
-def test_saved_measurement_keeps_input(project_root, former_recipe):
+def test_saved_measurement_keeps_input(project_root, former_recipe, measurement_record):
     path = project_root / "design.json"
     path.write_text(json.dumps(former_recipe), encoding="utf-8")
-    provenance = [{"path": path.name, "digest": content_digest(path.read_bytes())}]
+    measured = measurement_record([{"path": path.name, "digest": content_digest(path.read_bytes())}])
     migrate_project(project_root, recipe_path=path)
+    provenance = read_record(measured, MEASURE_RESULTS)["inputs"]
 
     assert check_recipe(load_recipe(path)).constructions[0].values["plane"] == "base"
     assert not measurement_version_changes(project_root, provenance)
@@ -65,15 +67,15 @@ def test_keeps_both_restoration_copies(project_root, former_recipe):
     assert migrate_project(project_root) == []
 
 
-def test_upgrades_portable_face_operands(project_root, former_recipe):
+def test_upgrades_portable_face_operands(project_root, former_recipe, measurement_record):
     path = project_root.parent / "design.json"
     former_recipe["version"] = 2
     former_recipe["faces"]["base"] = {"object": "Frame", "face": "Upper"}
     write_export(path, FACE_RECIPE_EXPORT, former_recipe, project=project_root)
     original = path.read_bytes()
-    provenance = [{"path": "../design.json", "digest": content_digest(original)}]
+    measured = measurement_record([{"path": "../design.json", "digest": content_digest(original)}])
 
-    assert migrate_project(project_root, recipe_path=path, dry_run=True) == [str(path)]
+    assert set(migrate_project(project_root, recipe_path=path, dry_run=True)) == {str(path), str(measured)}
     assert path.read_bytes() == original
     migrate_project(project_root, recipe_path=path)
 
@@ -83,7 +85,7 @@ def test_upgrades_portable_face_operands(project_root, former_recipe):
     assert document["created"] == before["created"]
     assert conversion_backup_path(path, original).read_bytes() == original
     assert load_recipe(path)["construct"][0]["plane"] == "base"
-    assert not measurement_version_changes(project_root, provenance)
+    assert not measurement_version_changes(project_root, read_record(measured, MEASURE_RESULTS)["inputs"])
     assert migrate_project(project_root, recipe_path=path) == []
 
 

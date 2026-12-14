@@ -1,37 +1,13 @@
 """Move verified observation versions into the records of saved adjustments."""
 
-from pathlib import Path
-
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version
 from cloudet.data.files import content_digest, read_bytes
-from cloudet.data.formats import EDGES, SOLUTION, TRANSFORMS
+from cloudet.data.formats import EDGES, TRANSFORMS
 from cloudet.data.input_versions import is_observation_input, observation_version_changes
 from cloudet.data.overlap_files import OVERLAP_CONVERSION_SOURCE
-from cloudet.data.project_updates import project_update
 from cloudet.data.records import original_record_digest, record_backup_paths
 from cloudet.data.registration_files import edges_dir
-from cloudet.migrate.record_conversion import decode_conversion_record, load_conversion_payload, publish_conversion
-from cloudet.migrate.record_locations import project_records
-
-
-def migrate_observation_versions(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
-    """Retain all verified observation versions together with the saved results."""
-    changes = []
-    for path, kind in project_records(root):
-        if kind not in (TRANSFORMS, SOLUTION):
-            continue
-        if path.resolve() != path:
-            raise ValueError(f"{path.name}: the saved solution points outside its record location")
-        document, version = decode_conversion_record(kind, read_bytes(path), path)
-        updated = migrate_observation_document(root, document, kind)
-        if updated is not None:
-            changes.append((path, kind, updated, version))
-    targets = tuple(path for path, _, _, _ in changes)
-    if not dry_run and targets:
-        with project_update(root, targets):
-            for path, kind, document, version in changes:
-                publish_conversion(path, kind, document, version)
-    return targets
+from cloudet.migrate.record_conversion import load_conversion_payload
 
 
 def migrate_observation_document(root, document, kind):

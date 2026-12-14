@@ -8,10 +8,11 @@ from cloudet.data.calculation_values import calculation_payload_version
 from cloudet.data.files import content_digest
 from cloudet.data.formats import SETTINGS, TRANSFORMS
 from cloudet.data.input_versions import input_versions, measurement_version_changes, record_input_fingerprint
-from cloudet.data.records import UnsupportedRecord
+from cloudet.data.records import UnsupportedRecord, read_record
 from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
 from cloudet.data.settings import load_settings, save_settings_changes
 from cloudet.data.solutions import SavedSolution, check_solution
+from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.adjustment_inputs import in_use
 from tests.support.project_records import write_project_record
@@ -39,7 +40,7 @@ def test_requires_explicit_conversion(project_root):
 
 
 @pytest.fixture
-def former_inputs(project_root):
+def former_inputs(project_root, measurement_record):
     path = project_root / "settings.json"
     payload = {"version": 1, "units": "mm", "registration": {"block_mm": 120.},
                "detection": {"compute_backend": "cupy"}, "rules": {"same_plane_mm": 4.}}
@@ -48,12 +49,12 @@ def former_inputs(project_root):
     inputs = input_versions(project_root)
     assert inputs["settings"]["sha256"] == record_input_fingerprint(source, "settings")
     run = SavedSolution("s0001", "2026-01-01", inputs)
-    provenance = [{
+    measured = measurement_record([{
         "path": "settings.json", "digest": content_digest(source), "face_acquisition": True,
         "values": calculation_payload_version("settings.json", payload, measurement=True, acquisition=True),
-    }]
+    }])
     migrate_project(project_root)
-    return run, provenance
+    return run, read_record(measured, MEASURE_RESULTS)["inputs"]
 
 
 def test_solution_compares_converted_values(project_root, former_inputs):

@@ -11,16 +11,13 @@ from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
-from cloudet.data.exports import EXPORT_CONVERSION_SOURCE, export_record, export_record_format
 from cloudet.data.files import content_digest, json_bytes, read_bytes
-from cloudet.data.formats import MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, SETTINGS, load_payload
-from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, is_saved_plane_record
+from cloudet.data.formats import MATCHES, PHOTOGRAMMETRY, SETTINGS
 from cloudet.data.osfiles import glob_files
 from cloudet.data.device_positions import same_converted_position_input
-from cloudet.data.record_backups import backup_contents
-from cloudet.data.records import UnsupportedRecord, original_record_digest, record_backup_paths, record_inputs
+from cloudet.data.record_backups import archived_input_contents, converted_input_pairs
+from cloudet.data.records import record_backup_paths, record_inputs
 from cloudet.data.registration_files import load_registration
-from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 
 
 # input -> the file (or folder) it is read from
@@ -132,33 +129,11 @@ def is_observation_input(relative: str) -> bool:
 
 
 
-def _saved_input_with_digest(backups, expected, kind):
-    for path in backups:
-        try:
-            previous = read_bytes(path)
-        except FileNotFoundError:
-            continue
-        if content_digest(previous) == expected:
-            return backup_contents(path, kind, original=previous)
-    return None
-
-
-def _same_saved_input(root, relative, data, expected, kind, *, measurement=False):
+def _same_saved_input(root, relative, data, expected, kind):
     backups = record_backup_paths(Path(root) / relative)
-    previous = _saved_input_with_digest(backups, expected, kind)
-    return previous is not None and (calculation_input_version(root, relative, data, measurement=measurement)
-                                     == calculation_input_version(root, relative, previous, measurement=measurement))
-
-
-def _converted_backup_pairs(path, kind):
-    for backup in record_backup_paths(path):
-        try:
-            original = read_bytes(backup)
-        except FileNotFoundError:
-            continue
-        converted = backup_contents(backup, kind, original=original)
-        if converted != original:
-            yield original, converted
+    previous = archived_input_contents(backups, kind, expected)
+    return previous is not None and (calculation_input_version(root, relative, data)
+                                     == calculation_input_version(root, relative, previous))
 
 
 def same_converted_solution_settings(root, expected, current):
@@ -167,28 +142,15 @@ def same_converted_solution_settings(root, expected, current):
     try:
         return any(record_input_fingerprint(original, "settings") == expected
                    and record_input_fingerprint(converted, "settings") == current
-                   for original, converted in _converted_backup_pairs(path, SETTINGS))
+                   for original, converted in converted_input_pairs(path, SETTINGS))
     except (OSError, ValueError, KeyError):
         return False
-
-
-def _same_converted_measurement_settings(root, entry, data, acquisition):
-    if data is None:
-        return False
-    relative = INPUTS["settings"]
-    path = Path(root) / relative
-    options = {"measurement": True, "acquisition": acquisition}
-    for original, converted in _converted_backup_pairs(path, SETTINGS):
-        if content_digest(original) == entry["digest"]:
-            return (calculation_input_version(root, relative, data, **options) ==
-                    calculation_input_version(root, relative, converted, **options))
-    return False
 
 
 def _matches_legacy_version(root, relative, data, expected):
     path = Path(root) / relative
     _, *backups = record_backup_paths(path)
-    previous = _saved_input_with_digest(backups, expected, MATCHES)
+    previous = archived_input_contents(backups, MATCHES, expected)
     if previous is None:
         return False
     if calculation_input_version(root, relative, data) == calculation_input_version(root, relative, previous):
@@ -250,14 +212,18 @@ def measurement_provenance(root, records):
     for version in versions:
         relative = version["path"]
         data = records[Path(abspath(root / relative))]
-        acquisition = acquired and relative in (INPUTS["markers"], INPUTS["settings"])
-        signature = calculation_input_version(root, relative, data, measurement=True,
-                                              byte_digest=version["digest"], acquisition=acquisition)
+        if acquired and relative in (INPUTS["markers"], INPUTS["settings"]):
+            version["face_acquisition"] = True
+        signature = measurement_input_version(root, version, data, byte_digest=version["digest"])
         if signature is not None:
             version["values"] = signature
-        if acquisition:
-            version["face_acquisition"] = True
     return versions
+
+
+def measurement_input_version(root, entry, data, *, byte_digest=None):
+    """Identify the values read for an input of a saved measurement."""
+    return calculation_input_version(root, entry["path"], data, measurement=True, byte_digest=byte_digest,
+                                     acquisition=entry.get("face_acquisition") is True)
 
 
 def measurement_version_changes(root, provenance):
@@ -266,53 +232,8 @@ def measurement_version_changes(root, provenance):
     versions = {path: entry.get("values", entry["digest"] if entry.get("present", True) else None)
                 for path, entry in entries.items()}
 
-    def digest(relative, data, expected):
-        acquisition = entries[relative].get("face_acquisition") is True
-        if isinstance(expected, str) and expected.startswith(VALUE_VERSION):
-            current = calculation_input_version(root, relative, data, measurement=True,
-                                                acquisition=acquisition)
-        else:
-            current = None if data is None else content_digest(data)
-        if current != expected and same_converted_position_input(root, relative, data, expected,
-                                                                 measurement=True, acquisition=acquisition):
-            return expected
-        if current != expected and relative == INPUTS["settings"]:
-            if _same_converted_measurement_settings(root, entries[relative], data, acquisition):
-                return expected
-        if current != expected and _same_converted_geometry(root, relative, data, expected):
-            return expected
-        if current == expected or relative != INPUTS["photo_objects"] or data is None or expected is None:
-            return current
-
-        original_digest = entries[relative]["digest"]
-        if content_digest(data) == original_digest:
-            return expected
-        if _same_saved_input(root, relative, data, original_digest, OBJECTS, measurement=True):
-            return expected
-        return current
-
-    return _version_changes(root, versions, digest)
-
-
-def _same_converted_geometry(root, relative, data, expected):
-    path = Path(root) / relative
-    if data is None or expected is None or path.suffix != ".json":
-        return False
-    if is_saved_plane_record(path):
-        original = original_record_digest(path, MARK_PLANE, data, PLANE_CONVERSION_ORIGIN)
-        return original is not None and expected in (original, VALUE_VERSION + original)
-    if export_record(path, FACE_RECIPE_EXPORT, data) is not None:
-        original = original_record_digest(path, export_record_format(FACE_RECIPE_EXPORT), data, EXPORT_CONVERSION_SOURCE)
-        return original is not None and expected in (original, VALUE_VERSION + original)
-    try:
-        current = load_payload(path, RECIPE, contents=data)
-    except UnsupportedRecord:
-        return False
-    for original, converted in _converted_backup_pairs(path, RECIPE):
-        digest = content_digest(original)
-        if expected in (digest, VALUE_VERSION + digest):
-            return current == load_payload(path, RECIPE, contents=converted)
-    return False
+    return _version_changes(root, versions, lambda relative, data, _expected:
+                            measurement_input_version(root, entries[relative], data))
 
 
 class AdjustmentInputsUnavailable(CalculationRefused):

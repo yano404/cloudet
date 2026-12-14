@@ -9,10 +9,9 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.files import (
-    FileVersion, capture_reads, json_digest, project_reader, project_writer, read_bytes, write_atomic,
+    FileVersion, capture_reads, json_digest, project_reader, project_writer, write_atomic,
 )
-from cloudet.data.formats import OBJECTS, load_payload, store_payload
-from cloudet.data.object_face_records import measured_object_values
+from cloudet.data.formats import OBJECTS, store_payload
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
     CatalogueAction, CatalogueWriteInputs, catalogue_operation_history, is_catalogue_edit, prepare_catalogue_operation,
@@ -27,7 +26,6 @@ from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, O
 from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.osfiles import glob_files
-from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import previous_record_path
 from cloudet.data.survey.point_inputs import placed_point_inputs
 
@@ -118,7 +116,6 @@ def undo_catalogue_action(root, identity):
 
 
 def _store_objects(root, path, document, regions, *, inputs=()):
-    _preserve_equivalent_measurement_input(path, document)
     picks = path.parent / "picks"
     picks.mkdir(parents=True, exist_ok=True)
     for name, region in regions.items():
@@ -151,24 +148,6 @@ def _discard_unused_regions(picks, retained):
             except OSError as error:
                 warnings.warn(f"could not remove unused Pick region: {error}", stacklevel=2)
 
-
-
-def _preserve_equivalent_measurement_input(path, document):
-    # A saved measurement may record the bytes from before a non-measurement edit.
-    try:
-        previous = read_bytes(path)
-    except FileNotFoundError:
-        return
-    previous_values = measured_object_values(load_payload(path, OBJECTS, contents=previous))
-    if previous_values != measured_object_values(document):
-        return
-    backup = previous_record_path(path)
-    try:
-        saved = measured_object_values(load_payload(backup, OBJECTS, contents=backup_contents(backup, OBJECTS)))
-    except FileNotFoundError:
-        saved = None
-    if saved != previous_values:
-        write_atomic(backup, lambda file: file.write(previous), sync=True)
 
 
 def _catalogue_payload(root, path, *, assignment_methods=None, regions=None):
