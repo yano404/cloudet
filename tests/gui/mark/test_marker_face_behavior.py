@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
+from cloudet.gui.mark.plane_map_cache import PlaneMapCache
 from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, save_scans
@@ -310,3 +311,64 @@ def test_display_waits_for_current_edit(face, qtbot):
         release.set()
 
     qtbot.waitUntil(lambda: face.face.displayed_map.uv["vlim_mm"] == pytest.approx(0.85))
+
+
+@pytest.fixture
+def region_count(face, qtbot, monkeypatch):
+    started, finish = Event(), Event()
+    region_request = PlaneMapCache.region_request
+    failures = []
+
+    def request(cache, *args):
+        calculate = region_request(cache, *args)
+
+        def controlled_count():
+            started.set()
+            if not finish.wait(10):
+                raise TimeoutError("the test did not release the region count")
+            if failures:
+                raise RuntimeError(failures[0])
+            return calculate()
+
+        return controlled_count
+
+    face.stickers.save_all_scans()
+    monkeypatch.setattr(PlaneMapCache, "region_request", request)
+    try:
+        select_region(qtbot, face, STICKERS[0])
+        qtbot.waitUntil(started.is_set)
+        yield finish, failures
+    finally:
+        finish.set()
+
+
+def test_queued_fit_keeps_workspace(face, region_count):
+    window = face.window()
+    face.face.fit_region_btn.click()
+    window.toolbar.commands["register"].trigger()
+    assert window.workspace == "mark"
+    assert "region fit" in window.status_message(workspace="mark")
+
+
+def test_count_allows_switch(face, region_count):
+    window = face.window()
+    window.toolbar.commands["register"].trigger()
+    assert window.workspace == "register"
+
+
+@pytest.mark.parametrize("failure", [False, True], ids=["completed", "failed"])
+def test_finished_fit_allows_switch(face, qtbot, region_count, failure, ui_errors):
+    finish, failures = region_count
+    window = face.window()
+    if failure:
+        failures.append("could not count points")
+    face.face.fit_region_btn.click()
+    finish.set()
+    if failure:
+        qtbot.waitUntil(lambda: "could not count points" in window.status_message(workspace="mark"))
+        ui_errors.expect("face region", RuntimeError)
+    else:
+        qtbot.waitUntil(lambda: bool(marker_circles(face)))
+        face.stickers.save_all_scans()
+    window.toolbar.commands["register"].trigger()
+    assert window.workspace == "register"

@@ -300,6 +300,9 @@ class MarkPage(QWidget):
 
     def confirm_leave(self) -> bool:
         """Apply the user's decision when leaving the Mark workspace."""
+        if self.face.region_fit_pending:
+            self.window().status("Wait for the region fit before switching workspaces.", workspace="mark")
+            return False
         complete = self._prepare_save("leaving")
         if complete is None:
             return False

@@ -62,7 +62,7 @@ def test_tools_surround_scan(mark_window):
     page = mark_window.mark_page
     dock = page.stickers.dock
     table = page.stickers.table
-    assert dock.windowTitle() == "Markers of this scan"
+    assert dock.windowTitle() == "Markers"
     assert mark_window.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
     assert mark_window.dockWidgetArea(page.face.dock) == Qt.RightDockWidgetArea
     assert headers(table) == list(MARKER_COLUMNS)
@@ -196,10 +196,10 @@ def test_view_menu_restores_markers(mark_window):
     window = mark_window
     assert [action.text() for action in window.view_controls.menu.actions()
             if action.isEnabled() and not action.isSeparator()] == [
-        "Hide Browser Pane", "Hide Plane Pane", "Hide Markers of this scan Pane", "Reset Workspace Layout",
+        "Hide Browser Pane", "Hide Plane Pane", "Hide Markers Pane", "Reset Workspace Layout",
     ]
     action = window.view_controls.actions["mark_markers"]
-    assert action.text() == "Hide Markers of this scan Pane"
+    assert action.text() == "Hide Markers Pane"
     dock = window.mark_page.stickers.dock
     assert dock.close()
     action.trigger()
