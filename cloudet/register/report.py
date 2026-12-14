@@ -29,8 +29,6 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 import numpy as np
-from cloudet.data.layout import scan_dir
-from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.markers import MarkerSet, load_markers
 from cloudet.data.pose_files import centre_sigmas, read_pose_snapshot, with_centre_sigmas
 from cloudet.data.registration_files import load_registration
@@ -69,38 +67,8 @@ def centre_differences(markers) -> dict:
 
 
 
-def _not_exported(root: Path, scans) -> list[dict]:
-    from cloudet.mark.sticker_table import sticker_table
-
-    ids = [s.id for s in scans.enabled() if (scan_dir(root, s.id) / "planes").is_dir()]
-    if not ids:
-        return []
-    rows, _merged = sticker_table(root, ids, diameter_mm=20.32, sigma_mm=0.1)
-    circles = {}
-    for sid in ids:
-        docs, _bad = scan_plane_docs(scan_dir(root, sid))
-        for d in docs:
-            for c in (d.get("fit") or {}).get("circles") or []:
-                circles[(sid, f"{d.get('name')}/cir{c.get('circle_index', 0)}")] = c
-    out = []
-    for r in rows:
-        if not (r.selected and not r.used):
-            continue
-        c = circles.get((r.scan, r.source), {})
-        failed = next((rec for rec in (c.get("rim_refit") or {}, c.get("rim_finish") or {}) if rec.get("failed")), {})
-        by_hand = bool(failed)
-        out.append({
-            "scan": r.scan, "circle": r.source, "name": r.name,
-            "reason": next((w for w in r.warnings if "not exported" in w), "not exported"),
-            "moved_mm": failed.get("moved_mm"),
-            "fix": "fit it by hand (Fit marker on a rim selection)" if by_hand
-                   else "fitting cannot fix it (no marker point)",
-        })
-    return out
-
-
-def registration_report(root: str | Path, params=None, *, previous: dict | None = None) -> dict:
-    """The report (JSON-able) of the project's saved registration."""
+def registration_report(root: str | Path, params=None, *, previous: dict | None = None, sticker_inspection=None) -> dict:
+    """Report the saved registration, adding the supplied sticker inspection when available."""
     from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, in_use, with_sticker_sigmas
     from cloudet.register.overlaps import load_edges
 
@@ -122,7 +90,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     edges = load_edges(root, scans)
     ce_doc = load_registration(root, "cones_edges")
     rep: dict = {"transforms_created": doc.get("created"), "params": doc.get("params"),
-                 "not_exported": _not_exported(root, scans)}
+                 "not_exported": [] if sticker_inspection is None else sticker_inspection(root, scans)}
 
     stored = doc.get("params") or {}
     sticker_sigmas = {f"markers:sticker:{direction}": stored[f"sticker_sigma_{direction}_mm"]

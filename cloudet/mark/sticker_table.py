@@ -196,6 +196,33 @@ def _changed_pair_notices(root, merged, matches):
     return tuple(notices)
 
 
+def unexported_stickers(root: Path, scans) -> list[dict]:
+    """List selected circles missing from the export and the reason for each."""
+    scan_ids = [scan.id for scan in scans.enabled() if (scan_dir(root, scan.id) / "planes").is_dir()]
+    if not scan_ids:
+        return []
+    rows, _ = sticker_table(root, scan_ids)
+    circles = {}
+    for scan in scan_ids:
+        documents, _ = scan_plane_docs(scan_dir(root, scan))
+        for document in documents:
+            for circle in (document.get("fit") or {}).get("circles") or ():
+                label = f"{document.get('name')}/cir{circle.get('circle_index', 0)}"
+                circles[(scan, label)] = circle
+    return [_unexported_row(row, circles.get((row.scan, row.source), {}))
+            for row in rows if row.selected and not row.used]
+
+
+def _unexported_row(row, circle):
+    rim_failures = (circle.get("rim_refit") or {}, circle.get("rim_finish") or {})
+    failed = next((fit for fit in rim_failures if fit.get("failed")), {})
+    return {"scan": row.scan, "circle": row.source, "name": row.name,
+            "reason": next((warning for warning in row.warnings if "not exported" in warning), "not exported"),
+            "moved_mm": failed.get("moved_mm"),
+            "fix": ("fit it by hand (Fit marker on a rim selection)" if failed
+                    else "fitting cannot fix it (no marker point)")}
+
+
 def _summarize_exports(rows, merged, held, skipped):
     """Attach warnings and the exported name and scan count to the preview."""
     merged.warnings[:0] = skipped

@@ -13,6 +13,7 @@ from cloudet.data.registration_files import transforms_path
 from cloudet.data.exports import identified_export, json_export, publish_exports
 from cloudet.data.files import capture_reads
 from cloudet.data.records import record_inputs
+from cloudet.mark.sticker_table import unexported_stickers
 
 
 def build_register_parser() -> argparse.ArgumentParser:
@@ -453,11 +454,12 @@ def _warn_stale_edges(project: Path, params) -> None:
 
 
 def _write_register_report(project: Path, params, path: str, *, computed: bool = True) -> int:
+    # Load the report calculations only for the report command.
     from cloudet.register.report import format_report, registration_report
 
     try:
         with capture_reads() as reads:
-            rep = registration_report(project, params)
+            rep = registration_report(project, params, sticker_inspection=unexported_stickers)
         out = Path(path)
         inputs = record_inputs(project, reads)
         body = json.loads(json.dumps(rep, default=float))

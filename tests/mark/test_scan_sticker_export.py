@@ -9,7 +9,7 @@ from tests.support.project_records import read_project_json
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.markers import markers_path
 from cloudet.data.layout import scan_dir
-from cloudet.mark.sticker_table import sticker_table, export_markers
+from cloudet.mark.sticker_table import export_markers, sticker_table, unexported_stickers
 from cloudet.data.scans import load_scans
 from cloudet.mark.stickers import (
     FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING, StickerCircle, merge_stickers,
@@ -426,14 +426,12 @@ def test_report_names_refittable_circles(tmp_path):
 
     The report says which circles fitting by hand can fix.
     """
-    from cloudet.register.report import _not_exported
-
     root = write_scan_project(tmp_path)
     finish = dict(sticker_feature(0, (100.0, 0.0, 0.0)), rim_finish={"failed": "the narrow-band rim fit moved 1.04 mm",
                                                               "moved_mm": 1.04})
     no_dot = dict(sticker_feature(2, (500.0, 0.0, 0.0)), dot=dot_measurement_record((500.0, 0.0, 0.0), None, n_dot=0))
     write_saved_features(scan_dir(root, "scan_5"), [finish, no_dot])
-    by = {x["circle"]: x for x in _not_exported(root, load_scans(root))}
+    by = {row["circle"]: row for row in unexported_stickers(root, load_scans(root))}
     assert by["p0/cir0"]["fix"].startswith("fit it by hand") and by["p0/cir0"]["moved_mm"] == 1.04
     assert by["p0/cir2"]["fix"].startswith("fitting cannot")
 
