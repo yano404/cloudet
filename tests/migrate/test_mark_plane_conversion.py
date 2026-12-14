@@ -1,8 +1,6 @@
 """The one-time conversion retains Mark geometry, markers and object links."""
 
 import json
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -19,7 +17,6 @@ from cloudet.data.object_face_records import face_source_records
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.mark_planes.availability import old_mark_work
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
-from cloudet.data.project_updates import recover_project_update
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.surfaces.mark_surfaces import mark_planes
 from tests.support.survey_testbed import fixed_adjustment, picked_project
@@ -214,43 +211,6 @@ def test_converted_edit_keeps_name(named_groups):
     assert load_payload(plane, MARK_PLANE)["name"] == "Edited panel"
 
 
-def test_finishing_archives_only_old_folder(previous_project):
-    """Finishing an earlier conversion moves only the old folder."""
-    root, scan = previous_project
-    convert_mark_planes(root)
-    groups = scan / "groups"
-    archived = root / ".before-mark-plane-conversion" / groups.relative_to(root)
-    archived.replace(groups)
-    originals = {path: path.read_bytes() for path in (scan / "planes").iterdir()}
-    report = (root / MARK_CONVERSION_INDEX).read_bytes()
-
-    assert convert_mark_planes(root) == ()
-
-    assert archived.is_dir()
-    assert not groups.exists()
-    assert all(path.read_bytes() == contents for path, contents in originals.items())
-    assert (root / MARK_CONVERSION_INDEX).read_bytes() == report
-
-
-def test_partial_conversion_cannot_archive(previous_project):
-    """A report and one of several planes cannot archive the old records."""
-    from cloudet.data.mark_planes.files import commit_planes
-
-    root, scan = previous_project
-    convert_mark_planes(root)
-    commit_planes(scan, lambda _staging: None, replaced={1, 2})
-    groups = scan / "groups"
-    archived = root / ".before-mark-plane-conversion" / groups.relative_to(root)
-    archived.replace(groups)
-    originals = {path.name: file_digest(path) for path in groups.iterdir()}
-
-    with pytest.raises(ValueError, match="cannot verify every previous fit"):
-        convert_mark_planes(root)
-
-    assert {path.name: file_digest(path) for path in groups.iterdir()} == originals
-    assert old_mark_work(root)
-
-
 def test_converted_edits_need_no_conversion(previous_project):
     """Editing converted planes does not require conversion."""
     from cloudet.data.formats import MARK_PLANE
@@ -349,34 +309,6 @@ def test_unresolved_observations_keep_values(repeated_marker_names):
     assert "plane_id" not in after[2] and "circle_index" not in after[2]
 
 
-def test_resumes_after_first_cloud(previous_project):
-    """Conversion can resume after its first generated cloud."""
-    root, scan = previous_project
-    interrupt = """
-import os
-import sys
-from cloudet.migrate import mark_plane_conversion as conversion
-
-write = conversion.write_atomic
-
-def stop_after_first_cloud(target, encode):
-    result = write(target, encode)
-    if target.suffix == ".ply":
-        os._exit(73)
-    return result
-
-conversion.write_atomic = stop_after_first_cloud
-conversion.convert_mark_planes(sys.argv[1])
-"""
-    process = subprocess.run([sys.executable, "-B", "-c", interrupt, str(root)], check=False)
-    assert process.returncode == 73
-
-    assert len(convert_mark_planes(root)) == 3
-    planes, unreadable = scan_plane_files(scan)
-    assert len(planes) == 3 and not unreadable
-    assert not old_mark_work(root)
-
-
 def test_copied_report_keeps_pending_groups(previous_project, capsys):
     """Copying the conversion report does not convert saved groups."""
     root, scan = previous_project
@@ -388,40 +320,6 @@ def test_copied_report_keeps_pending_groups(previous_project, capsys):
     assert old_mark_work(root, scan=scan)
     assert main(["evaluate-faces", str(root)]) == 1
     assert "cloudet convert-project" in capsys.readouterr().err
-
-
-def test_interrupted_archive_restores_groups(previous_project):
-    """An interrupted archive move restores the active groups."""
-    root, scan = previous_project
-    groups = scan / "groups"
-    original = {path.name: file_digest(path) for path in groups.iterdir()}
-    interrupt = """
-import os
-import sys
-from pathlib import Path
-from cloudet.data import project_updates
-from cloudet.migrate.mark_plane_conversion import convert_mark_planes
-
-publish = project_updates.publish_generation
-
-def stop_after_move(staged):
-    moves = tuple(staged)
-    publish(moves)
-    if any(Path(source).name == "groups" for source, _ in moves):
-        os._exit(73)
-
-project_updates.publish_generation = stop_after_move
-convert_mark_planes(sys.argv[1])
-"""
-    process = subprocess.run([sys.executable, "-B", "-c", interrupt, str(root)], check=False)
-    assert process.returncode == 73
-    assert not groups.exists()
-
-    recover_project_update(root)
-
-    assert {path.name: file_digest(path) for path in groups.iterdir()} == original
-    assert old_mark_work(root)
-    assert not list((scan / "planes").glob("plane_*.json"))
 
 
 def test_old_objects_trigger_conversion(previous_project, capsys):

@@ -171,14 +171,19 @@ def load_payload(path: Path, kind: RecordFormat, *, contents: bytes | None = Non
     return validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
 
 
-def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=(), attachments=None,
-                  backup_previous=False) -> Path:
-    """Validate a payload and publish its record under the project writer lock."""
+def encode_payload(kind: RecordFormat, doc: dict) -> dict:
+    """Encode a payload's body using its coordinate convention and field names."""
     original_version = doc.get("version", kind.version)
     convert = kind.legacy.get(original_version)
     if convert is None:
         raise ValueError(f"{kind.name}: unsupported payload version {original_version!r}")
-    body = convert(doc)
+    return convert(doc)
+
+
+def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=(), attachments=None,
+                  backup_previous=False) -> Path:
+    """Validate a payload and publish its record under the project writer lock."""
+    body = encode_payload(kind, doc)
     validate_payload(path, kind, body)
     return write_record(path, kind, body, root=root, inputs=inputs, attachments=attachments,
                         backup_previous=backup_previous)

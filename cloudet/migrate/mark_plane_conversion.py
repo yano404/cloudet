@@ -8,12 +8,13 @@ import re
 import numpy as np
 
 from cloudet.core.multiplane import plane_region_rows
-from cloudet.core.plyio import read_ply_xyz_rows, write_ply_xyz
+from cloudet.core.plyio import iter_ply_xyz, read_ply_count, read_ply_xyz_rows, write_ply_xyz
 from cloudet.data.files import copy_atomic, file_digest, project_writer, write_atomic, write_npy_atomic
-from cloudet.data.formats import MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
+from cloudet.data.formats import (
+    MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, encode_payload, load_payload, store_payload, validate_payload,
+)
 from cloudet.data.layout import SCANS_SUBDIR
 from cloudet.data.mark_planes.paths import file_name, plane_record_name, planes_dir
-from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.marker_types import circle_key, marker_point
 from cloudet.data.sticker_correspondence import StickerPoint, correspond_stickers
 from cloudet.data.markers import markers_path
@@ -187,21 +188,32 @@ def _previous_conversion_matches(scan, directory, rows, report):
     mapping = _scan_mapping(scan, rows)
     numbered = [dict(entry, plane=f"p{row.plane_id}") for entry, row in zip(mapping, rows)]
     prior = [dict(entry, plane=row.previous_name) for entry, row in zip(mapping, rows)]
-    return recorded in (mapping, numbered, prior) and all(_matching_plane(directory, row) for row in rows)
+    return recorded in (mapping, numbered, prior) and all(
+        _matching_plane(directory, row, entry["plane"]) for row, entry in zip(rows, recorded, strict=True)
+    )
 
 
-def _matching_plane(directory, row):
+def _matching_plane(directory, row, name):
+    """Require the record and every attachment that the conversion would publish."""
     try:
-        plane = read_plane_record(directory, row.plane_id)
-    except (OSError, ValueError):
+        target, record, copied, generated = _plan_plane(directory, row)
+        record["name"] = name
+        expected = validate_payload(target, MARK_PLANE, encode_payload(MARK_PLANE, record))
+        return (load_payload(target, MARK_PLANE) == expected
+                and all(file_digest(source) == file_digest(destination) for destination, source in copied.items())
+                and all(_generated_matches(destination, value) for destination, (_, value) in generated.items()))
+    except (OSError, ValueError, EOFError):
         return False
-    if row.inliers is not None:
-        original, saved = row.inliers, plane.inliers.get(("plane", None))
-    elif row.indices is not None:
-        original, saved = row.indices, plane.indices
-    else:
-        original, saved = row.points, plane.ply
-    return original is not None and saved is not None and file_digest(original) == file_digest(saved)
+
+
+def _generated_matches(path, expected):
+    """Check the generated point rows or their original vertex numbers."""
+    if path.suffix == ".npy":
+        saved = np.load(path, mmap_mode="r", allow_pickle=False)
+        return saved.dtype == expected.dtype and np.array_equal(saved, expected)
+    return read_ply_count(path) == len(expected) and all(
+        np.array_equal(points, expected[start:start + len(points)]) for start, points in iter_ply_xyz(path)
+    )
 
 
 def _write_point_region(path, points):
