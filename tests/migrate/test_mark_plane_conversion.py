@@ -8,8 +8,8 @@ import pytest
 from tests.support.project_records import write_project_record
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.files import file_digest
-from cloudet.data.formats import MARKERS, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
+from cloudet.data.files import capture_reads, file_digest
+from cloudet.data.formats import GROUP, MARKERS, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
 from cloudet.data.mark_planes.files import scan_plane_files
@@ -18,7 +18,10 @@ from cloudet.data.object_face_records import face_source_records
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.mark_planes.availability import old_mark_work
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
+from cloudet.migrate.project_formats import migrate_project
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.measure.face_source_points import read_source_points
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.surfaces.mark_surfaces import mark_planes
 from tests.support.survey_testbed import fixed_adjustment, picked_project
 
@@ -173,6 +176,32 @@ def test_object_fingerprint_tracks_record(previous_project):
     source, = load_payload(objects_path(root), OBJECTS)["unassigned"][0]["sources"]
     record = scan / "planes" / "plane_002.json"
     assert (source["plane_id"], source["plane"], source["fingerprint"]) == (2, "p2", file_digest(record))
+
+
+def test_wrapped_group_keeps_assignment(previous_project):
+    root, _ = previous_project
+    migrate_project(root)
+    convert_mark_planes(root)
+    source, = load_objects(root).face("face").sources
+
+    with capture_reads() as records:
+        points = read_source_points(root, source, {}, records)
+
+    np.testing.assert_allclose(points, [[0., 0., 1.2]])
+
+
+def test_changed_group_keeps_stale_warning(previous_project):
+    root, scan = previous_project
+    migrate_project(root)
+    path = scan / "groups" / "group_002.json"
+    document = load_payload(path, GROUP)
+    document["fit"]["planes"][1]["d"] += 0.1
+    store_payload(path, GROUP, document, root=root)
+    convert_mark_planes(root)
+    source, = load_objects(root).face("face").sources
+
+    with capture_reads() as records, pytest.raises(InvalidMeasurement, match="changed after assignment"):
+        read_source_points(root, source, {}, records)
 
 
 def test_conversion_keeps_original_records(previous_project):

@@ -36,9 +36,9 @@ def decode_conversion_record(kind, data, path):
     return record_document(kind, body, created=_created_time(original, path), inputs=inputs), version
 
 
-def load_conversion_payload(path, kind):
+def load_conversion_payload(path, kind, *, contents=None):
     """Read values for conversion, leaving the source file untouched."""
-    document, _ = decode_conversion_record(kind, read_bytes(path), path)
+    document, _ = decode_conversion_record(kind, read_bytes(path) if contents is None else contents, path)
     return validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
 
 

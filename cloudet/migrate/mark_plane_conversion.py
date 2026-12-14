@@ -23,7 +23,7 @@ from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.mark_planes.availability import old_mark_work, previous_mark_folders, require_mark_planes
 from cloudet.migrate.marker_records import migrate_markers_doc
-from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX, previous_mark_records
+from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX, equivalent_group_version, previous_mark_records
 from cloudet.migrate.record_conversion import decode_conversion_record, load_conversion_payload, publish_conversion
 from cloudet.data.project_updates import project_update, recover_project_update
 
@@ -351,7 +351,7 @@ def _move_source(source, ids, names):
         row, new_record = ids[key]
         source.pop("group", None)
         source.update(plane_id=row.plane_id, plane=row.name)
-        if source.get("fingerprint") and source["fingerprint"] == file_digest(row.old_record):
+        if source.get("fingerprint") and equivalent_group_version(row.old_record, source["fingerprint"]):
             source["fingerprint"] = file_digest(new_record)
     for reference in source.get("refs", ()):
         if "group" not in reference:

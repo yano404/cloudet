@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cloudet.core.plane import Plane
+from cloudet.data.files import content_digest, read_bytes
 from cloudet.data.formats import GROUP
 from cloudet.data.osfiles import glob_files
+from cloudet.data.records import record_backup_paths
 from cloudet.data.mark_planes.availability import previous_mark_folders, previous_mark_record_number
 from cloudet.migrate.geometry_records import migrate_plane_record
 from cloudet.migrate.record_conversion import load_conversion_payload
@@ -42,6 +44,23 @@ def previous_mark_attachments(path):
     """Find the point files to preserve with an old record."""
     group = _record(path)
     return [path for path in (group.ply, group.indices, *group.inliers.values()) if path is not None]
+
+
+def equivalent_group_version(path, expected):
+    """Recognize an assignment's original group after a format-only change."""
+    contents = read_bytes(path)
+    if expected == content_digest(contents):
+        return True
+    for backup in record_backup_paths(path):
+        if backup.is_symlink() or not backup.is_file():
+            continue
+        original = read_bytes(backup)
+        if expected != content_digest(original):
+            continue
+        current = migrate_group_doc(load_conversion_payload(path, GROUP, contents=contents))
+        before = migrate_group_doc(load_conversion_payload(backup, GROUP, contents=original))
+        return current == before
+    return False
 
 
 def _require_committed(folder, documents):
