@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from zipfile import BadZipFile
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
 from cloudet.migrate.conversion_notice import project_conversion_notice
@@ -35,10 +35,14 @@ from cloudet.gui.project_catalogue import catalogue_records_written, read_open_c
 from cloudet.gui.registration_read import read_registration_covariance, read_registration_view
 
 
-class ProjectFiles:
+class ProjectFiles(QObject):
     """Load project data and coordinate explicitly requested saves."""
 
+    precheck_requested = Signal(bool)
+    solution_saved = Signal(str)
+
     def __init__(self, window):
+        super().__init__(window)
         self.window = window
         self.state = window.project_state
         self.presence = ProjectPresence()
@@ -156,8 +160,8 @@ class ProjectFiles:
         )
         self.read_for_view("Overlaps index", lambda: read_index(Path(root), strict=True))
         self.reload_registration(scans=current, settings=settings, **changes)
-        if precheck and self.window.register_panes.precheck.stale():
-            self.window.register_panes.precheck.after_reload()
+        if precheck:
+            self.precheck_requested.emit(False)
 
     def adopt_mark_planes(self, scans=None):
         """Replace only the saved plane references of scans written by Mark."""
@@ -246,7 +250,7 @@ class ProjectFiles:
         except (OSError, ValueError) as e:
             raise UserError(f"not saved: {e}") from e
         self.state.update(pending=None, solution=sol.id)
-        self.window.register_panes.solutions_tab.refresh(select=sol.id)
+        self.solution_saved.emit(sol.id)
         if name_failed:
             raise UserError(f"saved as solution {sol.id}, without a name: {name_failed} (double-click its name in the Solutions tab)")
         self.window.status(f"saved solution {solution_label(sol.id, solution_names(self.state.view.root))}; Measure unchanged "
@@ -281,7 +285,7 @@ class ProjectFiles:
         self.publish_settings(saved, SettingsRefresh.REGISTRATION)
         self.window.status("settings of the next Adjust saved (settings.json): "
                            + ", ".join(f"{name} {value}" for name, value in changes.items()) + "; Pre-check runs again", workspace="register")
-        self.window.register_panes.precheck.after_reload()
+        self.precheck_requested.emit(True)
 
     def active_solution_name(self) -> str:
         """The name of the solution Measure uses (the top row)."""

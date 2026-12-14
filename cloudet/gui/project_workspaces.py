@@ -5,6 +5,7 @@ from dataclasses import replace
 from functools import partial
 
 from cloudet.gui.common.frame import WorkspaceEntry, WorkspaceNavigation
+from cloudet.gui.project_selection import PlaneKey
 
 
 from cloudet.gui.mark.panes import MARK_LAYOUT, mark_file_actions
@@ -36,10 +37,10 @@ class ProjectWorkspaces:
         self.presentations["mark"] = mark_presentation
         self.entries = {
             "register": WorkspaceEntry(self.window.view3d, self.window.register_panes.build, self._show_register,
-                                       file_actions=register_file_actions(self.window)),
+                                       file_actions=register_file_actions(self.window), reveal=self.window.register_panes.reveal),
             "mark": WorkspaceEntry(self.window.view3d, self._build_mark_page, self._show_mark,
                                    file_actions=mark_file_actions(self.window),
-                                   leaving=self._leave_mark, command_scope=self._display_edit),
+                                   leaving=self._leave_mark, command_scope=self._display_edit, reveal=self._reveal_mark),
             "measure": WorkspaceEntry(self.window.view3d, self._build_measure_page, self._show_measure,
                                       leaving=self._leave_measure),
         }
@@ -82,6 +83,16 @@ class ProjectWorkspaces:
         """Show a workspace if the current page can be left."""
         with self.window.view3d.rendering_held():
             self.navigation.select(self.window.workspace, workspace)
+
+    def reveal(self, pane, selection):
+        """Send the destination to the active workspace's public handler."""
+        reveal = self.entries[self.window.workspace].reveal
+        if reveal is not None:
+            reveal(pane, selection)
+
+    def _reveal_mark(self, pane, selection):
+        if pane == "plane" and isinstance(selection, PlaneKey):
+            self.mark_page.show_requested_plane(selection.scan, selection.identity)
 
     def _highlight_workspace(self, workspace):
         self.window.toolbar.show_workspace(workspace)

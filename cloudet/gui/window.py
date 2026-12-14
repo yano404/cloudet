@@ -23,7 +23,6 @@ from cloudet.gui.common.frame import (
     WorkspaceKeys, WorkspacePages,
 )
 from cloudet.gui.common.icons import app_icon
-from cloudet.gui.common.mark_assignment import MarkPlaneRequests
 from cloudet.gui.common.messages import WindowActions, WindowStatus
 from cloudet.gui.common.objects_model import ObjectsModel
 from cloudet.gui.common.position_visibility import PositionVisibility
@@ -87,7 +86,6 @@ class ProjectWindow(QMainWindow):
         self.files = ProjectFiles(self)
         self.lifetime.files.callback(self.files.presence.close)
         self.catalogue_edits = CatalogueEdits(self)
-        self.mark_plane_requests = MarkPlaneRequests(self.set_workspace)
         self.name_rules = NameRulesEditor(self)
         self.lifetime.detach.callback(self.name_rules.close)
         self.registration = RegistrationCommands(self)
@@ -136,8 +134,14 @@ class ProjectWindow(QMainWindow):
 
     def set_workspace(self, workspace: str) -> None:
         """Show a workspace if the current page can be left."""
+        self.navigate(workspace)
+
+    def navigate(self, workspace, pane=None, selection=None):
+        """Enter a workspace and reveal a destination after the transition succeeds."""
         self.workspaces.select(workspace)
         self._update_workspace_menu(workspace=self.workspace)
+        if workspace == self.workspace and pane is not None:
+            self.workspaces.reveal(pane, selection)
 
     def _open_project(self, project_dir):
         if not self.files.open_project(project_dir):

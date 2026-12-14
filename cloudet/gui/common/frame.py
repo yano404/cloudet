@@ -186,6 +186,7 @@ class WorkspaceEntry:
     file_actions: tuple = ()
     leaving: Callable[[], bool] | None = None
     command_scope: Callable = nullcontext
+    reveal: Callable | None = None
     _built: bool = False
 
     def build(self) -> bool:

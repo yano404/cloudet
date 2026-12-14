@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from cloudet.gui.project_selection import OverlapKey
+from cloudet.gui.project_selection import OverlapKey, ScanKey
 from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
 from cloudet.gui.common.docks import Pane, PaneLayout
 from cloudet.gui.register.overlap_connections import PRECHECK_STALE
@@ -99,6 +99,25 @@ class RegisterPanes:
         self.precheck_dock = ds.docks["precheck"]
         self.compare_dock = ds.docks["compare"]
         self.window.project_state.subscribe(self._project_changed)
+        self.window.files.precheck_requested.connect(self._request_precheck)
+        self.window.files.solution_saved.connect(self._select_saved_solution)
+
+    def reveal(self, pane, selection):
+        """Show the browser page and the record requested by another workspace."""
+        if pane == "review" and isinstance(selection, ScanKey):
+            self.tabs.setCurrentWidget(self.scans_tab.page)
+            self.scans_tab.open_scan_review(selection.identity)
+        elif pane == "objects":
+            self.tabs.setCurrentWidget(self.objects_tab.page)
+        elif pane == "solutions":
+            self.tabs.setCurrentWidget(self.solutions_tab.page)
+
+    def _request_precheck(self, force):
+        if force or self.precheck.stale():
+            self.precheck.after_reload()
+
+    def _select_saved_solution(self, identity):
+        self.solutions_tab.refresh(select=identity)
 
     def _project_changed(self, fields):
         if fields & {"registration", "solution", "pending", "input_revision", "catalogue_objects",

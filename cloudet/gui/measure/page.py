@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.data.objects import Objects
+from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.measure.browser import MeasureBrowser
 from cloudet.gui.measure.build_operations import BuildOperations
 from cloudet.gui.measure.catalogue_loading import MeasureCatalogue
@@ -147,10 +148,7 @@ class MeasurePage(QWidget):
 
     def open_scan_review(self, scan):
         """Open the largest available overlap of the chosen scan in Register."""
-        self.window.set_workspace("register")
-        panes = self.window.register_panes
-        panes.tabs.setCurrentWidget(panes.scans_tab.page)
-        panes.scans_tab.open_scan_review(scan)
+        self.window.navigate("register", "review", ScanKey(scan))
 
     def refresh_review_marks(self):
         """Draw the current Review selection in both views."""
@@ -162,10 +160,7 @@ class MeasurePage(QWidget):
 
     def open_register(self, pane):
         """Take the operator to the requested prerequisite in Register."""
-        self.window.set_workspace("register")
-        panes = self.window.register_panes
-        tab = panes.objects_tab if pane == "objects" else panes.solutions_tab
-        panes.tabs.setCurrentWidget(tab.page)
+        self.window.navigate("register", pane)
 
     def stage_panes(self):
         """Return the panes available in the current stage."""
