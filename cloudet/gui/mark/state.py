@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from cloudet.data.cloud_identity import CloudSource
 from cloudet.data.manifest import load_manifest
 from cloudet.data.settings import ViewSettings
 from cloudet.data.spatial_cache import display_key
@@ -31,6 +32,7 @@ class LoadedCloud:
     display: np.ndarray | None = None
     display_key: tuple | None = None
     grid: Any = None
+    source: CloudSource | None = None
 
 _EMPTY_CLOUD = LoadedCloud(points=_no_points())
 
@@ -112,6 +114,11 @@ class MarkState:
         return self._cloud.path
 
     @property
+    def cloud_source(self) -> CloudSource | None:
+        """The point-file version read to produce the currently open array."""
+        return self._cloud.source
+
+    @property
     def grid(self):
         """Pick index of the open cloud, or None until built."""
         return self._cloud.grid
@@ -141,7 +148,7 @@ class MarkState:
                 return f"{g.name}: indices exceed current cloud"
         return None
 
-    def replace_cloud(self, points=None, *, path: str = "", display=None, display_key=None, grid=None) -> None:
+    def replace_cloud(self, points=None, *, path: str = "", display=None, display_key=None, grid=None, source=None) -> None:
         """Replace the open cloud (``points=None``: no cloud). ``display`` needs the
         ``display_key`` it was made with. A cloud the open scan's planes do not fit is
         refused (:class:`~cloudet.gui.common.errors.UserError`) and nothing changes."""
@@ -154,7 +161,7 @@ class MarkState:
             if display is not None and display_key is None:
                 raise ValueError("display points need the display settings they were made with")
             self._cloud = LoadedCloud(points=points, path=str(path), display=display, display_key=display_key,
-                                      grid=grid)
+                                      grid=grid, source=source)
         self.view_inputs_changed()
 
     def attach_to_cloud(self, points, **derived) -> bool:

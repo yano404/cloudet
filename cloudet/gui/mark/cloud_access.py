@@ -11,7 +11,7 @@ import numpy as np
 from PySide6.QtCore import QObject
 
 from cloudet.core.neighbors import VoxelHashGrid, resolve_display_backend
-from cloudet.core.plyio import read_ply_xyz
+from cloudet.data.cloud_identity import CloudSource, capture_cloud_source
 from cloudet.data.display_points import prepare_display_points
 from cloudet.data.spatial_cache import display_key, load_voxel_grid, save_voxel_grid
 from cloudet.gui.common.jobs import JobPurpose, RequestOptions
@@ -26,13 +26,14 @@ class OpenCloud:
     display: np.ndarray
     display_key: tuple
     grid: VoxelHashGrid | None
+    source: CloudSource
 
 
 @dataclass(frozen=True, eq=False)
 class _DisplayJob:
     points: np.ndarray
     configuration: tuple
-    source: str
+    source: CloudSource | None
     cache: Path
 
     def compute(self, context):
@@ -44,11 +45,13 @@ class _DisplayJob:
 
 def read_cloud_for_browser(source: Path, cache: Path, configuration: tuple, pick_radius: float) -> OpenCloud:
     """Read the cloud, its display and its cached index before showing the scan."""
-    points = read_ply_xyz(source)
-    display = prepare_display_points(cache, source, len(points), lambda: points, configuration).points
+    captured = capture_cloud_source(source)
+    points = captured.read_points()
+    display = prepare_display_points(cache, captured, len(points), lambda: points, configuration).points
     cell = VoxelHashGrid.cell_size_for_radius(pick_radius)
-    grid = load_voxel_grid(cache, points, source, cell)
-    return OpenCloud(points, display, configuration, grid)
+    grid = load_voxel_grid(cache, points, captured, cell)
+    captured.require_same_cloud()
+    return OpenCloud(points, display, configuration, grid, captured)
 
 
 class _GridJob:
@@ -56,7 +59,7 @@ class _GridJob:
 
     __slots__ = ("points", "cell", "source", "cache", "started")
 
-    def __init__(self, points: np.ndarray, cell: float, source: str, cache: Path):
+    def __init__(self, points: np.ndarray, cell: float, source: CloudSource | None, cache: Path):
         self.points = points
         self.cell = float(cell)
         self.source = source
@@ -121,7 +124,7 @@ class CloudAccess(QObject):
         state = self.page.state
         if len(state.full_points) and state.base_display_xyz is None:
             request = _DisplayJob(state.full_points, display_key(state.view_settings),
-                                  self.source_cloud_path(), self.page.scans.scan_cache_dir())
+                                  state.cloud_source, self.page.scans.scan_cache_dir())
             self._display_jobs.request(request)
         else:
             state.view_inputs_changed()
@@ -150,10 +153,12 @@ class CloudAccess(QObject):
         if isinstance(prepared, Exception):
             raise prepared
         if prepared is None:
-            self.page.state.replace_cloud(read_ply_xyz(path), path=path)
+            source = capture_cloud_source(path)
+            self.page.state.replace_cloud(source.read_points(), path=path, source=source)
         else:
+            prepared.source.require_same_cloud()
             self.page.state.replace_cloud(prepared.points, path=path, display=prepared.display,
-                                   display_key=prepared.display_key, grid=prepared.grid)
+                                           display_key=prepared.display_key, grid=prepared.grid, source=prepared.source)
         backend = resolve_display_backend(
             self.page.state.view_settings.display_downsample_backend
         )
@@ -169,11 +174,6 @@ class CloudAccess(QObject):
 
         self.page.state.after_view_sync(loaded)
         self.page.browser.sync_action_states()
-
-    def source_cloud_path(self) -> str:
-        return str(
-            self.page.state.cloud_path or self.page.state.cloud_edit_path or ""
-        ).strip()
 
     def finish_background(self) -> None:
         """Release index requests when the project is closing."""
@@ -197,8 +197,9 @@ class CloudAccess(QObject):
             outcome.cancel()
 
     def _grid_job(self) -> _GridJob:
-        cell = VoxelHashGrid.cell_size_for_radius(self.page.state.settings.detection.local_radius_mm)
-        return _GridJob(self.page.state.full_points, cell, self.source_cloud_path(), self.page.scans.scan_cache_dir())
+        state = self.page.state
+        cell = VoxelHashGrid.cell_size_for_radius(state.settings.detection.local_radius_mm)
+        return _GridJob(state.full_points, cell, state.cloud_source, self.page.scans.scan_cache_dir())
 
     def _grid_ready(self, job: _GridJob) -> bool:
         return self.page.state.grid is not None and self.page.state.grid.cell_size == job.cell
@@ -267,7 +268,7 @@ class CloudAccess(QObject):
             state.attach_to_cloud(points, display=displayed, display_key=configuration)
 
         result = prepare_display_points(
-            self.page.scans.scan_cache_dir(), self.source_cloud_path(), len(points), lambda: points,
+            self.page.scans.scan_cache_dir(), state.cloud_source, len(points), lambda: points,
             configuration, on_decimate=report_decimation, on_computed=publish,
         )
         if result.cached:

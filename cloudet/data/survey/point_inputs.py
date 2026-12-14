@@ -3,7 +3,8 @@
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from cloudet.data.files import FileVersion, json_digest
+from cloudet.data.cloud_identity import CloudSource, capture_cloud_source
+from cloudet.data.files import json_digest
 from cloudet.data.pose_files import active_adjustment_id, lone_scan
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import load_scans, resolve_cloud_path
@@ -12,17 +13,10 @@ from cloudet.data.scans import load_scans, resolve_cloud_path
 PROJECT_POINT_FILE_VERSION = "project-files"
 
 @dataclass(frozen=True)
-class PointFile:
-    """The selected and resolved paths and metadata of one scan's points."""
+class PointFile(CloudSource):
+    """An adjustment's captured point file with its scan label."""
 
     scan: str
-    selected: Path
-    path: Path
-    version: FileVersion | None
-
-    def matches_point_file(self):
-        """Check the selected link and file metadata without opening the cloud."""
-        return self.selected.resolve() == self.path and FileVersion.at_path(self.path) == self.version
 
 
 def capture_point_files(root, scans, placed):
@@ -30,9 +24,8 @@ def capture_point_files(root, scans, placed):
     sources = []
     for scan in scans:
         if scan.enabled and scan.id in placed:
-            selected = resolve_cloud_path(root, scan)
-            path = selected.resolve()
-            sources.append(PointFile(scan.id, selected, path, FileVersion.at_path(path)))
+            source = capture_cloud_source(resolve_cloud_path(root, scan))
+            sources.append(PointFile(source.selected, source.path, source.version, scan.id))
     return tuple(sources)
 
 

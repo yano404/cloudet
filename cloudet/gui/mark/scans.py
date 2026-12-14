@@ -7,8 +7,9 @@ from pathlib import Path
 import numpy as np
 
 
-from cloudet.core.plyio import read_ply_count, read_ply_xyz
+from cloudet.core.plyio import read_ply_count
 from cloudet.mark.plane_model import DiskPlaneRepository
+from cloudet.data.cloud_identity import capture_cloud_source
 from cloudet.data.cloud_memory_cache import CloudRamCache, cloud_cache_key
 from cloudet.data.manifest import SourceInfo
 from cloudet.data.layout import scan_dir
@@ -87,14 +88,20 @@ class MarkScans:
     def _points_for_save(self, sid: str) -> np.ndarray:
         """Source cloud of ``sid`` for saving its planes (open scan, RAM cache, else the PLY)."""
         if sid == self.page.state.open_scan and len(self.page.state.full_points):
+            source = self.page.state.cloud_source
+            if source is not None:
+                source.require_same_cloud()
             return self.page.state.full_points
-        cloud = resolve_cloud_path(self.page.window().project_state.view.root, self.page.window().project_state.view.scans.get(sid))
-        slot = self._cloud_cache.peek(sid, key=cloud_cache_key(cloud))
+        selected = self.scan_cloud_path(sid)
+        source = capture_cloud_source(selected)
+        key = cloud_cache_key(source)
+        slot = None if self._cloud_cache is None or key is None else self._cloud_cache.peek(sid, key=key)
         if slot is not None:
+            source.require_same_cloud()
             return slot["points"]
         # runs inside ProjectModel.save: show progress without running the event loop
-        self.page.window().status_now(f"{sid}: reading {cloud.name} to save its planes ...", workspace="mark")
-        return read_ply_xyz(cloud)
+        self.page.window().status_now(f"{sid}: reading {selected.name} to save its planes ...", workspace="mark")
+        return source.read_points()
 
     def _source_for_save(self, sid: str) -> SourceInfo:
         cloud = resolve_cloud_path(self.page.window().project_state.view.root, self.page.window().project_state.view.scans.get(sid))
@@ -144,12 +151,10 @@ class MarkScans:
         """Remember the open cloud so switching back skips the PLY read."""
         if sid is None or len(self.page.state.full_points) == 0:
             return
-        path = str(
-            self.page.state.cloud_path
-            or self.page.state.cloud_edit_path
-            or ""
-        )
-        key = cloud_cache_key(path)
+        source = self.page.state.cloud_source
+        if source is None or not source.matches_point_file():
+            return
+        key = cloud_cache_key(source)
         if key is None:
             return
         ram = self._cloud_cache
@@ -168,7 +173,7 @@ class MarkScans:
                 "display": self.page.state.base_display_xyz,
                 "display_key": display_key(self.page.state.view_settings),
                 "grid": self.page.state.grid,
-                "path": path,
+                "source": source,
                 "n_points": len(self.page.state.full_points),
             },
             key=key,
@@ -179,13 +184,15 @@ class MarkScans:
         if ram is None:
             return None
         key = cloud_cache_key(cloud) if cloud is not None else None
-        return ram.take(sid, key=key)
+        return None if key is None else ram.take(sid, key=key)
 
     def _restore_cached_cloud(self, slot: dict, cloud: Path) -> None:
         """Restore a cached cloud into the viewer (no PLY read)."""
+        source = slot["source"]
+        source.require_same_cloud()
         self.page.state.replace_cloud(
             slot["points"],
-            path=slot.get("path") or str(cloud),
+            path=str(cloud), source=source,
             display=slot.get("display"),
             display_key=slot.get("display_key") if slot.get("display") is not None else None,
             grid=slot.get("grid"),
@@ -197,18 +204,23 @@ class MarkScans:
         cached = " + index" if self.page.state.grid is not None else ""
         self.page.window().status(f"restored {n:,} points from memory{cached}", workspace="mark")
 
+    def _reusable_open_cloud(self, sid):
+        state = self.page.state
+        return (sid == state.open_scan and len(state.full_points) > 0
+                and (state.cloud_source is None or state.cloud_source.matches_point_file()))
+
     def open_cloud_now(self, sid: str | None) -> None:
         """Open scan ``sid`` and load its point cloud (other scans keep their edits)."""
         if sid is None:
             return
         # Same scan with no cloud yet: Open loads the PLY without re-asking.
-        if sid == self.page.state.open_scan and len(self.page.state.full_points):
+        if self._reusable_open_cloud(sid):
             return
         self.switch_scan(sid, load_cloud=True)
 
     def open_scan(self, scan_id, on_open=None):
         """Open a scan for the user, reading an uncached cloud off thread."""
-        if scan_id == self.page.state.open_scan and len(self.page.state.full_points):
+        if self._reusable_open_cloud(scan_id):
             if on_open is not None:
                 on_open()
             return
@@ -242,7 +254,8 @@ class MarkScans:
     def has_cached_cloud(self, sid: str, cloud: Path) -> bool:
         """Whether the requested cloud can be restored from RAM."""
         ram = self._cloud_cache
-        return ram is not None and ram.peek(sid, key=cloud_cache_key(cloud)) is not None
+        key = cloud_cache_key(cloud)
+        return ram is not None and key is not None and ram.peek(sid, key=key) is not None
 
     def open_prepared_scan(self, sid: str, prepared) -> None:
         """Open a scan using the result of prepared cloud loading."""
@@ -278,7 +291,7 @@ class MarkScans:
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
         prev = self.page.state.open_scan
-        keep_cloud = load_cloud and sid == prev and len(self.page.state.full_points) > 0
+        keep_cloud = load_cloud and self._reusable_open_cloud(sid)
         cached = None
         if load_cloud and not keep_cloud:
             # Take the target before caching the current scan so a 1-slot cache

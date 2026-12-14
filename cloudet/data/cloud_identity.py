@@ -27,10 +27,14 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
+from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.files import FileVersion, file_digest
 from cloudet.data.formats import load_cache, store_cache
 
-__all__ = ["MEMO_FILE", "cloud_identity", "legacy_record_matches", "memoized_cloud_identity", "prepare_cloud_identity"]
+__all__ = [
+    "MEMO_FILE", "CloudSource", "capture_cloud_source", "cloud_identity", "legacy_record_matches",
+    "memoized_cloud_identity", "prepare_cloud_identity",
+]
 
 MEMO_FILE = "cloud_identity.json"
 RACY_NS = 2 * 10**9  # mtime resolution to allow for (exFAT: 2 s)
@@ -70,6 +74,42 @@ def memoized_cloud_identity(path: str | Path, *, memo_dir: str | Path):
     """Identify an unchanged source from its memo without hashing any cloud bytes."""
     resolved = Path(path).expanduser().resolve()
     return _matching_identity(Path(memo_dir) / MEMO_FILE, _source_state(resolved, resolved.stat()))
+
+
+@dataclass(frozen=True)
+class CloudSource:
+    """The selected path and file version that give a point array its identity."""
+
+    selected: Path
+    path: Path
+    version: FileVersion | None
+
+    def matches_point_file(self):
+        """Check the selected path and the file's metadata without reading points."""
+        return self.selected.resolve() == self.path and FileVersion.at_path(self.path) == self.version
+
+    def read_points(self):
+        """Read the captured points, refusing a replacement during the read."""
+        self.require_same_cloud()
+        points = read_ply_xyz(self.path)
+        self.require_same_cloud()
+        return points
+
+    def require_same_cloud(self):
+        """Refuse to derive saved data from a different version of the cloud."""
+        if self.version is None:
+            raise FileNotFoundError(self.selected)
+        if not self.matches_point_file():
+            raise OSError("The scan points changed. Open the scan again.")
+
+
+def capture_cloud_source(path):
+    """Capture the current file, or retain a source already associated with points."""
+    if isinstance(path, CloudSource):
+        return path
+    selected = Path(path).expanduser().absolute()
+    resolved = selected.resolve()
+    return CloudSource(selected, resolved, FileVersion.at_path(resolved))
 
 
 @dataclass(frozen=True)

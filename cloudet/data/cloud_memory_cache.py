@@ -1,4 +1,4 @@
-"""RAM cache of recently opened PLY clouds (path / size / mtime keyed, point-budget capped).
+"""RAM cache of recently opened PLY clouds with a point budget.
 
 Scan edit state lives in :mod:`cloudet.mark.plane_model`.
 """
@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from cloudet.data.cloud_identity import CloudSource, capture_cloud_source
+
 __all__ = [
     "CloudCacheKey",
     "CloudRamCache",
@@ -16,26 +18,25 @@ __all__ = [
 ]
 
 
-def cloud_cache_key(path: str | Path) -> "CloudCacheKey | None":
-    """Identity of a PLY file for RAM cache lookup (path, size, mtime)."""
-    p = Path(path)
-    try:
-        st = p.stat()
-        resolved = str(p.resolve())
-    except OSError:
+def cloud_cache_key(path: str | Path | CloudSource) -> "CloudCacheKey | None":
+    """Use a captured source for RAM storage or capture the file for a lookup."""
+    source = capture_cloud_source(path)
+    if source.version is None:
         return None
-    return CloudCacheKey(
-        path=resolved,
-        size=int(st.st_size),
-        mtime_ns=int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))),
-    )
+    return CloudCacheKey(str(source.path), source.version.size_bytes, source.version.modified_ns,
+                         device=source.version.device, inode=source.version.inode, changed_ns=source.version.changed_ns)
 
 
 @dataclass(frozen=True)
 class CloudCacheKey:
+    """The resolved point file and the file state represented by a RAM slot."""
+
     path: str
     size: int
     mtime_ns: int
+    device: int | None = None
+    inode: int | None = None
+    changed_ns: int | None = None
 
 
 @dataclass

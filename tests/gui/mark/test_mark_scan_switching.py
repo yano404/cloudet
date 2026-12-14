@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import os
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 
+from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.layout import scan_dir
 from tests.support.project_records import load_scan_docs
 from tests.support.scan_project_testbed import (
@@ -171,22 +175,23 @@ def test_switch_reuses_memory_cache(open_mark, tmp_path):
     """
     root = write_scan_project(tmp_path, ids=("scan_5", "scan_6"), n_points=50)
     window = open_mark(root)
-    loads = {"n": 0}
+    with patch.object(window.browser.cloud, "load_cloud", wraps=window.browser.cloud.load_cloud) as load:
+        window.scans.switch_scan("scan_6", load_cloud=True)
+        window.scans.switch_scan("scan_5", load_cloud=True)
+        window.scans.switch_scan("scan_6", load_cloud=True)
+    assert load.call_count == 1
 
-    def counting_load(*, prepared=None):
-        loads["n"] += 1
-        from cloudet.gui.mark.state import display_key
 
-        window.state.replace_cloud(np.zeros((50, 3)), path=window.state.cloud_edit_path, display=np.zeros((10, 3)),
-                       display_key=display_key(window.state.view_settings), grid=object())  # grid: stand-in
+@pytest.mark.rendering
+def test_switch_reloads_replaced_points(project_with_saved_sticker):
+    window, _ = project_with_saved_sticker
+    selected = window.scans.scan_cloud_path("scan_5")
+    changed = window.state.full_points + [500, 0, 0]
+    stat = selected.stat()
+    write_ply_xyz(selected, changed)
+    os.utime(selected, ns=(stat.st_atime_ns, stat.st_mtime_ns))
 
-    window.browser.cloud.load_cloud = counting_load
+    open_scan(window, "scan_6")
+    open_scan(window, "scan_5")
 
-    assert len(window.state.full_points) == 50  # scan_5, opened with the project
-    window.scans.switch_scan("scan_6", load_cloud=True)
-    assert loads["n"] == 1
-    window.scans.switch_scan("scan_5", load_cloud=True)
-    window.scans.switch_scan("scan_6", load_cloud=True)
-    assert loads["n"] == 1  # both restored from RAM
-    assert len(window.state.full_points) == 50
-    assert window.state.grid is not None
+    np.testing.assert_allclose(window.state.full_points, changed, atol=0.0001, rtol=0)

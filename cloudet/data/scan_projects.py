@@ -11,7 +11,7 @@ import numpy as np
 
 from cloudet.data.files import project_write_lock_path, project_writer
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.core.plyio import check_ply, read_ply_count, read_ply_xyz
+from cloudet.core.plyio import check_ply, read_ply_count
 from cloudet.data.layout import scan_dir
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.scans import (
@@ -24,6 +24,7 @@ from cloudet.data.scans import (
     scan_set_from_files,
     scans_path,
 )
+from cloudet.data.cloud_identity import capture_cloud_source
 from cloudet.data.display_points import prepare_display_points
 from cloudet.data.spatial_cache import display_key
 
@@ -128,8 +129,9 @@ def scan_display_xyz(
     """
     cloud = resolve_cloud_path(root, scan)
     d = scan_dir(root, scan.id)
-    n = scan.n_points if scan.n_points is not None else read_ply_count(cloud)
-    result = prepare_display_points(d, cloud, n, lambda: read_ply_xyz(cloud),
+    source = capture_cloud_source(cloud)
+    n = scan.n_points if scan.n_points is not None else read_ply_count(source.path)
+    result = prepare_display_points(d, source, n, source.read_points,
                                     (voxel_size, max_points, backend), cache=cache, on_decimate=on_decimate,
                                     should_stop=should_stop)
     return result.points
@@ -186,23 +188,24 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
     cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)
     cloud = resolve_cloud_path(root, scan)
     d = scan_dir(root, scan.id)
-    n = scan.n_points if scan.n_points is not None else read_ply_count(cloud)
+    source = capture_cloud_source(cloud)
+    n = scan.n_points if scan.n_points is not None else read_ply_count(source.path)
     out = {"display": "cached", "grid": "cached", "n_points": int(n)}
     full = None
 
     def load_full():
         nonlocal full
         if full is None:
-            full = read_ply_xyz(cloud)
+            full = source.read_points()
         return full
 
-    display = prepare_display_points(d, cloud, n, load_full, display_key(ViewSettings()), force=force)
+    display = prepare_display_points(d, source, n, load_full, display_key(ViewSettings()), force=force)
     if not display.cached:
         if display.saved is None:
             raise OSError(f"{scan.id}: could not write the display points under {d}")
         out["display"] = "built"
-    if force or not voxel_grid_cache_fresh(d, cloud, n, cell):
-        if save_voxel_grid(d, VoxelHashGrid(load_full(), cell_size=cell), cloud) is None:
+    if force or not voxel_grid_cache_fresh(d, source, n, cell):
+        if save_voxel_grid(d, VoxelHashGrid(load_full(), cell_size=cell), source) is None:
             raise OSError(f"{scan.id}: could not write the pick index under {d}")
         out["grid"] = "built"
     if full is not None:

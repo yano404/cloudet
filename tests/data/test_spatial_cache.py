@@ -9,6 +9,7 @@ import pytest
 from cloudet.data import cloud_identity as hashing
 
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.cloud_identity import capture_cloud_source
 from cloudet.data.files import track_publications
 from cloudet.data.layout import scan_dir
 from cloudet.data.scan_projects import build_scan_caches
@@ -85,6 +86,34 @@ def test_same_size_edit_invalidates_cache(tmp_path):
     os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns))  # within the file system's time resolution: same mtime
     assert ply.stat().st_mtime_ns == st.st_mtime_ns and ply.stat().st_size == st.st_size
     assert load_voxel_grid(project, pts, ply, 8.0) is None
+
+
+@pytest.fixture
+def replaced_cloud(relocated_cloud):
+    cache, path, points, _ = relocated_cloud
+    original = capture_cloud_source(path)
+    stat = path.stat()
+    changed = points + [500, 0, 0]
+    write_ply_xyz(path, changed)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert path.stat().st_size == stat.st_size
+    return cache, path, original, points, changed
+
+
+def test_stale_points_cannot_publish_grid(replaced_cloud):
+    cache, path, original, points, changed = replaced_cloud
+    grid = VoxelHashGrid(points, cell_size=8.0)
+    assert save_voxel_grid(cache, grid, original) is None
+    assert load_voxel_grid(cache, changed, path, 8.0) is None
+
+
+def test_stale_points_cannot_publish_display(replaced_cloud):
+    cache, path, original, points, changed = replaced_cloud
+    displayed = display_xyz(points, 1.0, 500, backend="numpy")
+    assert save_display_xyz(
+        cache, displayed, original, len(points), voxel_size=1.0, max_points=500, backend="numpy",
+    ) is None
+    assert load_display_xyz(cache, len(changed), path, voxel_size=1.0, max_points=500, backend="numpy") is None
 
 
 @pytest.fixture
