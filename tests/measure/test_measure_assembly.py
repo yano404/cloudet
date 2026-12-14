@@ -7,7 +7,7 @@ import pytest
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.object_storage import undo_catalogue_action
-from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_INPUT, PROJECT_SEED, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 
 from cloudet.measure.assembly_rows import assembly_rows
@@ -18,6 +18,7 @@ from cloudet.measure.recipe_operations import is_recipe_load, replay_recipe
 from cloudet.measure.recipe_files import load_recipe
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe, undo_build_action
+from cloudet.measure.timeline import measure_timeline
 from tests.support.survey_testbed import opposing_faces_project
 
 
@@ -153,10 +154,9 @@ def test_undo_load_restores_previous_recipe(loaded_replacement):
     assert "Original" in restored and "Replacement" not in restored
 
 
-@pytest.mark.parametrize("has_catalogue_action", [False, True])
-def test_undo_keeps_selected_recipe(fitted, has_catalogue_action):
+def _edit_selected_recipe(fitted, *, after_catalogue_edit):
     root, record, choices = fitted
-    if has_catalogue_action:
+    if after_catalogue_edit:
         edit_objects(root, "rename face", "right", "Boundary", workspace="measure")
     chosen = root / "selected-recipe.json"
     recipe = add_operation(recipe_from_result(record), action="offset", name="Existing",
@@ -165,6 +165,26 @@ def test_undo_keeps_selected_recipe(fitted, has_catalogue_action):
     run_survey(root, recipe_path=chosen)
     before = load_active_survey(root)
     _save_offset(root, before, choices["right"], "Added")
+    return before
+
+
+def test_shows_external_input_in_order(fitted):
+    root, _, _ = fitted
+    _edit_selected_recipe(fitted, after_catalogue_edit=True)
+
+    _, rows = measure_timeline(root)
+
+    _, imported, _ = rows
+    assert [row.label for row in rows] == ["Rename face", "Input imported", "Offset"]
+    assert imported.operation.kind == PROJECT_INPUT
+    assert imported.target == "Build recipe · selected-recipe.json"
+    assert imported.adjustment == imported.operation.values["adjustment"]
+
+
+@pytest.mark.parametrize("has_catalogue_action", [False, True])
+def test_undo_keeps_selected_recipe(fitted, has_catalogue_action):
+    root, _, _ = fitted
+    before = _edit_selected_recipe(fitted, after_catalogue_edit=has_catalogue_action)
     edited = read_operation_history(root).operations[-1]
 
     restored = undo_build_action(root, edited.identity)

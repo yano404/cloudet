@@ -16,7 +16,6 @@ from cloudet.measure.recipe_checks import frame_ref_ids
 
 _EDIT = "measure.recipe.edit"
 _LOAD = "measure.recipe.load"
-_IMPORTED = "measure.recipe.input"
 _ROW_SECTIONS = ("construct", "measures")
 _SECTIONS = ("faces", "centre_sizes", "automatic_dimensions", *_ROW_SECTIONS)
 _FIELDS_OUTSIDE_EDITS = {"version", *_SECTIONS}
@@ -72,12 +71,13 @@ def _apply_entries(original, change):
 
 def apply_recipe_edit(recipe, operation):
     """Apply a recorded edit to the recipe at its original place in the sequence."""
-    fields = operation.values["fields"]
+    changes = operation.values.get("recipe_changes", operation.values)
+    fields = changes["fields"]
     edits = {"add": {key: value for key, value in fields["add"].items() if key != "version"},
              "edit": {key: value for key, value in fields["edit"].items() if key != "version"},
              "remove": [key for key in fields["remove"] if key != "version"]}
     updated = _apply_entries(recipe, edits)
-    for section, change in operation.values["sections"].items():
+    for section, change in changes["sections"].items():
         values = _apply_entries(_entries(recipe, section), change)
         if change.get("present", True):
             if change.get("empty"):
@@ -170,11 +170,11 @@ def recipe_edit_face_targets(recipe, delta):
 
 def replay_recipe(history, available_faces):
     """Rebuild the recipe in this catalogue and report any skipped Build edit."""
-    kinds = (PROJECT_SEED, _EDIT, _LOAD, _IMPORTED)
-    recipe_history = history.for_replay(lambda operation: operation.kind in kinds or _is_recipe_input(operation))
+    kinds = (PROJECT_SEED, _EDIT, _LOAD)
+    recipe_history = history.for_replay(lambda operation: operation.kind in kinds or is_recipe_input(operation))
 
     def apply_edit(recipe, operation):
-        if operation.kind == PROJECT_SEED or _is_recipe_input(operation):
+        if operation.kind == PROJECT_SEED or (is_recipe_input(operation) and "recipe" in operation.values):
             return _seed_recipe(operation, available_faces)
         updated = deepcopy(operation.values["recipe"]) if is_recipe_load(operation) else apply_recipe_edit(recipe, operation)
         _require_usable_recipe(updated, available_faces)
@@ -183,8 +183,9 @@ def replay_recipe(history, available_faces):
     return replay_operations({}, recipe_history, dict.fromkeys((*kinds, PROJECT_INPUT), apply_edit))
 
 
-def _is_recipe_input(operation):
-    return is_project_input(operation) and "recipe" in operation.values
+def is_recipe_input(operation):
+    """Tell whether the operation supplied a saved recipe or a change from an external recipe."""
+    return is_project_input(operation) and ("recipe" in operation.values or "recipe_changes" in operation.values)
 
 
 def is_build_edit(operation):
@@ -219,11 +220,12 @@ def unavailable_recipe_edits(history, replayed):
         if operation.identity not in refused:
             continue
         names = set()
+        changes = operation.values.get("recipe_changes", operation.values)
         for section in _ROW_SECTIONS:
-            edits = operation.values.get("sections", {}).get(section, {})
+            edits = changes.get("sections", {}).get(section, {})
             names.update(_revised_ids(edits))
             names.update(edits.get("remove", ()))
-        is_input = operation.kind in (PROJECT_SEED, _IMPORTED) or _is_recipe_input(operation)
+        is_input = operation.kind == PROJECT_SEED or is_recipe_input(operation)
         label = ", ".join(sorted(names)) or ("Saved recipe" if is_input else build_action_label(operation))
         yield f"{label}: not applied ({refused[operation.identity]})"
 
@@ -247,11 +249,13 @@ def _starting_recipe_notices(history, replayed):
 
 def _record_recipe_change(previous, before, proposed, source_name=None):
     delta = recipe_edit_values(before, proposed)
-    values = {**delta, "adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs)}
+    inputs = {"adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs)}
+    targets = recipe_edit_face_targets(proposed, delta)
     if source_name is not None:
-        values["source"] = source_name
-    return record_operation(_EDIT if source_name is None else _IMPORTED,
-                            targets=recipe_edit_face_targets(proposed, delta), values=values)
+        return record_operation(PROJECT_INPUT, targets=targets, values={
+            **inputs, "source": source_name, "recipe_changes": delta,
+        })
+    return record_operation(_EDIT, targets=targets, values={**delta, **inputs})
 
 
 def _record_recipe_load(previous, recipe, name):

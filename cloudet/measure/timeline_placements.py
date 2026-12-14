@@ -1,6 +1,6 @@
 """Associate each Measure step with the adjustment it actually used."""
 
-from cloudet.data.operations.operation_history import PROJECT_SEED
+from cloudet.data.operations.operation_history import PROJECT_SEED, is_project_input
 from cloudet.measure.measure_records import survey_cloud_change
 
 
@@ -15,7 +15,7 @@ def timeline_adjustments(history, active):
         if operation.kind == "register.solution.use":
             adjustment = next((target.split(":", 1)[1] for target in operation.targets
                                if target.startswith("adjustment:")), adjustment)
-        elif operation.kind.startswith(("measure.", "catalogue.")) and operation.values.get("adjustment"):
+        elif (is_project_input(operation) or operation.kind.startswith(("measure.", "catalogue."))) and operation.values.get("adjustment"):
             adjustment = operation.values["adjustment"]
         placements[operation.identity] = adjustment
     return placements

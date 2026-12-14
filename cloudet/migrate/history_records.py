@@ -11,7 +11,7 @@ from cloudet.data.operations.catalogue_operations import has_catalogue_actions, 
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_path
 from cloudet.data.operations.operation_history import (
     CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, OPERATION_HISTORY, PROJECT_INPUT, PROJECT_SEED,
-    RECIPE_START_RECORD, Operation, OperationHistory, history_from_values, history_needs_conversion,
+    RECIPE_START_RECORD, RECIPE_UPDATE_RECORD, Operation, OperationHistory, history_from_values, history_needs_conversion,
     operation_history_path,
 )
 from cloudet.data.project_updates import project_update
@@ -101,6 +101,10 @@ def _converted_history(history, catalogue):
             operation = replace(operation, kind=PROJECT_INPUT, values={"catalogue_changes": operation.values})
         elif operation.kind == RECIPE_START_RECORD:
             operation = replace(operation, kind=PROJECT_INPUT)
+        elif operation.kind == RECIPE_UPDATE_RECORD:
+            values = dict(operation.values)
+            changes = {field: values.pop(field) for field in ("fields", "sections")}
+            operation = replace(operation, kind=PROJECT_INPUT, values={**values, "recipe_changes": changes})
         operations.append(operation)
     return OperationHistory(tuple(operations))
 

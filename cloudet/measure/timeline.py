@@ -18,7 +18,8 @@ from cloudet.data.operations.find_history import FIND_LABEL, is_find_action, tim
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.recipe_operations import (
-    build_action_label, build_action_step, evaluated_build_outcomes, is_build_edit, replay_recipe, unavailable_recipe_edits,
+    build_action_label, build_action_step, evaluated_build_outcomes, is_build_edit, is_recipe_input, replay_recipe,
+    unavailable_recipe_edits,
 )
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import build_survey
@@ -142,7 +143,10 @@ def _timeline_row(operation, number, adjustment, objects, outcome, geometry_unav
 
 def _row_words(operation, objects):
     if is_project_input(operation):
-        return "Input imported", "Build recipe" if "recipe" in operation.values else "Objects and faces", ""
+        if is_recipe_input(operation):
+            source = operation.values.get("source")
+            return "Input imported", f"Build recipe · {source}" if source else "Build recipe", ""
+        return "Input imported", "Objects and faces", ""
     if is_find_action(operation):
         count = len(operation.targets)
         found = operation.values.get("outcome", {}).get("found")
