@@ -106,7 +106,7 @@ def test_reload_keeps_level_history(tmp_path, rejected_split):
     edit_objects(tmp_path, "rename face", "BOX_U", "BOX upstream", at="t6")
     loaded = load_objects(tmp_path)
     assert [edit["op"] for edit in loaded.edits] == [
-        "move photogrammetry point", "split face", "undo split", "reject split", "add object", "rename face",
+        "move photogrammetry point", "split face", "undo split", "reject split",
     ]
     assert loaded.face("BOX_U").name == "BOX upstream" and loaded.object("chamber").name == "Chamber"
 

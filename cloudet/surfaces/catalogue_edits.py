@@ -66,21 +66,21 @@ def _add_selected_photo_links(root, objects, names, created, notices):
 
 def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
     if op == "rename object":
-        objs.rename_object(target, value, at=at)
+        objs.rename_object(target, value)
     elif op == "rename face":
-        objs.rename_face(target, value, at=at)
+        objs.rename_face(target, value)
     elif op == "delete face":
-        objs.delete_face(target, at=at)
+        objs.delete_face(target)
     elif op == "move photo":
         names = (target,) if isinstance(target, str) else target
         move_photo_points(root, objs, names, value, at, from_face)
     elif op == "move face":
-        objs.move_face(target, value, at=at)
+        objs.move_face(target, value)
     elif op == "assume face error":
-        objs.assume_face_error(target, value, at=at)
+        objs.assume_face_error(target, value)
     elif op == "use photo point in face":
         name, use = value
-        objs.set_face_photo_use(target, name, use, at=at)
+        objs.set_face_photo_use(target, name, use)
     elif op in ("apply split", "reject split"):
         from cloudet.surfaces.level_proposals import level_proposals
         from cloudet.data.settings import load_settings
@@ -105,7 +105,7 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
     elif op == "undo split":
         objs.undo_split(target, at=at)
     elif op == "new object":
-        objs.add_object(value, oid=target or None, at=at)
+        objs.add_object(value, oid=target or None)
     elif op == "new face":
         add_catalogue_face(objs, target, value, at)
     elif op == "new face from photo":

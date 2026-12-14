@@ -125,7 +125,7 @@ def _create_catalogue_entity(objects, operation):
         raise ValueError("The creation needs its original object or face identity.")
     name = operation.values["name"]
     if entity == "object":
-        objects.add_object(name, oid=identity, record_edit=False)
+        objects.add_object(name, oid=identity)
     else:
         if objects.allocate_face_id(identity) != identity:
             raise ValueError(f"Face {identity} already exists.")
@@ -161,7 +161,7 @@ def _apply_catalogue_command(objects, operation, *, base=None, regions=None):
     expected, fields, apply = _COMMANDS[operation.kind]
     if entity != expected or not identity:
         raise ValueError("The edit needs its original object or face identity.")
-    apply(objects, identity, *(operation.values[field] for field in fields), record_edit=False)
+    apply(objects, identity, *(operation.values[field] for field in fields))
 
 
 def replay_catalogue_command(document, operation, base, *, regions=None):

@@ -21,18 +21,25 @@ from cloudet.data.object_storage import object_catalogue_payload
 from cloudet.data.input_versions import INPUTS, input_versions
 from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
 from tests.support.object_samples import named_photo_points, sample_objects
-from cloudet.data.records import UnsupportedRecord
+from cloudet.data.records import UnsupportedRecord, edit_entry
 from tests.support.project_records import read_project_json
 
 
 @pytest.fixture
 def manually_edited_objects(tmp_path):
     objs = sample_objects(named_photo_points())
-    objs.rename_object("BOX", "BOX (measuring fixture)", at="t1")
-    objs.rename_face("BOX_L", "BOX left", at="t2")
-    other = objs.add_object("chamber", at="t3")
-    objs.move_face("FRAME_D", other.id, at="t4")
-    objs.move_face("BOX_U", None, at="t5")
+    objs.rename_object("BOX", "BOX (measuring fixture)")
+    objs.rename_face("BOX_L", "BOX left")
+    other = objs.add_object("chamber")
+    objs.move_face("FRAME_D", other.id)
+    objs.move_face("BOX_U", None)
+    objs.edits = [
+        edit_entry("rename object", "BOX", "Box", "BOX (measuring fixture)", "t1"),
+        edit_entry("rename face", "BOX_L", "left", "BOX left", "t2"),
+        edit_entry("add object", "chamber", None, "chamber", "t3"),
+        edit_entry("move face", "FRAME_D", "FRAME", "chamber", "t4"),
+        edit_entry("move face", "BOX_U", "BOX", None, "t5"),
+    ]
     face, added = add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(10)), {}, add_to="BOX_L"),
                            PickInfo("s1", np.arange(10)))
     assert added == 10

@@ -57,7 +57,7 @@ def apply_rule_assignments(objects, values):
         if objects.face_of_photo(name) is not None:
             raise ValueError(f"{name} was assigned before these rules were applied.")
     for owner in values["object_creations"]:
-        objects.add_object(owner["name"], oid=owner["id"], symbol=owner["symbol"], record_edit=False)
+        objects.add_object(owner["name"], oid=owner["id"], symbol=owner["symbol"])
     for saved in values["face_creations"]:
         identity = saved["id"]
         if objects.allocate_face_id(identity) != identity:

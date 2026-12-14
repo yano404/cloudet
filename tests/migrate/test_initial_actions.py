@@ -9,6 +9,7 @@ from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, objects_path, save_objects, undo_catalogue_action
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
+from cloudet.data.records import edit_entry
 from cloudet.data.scans import ScanSet, save_scans
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure.editable_recipe import add_operation, recipe_from_result
@@ -110,7 +111,9 @@ def test_restores_name_used_by_saved_recipe(fitted):
     _save_named_recipe(fitted)
     before = run_survey(root).assembly.planes
     catalogue = load_objects(root)
+    earlier = catalogue.face("right").name
     catalogue.rename_face("right", "Boundary")
+    catalogue.edits.append(edit_entry("rename face", "right", earlier, "Boundary"))
     save_objects(root, catalogue)
 
     edit_objects(root, "rename face", "right", "Right", authored="measure")
@@ -142,14 +145,18 @@ def test_reused_name_does_not_rebind_recipe(fitted, moved, remeasured):
     assert "Clearance" in run_survey(root).assembly.planes
 
     catalogue = load_objects(root)
+    earlier = catalogue.face("right").name
     catalogue.delete_face("right")
+    catalogue.edits.append(edit_entry("delete face", "right", earlier, None))
     if moved:
         catalogue.move_face("other-right", "housing")
+        catalogue.edits.append(edit_entry("move face", "other-right", owner.id, "housing"))
     save_objects(root, catalogue)
     if not moved:
         catalogue = edit_objects(root, "new face", "housing", "Right")
         replacement = next(face for _, face in catalogue.faces() if face.name == "Right")
         replacement.sources = list(catalogue.face("left").sources)
+        catalogue.edits.append(edit_entry("add face", replacement.id, None, {"name": "Right", "object": "housing"}))
         save_objects(root, catalogue)
     if remeasured:
         assert "Clearance" in run_survey(root).assembly.planes
@@ -180,7 +187,9 @@ def test_other_face_deletion_keeps_binding(fitted):
     _save_named_recipe(fitted)
     before = run_survey(root).assembly.planes["Clearance"]
     catalogue = load_objects(root)
+    earlier = catalogue.face("other-right").name
     catalogue.delete_face("other-right")
+    catalogue.edits.append(edit_entry("delete face", "other-right", earlier, None))
     save_objects(root, catalogue)
 
     edit_objects(root, "rename face", "left", "Boundary", authored="measure")

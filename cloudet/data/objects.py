@@ -177,56 +177,45 @@ class Objects:
                     marks.setdefault(s.mark_key, f.id)
         return out
 
-    # ------------------------------------------------------------------ hand-made changes (kept in edits)
+    # Catalogue edits.
 
     def record_pick_device(self, face_id: str, scan_counts: dict[str, int], backend: str) -> None:
         """Record which device supplied new point indices for one saved Pick."""
         self.edits.append(edit_entry("pick region", face_id, None, {"scans": scan_counts, "compute_backend": backend}, None))
 
-    def rename_object(self, oid: str, name: str, *, at: str | None = None, record_edit=True) -> None:
-        o = self.object(oid)
-        name = available_object_name(name, (item.name for item in self.objects if item.id != oid))
-        if record_edit:
-            self.edits.append(edit_entry("rename object", oid, o.name, name, at))
-        o.name = name
+    def rename_object(self, oid: str, name: str) -> None:
+        """Change an object's label while preserving its identity."""
+        owner = self.object(oid)
+        owner.name = available_object_name(name, (item.name for item in self.objects if item.id != oid))
 
-    def rename_face(self, fid: str, name: str, *, at: str | None = None, record_edit=True) -> None:
-        f = self.face(fid)
-        name = self._name_free(name, self.owner(fid), but=(fid,))
-        if record_edit:
-            self.edits.append(edit_entry("rename face", fid, f.name, name, at))
-        f.name = name
+    def rename_face(self, fid: str, name: str) -> None:
+        """Change the face's label within the object that owns it."""
+        face = self.face(fid)
+        face.name = self._name_free(name, self.owner(fid), but=(fid,))
 
-    def delete_face(self, fid: str, *, at: str | None = None, record_edit=True) -> None:
+    def delete_face(self, fid: str) -> None:
         """Remove the selected face and its assignments from the catalogue."""
         face, owner = self.face(fid), self.owner(fid)
         (owner.faces if owner is not None else self.unassigned).remove(face)
         self.proposals = [proposal for proposal in self.proposals if proposal.get("face") != fid]
-        if record_edit:
-            self.edits.append(edit_entry("delete face", fid, face.name, None, at))
 
-    def move_face(self, fid: str, oid: str | None, *, at: str | None = None, record_edit=True) -> None:
+    def move_face(self, fid: str, oid: str | None) -> None:
         """Face ``fid`` to object ``oid`` (None: unassigned)."""
-        f, src = self.face(fid), self.owner(fid)
-        dst = None if oid is None else self.object(oid)
-        if src is dst:
+        face, source = self.face(fid), self.owner(fid)
+        destination = None if oid is None else self.object(oid)
+        if source is destination:
             return
-        self._name_free(f.name, dst)
-        (src.faces if src is not None else self.unassigned).remove(f)
-        (dst.faces if dst is not None else self.unassigned).append(f)
-        if record_edit:
-            self.edits.append(edit_entry("move face", fid, None if src is None else src.id, oid, at))
+        self._name_free(face.name, destination)
+        (source.faces if source is not None else self.unassigned).remove(face)
+        (destination.faces if destination is not None else self.unassigned).append(face)
 
-    def assume_face_error(self, face_id: str, sigma_mm: float | None, *, at: str | None = None, record_edit=True):
+    def assume_face_error(self, face_id: str, sigma_mm: float | None):
         """Record a manually assumed uncertainty or remove the assumption."""
         sigma_mm = assumed_face_error(sigma_mm)
         face = self.face(face_id)
-        if face.assumed_error_mm != sigma_mm:
-            if record_edit:
-                self.edits.append(edit_entry("assume face error", face_id, face.assumed_error_mm, sigma_mm, at))
-            face.assumed_error_mm = sigma_mm
+        face.assumed_error_mm = sigma_mm
 
-    def set_face_photo_use(self, face_id: str, name: str, use: bool, *, at: str | None = None, record_edit=True):
+    def set_face_photo_use(self, face_id: str, name: str, use: bool):
         """Retain the point assignment while changing its use in this face's fit."""
         face = self.face(face_id)
         if name not in face.photo:
@@ -240,26 +229,21 @@ class Objects:
         else:
             excluded.add(name)
         face.excluded_photo = tuple(point for point in face.photo if point in excluded)
-        if record_edit:
-            self.edits.append(edit_entry("use photo point in face", face_id, {"point": name, "use": before}, {"point": name, "use": use}, at))
 
     @staticmethod
     def allocate_object_id():
         """Issue an object identity independently of its name or photo symbol."""
         return f"object-{uuid4().hex}"
 
-    def add_object(self, name: str, *, oid: str | None = None, at: str | None = None,
-                   symbol: str | None = None, record_edit=True) -> Obj:
+    def add_object(self, name: str, *, oid: str | None = None, symbol: str | None = None) -> Obj:
         """Create an object with an available name."""
         name = available_object_name(name, (item.name for item in self.objects))
         oid = str(oid or name).strip()
         if not oid or any(_key(o.id) == _key(oid) for o in self.objects):
             raise ValueError(f"an object {oid!r} exists (ids are compared ignoring case)")
-        o = Obj(oid, name, symbol)
-        self.objects.append(o)
-        if record_edit:
-            self.edits.append(edit_entry("add object", oid, None, name, at))
-        return o
+        owner = Obj(oid, name, symbol)
+        self.objects.append(owner)
+        return owner
 
     def add_face(self, face: Face, oid: str | None = None) -> Face:
         """``face`` (its id made unique, its name free) to object ``oid`` (None: unassigned)."""
