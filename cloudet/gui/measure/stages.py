@@ -70,8 +70,9 @@ class MeasureStages:
         inspection = f" · {issues} to look at" if issues else (" · done" if inspected else "")
         assembly = f" · {built} built" if built else ""
         export = f" · {marked} to export" if marked else ""
+        faces = found if isinstance(found, str) else f"{found} / {total}"
         self.selector.show_labels({
-            MeasureStage.FACES: f"1 Faces · {found} / {total}",
+            MeasureStage.FACES: f"1 Faces · {faces}",
             MeasureStage.INSPECT: "2 Inspect" + inspection + ("…" if updating else ""),
             MeasureStage.BUILD: "3 Build" + assembly + export,
         })

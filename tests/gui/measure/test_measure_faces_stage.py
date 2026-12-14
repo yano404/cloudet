@@ -57,6 +57,28 @@ def test_find_count_matches_stage(search_project, qtbot):
         assert stage_caption(page, MeasureStage.FACES) == "1 Faces · 1 / 1"
 
 
+def test_initial_count_waits_for_guides(search_project, qtbot, monkeypatch):
+    find_faces(search_project, cancelled=lambda: False, progress=lambda *_: None)
+    read_started, release = Event(), Event()
+    read = face_search.read_face_guides
+
+    def hold_guides(*args, **kwargs):
+        read_started.set()
+        assert release.wait(10)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(face_search, "read_face_guides", hold_guides)
+    with open_window(qtbot, search_project) as window:
+        try:
+            window.set_workspace("measure")
+            qtbot.waitUntil(read_started.is_set)
+            page = window.measure_page
+            assert stage_caption(page, MeasureStage.FACES) == "1 Faces · checking…"
+        finally:
+            release.set()
+        qtbot.waitUntil(lambda: stage_caption(page, MeasureStage.FACES) == "1 Faces · 1 / 1")
+
+
 def test_stale_find_is_labelled(search_project, qtbot):
     previous = find_faces(search_project, cancelled=lambda: False, progress=lambda *_: None)
     save_face_acquisition(search_project, replace(previous, scan_input_version=None))

@@ -220,8 +220,11 @@ class MeasurePage(QWidget):
     def update_face_stage(self):
         """Update guidance and counts from the current objects and saved inputs."""
         pairs = self.objects.faces()
+        placed = bool(self.viewport.survey_poses())
+        guide_status = self.face_search.guide_status if placed and self.timeline.preview is None else ""
         found = len(self.found_faces())
-        self.stages.show_counts(found, len(pairs), len(self.inspection.issues), inspected=self.inspection.ready,
+        self.stages.show_counts(guide_status or found, len(pairs), len(self.inspection.issues),
+                                inspected=self.inspection.ready,
                                 updating=self.inspection.updating,
                                 built=sum(bool(row.values) for row in self.assembly.rows), marked=len(self.assembly.marked))
         notice, destination = "", None
@@ -229,14 +232,14 @@ class MeasurePage(QWidget):
         has_photo = any(name in photo for _, face in pairs for name in face.photo)
         if not pairs:
             notice, destination = "No objects yet\nCreate objects and faces in Register › Objects.", "objects"
-        elif not self.viewport.survey_poses():
+        elif not placed:
             notice, destination = "No solution for Measure\nChoose a solution in Register › Solutions.", "solutions"
-        elif not has_photo and not found:
+        elif not guide_status and not has_photo and not found:
             notice = "No photogrammetry\nSelect a face and add its points with P."
-        elif not found:
+        elif not guide_status and not found:
             notice = ("No faces measured yet\nFind faces from photogrammetry locates faces in all registered scans. "
                       "Inspect shows the measured faces and where their sources disagree.")
-        can_find = bool(has_photo and self.viewport.survey_poses() and not self.window.files.read_only
+        can_find = bool(has_photo and placed and not guide_status and not self.window.files.read_only
                         and not self.timeline.historical)
         if self.window.workspace != "measure":
             return

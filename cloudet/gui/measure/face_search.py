@@ -12,6 +12,9 @@ from cloudet.measure.find_faces import find_faces
 from cloudet.measure.survey_workflow import run_survey
 
 
+_EMPTY_GUIDES = FaceGuides({}, (), None)
+
+
 class FaceSearch(QObject):
     """Use the window's work lanes to find faces and update their scene."""
 
@@ -22,7 +25,7 @@ class FaceSearch(QObject):
         super().__init__(page)
         self.page = page
         self.window = page.window
-        self.guides = FaceGuides({}, (), None)
+        self._guides = None
         self.previews = {}
         self.adjustment = None
         self.found.connect(self._preview, Qt.QueuedConnection)
@@ -47,6 +50,18 @@ class FaceSearch(QObject):
         """Whether a face search is still finishing."""
         return self.work.worker is not None
 
+    @property
+    def guides(self):
+        """Give the scene the last adopted guide data for its adjustment."""
+        return self._guides if isinstance(self._guides, FaceGuides) else _EMPTY_GUIDES
+
+    @property
+    def guide_status(self):
+        """Describe a pending or failed first read for the current adjustment."""
+        if self.adjustment != self.window.project_state.view.adjustment_id or self._guides is None:
+            return "checking…"
+        return "" if isinstance(self._guides, FaceGuides) else "unavailable"
+
     def update_face_guides(self, fields):
         """Refresh guides after an input changes while Measure is open."""
         if self.window.workspace == "measure" and fields & {
@@ -59,11 +74,11 @@ class FaceSearch(QObject):
         view = self.window.project_state.view
         if self.adjustment != view.adjustment_id:
             self.adjustment = view.adjustment_id
-            self.guides = FaceGuides({}, (), None)
+            self._guides = None
             self.previews.clear()
         transforms = self.page.viewport.survey_poses()
         if not transforms or view.adjustment_id is None:
-            self.guides = FaceGuides({}, (), None)
+            self._guides = None
             return
         display = DisplayGuideInputs(view.adjustment_id, view.settings, view.registration, transforms,
                                      view.catalogue, self.window.project_state.mark_guides, tuple(view.scans))
@@ -135,7 +150,7 @@ class FaceSearch(QObject):
         if worker.result is None:
             return
         acquisition = worker.result
-        self.guides = FaceGuides(self.guides.photos, self.guides.marks, acquisition)
+        self._guides = FaceGuides(self.guides.photos, self.guides.marks, acquisition)
         found = self.page.found_faces()
         before = request.selection[2]
         summary = f"Found {len(found)} of {len(self.page.objects.faces())} faces ({len(found - before)} new)."
@@ -146,8 +161,10 @@ class FaceSearch(QObject):
 
     def _show_guides(self, _request, worker):
         if worker.error is None:
-            self.guides = worker.result
-        elif self.window.workspace == "measure":
+            self._guides = worker.result
+        elif not isinstance(self._guides, FaceGuides):
+            self._guides = worker.error
+        if worker.error is not None:
             self.window.status(f"Could not read face guides: {worker.error}", workspace="measure")
         self.page.refresh_face_guides()
 
