@@ -6,7 +6,7 @@ from cloudet.data.operations.catalogue_operations import is_catalogue_edit
 from cloudet.data.operations.operation_controls import is_timeline_change
 from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.recipe_operations import is_build_edit
+from cloudet.measure.recipe_operations import build_action_label, is_build_edit
 from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action
 from cloudet.measure.timeline_changes import undo_measure_action
@@ -38,15 +38,16 @@ def show_current_before_undo(window):
 
 
 def _build_edit(window, root, operation):
+    label = build_action_label(operation)
     def undo(project):
         return undo_build_action(project, operation.identity)
 
     def adopt_restored_assembly(result, workspace):
         if window.measure_page is not None:
             window.measure_page.faces.show_record(result)
-        window.status("Build edit undone.", workspace=workspace)
+        window.status(f"{label} undone.", workspace=workspace)
 
-    return UndoRecord("Build edit", root, undo, adopt_restored_assembly, background=True)
+    return UndoRecord(label, root, undo, adopt_restored_assembly, background=True)
 
 
 def _matching_edit(window, root, operation):

@@ -12,7 +12,7 @@ from cloudet.data.operations.operation_controls import deleted_actions, effectiv
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_operations import is_build_edit, replay_recipe
+from cloudet.measure.recipe_operations import is_build_edit, is_recipe_load, replay_recipe
 from cloudet.measure.timeline import is_measure_action, preview_measure_action
 from cloudet.measure.find_faces import revise_find
 from cloudet.data.operations.find_history import find_result_key, is_find_action
@@ -63,7 +63,7 @@ class _EditContext:
 
 def has_replaceable_targets(operation):
     """Recognize Measure's saved actions that have an Edit command."""
-    return is_measure_action(operation) and (
+    return is_measure_action(operation) and not is_recipe_load(operation) and (
         is_build_edit(operation) or is_catalogue_edit(operation) or is_find_action(operation)
     )
 
@@ -94,6 +94,8 @@ def timeline_replacements(root, version, identity):
     with project_reader(root):
         history, action = require_timeline_action(root, version, identity)
         context = _edit_context(root, history, action)
+        if is_recipe_load(action):
+            return ()
         if is_build_edit(action):
             recipe = context.preceding_recipe(context.prefix)
             command = context.geometry_edit(recipe)
@@ -112,6 +114,8 @@ def timeline_replacements(root, version, identity):
 def prepare_timeline_replacement(root, history, action, location, destination):
     """Revalidate a replacement against the history held by the project writer."""
     context = _edit_context(root, history, action)
+    if is_recipe_load(action):
+        raise InvalidMeasurement("This action loads a whole recipe. Use Load recipe to choose another file.")
     if is_build_edit(action):
         if location == ("geometry",):
             recipe = context.preceding_recipe(context.prefix)

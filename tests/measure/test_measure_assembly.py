@@ -15,7 +15,7 @@ from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.recipe_operations import replay_recipe
+from cloudet.measure.recipe_operations import is_recipe_load, replay_recipe
 from cloudet.measure.recipe_files import load_recipe
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe, undo_build_action
@@ -122,6 +122,36 @@ def test_undo_rebuilds_the_recorded_recipe(fitted):
     rebuilt = run_survey(root)
     assert "Clearance" in rebuilt.assembly.planes and "Allowance" not in rebuilt.assembly.planes
     assert first not in read_operation_history(root).undone_ids
+
+
+@pytest.fixture
+def loaded_replacement(fitted):
+    root, measured, choices = fitted
+    _save_offset(root, measured, choices["left"], "Original")
+    previous = load_active_survey(root)
+    history = read_operation_history(root)
+    imported = add_operation(recipe_from_result(measured), action="offset", name="Replacement",
+                             choices={"plane": choices["right"]}, values={"distance_mm": 3.5})
+    save_survey_recipe(root, previous, imported, loaded_from="replacement.json")
+    recorded = read_operation_history(root)
+    action, = recorded.operations[len(history.operations):]
+    assert is_recipe_load(action)
+    return root, recorded, action
+
+
+def test_loaded_recipe_is_one_replacement(loaded_replacement):
+    root, history, action = loaded_replacement
+    result = load_active_survey(root).body["assembly"]["planes"]
+    assert "Replacement" in result and "Original" not in result
+    assert history.operations[-1] == action
+
+
+def test_undo_load_restores_previous_recipe(loaded_replacement):
+    root, _, action = loaded_replacement
+
+    restored = undo_build_action(root, action.identity).body["assembly"]["planes"]
+
+    assert "Original" in restored and "Replacement" not in restored
 
 
 @pytest.mark.parametrize("has_catalogue_action", [False, True])

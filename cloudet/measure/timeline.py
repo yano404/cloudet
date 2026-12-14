@@ -17,14 +17,13 @@ from cloudet.measure.face_inputs import FitCatalogue
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action, timeline_find_key
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
 from cloudet.measure.measure_survey import measure_survey
-from cloudet.measure.recipe_operations import evaluated_build_outcomes, is_build_edit, replay_recipe, unavailable_recipe_edits
+from cloudet.measure.recipe_operations import (
+    build_action_label, build_action_step, evaluated_build_outcomes, is_build_edit, replay_recipe, unavailable_recipe_edits,
+)
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import build_survey
 from cloudet.measure.survey_solution import resolve_survey_solution
 from cloudet.measure.timeline_placements import timeline_adjustments, timeline_clouds_recorded
-
-
-_GEOMETRY_FIELDS = ("construct", "measures")
 
 
 @dataclass(frozen=True)
@@ -149,15 +148,11 @@ def _row_words(operation, objects):
     if is_build_edit(operation):
         source = operation.values.get("source")
         if source:
-            return "Load recipe", source, ""
-        values = operation.values["sections"]
-        entries = [row for section in _GEOMETRY_FIELDS for change in ("add", "edit")
-                   for row in values.get(section, {}).get(change, {}).values()]
-        step = entries[0] if entries else {}
-        label = str(step.get("op", "Build edit")).replace("_", " ").capitalize()
+            return build_action_label(operation), source, ""
+        step = build_action_step(operation)
         result = f"{step['distance_mm']:g} mm" if "distance_mm" in step else ""
         targets = " · ".join(filter(None, (step.get("id"), " · ".join(names))))
-        return label, targets, result
+        return build_action_label(operation), targets, result
     return catalogue_action_label(operation), " · ".join(names), ""
 
 

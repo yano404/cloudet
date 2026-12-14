@@ -160,7 +160,7 @@ def _refit(project, record):
     return load_active_survey(project)
 
 
-def save_survey_recipe(project, previous, recipe):
+def save_survey_recipe(project, previous, recipe, *, loaded_from=None):
     """Build with the proposed recipe and commit the two records together."""
     root = Path(project).resolve(strict=True)
     recipe = deepcopy(recipe)
@@ -176,6 +176,7 @@ def save_survey_recipe(project, previous, recipe):
         base = history if not starting else OperationHistory(starting)
         recipe, actions = prepare_recipe_edit(
             previous, recipe, base, _catalogue_face_ids(root), source_name=None if selected is None else selected.name,
+            loaded_from=loaded_from,
         )
         return _publish_recipe(root, _RecipePublication(recipe, checked), history, (*starting, *actions))
 

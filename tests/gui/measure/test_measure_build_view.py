@@ -8,11 +8,13 @@ import numpy as np
 from PySide6.QtCore import Qt
 
 from cloudet.cli import main
+from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.gui.project_selection import ObjectKey
 from tests.support.window_actions import table_records
@@ -52,6 +54,26 @@ def test_shortcut_builds_supported_axes(assembly, qtbot):
     build = window.measure_page.assembly.build
     assert build.table.model().index(0, 1).data() == "Housing centre x"
     assert load_active_survey(root).body["assembly"]["measurements"][0]["value"] == pytest.approx(30., abs=.001)
+
+
+def test_load_uses_the_saved_undo(assembly, qtbot, monkeypatch):
+    window, root = assembly
+    initial = load_active_survey(root)
+    left = next(choice for choice in available_geometry(initial, {}) if choice.identity == "left")
+    replacement = add_operation(recipe_from_result(initial), action="offset", name="Replacement",
+                                choices={"plane": left}, values={"distance_mm": 3.5})
+    path = store_payload(root / "replacement.json", RECIPE, replacement, root=root)
+    _build(window, qtbot)
+    before = load_active_survey(root).body["assembly"]["measurements"]
+    monkeypatch.setattr(window.dialogs, "open_file", lambda *_: str(path))
+
+    window.measure_page.assembly.actions.load_recipe.click()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+    assert window.edit_history.action.text() == "Undo Load recipe"
+    window.edit_history.action.trigger()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    assert load_active_survey(root).body["assembly"]["measurements"] == before
 
 
 def test_dimensions_show_object_names(tmp_path, qtbot):

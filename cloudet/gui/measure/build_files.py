@@ -1,6 +1,7 @@
 """Read and publish the recipe and geometry files chosen in Build."""
 
 from functools import partial
+from pathlib import Path
 
 from cloudet.gui.common.errors import UserError
 from cloudet.measure.editable_recipe import recipe_from_result
@@ -48,4 +49,4 @@ class BuildFiles:
         source = self.window.dialogs.open_file("Load recipe", "JSON files (*.json)")
         if source:
             recipe = scoped_face_recipe(load_recipe(source), self.page.objects)
-            self.adopt(recipe)
+            self.adopt(recipe, loaded_from=Path(source).name)

@@ -17,6 +17,8 @@ from cloudet.measure.recipe_checks import frame_ref_ids
 _SEED = "measure.recipe.seed"
 _RECIPE_BASES = frozenset((PROJECT_SEED, _SEED))
 _EDIT = "measure.recipe.edit"
+_LOAD = "measure.recipe.load"
+_IMPORTED = "measure.recipe.input"
 _ROW_SECTIONS = ("construct", "measures")
 _SECTIONS = ("faces", "centre_sizes", "automatic_dimensions", *_ROW_SECTIONS)
 _FIELDS_OUTSIDE_EDITS = {"version", *_SECTIONS}
@@ -170,13 +172,13 @@ def recipe_edit_face_targets(recipe, delta):
 
 def replay_recipe(history, available_faces):
     """Rebuild the recipe in this catalogue and report any skipped Build edit."""
-    kinds = (*_RECIPE_BASES, _EDIT)
+    kinds = (*_RECIPE_BASES, _EDIT, _LOAD, _IMPORTED)
     recipe_history = history.for_replay(lambda operation: operation.kind in kinds)
 
     def apply_edit(recipe, operation):
         if operation.kind in _RECIPE_BASES:
             return _seed_recipe(operation, available_faces)
-        updated = apply_recipe_edit(recipe, operation)
+        updated = deepcopy(operation.values["recipe"]) if is_recipe_load(operation) else apply_recipe_edit(recipe, operation)
         _require_usable_recipe(updated, available_faces)
         return updated
 
@@ -185,8 +187,27 @@ def replay_recipe(history, available_faces):
 
 def is_build_edit(operation):
     """Tell whether the action changes a Build recipe."""
-    return operation.kind == _EDIT
+    return operation.kind in (_EDIT, _LOAD)
 
+
+def is_recipe_load(operation):
+    """Tell whether the operator replaced the recipe with a whole loaded recipe."""
+    return operation.kind == _LOAD
+
+
+def build_action_step(operation):
+    """Return the first geometry step changed by a Build action, if there is one."""
+    sections = operation.values.get("sections", {})
+    return next((row for section in _ROW_SECTIONS for change in ("add", "edit")
+                 for row in sections.get(section, {}).get(change, {}).values()), {})
+
+
+def build_action_label(operation):
+    """Describe a Build action consistently in the timeline and Undo menu."""
+    if is_recipe_load(operation) or operation.values.get("source"):
+        return "Load recipe"
+    step = build_action_step(operation)
+    return str(step.get("op", "Build edit")).replace("_", " ").capitalize()
 
 
 def unavailable_recipe_edits(history, replayed):
@@ -200,7 +221,9 @@ def unavailable_recipe_edits(history, replayed):
             edits = operation.values.get("sections", {}).get(section, {})
             names.update(_revised_ids(edits))
             names.update(edits.get("remove", ()))
-        label = ", ".join(sorted(names)) or ("Saved recipe" if operation.kind in _RECIPE_BASES else "Build edit")
+        label = ", ".join(sorted(names)) or (
+            "Saved recipe" if operation.kind in (*_RECIPE_BASES, _IMPORTED) else build_action_label(operation)
+        )
         yield f"{label}: not applied ({refused[operation.identity]})"
 
 
@@ -226,10 +249,18 @@ def _record_recipe_change(previous, before, proposed, source_name=None):
     values = {**delta, "adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs)}
     if source_name is not None:
         values["source"] = source_name
-    return record_operation(_EDIT, targets=recipe_edit_face_targets(proposed, delta), values=values)
+    return record_operation(_EDIT if source_name is None else _IMPORTED,
+                            targets=recipe_edit_face_targets(proposed, delta), values=values)
 
 
-def prepare_recipe_edit(previous, proposed, history, available_faces, *, source_name=None):
+def _record_recipe_load(previous, recipe, name):
+    targets = tuple(sorted({face["face_id"] for face in recipe.get("faces", {}).values()}))
+    values = {"recipe": recipe, "source": name, "adjustment": previous.solution.identity,
+              "survey_inputs": list(previous.inputs)}
+    return record_operation(_LOAD, targets=targets, values=values)
+
+
+def prepare_recipe_edit(previous, proposed, history, available_faces, *, source_name=None, loaded_from=None):
     """Capture the changed Build steps, then compute what the edit will project."""
     measured_recipe = recipe_from_result(previous)
     before = measured_recipe
@@ -242,7 +273,9 @@ def prepare_recipe_edit(previous, proposed, history, available_faces, *, source_
     if source_name is not None and measured_recipe != before:
         operations = (*operations, _record_recipe_change(previous, before, measured_recipe, source_name))
         before = measured_recipe
-    operations = (*operations, _record_recipe_change(previous, before, proposed))
+    action = (_record_recipe_change(previous, before, proposed) if loaded_from is None else
+              _record_recipe_load(previous, proposed, loaded_from))
+    operations = (*operations, action)
     result = replay_recipe(OperationHistory((*prefix, *operations)), available_faces)
     identities = {action.identity for action in operations}
     refused = next((outcome.reason for outcome in result.outcomes if outcome.identity in identities and outcome.reason), None)
@@ -260,11 +293,12 @@ def _unevaluated_entries(assembly):
 
 
 def _action_failed_in_assembly(operation, assembly, missing):
-    fields = operation.values["fields"]
+    changes = recipe_edit_values({}, operation.values["recipe"]) if is_recipe_load(operation) else operation.values
+    fields = changes["fields"]
     frame = fields["add"].get("frame", fields["edit"].get("frame"))
     if frame and assembly["recipe"].get("frame") == frame and assembly.get("frame") is None:
         return "The display frame could not be calculated."
-    sections = operation.values["sections"]
+    sections = changes["sections"]
     failures = []
     for section in _ROW_SECTIONS:
         change = sections.get(section, {})

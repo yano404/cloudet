@@ -343,14 +343,15 @@ class BuildOperations:
         if self.window.dialogs.run(dialog) == QMessageBox.Yes:
             self._save(change_operation(recipe, row.identity, remove=references))
 
-    def _save(self, recipe, *, show_frame=None):
+    def _save(self, recipe, *, show_frame=None, loaded_from=None):
         root = self.window.project_state.view.root
-        self.page.run_edit("Saving the assembly recipe and measuring …", self._fitting(root, recipe, show_frame))
+        self.page.run_edit("Saving the assembly recipe and measuring …",
+                           self._fitting(root, recipe, show_frame, loaded_from=loaded_from))
 
-    def _fitting(self, root, recipe=None, show_frame=None):
+    def _fitting(self, root, recipe=None, show_frame=None, *, loaded_from=None):
         try:
             if recipe is not None:
-                yield partial(save_survey_recipe, root, self.record, recipe)
+                yield partial(save_survey_recipe, root, self.record, recipe, loaded_from=loaded_from)
                 record = yield partial(load_active_survey, root)
             else:
                 record = yield partial(refit_after_edit, root)
