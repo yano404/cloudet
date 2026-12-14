@@ -210,7 +210,7 @@ class ProjectWindow(QMainWindow):
 
     def reset_layout(self) -> None:
         """Restore the active workspace’s default dock arrangement."""
-        self.dock_layout.reset()
+        self.dock_layout.reset(available=self.workspaces.available_panes(self.workspace))
         if self.workspace == "measure" and self.measure_page is not None:
             self.measure_page.choose_stage(self.measure_page.stage)
 
@@ -219,8 +219,7 @@ class ProjectWindow(QMainWindow):
         self.dock_layout.shown()
 
     def _update_workspace_menu(self, workspace):
-        available = self.measure_page.stage_panes() if workspace == "measure" and self.measure_page is not None else None
-        self.view_controls.select(workspace, available=available)
+        self.view_controls.select(workspace, available=self.workspaces.available_panes(workspace))
         editable = self.project_state.view.root is not None and not self.files.read_only
         self.workspaces.enable_file_commands(workspace, editable=editable)
 

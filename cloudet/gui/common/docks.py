@@ -209,15 +209,15 @@ class DockSet:
         """Follow the native dock's placement and close its popup when moved."""
         self._events.bind_pane_shape(dock, content, arrange, dismiss)
 
-    def arrange(self, layout: PaneLayout) -> None:
-        """Put the workspace's docks in their default places."""
+    def arrange(self, layout: PaneLayout, *, available=None) -> None:
+        """Put the docks in their default places, showing only available panes."""
         self._default_corners()
         first_in_area = {}
         for pane in layout.panes:
             dock = self.docks[pane.name]
             dock.setFloating(False)
             self.window.addDockWidget(pane.area, dock)
-            dock.setVisible(True)
+            dock.setVisible(available is None or pane.name in available)
             first = first_in_area.setdefault(pane.area, dock)
             if layout.tabify and first is not dock:
                 self.window.tabifyDockWidget(first, dock)

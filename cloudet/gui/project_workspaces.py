@@ -127,7 +127,7 @@ class ProjectWorkspaces:
             self._highlight_workspace(workspace)
             self.window.pages.setCurrentWidget(entry.widget)
             if shown is not None:
-                self.window.dock_layout.restore()
+                self.window.dock_layout.restore(available=self.available_panes(workspace))
                 shown()
             self.window.toolbar.show_stage_selector(workspace == "measure")
             self.window.show_solution_caption()
@@ -199,6 +199,10 @@ class ProjectWorkspaces:
         self._install_pane_actions("mark")
         page.attach_mark_controls()
         self.mark_page = page
+
+    def available_panes(self, workspace):
+        """List current stage panes, or allow every pane of the workspace."""
+        return self.measure_page.stage_panes() if workspace == "measure" and self.measure_page is not None else None
 
     def includes(self, workspace):
         """Return whether the workspace has a registered entry."""

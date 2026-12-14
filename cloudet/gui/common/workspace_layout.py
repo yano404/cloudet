@@ -19,19 +19,19 @@ class WorkspaceLayout:
         self._arranged = False
         self.docks.hide_other_workspaces(workspace)
 
-    def restore(self):
+    def restore(self, *, available=None):
         """Put the active workspace in its saved arrangement or its default arrangement."""
         if not self.docks.names_of(self.workspace):
             return
         saved = self.saved.get(self.workspace)
         if saved is None:
             saved = self.docks.settings().value(self._key)
-        self._default()
-        self._restore_saved(saved)
+        self._default(available)
+        self._restore_saved(saved, available)
         self._arranged = True
         self._finish_arrangement()
 
-    def _restore_saved(self, saved):
+    def _restore_saved(self, saved, available):
         if not isinstance(saved, dict):
             return
         names, state = saved.get("panes"), saved.get("state")
@@ -43,7 +43,7 @@ class WorkspaceLayout:
                 self._is_placed(self.docks.docks[name]) for name in self._pane_names()):
             self._size_after_show = None
         else:
-            self._default()
+            self._default(available)
 
     def _is_placed(self, dock):
         return dock.isFloating() or self.window.dockWidgetArea(dock) != Qt.NoDockWidgetArea
@@ -62,10 +62,10 @@ class WorkspaceLayout:
     def _version(self):
         return self.docks.layouts[self.workspace].version
 
-    def _default(self):
+    def _default(self, available):
         size = self.window.size()
         layout = self.docks.layouts[self.workspace]
-        self.docks.arrange(layout)
+        self.docks.arrange(layout, available=available)
         self.window.resize(size)
         self._size_after_show = None if self.window.isVisible() else layout
 
@@ -94,7 +94,7 @@ class WorkspaceLayout:
             return self.workspace, self._capture_state()
         return None
 
-    def reset(self):
+    def reset(self, *, available=None):
         """Forget the active workspace's saved arrangement."""
         if not self.docks.names_of(self.workspace):
             return
@@ -102,7 +102,7 @@ class WorkspaceLayout:
         self.saved.pop(self.workspace, None)
         preferences.remove(self._key)
         preferences.sync()
-        self._default()
+        self._default(available)
         self._finish_arrangement()
 
     def shown(self):
