@@ -37,6 +37,13 @@ class PrecheckView(QWidget):
         self.foot.setWordWrap(True)
         lay.addWidget(self.foot)
 
+    def show_empty(self):
+        """Clear the diagnostics when there are no scans to check."""
+        self.head.set_notice("No scans yet.", role="muted")
+        self.table.records.present_records(())
+        self.overlap_notice.hide()
+        self.foot.hide()
+
     def show_result(self, pc, previous, params) -> None:
         t = self.table
         moved = changes(previous, pc)

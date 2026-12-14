@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from cloudet.data.objects import Objects
-from cloudet.gui.common.notices import Notice
+from cloudet.gui.common.notices import ADD_SCANS_PROMPT, Notice
 from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.measure.browser import MeasureBrowser
 from cloudet.gui.measure.build_operations import BuildOperations
@@ -47,7 +47,11 @@ class MeasurePage(QWidget):
         self.face_search = FaceSearch(self)
         self.stages = MeasureStages(
             self.choose_stage, lambda: self.window.guard(self.face_search.start, workspace="measure"),
-            self.face_search.cancel, lambda: self.open_register("objects"), lambda: self.open_register("solutions"),
+            self.face_search.cancel, {
+                "mark": lambda: window.set_workspace("mark"),
+                "objects": lambda: self.open_register("objects"),
+                "solutions": lambda: self.open_register("solutions"),
+            },
         )
         self.browser.mount_find_actions(self.stages.find, self.stages.cancel)
         self.browser.mount_face_controls(self.next_pick, self.add_mark_plane)
@@ -233,7 +237,10 @@ class MeasurePage(QWidget):
         notice, destination = "", None
         photo = self.face_search.guides.photos
         has_photo = any(name in photo for _, face in pairs for name in face.photo)
-        if not pairs:
+        if not self.window.project_state.view.scans:
+            notice, destination = ADD_SCANS_PROMPT, "mark"
+            self.stages.destinations["mark"].setEnabled(not self.window.files.read_only)
+        elif not pairs:
             notice, destination = "No objects yet\nCreate objects and faces in Register › Objects.", "objects"
         elif not placed:
             notice, destination = "No solution for Measure\nChoose a solution in Register › Solutions.", "solutions"

@@ -190,6 +190,9 @@ class PlacedScans:
         self.reads.cancel(stop_running=True)
 
     def _set_caption(self):
+        if not self.state.view.scans:
+            self.viewport.caption.setText("scans shown: 0")
+            return
         content = self.content
         label = content.label if content is not None else ", ".join(self.scans_shown) or "select a row to see it here"
         prefix = "registered · " if content is None else content.caption_prefix

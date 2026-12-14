@@ -46,6 +46,9 @@ class ProjectWorkspaces:
         }
         self._create_file_commands()
         self.entries["register"].build()
+        prompt = self.window.register_panes.scan_prompt
+        self.window.view_sessions.attach_prompt(self.presentations["register"], prompt)
+        prompt.hide()
         self.navigation = WorkspaceNavigation(
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
         )

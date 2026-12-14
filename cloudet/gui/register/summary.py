@@ -167,7 +167,11 @@ class SummaryPanel:
         self._layout = lay
 
     def set_blocker(self, reason=""):
-        self.precheck_line.set_notice(f"Adjust stopped: {reason}" if reason else "")
+        """Show why Adjust is unavailable for the current inputs."""
+        if not self.window.project_state.view.scans:
+            self.precheck_line.set_notice("No scans yet.", role="muted")
+        else:
+            self.precheck_line.set_notice(f"Adjust stopped: {reason}" if reason else "", role="problem")
 
     def _build_settings(self) -> QWidget:
         w = QWidget()
@@ -349,12 +353,13 @@ class SummaryPanel:
         for checkbox in self.boxes.values():
             checkbox.setEnabled(writable)
         pc = window.register_panes.precheck.result
-        self.commands["Pre-check"].setEnabled(not busy)
+        available = bool(window.project_state.view.scans) and not busy
+        self.commands["Pre-check"].setEnabled(available)
         ok = pc is not None and pc.ok and not window.register_panes.precheck.stale()
-        self.commands["Adjust"].setEnabled(writable and not busy and ok)
+        self.commands["Adjust"].setEnabled(writable and available and ok)
         self.commands["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or window.register_panes.precheck.stale() else
                                                           f"stopped by the Pre-check: {pc.reason}"))
-        can_check = writable and not busy and window.registration.check_target() is not None
+        can_check = writable and available and window.registration.check_target() is not None
         self.commands["Check"].setEnabled(can_check)
         self.commands["Check"].setToolTip("Save the solution first" if window.project_state.view.pending is not None else "")
         pending = window.project_state.view.pending is not None

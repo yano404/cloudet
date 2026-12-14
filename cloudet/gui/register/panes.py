@@ -11,6 +11,7 @@ from cloudet.gui.project_selection import OverlapKey, ScanKey
 from cloudet.gui.common.commands import CommandButton
 from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
 from cloudet.gui.common.docks import Pane, PaneLayout
+from cloudet.gui.common.notices import ADD_SCANS_PROMPT, PrerequisiteNotice
 from cloudet.gui.register.overlap_connections import PRECHECK_STALE
 from cloudet.gui.register.comparison import CompareView
 from cloudet.gui.register.face_review import FaceReviewView
@@ -76,6 +77,9 @@ class RegisterPanes:
         self.face_review = FaceReviewView(self.window)
         self.table = ObservationsTable(self.window)
         self.summary = SummaryPanel(self.window, self._show_precheck)
+        self.open_mark = QPushButton("Open Mark")
+        self.open_mark.clicked.connect(lambda: self.window.set_workspace("mark"))
+        self.scan_prompt = PrerequisiteNotice((self.open_mark,))
         self.precheck_view = PrecheckView()
         for chooser in (self.precheck_view, self.summary.connections):
             chooser.overlap_chosen.connect(lambda pair: self.window.guard(lambda: self.select_overlap(pair)))
@@ -121,9 +125,12 @@ class RegisterPanes:
             self.table.records_changed()
         if self.window.workspace != "register":
             return
+        if fields & {"project", "scans"}:
+            self._present_scan_prompt()
+            self.sync_buttons()
         if "overlap" in fields:
             self._reflect_overlap()
-        if "network_check" in fields:
+        if fields & {"network_check", "scans"}:
             self._reflect_precheck()
         if fields & {"registration", "solution", "pending"}:
             self.summary.fill()
@@ -166,6 +173,7 @@ class RegisterPanes:
 
     def enter(self) -> None:
         """Refresh the active tab before showing results received while away."""
+        self._present_scan_prompt()
         if self.table.show_pending_rows():
             self.summary.fill()
         self.on_tab()
@@ -176,6 +184,12 @@ class RegisterPanes:
             self.present_waiting_result(command)
         self.sync_buttons()
 
+    def _present_scan_prompt(self):
+        view = self.window.project_state.view
+        empty = view.root is not None and not view.scans
+        self.open_mark.setEnabled(not self.window.files.read_only)
+        self.scan_prompt.show_message(ADD_SCANS_PROMPT if empty else "", self.open_mark)
+
     def _show_precheck(self):
         self.show_centre(self.precheck_view)
         self._reflect_precheck()
@@ -184,6 +198,11 @@ class RegisterPanes:
     def _reflect_precheck(self):
         view = self.window.project_state.view
         check = view.network_check
+        if not view.scans:
+            self._visible_precheck = None
+            self.summary.set_blocker()
+            self.precheck_view.show_empty()
+            return
         if check is self._visible_precheck:
             return
         self._visible_precheck = check

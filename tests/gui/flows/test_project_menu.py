@@ -111,6 +111,38 @@ def test_open_leaves_history_unwritten(windows, empty_catalogue):
     assert (path.stat().st_mtime_ns, path.read_bytes()) == original
 
 
+@pytest.mark.parametrize("workspace", ("register", "measure"))
+def test_missing_scans_guides_to_mark(windows, empty_catalogue, workspace):
+    """Both placed workspaces guide the operator to add scans."""
+    windows.start(empty_catalogue)
+    window = windows.current
+    window.set_workspace(workspace)
+    if workspace == "register":
+        prompt = window.register_panes.scan_prompt
+        open_mark = window.register_panes.open_mark
+    else:
+        stages = window.measure_page.stages
+        prompt = stages.prompt
+        open_mark = stages.destinations["mark"]
+    assert prompt.title.text() == "No scans yet"
+    assert prompt.detail.text() == "Add scans in Mark."
+    assert open_mark.isVisible()
+    open_mark.click()
+    assert window.workspace == "mark"
+    assert not prompt.isVisible()
+
+
+def test_no_scans_disables_registration(windows, empty_catalogue):
+    """There is no adjustment to attempt before a first scan is added."""
+    windows.start(empty_catalogue)
+    window = windows.current
+    panes = window.register_panes
+    assert not any(panes.summary.commands[name].isEnabled() for name in ("Pre-check", "Adjust", "Check"))
+    assert panes.summary.precheck_line.text() == "No scans yet."
+    assert panes.precheck_view.head.text() == "No scans yet."
+    assert window.view3d.caption.text() == "scans shown: 0"
+
+
 def test_first_edit_records_starting_state(windows, empty_catalogue, monkeypatch):
     windows.start(empty_catalogue)
     window = windows.current

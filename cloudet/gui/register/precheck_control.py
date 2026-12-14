@@ -40,7 +40,7 @@ class PrecheckControl:
 
     def run(self, *, explicit=False) -> None:
         """Read the current settings and inputs before a manual Pre-check."""
-        if self.state.view.root is None:
+        if self.state.view.root is None or not self.state.view.scans:
             return
         self.window.status_now("Pre-check: running …", workspace="register")
         self.window.files.refresh_from_disk(precheck=False)
@@ -56,6 +56,11 @@ class PrecheckControl:
             self.state.request(JobName.PRECHECK, versions=(message,))
             self._block(message)
             self.window.status(message, workspace="register")
+            return
+        if not view.scans:
+            self._submitted_versions = None
+            if view.network_check != NetworkCheck():
+                self.state.update(network_check=NetworkCheck())
             return
         params, versions = view.settings.registration, self.state.registration_versions()
         if not explicit and JobName.PRECHECK in self.window.job_queue.active and self._submitted_versions == versions:

@@ -1,7 +1,10 @@
 """Show short persistent messages with a shared visual role."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QToolButton
+from PySide6.QtWidgets import QFrame, QLabel, QToolButton, QVBoxLayout
+
+
+ADD_SCANS_PROMPT = "No scans yet\nAdd scans in Mark."
 
 
 class Notice(QLabel):
@@ -21,6 +24,33 @@ class Notice(QLabel):
         self.setText(text)
         self.setToolTip(details)
         self.setVisible(bool(text))
+
+
+class PrerequisiteNotice(QFrame):
+    """Show a centered prerequisite and the action that can resolve it."""
+
+    def __init__(self, buttons):
+        super().__init__(objectName="card", autoFillBackground=True)
+        layout = QVBoxLayout(self)
+        self.title = QLabel(objectName="sectionTitle", textFormat=Qt.PlainText)
+        layout.addWidget(self.title)
+        self.detail = QLabel(alignment=Qt.AlignCenter, textFormat=Qt.PlainText, wordWrap=True)
+        layout.addWidget(self.detail)
+        self.buttons = tuple(buttons)
+        for button in self.buttons:
+            layout.addWidget(button, 0, Qt.AlignHCenter)
+        self.hide()
+
+    def show_message(self, message="", action=None):
+        """Display a title, optional detail and at most one action."""
+        title, _, detail = message.partition("\n")
+        self.title.setText(title)
+        self.title.setVisible(bool(title))
+        self.detail.setText(detail)
+        self.detail.setVisible(bool(detail))
+        for button in self.buttons:
+            button.setVisible(button is action)
+        self.setVisible(bool(message))
 
 
 class StatusNotices:

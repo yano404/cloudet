@@ -19,6 +19,7 @@ from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueK
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.survey_workflow import run_survey
 from tests.support.register_testbed import open_window
+from tests.support.scan_project_testbed import write_scan_project
 from tests.support.survey_testbed import photogrammetry_search_project
 
 
@@ -199,9 +200,9 @@ def test_finding_retains_the_inspection_rows(search_project, qtbot, monkeypatch)
 
 def test_missing_objects_links_to_register(tmp_path, qtbot):
     """Missing objects opens register objects."""
-    with open_window(qtbot, tmp_path) as window:
+    with open_window(qtbot, write_scan_project(tmp_path)) as window:
         window.set_workspace("measure")
-        window.measure_page.stages.open_objects.click()
+        window.measure_page.stages.destinations["objects"].click()
         assert window.workspace == "register"
         assert window.register_panes.tabs.currentWidget() is window.register_panes.objects_tab.page
 
