@@ -144,7 +144,7 @@ def test_components_use_reference_frame(compared_alternatives):
 @pytest.mark.rendering
 def test_left_out_reports_the_overlap_test(compared_alternatives):
     table = compared_alternatives.left
-    rows = [[table.item(row, column).text() for column in range(3)] for row in range(table.rowCount())]
+    rows = [[table.model().index(row, column).data() for column in range(3)] for row in range(table.model().rowCount())]
     excluded = next(row for row in rows if row[0] == "overlap a ↔ c")
     assert "/" in excluded[1] and float(excluded[2]) >= 0
 
@@ -152,7 +152,7 @@ def test_left_out_reports_the_overlap_test(compared_alternatives):
 @pytest.mark.rendering
 def test_weights_identify_their_solutions(compared_alternatives):
     table = compared_alternatives.weights
-    assert [table.horizontalHeaderItem(column).text() for column in range(3)] == ["type", "σ · base", "σ · no a–c"]
+    assert [table.model().headerData(column, Qt.Horizontal) for column in range(3)] == ["type", "σ · base", "σ · no a–c"]
 
 
 @pytest.mark.rendering
@@ -166,14 +166,14 @@ def test_mark_pick_reuses_point_cloud(comparison_window, qtbot, compared_alterna
 def test_fixed_alignment_keeps_selected_scan(comparison_window, compared_alternatives):
     """Aligning by the fixed scan keeps the selected scan."""
     compare = compared_alternatives
-    other_scan = compare.moved.item(1, 0).data(Qt.UserRole)
+    other_scan = compare.moved.model().index(1, 0).data(Qt.UserRole)
     compare.picked(other_scan)
     compare.tabs.setCurrentIndex(2)
     compare.align.setCurrentText("the fixed scan")
     assert compare.align.currentText() == "the fixed scan" and "axes of base" in compare.moved_head.text()
     assert compare.tabs.currentIndex() == 2
     assert compare.chosen() == other_scan and comparison_window.placed_view.content.selected_scan == other_scan
-    assert compare.moved.item(compare.moved.currentRow(), 0).data(Qt.UserRole) == other_scan
+    assert compare.moved.currentIndex().data(Qt.UserRole) == other_scan
 
 
 @pytest.mark.rendering
@@ -206,7 +206,7 @@ def test_scan_selection_keeps_other_scene(comparison_window, saved_alternatives,
     panes.tabs.setCurrentWidget(panes.scans_tab.page)
     assert getattr(window.placed_view.content, "on_pick", None) is None
     assert "Compare" not in getattr(window.placed_view.content, "label", "")
-    compare.moved.selectRow(compare.moved.rowCount() - 1)
+    compare.moved.selectRow(compare.moved.model().rowCount() - 1)
     assert getattr(window.placed_view.content, "on_pick", None) is None
     assert "Compare" not in getattr(window.placed_view.content, "label", "")
     panes.tabs.setCurrentWidget(panes.solutions_tab.page)
@@ -268,21 +268,21 @@ def _assert_comparison_table(cv):
     assert [cv.tabs.tabText(i) for i in range(cv.tabs.count())] == ["Scans moved", "Left out", "Weights"]
     assert cv.tabs.currentIndex() == 0
     table = cv.moved
-    heads = [table.horizontalHeaderItem(j).text() for j in range(table.columnCount())]
+    heads = [table.model().headerData(j, Qt.Horizontal) for j in range(table.model().columnCount())]
     assert heads == ["scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"]
     assert cv.moved_head.text() == "no a–c − base · axes of base · translation µm, rotation µrad (right-handed)"
-    sizes = {table.item(i, 0).data(Qt.UserRole): float(table.item(i, 1).text()) for i in range(table.rowCount())}
+    sizes = {table.model().index(i, 0).data(Qt.UserRole): float(table.model().index(i, 1).data()) for i in range(table.model().rowCount())}
     for sid, d, r in cv.res["moves"].moves:
         assert sizes[sid] == pytest.approx(round(float(np.linalg.norm(d))), abs=0.5)
-        row = next(i for i in range(table.rowCount()) if table.item(i, 0).data(Qt.UserRole) == sid)
+        row = next(i for i in range(table.model().rowCount()) if table.model().index(i, 0).data(Qt.UserRole) == sid)
         for col, value in zip((2, 3, 4, 6, 7, 8), (*d, *r)):
-            assert table.item(row, col).text() == f"{value:+.0f}".replace("-", "−")
-            assert table.item(row, col).textAlignment() & Qt.AlignRight
-            assert not table.item(row, col).toolTip()
-    vals = [float(table.item(i, 1).text()) for i in range(table.rowCount())]
+            assert table.model().index(row, col).data() == f"{value:+.0f}".replace("-", "−")
+            assert table.model().index(row, col).data(Qt.TextAlignmentRole) & Qt.AlignRight
+            assert not table.model().index(row, col).data(Qt.ToolTipRole)
+    vals = [float(table.model().index(i, 1).data()) for i in range(table.model().rowCount())]
     assert vals == sorted(vals, reverse=True)  # largest translation first
-    table.sortItems(5, Qt.DescendingOrder)
-    rot = [float(table.item(i, 5).text()) for i in range(table.rowCount())]
+    table.sortByColumn(5, Qt.DescendingOrder)
+    rot = [float(table.model().index(i, 5).data()) for i in range(table.model().rowCount())]
     assert rot == sorted(rot, reverse=True)
 
 
@@ -304,12 +304,12 @@ def _inspect_comparison_marks(window, qtbot, compare, table):
             assert any(np.array_equal(stroke.points, [center, arc[0]]) for stroke in scene.strokes)
     # a row chosen: its scan coloured, its marks thicker; a click on a scan in 3D chooses its row
     table.selectRow(0)
-    sid0 = table.item(0, 0).data(Qt.UserRole)
+    sid0 = table.model().index(0, 0).data(Qt.UserRole)
     assert window.placed_view.content.selected_scan == sid0 and any(arrow.width > 1.5 for arrow in window.placed_view.content.arrows)
     focused = window.placed_view.content
     assert {stroke.colour for stroke in focused.strokes} == {"#193b78", "#c45a12"}
     assert [point.colour for point in focused.points].count("#c45a12") == 1
-    other_sid = table.item(1, 0).data(Qt.UserRole)
+    other_sid = table.model().index(1, 0).data(Qt.UserRole)
     plotter = window.view3d.plotter
     if plotter is not None:
         scene_view = window.view3d.scene
@@ -343,5 +343,5 @@ def _inspect_comparison_marks(window, qtbot, compare, table):
         window.view3d.eventFilter(plotter, QResizeEvent(plotter.size(), plotter.size()))
     else:
         compare.picked(other_sid)
-    assert table.item(table.currentRow(), 0).data(Qt.UserRole) == other_sid
+    assert table.currentIndex().data(Qt.UserRole) == other_sid
     return other_sid

@@ -60,7 +60,7 @@ class BuildOperations:
         self.actions.fit.clicked.connect(lambda: self._guard(self.measure_faces))
         self.actions.load_recipe.clicked.connect(lambda: self._guard(self.file_operations.open_recipe))
         self.actions.save_recipe.clicked.connect(lambda: self._guard(partial(self.file_operations.write_recipe, self.record)))
-        self.build.table.quantity_chosen.connect(lambda row: self.choose_quantity(row.identity) if row else None)
+        self.build.table.quantity_chosen.connect(self._choose_table_quantity)
         self.build.table.export_changed.connect(self.toggle_export)
         self.build.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.build.table.customContextMenuRequested.connect(self._quantity_menu)
@@ -195,6 +195,10 @@ class BuildOperations:
         if choice is not None:
             self._choose_operand(choice)
 
+    def _choose_table_quantity(self, row):
+        if row is not None and row.identity != self.focus:
+            self.choose_quantity(row.identity)
+
     def choose_quantity(self, identity):
         """Synchronise Built and 3D before supplying the next requested operand."""
         self.focus = identity
@@ -299,10 +303,9 @@ class BuildOperations:
         self.file_operations.export(self.record, self.marked, self.actions.aligned.isChecked())
 
     def _quantity_menu(self, point: QPoint):
-        item = self.build.table.itemAt(point)
-        if item is None:
+        row = self.build.table.record_at(self.build.table.indexAt(point))
+        if row is None:
             return
-        row = self.build.table.rows[item.row()]
         menu = QMenu(self.build.table)
         rename = menu.addAction("Rename…")
         delete = menu.addAction("Delete")

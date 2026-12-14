@@ -38,6 +38,12 @@ def table_rows(table):
     ]
 
 
+def table_records(table):
+    """Read the record payloads displayed in the current view order."""
+    model = table.model()
+    return [table.record_at(model.index(row, 0)) for row in range(model.rowCount())]
+
+
 def headers(table):
     """Read the displayed column labels."""
     model = table.model()

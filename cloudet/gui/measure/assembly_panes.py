@@ -1,11 +1,12 @@
 """Present assembly values and make the common geometry operations available."""
 
-from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHeaderView, QLabel, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QHeaderView, QLabel,
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.common.record_items import RecordCell, RecordRow, RecordTable, RecordTableModel
 from cloudet.gui.measure.assembly_comparison import AssemblyComparisonPicker, AssemblyComparisonTable
 
 
@@ -35,43 +36,32 @@ def _requirement_note(requirement):
     return ""
 
 
-class AssemblyTable(QTableWidget):
+class AssemblyTable(RecordTable):
     """Show a table of read-only values in their measured coordinate frame."""
 
     quantity_chosen = Signal(object)
     export_changed = Signal(str)
 
     def __init__(self):
-        super().__init__(0, len(COLUMNS))
-        self.setHorizontalHeaderLabels(COLUMNS)
+        super().__init__(RecordTableModel(COLUMNS))
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.verticalHeader().hide()
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.currentCellChanged.connect(self._select)
-        self.cellClicked.connect(self._toggle_export)
-        self.rows = ()
+        self.selectionModel().currentChanged.connect(self._select)
+        self.clicked.connect(self._toggle_export)
 
     def fill(self, rows, assumed_visible, marked, requirements, *, retained=False):
         """Show values and standard errors already expressed in physical units."""
-        selected = self.rows[self.currentRow()].identity if 0 <= self.currentRow() < len(self.rows) else None
-        self.rows = tuple(rows)
-        self.blockSignals(True)
-        self.clearContents()
-        self.setRowCount(len(self.rows))
-        self.setCurrentCell(-1, -1)
-        for index, row in enumerate(self.rows):
-            self._write_row(row, index, row.identity in marked, requirements.get(row.identity, {}), retained)
-            if row.identity == selected:
-                self.setCurrentCell(index, 0)
-        self.blockSignals(False)
+        self.records.present_records(self._assembly_record(row, row.identity in marked, requirements.get(row.identity, {}), retained)
+                                     for row in rows)
         self.setEnabled(not retained)
         self.setToolTip("Hover a 1σ value for all retained components, including assumed error."
                         if assumed_visible else "")
 
-    def _write_row(self, row, index, marked, requirement, retained):
+    def _assembly_record(self, row, marked, requirement, retained):
         value = f"{_values(row.values)} {row.unit}" if row.values else row.warning or "Cannot compute"
         if row.nominal:
             value += " · nominal"
@@ -85,28 +75,28 @@ class AssemblyTable(QTableWidget):
         tip = "\n".join(line for line in (row.warning, *components_tip, row.relative_to,
                                           _requirement_note(requirement)) if line)
         source_tip = "From: " + ", ".join(row.sources) if row.sources else ""
-        for column, text in enumerate(values):
-            item = QTableWidgetItem(text)
-            item.setTextAlignment(Qt.AlignVCenter | (Qt.AlignRight if column >= 2 else Qt.AlignLeft))
-            if retained:
-                item.setForeground(Qt.gray)
-            item.setToolTip(source_tip if column == 1 else tip if column >= 2 else "Include in geometry export")
-            self.setItem(index, column, item)
+        cells = tuple(RecordCell(
+            text, source_tip if column == 1 else tip if column >= 2 else "Include in geometry export",
+            alignment=Qt.AlignVCenter | (Qt.AlignRight if column >= 2 else Qt.AlignLeft),
+            colour=Qt.gray if retained else None,
+        ) for column, text in enumerate(values))
+        return RecordRow(row.identity, cells, row)
 
     def choose(self, identity):
         """Highlight a geometry selected in the viewport."""
-        with QSignalBlocker(self):
-            row = next((index for index, row in enumerate(self.rows) if row.identity == identity), -1)
-            self.setCurrentCell(row, 1, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
-            if row >= 0:
-                self.scrollToItem(self.item(row, 1))
+        index = self.index_for_row(identity, 1)
+        self.selectionModel().setCurrentIndex(index, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+        if index.isValid():
+            self.scrollTo(index)
 
-    def _toggle_export(self, row, column):
-        if column == 0 and self.rows[row].values:
-            self.export_changed.emit(self.rows[row].identity)
+    def _toggle_export(self, index):
+        row = self.record_at(index)
+        if index.column() == 0 and row is not None and row.values:
+            self.export_changed.emit(row.identity)
 
-    def _select(self, row, *_):
-        self.quantity_chosen.emit(self.rows[row] if 0 <= row < len(self.rows) else None)
+    def _select(self, index, _previous):
+        if not self.records.presenting:
+            self.quantity_chosen.emit(self.record_at(index))
 
 
 class BuildPane(QWidget):

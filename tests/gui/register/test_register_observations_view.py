@@ -217,8 +217,8 @@ def test_findings_sort_by_probability(window_with_findings):
     assert "OBSERVATIONS THAT DISAGREE" in findings
     assert "3 of 50 below p 0.01 · 2 below p 0.001" in findings
     assert "about 1 expected by chance at p 0.01" in findings
-    assert [table.item(row, 0).text() for row in range(table.rowCount())] == ["cone", "ICP", "photo"]
-    assert [table.item(row, 2).text() for row in range(table.rowCount())] == ["● 3e-10", "● 0.0001", "● 0.006"]
+    assert [table.model().index(row, 0).data() for row in range(table.model().rowCount())] == ["cone", "ICP", "photo"]
+    assert [table.model().index(row, 2).data() for row in range(table.model().rowCount())] == ["● 3e-10", "● 0.0001", "● 0.006"]
 
 
 @pytest.mark.rendering
@@ -235,8 +235,10 @@ def _choose_finding(window, kind):
     from PySide6.QtCore import Qt
 
     table = window.register_panes.summary.findings
-    key = next(table.item(row, 0) for row in range(table.rowCount()) if table.item(row, 0).data(Qt.UserRole)[0] == kind)
-    table.itemClicked.emit(key)
+    model = table.model()
+    index = next(model.index(row, 0) for row in range(model.rowCount())
+                 if table.record_at(model.index(row, 0)).kind == kind)
+    table.clicked.emit(index)
 
 
 @pytest.mark.rendering
@@ -299,21 +301,21 @@ def test_cone_table_shows_all_estimates(window):
     card.toggle.click()
     assert not card.details.isHidden() and card.toggle.arrowType() == Qt.DownArrow
     table = card.table
-    assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == [
+    assert [table.model().headerData(i, Qt.Horizontal) for i in range(table.model().columnCount())] == [
         "position", "shift µm", "x", "y", "z", "±1σ µm", "p"]
-    assert table.rowCount() == 5
-    assert [table.item(0, i).text() for i in range(7)] == ["位置 3", "683", "−683", "+0", "+0", "104", "● 3e-10"]
-    tip = table.horizontalHeaderItem(6).toolTip()
+    assert table.model().rowCount() == 5
+    assert [table.model().index(0, i).data() for i in range(7)] == ["位置 3", "683", "−683", "+0", "+0", "104", "● 3e-10"]
+    tip = table.model().headerData(6, Qt.Horizontal, Qt.ToolTipRole)
     assert "χ², 3 degrees of freedom" in tip and "Red: p < 0.001" in tip
     assert "Orange: 0.001 ≤ p < 0.01" in tip and "Grey: within the error (p ≥ 0.01)" in tip
-    assert all(not table.item(0, i).toolTip() for i in range(table.columnCount()))
-    table.sortItems(6, Qt.AscendingOrder)
-    assert [table.item(i, 6).text() for i in range(5)] == [
+    assert all(not table.model().index(0, i).data(Qt.ToolTipRole) for i in range(table.model().columnCount()))
+    table.sortByColumn(6, Qt.AscendingOrder)
+    assert [table.model().index(i, 6).data() for i in range(5)] == [
         "● 3e-10", "● 0.0099", "● 0.1", "● 0.3", "● 0.7"]
-    assert table.item(0, 6).foreground() != table.item(1, 6).foreground()
-    assert table.item(0, 6).foreground() != table.item(4, 6).foreground()
-    table.sortItems(1, Qt.AscendingOrder)
-    assert [table.item(i, 1).text() for i in range(5)] == ["7", "9", "50", "101", "683"]
+    assert table.model().index(0, 6).data(Qt.ForegroundRole) != table.model().index(1, 6).data(Qt.ForegroundRole)
+    assert table.model().index(0, 6).data(Qt.ForegroundRole) != table.model().index(4, 6).data(Qt.ForegroundRole)
+    table.sortByColumn(1, Qt.AscendingOrder)
+    assert [table.model().index(i, 1).data() for i in range(5)] == ["7", "9", "50", "101", "683"]
     card.toggle.click()
     assert card.details.isHidden()
     doc["cone_shifts"] = {}

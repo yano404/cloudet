@@ -64,10 +64,10 @@ def _press_card(qtbot, w, reselect, pressed):
             cb.setChecked(not cb.isChecked())
             settle_window(qtbot, w)
     t = w.register_panes.card_table  # a table on the card (an overlap's faces): every row chosen
-    for i in range(t.rowCount() if t.isVisibleTo(w) else 0):
+    for i in range(t.model().rowCount() if t.isVisibleTo(w) else 0):
         reselect()
         settle_window(qtbot, w)
-        if i < w.register_panes.card_table.rowCount():
+        if i < w.register_panes.card_table.model().rowCount():
             pressed.append("face row")
             _touch_review_face(qtbot, w, i)
     labels = list(getattr(w.register_panes, "card_button", {}))

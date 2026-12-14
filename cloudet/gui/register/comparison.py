@@ -7,14 +7,14 @@ from html import escape
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QTabWidget, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QComboBox, QHBoxLayout, QLabel, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.common.appearance import CAUTION_COLOUR, PROBLEM_COLOUR
 from cloudet.gui.common.scene_content import CameraFit
+from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
 from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
 
 from .comparison_marks import comparison_geometry
@@ -47,10 +47,10 @@ class CompareView(QWidget):
         row.addWidget(self.common, 1)
         lay.addLayout(row)
         self.tabs = QTabWidget()
-        self.moved = self._table(("scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"),
+        self.moved = report_table(("scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"),
                                  sortable=True)
         self.moved.horizontalHeader().setStretchLastSection(False)
-        self.moved.itemSelectionChanged.connect(lambda: self.window.guard(self._row_chosen))
+        self.moved.selectionModel().selectionChanged.connect(lambda: self.window.guard(self._row_chosen))
         self.moved_head = QLabel("")
         self.moved_head.setObjectName("muted")
         page = QWidget()
@@ -59,30 +59,16 @@ class CompareView(QWidget):
         pl.addWidget(self.moved_head)
         pl.addWidget(self.moved, 1)
         self.tabs.addTab(page, "Scans moved")
-        self.left = self._table(("observation", "χ² / dof", "p"))
+        self.left = report_table(("observation", "χ² / dof", "p"), stretch_last=True)
         self.tabs.addTab(self.left, "Left out")
-        self.weights = self._table(("type", "σ", "σ"))
+        self.weights = report_table(("type", "σ", "σ"), stretch_last=True)
         self.tabs.addTab(self.weights, "Weights")
         lay.addWidget(self.tabs, 1)
-        self.table = self.moved  # (tests and older callers)
         self.res = None
         self.pair: tuple[str, str] | None = None
         self.labels: tuple[str, str] | None = None
         self._geometry = None
         self._shown_scene = None
-
-    @staticmethod
-    def _table(headers, sortable=False) -> QTableWidget:
-        t = QTableWidget(0, len(headers))
-        t.setHorizontalHeaderLabels(list(headers))
-        t.verticalHeader().setVisible(False)
-        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        t.setSelectionBehavior(QAbstractItemView.SelectRows)
-        t.setSelectionMode(QAbstractItemView.SingleSelection)
-        t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        t.horizontalHeader().setStretchLastSection(True)
-        t.setSortingEnabled(sortable)
-        return t
 
     def realign(self) -> None:
         if self.res is not None and self.labels is not None and self.pair is not None:
@@ -106,39 +92,17 @@ class CompareView(QWidget):
         mv = res["moves"]
         self.common.setText(mv.common_text())
         self.moved_head.setText(f"{lb} − {la} · axes of {la} · translation µm, rotation µrad (right-handed)")
-        t = self.moved
-        t.blockSignals(True)
-        t.clearSelection()
-        t.setSortingEnabled(False)
-        rows = [(s_, d, r) for s_, d, r in mv.moves]
-        t.setRowCount(len(rows))
-        for i, (sid, d, r) in enumerate(rows):
-            vals = [(sid.replace("scan_", ""), _natural(sid))]
-            if d is None:
-                vals.append(("not in both", float("-inf")))
-                vals.extend([("", float("-inf"))] * (t.columnCount() - 2))
-            else:
-                for vector in (d, r):
-                    size = float(np.linalg.norm(vector))
-                    vals.append((f"{size:.0f}", size))
-                    vals.extend((f"{value:+.0f}".replace("-", "−"), float(value)) for value in vector)
-            for j, (text, key) in enumerate(vals):
-                it = _SortItem(text, key)
-                if j:
-                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                it.setData(Qt.UserRole, sid)
-                t.setItem(i, j, it)
-        t.setSortingEnabled(True)
-        t.sortItems(1, Qt.DescendingOrder)
-        t.resizeColumnsToContents()
-        t.setColumnWidth(0, max(48, min(t.columnWidth(0), 70)))
-        for i in range(t.rowCount()):
-            if t.item(i, 0).data(Qt.UserRole) == chosen:
-                t.selectRow(i)
-        t.blockSignals(False)
-        self._fill(self.left, self._left_rows(res, la, lb))
-        self.weights.setHorizontalHeaderLabels(["type", f"σ · {la}", f"σ · {lb}"])
-        self._fill(self.weights, [(w, a, b, "") for w, (a, b) in res["sigmas"].items()])
+        table = self.moved
+        table.records.present_records(_scan_move(scan, delta, rotation) for scan, delta, rotation in mv.moves)
+        table.sortByColumn(1, Qt.DescendingOrder)
+        table.resizeColumnsToContents()
+        table.setColumnWidth(0, max(48, min(table.columnWidth(0), 70)))
+        if chosen is not None and self.chosen() != chosen:
+            self.picked(chosen)
+        self._fill_comparison(self.left, self._left_rows(res, la, lb))
+        self.weights.records.describe_column(1, f"σ · {la}")
+        self.weights.records.describe_column(2, f"σ · {lb}")
+        self._fill_comparison(self.weights, [(kind, first, second, "") for kind, (first, second) in res["sigmas"].items()])
         if not keep_tab:
             self.tabs.setCurrentIndex(0)
         self.show_arrows(keep_camera=keep_tab)
@@ -163,39 +127,35 @@ class CompareView(QWidget):
         return rows or [("nothing left out by one and used by the other", "", "", "")]
 
     @staticmethod
-    def _fill(t, rows) -> None:
-        t.setRowCount(len(rows))
-        for i, (a, b, c, tag) in enumerate(rows):
-            for j, v in enumerate((a, b, c)):
-                it = QTableWidgetItem(v)
-                it.setToolTip(v)
-                if tag == "head":
-                    f = QFont()
-                    f.setBold(True)
-                    it.setFont(f)
-                elif tag == "red" and j > 0:
-                    it.setForeground(QBrush(RED))
-                elif tag == "orange" and j > 0:
-                    it.setForeground(QBrush(ORANGE))
-                t.setItem(i, j, it)
-        t.resizeColumnsToContents()
+    def _fill_comparison(table, rows):
+        font = QFont()
+        font.setBold(True)
+        records = []
+        for index, (label, first, second, tag) in enumerate(rows):
+            colour = {"red": RED, "orange": ORANGE}.get(tag)
+            roles = ((Qt.FontRole, font),) if tag == "head" else ()
+            cells = tuple(RecordCell(text, text, colour=colour if column else None, other_roles=roles)
+                          for column, text in enumerate((label, first, second)))
+            records.append(RecordRow(index, cells))
+        table.records.present_records(records)
+        table.resizeColumnsToContents()
 
     # ---------------------------------------------------------------- table ↔ 3D
 
     def chosen(self) -> str | None:
         """The scan of the row chosen in Scans moved (the one the 3D view colours: one place holds it)."""
         rows = self.moved.selectionModel().selectedRows() if self.moved.selectionModel() else []
-        return self.moved.item(rows[0].row(), 0).data(Qt.UserRole) if rows else None
+        return rows[0].data(KEY_ROLE) if rows else None
 
     def _row_chosen(self) -> None:
-        self.show_arrows(keep_camera=True)
+        if not self.moved.records.presenting:
+            self.show_arrows(keep_camera=True)
 
     def picked(self, sid, _modifiers=None) -> None:
         """Select the table row for the mark hit in the 3D view."""
-        for i in range(self.moved.rowCount()):
-            if self.moved.item(i, 0).data(Qt.UserRole) == sid:
-                self.moved.selectRow(i)
-                return
+        index = self.moved.index_for_row(sid)
+        if index.isValid():
+            self.moved.selectRow(index.row())
 
     # ---------------------------------------------------------------- the 3D view
 
@@ -213,20 +173,19 @@ class CompareView(QWidget):
         self._shown_scene = scene
 
 
-class _SortItem(QTableWidgetItem):
-    """A cell sorted by its number (or its text), not by its words."""
-
-    def __init__(self, text, key):
-        super().__init__(text)
-        self.key = key
-
-    def __lt__(self, other):
-        a, b = self.key, getattr(other, "key", None)
-        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-            return a < b
-        if isinstance(a, tuple) and isinstance(b, tuple):
-            return a < b
-        return str(self.text()) < str(other.text())
+def _scan_move(scan, delta, rotation):
+    cells = [RecordCell(scan.replace("scan_", ""), sort_value=_natural(scan))]
+    alignment = Qt.AlignRight | Qt.AlignVCenter
+    if delta is None:
+        cells += [RecordCell("not in both", sort_value=float("-inf"), alignment=alignment)]
+        cells += [RecordCell(sort_value=float("-inf"), alignment=alignment) for _ in range(7)]
+    else:
+        for vector in (delta, rotation):
+            size = float(np.linalg.norm(vector))
+            cells.append(RecordCell(f"{size:.0f}", sort_value=size, alignment=alignment))
+            cells.extend(RecordCell(f"{value:+.0f}".replace("-", "−"), sort_value=float(value), alignment=alignment)
+                         for value in vector)
+    return RecordRow(scan, tuple(cells))
 
 
 def _natural(sid: str) -> tuple:

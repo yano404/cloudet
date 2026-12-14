@@ -7,7 +7,6 @@ from math import floor
 from typing import NamedTuple
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -19,8 +18,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -32,6 +29,7 @@ from cloudet.gui.register.observations import summary_lines
 from cloudet.gui.common.cards import InformationCard
 from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.status_marks import probability_mark
+from cloudet.gui.common.record_items import RecordCell, RecordRow, numbered_records, report_table
 
 __all__ = ["SETTING_BOXES", "SummaryPanel", "single_tests"]
 
@@ -156,12 +154,7 @@ class SummaryPanel:
         heading = QLabel(wordWrap=True, textFormat=Qt.RichText, textInteractionFlags=Qt.TextSelectableByMouse)
         findings_layout.addWidget(heading)
         self.cards = {"overall_fit": fit, "findings": heading}
-        self.findings = QTableWidget(0, 3)
-        self.findings.setHorizontalHeaderLabels(["type", "what", "p"])
-        self.findings.verticalHeader().hide()
-        self.findings.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.findings.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.findings.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.findings = report_table(("type", "what", "p"))
         self.findings.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.findings.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         header = self.findings.horizontalHeader()
@@ -169,7 +162,7 @@ class SummaryPanel:
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         header.setResizeContentsPrecision(-1)
-        self.findings.itemClicked.connect(lambda item: window.guard(lambda: self._go_to_finding(item)))
+        self.findings.clicked.connect(lambda index: window.guard(lambda: self._go_to_finding(index)))
         findings_layout.addWidget(self.findings, 1)
         lay.addWidget(self.findings_card)
         self.cone_shifts = ConeShiftCard()
@@ -306,24 +299,24 @@ class SummaryPanel:
         one_row = (table.horizontalHeader().sizeHint().height() + table.verticalHeader().defaultSectionSize()
                    + table.frameWidth() * 2)
         table.setMinimumHeight(85 if self.cone_shifts.isHidden() else one_row)
-        self.findings.setRowCount(len(rows))
         self.findings.setVisible(bool(rows))
         self._layout.setStretchFactor(self.findings_card, int(bool(rows)))
         self._layout.setStretch(self._layout.count() - 1, int(not rows))
-        for i, (kind, what, p, key, _) in enumerate(rows):
-            label = {"ICP overlap": "ICP", "photogrammetry": "photo"}.get(kind, kind)
-            mark = probability_mark(p, rules.test_level(p))
-            for j, value in enumerate((label, what, mark.text)):
-                item = QTableWidgetItem(value)
-                item.setData(Qt.UserRole, (kind, key))
-                item.setToolTip(f"p = {p:g}" if j == 2 else value)
-                if j == 2:
-                    item.setForeground(QBrush(mark.colour))
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                self.findings.setItem(i, j, item)
+        records = []
+        for identity, row in numbered_records(rows, lambda row: (row.kind, row.key)):
+            label = {"ICP overlap": "ICP", "photogrammetry": "photo"}.get(row.kind, row.kind)
+            mark = probability_mark(row.p, rules.test_level(row.p))
+            cells = (RecordCell(label, label), RecordCell(row.what, row.what),
+                     RecordCell(mark.text, f"p = {row.p:g}", sort_value=row.p,
+                                colour=mark.colour, alignment=Qt.AlignRight | Qt.AlignVCenter))
+            records.append(RecordRow(identity, cells, row))
+        self.findings.records.present_records(records)
 
-    def _go_to_finding(self, item):
-        kind, key = item.data(Qt.UserRole)
+    def _go_to_finding(self, index):
+        finding = self.findings.record_at(index)
+        if finding is None:
+            return
+        kind, key = finding.kind, finding.key
         window = self.window
         if kind == "ICP overlap":
             window.register_panes.select_overlap(key[1:])

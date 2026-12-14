@@ -4,7 +4,10 @@ from threading import Event
 
 import pytest
 
+from tests.support.window_actions import table_records
 from tests.support.window_actions import choose_measure_stage
+from PySide6.QtCore import Qt
+
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.gui.measure import face_details
 from cloudet.gui.measure.stages import MeasureStage
@@ -67,6 +70,7 @@ def _width(record):
     return record.body["assembly"]["measurements"][0]["value"]
 
 
+
 def test_switch_back_recovers_same_value(measured, qtbot):
     """Returning to the same adjustment recovers the same value."""
     window, root, _ = measured
@@ -89,9 +93,9 @@ def test_build_compares_with_the_kept_result(measured, qtbot):
     window.measure_page.choose_stage(MeasureStage.BUILD)
     window.dockset.raise_("measure_build")
     comparison = window.measure_page.assembly.build.comparison
-    qtbot.waitUntil(lambda: comparison.table.rowCount() > 1)
+    qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
 
-    assert comparison.table.item(1, 3).text() == "+1000.0 µm"
+    assert comparison.table.model().index(1, 3).data() == "+1000.0 µm"
     assert "covariance" in comparison.notice.text()
 
 
@@ -175,7 +179,7 @@ def test_old_width_stays_while_fitting(measuring_another_solution):
 
     assert page.assembly.retained
     table = page.assembly.build.table
-    assert sum(row.measurement for row in table.rows) == 1
+    assert sum(row.measurement for row in table_records(table)) == 1
     assert not table.isEnabled()
 
 
@@ -204,8 +208,8 @@ def test_export_uses_new_measurements(measuring_another_solution, qtbot, monkeyp
     qtbot.waitUntil(assembly.build.history.choices.isVisible)
     assembly.build.history.choices.setCurrentIndex(0)
     table = assembly.build.table
-    index = next(index for index, row in enumerate(table.rows) if row.measurement)
-    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualItemRect(table.item(index, 0)).center())
+    index = next(index for index, row in enumerate(table_records(table)) if row.measurement)
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualRect(table.model().index(index, 0)).center())
     assert assembly.actions.export.isEnabled()
     assembly.actions.export.click()
     qtbot.waitUntil(lambda: target.is_file() and not window.job_queue.sequence.busy)
@@ -270,9 +274,9 @@ def test_second_switch_uses_last_result(measured, qtbot, monkeypatch):
     qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "third")
     page.choose_stage(MeasureStage.BUILD)
     comparison = page.assembly.build.comparison
-    qtbot.waitUntil(lambda: comparison.table.rowCount() > 1)
+    qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
 
-    assert comparison.table.item(1, 3).text() == "+2000.0 µm"
+    assert comparison.table.model().index(1, 3).data() == "+2000.0 µm"
 
 
 def test_switch_shows_delta_in_faces(measured, qtbot):
@@ -280,9 +284,9 @@ def test_switch_shows_delta_in_faces(measured, qtbot):
     _select(window, qtbot, "s0002", "second")
     page = window.measure_page
     comparison = page.assembly.build.comparison
-    qtbot.waitUntil(lambda: comparison.table.rowCount() > 1)
+    qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
 
     assert page.stage is MeasureStage.FACES
     assert window.dockset.docks["measure_build"].isVisible()
-    assert comparison.table.horizontalHeaderItem(3).text() == "Δ from Reference"
-    assert "Current value minus" in comparison.table.horizontalHeaderItem(3).toolTip()
+    assert comparison.table.model().headerData(3, Qt.Horizontal) == "Δ from Reference"
+    assert "Current value minus" in comparison.table.model().headerData(3, Qt.Horizontal, Qt.ToolTipRole)

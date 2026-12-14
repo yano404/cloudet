@@ -6,6 +6,8 @@ import pytest
 pytest.importorskip("open3d")
 
 from tests.support.window_actions import wait_for_result
+from PySide6.QtCore import Qt
+
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.scene_content import CameraFit
 from tests.support.adjustment_window_testbed import adjusted, project, qapp, walls
@@ -34,15 +36,15 @@ def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
     text = w.register_panes.card.text()
     assert "ICP: " in text and " pairs (" in text and "d over the ICP's points (2 mm)" in text
     t = w.register_panes.card_table
-    assert t.isVisibleTo(w) and t.rowCount() == len(shown) and t.horizontalHeaderItem(3).text() == "d · Solution"
+    assert t.isVisibleTo(w) and t.model().rowCount() == len(shown) and t.model().headerData(3, Qt.Horizontal) == "d · Solution"
     assert "d over the ICP's points (2 mm)" in w.register_panes.card.text()
     # every row's d filled before any Review (from the ICP's 2 mm points), both placements
-    assert all(t.item(i, j).text().endswith("µm") or t.item(i, j).text() == "—" for i in range(t.rowCount())
+    assert all(t.model().index(i, j).data().endswith("µm") or t.model().index(i, j).data() == "—" for i in range(t.model().rowCount())
                for j in (3, 4))
     n_cached = len(w.register_panes.scans_tab.overlap_card.face_residuals)
     st.overlap_card.show_look(lk)  # the same overlap again: nothing computed again
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert len(w.register_panes.scans_tab.overlap_card.face_residuals) == n_cached and t.item(0, 3).text().endswith("µm")
+    assert len(w.register_panes.scans_tab.overlap_card.face_residuals) == n_cached and t.model().index(0, 3).data().endswith("µm")
     assert not any(k.startswith("Review face") for k in w.register_panes.card_button)  # a table, not a button per face
     t.selectRow(0)  # a face chosen: its Review
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
@@ -52,14 +54,14 @@ def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
     assert "Solution" in fr.head.toolTip() and "d over the whole face" in fr.head.toolTip()
     assert fr.review.face is not None and fr.review.zoom is not None
     assert len(w.placed_view.overlay_lines) == 2  # the two section lines in 3D
-    assert w.register_panes.card_table.item(0, 3).text().endswith("µm")  # its d in the table (from the start)
+    assert w.register_panes.card_table.model().index(0, 3).data().endswith("µm")  # its d in the table (from the start)
     assert w.placed_view.content.fit is CameraFit.KEEP and "face A chosen" in w.placed_view.content.label  # the face strong
     big = [cloud for cloud in w.placed_view.content.clouds if cloud.size == 7]
     assert len(big) == 1 and len(big[0].points) == int((st.overlap_card.look_labels == 0).sum())
     fr.place["alone"].click()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
-    assert w.register_panes.card_table.item(0, 4).text().endswith("µm")
+    assert w.register_panes.card_table.model().index(0, 4).data().endswith("µm")
     st.overlap_card.picked_in_3d(0)  # a coloured face clicked in 3D: its Review
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert fr.face_index == 0 and fr.placement == "joint"
@@ -409,4 +411,4 @@ def test_return_shows_completed_faces(qtbot, adjusted, qapp, monkeypatch):
     window.set_workspace("register")
 
     qtbot.waitUntil(lambda: positions.look_result is not None, timeout=120_000)
-    assert panes.card_table.rowCount() > 0
+    assert panes.card_table.model().rowCount() > 0

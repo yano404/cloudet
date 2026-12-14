@@ -431,8 +431,8 @@ def test_settings_save_chosen_object_id(open_inputs, monkeypatch):
     monkeypatch.setattr(window.dialogs, "run", choose)
     exclusions = settings.photo_exclusions
     exclusions.add.click()
-    assert exclusions.table.item(0, 0).text() == "Fixture"
-    assert exclusions.table.item(0, 1).text() == "1"
+    assert exclusions.table.model().index(0, 0).data() == "Fixture"
+    assert exclusions.table.model().index(0, 1).data() == "1"
     assert load_settings(project).registration.photogrammetry_exclude == ()
     settings.apply_btn.click()
 
@@ -482,7 +482,7 @@ def test_removed_exclusion_waits_for_apply(window):
     exclusions.table.selectRow(0)
     exclusions.remove.click()
 
-    assert "None left out" in exclusions.table.item(0, 0).text()
+    assert "None left out" in exclusions.table.model().index(0, 0).data()
     assert load_settings(project).registration.photogrammetry_exclude == ("fixture",)
     settings.apply_btn.click()
     assert load_settings(project).registration.photogrammetry_exclude == ()

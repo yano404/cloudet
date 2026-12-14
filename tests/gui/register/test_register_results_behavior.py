@@ -39,7 +39,7 @@ def show_review(qtbot, window):
     """Select the first available face and open its Review."""
     select_overlap(window)
     wait_for_result(qtbot, lambda: not window.job_queue.active)
-    assert window.register_panes.card_table.rowCount() > 0, window.register_panes.card.toolTip()
+    assert window.register_panes.card_table.model().rowCount() > 0, window.register_panes.card.toolTip()
     window.register_panes.card_table.selectRow(0)
     wait_for_result(qtbot, lambda: not window.job_queue.active and window.register_panes.face_review.review.face is not None)
     return window.register_panes.face_review.review
@@ -220,7 +220,7 @@ def test_cone_shift_labels_signed_components(cone_shift_table):
 
 def test_cone_shift_sorts_by_probability(cone_shift_table):
     """Cone shift rows sort by numeric probability."""
-    cone_shift_table.sortItems(6, Qt.DescendingOrder)
+    cone_shift_table.sortByColumn(6, Qt.DescendingOrder)
     assert table_rows(cone_shift_table) == [["Datum", "50", "−40", "+30", "+0", "21", "● 0.3"],
                                             ["Side", "70", "+70", "+0", "+0", "11", "● 0.004"]]
 
@@ -377,7 +377,7 @@ def test_movement_components_are_signed(comparison):
     """
     table = comparison.register_panes.compare_view.moved
     assert headers(table) == ["scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"]
-    table.sortItems(2, Qt.DescendingOrder)
+    table.sortByColumn(2, Qt.DescendingOrder)
     rows = table_rows(table)
     assert len(rows) == 2
     assert all(component.startswith(("+", "−")) for row in rows for component in (*row[2:5], *row[6:9]))

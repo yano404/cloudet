@@ -3,13 +3,13 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QHeaderView, QHBoxLayout, QLabel, QPushButton,
-    QTableWidget, QTableWidgetItem,
 )
 
 from cloudet.data.photo_exclusions import photo_objects_from_assignments
 from cloudet.gui.common.checked_choices import CheckedChoices
 from cloudet.gui.common.cards import InformationCard
 from cloudet.gui.common.notices import Notice
+from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
 
 _TITLE = "Photogrammetry points left out of Adjust"
 _VISIBLE_ROWS = 4  # Keep other settings within reach when many objects are excluded.
@@ -30,15 +30,11 @@ class PhotoExclusions(InformationCard):
         title.setWordWrap(True)
         title.setObjectName("muted")
         layout.addWidget(title)
-        self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(("Object", "Photogrammetry points"))
-        self.table.verticalHeader().hide()
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table = report_table(("Object", "Photogrammetry points"))
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.table.itemSelectionChanged.connect(self._update_remove)
+        self.table.selectionModel().selectionChanged.connect(self._update_remove)
         layout.addWidget(self.table)
         actions = QHBoxLayout()
         self.add = QPushButton("Add…")
@@ -76,8 +72,7 @@ class PhotoExclusions(InformationCard):
             self.changed.emit()
 
     def _selected_ids(self):
-        return {item.data(Qt.UserRole) for item in self.table.selectedItems()
-                if item.column() == 0 and item.data(Qt.UserRole) is not None}
+        return {index.data(KEY_ROLE) for index in self.table.selectionModel().selectedRows() if index.data(KEY_ROLE) is not None}
 
     def _remove(self):
         self.window.files.require_editable()
@@ -90,18 +85,15 @@ class PhotoExclusions(InformationCard):
         self.remove.setEnabled(bool(self._selected_ids()) and not self.window.files.read_only)
 
     def _update(self):
-        self.table.clearContents()
+        records = tuple(self._excluded_objects()) if self.ids else (
+            RecordRow(None, (RecordCell("None left out. Every photogrammetry point is used.", selectable=False), RecordCell(selectable=False))),
+        )
         self.table.clearSpans()
-        self.table.setRowCount(len(self.ids) or 1)
-        if self.ids:
-            self._fill_objects()
-        else:
+        self.table.records.present_records(records)
+        if not self.ids:
             self.table.setSpan(0, 0, 1, 2)
-            item = QTableWidgetItem("None left out. Every photogrammetry point is used.")
-            item.setFlags(Qt.ItemIsEnabled)
-            self.table.setItem(0, 0, item)
         self.table.resizeRowsToContents()
-        height = sum(self.table.rowHeight(row) for row in range(min(self.table.rowCount(), _VISIBLE_ROWS)))
+        height = sum(self.table.rowHeight(row) for row in range(min(len(records), _VISIBLE_ROWS)))
         self.table.setMaximumHeight(self.table.horizontalHeader().sizeHint().height() + height + 2 * self.table.frameWidth())
         self.add.setEnabled(self.window.project_state.view.root is not None and not self.window.files.read_only)
         self._update_remove()
@@ -109,14 +101,12 @@ class PhotoExclusions(InformationCard):
         self.notice.setText("Could not map exclusions: " + ", ".join(self.unmapped) if self.unmapped else "")
         self.notice.setVisible(bool(self.unmapped))
 
-    def _fill_objects(self):
+    def _excluded_objects(self):
         objects = photo_objects_from_assignments(self.window.project_state.view.catalogue.objects)
         named = {obj.id: obj for obj in objects}
-        for row, identity in enumerate(self.ids):
+        for identity in self.ids:
             obj = named.get(identity)
-            name = QTableWidgetItem(obj.name if obj is not None else identity)
-            name.setData(Qt.UserRole, identity)
-            count = QTableWidgetItem(f"{len(obj.points):,}" if obj is not None else "—")
-            count.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.table.setItem(row, 0, name)
-            self.table.setItem(row, 1, count)
+            cells = (RecordCell(obj.name if obj is not None else identity),
+                     RecordCell(f"{len(obj.points):,}" if obj is not None else "—",
+                                alignment=Qt.AlignRight | Qt.AlignVCenter))
+            yield RecordRow(identity, cells)

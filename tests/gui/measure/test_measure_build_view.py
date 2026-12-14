@@ -5,6 +5,8 @@ import json
 import pytest
 import numpy as np
 
+from PySide6.QtCore import Qt
+
 from cloudet.cli import main
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
@@ -13,6 +15,7 @@ from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.gui.project_selection import ObjectKey
+from tests.support.window_actions import table_records
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import opposing_faces_project
 
@@ -40,13 +43,14 @@ def _build(window, qtbot):
     page.choose_scene_item(SceneItem(SceneItemKind.FACE, "left"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
+
 def test_shortcut_builds_supported_axes(assembly, qtbot):
     """The shortcut builds the axes that have faces."""
     window, root = assembly
     _build(window, qtbot)
 
     build = window.measure_page.assembly.build
-    assert build.table.item(0, 1).text() == "Housing centre x"
+    assert build.table.model().index(0, 1).data() == "Housing centre x"
     assert load_active_survey(root).body["assembly"]["measurements"][0]["value"] == pytest.approx(30., abs=.001)
 
 
@@ -67,7 +71,7 @@ def test_dimensions_show_object_names(tmp_path, qtbot):
 
         _build(window, qtbot)
 
-        assert "Housing width x" in {row.name for row in page.assembly.build.table.rows if row.measurement}
+        assert "Housing width x" in {row.name for row in table_records(page.assembly.build.table) if row.measurement}
 
 
 def test_preview_precedes_recipe_change(assembly, qtbot):
@@ -152,7 +156,7 @@ def test_tables_use_qualified_face_names(assembly, qtbot):
     _build(window, qtbot)
     table = window.measure_page.assembly.build.table
 
-    origins = [table.item(row, 1).toolTip() for row in range(table.rowCount())]
+    origins = [table.model().index(row, 1).data(Qt.ToolTipRole) for row in range(table.model().rowCount())]
     assert "From: Housing › Left, Housing › Right" in origins
     assert all("centre:" not in label and "face:" not in label for label in origins)
 
@@ -162,9 +166,9 @@ def test_width_tip_explains_scan_limit(assembly, qtbot):
     window, _ = assembly
     _build(window, qtbot)
     table = window.measure_page.assembly.build.table
-    index = next(index for index, row in enumerate(table.rows) if row.measurement)
+    index = next(index for index, row in enumerate(table_records(table)) if row.measurement)
 
-    assert "Limit: 100 µm (within one scan)." in table.item(index, 3).toolTip()
+    assert "Limit: 100 µm (within one scan)." in table.model().index(index, 3).data(Qt.ToolTipRole)
 
 
 def test_built_has_one_results_table(assembly, qtbot):
@@ -173,7 +177,7 @@ def test_built_has_one_results_table(assembly, qtbot):
     page = window.measure_page
     table = page.assembly.build.table
 
-    assert [table.horizontalHeaderItem(index).text() for index in range(table.columnCount())] == [
+    assert [table.model().headerData(index, Qt.Horizontal) for index in range(table.model().columnCount())] == [
         "export", "name", "value", "1σ",
     ]
     assert page.stage_panes() == ("measure_browser", "measure_build")

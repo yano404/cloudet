@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QBrush, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QTableView
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView
 
 KEY_ROLE = Qt.UserRole
 SORT_ROLE = Qt.UserRole + 1
@@ -64,6 +64,7 @@ class RecordCell:
     alignment: Qt.AlignmentFlag | None = None
     enabled: bool = True
     checkable: bool = True
+    selectable: bool = True
     other_roles: tuple = ()
 
     def table_value(self, role):
@@ -122,7 +123,7 @@ class RecordTableModel(_RecordEdits, QAbstractTableModel):
 
     def __init__(self, headers, parent=None, *, header_help=None, first_sort=None):
         super().__init__(parent)
-        self._headers = tuple(headers)
+        self._headers = list(headers)
         self._header_help = dict(header_help or {})
         self._first_sort = dict(first_sort or {})
         self._rows = []
@@ -210,6 +211,15 @@ class RecordTableModel(_RecordEdits, QAbstractTableModel):
         """Provide one column per header."""
         return 0 if parent.isValid() else len(self._headers)
 
+    def describe_column(self, column, title, *, tooltip=None):
+        """Update a result heading and its optional help."""
+        if title == self._headers[column] and (tooltip is None or tooltip == self._header_help.get(column)):
+            return
+        self._headers[column] = title
+        if tooltip is not None:
+            self._header_help[column] = tooltip
+        self.headerDataChanged.emit(Qt.Horizontal, column, column)
+
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         """Show the column labels supplied by the presentation."""
         if orientation == Qt.Horizontal and 0 <= section < len(self._headers):
@@ -240,6 +250,8 @@ class RecordTableModel(_RecordEdits, QAbstractTableModel):
             items |= Qt.ItemIsEditable
         if not cell.enabled:
             items &= ~Qt.ItemIsEnabled
+        if not cell.selectable:
+            items &= ~Qt.ItemIsSelectable
         return items
 
 
@@ -270,6 +282,18 @@ class RecordTable(QTableView):
         """Find a row by its record key in the active view."""
         index = self.records.index_for_record(key, column)
         return index if self.proxy is None else self.proxy.mapFromSource(index)
+
+
+def report_table(headers, *, sortable=False, header_help=None, stretch_last=False):
+    """Build a read-only results table with standard row selection."""
+    table = RecordTable(RecordTableModel(headers, header_help=header_help), sortable=sortable)
+    table.verticalHeader().hide()
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SingleSelection)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+    table.horizontalHeader().setStretchLastSection(stretch_last)
+    return table
 
 
 @dataclass(frozen=True)

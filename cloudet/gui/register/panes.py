@@ -1,13 +1,14 @@
 """Install and switch the Register workspace's panes."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QHBoxLayout, QLabel, QPushButton,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox, QHBoxLayout, QLabel, QPushButton,
+    QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.project_selection import OverlapKey
+from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
 from cloudet.gui.common.docks import Pane, PaneLayout
 from cloudet.gui.register.overlap_connections import PRECHECK_STALE
 from cloudet.gui.register.comparison import CompareView
@@ -196,15 +197,10 @@ class RegisterPanes:
         cb = QVBoxLayout(self.card_box)
         cb.setContentsMargins(0, 0, 0, 0)
         cb.addWidget(self.card)
-        self.card_table = QTableWidget(0, 0)  # Show the faces of the selected overlap.
-        self.card_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.card_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.card_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.card_table.verticalHeader().setVisible(False)
-        self.card_table.horizontalHeader().setStretchLastSection(True)
+        self.card_table = report_table(("",) * 5, stretch_last=True)
         self.card_table.setMaximumHeight(150)
         self.card_table.setVisible(False)
-        self.card_table.itemSelectionChanged.connect(lambda: self.window.guard(self._card_row_chosen))
+        self.card_table.selectionModel().selectionChanged.connect(lambda: self.window.guard(self._card_row_chosen))
         self._card_table_fn = None
         cb.addWidget(self.card_table)
         self.card_buttons = QHBoxLayout()
@@ -251,28 +247,7 @@ class RegisterPanes:
         ``table`` = (headers, rows of texts, fn(row index) when a row is chosen, colours per row or None)."""
         self.card.setText(text)
         self.card.setToolTip(tip)  # settings and reasons: on hovering (the card says the conclusions)
-        t = self.card_table
-        t.blockSignals(True)
-        if table is None:
-            t.setVisible(False)
-            t.setRowCount(0)
-            self._card_table_fn = None
-        else:
-            headers, rows, fn, colours = (list(table) + [None])[:4]
-            t.setColumnCount(len(headers))
-            t.setHorizontalHeaderLabels(list(headers))
-            t.setRowCount(len(rows))
-            for i, row in enumerate(rows):
-                for j, v in enumerate(row):
-                    it = QTableWidgetItem(str(v))
-                    it.setToolTip(str(v))
-                    if j == 0 and colours is not None and colours[i]:
-                        it.setForeground(QBrush(QColor(colours[i])))
-                    t.setItem(i, j, it)
-            t.resizeColumnsToContents()
-            t.setVisible(True)
-            self._card_table_fn = fn
-        t.blockSignals(False)
+        self._present_card_rows(table)
         while self.card_buttons.count():
             w = self.card_buttons.takeAt(0).widget()
             if w is not None:
@@ -295,10 +270,32 @@ class RegisterPanes:
             self.card_buttons.addWidget(b)
             self.card_button[label] = b
 
+    def _present_card_rows(self, content):
+        table = self.card_table
+        table.clearSelection()
+        if content is None:
+            table.hide()
+            table.records.present_records(())
+            self._card_table_fn = None
+            return
+        headers, rows, command, colours = (list(content) + [None])[:4]
+        for column, heading in enumerate(headers):
+            table.records.describe_column(column, heading)
+        records = []
+        for index, row in enumerate(rows):
+            colour = QColor(colours[index]) if colours is not None and colours[index] else None
+            cells = tuple(RecordCell(str(value), str(value), colour=colour if column == 0 else None)
+                          for column, value in enumerate(row))
+            records.append(RecordRow(index, cells))
+        table.records.present_records(records)
+        table.resizeColumnsToContents()
+        table.show()
+        self._card_table_fn = command
+
     def _card_row_chosen(self) -> None:
         rows = self.card_table.selectionModel().selectedRows()
-        if rows and self._card_table_fn is not None:
-            index = rows[0].row()
+        if rows and self._card_table_fn is not None and not self.card_table.records.presenting:
+            index = rows[0].data(KEY_ROLE)
             overlap = self.window.project_state.selection.first(OverlapKey)
             if overlap is None or overlap.face != index:
                 self._card_table_fn(index)

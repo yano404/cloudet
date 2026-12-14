@@ -7,6 +7,8 @@ import pytest
 
 pytest.importorskip("open3d")
 
+from PySide6.QtCore import Qt
+
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.settings import load_settings
 from cloudet.gui.common.jobs import JobName
@@ -256,13 +258,13 @@ def test_precheck_uses_main_pane(qtbot, window, qapp):
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert w.register_panes.precheck_dock.isVisibleTo(w) and not w.register_panes.precheck_dock.property("stale")
     t = w.register_panes.precheck_view.table
-    cells = [t.item(i, 0).text() for i in range(t.rowCount())]
+    cells = [t.model().index(i, 0).data() for i in range(t.model().rowCount())]
     assert set(cells[:3]) == {"a", "b", "c"} and cells[2] == "a" and "overlaps" in cells  # largest 1σ first
-    assert t.horizontalHeaderItem(1).text() == "1σ µm (prior σ)" and t.item(2, 1).text() == ""  # fixed: none
+    assert t.model().headerData(1, Qt.Horizontal) == "1σ µm (prior σ)" and t.model().index(2, 1).data() == ""  # fixed: none
     assert "1σ with the prior σ (before VCE)" in w.register_panes.precheck_view.head.toolTip()
     assert "Adjust can run" in w.register_panes.precheck_view.head.text()
     i = cells.index("a–b")
-    assert t.item(i, 4).text().startswith(("holds: normal of face A", "1 face ("))
+    assert t.model().index(i, 4).data().startswith(("holds: normal of face A", "1 face ("))
 
 
 @pytest.mark.rendering

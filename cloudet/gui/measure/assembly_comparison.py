@@ -1,7 +1,10 @@
 """Show the comparison between the active assembly and one saved result."""
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import QAbstractItemView, QComboBox, QHeaderView, QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QHeaderView, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+
+
+from cloudet.gui.common.record_items import RecordCell, RecordRow, report_table
 
 
 class AssemblyComparisonPicker(QWidget):
@@ -39,12 +42,8 @@ class AssemblyComparisonTable(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.table = QTableWidget(0, 4)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.verticalHeader().hide()
+        self.table = report_table(("name", "value", "1σ", "Δ"), stretch_last=True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table, 1)
         self.notice = QLabel()
         self.notice.setTextFormat(Qt.PlainText)
@@ -53,15 +52,14 @@ class AssemblyComparisonTable(QWidget):
 
     def status(self, text):
         """Describe a pending or failed comparison without stale rows."""
-        self.table.setRowCount(0)
+        self.table.records.present_records(())
         self.table.hide()
         self.notice.setText(text)
 
     def present(self, result):
         """Fill the comparison, omitting covariance that was not measured jointly."""
-        self.table.setHorizontalHeaderLabels(("name", "value", "1σ", f"Δ from {result.before.label}"))
-        self.table.horizontalHeaderItem(3).setToolTip("Current value minus the earlier saved value.")
-        self.table.setRowCount(len(result.rows))
+        self.table.records.describe_column(3, f"Δ from {result.before.label}", tooltip="Current value minus the earlier saved value.")
+        records = []
         for index, row in enumerate(result.rows):
             uncertainty = " / ".join(
                 f"{value:.1f} {unit}" for value, unit in zip(row.current_uncertainty, row.uncertainty_units)
@@ -69,12 +67,13 @@ class AssemblyComparisonTable(QWidget):
             texts = (row.name, _format(row.after, row.unit), uncertainty or "—",
                      _format(row.difference, row.difference_unit, signed=True))
             previous = _format(row.before, row.unit)
-            for column, text in enumerate(texts):
-                item = QTableWidgetItem(text)
-                if column:
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                item.setToolTip((row.unavailable or f"Earlier value: {previous}") if column == 3 else text)
-                self.table.setItem(index, column, item)
+            cells = tuple(RecordCell(
+                text,
+                (row.unavailable or f"Earlier value: {previous}") if column == 3 else text,
+                alignment=Qt.AlignRight | Qt.AlignVCenter if column else None,
+            ) for column, text in enumerate(texts))
+            records.append(RecordRow(index, cells, row))
+        self.table.records.present_records(records)
         self.table.show()
         self.notice.setText(result.notice)
 
