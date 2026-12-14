@@ -26,7 +26,7 @@ pytestmark = pytest.mark.rendering
 
 
 @pytest.fixture
-def findings(tmp_path, qtbot, monkeypatch):
+def findings(tmp_path, qtbot, monkeypatch, request):
     opposing_faces_project(tmp_path)
     run_survey(tmp_path)
     patch = FacePatch(np.ones((1, 1), dtype=bool), np.array([-200., 0.]), np.array([-200., 200.]),
@@ -36,7 +36,13 @@ def findings(tmp_path, qtbot, monkeypatch):
         InspectionIssue(IssueKind.SPLIT, ("left",), patch=patch),
         InspectionIssue(IssueKind.PATCH, ("right",), patch=patch),
     )
-    monkeypatch.setattr(inspection_view, "inspect_faces", lambda *_, **__: InspectionResult(issues))
+    if getattr(request, "param", None) == "scan":
+        individual = (issues[0], InspectionIssue(IssueKind.SCAN, ("right",), "scan", -.42, .0001))
+        grouped = InspectionIssue(IssueKind.REPEATED, ("left", "right"), "scan", -.42)
+        result = InspectionResult((grouped, *issues[1:]), individual=individual)
+    else:
+        result = InspectionResult(issues)
+    monkeypatch.setattr(inspection_view, "inspect_faces", lambda *_, **__: result)
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
@@ -80,6 +86,41 @@ def _choose(menu, label):
 def test_finding_names_observation(findings, index, text):
     page, _ = findings
     assert page.inspection.panel.issues.item(index).text() == text
+
+
+def test_status_names_the_disagreement(findings):
+    page, _ = findings
+    page.inspection.panel.issues.setCurrentRow(0)
+
+    assert page.window.status_message(workspace="measure").endswith(" · scan differs by 250 µm")
+
+
+@pytest.mark.parametrize("findings", ["scan"], indirect=True)
+def test_scan_group_has_no_default_face(findings):
+    page, _ = findings
+    page.browser.choose_face("left")
+    page.inspection.panel.issues.setCurrentRow(0)
+
+    assert page.selected_face is None
+    assert not page.faces.card.isVisible()
+    assert page.faces.review.legend is None
+    assert page.faces.map is None
+
+
+@pytest.mark.parametrize("findings", ["scan"], indirect=True)
+def test_footprint_opens_its_face_plots(findings, qtbot):
+    page, _ = findings
+    panel = page.inspection.panel
+    panel.issues.setCurrentRow(0)
+    right = SceneItem(SceneItemKind.FACE, "right")
+    scene = page.inspection.scene(lambda points: points, ("scan",))
+    assert right in {target.key for target in scene.targets}
+    page.viewport.choose_scene_item(right)
+    qtbot.waitUntil(lambda: page.faces.map_target is not None)
+
+    assert page.faces.map_target.face == "right"
+    assert page.faces.review.highlighted()[0].scan == "scan"
+    assert panel.details.text().startswith("scan differs from the other scans by -420 µm")
 
 
 @pytest.mark.parametrize(("cells", "outside", "tilt", "depth"), (

@@ -15,7 +15,7 @@ from cloudet.gui.common.scene_content import LabelledPoint
 from cloudet.gui.measure.face_marks import FaceScene
 from cloudet.gui.measure.inspection_edits import InspectionEdits
 from cloudet.gui.measure.inspection_geometry import patch_scene
-from cloudet.gui.measure.inspection_panel import InspectionPanel, issue_detail
+from cloudet.gui.measure.inspection_panel import InspectionPanel, issue_detail, issue_status
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind, inspect_faces
@@ -174,21 +174,27 @@ class InspectionView:
 
     def choose(self, issue):
         """Open a finding and synchronise its face with the residual panes."""
-        face = self.page.selected_face
-        if issue is not None and face not in issue.faces:
-            face = issue.faces[0]
+        if issue is None:
+            face = self.page.selected_face
+        else:
+            face = None if issue.kind is IssueKind.REPEATED else issue.faces[0]
         self.target = InspectionTarget(face, self.record, issue)
-        if face is not None and face != self.page.selected_face:
-            self.page.browser.choose_face(face)
+        if face != self.page.selected_face:
+            if face is None:
+                self.page.browser.clear_catalogue_choice()
+            else:
+                self.page.browser.choose_face(face)
         else:
             self.focus_found_source()
         self.show_actions()
+        self._announce_finding()
         self.page.refresh_face_guides()
 
     def focus_found_source(self):
         """Carry a selected scan finding into the Review legend and the scene."""
         issue = self.target.issue
-        if self.page.stage is MeasureStage.INSPECT and issue is not None and issue.scan is not None:
+        if (self.page.stage is MeasureStage.INSPECT and self.target.face is not None
+                and issue is not None and issue.scan is not None):
             self.page.faces.review.focus_scan(issue.scan)
 
     def select_face(self, face):
@@ -197,10 +203,25 @@ class InspectionView:
         if current.face == face and current.record is self.record and current.issue is not None:
             self.show_actions()
             return
-        issue = next((item for item in self.issues if item.faces == (face,)), None)
+        issue = current.issue
+        if issue is None or issue.kind is not IssueKind.REPEATED or face not in issue.faces:
+            issue = next((item for item in self.issues if item.faces == (face,)), None)
         self.target = InspectionTarget(face, self.record, issue)
         self.panel.select_issue(issue.key if issue is not None else None)
         self.show_actions()
+        self._announce_finding()
+
+    def _face_finding(self):
+        face, issue = self.target.face, self.target.issue
+        if face is None or issue is None or issue.kind is not IssueKind.REPEATED:
+            return issue
+        return next((item for item in self.result.individual or () if item.kind is IssueKind.SCAN
+                     and item.scan == issue.scan and item.faces == (face,)), issue)
+
+    def _announce_finding(self):
+        if self.page.stage is MeasureStage.INSPECT and self.ready and self.target.issue is not None:
+            message = issue_status(self._face_finding(), self.target.face, self.record, self.page.face_name)
+            self.window.status(message, workspace="measure")
 
     def require_target(self, target):
         """Check that an operation still refers to the measured face on display."""
@@ -229,7 +250,7 @@ class InspectionView:
                 text = f"{remaining} faces still not found." if remaining else "All measured faces checked."
                 done = True
         else:
-            text = issue_detail(issue, self.page.face_name, individual=self.result.individual or ())
+            text = issue_detail(self._face_finding(), self.page.face_name, individual=self.result.individual or ())
         self.panel.show_details(text, selected=issue is not None, done=done)
 
     def commands(self, *, include_part=True):
@@ -276,7 +297,7 @@ class InspectionView:
 
     def _scan_footprints(self, issue, to_display):
         colour = self.page.viewport.placed.colour(issue.scan)
-        strokes, meshes, labels = [], [], []
+        strokes, meshes, labels, targets = [], [], [], []
         for face in issue.faces:
             record = self.record.body["faces"].get(face, {})
             outlines = [source["outline_xyz_mm"] for source in record.get("sources", ())
@@ -285,12 +306,15 @@ class InspectionView:
                 continue
             key = ("inspection scan", face, issue.scan)
             title = f"{issue.scan} · {self.page.face_name(face)}"
-            drawn, fills, _ = face_regions(key, None, title, outlines, colour, True, to_display, fitted=True)
+            target = SceneItem(SceneItemKind.FACE, face)
+            selected = self.target.face in (None, face)
+            drawn, fills, clicks = face_regions(key, target, title, outlines, colour, selected, to_display, fitted=True)
             strokes.extend(drawn)
             meshes.extend(fills)
+            targets.extend(clicks)
             centre = to_display(np.asarray(outlines[0]).mean(axis=0))
             labels.append(LabelledPoint(key, centre, colour, issue.scan, symbol="label", front=True))
-        return FaceScene(strokes=tuple(strokes), points=tuple(labels), meshes=tuple(meshes))
+        return FaceScene(strokes=tuple(strokes), points=tuple(labels), meshes=tuple(meshes), targets=tuple(targets))
 
     def _patch_marks(self, issue, to_display):
         fitted = self.record.face(issue.faces[0])

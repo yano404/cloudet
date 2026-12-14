@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
+from cloudet.core.text import counted
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.commands import CommandButton, command
 from cloudet.gui.common.widgets import muted_label
@@ -176,3 +177,16 @@ def issue_detail(issue, face_name, *, individual=()):
                 f"{opening.tilt_mrad:.2g} mrad.")
     height = patch.height_mm * MICROMETRES_PER_MILLIMETRE
     return f"Part of the face is not flat · {patch.fraction:.0%} of the face, {height:+.0f} µm from the fit."
+
+
+def issue_status(issue, face, record, face_name):
+    """Summarize the measured inputs and the selected discrepancy."""
+    if issue.kind is not IssueKind.SCAN:
+        return issue_label(issue, face_name)
+    sources = record.body["faces"].get(face, {}).get("sources", ())
+    scans = {source["scan"] for source in sources if source.get("scan") is not None}
+    photos = {point["name"] for comparison in record.body["comparisons"].get(face, ())
+              for point in comparison.get("points", ())}
+    inputs = f"{counted(len(scans), 'scan')} and {counted(len(photos), 'photogrammetry point')}"
+    delta = issue.difference_mm * MICROMETRES_PER_MILLIMETRE
+    return f"{face_name(face)} · {inputs} · {issue.scan} differs by {delta:.0f} µm"

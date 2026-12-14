@@ -53,7 +53,7 @@ class MeasureSelectionView:
         if face is not None and (previous is None or face.id != previous.face_id):
             self.page.assembly.choose_face(face.id)
             acquisition = self.page.face_search.result(face.id)
-            if acquisition is not None and acquisition.sticker_names:
+            if self.page.stage is MeasureStage.FACES and acquisition is not None and acquisition.sticker_names:
                 names = ", ".join(acquisition.sticker_names)
                 self.window.status(f"{title}: Mark plane linked by paired stickers ({names}).", workspace="measure")
         self.page.next_pick.show_destination(title)
