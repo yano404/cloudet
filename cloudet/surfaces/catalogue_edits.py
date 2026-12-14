@@ -5,7 +5,6 @@ Load assignment and level-fitting logic only for edits involving that geometry.
 
 from copy import deepcopy
 from pathlib import Path
-from uuid import uuid4
 
 from cloudet.data.files import project_writer
 from cloudet.data.object_edits import add_catalogue_face, move_photo_points, photo_owners
@@ -26,7 +25,9 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             require_saved_object_version(root, snapshot.saved_version)
             objects = deepcopy(snapshot)
         if authored and op == "new object" and target is None:
-            target = f"object-{uuid4().hex}"
+            if any(obj.name.casefold() == str(value).strip().casefold() for obj in objects.objects):
+                raise ValueError(f"an object named {value!r} already exists")
+            target = objects.allocate_object_id()
         _edit_objects(root, objects, op, target, value, at, from_face=from_face,
                       notices=[] if notices is None else notices)
         save_objects(root, objects, action=op.replace(" ", "_") if authored else None)

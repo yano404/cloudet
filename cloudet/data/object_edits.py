@@ -39,7 +39,6 @@ def apply_marker_rows(root, rows, objects, point_names, *, expected_photo_digest
 def _assign_named_points(objects, rows, known, *, at=None):
     filled = {name for _, face in objects.faces() for name in face.photo}
     by_object = {o.name: o for o in objects.objects}
-    used_ids = {o.id.casefold() for o in objects.objects}
     by_face = {}
     for obj, face in objects.faces():
         if obj:
@@ -51,14 +50,9 @@ def _assign_named_points(objects, rows, known, *, at=None):
             continue
         obj = by_object.get(target.object_name)
         if obj is None:
-            oid = target.symbol
-            index = 2
-            while oid.casefold() in used_ids:
-                oid = f"{target.symbol}_{index}"
-                index += 1
-            obj = objects.add_object(target.object_name, oid=oid, symbol=target.symbol, at=at)
+            obj = objects.add_object(target.object_name, oid=objects.allocate_object_id(),
+                                     symbol=target.symbol, at=at)
             by_object[obj.name] = obj
-            used_ids.add(oid.casefold())
         face = by_face.get((obj.id, target.face_name))
         if face is None:
             face = objects.add_face(Face(objects.allocate_face_id(), target.face_name, target.direction,

@@ -73,16 +73,18 @@ def named_rail(window, objects_without_name_rules):
 @pytest.mark.rendering
 def test_new_object_accepts_manual_name(window, named_rail):
     """The new object can be named manually."""
-    assert load_objects(window.project_state.view.root).object("Rail").name == "Rail"
+    rail, = load_objects(window.project_state.view.root).objects
+    assert rail.name == "Rail"
 
 
 @pytest.mark.rendering
 def test_created_rail_replays(window, named_rail):
     root = window.project_state.view.root
     operation = read_operation_history(root).operations[-1]
-    assert operation.creates == ("object:Rail",)
+    rail, = load_objects(root).objects
+    assert operation.creates == (f"object:{rail.id}",)
     objects_path(root).unlink()
-    assert load_objects(root).object("Rail").name == "Rail"
+    assert load_objects(root).object(rail.id).name == "Rail"
 
 
 @pytest.fixture
@@ -94,12 +96,14 @@ def rail_in_the_name_rule_dialog(qtbot, window, named_rail):
     assert isinstance(dialog, NameRulesDialog) and not dialog.isModal()
     window.name_rules.edit()
     assert window.name_rules.dialog is dialog
-    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and named_rail.register_index(ObjectKey("Rail")).isValid())
-    named_rail.tree.setCurrentIndex(named_rail.register_index(ObjectKey("Rail")))
+    rail, = load_objects(window.project_state.view.root).objects
+    row_key = ObjectKey(rail.id)
+    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and named_rail.register_index(row_key).isValid())
+    named_rail.tree.setCurrentIndex(named_rail.register_index(row_key))
     window.dialogs.run = accept_dialog(text="Rail bracket")
     window.register_panes.card_button["New face here…"].click()
     def bracket_id():
-        return next((face.id for face in load_objects(window.project_state.view.root).object("Rail").faces), None)
+        return next((face.id for face in load_objects(window.project_state.view.root).object(rail.id).faces), None)
 
     wait_for_result(qtbot, lambda: named_rail.reads.worker is None and bracket_id() is not None
                     and named_rail.register_index(FaceKey(bracket_id())).isValid(), timeout=30_000)
@@ -158,7 +162,8 @@ def test_apply_places_points_on_rule_faces(objects_from_rules):
     """Applying name rules places points on the proposed faces."""
     _, root = objects_from_rules
     objects = load_objects(root)
-    assert {face.name for face in objects.object("BL1").faces} == {"downstream", "downstream flange"}
+    block = next(obj for obj in objects.objects if obj.symbol == "BL1")
+    assert {face.name for face in block.faces} == {"downstream", "downstream flange"}
     assert objects.face_of_photo("ZBL1D21").name == "downstream flange"
     assert objects.face_of_photo("ZBL1D23").name == "downstream"
 
@@ -248,3 +253,33 @@ def test_pattern_save_keeps_measure_rules(pattern_with_a_repeated_symbol):
     assert dialog.settings.name_rules.pattern == "Z{sym}-{face}{num}"
     assert dialog.settings.rules.pick_angle_mrad == 2.0
     assert dialog.settings.rules.same_plane_deg == dialog.settings.rules.circle_plane_deg == 10
+
+
+@pytest.mark.rendering
+def test_rail_can_be_created_after_undo(qtbot, window, named_rail):
+    root = window.project_state.view.root
+    rail, = load_objects(root).objects
+    window.edit_history.undo()
+    wait_for_result(qtbot, lambda: not window.project_state.view.catalogue.objects.objects)
+    named_rail.add_object_command.trigger()
+
+    recreated, = load_objects(root).objects
+    assert recreated.name == rail.name
+    assert recreated.id != rail.id
+
+
+@pytest.mark.rendering
+def test_rule_can_recreate_owner_after_undo(qtbot, window, objects_from_rules):
+    _, root = objects_from_rules
+    catalogue = load_objects(root)
+    marker = "ZBL1D21"
+    owner = catalogue.owner(catalogue.face_of_photo(marker).id)
+    window.edit_history.undo()
+    wait_for_result(qtbot, lambda: window.project_state.view.catalogue.objects.face_of_photo(marker) is None)
+    window.name_rules.edit()
+    window.name_rules.dialog.apply_button.click()
+
+    catalogue = load_objects(root)
+    recreated = catalogue.owner(catalogue.face_of_photo(marker).id)
+    assert recreated.symbol == owner.symbol
+    assert recreated.id != owner.id

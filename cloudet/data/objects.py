@@ -228,6 +228,11 @@ class Objects:
         face.excluded_photo = tuple(point for point in face.photo if point in excluded)
         self.edits.append(edit_entry("use photo point in face", face_id, {"point": name, "use": before}, {"point": name, "use": use}, at))
 
+    @staticmethod
+    def allocate_object_id():
+        """Issue an object identity independently of its name or photo symbol."""
+        return f"object-{uuid4().hex}"
+
     def add_object(self, name: str, *, oid: str | None = None, at: str | None = None,
                    symbol: str | None = None) -> Obj:
         """Create an object with a name distinct from the unassigned group."""

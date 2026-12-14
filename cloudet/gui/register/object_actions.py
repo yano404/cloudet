@@ -30,7 +30,10 @@ class ObjectActions:
             objects, undo = reversible_object_edit(root, command, before_objects=snapshot, authored=True)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e
-        message = f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)"
+        message = f"{op}: {value}" if target is None and op == "new object" else f"{op}: {target}"
+        if value is not None and (target is not None or op != "new object"):
+            message += f" → {value}"
+        message += " (objects.json)"
         self.window.catalogue_edits.remember(op.capitalize(), root, undo)
         self.tab.publish_object_edit(objects, completed=message)
 
@@ -47,7 +50,7 @@ class ObjectActions:
         self.window.files.require_editable()
         name = ask_text(self.window, "New object", "Name (e.g. chamber, floor, rail):")
         if name and name.strip():
-            self.edit("new object", name.strip().replace(" ", "_"), name.strip())
+            self.edit("new object", None, name.strip())
 
     def match(self) -> None:
         self.window.files.require_editable()
