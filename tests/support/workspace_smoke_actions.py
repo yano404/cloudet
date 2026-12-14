@@ -343,7 +343,9 @@ def check_open_name_rules(qtbot, w, answer):
     w.register_panes.card_button["New face here…"].click()
     settle_window(qtbot, w)
     assert any(row.data() == "Touch face" for row in tree_rows(dialog.tree.model()))
-    objects.actions.edit("move photo", ("ZBOXL11",), "Touch_face")
+    catalogue = w.project_state.view.catalogue.objects
+    face = next(face for _, face in catalogue.faces() if face.name == "Touch face")
+    objects.actions.edit("move photo", ("ZBOXL11",), face.id)
     settle_window(qtbot, w)
     assert any(row[1].endswith(" › Touch face") for row in table_rows(dialog.preview_table))
     dialog.reject()

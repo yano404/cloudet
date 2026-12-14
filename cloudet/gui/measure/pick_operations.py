@@ -122,7 +122,8 @@ class PickOperations:
                                    ray.up, cancelled=lambda: self.window.closed, compute_backend=view.compute_backend)
             save = partial(save_pick, root, picked, destination=destination, expected_version=objects_version,
                            replace_pick=replacement)
-            assignment, undo = yield partial(reversible_object_edit, root, save, catalogue=_picked_catalogue)
+            assignment, undo = yield partial(reversible_object_edit, root, save,
+                                             catalogue=_picked_catalogue, authored=True)
         except (OSError, ValueError) as error:
             self.window.status(f"Pick could not finish: {error}", workspace="measure")
             return

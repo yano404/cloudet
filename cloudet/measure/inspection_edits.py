@@ -102,20 +102,25 @@ def change_inspection(root, identity, change, *, expected_version, kind=None):
         objects = load_objects(root, expected_version=expected_version)
         face = objects.face(identity)
         previous = face.decisions
-        face.decisions = change(previous)
-        save_objects(root, objects)
-        undo = None
-        if kind is not None:
-            undo = partial(_restore_choice, identity, kind, previous, face.decisions)
+        action = None if kind is None else kind.name.lower()
+        _save_face_decision(root, objects, face, change(previous), action)
+        undo = None if kind is None else partial(_restore_choice, identity, kind, previous, face.decisions)
         return InspectionEdit(objects, previous, kind, undo)
 
 
-def _restore_choice(identity, kind, previous, applied, root, *, expected_version=ANY_OBJECTS_VERSION):
-    def restore(current):
-        return restore_inspection_choice(current, kind, previous, applied)
+def _save_face_decision(root, objects, face, decisions, action):
+    face.decisions = decisions
+    save_objects(root, objects, action=action)
 
-    edit = change_inspection(root, identity, restore, expected_version=expected_version, kind=kind)
-    return replace(edit, undo=None)
+
+def _restore_choice(identity, kind, previous, applied, root, *, expected_version=ANY_OBJECTS_VERSION):
+    with project_writer(root):
+        objects = load_objects(root, expected_version=expected_version)
+        face = objects.face(identity)
+        current = face.decisions
+        restored = restore_inspection_choice(current, kind, previous, applied)
+        _save_face_decision(root, objects, face, restored, "undo")
+        return InspectionEdit(objects, current, kind)
 
 
 def _restore_split(original, part, root, *, expected_version=ANY_OBJECTS_VERSION):
@@ -123,7 +128,7 @@ def _restore_split(original, part, root, *, expected_version=ANY_OBJECTS_VERSION
         objects = load_objects(root, expected_version=expected_version)
         previous = objects.face(original).decisions
         objects.undo_split(original, expected_part=part)
-        save_objects(root, objects)
+        save_objects(root, objects, action="undo")
         return InspectionEdit(objects, previous, InspectionChange.SPLIT, face_to_select=original)
 
 
@@ -229,7 +234,7 @@ def separate_face(root, identity, record, contains, *, expected_version):
                        decisions=FaceDecisions(excluded_marks=moved_marks, split_from=identity))
         retained = _retained_part(current, kept, selected.photogrammetry)
         objects.replace_with_split(identity, [retained, sibling])
-        save_objects(root, objects)
+        save_objects(root, objects, action="split")
         return InspectionEdit(objects, current.decisions, InspectionChange.SPLIT,
                               partial(_restore_split, identity, sibling.id), face_to_select=sibling.id)
 
@@ -289,5 +294,5 @@ def move_measured_face_points(root, identity, destination, record, *, expected_v
                                    excluded_marks=tuple(dict.fromkeys((*decisions.excluded_marks, *sorted(moved_marks)))),
                                    approved=None)
         target.decisions = replace(target.decisions, approved=None)
-        save_objects(root, objects)
+        save_objects(root, objects, action="move_measured_points")
         return objects

@@ -25,7 +25,7 @@ def move_scan_sources(project, source_face, target_face, *, source_index=None, e
         source.sources = [entry for entry in source.sources if entry not in selected]
         objects.edits.append({"at": edit_timestamp(), "op": "move scan sources", "target": target_face,
                               "before": source_face, "after": [entry.label() for entry in selected]})
-        save_objects(project, objects)
+        save_objects(project, objects, action="move_scan_sources")
         return objects
 
 

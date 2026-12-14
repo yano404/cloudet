@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from uuid import uuid4
 
-from cloudet.data.files import project_writer, read_bytes
+from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.operations.operation_history import (
     Operation, OperationHistory, OperationHistoryChanged, operation_history_path, read_operation_history,
     save_operation_history,
@@ -30,5 +30,7 @@ def publish_operations(root, previous, operations, targets):
         path = operation_history_path(root)
         with project_update(root, (*targets, path)):
             save_operation_history(root, history, expected_version=expected)
-            provenance = record_input("operations", path.name, read_bytes(path))
-            yield {**provenance, "history_version": history.history_version}
+            with capture_reads(isolated=True):
+                provenance = record_input("operations", path.name, read_bytes(path))
+            yield {**provenance, "history_version": history.history_version,
+                   "operation": history.operations[-1].identity}

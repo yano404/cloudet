@@ -128,27 +128,27 @@ class MarkGuideChange:
         """Name the saved edit for both workspaces."""
         return "Mark plane assignment" if self.assign else "Mark plane removal"
 
-    def save(self, root, expected_version, *, notices=None):
+    def save(self, root, expected_version, *, notices=None, authored=False):
         """Apply this confirmed choice when the plane's saved record still matches."""
         with project_writer(root), capture_reads() as reads:
             objects = load_objects(root, expected_version=expected_version)
             _require_current_guide(root, self.guide, reads)
             if self.assign:
                 FaceLinks.read(root).attach(objects, self.guide.key, self.face, [] if notices is None else notices)
-                save_objects(root, objects)
-                return objects
-            return _remove_guide(root, objects, self.face, self.guide.key)
+            else:
+                _remove_guide(objects, self.face, self.guide.key)
+            action = ("assign_mark_plane" if self.assign else "remove_mark_plane") if authored else None
+            save_objects(root, objects, action=action)
+            return objects
 
 
-def _remove_guide(root, objects, face_id, key):
+def _remove_guide(objects, face_id, key):
     face = objects.face(face_id)
     face.sources = [source for source in face.sources if source.mark_key != key]
     excluded = tuple(dict.fromkeys((*face.decisions.excluded_marks, key)))
     face.decisions = replace(face.decisions, excluded_marks=excluded, approved=None)
     objects.edits.append({"at": edit_timestamp(), "op": "remove Mark plane", "target": list(key),
                           "before": face_id, "after": None})
-    save_objects(root, objects)
-    return objects
 
 
 def _require_current_guide(root, guide, reads):

@@ -8,15 +8,22 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.files import FileVersion, project_reader, project_writer, read_bytes, write_atomic
-from cloudet.data.formats import OBJECTS, load_payload, store_payload
+from cloudet.data.files import (
+    FileVersion, capture_reads, json_digest, project_reader, project_writer, read_bytes, write_atomic,
+)
+from cloudet.data.formats import OBJECTS, load_payload, store_payload, validate_payload
 from cloudet.data.object_face_records import (
     face_from_record, face_source_records, face_to_record, measured_object_values, split_face_records, stored_object_faces,
 )
 from cloudet.data.object_faces import Obj
 from cloudet.data.objects import Objects
+from cloudet.data.operations.catalogue_operations import (
+    prepare_catalogue_operation, replay_catalogue_operations, retained_catalogue_regions,
+)
+from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.osfiles import glob_files
-from cloudet.data.records import preserve_legacy_record, previous_record_path
+from cloudet.data.records import preserve_legacy_record, previous_record_path, read_record, record_backup_paths
 
 _PICK_FILE = re.compile(r"^[0-9a-f]{64}\.npy$")
 ANY_OBJECTS_VERSION = object()  # Edits that load their inputs afresh have no prior listing to check.
@@ -61,10 +68,10 @@ def _pick_attachments(path: Path):
                    for source in face_source_records(face) if source.get("region")})
 
 
-def save_objects(root: str | Path, objs: Objects) -> Path:
+def save_objects(root: str | Path, objs: Objects, *, action: str | None = None) -> Path:
     """Write ``objects/objects.json``: the regions not there yet first (named by content, never overwritten),
-    then the JSON (temporary file, synced, renamed), then the regions no longer pointed to are removed. Refused
-    while :meth:`Objects.problems` finds any."""
+    then the JSON, then remove regions no longer referenced. An authored action
+    publishes the catalogue and its history together."""
     bad = objs.problems()
     if bad:
         raise ValueError("objects not saved: " + "; ".join(bad))
@@ -73,23 +80,50 @@ def save_objects(root: str | Path, objs: Objects) -> Path:
     regions: dict = {}
     doc = object_catalogue_payload(objs, regions)
     with project_writer(root):
-        preserve_legacy_record(path, OBJECTS, attachments=lambda: _pick_attachments(path))
-        _preserve_equivalent_measurement_input(path, doc)
-        picks.mkdir(parents=True, exist_ok=True)
-        for name, region in regions.items():
-            if not (picks / name).is_file():
-                write_atomic(picks / name,
-                             lambda file, rows=region: np.save(file, np.ascontiguousarray(rows, dtype="<i8")),
-                             sync=True)
-        store_payload(path, OBJECTS, doc, root=root)
+        with capture_reads(isolated=True):
+            history = read_operation_history(root)
+        operations = ()
+        if action is not None:
+            operations = _record_objects(root, path, doc, regions, action, history)
+        else:
+            _store_objects(root, path, doc, regions)
         objs.saved_version = objects_version(root)
-        for f in list(glob_files(picks, "*.npy")):  # after the rename: the old JSON's regions are not needed now
-            if _PICK_FILE.match(f.name) and f.name not in regions:
-                try:
-                    f.unlink()
-                except OSError as error:
-                    warnings.warn(f"could not remove unused Pick region: {error}", stacklevel=2)
+        retained = set(regions) | retained_catalogue_regions(history, operations)
+        _discard_unused_regions(picks, retained)
     return path
+
+
+def _record_objects(root, path, document, regions, action, history):
+    previous = _catalogue_payload(root, path) or object_catalogue_payload(Objects())
+    projected, operations = prepare_catalogue_operation(history, previous, document, action)
+    picks = path.parent / "picks"
+    attachments = tuple(picks / name for name in regions if not (picks / name).is_file())
+    targets = (path, *record_backup_paths(path, OBJECTS), *attachments)
+    with publish_operations(root, history, operations, targets) as provenance:
+        _store_objects(root, path, projected, regions, inputs=(provenance,))
+    return operations
+
+
+def _store_objects(root, path, document, regions, *, inputs=()):
+    preserve_legacy_record(path, OBJECTS, attachments=lambda: _pick_attachments(path))
+    _preserve_equivalent_measurement_input(path, document)
+    picks = path.parent / "picks"
+    picks.mkdir(parents=True, exist_ok=True)
+    for name, region in regions.items():
+        if not (picks / name).is_file():
+            write_atomic(picks / name,
+                         lambda file, rows=region: np.save(file, np.ascontiguousarray(rows, dtype="<i8")),
+                         sync=True)
+    store_payload(path, OBJECTS, document, root=root, inputs=inputs)
+
+
+def _discard_unused_regions(picks, retained):
+    for path in list(glob_files(picks, "*.npy")):
+        if _PICK_FILE.match(path.name) and path.name not in retained:
+            try:
+                path.unlink()
+            except OSError as error:
+                warnings.warn(f"could not remove unused Pick region: {error}", stacklevel=2)
 
 
 
@@ -137,17 +171,47 @@ def objects_from_payload(doc: dict, base: Path, *, listing=False) -> Objects:
     return objs
 
 
+def _catalogue_payload(root, path):
+    try:
+        envelope = read_record(path, OBJECTS)
+    except FileNotFoundError:
+        envelope = None
+    if envelope is not None:
+        projected = validate_payload(path, OBJECTS, envelope["body"], units=envelope["units"],
+                                     version=envelope["version"])
+        provenance = next((row for row in envelope["inputs"] if row["role"] == "operations"), None)
+        if provenance is None:
+            return projected
+    with capture_reads(isolated=True):
+        history = read_operation_history(root)
+    if envelope is None:
+        if history is None:
+            return None
+        return replay_catalogue_operations(history).state or None
+    if history is None:
+        raise ValueError("The catalogue's operation history is missing.")
+    recorded = history.through(provenance["operation"])
+    if recorded.history_version != provenance["history_version"]:
+        raise ValueError("The catalogue belongs to a different operation history.")
+    rebuilt = replay_catalogue_operations(recorded).state
+    if json_digest(rebuilt) != json_digest(projected):
+        raise ValueError("The saved catalogue does not match its operations.")
+    return rebuilt
+
+
 def load_objects(root: str | Path, *, expected_version=ANY_OBJECTS_VERSION) -> Objects | None:
     """Read assignments, optionally checking the version inside the caller's writer lock."""
-    version = objects_version(root)
-    if expected_version is not ANY_OBJECTS_VERSION and version != expected_version:
-        raise ValueError("The object list changed. Read it again before editing.")
-    if version is None:
-        return None
-    path = objects_path(root)
-    objects = objects_from_payload(load_payload(path, OBJECTS), path.parent)
-    objects.saved_version = version
-    return objects
+    with project_reader(root):
+        version = objects_version(root)
+        if expected_version is not ANY_OBJECTS_VERSION and version != expected_version:
+            raise ValueError("The object list changed. Read it again before editing.")
+        path = objects_path(root)
+        document = _catalogue_payload(root, path)
+        if document is None:
+            return None
+        objects = objects_from_payload(document, path.parent)
+        objects.saved_version = version
+        return objects
 
 
 
@@ -155,6 +219,5 @@ def load_object_listing(root: str | Path) -> Objects | None:
     """Read object assignments and counts without opening Pick arrays or loading edit history."""
     path = objects_path(root)
     with project_reader(root):
-        if not path.is_file():
-            return None
-        return objects_from_payload(load_payload(path, OBJECTS), path.parent, listing=True)
+        document = _catalogue_payload(root, path)
+        return None if document is None else objects_from_payload(document, path.parent, listing=True)

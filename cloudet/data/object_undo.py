@@ -2,12 +2,13 @@
 
 from functools import partial
 
+from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.files import project_writer, write_npy_atomic
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import objects_from_payload, load_objects, objects_path, save_objects, object_catalogue_payload
 
 
-def _restore_objects(before, after, removed_regions, root):
+def _restore_objects(before, after, removed_regions, action, root):
     """Restore changed records only when they still match the saved edit."""
     with project_writer(root):
         current = object_catalogue_payload(load_objects(root) or Objects())
@@ -18,11 +19,11 @@ def _restore_objects(before, after, removed_regions, root):
             if not path.is_file():
                 write_npy_atomic(path, points)
         restored = objects_from_payload(document, folder)
-        save_objects(root, restored)
+        save_objects(root, restored, action=action)
         return restored
 
 
-def reversible_object_edit(root, edit, *, catalogue=None, before_objects=None):
+def reversible_object_edit(root, edit, *, catalogue=None, before_objects=None, authored=False):
     """Run one catalogue change and return its guarded inverse."""
     with project_writer(root):
         regions = {}
@@ -36,37 +37,7 @@ def reversible_object_edit(root, edit, *, catalogue=None, before_objects=None):
         if before == after:
             return result, None
         removed = {name: points for name, points in regions.items() if name not in retained}
-        return result, partial(_restore_objects, before, after, removed)
-
-
-def _owners(document):
-    return {record["id"]: {key: value for key, value in record.items() if key != "faces"}
-            for record in document["objects"]}
-
-
-def _faces(document):
-    faces = {face["id"]: (owner["id"], face) for owner in document["objects"] for face in owner["faces"]}
-    faces.update({face["id"]: (None, face) for face in document["unassigned"]})
-    return faces
-
-
-def _restore_records(current, before, after, label):
-    changed = {identity for identity in before.keys() | after.keys() if before.get(identity) != after.get(identity)}
-    for identity in changed:
-        if current.get(identity) != after.get(identity):
-            raise ValueError(f"{label} {identity} changed after this edit. Undo would replace those changes.")
-    order = [identity for identity in current if identity not in changed]
-    previous_order = tuple(before)
-    for index, identity in enumerate(previous_order):
-        if identity not in changed:
-            continue
-        successor = next((key for key in previous_order[index + 1:] if key in order), None)
-        if successor is None:
-            order.append(identity)
-        else:
-            order.insert(order.index(successor), identity)
-        current[identity] = before[identity]
-    return {identity: current[identity] for identity in order}
+        return result, partial(_restore_objects, before, after, removed, "undo" if authored else None)
 
 
 def _restore_edits(current, before, after):
@@ -88,25 +59,6 @@ def _restore_edits(current, before, after):
 
 def restore_catalogue(current, before, after):
     """Restore scoped catalogue entries while preserving other records and their history."""
-    owners = _restore_records(_owners(current), _owners(before), _owners(after), "Object")
-    faces = _restore_records(_faces(current), _faces(before), _faces(after), "Face")
-    assembled = {identity: {**record, "faces": []} for identity, record in owners.items()}
-    unassigned = []
-    for owner, face in faces.values():
-        if owner is None:
-            unassigned.append(face)
-        elif owner in assembled:
-            assembled[owner]["faces"].append(face)
-        else:
-            raise ValueError(f"Object {owner} has since gained a face. Undo would remove it.")
-    document = {**current, "objects": list(assembled.values()), "unassigned": unassigned}
-    for field in ("origin", "proposals"):
-        if before.get(field) != after.get(field):
-            if current.get(field) != after.get(field):
-                raise ValueError(f"Catalogue {field} changed after this edit.")
-            if field in before:
-                document[field] = before[field]
-            else:
-                document.pop(field, None)
+    document = apply_catalogue_changes(current, catalogue_changes(after, before), undoing=True)
     document["edits"] = _restore_edits(current["edits"], before["edits"], after["edits"])
     return document

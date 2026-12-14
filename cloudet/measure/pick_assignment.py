@@ -174,7 +174,7 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
         if any(counts.values()) or replace_pick is not None:
             if picked.compute_backend is not None:
                 objects.record_pick_device(route.face, counts, picked.compute_backend)
-            save_objects(project, objects)
+            save_objects(project, objects, action="replace_pick" if replace_pick is not None else "pick")
             if destination is not None:
                 edit = PickEdit(before, objects_version(project))
         return PickAssignment(objects, route.face, route.why, counts, tuple(route.notices), edit)

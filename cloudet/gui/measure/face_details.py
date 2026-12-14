@@ -335,8 +335,9 @@ class FaceDetails:
 
     def _assume_and_refit(self, root, face_id, sigma_mm, objects_version):
         try:
-            change = partial(edit_objects, root, "assume face error", face_id, sigma_mm, expected_version=objects_version)
-            objects, undo = yield partial(reversible_object_edit, root, change)
+            change = partial(edit_objects, root, "assume face error", face_id, sigma_mm,
+                             expected_version=objects_version, authored=True)
+            objects, undo = yield partial(reversible_object_edit, root, change, authored=True)
         except (OSError, ValueError) as error:
             self.window.status(f"Could not save the assumption: {error}", workspace="measure")
             return
