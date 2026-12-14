@@ -32,7 +32,7 @@ def test_no_row_without_overlap(overlap_row_examples):
 
 def test_used_overlap_shows_the_saved_fit(overlap_row_examples):
     row = overlap_row_examples["scan_8", "scan_11"]
-    assert row.used_next and row.flag() == "✓ · 0.0003"
+    assert row.used_next and row.flag() == "✓ · p 0.0003"
     assert row.chi2_dof == pytest.approx(23 / 6) and row.blocks == 40
 
 

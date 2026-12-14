@@ -43,8 +43,7 @@ class OverlapRow:
         return f"{short_scan(self.source)} ↔ {short_scan(self.target)}"
 
     def flag(self) -> str:
-        """The tree's flag column: the use and the p only ("✓ · 0.0013", "✗ left out", "rule: 5 blocks < 10",
-        "not used (setting)"). How the solution shown differs is said in words on the card."""
+        """Identify how the next adjustment uses the overlap and give any test p."""
         if self.excluded:
             return "✗ left out"
         if self.by_rule:
@@ -52,7 +51,7 @@ class OverlapRow:
         if self.setting_off:
             return "not used (setting)"
         approximate = "≈" if self.approximate_check else ""
-        return "✓" + (f" · {approximate}{self.test_p:.2g}" if self.test_p is not None else "")
+        return "✓" + (f" · p {approximate}{self.test_p:.2g}" if self.test_p is not None else "")
 
     def adjust_now(self) -> str:
         """What Adjust now (the settings and the uses as they are) does with it, in words."""
