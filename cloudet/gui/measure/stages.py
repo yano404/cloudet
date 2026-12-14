@@ -65,7 +65,7 @@ class MeasureStages:
         self.build_hint.setText(text)
         self.build_hint.setVisible(bool(text))
 
-    def show_counts(self, found, total, issues=0, *, inspected=False, updating=False, built=0, marked=0):
+    def show_counts(self, found, total, issues=0, *, inspected=False, updating=False, built=0, marked=0, rebuilding=False):
         """Show the number found and the number still requiring inspection."""
         inspection = f" · {issues} to look at" if issues else (" · done" if inspected else "")
         assembly = f" · {built} built" if built else ""
@@ -74,7 +74,7 @@ class MeasureStages:
         self.selector.show_labels({
             MeasureStage.FACES: f"1 Faces · {faces}",
             MeasureStage.INSPECT: "2 Inspect" + inspection + ("…" if updating else ""),
-            MeasureStage.BUILD: "3 Build" + assembly + export,
+            MeasureStage.BUILD: "3 Build" + assembly + export + ("…" if rebuilding else ""),
         })
 
     def show_context(self, stage, message, destination, can_find, running):

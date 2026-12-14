@@ -134,12 +134,18 @@ class InspectionEdits:
             return
         if edit.approval is not None:
             edit.approval(saved_version)
-        self.page.apply_objects(result.objects, refitting=result.requires_fit)
+        if result.requires_fit:
+            self.page.faces.retain_for_refit()
+        self.page.apply_objects(result.objects)
         if result.face_to_select is not None:
             self.page.browser.choose_face(result.face_to_select)
         if result.requires_fit:
-            record = yield partial(refit_after_edit, edit.root)
-            self.page.faces.show_record(record)
+            record = None
+            try:
+                record = yield partial(refit_after_edit, edit.root)
+            finally:
+                if not self.window.closed:
+                    self.page.faces.finish_refit(record)
         elif edit.approval is None:
             self.refresh(self.view.record)
         self.window.status("Face checked." if edit.approval is not None else edit.status, workspace="measure")

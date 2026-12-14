@@ -42,7 +42,7 @@ class BuildOperations:
         self.history = BuildHistory(self.window, self.build)
         self.file_operations = BuildFiles(page, self._save)
         self.record = None
-        self.retained = False
+        self.pending = ""
         self.owner = None
         self.wants_display_axes = False
         self.draft = None
@@ -79,7 +79,10 @@ class BuildOperations:
     def show_record(self, record, *, retained=None):
         """Refresh the assembly views together after the saved result is adopted."""
         self.record = record
-        self.retained = retained is not None
+        self.pending = ""
+        if retained is not None:
+            same_adjustment = retained.solution.identity == self.window.project_state.view.adjustment_id
+            self.pending = "Previous results · recalculating" if same_adjustment else "Previous solution · recalculating"
         name = self.window.files.active_solution_name()
         self.rows = assembly_rows(record or retained, solution_label=name)
         recipe = recipe_from_result(record)
@@ -102,6 +105,11 @@ class BuildOperations:
         self.actions.show_aligned(enabled)
         self.page.viewport.show_display_axes(enabled)
 
+    @property
+    def retained(self):
+        """Whether the table is showing a result from before the current calculation."""
+        return bool(self.pending)
+
     def _geometry(self):
         names = dict(face_options(self.page.objects.faces()))
         names.update((row.identity, row.name) for row in self.rows)
@@ -112,7 +120,7 @@ class BuildOperations:
         choices = self._geometry()
         editable = not self.window.files.read_only
         self.actions.set_available(choices, editable=editable, can_align={"point", "line"} <= {item.kind for item in choices})
-        self.build.present(self.record, self.rows, marked=self.marked, requirements=self.requirements, retained=self.retained)
+        self.build.present(self.record, self.rows, marked=self.marked, requirements=self.requirements, pending=self.pending)
         if self.focus is not None:
             self.build.table.choose(self.focus)
         self.actions.present_files(self.record, editable=editable, marked=self.marked, retained=self.retained)

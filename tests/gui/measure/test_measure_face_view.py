@@ -7,14 +7,15 @@ import pytest
 from PySide6.QtWidgets import QDialog
 from PySide6.QtCore import QPoint, Qt
 
-from tests.support.window_actions import choose_measure_stage
+from tests.support.window_actions import choose_measure_stage, stage_caption
 from cloudet.cli import main
 from cloudet.data.object_faces import SourceIdentity
 from cloudet.data.object_storage import load_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
-from cloudet.gui.measure import face_details
+from cloudet.gui.measure import face_details, inspection_edits
+from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import run_survey
+from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.gui.project_selection import FaceInputKey, FaceKey
 from tests.support.survey_testbed import attach_coincident_mark, fixed_adjustment, picked_project
@@ -31,10 +32,17 @@ def fitted(tmp_path, qtbot, capsys, request):
     root.mkdir()
     variant = getattr(request, "param", "scan")
     picked_project(root, with_photo=variant == "photo")
-    if variant == "overlapping sources":
+    if variant in {"overlapping sources", "with construction"}:
         attach_coincident_mark(root)
     assert main(["measure", "faces", str(root)]) == 0
     report = capsys.readouterr().out
+    if variant == "with construction":
+        record = load_active_survey(root)
+        plane = next(choice for choice in available_geometry(record, {}) if choice.identity == "front")
+        recipe = add_operation(recipe_from_result(record), action="offset", name="Clearance",
+                               choices={"plane": plane}, values={"distance_mm": 5.0})
+        save_survey_recipe(root, record, recipe)
+        run_survey(root)
     with open_window(qtbot, root) as window:
         window.set_workspace("measure")
         page = window.measure_page
@@ -74,6 +82,30 @@ def test_can_exclude_one_member_of_a_fit(fitted, qtbot):
     decisions = load_objects(project).face("front").decisions
     assert decisions.excluded_marks == (("scan", 1),)
     assert not decisions.excluded_scans
+
+
+@pytest.mark.parametrize("fitted", ["with construction"], indirect=True)
+def test_refit_keeps_construction_count(fitted, qtbot, monkeypatch):
+    window, _, _ = fitted
+    page = window.measure_page
+    ready, release = Event(), Event()
+    calculate = inspection_edits.refit_after_edit
+
+    def pause(root):
+        ready.set()
+        assert release.wait(10)
+        return calculate(root)
+
+    monkeypatch.setattr(inspection_edits, "refit_after_edit", pause)
+    assert stage_caption(page, MeasureStage.BUILD) == "3 Build · 1 built"
+    review = show_review(page.faces, qtbot)
+    try:
+        dict(review.commands("source 0"))["Exclude scan: Mark plane p1 from this face"]()
+        qtbot.waitUntil(ready.is_set)
+        assert stage_caption(page, MeasureStage.BUILD) == "3 Build · 1 built…"
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: stage_caption(page, MeasureStage.BUILD) == "3 Build · 1 built")
 
 
 def test_card_shows_tilt_in_microradians(fitted):

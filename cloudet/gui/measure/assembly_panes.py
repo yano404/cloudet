@@ -123,19 +123,19 @@ class BuildPane(QWidget):
         self.warning.setWordWrap(True)
         layout.addWidget(self.warning)
 
-    def present(self, record, rows, *, marked, requirements, retained=False):
+    def present(self, record, rows, *, marked, requirements, pending=""):
         """Present the measures and constructions of the adopted result."""
         current = record is not None and record.is_current
         frame = "survey frame" if current and record.body["frame"] == "photogrammetry" else "survey frame (laser only)"
         heading = f"Built from faces · {frame}" if current else "Measure the assigned faces to start building."
-        self.heading.setText("Previous solution · recalculating" if retained else heading)
+        self.heading.setText(pending or heading)
         warnings = () if not current else tuple(message for message in record.body["assembly"]["warnings"]
                                                if message != "laser only — for diagnosis")
         self.warning.setVisible(bool(warnings))
         if warnings:
             self.warning.setText(warnings[0] if len(warnings) == 1 else f"{len(warnings)} assembly warnings (hover for details)")
             self.warning.setToolTip("\n".join(warnings))
-        self.table.fill(rows, any("assumed_error" in row.uncertainty for row in rows), marked, requirements, retained=retained)
+        self.table.fill(rows, any("assumed_error" in row.uncertainty for row in rows), marked, requirements, retained=bool(pending))
 
     def show_comparison(self, active):
         """Show the chosen saved result alongside the active one."""

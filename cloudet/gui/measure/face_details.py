@@ -94,9 +94,14 @@ class FaceDetails:
         self.project.update(measure_solution_notice=notice)
 
     def retain_for_refit(self):
-        """Keep the last result visible with its actions disabled during acquisition."""
+        """Keep the last result visible with its actions disabled during a refit."""
         self.retained = self.record or self.retained
         self.show_record(None)
+
+    def finish_refit(self, record):
+        """Release the previous result when recalculation finishes, even without a new fit."""
+        self.retained = None
+        self.show_record(record)
 
     def reload(self, *, after_find=False):
         """Refresh the read-only result for the adjustment in use."""
