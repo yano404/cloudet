@@ -13,6 +13,7 @@ from cloudet.measure import timeline_changes
 from cloudet.measure.timeline import measure_timeline
 from cloudet.measure.timeline_changes import retarget_measure_action
 from cloudet.measure.timeline_retarget import timeline_replacements
+from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_measure_assembly import fitted
 
 
@@ -104,7 +105,8 @@ def test_move_joins_an_occupied_scan(fitted):
     np.testing.assert_array_equal(source.region, np.union1d(moved, retained))
 
 
-def test_replacing_keeps_unrelated_points(recorded_addition):
+@pytest.fixture
+def recorded_replacement(recorded_addition):
     request, location, original, earlier, selected = recorded_addition
     root = request[0]
     objects = load_objects(root)
@@ -112,8 +114,25 @@ def test_replacing_keeps_unrelated_points(recorded_addition):
     objects.face("left").sources = [Source("pick", "scan", region=np.r_[earlier, replacement])]
     save_objects(root, objects, action="replace_pick")
     history, rows = measure_timeline(root)
+    return root, history, rows[-1].operation.identity, location, original, replacement
 
-    retarget_measure_action(root, history.history_version, rows[-1].operation.identity, location, "right")
+
+def test_replacing_keeps_unrelated_points(recorded_replacement):
+    root, history, identity, location, original, replacement = recorded_replacement
+    retarget_measure_action(root, history.history_version, identity, location, "right")
 
     right, = load_objects(root).face("right").sources
     np.testing.assert_array_equal(right.region, np.union1d(original, replacement))
+
+
+def test_replacing_keeps_the_later_name(recorded_replacement):
+    root, _, identity, location, original, replacement = recorded_replacement
+    edit_objects(root, "rename face", "right", "Boundary", authored="measure")
+    history, _ = measure_timeline(root)
+
+    retarget_measure_action(root, history.history_version, identity, location, "right")
+
+    face = load_objects(root).face("right")
+    assert face.name == "Boundary"
+    source, = face.sources
+    np.testing.assert_array_equal(source.region, np.union1d(original, replacement))

@@ -30,7 +30,7 @@ def bind_recipe_faces(recipe, named_faces):
     return result
 
 
-def _face_label(alias, spec):
+def _named_recipe_face(alias, spec):
     return f"{spec.get('object') or 'Unassigned'} › {spec.get('face') or alias}"
 
 
@@ -51,7 +51,7 @@ def _name_bindings(recipe, named_faces):
                 bindings[alias] = next(iter(candidates))
             else:
                 reason = "matches several faces" if candidates else "is not in this project"
-                problems[alias] = f"{_face_label(alias, spec)} {reason}."
+                problems[alias] = f"{_named_recipe_face(alias, spec)} {reason}."
     return bindings, problems
 
 
@@ -82,7 +82,7 @@ def saved_recipe_for_seed(path, catalogue, measurement):
                 continue
             if _reassigned_face(spec, identity, previous_edits, recorded_at):
                 bindings.pop(alias, None)
-                problems[alias] = f"The original face for {_face_label(alias, spec)} could not be verified."
+                problems[alias] = f"The original face for {_named_recipe_face(alias, spec)} could not be verified."
             else:
                 bindings[alias] = identity
                 problems.pop(alias, None)

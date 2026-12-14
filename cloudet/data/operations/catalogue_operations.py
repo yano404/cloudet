@@ -52,33 +52,33 @@ def _apply_rename(objects, operation):
     rename(identity, operation.values["name"], record_edit=False)
 
 
-def replay_catalogue_rename(document, operation, base):
+def replay_catalogue_rename(document, operation, base, *, regions=None):
     """Apply a recorded rename while retaining the saved Pick attachments."""
-    objects = objects_from_payload(document, base, listing=True)
+    objects = objects_from_payload(document, base, listing=True, regions=regions)
     _apply_rename(objects, operation)
     renamed = object_catalogue_payload(objects, preserve_attachments=True)
     renamed["edits"] = document["edits"]
     return renamed
 
 
-def _apply_catalogue_operation(document, operation, *, base):
+def _apply_catalogue_operation(document, operation, *, base, regions):
     if operation.kind == PROJECT_SEED:
         return operation.values["catalogue"]
     if operation.kind == _CATALOGUE_SEED:
         return operation.values["document"]
     try:
         if is_catalogue_rename(operation):
-            return replay_catalogue_rename(document, operation, base)
+            return replay_catalogue_rename(document, operation, base, regions=regions)
         return apply_catalogue_changes(document, operation.values)
     except (KeyError, ValueError) as error:
         raise OperationUnavailable(str(error)) from error
 
 
-def replay_catalogue_operations(history, *, base=None):
+def replay_catalogue_operations(history, *, base=None, regions=None):
     """Rebuild the catalogue at the history's current or selected version."""
     catalogue = history.for_replay(lambda operation: operation.kind == PROJECT_SEED or operation.kind.startswith(_CATALOGUE_ACTION))
     actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
-                            partial(_apply_catalogue_operation, base=base))
+                            partial(_apply_catalogue_operation, base=base, regions=regions))
     return replay_operations({}, catalogue, actions)
 
 

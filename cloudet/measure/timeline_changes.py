@@ -111,7 +111,7 @@ def _can_undo_timeline(operation):
 
 
 def _project_timeline(root, history, objects, *, regions=None):
-    catalogue = replay_catalogue_operations(history, base=objects_path(root).parent)
+    catalogue = replay_catalogue_operations(history, base=objects_path(root).parent, regions=regions)
     document = catalogue.state or object_catalogue_payload(objects)
     catalogue_objects = objects_from_payload(document, objects_path(root).parent, listing=True, regions=regions)
     faces = {face.id for _, face in catalogue_objects.faces()}
