@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
 import numpy as np
+from scipy.spatial import cKDTree
+
 from cloudet.core.circle import Circle
 from cloudet.core.constants import ANNULUS_RADIAL_CELLS, ANNULUS_SECTORS
 
@@ -120,8 +123,6 @@ class FaceCloud:
 
     def near(self, center_uv, radius: float) -> np.ndarray:
         if self._tree is None:
-            from scipy.spatial import cKDTree
-
             self._tree = cKDTree(self.uvh[:, :2])
         idx = self._tree.query_ball_point(np.asarray(center_uv, float), radius)
         return self.uvh[np.asarray(idx, dtype=np.int64)]

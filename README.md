@@ -13,7 +13,7 @@ Cloudet measures the positions and relative geometry of surfaces in 3D point clo
 Use Python 3.10 or later. From the checkout, install the application with Open3D for overlap computation.
 
 ```bash
-python -m pip install -e '.[open3d]' scipy matplotlib
+python -m pip install -e '.[open3d]' matplotlib
 cloudet version
 cloudet
 ```

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import numpy as np
+from scipy.ndimage import maximum_filter
+from scipy.signal import fftconvolve
+
 from cloudet.core.circle_fitting import (
     CircleFeatureFit,
     CircleFeatureParams,
@@ -82,9 +85,6 @@ def _near_existing(center, radius, excluded, found):
 
 def _height_peaks(uvh, R, p, cell_mm, max_cells, max_candidates):
     """Return seeds where the height step best matches a disc in the mean-height raster."""
-    from scipy.ndimage import maximum_filter
-    from scipy.signal import fftconvolve
-
     lo = uvh[:, :2].min(axis=0) - p.ring_outer_ratio * R
     hi = uvh[:, :2].max(axis=0) + p.ring_outer_ratio * R
     cell = max(float(cell_mm), float((hi - lo).max()) / max_cells)

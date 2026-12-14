@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import warnings
+import zlib
 
 import numpy as np
 
@@ -123,8 +124,6 @@ def thin(n: int, cap: int, key: str = "") -> np.ndarray:
     """At most ``cap`` of ``n`` indices (sorted), the same each time for the same key."""
     if n <= cap:
         return np.arange(n)
-    import zlib
-
     rng = np.random.default_rng(zlib.crc32(key.encode()))
     return np.sort(rng.choice(n, size=cap, replace=False))
 

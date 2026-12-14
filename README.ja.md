@@ -13,7 +13,7 @@ Cloudet は、3 次元点群から面の位置と面どうしの関係を測る�
 Python 3.10 以上を使います。チェックアウトしたフォルダーで、重なりを計算する Open3D と一緒にインストールします。
 
 ```bash
-python -m pip install -e '.[open3d]' scipy matplotlib
+python -m pip install -e '.[open3d]' matplotlib
 cloudet version
 cloudet
 ```

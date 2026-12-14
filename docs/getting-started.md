@@ -5,7 +5,7 @@
 Use Python 3.10 or later. From the checkout, install Cloudet with the tools needed for overlap computation and plots.
 
 ```bash
-python -m pip install -e '.[open3d]' scipy matplotlib
+python -m pip install -e '.[open3d]' matplotlib
 cloudet version
 ```
 
@@ -31,7 +31,7 @@ If an earlier project needs conversion, close its window and run `cloudet migrat
 The 3D viewer uses VTK/OpenGL. On a computer with an NVIDIA GPU and CUDA 12.x, the `gpu` extra adds CuPy for some fitting, residual maps and display downsampling.
 
 ```bash
-python -m pip install -e '.[open3d,gpu]' scipy matplotlib
+python -m pip install -e '.[open3d,gpu]' matplotlib
 ```
 
 Choose a compute backend in Mark's **Settings**. `auto` uses the CPU when GPU computation is unavailable. To force NumPy, set `CLOUDET_COMPUTE_BACKEND=numpy` before starting Cloudet.
