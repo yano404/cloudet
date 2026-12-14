@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 from cloudet.data.object_face_records import source_from_record, source_to_record
 from cloudet.data.object_faces import Source
 from cloudet.data.operations.operation_updates import record_operation
-from cloudet.data.records import edit_timestamp
 
 
 ASSIGN_MARK = "catalogue.assign_mark_plane"
@@ -20,7 +19,7 @@ class MarkLink:
     source: Source
     photos: tuple = ()
 
-    def attach_mark_link(self, objects, face_id, *, edit_by=None, at=None):
+    def attach_mark_link(self, objects, face_id):
         """Keep the recorded membership and leave any other face's points alone."""
         face = objects.face(face_id)
         key = self.source.mark_key
@@ -33,16 +32,10 @@ class MarkLink:
                 raise ValueError(f"{name} is already on {owner.name}.")
         if not any(source.mark_key == key for source in face.sources):
             face.sources.append(self.source)
-            if edit_by is not None:
-                objects.edits.append({"at": at or edit_timestamp(), "op": "assign Mark plane", "target": list(key),
-                                      "before": None, "after": face_id, "by": edit_by})
         excluded = tuple(mark for mark in face.decisions.excluded_marks if mark != key)
         face.decisions = replace(face.decisions, approved=None, excluded_marks=excluded)
         for name in self.photos:
-            if edit_by is None:
-                objects.place_photo(name, face_id, allow_unassigned=True)
-            else:
-                objects.move_photo(name, face_id, at=at, allow_unassigned=True, from_mark=key)
+            objects.place_photo(name, face_id, allow_unassigned=True)
 
     def record_mark_assignment(self, face_id, *, workspace=None):
         """Retain the source and the actual points linked with it."""
@@ -70,15 +63,12 @@ def _record_mark(kind, face_id, key, values, other=(), *, workspace=None):
     return record_operation(kind, targets=(f"face:{face_id}", f"mark:{scan}:{plane_id}", *other), values=values)
 
 
-def remove_mark_link(objects, face_id, key, *, record_edit=False):
+def remove_mark_link(objects, face_id, key):
     """Release a plane and retain the decision to keep it off that face."""
     face = objects.face(face_id)
     face.sources = [source for source in face.sources if source.mark_key != key]
     excluded = tuple(dict.fromkeys((*face.decisions.excluded_marks, key)))
     face.decisions = replace(face.decisions, excluded_marks=excluded, approved=None)
-    if record_edit:
-        objects.edits.append({"at": edit_timestamp(), "op": "remove Mark plane", "target": list(key),
-                              "before": face_id, "after": None})
 
 
 def record_mark_removal(face_id, key, *, workspace=None):

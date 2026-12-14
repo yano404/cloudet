@@ -73,7 +73,7 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
         objs.delete_face(target)
     elif op == "move photo":
         names = (target,) if isinstance(target, str) else target
-        move_photo_points(root, objs, names, value, at, from_face)
+        move_photo_points(root, objs, names, value, from_face=from_face)
     elif op == "move face":
         objs.move_face(target, value)
     elif op == "assume face error":
@@ -110,7 +110,7 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
         add_catalogue_face(objs, target, value, at)
     elif op == "new face from photo":
         face = add_catalogue_face(objs, shared_photo_owner(objs, target), value, at)
-        move_photo_points(root, objs, target, face.id, at)
-        FaceLinks.read(root).attach_for_photos(objs, target, face.id, notices, at=at)
+        move_photo_points(root, objs, target, face.id)
+        FaceLinks.read(root).attach_for_photos(objs, target, face.id, notices)
     else:
         raise ValueError(f"unknown change {op!r}")

@@ -52,7 +52,7 @@ class FaceLinks:
         """Link the indicated plane and add its unclaimed paired photo points."""
         link = self.confirmed_link(objects, key, face_id, notices)
         if link is not None:
-            link.attach_mark_link(objects, face_id, edit_by="hand")
+            link.attach_mark_link(objects, face_id)
 
     def confirmed_link(self, objects, key, face_id, notices):
         """Resolve the source and paired photos eligible to join the chosen face."""
@@ -61,10 +61,10 @@ class FaceLinks:
             raise CalculationRefused("The Mark plane is no longer available. Choose it again.")
         return self._link(objects, mark, face_id, automatic=False, notices=notices)
 
-    def attach_for_photos(self, objects, names, face_id, notices, *, at=None):
+    def attach_for_photos(self, objects, names, face_id, notices):
         """Add the planes that can be attributed to photos on a newly made face."""
         for link in self.eligible_photo_links(objects, names, face_id, notices):
-            link.attach_mark_link(objects, face_id, edit_by="paired sticker", at=at)
+            link.attach_mark_link(objects, face_id)
 
     def eligible_photo_links(self, objects, names, face_id, notices):
         """Offer each link against the catalogue after the preceding accepted links."""

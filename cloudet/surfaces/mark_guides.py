@@ -140,11 +140,11 @@ class MarkGuideChange:
                     objects, self.guide.key, self.face, [] if notices is None else notices)
                 if link is None:
                     return objects
-                link.attach_mark_link(objects, self.face, edit_by=None if authored else "hand")
+                link.attach_mark_link(objects, self.face)
                 if authored:
                     action = link.record_mark_assignment(self.face, workspace=workspace)
             else:
-                remove_mark_link(objects, self.face, self.guide.key, record_edit=not authored)
+                remove_mark_link(objects, self.face, self.guide.key)
                 if authored:
                     action = record_mark_removal(self.face, self.guide.key, workspace=workspace)
             save_objects(root, objects, action=action)

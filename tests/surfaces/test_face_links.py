@@ -42,15 +42,13 @@ def test_link_keeps_other_assignments(assignments):
     assert notices == ["S2 kept on Frame › Other.", "S3 kept on Frame › Other."]
 
 
-def test_link_records_each_origin(assignments):
+def test_link_identifies_its_dependencies(assignments):
     objects, links = assignments
+    link = links.confirmed_link(objects, ("first", 0), "target", [])
 
-    links.attach(objects, ("first", 0), "target", [])
+    operation = link.record_mark_assignment("target")
 
-    manual, automatic = objects.edits
-    assert manual["by"] == "hand"
-    assert automatic["op"] == "assign photogrammetry from Mark plane"
-    assert automatic["mark"] == ["first", 0]
+    assert operation.targets == ("face:target", "mark:first:0", "photo:Add")
 
 
 def test_link_records_sticker_conflicts(tmp_path, assignments):

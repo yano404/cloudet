@@ -4,6 +4,7 @@ from copy import deepcopy
 
 from cloudet.data.files import project_writer
 from cloudet.data.object_faces import Face
+from cloudet.data.operations.catalogue_photos import apply_photo_move, previous_photo_faces
 from cloudet.data.operations.catalogue_rule_assignments import record_rule_assignments
 from cloudet.data.object_storage import require_saved_object_version, save_objects
 from cloudet.data.photo_edits import photogrammetry_digest
@@ -58,11 +59,11 @@ def add_catalogue_face(objects, owner, name, at):
     return face
 
 
-def move_photo_points(root, objects, names, destination, at, from_face=None):
+def move_photo_points(root, objects, names, destination, *, from_face=None):
     """Move photo points after checking that the selected points still exist."""
+    names = tuple(names)
     require_current_photo_points(root, objects, names, from_face)
-    for name in names:
-        objects.move_photo(name, destination, at=at, allow_unassigned=True)
+    apply_photo_move(objects, destination, previous_photo_faces(objects, names, destination))
 
 
 def require_current_photo_points(root, objects, names, from_face):

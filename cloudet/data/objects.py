@@ -306,20 +306,6 @@ class Objects:
         previous = {"photo": list(face.photo), "name": face.name, "original": original}
         self.edits.append(edit_entry("split face", fid, previous, result, at))
 
-    def move_photo(self, name: str, fid: str, *, at: str | None = None, allow_unassigned: bool = False,
-                   from_mark: tuple[str, int] | None = None) -> None:
-        """Move a photogrammetry point and retain its edit in the catalogue."""
-        previous = self.face_of_photo(name)
-        if previous is not None and previous.id == fid:
-            return
-        self.place_photo(name, fid, allow_unassigned=allow_unassigned)
-        if from_mark is None:
-            self.edits.append(edit_entry("move photogrammetry point", name, previous.id if previous else None, fid, at))
-            self.photo_assignment_methods[name] = "hand"
-        else:
-            entry = edit_entry("assign photogrammetry from Mark plane", name, None, fid, at)
-            self.edits.append({**entry, "mark": list(from_mark)})
-
     def place_photo(self, name: str, fid: str, *, allow_unassigned: bool = False) -> None:
         """Move a photogrammetry point and invalidate splits based on the old membership."""
         src, dst = self.face_of_photo(name), self.face(fid)

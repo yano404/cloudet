@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.surfaces import level_proposals
 from cloudet.surfaces.level_proposals import propose_levels
@@ -43,18 +44,20 @@ def test_one_fit_has_no_tilt_comparison(proposal_with_a_linear_level):
 def levels_with_a_moved_photo_point(tmp_path):
     from cloudet.surfaces.catalogue_edits import edit_objects
 
+    project = tmp_path
     points = named_photo_points()
-    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, tuple(xyz)) for name, xyz in points.items()]))
-    save_objects(tmp_path, sample_objects(points))
-    return edit_objects(tmp_path, "move photo", "ZBOXL11", "BOX_U", at="t1")
+    save_photogrammetry(project, PhotoSet([PhotoPoint(name, tuple(xyz)) for name, xyz in points.items()]))
+    save_objects(project, sample_objects(points))
+    objects = edit_objects(project, "move photo", "ZBOXL11", "BOX_U", authored=True)
+    return project, objects
 
 
 def test_moving_point_records_change(levels_with_a_moved_photo_point):
     """Moving a photo point records the change."""
-    objects = levels_with_a_moved_photo_point
+    project, objects = levels_with_a_moved_photo_point
+    operation = read_operation_history(project).operations[-1]
     assert "ZBOXL11" in objects.face("BOX_U").photo and "ZBOXL11" not in objects.face("BOX_L").photo
-    assert objects.edits[-1] == {"at": "t1", "op": "move photogrammetry point", "target": "ZBOXL11",
-                                 "before": "BOX_L", "after": "BOX_U"}
+    assert operation.values["previous_faces"] == {"ZBOXL11": "BOX_L"}
 
 
 @pytest.fixture
@@ -106,7 +109,7 @@ def test_reload_keeps_level_history(tmp_path, rejected_split):
     edit_objects(tmp_path, "rename face", "BOX_U", "BOX upstream", at="t6")
     loaded = load_objects(tmp_path)
     assert [edit["op"] for edit in loaded.edits] == [
-        "move photogrammetry point", "split face", "undo split", "reject split",
+        "split face", "undo split", "reject split",
     ]
     assert loaded.face("BOX_U").name == "BOX upstream" and loaded.object("chamber").name == "Chamber"
 
@@ -115,7 +118,7 @@ def test_changed_parts_block_split_undo(tmp_path):
     """A split cannot be undone once its parts were changed."""
     objs = sample_objects(named_photo_points())
     part, _ = objs.apply_proposal("BL1_D")
-    objs.move_photo(part.photo[0], "BOX_L")
+    objs.place_photo(part.photo[0], "BOX_L")
     with pytest.raises(ValueError, match="changed since the split"):
         objs.undo_split("BL1_D")
 
@@ -123,7 +126,7 @@ def test_changed_parts_block_split_undo(tmp_path):
 def test_moving_photo_invalidates_split():
     """Moving a photo point invalidates the proposed split."""
     objects = sample_objects(named_photo_points())
-    objects.move_photo("ZBL1D11", "BOX_U")
+    objects.place_photo("ZBL1D11", "BOX_U")
     assert objects.proposals[0]["status"].startswith("stale") and objects.proposal("BL1_D") is None
 
 
