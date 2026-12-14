@@ -47,8 +47,9 @@ class RegisterPanes:
 
     def __init__(self, window):
         self.window = window
-        self.precheck = PrecheckControl(window)
         self.overlap_faces = {}
+        self.precheck = PrecheckControl(window, self.overlap_faces)
+        self._visible_precheck = None
         self._waiting_to_present = {}
         window.lifetime.detach.callback(self._waiting_to_present.clear)
 
@@ -74,10 +75,7 @@ class RegisterPanes:
 
         self.face_review = FaceReviewView(self.window)
         self.table = ObservationsTable(self.window)
-        self.summary = SummaryPanel(self.window)
-        for text, fn in (("Pre-check", self.window.register_panes.precheck.show), ("Adjust", self.window.registration.adjust), ("Check", self.window.registration.check),
-                         ("Save solution…", self.window.files.save_solution)):
-            self.summary.buttons[text].clicked.connect(lambda _=False, f=fn: self.window.guard(f))
+        self.summary = SummaryPanel(self.window, self._show_precheck)
         self.precheck_view = PrecheckView()
         for chooser in (self.precheck_view, self.summary.connections):
             chooser.overlap_chosen.connect(lambda pair: self.window.guard(lambda: self.select_overlap(pair)))
@@ -127,6 +125,8 @@ class RegisterPanes:
             return
         if "overlap" in fields:
             self._reflect_overlap()
+        if "network_check" in fields:
+            self._reflect_precheck()
         if fields & {"registration", "solution", "pending"}:
             self.summary.fill()
         page = self.tabs.currentWidget()
@@ -171,11 +171,45 @@ class RegisterPanes:
         if self.table.show_pending_rows():
             self.summary.fill()
         self.on_tab()
+        self._reflect_precheck()
         if self.precheck.result is None:
             self.precheck.after_reload()
         for command in tuple(self._waiting_to_present):
             self.present_waiting_result(command)
         self.sync_buttons()
+
+    def _show_precheck(self):
+        self.show_centre(self.precheck_view)
+        self._reflect_precheck()
+        self.precheck.run()
+
+    def _reflect_precheck(self):
+        view = self.window.project_state.view
+        check = view.network_check
+        if check is self._visible_precheck:
+            return
+        self._visible_precheck = check
+        result = check.result
+        if check.problem or check.checking:
+            self.summary.set_blocker(check.problem)
+            if result is not None:
+                note = "of the settings or inputs before: Pre-check stopped" if check.problem else (
+                    "of the settings or inputs before, computing again")
+                self._mark_precheck(note, current=False)
+            return
+        if result is None or check.versions != self.window.project_state.registration_versions():
+            return
+        self.scans_tab.card.update_pose()
+        self.objects_tab.show_precheck_feedback(result)
+        self.summary.set_blocker("" if result.ok else result.reason)
+        self.precheck_view.show_result(result, check.previous, view.settings.registration)
+        self._mark_precheck("before adjusting", current=True)
+        self.show_connections(result)
+        self.summary.fill()
+
+    def _mark_precheck(self, note, *, current):
+        self.window.dockset.mark("precheck", note, current=current)
+        self.summary.connections.set_current(current)
 
     def present_result(self, command, show, *, current):
         """Show an active result or keep its data until the workspace can display it."""

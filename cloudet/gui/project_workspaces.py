@@ -4,6 +4,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 
+from cloudet.gui.common.commands import command
 from cloudet.gui.common.frame import WorkspaceEntry, WorkspaceNavigation
 from cloudet.gui.project_selection import PlaneKey
 
@@ -44,23 +45,27 @@ class ProjectWorkspaces:
             "measure": WorkspaceEntry(self.window.view3d, self._build_measure_page, self._show_measure,
                                       leaving=self._leave_measure),
         }
+        self._create_file_commands()
         self.entries["register"].build()
         self.navigation = WorkspaceNavigation(
             self._highlight_workspace, self._activate_workspace, self._may_enter_workspace, self._leave_workspace,
         )
 
-    def install_file_commands(self, menu):
-        """Put each workspace's declared commands in the shared File menu."""
+    def _create_file_commands(self):
         for workspace, entry in self.entries.items():
-            if not entry.file_actions:
-                continue
-            menu.addSeparator()
-            commands = []
+            actions = []
             for attribute, title, run in entry.file_actions:
-                command = menu.addAction(title, partial(self.window.guard, run, workspace=workspace))
-                setattr(self.window, attribute, command)
-                commands.append(command)
-            self.file_actions[workspace] = commands
+                action = command(self.window, title, partial(self.window.guard, run, workspace=workspace))
+                setattr(self.window, attribute, action)
+                actions.append(action)
+            if actions:
+                self.file_actions[workspace] = actions
+
+    def install_file_commands(self, menu):
+        """Place the actions shared by the File menu and workspace controls."""
+        for actions in self.file_actions.values():
+            menu.addSeparator()
+            menu.addActions(actions)
 
     def enable_file_commands(self, workspace, *, editable):
         """Enable editing only in the active workspace of a writable project."""

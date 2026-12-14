@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from html import escape
 from math import floor
 from typing import NamedTuple
@@ -15,7 +16,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QVBoxLayout,
@@ -27,6 +27,7 @@ from cloudet.gui.register.cone_shifts import ConeShiftCard
 from cloudet.gui.register.overlap_connections import OverlapConnections
 from cloudet.gui.register.observations import summary_lines
 from cloudet.gui.common.cards import InformationCard
+from cloudet.gui.common.commands import CommandButton, command
 from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.status_marks import probability_mark
 from cloudet.gui.common.record_items import RecordCell, RecordRow, numbered_records, report_table
@@ -112,8 +113,9 @@ def _overall_fit_tip(doc: dict | None) -> str:
 
 
 class SummaryPanel:
-    def __init__(self, window):
+    def __init__(self, window, precheck):
         self.window = window
+        self.precheck = precheck
         self.widget = QScrollArea()
         self.widget.setWidgetResizable(True)
         body = QWidget()
@@ -121,19 +123,11 @@ class SummaryPanel:
         lay = QVBoxLayout(body)
         lay.setContentsMargins(4, 0, 4, 0)
         row = QHBoxLayout()
-        self.buttons = {}
-        for text, tip in (("Pre-check", "Does the next Adjust's network hold together, is every unknown determined? "
-                                        "(runs again by itself when a setting or an overlap changes)"),
-                          ("Adjust", "The joint adjustment with the settings below (the current computation)"),
-                          ("Check", "Use fixed-weight tests to find observations to recalculate with new weights.")):
-            b = QPushButton(text)
-            b.setToolTip(tip)
-            row.addWidget(b)
-            self.buttons[text] = b
+        self.commands = self._registration_commands()
+        self.buttons = {text: CommandButton(action) for text, action in self.commands.items()}
+        for text in ("Pre-check", "Adjust", "Check"):
+            row.addWidget(self.buttons[text])
         lay.addLayout(row)
-        self.buttons["Save solution…"] = QPushButton("Save solution…")
-        self.buttons["Save solution…"].setToolTip("Keep this adjustment as a solution (only its name is asked); Measure "
-                                                  "is unchanged (the Measure column of the Solutions tab switches it)")
         lay.addWidget(self.buttons["Save solution…"])
         lay.addWidget(self._build_settings())
         self.precheck_line = Notice(role="problem")
@@ -333,20 +327,35 @@ class SummaryPanel:
             if keys:
                 window.register_panes.table.select_keys(keys[:1])
 
+    def _registration_commands(self):
+        window = self.window
+        definitions = (
+            ("Pre-check", self.precheck, "Does the next Adjust's network hold together, is every unknown determined? "
+                                         "(runs again by itself when a setting or an overlap changes)"),
+            ("Adjust", window.registration.adjust, "The joint adjustment with the settings below (the current computation)"),
+            ("Check", window.registration.check, "Use fixed-weight tests to find observations to recalculate with new weights."),
+            ("Save solution…", window.files.save_solution, "Keep this adjustment as a solution (only its name is asked); Measure "
+                                                          "is unchanged (the Measure column of the Solutions tab switches it)"),
+        )
+        return {text: command(window, text, partial(window.guard, run), tip=tip)
+                for text, run, tip in definitions}
+
     def sync_buttons(self) -> None:
+        """Reflect the availability of each Adjust command on its action."""
         window = self.window
         busy = window.registration.busy()
         writable = not window.files.read_only
         for checkbox in self.boxes.values():
             checkbox.setEnabled(writable)
         pc = window.register_panes.precheck.result
-        self.buttons["Pre-check"].setEnabled(not busy)
+        self.commands["Pre-check"].setEnabled(not busy)
         ok = pc is not None and pc.ok and not window.register_panes.precheck.stale()
-        self.buttons["Adjust"].setEnabled(writable and not busy and ok)
-        self.buttons["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or window.register_panes.precheck.stale() else
+        self.commands["Adjust"].setEnabled(writable and not busy and ok)
+        self.commands["Adjust"].setToolTip("" if ok else ("Pre-check first" if pc is None or window.register_panes.precheck.stale() else
                                                           f"stopped by the Pre-check: {pc.reason}"))
         can_check = writable and not busy and window.registration.check_target() is not None
-        self.buttons["Check"].setEnabled(can_check)
-        self.buttons["Check"].setToolTip("Save the solution first" if window.project_state.view.pending is not None else "")
-        self.buttons["Save solution…"].setVisible(window.project_state.view.pending is not None)
-        self.buttons["Save solution…"].setEnabled(writable and not busy)
+        self.commands["Check"].setEnabled(can_check)
+        self.commands["Check"].setToolTip("Save the solution first" if window.project_state.view.pending is not None else "")
+        pending = window.project_state.view.pending is not None
+        self.buttons["Save solution…"].setVisible(pending)
+        self.commands["Save solution…"].setEnabled(pending and writable and not busy)

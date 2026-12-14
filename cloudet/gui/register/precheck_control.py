@@ -1,26 +1,45 @@
-"""Own the results and requests for the network check before Adjust."""
+"""Read adjustment inputs and publish the corresponding network check."""
 
-from cloudet.gui.common.jobs import JobName, JobOptions
+from dataclasses import replace
+
 from cloudet.data.sticker_export_status import pending_export_message
-from cloudet.register.precheck import PreCheck, precheck
+from cloudet.gui.common.jobs import JobName, JobOptions
+from cloudet.gui.project_state import NetworkCheck
+from cloudet.register.precheck import precheck
 
 
 class PrecheckControl:
-    """Keep the current Pre-check and the comparison with the previous inputs."""
+    """Run Pre-check on the project queue and adopt the result in the project model."""
 
-    def __init__(self, window):
+    def __init__(self, window, face_cache):
         self.window = window
-        self.result: PreCheck | None = None
-        self.previous: PreCheck | None = None
-        self.versions: tuple | None = None
-        self._submitted_versions: tuple | None = None
+        self.state = window.project_state
+        self.face_cache = face_cache
+        self._submitted_versions = None
+
+    @property
+    def result(self):
+        """The most recently calculated network, if known."""
+        return self.state.view.network_check.result
+
+    @property
+    def previous(self):
+        """The network used to compare the previous input versions."""
+        return self.state.view.network_check.previous
+
+    @property
+    def versions(self):
+        """The input versions that hold for the displayed result."""
+        return self.state.view.network_check.versions
 
     def stale(self) -> bool:
-        return JobName.PRECHECK in self.window.job_queue.active or self.result is None or self.versions != self.window.project_state.registration_versions()
+        """Check whether the last result still covers the next adjustment."""
+        return (JobName.PRECHECK in self.window.job_queue.active or self.result is None
+                or self.versions != self.state.registration_versions())
 
     def run(self) -> None:
         """Read the current settings and inputs before a manual Pre-check."""
-        if self.window.project_state.view.root is None:
+        if self.state.view.root is None:
             return
         self.window.status_now("Pre-check: running …", workspace="register")
         self.window.files.refresh_from_disk(precheck=False)
@@ -28,77 +47,44 @@ class PrecheckControl:
 
     def after_reload(self, *, announce=True) -> None:
         """Check the shared inputs, optionally leaving another action's status visible."""
-        root = self.window.project_state.view.root
-        if root is None:
+        view = self.state.view
+        if view.root is None:
             return
-        if message := self.window.files.read_problem() or pending_export_message(root):
-            self.versions = None
+        if message := self.window.files.read_problem() or pending_export_message(view.root):
             self._submitted_versions = None
-            request = self.window.project_state.request(JobName.PRECHECK, versions=(message,))
-            self._present_blocker(message, current=lambda: self.window.project_state.accepts(request))
+            self.state.request(JobName.PRECHECK, versions=(message,))
+            self._block(message)
             self.window.status(message, workspace="register")
             return
-        params, key = self.window.project_state.view.settings.registration, self.window.project_state.registration_versions()
-        if JobName.PRECHECK in self.window.job_queue.active and self._submitted_versions == key:
+        params, versions = view.settings.registration, self.state.registration_versions()
+        if JobName.PRECHECK in self.window.job_queue.active and self._submitted_versions == versions:
             return
-        self._submitted_versions = key
+        self._submitted_versions = versions
         if announce:
             self.window.status_now("Pre-check: running …", workspace="register")
-        if self.result is not None:
-            self._mark_result("of the settings or inputs before, computing again", current=False)
-        if self.window.workspace == "register":
-            self.window.register_panes.summary.set_blocker()
-        cache = self.window.register_panes.overlap_faces
-        self.window.job_queue.submit(JobName.PRECHECK, lambda job: precheck(root, params, face_cache=cache, cancelled=job.cancelled),
-                       lambda result: self._publish(result, key, announce=announce),
-                       options=JobOptions(
-                inputs=self.window.project_state.request(JobName.PRECHECK, versions=key),
-                on_error=lambda error: self._show_failure(error, key),
-                versions=self.window.project_state.registration_versions,
+        self.state.update(network_check=replace(view.network_check, checking=True, problem=""))
+        self.window.job_queue.submit(
+            JobName.PRECHECK,
+            lambda job: precheck(view.root, params, face_cache=self.face_cache, cancelled=job.cancelled),
+            lambda result: self._publish(result, versions, announce=announce),
+            options=JobOptions(
+                inputs=self.state.request(JobName.PRECHECK, versions=versions),
+                on_error=lambda error: self._failed(error, versions),
+                versions=self.state.registration_versions,
                 on_outdated=self.run,
-            ))
-
-    def _show_failure(self, error, key):
-        self.versions = None
-        self._present_blocker(f"Pre-check failed: {error}",
-                              current=lambda: key == self.window.project_state.registration_versions())
-
-    def _present_blocker(self, message, *, current):
-        def show(_foreground):
-            self.window.register_panes.summary.set_blocker(message)
-            if self.result is not None:
-                self._mark_result("of the settings or inputs before: Pre-check stopped", current=False)
-
-        self.window.register_panes.present_result(JobName.PRECHECK, show, current=current)
-
-    def _publish(self, result, key, *, announce) -> None:
-        if self.result is not None and key != self.versions:
-            self.previous = self.result  # what the change column compares with
-        self.result, self.versions = result, key
-        self.window.register_panes.present_result(
-            JobName.PRECHECK, lambda foreground: self._present(foreground and announce),
-            current=lambda: self.result is result and key == self.window.project_state.registration_versions(),
+            ),
         )
 
-    def _present(self, foreground):
-        result = self.result
-        self.window.register_panes.scans_tab.card.update_pose()
-        if foreground:
+    def _failed(self, error, versions):
+        if versions == self.state.registration_versions():
+            self._block(f"Pre-check failed: {error}")
+
+    def _block(self, message):
+        self.state.update(network_check=replace(self.state.view.network_check, versions=None,
+                                                checking=False, problem=message))
+
+    def _publish(self, result, versions, *, announce):
+        previous = self.result if self.result is not None and versions != self.versions else self.previous
+        if announce:
             self.window.status(result.summary(), 10_000, workspace="register")
-        self.window.register_panes.objects_tab.show_precheck_feedback(result)
-        self.window.register_panes.summary.set_blocker("" if result.ok else result.reason)
-        self.window.register_panes.precheck_view.show_result(result, self.previous, self.window.project_state.view.settings.registration)
-        self._mark_result("before adjusting", current=True)
-        self.window.register_panes.show_connections(result)
-        self.window.register_panes.summary.fill()
-
-    def _mark_result(self, note, *, current):
-        self.window.dockset.mark("precheck", note, current=current)
-        self.window.register_panes.summary.connections.set_current(current)
-
-    def show(self) -> None:
-        """Recalculate the network check and show its table."""
-        self.window.register_panes.show_centre(self.window.register_panes.precheck_view)
-        if self.result is not None:
-            self.window.register_panes.precheck_view.show_result(self.result, self.previous, self.window.project_state.view.settings.registration)
-        self.run()
+        self.state.update(network_check=NetworkCheck(result, previous, versions))

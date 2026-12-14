@@ -17,6 +17,7 @@ from cloudet.gui.project_selection import (
     CircleKey, FaceInputKey, FaceKey, ObjectKey, ObservationKey, OverlapKey, PhotoPointKey, PlaneKey,
     POSITION_TYPES, PositionKey, ProjectSelection,
 )
+from cloudet.register.precheck import PreCheck
 from cloudet.register.results import RegistrationResult
 from cloudet.surfaces.mark_guides import MarkGuideCache
 
@@ -28,6 +29,17 @@ class PendingAdjustment:
     result: RegistrationResult
     document: dict
     versions: dict
+
+
+@dataclass(frozen=True)
+class NetworkCheck:
+    """Record the Pre-check result, its input versions and any reason it is unavailable."""
+
+    result: PreCheck | None = None
+    previous: PreCheck | None = None
+    versions: tuple | None = None
+    checking: bool = False
+    problem: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,6 +57,7 @@ class ProjectView:
     pending: PendingAdjustment | None = None
     input_revision: int = 0
     catalogue: ProjectCatalogue = field(default_factory=ProjectCatalogue)
+    network_check: NetworkCheck = field(default_factory=NetworkCheck)
 
 
 @dataclass(frozen=True)

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 
@@ -12,7 +13,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QGridLayout,
     QLabel,
-    QPushButton,
     QSizePolicy,
     QTreeView,
     QVBoxLayout,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.common.catalogue_selection import CATALOGUE_TYPES
+from cloudet.gui.common.commands import CommandButton, REGION_GESTURE, command
 from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.common.objects_model import CatalogueView, ObjectsProxy, REGISTER_ROW_ROLE
@@ -75,30 +76,7 @@ class ObjectsTab:
         self.tree.setSortingEnabled(True)
         self.tree.sortByColumn(-1, Qt.AscendingOrder)
         lay.addWidget(self.tree, 1)
-        self.edit_buttons = ()
-        actions = QGridLayout()
-        self.create_btn = QPushButton("Create from names…")
-        self.set_rules_btn = QPushButton("Name rules…")
-        self.set_rules_btn.clicked.connect(lambda: self.window.rules_action.trigger())
-        actions.addWidget(self.set_rules_btn, 0, 1)
-        self.update_create_button()
-        self.create_btn.clicked.connect(lambda: self.window.guard(self.actions.create))
-        actions.addWidget(self.create_btn, 0, 0)
-        buttons = (
-            ("New object…", self.actions.new_object, "Add an object"),
-            ("Match to stickers", self.actions.match, "Match again with the project rules and keep manual links and exclusions"),
-        )
-        for i, (text, fn, tip) in enumerate(buttons, 2):
-            button = QPushButton(text)
-            button.setToolTip(tip)
-            button.clicked.connect(lambda _=False, f=fn: self.window.guard(f))
-            actions.addWidget(button, i // 2, i % 2, 1, 2 if i == len(buttons) + 1 else 1)
-        self.edit_buttons = tuple(actions.itemAt(index).widget() for index in range(actions.count()))
-        for button in self.edit_buttons:
-            button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
-        actions.setColumnStretch(0, 1)
-        actions.setColumnStretch(1, 1)
-        lay.addLayout(actions)
+        lay.addLayout(self._object_commands())
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
         self.summary.setMinimumHeight(self.summary.fontMetrics().height())
@@ -128,14 +106,36 @@ class ObjectsTab:
         self.tree.customContextMenuRequested.connect(self.scene_actions.browser_context)
         window.catalogue_edits.subscribe("register", self._restore_catalogue)
 
-    def update_create_button(self) -> None:
-        for button in self.edit_buttons:
-            button.setEnabled(not self.window.files.read_only)
+    def _object_commands(self):
+        window = self.window
+        self.create_from_names = command(window, "Create from names…", partial(window.guard, self.actions.create))
+        self.add_object_command = command(window, "New object…", partial(window.guard, self.actions.new_object),
+                                  tip="Add an object")
+        self.match_stickers = command(window, "Match to stickers", partial(window.guard, self.actions.match),
+                                      tip="Match again with the project rules and keep manual links and exclusions")
+        self.create_btn = CommandButton(self.create_from_names)
+        self.set_rules_btn = CommandButton(window.rules_action)
+        self.edit_buttons = (self.set_rules_btn, self.create_btn, CommandButton(self.add_object_command),
+                             CommandButton(self.match_stickers))
+        layout = QGridLayout()
+        for button, (row, column, span) in zip(self.edit_buttons, ((0, 1, 1), (0, 0, 1), (1, 0, 1), (1, 1, 2))):
+            button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
+            layout.addWidget(button, row, column, 1, span)
+        layout.setColumnStretch(0, 1)
+        layout.setColumnStretch(1, 1)
+        self.refresh_commands()
+        return layout
+
+    def refresh_commands(self) -> None:
+        """Update the object commands for the current records and rules."""
+        editable = not self.window.files.read_only
         settings = self.window.project_state.view.settings
-        enabled = settings is not None and settings.name_rules.configured
-        self.create_btn.setEnabled(enabled and not self.window.files.read_only)
-        self.create_btn.setToolTip("Preview additions from the project's naming rules." if enabled else
-                                   "No name rules yet: Name rules… first.")
+        configured = settings.name_rules.configured
+        self.add_object_command.setEnabled(editable)
+        self.match_stickers.setEnabled(editable)
+        self.create_from_names.setEnabled(configured and editable)
+        self.create_from_names.setToolTip("Preview additions from the project's naming rules." if configured else
+                                          "No name rules yet: Name rules… first.")
 
     def _selection_changed(self):
         if self.model.reconciling:
@@ -169,7 +169,7 @@ class ObjectsTab:
         view = self.window.project_state.view
         if view.root is None:
             return
-        self.update_create_button()
+        self.refresh_commands()
         if completed is not None:
             self._completion = _ObjectCompletion(completed, view.input_revision, include_precheck=False)
         inputs = _display_inputs(view)
@@ -306,7 +306,7 @@ class ObjectsTab:
         o = self.objs
         if kind == "unassigned photo":
             self.window.register_panes.set_card("<b>PHOTOGRAMMETRY POINTS</b>", [
-                ("Select in 3D", self.scene_actions.show_photo, "Click a point or hold Ctrl or Cmd while dragging")])
+                ("Select in 3D", self.scene_actions.show_photo, f"Click a point or use {REGION_GESTURE}.")])
         elif kind == "object" and data[1] is not None:
             obj = o.object(data[1])
             self.window.register_panes.set_card(f"<b>OBJECT {obj.name}</b><br>faces: {len(obj.faces)} · photogrammetry points: "

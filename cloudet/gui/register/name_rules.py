@@ -78,5 +78,5 @@ class NameRulesEditor:
         if count:
             self.window.catalogue_edits.remember("Name rule assignments", root, undo)
             state.publish_objects(updated)
-        self.window.register_panes.objects_tab.update_create_button()
+        self.window.register_panes.objects_tab.refresh_commands()
         self.window.status(f"{count} empty marker rows filled · existing assignments kept", workspace="register")
