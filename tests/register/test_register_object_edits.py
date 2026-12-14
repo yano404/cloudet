@@ -4,7 +4,8 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from cloudet.data.object_storage import load_objects
+from cloudet.data.object_storage import load_objects, objects_path
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.gui.common.objects_model import ObjectsModel
 from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey, ReferenceConeKey
 from cloudet.gui.project_state import ProjectState
@@ -73,6 +74,15 @@ def named_rail(window, objects_without_name_rules):
 def test_new_object_accepts_manual_name(window, named_rail):
     """The new object can be named manually."""
     assert load_objects(window.project_state.view.root).object("Rail").name == "Rail"
+
+
+@pytest.mark.rendering
+def test_created_rail_replays(window, named_rail):
+    root = window.project_state.view.root
+    operation = read_operation_history(root).operations[-1]
+    assert operation.creates == ("object:Rail",)
+    objects_path(root).unlink()
+    assert load_objects(root).object("Rail").name == "Rail"
 
 
 @pytest.fixture

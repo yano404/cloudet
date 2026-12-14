@@ -1,13 +1,24 @@
 """Write hand and name-rule assignments in the project catalogue."""
 
 from copy import deepcopy
+from dataclasses import asdict
 
 from cloudet.data.files import project_writer
 from cloudet.data.object_faces import Face
+from cloudet.data.operations.catalogue_operations import CatalogueAction
 from cloudet.data.object_storage import require_saved_object_version, save_objects
 from cloudet.data.photo_edits import photogrammetry_digest
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.records import edit_entry, edit_timestamp
+from cloudet.data.settings import load_settings
+
+
+def apply_saved_name_rules(root, rows, objects, point_names, rules, expected_photo_digest):
+    """Confirm the preview still uses the current rules, then record the assignments."""
+    with project_writer(root):
+        if load_settings(root).name_rules != rules:
+            raise ValueError("Name rules changed before the assignments were saved. Open Name rules again.")
+        return apply_marker_rows(root, rows, objects, point_names, expected_photo_digest=expected_photo_digest)
 
 
 def apply_marker_rows(root, rows, objects, point_names, *, expected_photo_digest, at=None):
@@ -19,7 +30,9 @@ def apply_marker_rows(root, rows, objects, point_names, *, expected_photo_digest
         updated = deepcopy(objects)
         count = _assign_named_points(updated, rows, point_names, at=at)
         if count:
-            save_objects(root, updated)
+            rules = load_settings(root).name_rules
+            action = CatalogueAction("apply_name_rules", {"name_rules": asdict(rules)})
+            save_objects(root, updated, action=action)
         return updated, count
 
 

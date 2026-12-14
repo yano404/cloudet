@@ -26,8 +26,8 @@ class ObjectActions:
         view = self.window.project_state.view
         root, snapshot = view.root, view.catalogue.objects or Objects()
         try:
-            command = partial(catalogue_edits.edit_objects, root, op, target, value, snapshot=snapshot)
-            objects, undo = reversible_object_edit(root, command, before_objects=snapshot)
+            command = partial(catalogue_edits.edit_objects, root, op, target, value, snapshot=snapshot, authored=True)
+            objects, undo = reversible_object_edit(root, command, before_objects=snapshot, authored=True)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e
         message = f"{op}: {target}" + (f" → {value}" if value is not None else "") + " (objects.json)"

@@ -18,7 +18,7 @@ from cloudet.data.object_face_records import (
 from cloudet.data.object_faces import Obj
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
-    prepare_catalogue_operation, replay_catalogue_operations, retained_catalogue_regions,
+    CatalogueAction, prepare_catalogue_operation, replay_catalogue_operations, retained_catalogue_regions,
 )
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations
@@ -69,7 +69,7 @@ def object_region_attachments(path: Path, document: dict) -> list[Path]:
                    for source in face_source_records(face) if source.get("region")})
 
 
-def save_objects(root: str | Path, objs: Objects, *, action: str | None = None) -> Path:
+def save_objects(root: str | Path, objs: Objects, *, action: str | CatalogueAction | None = None) -> Path:
     """Write ``objects/objects.json``: the regions not there yet first (named by content, never overwritten),
     then the JSON, then remove regions no longer referenced. An authored action
     publishes the catalogue and its history together."""

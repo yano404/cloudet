@@ -107,7 +107,8 @@ class ObjectSceneEdits:
             return
         version = dict(browser.versions)[objects_path(root)]
         notices = []
-        command = partial(edit_objects, root, operation, target, value, expected_version=version, notices=notices, snapshot=browser.objects)
+        command = partial(edit_objects, root, operation, target, value, expected_version=version, notices=notices,
+                          snapshot=browser.objects, authored=True)
         if self.save(browser, label, command, notices=notices):
             self.clear_photos()
 
@@ -126,7 +127,7 @@ class ObjectSceneEdits:
         root = browser.root
         version = dict(browser.versions)[objects_path(root)]
         notices = []
-        self.save(browser, change.label, partial(change.save, root, version, notices=notices), notices=notices)
+        self.save(browser, change.label, partial(change.save, root, version, notices=notices, authored=True), notices=notices)
 
     def save(self, browser, label, command, *, notices=()):
         """Save an edit and add its inverse to the window's Edit menu."""
@@ -143,7 +144,7 @@ class ObjectSceneEdits:
             return command()
 
         try:
-            objects, undo = reversible_object_edit(root, save_current, before_objects=browser.objects)
+            objects, undo = reversible_object_edit(root, save_current, before_objects=browser.objects, authored=True)
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"{label} could not be saved. {error}", workspace="register")
             return False

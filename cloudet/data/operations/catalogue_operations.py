@@ -1,5 +1,6 @@
 """Replay scoped catalogue changes and retain the Pick regions they reference."""
 
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
@@ -13,6 +14,14 @@ from cloudet.data.operations.operation_updates import record_operation
 _CATALOGUE_ACTION = "catalogue."
 _CATALOGUE_SEED = "catalogue.seed"
 _CATALOGUE_INPUT = "catalogue.input"
+
+
+@dataclass(frozen=True)
+class CatalogueAction:
+    """Name a catalogue change and retain the settings used to make it."""
+
+    name: str
+    settings: dict
 
 
 def _apply_catalogue_operation(document, operation):
@@ -31,8 +40,10 @@ def replay_catalogue_operations(history):
     return replay_operations({}, OperationHistory(operations), actions)
 
 
-def _catalogue_operation(kind, before, after):
+def _catalogue_operation(kind, before, after, *, settings=None):
     changes = catalogue_changes(before, after)
+    if settings is not None:
+        changes["settings"] = settings
     targets, names = [], []
     for section, singular in (("objects", "object"), ("faces", "face")):
         rows = changes[section]
@@ -58,7 +69,10 @@ def prepare_catalogue_operation(history, before, after, action):
     elif json_digest(carried.state) != json_digest(before):
         # Edits from a workspace that has not joined the log are an updated input.
         operations = (_catalogue_operation(_CATALOGUE_INPUT, carried.state, before),)
-    operations = (*operations, _catalogue_operation(f"{_CATALOGUE_ACTION}{action}", before, after))
+    label = action.name if isinstance(action, CatalogueAction) else action
+    settings = action.settings if isinstance(action, CatalogueAction) else None
+    operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, settings=settings)
+    operations = (*operations, operation)
     replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)))
     if json_digest(replayed.state) != json_digest(after):
         raise ValueError("The recorded edit does not reproduce the proposed catalogue.")
