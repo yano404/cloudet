@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter
 import itertools
 from uuid import uuid4
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from zipfile import BadZipFile
@@ -24,6 +24,7 @@ from cloudet.data.settings import RegistrationParams
 from cloudet.data.project_updates import project_update
 from cloudet.data.files import (
     FileLock,
+    copy_atomic,
     project_reader,
     project_writer,
     read_bytes,
@@ -35,6 +36,7 @@ from cloudet.register.overlap_grid import estimate_overlap
 from cloudet.register.overlap_files import (
     overlap_attachment_name, previous_overlap_attachment_name, read_overlap_result, write_overlap_result,
 )
+from cloudet.data.osfiles import glob_files
 from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path
 
 from cloudet.data.registration_files import edges_dir
@@ -63,6 +65,7 @@ EDGE_KEYS = ("voxel_mm", "overlap_mm", "min_overlap_points", "block_mm", "max_it
 # Keep a small number of recently displayed overlap catalogs.
 _BROWSER_CACHE_ENTRIES = 4
 _GRID_GENERATION_PREFIX = "grid-"  # This generation uses both directions for its candidate counts.
+_PENDING_FOLDER = "pending"  # Incomplete results can resume computation without replacing the saved index.
 
 Progress = Callable[[str, float], None]
 
@@ -78,6 +81,7 @@ class EdgeRecord:
     message: str = ""
     result: IcpResult | None = None
     result_file: Path | None = None
+    attachment_valid: bool = True
 
     def acceptance(self, params: RegistrationParams) -> tuple[bool, str]:
         """Whether the edge enters the adjustment, and why not."""
@@ -145,8 +149,8 @@ def edge_key(params: RegistrationParams) -> dict:
     return {k: getattr(params, "icp_block_mm" if k == "block_mm" else k) for k in EDGE_KEYS}
 
 
-def _open_index(root, *, contents=None):
-    path = edges_dir(root) / "index.json"
+def _open_index(folder, *, contents=None):
+    path = folder / "index.json"
     record = read_record(path, EDGES, contents=contents)
     doc = validate_payload(path, EDGES, record["body"], units=record["units"], version=record["version"])
     return doc, {entry["path"]: entry.get("digest") for entry in record["inputs"]}
@@ -155,7 +159,7 @@ def _open_index(root, *, contents=None):
 def read_index(root: Path, *, strict: bool = False) -> dict | None:
     """Read the overlap index, optionally reporting damage to a caller that displays it."""
     try:
-        return _open_index(root)[0]
+        return _open_index(edges_dir(root))[0]
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
@@ -173,8 +177,9 @@ def load_edges(root: str | Path, scans: ScanSet | None = None, *,
 
 
 def _load_edges(root, scans, *, required_for, exclude_scans):
+    folder = edges_dir(root)
     try:
-        doc, attachments = _open_index(root)
+        doc, attachments = _open_index(folder)
     except (OSError, ValueError):
         doc, attachments = None, {}
     if required_for is not None and (doc is None or doc.get("params") != edge_key(required_for)):
@@ -184,16 +189,27 @@ def _load_edges(root, scans, *, required_for, exclude_scans):
         return None
     scans = scans if scans is not None else load_scans(root)
     ids = {s.id for s in scans.enabled()} if scans is not None else set()
-    out = _records_for_index(root, doc, ids, attachments)
+    out = _records_for_index(root, folder, doc, ids, attachments)
     if required_for is not None:
         positions = scans.position_representatives()
         needed = ids - set(exclude_scans)
         pairs = {frozenset((source, target)) for source, target in itertools.combinations(sorted(needed), 2)
                  if positions[source] != positions[target]}
-        loaded = {frozenset(pair) for pair, record in out.records.items() if record.message != "cached result missing"}
+        loaded = {frozenset(pair) for pair, record in out.records.items() if record.attachment_valid}
         if pairs - loaded:
             raise CalculationRefused("ICP overlaps are incomplete. Run Compute overlaps.")
     return out
+
+
+def indexed_edges(root, scans, *, folder=None):
+    """Read the index and its validated attachments from the same generation."""
+    folder = edges_dir(root) if folder is None else folder
+    with project_reader(root):
+        try:
+            index, attachments = _open_index(folder)
+        except (OSError, ValueError):
+            return None, EdgeSet()
+        return index, _records_for_index(root, folder, index, {scan.id for scan in scans.enabled()}, attachments)
 
 
 def load_edges_for_browser(root: str | Path, scans: ScanSet) -> EdgeSet | None:
@@ -218,14 +234,15 @@ def overlap_settings_changed(root: str | Path, params: RegistrationParams) -> bo
 
 @lru_cache(maxsize=_BROWSER_CACHE_ENTRIES)
 def _browser_records(root: Path, ids: frozenset[str], contents: bytes) -> EdgeSet | None:
+    folder = edges_dir(root)
     try:
-        index, attachments = _open_index(root, contents=contents)
+        index, attachments = _open_index(folder, contents=contents)
     except (OSError, ValueError):
         return None
-    return _records_for_index(root, index, ids, attachments)
+    return _records_for_index(root, folder, index, ids, attachments)
 
 
-def _records_for_index(root, doc, ids, attachments) -> EdgeSet:
+def _records_for_index(root, folder, doc, ids, attachments) -> EdgeSet:
     out = EdgeSet(centers={k: np.asarray(v, float) for k, v in doc.get("centers", {}).items() if k in ids})
     pairs = doc.get("pairs", [])
     older_name_counts = Counter(previous_overlap_attachment_name(pair["source"], pair["target"]).casefold()
@@ -237,19 +254,19 @@ def _records_for_index(root, doc, ids, attachments) -> EdgeSet:
         rec = EdgeRecord(source, target, row["status"], int(row.get("overlap_points", 0)), row.get("message", ""))
         if rec.status == "ok":
             try:
-                path, digest = _indexed_result_file(root, source, target, older_name_counts, attachments)
+                path, digest = _indexed_result_file(root, folder, source, target, older_name_counts, attachments)
                 result = read_overlap_result(path, digest)
                 if not _matches_index_row(result, row):
                     raise ValueError("the cached result differs from its index")
                 rec.result, rec.result_file = result, path
             except (OSError, KeyError, ValueError, BadZipFile):
                 rec.status, rec.message = "failed", "cached result missing"
+                rec.attachment_valid = False
         out.records[(source, target)] = rec
     return out
 
 
-def _indexed_result_file(root, source, target, older_name_counts, attachments):
-    folder = edges_dir(root)
+def _indexed_result_file(root, folder, source, target, older_name_counts, attachments):
     canonical, old = folder / overlap_attachment_name(source, target), folder / previous_overlap_attachment_name(source, target)
     canonical_digest = attachments.get(canonical.relative_to(root).as_posix())
     if canonical_digest:
@@ -277,8 +294,8 @@ def compute_edges(
     """ICP over every pair of enabled scans that overlaps.
 
     Pairs follow the ``scans.json`` order (earlier scan = source). Cached
-    pairs are reused unless ``force``; the index is written after each pair,
-    so a cancelled run keeps what it finished.
+    pairs are reused unless ``force``. An incomplete run saves its pairs for
+    resuming while the published overlaps remain available.
     """
     root = Path(root)
     if not (root / "scans.json").is_file():
@@ -300,27 +317,21 @@ def _compute_edges(root, params, *, force, progress, cancelled):
     if scans is None:
         raise FileNotFoundError(f"no scans.json in {root}")
     enabled = scans.enabled()
-    fps = {s.id: scan_cloud_identity(root, s) for s in enabled}
-    key = edge_key(params)
-
     by_id = {s.id: s for s in enabled}
-    index = None if force else read_index(root)
-    reuse = reusable_edges(index, fps, key, root, by_id)
-    old_pairs, old_centers = reuse.pairs, reuse.centers
-    reestimate = index is not None and not str(index.get("generation", "")).startswith(_GRID_GENERATION_PREFIX)
-    cached = load_edges(root, scans) if old_pairs or reestimate else None
-    if reestimate and cancelled is not None and cancelled():
-        return cached
+    published, current = indexed_edges(root, scans)
+    if cancelled is not None and cancelled():
+        return current
 
-    pairs = list(itertools.combinations([s.id for s in enabled], 2))
-    reusable = {} if cached is None else {
-        pair: record for pair, record in cached.records.items()
-        if pair in old_pairs and (old_pairs[pair]["status"] != "ok" or record.result is not None)
-    }
-    prior = dict(reusable) if reestimate else {}
-    if reestimate:
-        reusable.clear()
-    todo = [pair for pair in pairs if pair not in reusable]
+    fps = {sid: scan_cloud_identity(root, scan) for sid, scan in by_id.items()}
+    key = edge_key(params)
+    pending = edges_dir(root) / _PENDING_FOLDER
+    index, saved = _overlap_input(root, scans, pending, key, published, current) if not force else (None, EdgeSet())
+    reuse = reusable_edges(index, fps, key, root, by_id, saved.records)
+    reestimate = index is not None and not str(index.get("generation", "")).startswith(_GRID_GENERATION_PREFIX)
+    prior = reuse.pairs if reestimate else {}
+    reusable = {} if reestimate else reuse.pairs
+    pairs = list(itertools.combinations(by_id, 2))
+    todo = pairs if reestimate else reuse.todo
     clouds: dict[str, np.ndarray] = {}
 
     def cloud(sid: str) -> np.ndarray:
@@ -333,53 +344,72 @@ def _compute_edges(root, params, *, force, progress, cancelled):
     out = EdgeSet()
     done = 0
     for sid in fps:
-        if sid in old_centers:
-            out.centers[sid] = np.asarray(old_centers[sid], float)
+        if sid in reuse.centers:
+            out.centers[sid] = np.asarray(reuse.centers[sid], float)
         else:
             out.centers[sid] = cloud(sid).mean(axis=0)
-    out.records.update((pair, reusable[pair]) for pair in pairs if pair in reusable)
+    out.records.update((pair, replace(reusable[pair])) for pair in pairs if pair in reusable)
 
-    folder = edges_dir(root)
-    folder.mkdir(parents=True, exist_ok=True)
-    if not reestimate:
+    if todo:
         with project_writer(root):
-            _write_index(root, out, fps, key)
+            for record in out.records.values():
+                _store_pair_result(pending, record)
+            _write_index(root, pending, out, fps, key)
     for source, target in todo:
         if cancelled is not None and cancelled():
-            break
+            return current
         if progress:
             progress(f"ICP {source} → {target}", done / len(todo))
         record = _compute_pair(source, target, cloud(source), cloud(target), params, prior=prior.get((source, target)))
         out.records[(source, target)] = record
-        if not reestimate:
-            with project_writer(root):
-                _store_pair_result(folder, record)
-                _write_index(root, out, fps, key)
+        with project_writer(root):
+            _store_pair_result(pending, record)
+            _write_index(root, pending, out, fps, key)
         done += 1
-    if reestimate:
-        if done != len(todo) or (cancelled is not None and cancelled()):
-            return cached
-        _publish_reestimated_overlaps(root, out, fps, key)
+    if cancelled is not None and cancelled():
+        return current
+    _publish_overlaps(root, pending, out, fps, key)
     _prepare_review_blocks(root, by_id, out, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
     return out
 
 
+def _overlap_input(root, scans, pending, key, published, current):
+    """Resume matching work, falling back to the published overlap generation."""
+    index, staged = indexed_edges(root, scans, folder=pending)
+    return (index, staged) if index is not None and index.get("params") == key else (published, current)
+
+
 def _store_pair_result(folder, record):
-    if record.result is not None and record.result_file is None:
-        record.result_file = folder / overlap_attachment_name(record.source, record.target)
-        write_overlap_result(record.result_file, record.result)
+    destination = folder / overlap_attachment_name(record.source, record.target)
+    if record.result is None or record.result_file == destination:
+        return
+    if record.result_file is None:
+        write_overlap_result(destination, record.result)
+    else:
+        copy_atomic(record.result_file, destination)
+    record.result_file = destination
 
 
-def _publish_reestimated_overlaps(root, overlaps, fingerprints, conditions):
+def _publish_overlaps(root, pending, overlaps, fingerprints, conditions):
     folder = edges_dir(root)
-    records = tuple(record for record in overlaps.records.values() if record.result is not None and record.result_file is None)
+    records = tuple(record for record in overlaps.records.values()
+                    if record.result is not None and (record.result_file is None or record.result_file.parent != folder))
     changed = tuple(folder / overlap_attachment_name(record.source, record.target) for record in records)
     with project_update(root, (folder / "index.json", *changed)):
         for record in records:
             _store_pair_result(folder, record)
-        _write_index(root, overlaps, fingerprints, conditions)
+        _write_index(root, folder, overlaps, fingerprints, conditions)
+    try:
+        (pending / "index.json").unlink(missing_ok=True)
+    except OSError:
+        return  # Keep the copies while their index still names them.
+    for path in glob_files(pending, "pair-*.npz"):
+        try:
+            path.unlink()
+        except OSError:
+            pass  # The saved index no longer depends on these optional copies.
 
 
 def _compute_pair(source, target, source_points, target_points, params, *, prior=None):
@@ -427,7 +457,7 @@ def _prepare_review_blocks(root, scans, edges, progress, cancelled):
                 progress(f"Review blocks unavailable for {scan_id}", 1.0)
 
 
-def _write_index(root: Path, edges: EdgeSet, fps: dict, key: dict) -> None:
+def _write_index(root: Path, folder: Path, edges: EdgeSet, fps: dict, key: dict) -> None:
     pairs, attachments = [], {}
     for rec in edges.records.values():
         row = {"source": rec.source, "target": rec.target, "status": rec.status, "overlap_points": rec.overlap_points}
@@ -445,7 +475,7 @@ def _write_index(root: Path, edges: EdgeSet, fps: dict, key: dict) -> None:
             attachments[rec.result_file.resolve()] = read_bytes(rec.result_file)
         pairs.append(row)
     store_payload(
-        edges_dir(root) / "index.json", EDGES,
+        folder / "index.json", EDGES,
         {
             "version": EDGES.version,
             "units": "mm",

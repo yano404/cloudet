@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import os
+import shutil
 import numpy as np
 import pytest
 
@@ -11,6 +13,7 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.core.se3 import apply
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.results import adjust_project
+from cloudet.register.overlap_cache import edge_freshness
 from cloudet.register.overlaps import compute_edges, load_edges
 from cloudet.data.registration_files import load_transforms, transforms_path
 from cloudet.data.formats import EDGES, store_payload
@@ -38,8 +41,6 @@ def test_overlap_catalogue_records_each_pair(project):
 
 @pytest.fixture(scope="module")
 def adjusted_overlaps(project, tmp_path_factory):
-    import shutil
-
     source, overlaps = project
     root = tmp_path_factory.mktemp("adjusted_overlaps") / "project"
     shutil.copytree(source, root)
@@ -81,8 +82,6 @@ def test_saved_covariance_covers_free_scans(adjusted_overlaps):
 
 def test_cache_validates_its_inputs(project, monkeypatch):
     """Cached edges are reused until a cloud or icp setting changes."""
-    from dataclasses import replace
-
     root, _ = project
     calls = []
     real = edges_mod.pair_icp
@@ -122,8 +121,6 @@ def test_registration_ignores_junk_files(project, tmp_path):
 
     Os files in the registration folders change nothing.
     """
-    import shutil
-
     from cloudet.data.scans import load_scans
 
     root, _ = project
@@ -147,8 +144,6 @@ def test_project_move_keeps_overlaps(project, tmp_path, monkeypatch):
     Moving a project preserves its overlaps.
     """
     import os
-    import shutil
-
     root, overlaps = project
     copied = tmp_path / "moved"
     shutil.copytree(root, copied)
@@ -174,8 +169,6 @@ def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
     Edges recorded with absolute paths still match clouds in place.
     """
     import json
-    import shutil
-
     root, _ = project
     copy = tmp_path / "legacy"
     shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
@@ -188,8 +181,6 @@ def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
         ply = (copy / "ply" / f"{sid}.ply").resolve()
         doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
     index.write_text(json.dumps(doc))
-    from cloudet.register.overlap_cache import edge_freshness
-
     assert not edge_freshness(copy, OVERLAP_SETTINGS).stale
     moved = tmp_path / "moved"
     shutil.copytree(copy, moved)  # the older records name clouds that are not these: unverifiable, not "changed"
@@ -236,24 +227,20 @@ def test_shared_noise_raises_rotation_sigma(project):
     assert with_delta.adjustment.scans["b"].rotation_std_max_rad > no_delta.adjustment.scans["b"].rotation_std_max_rad
 
 
-def test_cancelled_run_leaves_stale_edges(project, tmp_path):
+def test_cancelled_run_leaves_stale_edges(overlap_copy):
     """A cancelled (or failed) compute_edges leaves pairs to compute: the edges are not fresh.
 
     Edges left after a cancelled run are stale.
     """
-    import shutil
-
     from cloudet.core.plyio import read_ply_xyz
-    from cloudet.register.overlap_cache import edge_freshness
 
-    root = tmp_path / "copy"
-    shutil.copytree(project[0], root)
+    root = overlap_copy
     assert not edge_freshness(root, OVERLAP_SETTINGS).stale
     write_ply_xyz(root / "ply" / "b.ply", read_ply_xyz(root / "ply" / "b.ply") + 1e-9)
     assert edge_freshness(root, OVERLAP_SETTINGS).stale_scans == ["b"]
     compute_edges(root, OVERLAP_SETTINGS, cancelled=lambda: True)  # stopped before any pair
     f = edge_freshness(root, OVERLAP_SETTINGS)
-    assert f.stale and sorted(f.missing_pairs) == [("a", "b"), ("b", "c")]
+    assert f.stale and sorted(f.todo) == [("a", "b"), ("b", "c")]
     compute_edges(root, OVERLAP_SETTINGS)
     assert not edge_freshness(root, OVERLAP_SETTINGS).stale
 
@@ -270,13 +257,18 @@ def test_no_overlap_pairs_are_recorded(tmp_path):
     assert rec.acceptance(OVERLAP_SETTINGS) == (False, "no overlap")
 
 
-def test_compute_replaces_a_damaged_overlap(project, tmp_path):
-    import shutil
-
+@pytest.fixture
+def overlap_copy(project, tmp_path):
     root = tmp_path / "project"
     shutil.copytree(project[0], root)
+    return root
+
+
+def test_compute_replaces_a_damaged_overlap(overlap_copy):
+    root = overlap_copy
     cached = load_edges(root).records[("a", "b")].result_file
     cached.write_bytes(b"invalid")
+    assert edge_freshness(root, OVERLAP_SETTINGS).todo == [("a", "b")]
     result = compute_edges(root, OVERLAP_SETTINGS)
     assert result.records[("a", "b")].result is not None
     assert load_edges(root).records[("a", "b")].result is not None
@@ -331,6 +323,43 @@ def test_cancel_keeps_prior_index(adjusted_overlaps):
         path.write_bytes(original)
 
 
+@pytest.fixture(params=["force", "change settings"])
+def paused_pair(overlap_copy, request, monkeypatch):
+    root = overlap_copy
+    previous = load_edges(root, required_for=OVERLAP_SETTINGS)
+    index = root / "registration" / "edges" / "index.json"
+    files = {path: path.read_bytes() for path in [index, *(row.result_file for row in previous.records.values())]}
+    forced = request.param == "force"
+    params = OVERLAP_SETTINGS if forced else replace(OVERLAP_SETTINGS, icp_block_mm=60.0)
+    icp = edges_mod.pair_icp
+    calls = []
+
+    def count_pair(*args, **kwargs):
+        calls.append(1)
+        return icp(*args, **kwargs)
+
+    monkeypatch.setattr(edges_mod, "pair_icp", count_pair)
+    compute_edges(root, params, force=forced, cancelled=lambda: bool(calls))
+    return root, params, calls, files
+
+
+def test_paused_run_keeps_published_pairs(paused_pair):
+    root, _, calls, files = paused_pair
+
+    assert len(calls) == 1
+    assert all(path.read_bytes() == contents for path, contents in files.items())
+    assert len(load_edges(root, required_for=OVERLAP_SETTINGS).records) == 3
+
+
+def test_resume_reuses_finished_pair(paused_pair):
+    root, params, calls, _ = paused_pair
+
+    compute_edges(root, params)
+
+    assert len(calls) == 3
+    assert len(load_edges(root, required_for=params).records) == 3
+
+
 def test_index_rejects_switched_file(adjusted_overlaps):
     root, _, _ = adjusted_overlaps
     pairs = load_edges(root).records
@@ -344,13 +373,10 @@ def test_index_rejects_switched_file(adjusted_overlaps):
 
 
 @pytest.mark.parametrize("points", [np.empty((0, 3)), np.array([[0.0, 0.0, np.nan]])])
-def test_recomputes_an_invalid_thinned_cloud(project, tmp_path, points):
-    import shutil
-
+def test_recomputes_an_invalid_thinned_cloud(overlap_copy, points):
     from cloudet.data.cache_paths import registration_points_paths
 
-    root = tmp_path / "project"
-    shutil.copytree(project[0], root)
+    root = overlap_copy
     cached, metadata = registration_points_paths(root, "a", OVERLAP_SETTINGS.voxel_mm)
     assert metadata.is_file()
     np.save(cached, points)

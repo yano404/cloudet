@@ -43,13 +43,13 @@ class ReusableEdges:
     """What a saved edge index still gives for the clouds and settings now."""
 
     fresh: set[str]  # scans whose cloud is the one the index was computed with
-    pairs: dict[tuple[str, str], dict]  # saved pairs between fresh scans
+    pairs: dict  # validated records between fresh scans
     centers: dict[str, list]  # saved centres of fresh scans
     todo: list[tuple[str, str]]  # pairs (scans.json order) compute_edges has to compute
 
 
 def reusable_edges(index: dict | None, fps: dict[str, dict], key: dict, root: Path,
-                   scans_by_id: dict[str, Scan]) -> ReusableEdges:
+                   scans_by_id: dict[str, Scan], records: dict) -> ReusableEdges:
     """The rule of reuse: a pair is reused when the index was computed with the settings ``key``
     and both its scans' clouds are unchanged; every other pair is to compute."""
     fresh: set[str] = set()
@@ -58,8 +58,8 @@ def reusable_edges(index: dict | None, fps: dict[str, dict], key: dict, root: Pa
     if index is not None and index.get("params") == key:
         recorded = index.get("scans", {})
         fresh = {sid for sid, fp in fps.items() if same_cloud(recorded.get(sid), fp, root, scans_by_id[sid])}
-        pairs = {(p["source"], p["target"]): p for p in index.get("pairs", [])
-                 if p["source"] in fresh and p["target"] in fresh}
+        pairs = {pair: record for pair, record in records.items()
+                 if record.attachment_valid and pair[0] in fresh and pair[1] in fresh}
         centers = {k: v for k, v in index.get("centers", {}).items() if k in fresh}
     todo = [p for p in itertools.combinations(list(fps), 2) if p not in pairs]
     return ReusableEdges(fresh, pairs, centers, todo)
@@ -85,13 +85,15 @@ def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -
     """Whether :func:`~cloudet.register.overlaps.compute_edges` would compute anything, by its own rule
     (:func:`reusable_edges`), without writing a cloud identity memo."""
     # The overlap index uses this cache to locate its saved point files.
-    from cloudet.register.overlaps import edge_key, read_index
+    from cloudet.register.overlaps import edge_key, indexed_edges
 
     root = Path(root)
     params = params or RegistrationParams()
     scans = load_scans(root)
-    index = None if scans is None else read_index(root)
-    if scans is None or index is None:
+    if scans is None:
+        return EdgeFreshness(computed=False)
+    index, saved = indexed_edges(root, scans)
+    if index is None:
         return EdgeFreshness(computed=False)
     enabled = scans.enabled()
     by_id = {s.id: s for s in enabled}
@@ -102,7 +104,7 @@ def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -
         except OSError:  # the cloud is missing: it cannot match
             fps[s.id] = {"missing": str(resolve_cloud_path(root, s))}
     key = edge_key(params)
-    r = reusable_edges(index, fps, key, root, by_id)
+    r = reusable_edges(index, fps, key, root, by_id, saved.records)
     params_changed = index.get("params") != key
     stale = [] if params_changed else [sid for sid in fps if sid not in r.fresh]
     recorded = index.get("scans", {})
