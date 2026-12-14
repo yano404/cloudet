@@ -1,10 +1,8 @@
 """Identify the adjustment used for a set of measurements."""
 
 from dataclasses import dataclass
-from pathlib import Path
-import re
 
-from cloudet.data.survey.paths import SURVEY_RESULTS
+from cloudet.data.survey.paths import RESULT_ID, result_path
 from cloudet.data.formats import TRANSFORMS
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.records import read_record
@@ -14,8 +12,6 @@ from cloudet.data.solution_catalogue import saved_solution_identity, solution_do
 from cloudet.data.solutions import load_solutions
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
-RESULT_ID = re.compile(r"[A-Za-z0-9_-]+")
-
 
 @dataclass(frozen=True)
 class SurveySolution:
@@ -23,13 +19,6 @@ class SurveySolution:
 
     identity: str
     suffix: str | None
-
-
-def result_path(project, identity):
-    """Locate the measured result named by one adjustment identity."""
-    if not isinstance(identity, str) or RESULT_ID.fullmatch(identity) is None:
-        raise InvalidMeasurement(f"invalid solution ID {identity!r}")
-    return Path(project) / SURVEY_RESULTS / f"{identity}.json"
 
 
 def identify_adjustment(project, suffix, registration, reads):

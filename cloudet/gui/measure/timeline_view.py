@@ -105,7 +105,7 @@ class TimelineView(QWidget):
         self.current.setEnabled(False)
         if self.preview is not None:
             view = self.window.project_state.view
-            changed_placement = self.preview.adjustment != view.adjustment_id
+            changed_placement = not self.preview.transforms or self.preview.adjustment != view.adjustment_id
             self.preview = None
             self.page.browser.model.show_catalogue_projection(None)
             self.page.catalogue.show_timeline_projection(None)
@@ -150,14 +150,16 @@ class TimelineView(QWidget):
         if result.result is None:
             return
         view = self.window.project_state.view
-        previous = self.preview.adjustment if self.preview is not None else view.adjustment_id
+        previous = self.preview
+        previous_adjustment = previous.adjustment if previous is not None else view.adjustment_id
+        had_scans = previous is None or bool(previous.transforms)
         self.preview = result.result
         self.page.faces.cancel_pending_reads()
         self.page.browser.model.show_catalogue_projection(self.preview.objects)
         self.page.catalogue.show_timeline_projection(self.preview.objects)
         self.page.faces.show_record(self.preview.record)
         self.page.show_stage_panes(force=True)
-        if previous == self.preview.adjustment:
+        if previous_adjustment == self.preview.adjustment and had_scans == bool(self.preview.transforms):
             self.page.viewport.refresh_scene()
         else:
             self.page.viewport.show_scans(view)
@@ -165,6 +167,8 @@ class TimelineView(QWidget):
         solution = self.preview.record.solution if self.preview.record is not None else None
         if solution is not None and solution.identity != self.window.project_state.view.adjustment_id:
             message += f" · Solution {solution_label(solution.suffix, solution_names(request.root))}"
+        if self.preview.limitation:
+            message += f" · {self.preview.limitation}"
         self.window.status(message, workspace="measure")
 
     def _open_row_menu(self, point):

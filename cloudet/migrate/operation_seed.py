@@ -20,6 +20,7 @@ from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import scans_path
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, SURVEY_RECIPE, SURVEY_RESULTS
 from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names
+from cloudet.data.survey.result_format import recorded_point_inputs
 
 
 def initialize_project_history(root, *, dry_run=False):
@@ -35,10 +36,11 @@ def initialize_project_history(root, *, dry_run=False):
               else {"units": "mm", "faces": {}, "construct": [], "measures": []})
     if recipe.get("faces"):
         bind_recipe_faces(recipe, catalogue_face_names(catalogue))
+    adjustment = active_adjustment_id(root, load_registration(root))
     values = {
         "catalogue": catalogue, "catalogue_saved": objects_path(root).is_file(), "recipe": recipe,
         "acquisitions": _saved_find_results(root),
-        "adjustment": active_adjustment_id(root, load_registration(root)),
+        "adjustment": adjustment, "survey_inputs": recorded_point_inputs(root, adjustment),
         "register": _register_baseline(root),
         "input_versions": input_versions(root, index_only=True, photo_objects=True),
     }

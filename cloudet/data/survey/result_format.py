@@ -3,7 +3,8 @@
 from numbers import Real
 
 from cloudet.data.record_validation import validate_record_payload
-from cloudet.data.records import RecordFormat
+from cloudet.data.records import RecordFormat, read_record
+from cloudet.data.survey.paths import result_path
 
 from cloudet.data.survey.investigations import Investigation
 
@@ -198,3 +199,14 @@ def validate_survey_record(body, identity):
 
 
 MEASURE_RESULTS = RecordFormat("cloudet.measure_results", 2)
+
+
+def recorded_point_inputs(project, adjustment):
+    """Read the point cloud receipt of the result available when an action is saved."""
+    if adjustment is None:
+        return ()
+    try:
+        record = read_record(result_path(project, adjustment), MEASURE_RESULTS)
+    except (OSError, ValueError):
+        return ()
+    return tuple(entry for entry in record["inputs"] if "scan_input_version" in entry)

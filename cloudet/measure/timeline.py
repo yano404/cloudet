@@ -19,7 +19,7 @@ from cloudet.measure.recipe_operations import is_build_edit, replay_recipe, unav
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import build_survey
 from cloudet.measure.survey_solution import resolve_survey_solution
-from cloudet.measure.timeline_placements import require_timeline_clouds, timeline_adjustments
+from cloudet.measure.timeline_placements import timeline_adjustments, timeline_clouds_recorded
 
 
 _FIND_ACTION = "measure.find"
@@ -53,6 +53,7 @@ class TimelineState:
     record: RecordedSurvey | None
     transforms: dict
     adjustment: str | None
+    limitation: str = ""
 
 
 def is_measure_action(operation):
@@ -100,7 +101,8 @@ def preview_measure_action(root, history_version, operation_id, *, cancelled=Non
         solution = resolve_survey_solution(root, identity)
         if solution.suffix is None:
             raise ValueError(f"The adjustment for this operation is no longer saved ({identity}).")
-        require_timeline_clouds(root, prefix, identity)
+        if not timeline_clouds_recorded(root, prefix, identity):
+            return TimelineState(objects, None, {}, identity, "Point cloud versions were not recorded for this state.")
         poses = read_project_pose_snapshot(root, solution.suffix).pose.transforms
         if not objects.faces():
             return TimelineState(objects, None, poses, identity)

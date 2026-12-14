@@ -1,8 +1,7 @@
 """Associate each Measure step with the adjustment it actually used."""
 
 from cloudet.data.operations.operation_history import PROJECT_SEED
-from cloudet.measure.measure_records import read_recorded_survey, survey_cloud_change
-from cloudet.measure.survey_solution import result_path
+from cloudet.measure.measure_records import survey_cloud_change
 
 
 def timeline_adjustments(history, active):
@@ -22,18 +21,17 @@ def timeline_adjustments(history, active):
     return placements
 
 
-def require_timeline_clouds(root, history, adjustment):
-    """Refuse to show different point data as the result of a historical step."""
+def timeline_clouds_recorded(root, history, adjustment):
+    """Verify a historical point receipt, or report that no receipt was saved."""
     for operation in reversed(history.operations):
         values = operation.values
         if values.get("adjustment") != adjustment:
             continue
         inputs = values.get("survey_inputs")
-        if inputs is None and "scan_inputs" in values and "scans" in values:
+        if "scan_inputs" in values and "scans" in values:
             inputs = ({"scan_input_version": values["scan_inputs"], "placed_scans": values["scans"]},)
-        if inputs is not None:
-            break
-    else:
-        inputs = read_recorded_survey(root, adjustment).inputs if result_path(root, adjustment).is_file() else ()
-    if problem := survey_cloud_change(root, inputs):
-        raise ValueError(f"Cannot recreate the saved state: {problem}.")
+        if inputs and any("scan_input_version" in entry for entry in inputs):
+            if problem := survey_cloud_change(root, inputs):
+                raise ValueError(f"Cannot recreate the saved state: {problem}.")
+            return True
+    return False

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from copy import deepcopy
 from pathlib import Path
 
-from cloudet.data.survey.paths import SURVEY_RECIPE
+from cloudet.data.survey.paths import result_path, SURVEY_RECIPE
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.object_storage import load_objects
@@ -24,7 +24,7 @@ from cloudet.measure.recipe_operations import is_build_edit, prepare_recipe_edit
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
-from cloudet.measure.survey_solution import resolve_survey_solution, result_path
+from cloudet.measure.survey_solution import resolve_survey_solution
 
 
 

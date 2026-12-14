@@ -119,3 +119,31 @@ def test_rejects_a_changed_point_file(switched_project):
 
     with pytest.raises(ValueError, match="scan point files changed"):
         preview_measure_action(root, history.history_version, rows[-1].operation.identity)
+
+
+def test_catalogue_keeps_its_point_receipt(fitted):
+    root, _, _ = fitted
+    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
+    edit_objects(root, "rename face", "left", "Working face", authored="measure")
+    cloud = root / "sample.ply"
+    write_ply_xyz(cloud, read_ply_xyz(cloud) + [0.5, 0.0, 0.0])
+    run_survey(root)
+    history, rows = measure_timeline(root)
+
+    with pytest.raises(ValueError, match="scan point files changed"):
+        preview_measure_action(root, history.history_version, rows[0].operation.identity)
+
+
+def test_missing_receipt_hides_measurement(opposing_project):
+    root = opposing_project
+    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
+    edit_objects(root, "rename face", "left", "Working face", authored="measure")
+    run_survey(root)
+    history, rows = measure_timeline(root)
+
+    past = preview_measure_action(root, history.history_version, rows[0].operation.identity)
+
+    assert past.record is None
+    assert not past.transforms
+    assert "were not recorded" in past.limitation
+    assert past.objects.face("left").name == "Boundary"

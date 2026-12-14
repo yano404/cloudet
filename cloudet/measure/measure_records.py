@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.plane import Plane
+from cloudet.data.survey.paths import result_path
 from cloudet.data.files import capture_reads, project_reader, track_publications
 from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
@@ -20,7 +21,7 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
-from cloudet.measure.survey_solution import SurveySolution, identify_adjustment, resolve_survey_solution, result_path
+from cloudet.measure.survey_solution import SurveySolution, identify_adjustment, resolve_survey_solution
 
 
 @dataclass(frozen=True)

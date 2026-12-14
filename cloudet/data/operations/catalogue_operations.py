@@ -59,14 +59,10 @@ def catalogue_seed_document(history):
     return None
 
 
-def _catalogue_operation(kind, before, after, *, settings=None, workspace=None, adjustment=None):
+def _catalogue_operation(kind, before, after, context=None):
     changes = catalogue_changes(before, after)
-    if settings is not None:
-        changes["settings"] = settings
-    if workspace is not None:
-        changes["workspace"] = workspace
-    if adjustment is not None:
-        changes["adjustment"] = adjustment
+    if context:
+        changes.update(context)
     targets, names = [], []
     for section, singular in (("objects", "object"), ("faces", "face")):
         rows = changes[section]
@@ -82,7 +78,7 @@ def _catalogue_operation(kind, before, after, *, settings=None, workspace=None, 
     return record_operation(kind, targets=targets, values=changes, creates=names)
 
 
-def prepare_catalogue_operation(history, before, after, action, *, adjustment=None):
+def prepare_catalogue_operation(history, before, after, action, *, versions):
     """Capture the operator's change and derive its saveable catalogue."""
     previous = () if history is None else history.operations
     carried = replay_catalogue_operations(OperationHistory(previous))
@@ -92,11 +88,16 @@ def prepare_catalogue_operation(history, before, after, action, *, adjustment=No
     elif json_digest(carried.state) != json_digest(before):
         # Edits from a workspace that has not joined the log are an updated input.
         operations = (_catalogue_operation(_CATALOGUE_INPUT, carried.state, before),)
-    label = action.name if isinstance(action, CatalogueAction) else action
-    settings = action.settings if isinstance(action, CatalogueAction) else None
-    workspace = action.workspace if isinstance(action, CatalogueAction) else None
-    operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, settings=settings, workspace=workspace,
-                                     adjustment=adjustment)
+    context = dict(versions)
+    if isinstance(action, CatalogueAction):
+        label = action.name
+        if action.settings is not None:
+            context["settings"] = action.settings
+        if action.workspace is not None:
+            context["workspace"] = action.workspace
+    else:
+        label = action
+    operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, context)
     operations = (*operations, operation)
     replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)))
     if json_digest(replayed.state) != json_digest(after):

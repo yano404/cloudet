@@ -3,13 +3,12 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloudet.data.survey.paths import SURVEY_RESULTS
+from cloudet.data.survey.paths import RESULT_ID, SURVEY_RESULTS
 from cloudet.data.files import project_reader
 from cloudet.data.osfiles import glob_files
 from cloudet.data.solutions import load_solutions
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE
 from cloudet.measure.assembly_rows import assembly_rows
-from cloudet.measure.survey_solution import RESULT_ID
 from cloudet.measure.measure_records import (
     incompatible_assemblies, read_recorded_survey, same_photogrammetry_frame,
 )

@@ -19,13 +19,12 @@ from cloudet.data.operations.operation_updates import publish_operations, record
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
-from cloudet.data.survey.paths import SURVEY_RECIPE
+from cloudet.data.survey.paths import result_path, SURVEY_RECIPE
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_files import require_recipe_projection, store_recipe_projection
 from cloudet.measure.recipe_operations import replay_recipe
 from cloudet.measure.survey_reads import RecipeLocation
-from cloudet.measure.survey_solution import result_path
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.measure.timeline import is_find_action, is_measure_action, timeline_find_key
 
