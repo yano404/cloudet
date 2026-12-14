@@ -20,7 +20,7 @@ from cloudet.data.settings import load_settings
 from cloudet.core.block_plane_fit import FaceChart, MIN_RELIABLE_BLOCKS, fit_block_plane
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.face_inputs import measured_faces
-from cloudet.measure.face_source_points import points_digest, read_source_points
+from cloudet.measure.face_source_points import load_fit_points, points_digest
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.measure.measure_photo import fit_photo_plane, photo_source, survey_photo_inputs
 from cloudet.measure.survey_reads import SurveyReadSet
@@ -62,44 +62,41 @@ class _SurveyInputs:
     records: dict
 
 
-def _scan_plane(inputs, source, label):
-    if source.kind == "pick" and source.region is None:
-        raise InvalidMeasurement("Pick has no vertex indices. Pick the face again.")
-    pose = inputs.pose
-    transform = pose.transforms.get(source.scan)
-    if transform is None or pose.status(source.scan) is PoseStatus.ABSENT:
-        raise InvalidMeasurement("scan has no usable solved pose and covariance. Adjust again.")
-    local = read_source_points(inputs.root, source, inputs.clouds, inputs.records)
-    # The points themselves belong to immutable scan inputs. Record the numerical
-    # rows actually used without reopening and hashing the source PLY.
-    return fit_block_plane(transform_rows(transform, local)), {"source": label, "sha256_points": points_digest(local)}
-
-
-def _scan_source(label, scan, fitted, chart, inputs):
+def _scan_source(sample, fitted, chart, inputs):
     local = fitted.chart
     pose = inputs.pose
     value, fit_map, by_center, by_normal = chart.project_chart(local)
     fit = None if fitted.covariance is None else fit_map @ fitted.covariance @ fit_map.T
     jacobian = np.zeros((3, inputs.shared.size))
-    column = inputs.shared.scan_columns.get(scan)
+    column = inputs.shared.scan_columns.get(sample.source_scan)
     if column is not None:
         jacobian[:, column:column + 6] = (by_center @ twist_jacobian_point(local.origin, pose.origin) +
                                          by_normal @ np.column_stack((-skew(local.normal), np.zeros((3, 3)))))
-    return FaceSourceEstimate(label, scan, value, jacobian, fit, np.zeros((3, 3)), fitted.blocks,
-                              outline=fitted.outline)
+    members = sample.identities if len(sample.sources) > 1 else ()
+    return FaceSourceEstimate(sample.fit_label, sample.source_scan, value, jacobian, fit, np.zeros((3, 3)), fitted.blocks,
+                              outline=fitted.outline, members=members)
 
 
 def _face_measurement(face, inputs, point_samples, owner):
     warnings, fitted_sources = [], []
+    pose = inputs.pose
+    placed = []
     for source in face.sources:
-        label = source.label()
+        if pose.transforms.get(source.scan) is None or pose.status(source.scan) is PoseStatus.ABSENT:
+            warnings.append(f"{source.label()}: scan has no usable solved pose and covariance. Adjust again.")
+        else:
+            placed.append(source)
+    samples = load_fit_points(inputs.root, placed, inputs.clouds, inputs.records,
+                              lambda source, error: warnings.append(f"{source.label()}: {error}"))
+    for sample in samples:
+        label = sample.fit_label
         try:
-            fitted, record = _scan_plane(inputs, source, label)
-        except (OSError, CalculationRefused) as error:
+            fitted = fit_block_plane(transform_rows(pose.transforms[sample.source_scan], sample.points))
+        except CalculationRefused as error:
             warnings.append(f"{label}: {error}")
             continue
-        point_samples.append({"face": face.id, **record})
-        fitted_sources.append((label, source.scan, fitted))
+        point_samples.append({"face": face.id, "source": label, "sha256_points": points_digest(sample.points)})
+        fitted_sources.append((sample, fitted))
         if fitted.blocks < MIN_RELIABLE_BLOCKS:
             warnings.append(f"{label}: few blocks ({fitted.blocks})")
         if fitted.covariance is None:
@@ -116,15 +113,15 @@ def _face_measurement(face, inputs, point_samples, owner):
     elif face.photo:
         warnings.append("Photogrammetry is unavailable in this solution's frame.")
 
-    centers = [fit.chart.origin for _, _, fit in fitted_sources]
+    centers = [fit.chart.origin for _, fit in fitted_sources]
     if photo is not None:
         centers.append(photo.center)
     if not centers:
         return combine_face(face, None, [], warnings or ["No assigned face source."], inputs.shared)
-    normal = fitted_sources[0][2].chart.normal if fitted_sources else photo.normal
+    normal = fitted_sources[0][1].chart.normal if fitted_sources else photo.normal
     chart = FaceChart.at(np.mean(centers, axis=0), normal)
     try:
-        sources = [_scan_source(label, scan, fit, chart, inputs) for label, scan, fit in fitted_sources]
+        sources = [_scan_source(sample, fit, chart, inputs) for sample, fit in fitted_sources]
         if photo is not None:
             sources.append(photo_source(photo, chart, inputs.shared))
     except CalculationRefused as error:

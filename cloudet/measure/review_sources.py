@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from cloudet.data.object_faces import SourceIdentity
 from cloudet.measure.source_comparison import Investigation, PhotoPointComparison, SourceComparison
 
 
@@ -12,6 +13,7 @@ class ReviewSource:
     index: int
     scan: str | None
     comparison: SourceComparison
+    members: tuple[SourceIdentity, ...] = ()
 
     @property
     def investigation(self):
@@ -38,5 +40,7 @@ def review_sources(record, face_id):
             points=points,
         )
         scan = source.get("scan")
-        sources.append(ReviewSource(index, scan, row))
+        members = tuple(SourceIdentity(member["kind"], member["scan"], member.get("plane_id"))
+                        for member in source.get("fit_members", ()))
+        sources.append(ReviewSource(index, scan, row, members))
     return tuple(sources)

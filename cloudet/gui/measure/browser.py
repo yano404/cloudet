@@ -199,8 +199,12 @@ class MeasureBrowser(QTabWidget):
             fitted = record.face(face.id) if record is not None and record.is_current else None
             comparisons = review_sources(record, face.id)
             labels = defaultdict(deque)
+            combined = {}
             for source in comparisons:
-                labels[source.comparison.label].append(source)
+                if source.members:
+                    combined.update(dict.fromkeys(source.members, source))
+                else:
+                    labels[source.comparison.label].append(source)
             warnings = "\n".join(fitted.warnings) if fitted else ""
             disagrees = any(source.comparison.disagrees for source in comparisons)
             sources = face_sources_text(face)
@@ -209,17 +213,20 @@ class MeasureBrowser(QTabWidget):
                 len({source.scan for source in face.sources}),
             ))
             for source in face.sources:
-                key = FaceInputKey(face.id, SourceIdentity.attached(source))
-                note = self._source_note(source.label(), labels, fitted, warnings,
+                identity = SourceIdentity.attached(source)
+                key = FaceInputKey(face.id, identity)
+                matches = labels[source.label()]
+                comparison = combined.get(identity) or (matches.popleft() if matches else None)
+                note = self._source_note(comparison, fitted, warnings,
                                          missing=source.kind == "pick" and source.point_count is None)
                 self.model.set_catalogue_note(key, note)
             if face.photo:
-                note = self._source_note("photogrammetry", labels, fitted, warnings)
+                matches = labels["photogrammetry"]
+                note = self._source_note(matches.popleft() if matches else None, fitted, warnings)
                 self.model.set_catalogue_note(FaceInputKey(face.id), note)
 
     @staticmethod
-    def _source_note(label, labels, fitted, warnings, *, missing=False):
-        review_source = labels[label].popleft() if labels[label] else None
+    def _source_note(review_source, fitted, warnings, *, missing=False):
         if review_source is not None and review_source.comparison.disagrees:
             text, tip = "⚠", source_finding(review_source)
         elif fitted is not None and review_source is None:

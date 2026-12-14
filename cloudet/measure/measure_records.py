@@ -95,6 +95,8 @@ def _face_record(face, owner, shared):
     record["sources"] = [
         {"label": source.label, "scan": source.scan, "parameters": source.value.tolist(), "blocks": source.blocks,
          "covariance": _as_covariances(covariance_parts_of_source(source, shared)),
+         **({"fit_members": [{"kind": member.kind, "scan": member.scan, "plane_id": member.plane_id}
+                              for member in source.members]} if source.members else {}),
          **({"outline_xyz_mm": source.outline.tolist()} if source.outline is not None else {})}
         for source in face.sources
     ]

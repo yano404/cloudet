@@ -8,6 +8,7 @@ import numpy as np
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.block_cache import prepare_source_blocks
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
+from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
@@ -15,6 +16,7 @@ from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetr
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.solutions import record_solution, save_solution
+from tests.support.project_records import save_plane
 
 
 def picked_project(root, *, with_photo=False):
@@ -60,6 +62,19 @@ def opposing_faces_project(root):
                   sources=[Source("pick", "scan", region=np.arange(len(xyz)) + index * len(xyz))])
              for index, (identity, label, direction) in enumerate((("left", "Left", "L"), ("right", "Right", "R")))]
     save_objects(root, Objects(objects=[Obj("housing", "Housing", faces=faces)]))
+
+
+def attach_coincident_mark(root):
+    """Assign a Mark plane covering exactly the original Pick's vertices."""
+    objects = load_objects(root)
+    face = objects.face("front")
+    source = face.sources[0]
+    indices = source.region
+    points = read_ply_xyz(root / "sample.ply")
+    fit = {"plane": {"normal": [0., 0., 1.], "d": 0., "inlier_source": indices}}
+    save_plane(scan_dir(root, source.scan), 1, "Same region", points[indices], indices, None, None, fit_summary=fit)
+    face.sources.append(Source("mark", source.scan, 1))
+    save_objects(root, objects)
 
 
 def fixed_adjustment(root, identity, *, name="", height=0., translations=None):

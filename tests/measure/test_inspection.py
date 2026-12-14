@@ -1,5 +1,8 @@
 """Inspection flags use saved differences and manual choices use original vertices."""
 
+from functools import partial
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -7,21 +10,26 @@ from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.face_decisions import FaceDecisions, FaceExclusion
 from cloudet.data.files import capture_reads
 from cloudet.data.layout import scan_dir
-from cloudet.data.object_faces import Source
+from cloudet.data.object_faces import Source, SourceIdentity
 from cloudet.data.object_storage import load_objects, objects_version, save_objects
 from cloudet.data.rules import RuleValues
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_point_rows import rectangle_contains
-from cloudet.measure.face_residuals import FaceResiduals
-from cloudet.measure.face_source_points import source_vertex_numbers
+from cloudet.measure.face_residuals import FaceResiduals, read_face_samples
+from cloudet.measure.face_source_points import load_fit_points, source_vertex_numbers
 from cloudet.measure.inspection import InspectionIssue, IssueKind, group_scan_issues, inspect_faces, residual_patches, scan_issues
 from cloudet.measure.inspection_edits import accept_face, change_inspection, exclude_mark, exclude_scan, fit_in_region, separate_face
 from cloudet.measure.inspection_edits import InspectionChange, restore_inspection_choice
+from cloudet.measure.inspection_planes import split_opening
+from cloudet.measure import measure_survey as measurement
+from cloudet.measure.measure_survey import measure_survey
+from cloudet.measure.review_projection import read_face_plots
+from cloudet.measure.review_sources import review_sources
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey
 from cloudet.measure.survey_solution import SurveySolution
 from cloudet.measure.survey_workflow import run_survey
 from tests.support.project_records import save_plane
-from tests.support.survey_testbed import fixed_adjustment, picked_project
+from tests.support.survey_testbed import attach_coincident_mark, fixed_adjustment, picked_project
 
 
 @pytest.mark.parametrize("difference,p,flagged", [(0.12, .01, True), (0.10, .01, False), (0.2, .05, False)])
@@ -65,6 +73,74 @@ def fitted_project(tmp_path):
     picked_project(tmp_path)
     run_survey(tmp_path)
     return tmp_path
+
+
+def test_same_vertices_enter_the_fit_once(fitted_project):
+    project = fitted_project
+    old = measure_survey(project).faces[0]
+    attach_coincident_mark(project)
+    fitted = measure_survey(project).faces[0]
+    assert len(fitted.sources) == 1
+    np.testing.assert_allclose(fitted.covariance["combined"], old.covariance["combined"], atol=1e-12)
+
+
+def test_shared_fit_keeps_both_identities(fitted_project):
+    project = fitted_project
+    attach_coincident_mark(project)
+    run_survey(project)
+
+    fit, = review_sources(load_active_survey(project), "front")
+    assert set(fit.members) == {SourceIdentity("mark", "scan", 1), SourceIdentity("pick", "scan")}
+
+
+def test_review_projects_a_shared_fit_once(fitted_project):
+    project = fitted_project
+    attach_coincident_mark(project)
+    run_survey(project)
+
+    review = read_face_plots(project, load_active_survey(project), "front").review
+    choice, = review.choices.values()
+    assert all(review.key_for(member) == choice.key for member in choice.identities)
+
+
+def test_inspect_compares_a_shared_fit(fitted_project):
+    project = fitted_project
+    attach_coincident_mark(project)
+    run_survey(project)
+
+    samples = read_face_samples(project, load_active_survey(project), "front")
+    patch = SimpleNamespace(contains=lambda uv: uv[:, 0] > 0)
+    opening = split_opening(patch, samples, samples.fitted.selection_frame)
+    assert opening is not None and np.isfinite(opening.distance_mm)
+
+
+def test_earlier_fits_keep_their_points(fitted_project, monkeypatch):
+    project = fitted_project
+    attach_coincident_mark(project)
+    monkeypatch.setattr(measurement, "load_fit_points", partial(load_fit_points, combine=False))
+    run_survey(project)
+
+    samples = read_face_samples(project, load_active_survey(project), "front")
+    assert sorted(map(len, samples.scans.values())) == [2500, 2500]
+
+
+def test_partial_overlap_ignores_link_order(fitted_project):
+    project = fitted_project
+    objects = load_objects(project)
+    face = objects.face("front")
+    points = read_ply_xyz(project / "sample.ply")
+    for identity, indices in enumerate((np.arange(len(points) - 3), np.arange(len(points))), 1):
+        fit = {"plane": {"normal": [0., 0., 1.], "d": 0., "inlier_source": indices}}
+        save_plane(scan_dir(project, "scan"), identity, str(identity), points[indices], indices, None, None, fit_summary=fit)
+    face.sources = [Source("mark", "scan", 1), Source("mark", "scan", 2)]
+    save_objects(project, objects)
+    forward = measure_survey(project).faces[0]
+    face.sources.reverse()
+    save_objects(project, objects)
+    reverse = measure_survey(project).faces[0]
+    np.testing.assert_allclose(forward.value, reverse.value)
+    np.testing.assert_allclose(forward.covariance["combined"], reverse.covariance["combined"])
+    assert len(forward.sources) == 1 and "Mark plane p1" in forward.sources[0].label and "Mark plane p2" in forward.sources[0].label
 
 
 def test_rectangle_scope_keeps_vertex_ids(fitted_project):
@@ -160,7 +236,7 @@ def test_move_keeps_scan_measurements(fitted_project):
 
 def test_pick_adds_vertices_after_split(fitted_project):
     """Pick after a split adds vertices to the fit."""
-    from cloudet.data.object_faces import Source
+    from cloudet.data.object_faces import Source, SourceIdentity
     from cloudet.data.object_storage import save_objects
     from cloudet.data.object_source_edits import append_scan_source
 
@@ -233,7 +309,7 @@ def test_split_keeps_outside_scope(fitted_project):
 
 def test_undo_scope_keeps_later_exclusions():
     """Undoing a scope leaves exclusions added by a later split."""
-    from cloudet.data.object_faces import Source
+    from cloudet.data.object_faces import Source, SourceIdentity
 
     scoped = FaceDecisions(scope=(Source("pick", "scan", region=np.arange(4)),))
     removed = Source("pick", "scan", region=np.arange(2))

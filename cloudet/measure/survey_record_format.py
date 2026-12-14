@@ -143,6 +143,24 @@ def _faces(body):
                 _covariance(source.get("covariance"), f"{source_location}.covariance")
                 if "outline_xyz_mm" in source:
                     _matrix(source["outline_xyz_mm"], 4, 3, f"{source_location}.outline_xyz_mm")
+                if "fit_members" in source:
+                    _fit_members(source, f"{source_location}.fit_members")
+
+
+def _fit_members(source, location):
+    rows = _sequence(source["fit_members"], location)
+    scan = source.get("scan")
+    identities = set()
+    for value in rows:
+        member = _mapping(value, location)
+        kind, plane = member.get("kind"), member.get("plane_id")
+        if kind not in ("mark", "pick") or scan is None or member.get("scan") != scan:
+            raise ValueError(f"{location}: expected Mark or Pick sources from the fit's scan")
+        if (kind == "mark" and (type(plane) is not int or plane < 0)) or (kind == "pick" and plane is not None):
+            raise ValueError(f"{location}: invalid Plane ID for a {kind} source")
+        identities.add((kind, plane))
+    if len(rows) < 2 or len(identities) != len(rows):
+        raise ValueError(f"{location}: expected two or more distinct sources")
 
 
 def _assembly(body):

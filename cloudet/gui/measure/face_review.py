@@ -19,7 +19,7 @@ class FaceReview(QWidget):
         super().__init__(window)
         self.window = window
         self.actions = actions
-        self._selection = None
+        self._selection = ()
         self._face = None
         self._projection = None
         self.view = None
@@ -42,16 +42,16 @@ class FaceReview(QWidget):
             self.clear()
             return
         if self._face != identity:
-            self._selection = None
+            self._selection = ()
         self._face = identity
         self._projection = projection
         if self.view is None:
             self._mount()
         self.heading.setText(title)
         self.heading.hide()
-        key = projection.key_for(self._selection)
+        key = projection.key_for(*self._selection)
         if key is None:
-            self._selection = None
+            self._selection = ()
         self.view.show(projection.surface, focus=key)
         self.selection_changed.emit(*self.highlighted())
 
@@ -80,7 +80,7 @@ class FaceReview(QWidget):
     def choose(self, key):
         """Publish the selected row's source or photo point to the main view."""
         selected = self._projection.choices.get(key) if self._projection is not None else None
-        self._selection = selected.identity if selected is not None else None
+        self._selection = selected.identities if selected is not None else ()
         self.selection_changed.emit(*self.highlighted())
 
     def focus_scan(self, scan):
@@ -95,7 +95,7 @@ class FaceReview(QWidget):
     def highlighted(self):
         """Return the source and optional photogrammetry point selected in Review."""
         projection = self._projection
-        selected = projection.choices.get(projection.key_for(self._selection)) if projection is not None else None
+        selected = projection.choices.get(projection.key_for(*self._selection)) if projection is not None else None
         return (None, None) if selected is None else (selected.source, selected.point)
 
     def _colour(self, key):

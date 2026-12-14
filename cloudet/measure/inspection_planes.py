@@ -12,7 +12,7 @@ def split_opening(patch, samples, frame):
     """Compare a patch and its surroundings using adequate support from each scan."""
     by_scan = defaultdict(list)
     for index, points in samples.scans.items():
-        by_scan[samples.source_keys[index].scan].append(points)
+        by_scan[samples.source_keys[index][0].scan].append(points)
     in_patch, outside = [], []
     for sources in by_scan.values():
         points = np.unique(np.concatenate(sources), axis=0) if len(sources) > 1 else sources[0]

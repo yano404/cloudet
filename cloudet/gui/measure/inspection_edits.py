@@ -41,12 +41,22 @@ class InspectionEdits:
         """Build the legend's context menu for its actual source."""
         actions = []
         if target is not None and not self.window.files.read_only:
-            actions.append(("Exclude from this face", self.view.guard(partial(self.exclude_source, target, selection))))
+            for identity in selection.identities:
+                label = "Exclude from this face" if len(selection.identities) == 1 else self._exclude_label(target, identity)
+                actions.append((label, self.view.guard(partial(self.exclude_source, target, selection, identity))))
         if selection.source is not None and selection.source.scan is not None:
             actions.append(("Open in Register", self.view.guard(partial(self.page.open_scan_review, selection.source.scan))))
         return actions
 
-    def exclude_source(self, target, selection):
+    def _exclude_label(self, target, identity):
+        if identity.mark_key is None:
+            return f"Exclude scan {identity.scan} from this face"
+        face = self.page.objects.face(target.face)
+        index = None if face is None else identity.index_in(face.sources)
+        name = face.sources[index].label() if index is not None else f"{identity.scan}: Mark plane p{identity.plane_id}"
+        return f"Exclude {name} from this face"
+
+    def exclude_source(self, target, selection, identity):
         """Exclude the pointed scan contribution or one photo point."""
         target = self.view.require_target(target)
         if selection.point is not None:
@@ -55,7 +65,7 @@ class InspectionEdits:
         if source is not None and source.scan is not None:
             value = source.comparison
             reason = FaceExclusion("Excluded in Review", value.difference_mm, value.position_p)
-            mark = selection.identity.mark_key
+            mark = identity.mark_key
             if mark is not None:
                 return self._run(exclude_mark, (mark,), "Mark plane excluded.", target=target)
             return self._run(exclude_scan, (source.scan, reason), "Scan excluded from this face.", target=target)

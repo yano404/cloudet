@@ -6,6 +6,7 @@ import numpy as np
 from scipy.linalg import block_diag
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_RADIAN
+from cloudet.data.object_faces import SourceIdentity
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import FaceChart
 
@@ -68,6 +69,7 @@ class FaceSourceEstimate:
     blocks: int | None = None
     point_review: object = None
     outline: np.ndarray | None = None
+    members: tuple[SourceIdentity, ...] = ()
 
 
 @dataclass(frozen=True)

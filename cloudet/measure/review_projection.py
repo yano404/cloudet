@@ -19,13 +19,13 @@ class ReviewSourceSelection:
     """An item in the legend and the scan or photo point selected by it."""
 
     key: str
-    identity: SourceIdentity
+    identities: tuple[SourceIdentity, ...]
     source: ReviewSource | None = None
 
     @property
     def point(self):
         """Return the photo point when this row represents one observation."""
-        return self.identity.photo
+        return self.identities[0].photo
 
 
 @dataclass(frozen=True)
@@ -35,9 +35,10 @@ class ReviewProjection:
     surface: SurfaceReview
     choices: dict[str, ReviewSourceSelection]
 
-    def key_for(self, identity):
+    def key_for(self, *identities):
         """Find the present legend row for a previously selected input."""
-        return next((choice.key for choice in self.choices.values() if choice.identity == identity), None)
+        return next((choice.key for choice in self.choices.values()
+                     if any(identity in choice.identities for identity in identities)), None)
 
 
 @dataclass(frozen=True)
@@ -68,10 +69,10 @@ def _words(difference, sigma, probability):
     return " · ".join(parts)
 
 
-def _scan_entry(row, surface, fitted, identity):
+def _scan_entry(row, surface, fitted, identities):
     key = f"source {row.index}"
     title = row.scan
-    choice = ReviewSourceSelection(key, identity, row)
+    choice = ReviewSourceSelection(key, identities, row)
     values = row.comparison
     heights = fitted.plane.signed_distances(surface.xyz)
     words = _words(values.difference_mm, values.sigma_mm, values.position_p)
@@ -89,7 +90,7 @@ def _photo_entries(row, residuals):
             continue
         key = f"photogrammetry {point.name}"
         description = _words(point.difference_mm, point.sigma_mm, point.p)
-        choice = ReviewSourceSelection(key, SourceIdentity.photo_point(point.name), row)
+        choice = ReviewSourceSelection(key, (SourceIdentity.photo_point(point.name),), row)
         entry = ReviewLegendEntry(key, description, "Photo point with the sticker thickness accounted for.",
                             point.disagrees, label=point.name)
         yield choice, entry, np.column_stack((observed.uv, [point.difference_mm]))
@@ -108,7 +109,7 @@ def _items(record, identity, fitted, residuals):
         if name in tested:
             continue
         key = f"photogrammetry {name}"
-        yield (ReviewSourceSelection(key, SourceIdentity.photo_point(name)),
+        yield (ReviewSourceSelection(key, (SourceIdentity.photo_point(name),)),
                ReviewLegendEntry(key, "no test", "Assigned photo point", label=name),
                np.column_stack((points.uv, fitted.plane.signed_distances(points.xyz))))
 

@@ -14,7 +14,7 @@ from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.core.block_plane_fit import BLOCK_WIDTH_MM, SURFACE_CELL_MM
 from cloudet.measure.face_inputs import measured_faces
-from cloudet.measure.face_source_points import points_digest, read_source_points
+from cloudet.measure.face_source_points import load_fit_points, points_digest
 from cloudet.measure.measure_records import RecordedFace
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.review_sources import review_sources
@@ -47,7 +47,7 @@ class FaceResiduals:
     photo_points: dict[str, ReviewPoints]
     has_scan_residuals: bool
     point_residuals_mm: np.ndarray
-    source_keys: dict[int, SourceIdentity] = field(default_factory=dict)
+    source_keys: dict[int, tuple[SourceIdentity, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,7 @@ class FaceSamples:
     fitted: RecordedFace
     scans: dict[int, np.ndarray]
     photos: dict[str, np.ndarray]
-    source_keys: dict[int, SourceIdentity]
+    source_keys: dict[int, tuple[SourceIdentity, ...]]
 
     def residual_field(self):
         """Bin signed distances in the same local coordinates as the saved fit."""
@@ -90,7 +90,8 @@ def _source_requests(record, face_id, comparisons):
         raise InvalidMeasurement("The face's saved sources are unavailable.")
     wanted = defaultdict(lambda: defaultdict(deque))
     for source, sample in zip(scan_sources, samples):
-        wanted[source.scan, sample["source"]][sample["sha256_points"]].append(source.index)
+        key = frozenset(source.members) if source.members else sample["source"]
+        wanted[source.scan, key][sample["sha256_points"]].append(source.index)
     return wanted
 
 
@@ -101,16 +102,17 @@ def _scan_points(project, face, snapshot, wanted, reads):
     clouds = {scan.id: resolve_cloud_path(project, scan) for scan in scans.enabled()}
     transforms = snapshot.pose.transforms
     points, keys = {}, {}
-    for source in face.sources:
-        digests = wanted.get((source.scan, source.label()))
-        if not digests or source.scan not in transforms:
-            continue
-        local = read_source_points(project, source, clouds, reads)
-        matches = digests.get(points_digest(local))
+    sources = [source for source in face.sources if source.scan in transforms]
+    combined = any(isinstance(key, frozenset) for _, key in wanted)
+    for sample in load_fit_points(project, sources, clouds, reads, lambda _source, _error: None, combine=combined):
+        identities = sample.identities
+        key = frozenset(identities) if len(identities) > 1 else sample.fit_label
+        digests = wanted.get((sample.source_scan, key), {})
+        matches = digests.get(points_digest(sample.points))
         if matches:
             index = matches.popleft()
-            points[index] = transform_rows(transforms[source.scan], local)
-            keys[index] = SourceIdentity.attached(source)
+            points[index] = transform_rows(transforms[sample.source_scan], sample.points)
+            keys[index] = identities
     if any(indices for digests in wanted.values() for indices in digests.values()):
         raise InvalidMeasurement("The face's points changed. Measure the face again.")
     return points, keys

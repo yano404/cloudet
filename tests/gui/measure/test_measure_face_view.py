@@ -9,14 +9,15 @@ from PySide6.QtCore import QPoint, Qt
 
 from tests.support.window_actions import choose_measure_stage
 from cloudet.cli import main
+from cloudet.data.object_faces import SourceIdentity
 from cloudet.data.object_storage import load_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import face_details
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.surfaces.catalogue_edits import edit_objects
-from cloudet.gui.project_selection import FaceKey
-from tests.support.survey_testbed import fixed_adjustment, picked_project
+from cloudet.gui.project_selection import FaceInputKey, FaceKey
+from tests.support.survey_testbed import attach_coincident_mark, fixed_adjustment, picked_project
 from cloudet.gui.measure.stages import MeasureStage
 from tests.support.register_testbed import open_window
 
@@ -28,7 +29,10 @@ pytestmark = pytest.mark.rendering
 def fitted(tmp_path, qtbot, capsys, request):
     root = tmp_path / "survey"
     root.mkdir()
-    picked_project(root, with_photo=getattr(request, "param", False))
+    variant = getattr(request, "param", "scan")
+    picked_project(root, with_photo=variant == "photo")
+    if variant == "overlapping sources":
+        attach_coincident_mark(root)
     assert main(["measure", "faces", str(root)]) == 0
     report = capsys.readouterr().out
     with open_window(qtbot, root) as window:
@@ -47,6 +51,29 @@ def test_card_shows_the_cli_uncertainty(fitted):
     labels = window.measure_page.faces.card.values["combined"]
 
     assert tuple(label.text() for label in labels) == expected
+
+
+@pytest.mark.parametrize("fitted", ["overlapping sources"], indirect=True)
+def test_shared_fit_marks_both_sources(fitted):
+    window, _, _ = fitted
+    page = window.measure_page
+    for member in (SourceIdentity("mark", "scan", 1), SourceIdentity("pick", "scan")):
+        index = page.browser.catalogue_index(FaceInputKey("front", member))
+        assert index.isValid()
+        assert index.siblingAtColumn(1).data(Qt.DisplayRole) == ""
+
+
+@pytest.mark.parametrize("fitted", ["overlapping sources"], indirect=True)
+def test_can_exclude_one_member_of_a_fit(fitted, qtbot):
+    window, project, _ = fitted
+    page = window.measure_page
+    review = show_review(page.faces, qtbot)
+    dict(review.commands("source 0"))["Exclude scan: Mark plane p1 from this face"]()
+    qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
+
+    decisions = load_objects(project).face("front").decisions
+    assert decisions.excluded_marks == (("scan", 1),)
+    assert not decisions.excluded_scans
 
 
 def test_card_shows_tilt_in_microradians(fitted):
@@ -323,7 +350,7 @@ def test_review_opens_positions(fitted, qtbot):
     assert window.register_panes.scans_tab.tree.currentIndex().data(Qt.UserRole) == ("scan", "scan")
 
 
-@pytest.mark.parametrize("fitted", [True], indirect=True)
+@pytest.mark.parametrize("fitted", ["photo"], indirect=True)
 def test_photo_exclusion_keeps_assignment(fitted, qtbot):
     """Excluding a photo point preserves its assignment."""
     window, root, _ = fitted
@@ -338,7 +365,7 @@ def test_photo_exclusion_keeps_assignment(fitted, qtbot):
     assert (face.photo, face.excluded_photo) == (assigned, (point,))
 
 
-@pytest.mark.parametrize("fitted", [True], indirect=True)
+@pytest.mark.parametrize("fitted", ["photo"], indirect=True)
 def test_review_shows_saved_photo_test(fitted, qtbot):
     """Review shows the saved photo point test."""
     window, root, _ = fitted
