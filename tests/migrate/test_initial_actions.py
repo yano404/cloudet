@@ -79,10 +79,13 @@ def test_seed_replays_existing_build(fitted):
     assert (seed.kind, edit.kind) == (PROJECT_SEED, "measure.recipe.edit")
 
 
-def _save_named_recipe(fitted, names=None):
+def _save_named_recipe(fitted, names=None, *, independent=False):
     root, measured, faces = fitted
     recipe = add_operation(recipe_from_result(measured), action="offset", name="Clearance",
                            choices={"plane": faces["right"]}, values={"distance_mm": 9.0})
+    if independent:
+        recipe = add_operation(recipe, action="offset", name="Left limit",
+                               choices={"plane": faces["left"]}, values={"distance_mm": 4.5})
     catalogue = load_objects(root)
     for binding in recipe["faces"].values():
         face = catalogue.face(binding.pop("face_id"))
@@ -127,7 +130,8 @@ def test_unresolved_recipe_does_not_rebind(fitted):
 
 
 @pytest.mark.parametrize("moved", [False, True])
-def test_reused_name_does_not_rebind_recipe(fitted, moved):
+@pytest.mark.parametrize("remeasured", [False, True])
+def test_reused_name_does_not_rebind_recipe(fitted, moved, remeasured):
     root, _, _ = fitted
     if moved:
         catalogue = load_objects(root)
@@ -143,12 +147,28 @@ def test_reused_name_does_not_rebind_recipe(fitted, moved):
         catalogue.move_face("other-right", "housing")
     save_objects(root, catalogue)
     if not moved:
-        edit_objects(root, "new face", "housing", "Right")
+        catalogue = edit_objects(root, "new face", "housing", "Right")
+        replacement = next(face for _, face in catalogue.faces() if face.name == "Right")
+        replacement.sources = list(catalogue.face("left").sources)
+        save_objects(root, catalogue)
+    if remeasured:
+        assert "Clearance" in run_survey(root).assembly.planes
     edit_objects(root, "rename face", "left", "Boundary", authored="measure")
 
     assembly = run_survey(root).assembly
     assert "Clearance" not in assembly.planes
-    assert any("Housing › Right is no longer available" in warning for warning in assembly.warnings)
+    assert any("Housing › Right" in warning for warning in assembly.warnings)
+
+
+def test_unresolved_face_keeps_other_steps(fitted):
+    root, _, _ = fitted
+    _save_named_recipe(fitted, {"right": "Missing"}, independent=True)
+    edit_objects(root, "rename face", "right", "Boundary", authored="measure")
+
+    assembly = run_survey(root).assembly
+
+    assert "Left limit" in assembly.planes
+    assert "Clearance" not in assembly.planes
 
 
 @pytest.mark.parametrize("dry_run", [False, True], ids=["execute", "preview"])

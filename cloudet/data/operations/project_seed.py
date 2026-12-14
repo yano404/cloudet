@@ -69,9 +69,9 @@ def _project_seed(root, measured_recipe):
     adjustment = active_adjustment_id(root, load_registration(root))
     measurement = read_saved_measurement(root, adjustment)
     survey_inputs = tuple(entry for entry in (measurement or {}).get("inputs", ()) if "scan_input_version" in entry)
-    recipe, recipe_bindings, recipe_problem = (
+    recipe, recipe_bindings, recipe_problems = (
         saved_recipe_for_seed(root / SURVEY_RECIPE, catalogue, measurement)
-        if measured_recipe is None else (measured_recipe, {}, None)
+        if measured_recipe is None else (measured_recipe, {}, {})
     )
     values = {
         "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe,
@@ -80,8 +80,8 @@ def _project_seed(root, measured_recipe):
         "register": _register_baseline(root),
         "input_versions": input_versions(root, index_only=True, photo_objects=True),
     }
-    if recipe_problem is not None:
-        values["recipe_binding_problem"] = recipe_problem
+    if recipe_problems:
+        values["recipe_binding_problems"] = recipe_problems
     if recipe_bindings:
         values["recipe_face_ids"] = recipe_bindings
     return record_operation(PROJECT_SEED, values=values)

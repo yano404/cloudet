@@ -21,25 +21,38 @@ def catalogue_face_names(document):
 
 def bind_recipe_faces(recipe, named_faces):
     """Copy a recipe and resolve each name against exactly one catalogue face."""
+    bindings, problems = _name_bindings(recipe, named_faces)
+    if problems:
+        raise ValueError(next(iter(problems.values())))
     result = deepcopy(recipe)
-    if not isinstance(result.get("faces"), dict) or not result["faces"]:
+    for alias, identity in bindings.items():
+        result["faces"][alias]["face_id"] = identity
+    return result
+
+
+def _face_label(alias, spec):
+    return f"{spec.get('object') or 'Unassigned'} › {spec.get('face') or alias}"
+
+
+def _name_bindings(recipe, named_faces):
+    faces = recipe.get("faces")
+    if not isinstance(faces, dict) or not faces:
         raise ValueError("The recipe has no object faces.")
     scopes = {}
     for owner, face, identity in named_faces:
         scopes.setdefault((owner, face), set()).add(identity)
-    for alias, spec in result["faces"].items():
+    bindings, problems = {}, {}
+    for alias, spec in faces.items():
         if not isinstance(spec, dict):
-            raise ValueError(f"{alias}: choose an object and face name.")
-        if "face_id" in spec:
-            continue
-        owner, face = spec.get("object"), spec.get("face")
-        candidates = scopes.get((owner, face), ())
-        if len(candidates) != 1:
-            name = f"{owner or 'Unassigned'} › {face or alias}"
-            reason = "matches several faces" if candidates else "is not in this project"
-            raise ValueError(f"{name} {reason}.")
-        spec["face_id"] = next(iter(candidates))
-    return result
+            problems[alias] = f"{alias}: choose an object and face name."
+        elif "face_id" not in spec:
+            candidates = scopes.get((spec.get("object"), spec.get("face")), ())
+            if len(candidates) == 1:
+                bindings[alias] = next(iter(candidates))
+            else:
+                reason = "matches several faces" if candidates else "is not in this project"
+                problems[alias] = f"{_face_label(alias, spec)} {reason}."
+    return bindings, problems
 
 
 def saved_recipe_for_seed(path, catalogue, measurement):
@@ -47,7 +60,7 @@ def saved_recipe_for_seed(path, catalogue, measurement):
     try:
         contents = read_bytes(path)
     except FileNotFoundError:
-        return {"units": "mm", "faces": {}, "construct": [], "measures": []}, {}, None
+        return {"units": "mm", "faces": {}, "construct": [], "measures": []}, {}, {}
     envelope = export_record(path, FACE_RECIPE_EXPORT, contents)
     if envelope is not None:
         recipe = envelope["body"]
@@ -55,20 +68,43 @@ def saved_recipe_for_seed(path, catalogue, measurement):
         envelope = read_record(path, RECIPE, contents=contents)
         recipe = validate_payload(path, RECIPE, envelope["body"], units=envelope["units"], version=envelope["version"])
     if not recipe.get("faces"):
-        return recipe, {}, None
+        return recipe, {}, {}
+    recorded_at = _recipe_record_time(envelope).replace(microsecond=0)
+    edits = tuple(_edits_since(catalogue, recorded_at))
+    bindings, problems = _name_bindings(recipe, _face_names_when_saved(catalogue, edits, recorded_at))
     measured_ids = _measured_face_ids(contents, measurement)
-    bound = deepcopy(recipe)
-    for alias, face in bound["faces"].items():
-        if isinstance(face, dict) and alias in measured_ids:
-            face.setdefault("face_id", measured_ids[alias])
-    recorded_at = datetime.fromisoformat(envelope["created"].replace("Z", "+00:00")).replace(microsecond=0)
-    names = _face_names_when_saved(catalogue, recorded_at)
-    try:
-        bound = bind_recipe_faces(bound, names)
-    except ValueError as error:
-        return recipe, {}, str(error)
-    bindings = {alias: face["face_id"] for alias, face in bound["faces"].items() if "face_id" not in recipe["faces"][alias]}
-    return recipe, bindings, None
+    if measured_ids:
+        measured_at = _recipe_record_time(measurement)
+        previous_edits = tuple((edit, changed_at) for edit, changed_at in edits if changed_at <= measured_at)
+        for alias, identity in measured_ids.items():
+            spec = recipe["faces"].get(alias)
+            if not isinstance(spec, dict) or "face_id" in spec:
+                continue
+            if _reassigned_face(spec, identity, previous_edits, recorded_at):
+                bindings.pop(alias, None)
+                problems[alias] = f"The original face for {_face_label(alias, spec)} could not be verified."
+            else:
+                bindings[alias] = identity
+                problems.pop(alias, None)
+    return recipe, bindings, problems
+
+
+def _recipe_record_time(record):
+    return datetime.fromisoformat(record["created"].replace("Z", "+00:00"))
+
+
+def _reassigned_face(spec, identity, edits, recorded_at):
+    """Distinguish a saved measurement from a later run on a reused name."""
+    name = spec.get("face")
+    for edit, changed_at in edits:
+        operation, target = edit.get("op"), edit.get("target")
+        if operation == "delete face" and edit.get("before") == name and target != identity:
+            return True
+        if target != identity or changed_at <= recorded_at:
+            continue
+        if operation in ("add face", "move face") or (operation == "rename face" and edit.get("after") == name):
+            return True
+    return False
 
 
 def _measured_face_ids(contents, measurement):
@@ -96,9 +132,8 @@ def _edits_since(catalogue, recorded_at):
             continue
 
 
-def _face_names_when_saved(catalogue, recorded_at):
+def _face_names_when_saved(catalogue, edits, recorded_at):
     """Use the name before a recorded rename when it still identifies the same face."""
-    edits = tuple(_edits_since(catalogue, recorded_at))
     ownership_changed = {edit.get("target") for edit, _ in edits if edit.get("op") in ("move face", "add face")}
     renamed = {edit.get("target") for edit, _ in edits if edit.get("op") == "rename object"}
     removed = {edit.get("before") for edit, _ in edits if edit.get("op") == "delete face"}

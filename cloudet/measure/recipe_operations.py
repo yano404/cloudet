@@ -95,9 +95,10 @@ def _seed_recipe(operation, available_faces):
         raise OperationUnavailable(problem)
     recipe = operation.values["recipe"]
     bindings = operation.values.get("recipe_face_ids")
-    if bindings:
+    unresolved = operation.values.get("recipe_binding_problems", {})
+    if bindings or unresolved:
         recipe = deepcopy(recipe)
-        for alias, identity in bindings.items():
+        for alias, identity in (bindings or {}).items():
             recipe["faces"][alias]["face_id"] = identity
     elif recipe.get("faces") and operation.kind == PROJECT_SEED:
         try:
@@ -107,7 +108,7 @@ def _seed_recipe(operation, available_faces):
     else:
         recipe = deepcopy(recipe)
     faces = recipe.get("faces", {})
-    missing = [alias for alias, spec in faces.items() if spec["face_id"] not in available_faces]
+    missing = [alias for alias, spec in faces.items() if alias in unresolved or spec["face_id"] not in available_faces]
     for alias in missing:
         dependent = operation_dependents(recipe, alias)
         change_operation(recipe, alias, remove=dependent)
@@ -203,14 +204,21 @@ def unavailable_recipe_edits(history, replayed):
         yield f"{label}: not applied ({refused[operation.identity]})"
 
 
+    yield from _starting_recipe_notices(history, replayed)
+
+
+def _starting_recipe_notices(history, replayed):
     applied = {outcome.identity for outcome in replayed.outcomes if outcome.status is OperationStatus.APPLIED}
-    if not any(is_build_edit(action) and action.identity in applied for action in history.operations):
-        for seed in (action for action in history.operations if action.kind == PROJECT_SEED and action.identity in applied):
-            faces = seed.values["recipe"].get("faces", {})
-            for alias in sorted(seed.values.get("recipe_face_ids", {}).keys() - replayed.state.get("faces", {}).keys()):
-                face = faces[alias]
-                label = " › ".join(item for item in (face.get("object"), face.get("face") or alias) if item)
-                yield f"Saved recipe: {label} is no longer available."
+    if any(is_build_edit(action) and action.identity in applied for action in history.operations):
+        return
+    for seed in (action for action in history.operations if action.kind == PROJECT_SEED and action.identity in applied):
+        for reason in seed.values.get("recipe_binding_problems", {}).values():
+            yield f"Saved recipe: {reason}"
+        faces = seed.values["recipe"].get("faces", {})
+        for alias in sorted(seed.values.get("recipe_face_ids", {}).keys() - replayed.state.get("faces", {}).keys()):
+            face = faces[alias]
+            label = " › ".join(item for item in (face.get("object"), face.get("face") or alias) if item)
+            yield f"Saved recipe: {label} is no longer available."
 
 
 def _record_recipe_change(previous, before, proposed, source_name=None):
