@@ -1,12 +1,18 @@
 """Create survey geometry from explicit saved face choices."""
 
+from dataclasses import replace
+
 import pytest
+
+from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
+from cloudet.data.operations.operation_replay import OperationStatus
 
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from cloudet.measure.recipe_operations import replay_recipe
+from cloudet.measure.survey_workflow import SURVEY_RECIPE, run_survey, save_survey_recipe
 from tests.support.survey_testbed import opposing_faces_project
 
 
@@ -80,3 +86,33 @@ def test_dimensions_keep_entered_name(fitted):
     run_survey(root)
 
     assert load_active_survey(root).body["assembly"]["measurements"][-1]["label"] == "Panel width"
+
+
+def _save_offset(root, record, choice, label):
+    recipe = add_operation(recipe_from_result(record), action="offset", name=label,
+                           choices={"plane": choice}, values={"distance_mm": 4.5})
+    save_survey_recipe(root, record, recipe)
+
+
+def test_rebuilds_without_recipe_projection(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Clearance")
+    (root / SURVEY_RECIPE).unlink()
+
+    rebuilt = run_survey(root)
+
+    assert "Clearance" in rebuilt.assembly.planes
+
+
+def test_skips_edit_with_missing_operand(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Clearance")
+    saved = load_active_survey(root)
+    geometry = {choice.identity: choice for choice in available_geometry(saved, {})}
+    _save_offset(root, saved, geometry["Clearance"], "Allowance")
+    seed, clearance, allowance = read_operation_history(root).operations
+    history = OperationHistory((seed, replace(clearance, suppressed=True), allowance))
+
+    result = replay_recipe(history, {"left", "right"})
+
+    assert result.outcomes[-1].status is OperationStatus.UNAVAILABLE

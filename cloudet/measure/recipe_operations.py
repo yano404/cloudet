@@ -1,0 +1,138 @@
+"""Replay the saved Build edits against their bound faces and geometry."""
+
+from copy import deepcopy
+
+from cloudet.data.operations.operation_history import OperationHistory
+from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.measure.editable_recipe import recipe_from_result
+from cloudet.measure.frame import is_aligned_id
+from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.measure.ops import RECIPE_OPERAND_KEYS
+from cloudet.measure.recipe_checks import frame_ref_ids
+
+
+_SEED = "measure.recipe.seed"
+_EDIT = "measure.recipe.edit"
+_ROW_SECTIONS = ("construct", "measures")
+_SECTIONS = ("faces", "centre_sizes", "automatic_dimensions", *_ROW_SECTIONS)
+
+
+def _entries(recipe, section):
+    values = recipe.get(section) or {}
+    return {row["id"]: row for row in values} if section in _ROW_SECTIONS else values
+
+
+def _changes(before, after):
+    return {
+        "add": {key: value for key, value in after.items() if key not in before},
+        "remove": [key for key in before if key not in after],
+        "edit": {key: value for key, value in after.items() if key in before and value != before[key]},
+    }
+
+
+def _recipe_delta(before, after):
+    fields = _changes({key: value for key, value in before.items() if key not in _SECTIONS},
+                      {key: value for key, value in after.items() if key not in _SECTIONS})
+    sections = {}
+    for section in _SECTIONS:
+        original, edited = _entries(before, section), _entries(after, section)
+        change = _changes(original, edited)
+        appended = [key for key in original if key in edited] + list(change["add"])
+        if appended != list(edited):
+            change["order"] = list(edited)
+        if (section in before) != (section in after):
+            change["present"] = section in after
+        if section in after and after[section] is None:
+            change["empty"] = True
+        if any(change.values()) or "present" in change:
+            sections[section] = change
+    return {"fields": fields, "sections": sections}
+
+
+def _apply_entries(original, change):
+    targets = {*change["remove"], *change["edit"]}
+    missing = targets - original.keys()
+    duplicates = original.keys() & change["add"].keys()
+    if missing or duplicates:
+        raise OperationUnavailable(f"Build entries changed: {', '.join(sorted(missing | duplicates))}.")
+    values = {key: value for key, value in original.items() if key not in change["remove"]}
+    values.update(change["edit"])
+    values.update(change["add"])
+    if "order" not in change:
+        return values
+    ordered = {key: values[key] for key in change["order"] if key in values}
+    return {**ordered, **{key: value for key, value in values.items() if key not in ordered}}
+
+
+def _apply_recipe_edit(recipe, operation):
+    updated = _apply_entries(recipe, operation.values["fields"])
+    for section, change in operation.values["sections"].items():
+        values = _apply_entries(_entries(recipe, section), change)
+        if change.get("present", True):
+            if change.get("empty"):
+                updated[section] = None
+            else:
+                updated[section] = list(values.values()) if section in _ROW_SECTIONS else values
+        else:
+            updated.pop(section, None)
+    return updated
+
+
+def _seed_recipe(_recipe, operation):
+    return deepcopy(operation.values["recipe"])
+
+
+def _check_targets(recipe, available_faces, targets):
+    missing = set(targets) - available_faces
+    if missing:
+        raise OperationUnavailable(f"Build faces are unavailable: {', '.join(sorted(missing))}.")
+    geometry = set(recipe.get("faces", ()))
+    for step in recipe.get("construct") or ():
+        _check_operands(step, geometry, recipe.get("frame"))
+        geometry.add(step["id"])
+    missing_frame = frame_ref_ids(recipe.get("frame")) - geometry
+    if missing_frame:
+        raise OperationUnavailable(f"Build frame operands are unavailable: {', '.join(sorted(missing_frame))}.")
+    for step in recipe.get("measures") or ():
+        _check_operands(step, geometry, recipe.get("frame"))
+
+
+def _check_operands(step, available, frame):
+    for field in RECIPE_OPERAND_KEYS.keys() & step.keys():
+        operand = step[field]
+        if operand not in available and not (frame and is_aligned_id(operand)):
+            raise OperationUnavailable(f"Build operand {operand!r} is unavailable.")
+
+
+def replay_recipe(history, available_faces):
+    """Rebuild the recipe in this catalogue and report any skipped Build edit."""
+    actions = {_SEED: _seed_recipe, _EDIT: _apply_recipe_edit}
+    recipe_history = OperationHistory(tuple(op for op in history.operations if op.kind in actions))
+
+    def apply_edit(recipe, operation):
+        updated = actions[operation.kind](recipe, operation)
+        if operation.kind == _EDIT:
+            _check_targets(updated, available_faces, operation.targets)
+        return updated
+
+    return replay_operations({}, recipe_history, dict.fromkeys(actions, apply_edit))
+
+
+def prepare_recipe_edit(previous, proposed, history, available_faces):
+    """Capture the changed Build steps, then compute what the edit will project."""
+    before = recipe_from_result(previous)
+    prefix = () if history is None else history.operations
+    operations = ()
+    if not any(op.kind == _SEED for op in prefix):
+        operations = (record_operation(_SEED, values={"recipe": before}),)
+    else:
+        before = replay_recipe(history, available_faces).state
+    delta = _recipe_delta(before, proposed)
+    targets = sorted({spec["face_id"] for spec in proposed["faces"].values()})
+    operation = record_operation(_EDIT, targets=targets, values=delta)
+    operations = (*operations, operation)
+    result = replay_recipe(OperationHistory((*prefix, *operations)), available_faces)
+    if result.outcomes[-1].reason is not None:
+        raise InvalidMeasurement(result.outcomes[-1].reason)
+    return result.state, operations

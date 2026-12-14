@@ -8,9 +8,10 @@ from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_storage import load_objects
+from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.pose_files import active_adjustment_id
-from cloudet.data.project_updates import project_update
-from cloudet.data.records import previous_record_path
+from cloudet.data.records import record_backup_paths
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.recipe_files import load_recipe, scoped_face_recipe
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
@@ -18,6 +19,7 @@ from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import check_recipe
+from cloudet.measure.recipe_operations import prepare_recipe_edit, replay_recipe
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
@@ -37,13 +39,27 @@ class SurveyRun:
     reads: SurveyReadSet
 
 
-def _assembly_recipe(location, *, optional):
+def _assembly_recipe(root, location, *, project_recipe):
     try:
-        return load_recipe(location.target)
+        projected = load_recipe(location.target)
     except FileNotFoundError as error:
-        if optional and error.filename == str(location.target):
-            return None
-        raise
+        if project_recipe and error.filename == str(location.target):
+            projected = None
+        else:
+            raise
+    if project_recipe:
+        with capture_reads(isolated=True):
+            history = read_operation_history(root)
+        if history is not None:
+            replayed = replay_recipe(history, _catalogue_face_ids(root))
+            if replayed.outcomes:
+                return replayed.state
+    return projected
+
+
+def _catalogue_face_ids(root):
+    objects = load_objects(root)
+    return set() if objects is None else {face.id for _, face in objects.faces()}
 
 
 def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_face=None,
@@ -59,7 +75,7 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
                 return None
             selected = root / SURVEY_RECIPE if recipe_path is None else Path(recipe_path)
             location = RecipeLocation.capture(selected)
-            recipe = _assembly_recipe(location, optional=recipe_path is None)
+            recipe = _assembly_recipe(root, location, project_recipe=recipe_path is None)
             if recipe is not None and any(not isinstance(spec, dict) or "face_id" not in spec
                                           for spec in recipe.get("faces", {}).values()):
                 objects = load_objects(root)
@@ -141,6 +157,8 @@ def save_survey_recipe(project, previous, recipe):
         active = load_active_survey(root)
         if active is None or not active.is_current or active != previous:
             raise InvalidMeasurement("The measured inputs changed. Open Build again before saving the recipe.")
+        history = read_operation_history(root)
+        recipe, operations = prepare_recipe_edit(previous, recipe, history, _catalogue_face_ids(root))
         with capture_reads(include_missing=True) as records:
             measured = measure_survey(root)
             assembly = build_survey(measured, recipe)
@@ -148,8 +166,9 @@ def save_survey_recipe(project, previous, recipe):
         _require_built_quantities(checked, assembly)
         result = result_path(root, measured.solution.identity)
         location.require_current()
-        with project_update(root, (destination, previous_record_path(destination), result)):
-            store_payload(destination, RECIPE, recipe, root=root, backup_previous=True)
+        targets = (destination, *record_backup_paths(destination, RECIPE), result)
+        with publish_operations(root, history, operations, targets) as provenance:
+            store_payload(destination, RECIPE, recipe, root=root, inputs=(provenance,), backup_previous=True)
             reads = SurveyReadSet(root, {**records, location.target: read_bytes(location.target)}, location)
             save_measure_results(root, measured, comparisons, assembly, reads)
     return destination
