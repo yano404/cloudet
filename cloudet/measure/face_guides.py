@@ -60,7 +60,8 @@ def read_face_guides(root, *, display: DisplayGuideInputs | None = None, cancell
             identity = display.identity
             objects, inputs = display.from_open_records()
         keys = {face.id: json_digest(inputs.for_face(face)) for _, face in objects.faces()}
-        acquired = load_face_acquisition(root, identity, listing=True, versions=keys)
+        acquired = load_face_acquisition(root, identity, listing=True, versions=keys,
+                                         ownership_version=inputs.ownership_version(objects))
     if display is not None:
         outlines = display.outlines.place_guides(display.catalogue.mark_planes, display.transforms, cancelled=cancelled)
     return FaceGuides(inputs.photos, outlines, acquired)

@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 from cloudet.data.markers import load_markers
+from cloudet.data.files import json_digest
+from cloudet.data.object_face_records import source_to_record
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.data.photo_matches import current_matches, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
@@ -92,3 +94,19 @@ class AcquisitionInputs:
     def _mark_version(self, key):
         surface = self.surfaces.get(key)
         return None if surface is None else surface.mark.fingerprint
+
+    def ownership_version(self, objects):
+        """Identify the ordered search and the manual sources it must respect."""
+        return json_digest([
+            (face.id, self.for_face(face), sorted(face.decisions.excluded_marks),
+             [self._claim_values(source) for source in face.sources])
+            for _, face in objects.faces()
+        ])
+
+    def _claim_values(self, source):
+        record = source_to_record(source)
+        values = {key: value for key, value in record.items()
+                  if key in ("kind", "scan", "plane_id", "region", "refs")}
+        if source.mark_key is not None:
+            values["fingerprint"] = self._mark_version(source.mark_key)
+        return values

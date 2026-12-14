@@ -129,8 +129,10 @@ def _find_one(inputs, face, links, claims, search, cancelled, preview):
     marked_scans = {source.scan for source in (*face.sources, *marks) if source.kind == "mark"}
     regions, refusals = _find_points(inputs, seed, search, marked_scans, cancelled, preview)
     sources, outlines = [], {}
+    limited = any(source.kind == "mark" for source in face.sources)
     for scan, (rows, region) in regions.items():
         available = claims.available(face.id, scan, rows)
+        limited |= len(available) < len(rows)
         if len(available) >= MIN_SURFACE_POINTS:
             sources.append(Source("pick", scan, region=available))
             if region is not None:
@@ -141,7 +143,7 @@ def _find_one(inputs, face, links, claims, search, cancelled, preview):
             reason = "taken by another face"
         else:
             reason = next(iter(refusals), "not found in any scan")
-    return AcquiredFace((*marks, *sources), reason, stickers, names), outlines
+    return AcquiredFace((*marks, *sources), reason, stickers, names, limited_by_assignments=limited), outlines
 
 
 def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=False):
@@ -151,11 +153,13 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         inputs = _read_inputs(root, records)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
+        ownership = inputs.acquisition.ownership_version(inputs.objects)
         if reuse:
             versions = {face.id: json_digest(inputs.acquisition.for_face(face)) for _, face in inputs.objects.faces()}
             existing = load_face_acquisition(root, inputs.solution, listing=True, versions=versions)
-            if existing is not None and existing.faces.keys() == versions.keys() and not any(
-                    face.stale for face in existing.faces.values()):
+            if (existing is not None and existing.ownership_version == ownership
+                    and existing.faces.keys() == versions.keys()
+                    and not any(face.stale for face in existing.faces.values())):
                 return existing
     links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
     claims = FacePointClaims()
@@ -182,7 +186,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         if found is not None and not cancelled():
             found(face.id, result, outlines)
         progress(index, len(pairs))
-    acquisition = FaceAcquisition(inputs.solution, results, notices)
+    acquisition = FaceAcquisition(inputs.solution, results, notices, ownership)
     with project_writer(root):
         if cancelled():
             return None

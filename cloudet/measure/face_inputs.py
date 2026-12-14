@@ -31,7 +31,8 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None):
         pose = snapshot if snapshot is not None else read_project_pose_snapshot(root)
         inputs = AcquisitionInputs.read(root, pose, objects)
         keys = {face.id: json_digest(inputs.for_face(face)) for _, face in pairs}
-        acquisition = load_face_acquisition(root, solution, only=only, versions=keys)
+        acquisition = load_face_acquisition(root, solution, only=only, versions=keys,
+                                            ownership_version=inputs.ownership_version(objects))
     if acquisition is None:
         return pairs
     manual_marks = {source.mark_key for _, face in all_faces for source in face.sources if source.kind == "mark"}

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from cloudet.data.face_acquisition import load_face_acquisition
-from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
@@ -215,6 +215,35 @@ def test_rename_keeps_acquired_regions(tmp_path):
     assert tuple(source.scan for source in current.sources) == ("first", "second")
 
 
+@pytest.fixture
+def released_vertices(tmp_path):
+    project = tmp_path
+    photogrammetry_search_project(project)
+    objects = load_objects(project)
+    points = read_ply_xyz(project / "first.ply")
+    other = objects.add_face(Face("other", "Other", sources=[
+        Source("pick", "first", region=np.arange(len(points))),
+    ]))
+    save_objects(project, objects)
+    original = find(project)
+    assert original.faces["top"].scans == ("second",)
+    other.sources.clear()
+    save_objects(project, objects)
+    return project
+
+
+def test_released_vertices_mark_result_stale(released_vertices):
+    """A result computed while points were held is marked for another search."""
+    guides = read_face_guides(released_vertices)
+    assert guides.acquired.faces["top"].stale
+
+
+def test_reuse_returns_released_vertices(released_vertices):
+    """A fresh search can claim points released by a different face."""
+    current = find_faces(released_vertices, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
+    assert current.faces["top"].scans == ("first", "second")
+
+
 def test_search_rules_version_cached_fit(tmp_path):
     """Changing a search rule invalidates the cached fit."""
     from cloudet.data.settings import load_settings, save_settings
@@ -234,7 +263,6 @@ def test_search_rules_version_cached_fit(tmp_path):
 
 def test_mark_refit_expires_only_its_face(tmp_path):
     """Refitting a paired mark plane invalidates only its face."""
-    from cloudet.core.plyio import read_ply_xyz
     from cloudet.data.layout import scan_dir
     from cloudet.data.markers import MarkerSet, Observation, save_markers
     from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches

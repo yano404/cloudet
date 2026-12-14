@@ -24,6 +24,7 @@ class AcquiredFace:
     photo_names: tuple[str, ...] = ()
     inputs: dict = field(default_factory=dict)
     stale: bool = False
+    limited_by_assignments: bool = False
 
     @property
     def scans(self):
@@ -38,6 +39,7 @@ class FaceAcquisition:
     solution: str
     faces: dict[str, AcquiredFace] = field(default_factory=dict)
     notices: tuple[str, ...] = ()
+    ownership_version: str | None = None
 
 
 def face_acquisition_path(root, solution):
@@ -47,7 +49,7 @@ def face_acquisition_path(root, solution):
     return Path(root) / "objects" / "measure_results" / solution / "face_acquisition.json"
 
 
-def load_face_acquisition(root, solution, *, listing=False, only=None, versions=None):
+def load_face_acquisition(root, solution, *, listing=False, only=None, versions=None, ownership_version=None):
     """Read a result and all referenced regions from one saved index."""
     path = face_acquisition_path(root, solution)
     try:
@@ -56,21 +58,25 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
         return None
     if body["solution"] != solution:
         raise ValueError("face acquisition belongs to another adjustment")
+    saved_ownership = body.get("ownership_version")
     faces = {}
     for identity, value in body["faces"].items():
         if only is not None and identity != only:
             continue
         inputs = value.get("inputs")
-        if versions is not None and (not isinstance(inputs, dict) or versions.get(identity) != json_digest(inputs)):
+        limited = value.get("limited_by_assignments", False)
+        changed_ownership = limited and ownership_version is not None and saved_ownership != ownership_version
+        if versions is not None and (changed_ownership or not isinstance(inputs, dict)
+                                     or versions.get(identity) != json_digest(inputs)):
             if listing and identity in versions:
                 faces[identity] = AcquiredFace(reason="not found · find again after inputs changed", stale=True)
             continue
         faces[identity] = AcquiredFace(
             tuple(source_from_record(row, path.parent, f"face {identity}", listing=listing) for row in value["sources"]),
             value["reason"], tuple(value["stickers"]), tuple(value["photogrammetry"]),
-            inputs if isinstance(inputs, dict) else {},
+            inputs if isinstance(inputs, dict) else {}, limited_by_assignments=limited,
         )
-    return FaceAcquisition(solution, faces, tuple(body["notices"]))
+    return FaceAcquisition(solution, faces, tuple(body["notices"]), saved_ownership)
 
 
 def save_face_acquisition(root, acquisition):
@@ -82,10 +88,11 @@ def save_face_acquisition(root, acquisition):
         "faces": {
             identity: {"sources": [source_to_record(source, regions) for source in face.sources],
                        "reason": face.reason, "stickers": face.sticker_names, "photogrammetry": face.photo_names,
-                       "inputs": face.inputs}
+                       "inputs": face.inputs, "limited_by_assignments": face.limited_by_assignments}
             for identity, face in acquisition.faces.items()
         },
         "notices": acquisition.notices,
+        "ownership_version": acquisition.ownership_version,
     }
     with project_writer(root):
         for name, region in regions.items():
