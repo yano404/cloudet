@@ -120,27 +120,24 @@ def test_manual_changes_keep_their_reasons(tmp_path):
     llp = {f"S{k}": rng.uniform(0, 1000, 3) for k in range(1, 9)}
     photo = {f"P{k}": llp[f"S{k}"] for k in range(1, 9)}
     again = match_from_pairs(llp, photo, [("S1", "P1"), ("S2", "P2"), ("S5", "P5")], previous=back)
-    assert again.edits == back.edits  # matching again (pairs given by hand) keeps the history
+    assert again.edits[:-1] == back.edits
+    assert again.edits[-1]["op"] == "fix pairs"
     p3 = next(p for p in again.pairs if p.photo == "P3")
     assert p3.note.endswith("include: checked again")  # and the note of the same pair
 
 
-def test_undo_first_match_removes_pairs(tmp_path, monkeypatch):
+def test_undo_first_match_removes_pairs(tmp_path):
     """Undo of first matching removes the matches."""
-    from cloudet.data.settings import RegistrationParams
-    from cloudet.register import photo_matching
+    from cloudet.data.photo_matches import matches_path
     from cloudet.register.matching import rematch_project
+    from tests.support.reference_testbed import HELD, saved_reference_project
 
-    def match(root, _params, **_kwargs):
-        result = matched_photo_points()
-        save_matches(root, result)
-        return result
+    root = saved_reference_project(tmp_path)
+    matches_path(root).unlink()
+    _, restore = rematch_project(root, HELD)
+    restore(root)
 
-    monkeypatch.setattr(photo_matching, "match_project", match)
-    _, restore = rematch_project(tmp_path, RegistrationParams())
-    restore(tmp_path)
-
-    assert load_matches(tmp_path) is None
+    assert load_matches(root) is None
 
 
 @pytest.fixture

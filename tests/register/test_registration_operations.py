@@ -56,7 +56,7 @@ def test_matching_undo_is_recorded(placed_network):
 
     computed, restored = read_operation_history(placed_network).operations
     assert computed.kind == "register.match.compute"
-    assert restored.kind == "register.match.undo"
+    assert restored.targets == (computed.identity,)
 
 
 def test_rule_edit_records_changed_values(placed_network):

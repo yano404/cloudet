@@ -117,8 +117,13 @@ def matches_path(root: str | Path) -> Path:
 def save_matches(root: str | Path, res: MatchResult, *, inputs=()) -> Path:
     """Write ``registration/photogrammetry_matches.json`` (atomic). Edit a
     pair's ``state`` by hand (``fixed`` / ``excluded``); matching again keeps it."""
+    return store_payload(matches_path(root), MATCHES, match_document(res), root=root, inputs=inputs)
+
+
+def match_document(res: MatchResult) -> dict:
+    """Encode the pairs and their fitted placement using the saved record fields."""
     S = res.similarity
-    doc = {
+    return {
         "version": MATCHES_VERSION,
         "units": "mm",
         "tolerance_mm": float(res.tolerance_mm),
@@ -130,7 +135,7 @@ def save_matches(root: str | Path, res: MatchResult, *, inputs=()) -> Path:
                     "max_mm": None if not np.isfinite(res.max_mm) else round(res.max_mm, 6)},
         "pairs": [{"photo": p.photo, "marker": p.marker,
                    **({"photo_xyz": list(p.photo_xyz)} if p.photo_xyz is not None else {}),
-                   **({"distance_mm": p.distance_mm} if p.distance_mm is not None else {}),
+                   **({"distance_mm": float(p.distance_mm)} if p.distance_mm is not None else {}),
                    **({"fixed": True} if p.fixed else {}), **({"excluded": True} if p.excluded else {}),
                    **({"note": p.note} if p.note else {})}
                   for p in res.pairs],
@@ -139,7 +144,6 @@ def save_matches(root: str | Path, res: MatchResult, *, inputs=()) -> Path:
         "warnings": list(res.warnings),
         **({"edits": [dict(e) for e in res.edits]} if res.edits else {}),
     }
-    return store_payload(matches_path(root), MATCHES, doc, root=root, inputs=inputs)
 
 
 def load_matches(root: str | Path) -> MatchResult | None:
@@ -150,26 +154,31 @@ def load_matches(root: str | Path) -> MatchResult | None:
     except FileNotFoundError:
         return None
     try:
-        if int(doc.get("version", 1)) > MATCHES_VERSION:
-            raise ValueError(f"unsupported version {doc.get('version')}")
-        sim = doc["similarity"]
-        S = Similarity(np.asarray(sim["rotation"], dtype=np.float64), np.asarray(sim["translation"], dtype=np.float64),
-                       float(sim.get("scale", 1.0)))
-        pairs = [MatchPair(str(d["photo"]), str(d["marker"]),
-                           None if d.get("photo_xyz") is None else photo_coordinate_tuple(d["photo_xyz"]), d.get("distance_mm"),
-                           fixed=bool(d.get("fixed", False)), excluded=bool(d.get("excluded", False)),
-                           note=str(d.get("note", "")))
-                 for d in doc.get("pairs", [])]
-        m = doc.get("matches", {})
-        return MatchResult(
-            similarity=S, pairs=pairs, tolerance_mm=float(doc.get("tolerance_mm", 2.0)),
-            fixed_scale=bool(doc.get("fixed_scale", False)),
-            unmatched_photo=list(doc.get("unmatched_photo", [])), unmatched_markers=list(doc.get("unmatched_markers", [])),
-            warnings=list(doc.get("warnings", [])), best_matches=int(m.get("best", 0)), second_matches=int(m.get("second", 0)),
-            edits=[dict(e) for e in doc.get("edits") or []],
-        )
+        return matches_from_document(doc)
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f"{path}: {e}") from None
+
+
+def matches_from_document(doc):
+    """Decode the matching and its placement from saved fields."""
+    if int(doc.get("version", 1)) > MATCHES_VERSION:
+        raise ValueError(f"unsupported version {doc.get('version')}")
+    sim = doc["similarity"]
+    similarity = Similarity(np.asarray(sim["rotation"], dtype=np.float64), np.asarray(sim["translation"], dtype=np.float64),
+                            float(sim.get("scale", 1.0)))
+    pairs = [MatchPair(str(row["photo"]), str(row["marker"]),
+                       None if row.get("photo_xyz") is None else photo_coordinate_tuple(row["photo_xyz"]),
+                       row.get("distance_mm"), fixed=bool(row.get("fixed", False)),
+                       excluded=bool(row.get("excluded", False)), note=str(row.get("note", "")))
+             for row in doc.get("pairs", [])]
+    counts = doc.get("matches", {})
+    return MatchResult(
+        similarity=similarity, pairs=pairs, tolerance_mm=float(doc.get("tolerance_mm", 2.0)),
+        fixed_scale=bool(doc.get("fixed_scale", False)),
+        unmatched_photo=list(doc.get("unmatched_photo", [])), unmatched_markers=list(doc.get("unmatched_markers", [])),
+        warnings=list(doc.get("warnings", [])), best_matches=int(counts.get("best", 0)), second_matches=int(counts.get("second", 0)),
+        edits=[dict(edit) for edit in doc.get("edits") or []],
+    )
 
 
 def pair_input_problem(pair, point, usable_stickers) -> str | None:

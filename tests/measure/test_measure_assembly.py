@@ -5,6 +5,7 @@ from functools import partial
 
 import pytest
 
+from cloudet.data.formats import RECIPE, store_payload
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.object_undo import reversible_object_edit
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
@@ -15,6 +16,7 @@ from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.recipe_operations import replay_recipe
+from cloudet.measure.recipe_files import load_recipe
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe, undo_build_action
 from tests.support.survey_testbed import opposing_faces_project
@@ -120,6 +122,22 @@ def test_undo_rebuilds_the_recorded_recipe(fitted):
     rebuilt = run_survey(root)
     assert "Clearance" in rebuilt.assembly.planes and "Allowance" not in rebuilt.assembly.planes
     assert first not in read_operation_history(root).undone_ids
+
+
+def test_undo_refuses_outside_changes(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Clearance")
+    _save_offset(root, load_active_survey(root), choices["right"], "Allowance")
+    history = read_operation_history(root)
+    path = root / SURVEY_RECIPE
+    edited = load_recipe(path)
+    edited["construct"][0]["distance_mm"] = 40.0
+    store_payload(path, RECIPE, edited, root=root)
+
+    with pytest.raises(ValueError, match="recipe changed outside"):
+        undo_build_action(root, history.operations[-1].identity)
+
+    assert load_recipe(path) == edited
 
 
 def test_skips_edit_with_missing_operand(fitted):

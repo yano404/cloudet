@@ -30,6 +30,7 @@ from cloudet.data.photo_matches import (
 )
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry
 from cloudet.data.records import edit_timestamp, record_inputs
+from cloudet.register.match_history import matching_action
 
 __all__ = [
     "checked_pairs",
@@ -475,7 +476,7 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
                 action = record_operation("register.match.compute",
                                           values={"settings": asdict(options), "inputs": inputs,
                                                   "pairs": [list(pair) for pair in pairs or ()]})
-                with publish_authored_operation(root, action, (matches_path(root),)) as provenance:
+                with publish_authored_operation(root, matching_action(action, previous, res), (matches_path(root),)) as provenance:
                     save_matches(root, res, inputs=(*inputs, provenance))
             else:
                 save_matches(root, res, inputs=inputs)

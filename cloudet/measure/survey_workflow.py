@@ -7,7 +7,7 @@ from pathlib import Path
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer, read_bytes
-from cloudet.data.formats import RECIPE, store_payload
+from cloudet.data.formats import RECIPE, encode_payload, store_payload
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -20,7 +20,7 @@ from cloudet.measure.measure_records import has_recorded_survey, load_active_sur
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_checks import check_recipe
+from cloudet.measure.recipe_checks import CheckedRecipe, check_recipe
 from cloudet.measure.recipe_operations import is_build_edit, prepare_recipe_edit, replay_recipe, unavailable_recipe_edits
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
@@ -38,6 +38,14 @@ class SurveyRun:
     assembly: SurveyAssembly
     saved: Path
     reads: SurveyReadSet
+
+
+@dataclass(frozen=True)
+class _RecipePublication:
+    recipe: dict
+    checked: CheckedRecipe | None = None
+    expected: dict | None = None
+    notices: tuple = ()
 
 
 def _assembly_recipe(root, location, *, project_recipe):
@@ -159,7 +167,7 @@ def save_survey_recipe(project, previous, recipe):
             raise InvalidMeasurement("The measured inputs changed. Open Build again before saving the recipe.")
         history = read_operation_history(root)
         recipe, operations = prepare_recipe_edit(previous, recipe, history, _catalogue_face_ids(root))
-        return _publish_recipe(root, recipe, history, operations, checked=checked)
+        return _publish_recipe(root, _RecipePublication(recipe, checked), history, operations)
 
 
 def undo_build_action(project, identity):
@@ -174,23 +182,32 @@ def undo_build_action(project, identity):
             raise InvalidMeasurement("The Build action is not applied.")
         revised = OperationHistory((*history.operations, operation))
         after = replay_recipe(revised, available_faces)
-        _publish_recipe(root, after.state, history, (operation,), notices=tuple(unavailable_recipe_edits(revised, after)))
+        notices = tuple(unavailable_recipe_edits(revised, after))
+        _publish_recipe(root, _RecipePublication(after.state, expected=before.state, notices=notices), history, (operation,))
         return load_active_survey(root)
 
 
-def _publish_recipe(root, recipe, history, operations, *, checked=None, notices=()):
+def _publish_recipe(root, publication, history, operations):
     location = RecipeLocation.capture(root / SURVEY_RECIPE)
     destination = location.target
     if not destination.is_relative_to(root):
         raise InvalidMeasurement("The project recipe points outside the project.")
+    if publication.expected is not None:
+        try:
+            saved = load_recipe(destination)
+        except FileNotFoundError as error:
+            raise InvalidMeasurement("The saved recipe is missing. Undo would replace outside changes.") from error
+        if encode_payload(RECIPE, saved) != encode_payload(RECIPE, publication.expected):
+            raise InvalidMeasurement("The recipe changed outside these actions. Undo would replace those changes.")
+    recipe = publication.recipe
     with capture_reads(include_missing=True) as records:
         measured = measure_survey(root)
         assembly = build_survey(measured, recipe if recipe.get("faces") else None)
         comparisons = compare_survey(measured)
-    if checked is not None:
-        _require_built_quantities(checked, assembly)
-    if notices:
-        assembly = replace(assembly, warnings=(*assembly.warnings, *notices))
+    if publication.checked is not None:
+        _require_built_quantities(publication.checked, assembly)
+    if publication.notices:
+        assembly = replace(assembly, warnings=(*assembly.warnings, *publication.notices))
     result = result_path(root, measured.solution.identity)
     location.require_current()
     targets = (destination, previous_record_path(destination), result)

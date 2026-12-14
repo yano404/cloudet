@@ -3,9 +3,13 @@
 import pytest
 
 from cloudet.data.object_storage import load_objects
+from cloudet.data.files import FileVersion
+from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
 from cloudet.measure.editable_recipe import add_operation, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import save_survey_recipe
+from cloudet.register.photo_inclusion import exclude_points_and_pairs
+from tests.data.test_photo_point_exclusions import paired_photo_points, two_photo_points
 from tests.measure.test_measure_assembly import fitted
 from tests.support.register_testbed import open_window
 from tests.support.window_actions import wait_for_result
@@ -39,3 +43,16 @@ def test_build_edit_survives_reopen(qtbot, fitted):
     current = load_active_survey(root)
     assert current.is_current
     assert "Allowance" not in current.body["assembly"]["planes"]
+
+
+@pytest.mark.rendering
+def test_photo_exclusion_survives_reopen(qtbot, paired_photo_points):
+    root = paired_photo_points
+    version = FileVersion.at_path(photogrammetry_path(root))
+    exclude_points_and_pairs(root, ("A",), expected_version=version)
+
+    with open_window(qtbot, root) as window:
+        assert window.edit_history.action.isEnabled()
+        window.edit_history.action.trigger()
+
+    assert load_photogrammetry(root).get("A").use

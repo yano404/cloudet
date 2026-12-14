@@ -83,6 +83,7 @@ class StickerPairEdits:
             "Sticker pair", browser.root, restore,
             lambda saved, _workspace: self.tab.after_stickers_saved("Sticker pairing undone.",
                                                                     adopted={"matches": saved}),
+            operation_id=restore.operation_id,
         ))
         self.tab.after_stickers_saved(outcome(matches), adopted={"matches": matches})
 

@@ -47,6 +47,7 @@ class ObjectSceneEdits:
                 "Photogrammetry exclusion", root, restore,
                 lambda _result, _workspace: self.tab.after_stickers_saved(
                     "Photogrammetry exclusion undone.", include_precheck=True, records=("photo", "matches")),
+                operation_id=restore.operation_id,
             ))
         self.tab.after_stickers_saved(f"{counted(len(selected), 'point')} left out · Undo", include_precheck=True,
                                      records=("photo", "matches"))

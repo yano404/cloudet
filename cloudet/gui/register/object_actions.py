@@ -70,6 +70,7 @@ class ObjectActions:
             "Match to stickers", root, restore,
             lambda saved, _workspace: self.tab.after_stickers_saved("Sticker matching undone.",
                                                                     adopted={"matches": saved}),
+            operation_id=getattr(restore, "operation_id", None),
         ))
         self.tab.after_stickers_saved(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
                                f"{len(result.unmatched_photo)} without a counterpart · Undo", adopted={"matches": result})
