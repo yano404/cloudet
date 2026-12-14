@@ -46,6 +46,7 @@ class RecordCell:
     alignment: Qt.AlignmentFlag | None = None
     enabled: bool = True
     checkable: bool = True
+    other_roles: tuple = ()
 
     def table_value(self, role):
         """Return the value for a standard role or the shared sort role."""
@@ -59,7 +60,7 @@ class RecordCell:
             Qt.CheckStateRole: None if self.checked is None else (Qt.Checked if self.checked else Qt.Unchecked),
             Qt.TextAlignmentRole: self.alignment,
             SORT_ROLE: self.text if self.sort_value is None else self.sort_value,
-        }.get(role)
+        }.get(role, dict(self.other_roles).get(role))
 
 
 @dataclass(frozen=True)
@@ -263,9 +264,11 @@ class RecordTreeModel(_RecordEdits, QStandardItemModel):
     _edit_key_role = BRANCH_ROLE
     edited = Signal(object, int, object, object)
 
-    def __init__(self, headers, parent=None):
+    def __init__(self, headers, parent=None, *, header_help=()):
         super().__init__(parent)
         self.setHorizontalHeaderLabels(headers)
+        for column, tip in enumerate(header_help):
+            self.setHeaderData(column, Qt.Horizontal, tip, Qt.ToolTipRole)
         self.setSortRole(SORT_ROLE)
         self._items = {}
         self.presenting = False
@@ -319,6 +322,9 @@ class RecordTreeModel(_RecordEdits, QStandardItemModel):
         for role in (Qt.DisplayRole, Qt.ToolTipRole, Qt.DecorationRole, Qt.ForegroundRole,
                      Qt.TextAlignmentRole, Qt.CheckStateRole, SORT_ROLE):
             value = cell.table_value(role)
+            if item.data(role) != value:
+                item.setData(value, role)
+        for role, value in cell.other_roles:
             if item.data(role) != value:
                 item.setData(value, role)
         item.setEditable(cell.editable)

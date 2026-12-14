@@ -9,7 +9,7 @@ from html import escape
 
 import numpy as np
 
-from PySide6.QtCore import QItemSelectionModel, QSize, Qt
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPalette, QTextDocument, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -20,8 +20,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
-    QTreeWidget,
-    QTreeWidgetItem,
+    QTreeView,
     QVBoxLayout,
     QWidget,
 )
@@ -31,8 +30,8 @@ from cloudet.data.files import project_writer
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.solutions import load_solutions
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.item_selection import select_rows
-from cloudet.gui.common.tree_updates import rebuild_tree
+from cloudet.gui.common.item_selection import ItemSelectionBinding
+from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRecord
 from cloudet.gui.project_selection import SolutionKey
 from cloudet.data import solution_catalogue
 from cloudet.register.solution_commands import use_in_measure
@@ -45,7 +44,7 @@ ORANGE, GREY, RED = QColor(CAUTION_COLOUR), QColor(130, 130, 130), QColor(PROBLE
 HEADERS = ("Measure", "solution", "cones", "stickers", "ICP", "photo", "cone\nshift", "frame")
 NAME = 1  # the name's column
 NAME_WIDTH = 100
-INPUTS_MARK = Qt.UserRole + 1
+INPUTS_MARK = Qt.UserRole + 3
 _INPUT_TIPS = {"⚠": "Inputs changed since this solution was made.", "?": "Inputs were not recorded for this solution."}
 
 
@@ -93,14 +92,19 @@ class SolutionsTab:
         self.page = QWidget()
         lay = QVBoxLayout(self.page)
         lay.setContentsMargins(0, 4, 0, 0)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(list(HEADERS))
-        for col, tip in enumerate(("Measure uses this solution (choose another to switch).", "Double-click to rename. Select two to "
-                                   "compare them, or one to compare it with the solution Measure uses.",
-                                   "Uses cone observations.", "Uses sticker observations.", "Uses ICP overlaps.",
-                                   "Uses photogrammetry observations.", "Allows cones to shift per device position.",
-                                   "Reference frame of the solution: photogrammetry or the fixed scan.")):
-            self.tree.headerItem().setToolTip(col, tip)
+        self.tree = QTreeView()
+        tips = ("Measure uses this solution (choose another to switch).", "Double-click to rename. Select two to "
+                "compare them, or one to compare it with the solution Measure uses.",
+                "Uses cone observations.", "Uses sticker observations.", "Uses ICP overlaps.",
+                "Uses photogrammetry observations.", "Allows cones to shift per device position.",
+                "Reference frame of the solution: photogrammetry or the fixed scan.")
+        self.model = RecordTreeModel(HEADERS, self.tree, header_help=tips)
+        self.tree.setModel(self.model)
+        self.tree_selection = ItemSelectionBinding(
+            window.project_state, self.tree, key_types=SolutionKey,
+            index_for=lambda key: self.solution_index(key.identity) if key is not None else QModelIndex(),
+            key_for=lambda index: SolutionKey(index.data(Qt.UserRole)) if index.isValid() else None,
+        )
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setMinimumSectionSize(0)
         self.tree.header().setSectionResizeMode(QHeaderView.Fixed)
@@ -109,37 +113,44 @@ class SolutionsTab:
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)  # the name only, by a double-click
-        self.tree.itemDoubleClicked.connect(self._edit_requested)
-        self.tree.itemChanged.connect(self._name_edited)
+        self.tree.doubleClicked.connect(self._edit_requested)
+        self.model.edited.connect(self._name_edited)
         self.measure_group = QButtonGroup(self.tree)
         self.measure_group.setExclusive(True)
         self.radios: dict = {}
-        self.tree.currentItemChanged.connect(self._selection_changed)
-        self.tree.itemSelectionChanged.connect(lambda: self.window.guard(self._remember_solutions))
+        self.tree.selectionModel().currentChanged.connect(self._selection_changed)
+        self.tree.selectionModel().selectionChanged.connect(self._remember_solutions)
         lay.addWidget(self.tree, 1)
         self.note = QLabel("")
         self.note.setWordWrap(True)
         self.note.setObjectName("muted")
         self.note.hide()
         lay.addWidget(self.note)
-        self.items: dict = {}
+        self.solution_ids = ()
+        self._reflecting = False
         self.sols = []
         self.names = {}
 
-    def _edit_requested(self, item, column):
-        return self.window.guard(partial(self._edit, item, column))
+    def solution_index(self, identity, column=0):
+        """Find the saved solution's row in Browser."""
+        return self.model.index_for_branch(identity, column)
 
-    def _name_edited(self, item, column):
-        return self.window.guard(partial(self._renamed, item, column))
+    def _edit_requested(self, index):
+        if index.column() == NAME and index.flags() & Qt.ItemIsEditable:
+            self.tree.edit(index)
 
-    def _selection_changed(self, item, _previous):
-        return self.window.guard(partial(self.selected, item))
+    def _name_edited(self, identity, column, value, _role):
+        if column == NAME:
+            self.window.guard(partial(self._renamed, identity, value))
+
+    def _selection_changed(self, index, _previous):
+        if not self.model.presenting and not self._reflecting and index.isValid():
+            self.window.guard(partial(self.selected, index))
 
     def _remember_solutions(self):
-        current = self.tree.currentItem()
-        primary = SolutionKey(current.data(0, Qt.UserRole)) if current is not None else None
-        keys = tuple(SolutionKey(item.data(0, Qt.UserRole)) for item in self.tree.selectedItems())
-        self.window.project_state.update_selection(SolutionKey, keys, current=primary)
+        if self.model.presenting or self._reflecting:
+            return
+        self.tree_selection.take_from_view()
         self._sync()
 
     def _choose_measure(self, solution, _checked=False):
@@ -170,50 +181,61 @@ class SolutionsTab:
             state.update_selection(SolutionKey, (SolutionKey(select),))
         primary = state.selection.first(SolutionKey)
         current_id = primary.identity if primary is not None else state.view.solution
-        t = self.tree
-        with rebuild_tree(t):
-            self.items = {}
-            ids = ([ACTIVE_SOLUTION] if used == ACTIVE_SOLUTION else []) + [r.id for r in self.sols]
-            selectable = self._populate_rows(root, ids, used)
-            for b in self.measure_group.buttons():
-                self.measure_group.removeButton(b)
-            self.radios = {}
-            for sid, it in self.items.items():
-                rb = QRadioButton()
-                rb.setToolTip("Measure uses this solution (one at a time): choose another to switch")
-                rb.setChecked(sid == used)
-                rb.setFocusPolicy(Qt.NoFocus)  # a key never moves the choice: only a click changes the file
-                rb.setEnabled(not self.window.files.read_only and sid in selectable)
-                if sid not in selectable:
-                    rb.setToolTip("Measure needs a readable solution that has converged.")
-                rb.clicked.connect(partial(self._choose_measure, sid))
-                self.measure_group.addButton(rb)
-                t.setItemWidget(it, 0, rb)
-                self.radios[sid] = rb
+        self.solution_ids = tuple(([ACTIVE_SOLUTION] if used == ACTIVE_SOLUTION else []) + [row.id for row in self.sols])
+        records, selectable = self._solution_rows(root, used)
+        self._remove_radios()
+        self._reflecting = True
+        try:
+            self.model.present_branches(records)
+            self._update_radios(used, selectable)
             self.used = used
-            t.resizeColumnToContents(0)
-            for c in range(2, len(HEADERS)):
-                t.resizeColumnToContents(c)
-            current = self.items.get(current_id)
-            if current is not None:
-                t.setCurrentItem(current, 0, QItemSelectionModel.NoUpdate)
-            select_rows(t.selectionModel(), (t.indexFromItem(self.items[sid]) for sid in self.chosen()))
-        shown_id = (current_id or None) if current is not None else None
+            self.tree.resizeColumnToContents(0)
+            for column in range(2, len(HEADERS)):
+                self.tree.resizeColumnToContents(column)
+            if primary is None:
+                self.tree.selectionModel().setCurrentIndex(self.solution_index(current_id), QItemSelectionModel.NoUpdate)
+            else:
+                self.tree_selection.present_rows()
+        finally:
+            self._reflecting = False
+        shown_id = (current_id or None) if self.solution_index(current_id).isValid() else None
         if self.window.project_state.view.solution != shown_id:
             self.window.files.select_solution(shown_id)
         self._sync()
 
-    def _populate_rows(self, root, ids, used):
+    def _remove_radios(self):
+        for identity in self.radios.keys() - set(self.solution_ids):
+            radio = self.radios.pop(identity)
+            self.measure_group.removeButton(radio)
+
+    def _update_radios(self, used, selectable):
+        self.measure_group.setExclusive(False)
+        for identity in self.solution_ids:
+            index = self.solution_index(identity)
+            radio = self.tree.indexWidget(index)
+            if radio is None:
+                radio = QRadioButton()
+                radio.setFocusPolicy(Qt.NoFocus)
+                radio.clicked.connect(partial(self._choose_measure, identity))
+                self.measure_group.addButton(radio)
+                self.tree.setIndexWidget(index, radio)
+            radio.setChecked(identity == used)
+            radio.setEnabled(not self.window.files.read_only and identity in selectable)
+            radio.setToolTip("Measure uses this solution (one at a time): choose another to switch"
+                             if identity in selectable else "Measure needs a readable solution that has converged.")
+            self.radios[identity] = radio
+        self.measure_group.setExclusive(True)
+
+    def _solution_rows(self, root, used):
         selectable = set()
-        for sid in ids:
+        records = []
+        for sid in self.solution_ids:
             doc = self.window.files.read_solution(sid, solutions=self.sols)
             if doc is None:
-                it = QTreeWidgetItem(["", solution_catalogue.solution_label(sid, self.names)])
-                it.setData(NAME, INPUTS_MARK, "⚠")
-                it.setToolTip(NAME, "See the file warning in the status bar.")
-                it.setData(0, Qt.UserRole, sid)
-                self.tree.addTopLevelItem(it)
-                self.items[sid] = it
+                name = RecordCell(solution_catalogue.solution_label(sid, self.names),
+                                  "See the file warning in the status bar.", other_roles=((INPUTS_MARK, "⚠"),))
+                cells = (RecordCell(), name, *(RecordCell() for _ in HEADERS[2:]))
+                records.append(TreeRecord(sid, cells))
                 continue
             if doc.get("converged") is not False:
                 selectable.add(sid)
@@ -235,37 +257,28 @@ class SolutionsTab:
             ref = doc.get("reference") or {}
             frame = ("photo" if ref.get("kind") == PHOTO_REFERENCE else ref.get("scan") or
                      next((s for s, pose in (doc.get("scans") or {}).items() if pose.get("fixed")), "—"))
-            it = QTreeWidgetItem(["", solution_catalogue.solution_label(sid, self.names), *checks, frame])
-            it.setData(0, Qt.UserRole, sid)
-            it.setData(NAME, Qt.UserRole, self.names.get(sid, ""))  # the name as saved (an edit refused: back to it)
-            it.setData(NAME, INPUTS_MARK, mark)
-            if not self.window.files.read_only:
-                it.setFlags(it.flags() | Qt.ItemIsEditable)
             holds = [label for key, label in (("hold_sticker_normal", "sticker normal"),
                     ("hold_sticker_tangent", "sticker in face"), ("hold_photogrammetry", "photogrammetry"))
                      if params.get("variance_components") and params.get(key)]
             details = (f"Uses: {uses_text(doc)}\nLeft out: {left_out_text(doc, sol)}"
                        f"\nHeld σ: {', '.join(holds) or '—'}")
             mark_tip = _INPUT_TIPS[mark] + "\n" if mark else ""
-            it.setToolTip(NAME, f"{mark_tip}{sid or 'transforms.json'} · made "
-                                f"{str((sol.created if sol else doc.get('created')) or '')[:16]} · double-click to name it"
-                                f"\n{details}")
-            for col in range(2, len(HEADERS)):
-                it.setToolTip(col, details)
-                if col < 7:
-                    it.setTextAlignment(col, Qt.AlignCenter)
-            if sid == used:
-                f = QFont()
-                f.setBold(True)
-                it.setFont(NAME, f)
-            self.tree.addTopLevelItem(it)
-            self.items[sid] = it
-        return selectable
+            name_tip = (f"{mark_tip}{sid or 'transforms.json'} · made "
+                        f"{str((sol.created if sol else doc.get('created')) or '')[:16]} · double-click to name it"
+                        f"\n{details}")
+            font = QFont()
+            font.setBold(sid == used)
+            name = RecordCell(solution_catalogue.solution_label(sid, self.names), name_tip,
+                              editable=not self.window.files.read_only, other_roles=((INPUTS_MARK, mark), (Qt.FontRole, font)))
+            cells = (RecordCell(), name, *(RecordCell(check, details, alignment=Qt.AlignCenter) for check in checks),
+                     RecordCell(frame, details))
+            records.append(TreeRecord(sid, cells))
+        return records, selectable
 
     def chosen(self) -> list:
         """Return the selected solutions that remain available for Compare."""
         keys = self.window.project_state.selection.of_type(SolutionKey)
-        return [key.identity for key in keys if key.identity in self.items]
+        return [key.identity for key in keys if key.identity in self.solution_ids]
 
     def _sync(self) -> None:
         panes = self.window.register_panes
@@ -281,11 +294,10 @@ class SolutionsTab:
 
     # ---------------------------------------------------------------- the card
 
-    def selected(self, item) -> None:
-        sid = None if item is None else item.data(0, Qt.UserRole)
-        if sid is None:
-            return
-        if item.isSelected():
+    def selected(self, index) -> None:
+        """Show the adjustment of the solution row under the current focus."""
+        sid = index.siblingAtColumn(0).data(Qt.UserRole)
+        if self.tree.selectionModel().isSelected(index):
             keys = self.window.project_state.selection.of_type(SolutionKey)
             if SolutionKey(sid) in keys:
                 self.window.project_state.update_selection(SolutionKey, keys, current=SolutionKey(sid))
@@ -322,47 +334,29 @@ class SolutionsTab:
 
     # ---------------------------------------------------------------- actions
 
-    def _edit(self, item, col) -> None:
-        if col == NAME and item is not None:
-            self.tree.editItem(item, NAME)
-
-    def _renamed(self, item, col) -> None:
-        """A name edited in its cell: saved; a name taken (or refused otherwise) is said and the cell goes back. The
-        one in use without a record gets a record first (it becomes a solution, named so)."""
+    def _renamed(self, sid, value) -> None:
         self.window.files.require_editable()
-        if col != NAME:
-            return
-        sid = item.data(0, Qt.UserRole)
-        new = item.text(NAME).strip()
-        before = item.data(NAME, Qt.UserRole) or ""
+        name = str(value).strip()
         root = self.window.project_state.view.root
-        if new == before or new == solution_catalogue.solution_label(sid, self.names):
+        if name == self.names.get(sid, "") or name == solution_catalogue.solution_label(sid, self.names):
             return
-
-        def back():
-            self.tree.blockSignals(True)
-            item.setText(NAME, solution_catalogue.solution_label(sid, self.names))
-            self.tree.blockSignals(False)
-
-        if not new:
-            back()
+        if not name:
             raise UserError("a solution's name cannot be empty (its id is shown when it has none)")
         try:
-            solution_catalogue.check_solution_name(root, new, None if sid == ACTIVE_SOLUTION else sid)
+            solution_catalogue.check_solution_name(root, name, None if sid == ACTIVE_SOLUTION else sid)
             if sid == ACTIVE_SOLUTION:  # named: kept as a solution now
                 sol = solution_catalogue.keep_in_use(root)
                 if sol is None:
                     raise ValueError("the solution in use could not be kept")
                 sid = sol.id
-            solution_catalogue.rename_solution(root, sid, new)
+            solution_catalogue.rename_solution(root, sid, name)
         except (OSError, ValueError) as e:
-            back()
             raise UserError(f"not renamed: {e}") from e
         finally:  # what is on the disk now, shown (a step that did happen before a failure included)
             self.names = solution_catalogue.solution_names(root)
             self.refresh()
             self.window.files.reload_registration()
-        self.window.status(f"solution {sid} is called {new}", workspace="register")
+        self.window.status(f"solution {sid} is called {name}", workspace="register")
 
     def choose_for_measure(self, sid: str) -> None:
         """A row's Measure radio chosen: that solution is used in Measure (transforms.json; the one before is kept

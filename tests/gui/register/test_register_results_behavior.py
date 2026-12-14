@@ -21,7 +21,6 @@ from cloudet.register.results import adjust_project
 from cloudet.register.solution_commands import keep_solution
 from cloudet.data.solution_catalogue import measure_solution, solution_names
 from tests.support.register_testbed import adjusted_template, objects_root, objects_window, open_window, overlap_root, overlap_window, register, root
-from tests.gui.mark.test_mark_behavior import tree_row
 from tests.support.window_actions import button, drag, headers, tab, table_rows
 from tests.support.window_actions import wait_for_result
 
@@ -295,13 +294,13 @@ def test_selected_solution_updates_panel(saved_solutions):
     Selecting saved solution changes registration panel.
     """
     window, cones, _ = saved_solutions
-    tree = window.register_panes.solutions_tab.tree
-    row = tree_row(tree, cones)
-    tree.setCurrentItem(row)
-    columns = {tree.headerItem().text(index): index for index in range(tree.columnCount())}
-    assert row.text(columns["cones"]) == "✓"
-    assert row.text(columns["ICP"]) == ""
-    assert row.text(columns["frame"]) == "a"
+    solutions = window.register_panes.solutions_tab
+    row = solutions.solution_index(cones)
+    solutions.tree.setCurrentIndex(row)
+    columns = {label: column for column, label in enumerate(headers(solutions.tree))}
+    assert row.siblingAtColumn(columns["cones"]).data() == "✓"
+    assert row.siblingAtColumn(columns["ICP"]).data() == ""
+    assert row.siblingAtColumn(columns["frame"]).data() == "a"
     assert "Cones alone" in window.register_panes.summary.solution.text()
 
 
@@ -314,8 +313,8 @@ def test_centre_sigma_uses_covariance(saved_solutions):
     path = transforms_path(root, cones)
     store_payload(path, TRANSFORMS, doc, root=root)
     saved = path.read_bytes()
-    tree = window.register_panes.solutions_tab.tree
-    tree.setCurrentItem(tree_row(tree, cones))
+    solutions = window.register_panes.solutions_tab
+    solutions.tree.setCurrentIndex(solutions.solution_index(cones))
 
     displayed, _ = window.files.shown_doc()
     assert 0 < displayed["scans"]["b"]["translation_std_max_mm"] < 1
@@ -325,11 +324,12 @@ def test_centre_sigma_uses_covariance(saved_solutions):
 def start_comparison(saved_solutions):
     """Choose two saved solutions and press the Compare action on their card."""
     window, first, second = saved_solutions
-    tree = window.register_panes.solutions_tab.tree
-    tree.setCurrentItem(tree_row(tree, first))
-    second_row = tree_row(tree, second)
-    second_row.setSelected(True)
-    tree.setCurrentItem(second_row, 0, QItemSelectionModel.NoUpdate)
+    solutions = window.register_panes.solutions_tab
+    tree = solutions.tree
+    tree.setCurrentIndex(solutions.solution_index(first))
+    second_row = solutions.solution_index(second)
+    tree.selectionModel().select(second_row, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+    tree.selectionModel().setCurrentIndex(second_row, QItemSelectionModel.NoUpdate)
     assert set(window.register_panes.solutions_tab.chosen()) == {first, second}
     button(window, "Compare the two").click()
     return window

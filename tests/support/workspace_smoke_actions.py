@@ -402,8 +402,8 @@ def switch_solution_and_docks(qtbot, w, pressed):
             pressed.append("measure radio")
             rb.click()
             settle_window(qtbot, w)
-    key = next(iter(st.items))
-    st.items[key].setText(1, "touched")
+    name = st.solution_index(st.solution_ids[0], 1)
+    name.model().setData(name, "touched")
     pressed.append("name edit")
     settle_window(qtbot, w)
     # the face Review's placement switch too

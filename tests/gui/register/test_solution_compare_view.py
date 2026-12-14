@@ -5,6 +5,8 @@ import pytest
 
 pytest.importorskip("open3d")
 
+from PySide6.QtCore import QItemSelectionModel
+
 from tests.support.window_actions import wait_for_result
 from tests.support.adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
 
@@ -28,7 +30,7 @@ def test_either_selection_order_can_compare(qtbot, adjusted, used_first):
     first, second = (ACTIVE_SOLUTION, saved) if used_first else (saved, ACTIVE_SOLUTION)
 
     def click_row(solution, modifiers=Qt.NoModifier):
-        rect = tree.visualItemRect(solutions.items[solution])
+        rect = tree.visualRect(solutions.solution_index(solution, NAME))
         x = tree.columnViewportPosition(NAME) + tree.columnWidth(NAME) // 2
         qtbot.mouseClick(tree.viewport(), Qt.LeftButton, modifiers, pos=QPoint(x, rect.center().y()))
 
@@ -122,7 +124,8 @@ def test_refuses_overlapping_comparisons(qtbot, adjusted, qapp, monkeypatch):
     adjust_and_save(w, qtbot, "base")
     w.register_panes.tabs.setCurrentWidget(w.register_panes.solutions_tab.page)
     w.register_panes.solutions_tab.refresh()
-    w.register_panes.solutions_tab.tree.setCurrentItem(w.register_panes.solutions_tab.items[w.project_state.view.solution])
+    solutions = w.register_panes.solutions_tab
+    solutions.tree.setCurrentIndex(solutions.solution_index(w.project_state.view.solution))
     w.registration.compare()
     try:
         with pytest.raises(UserError, match="running already"):
@@ -181,8 +184,10 @@ def comparison_in_flight(qtbot, adjusted, qapp, monkeypatch):
     solutions = window.register_panes.solutions_tab
     window.register_panes.tabs.setCurrentWidget(solutions.page)
     solutions.tree.clearSelection()
-    solutions.items[base].setSelected(True)
-    solutions.items[other].setSelected(True)
+    solutions.tree.selectionModel().select(
+        solutions.solution_index(base), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+    solutions.tree.selectionModel().select(
+        solutions.solution_index(other), QItemSelectionModel.Select | QItemSelectionModel.Rows)
     started, release = Event(), Event()
     compare = solution_comparison.compare_solutions
 
@@ -204,7 +209,8 @@ def comparison_in_flight(qtbot, adjusted, qapp, monkeypatch):
 def change_comparison_selection(window, pair):
     solutions = window.register_panes.solutions_tab
     solutions.tree.clearSelection()
-    solutions.items[pair[0]].setSelected(True)
+    solutions.tree.selectionModel().select(
+        solutions.solution_index(pair[0]), QItemSelectionModel.Select | QItemSelectionModel.Rows)
 
 
 @pytest.mark.rendering

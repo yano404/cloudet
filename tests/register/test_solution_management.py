@@ -6,6 +6,8 @@ import pytest
 
 pytest.importorskip("open3d")
 
+from PySide6.QtCore import Qt
+
 from tests.support.window_actions import wait_for_result
 from tests.support.adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
 
@@ -20,12 +22,17 @@ def editable_solution_list(qtbot, adjusted, qapp):
     return window, solutions, other
 
 
+def _rename_row(solutions, identity, name):
+    index = solutions.solution_index(identity, 1)
+    index.model().setData(index, name)
+
+
 @pytest.mark.rendering
 def test_editing_solution_cell_saves_name(editable_solution_list):
     from cloudet.data.solution_catalogue import solution_names
 
     window, solutions, other = editable_solution_list
-    solutions.items[other].setText(1, "second")
+    _rename_row(solutions, other, "second")
     assert solution_names(window.project_state.view.root)[other] == "second"
 
 
@@ -34,15 +41,15 @@ def test_editing_to_taken_name_restores_cell(editable_solution_list):
     from cloudet.data.solution_catalogue import solution_names
 
     window, solutions, other = editable_solution_list
-    solutions.items[other].setText(1, "second")
+    _rename_row(solutions, other, "second")
     window.actions.raise_errors = False
     try:
-        solutions.items[other].setText(1, "base")
+        _rename_row(solutions, other, "base")
     finally:
         window.actions.raise_errors = True
     assert any("another solution is called 'base'" in error for error in window.actions.errors)
     assert solution_names(window.project_state.view.root)[other] == "second"
-    assert solutions.items[other].text(1) == "second"
+    assert solutions.solution_index(other, 1).data() == "second"
 
 
 @pytest.mark.rendering
@@ -52,12 +59,12 @@ def test_renaming_active_keeps_it_in_use(editable_solution_list):
     from cloudet.data.solution_catalogue import measure_solution, solution_names
 
     window, solutions, _ = editable_solution_list
-    assert ACTIVE_SOLUTION in solutions.items
-    solutions.items[ACTIVE_SOLUTION].setText(1, "first")
+    assert ACTIVE_SOLUTION in solutions.solution_ids
+    _rename_row(solutions, ACTIVE_SOLUTION, "first")
     root = window.project_state.view.root
     name = next(key for key, value in solution_names(root).items() if value == "first")
     assert measure_solution(root) == name
-    assert ACTIVE_SOLUTION not in solutions.items and solutions.radios[name].isChecked()
+    assert ACTIVE_SOLUTION not in solutions.solution_ids and solutions.radios[name].isChecked()
 
 
 def accepted_dialog_result():
@@ -77,11 +84,11 @@ def test_changed_inputs_are_flagged(qtbot, adjusted, qapp):
     w.register_panes.scans_tab.exclude(("b", "c"), "for the next trial")  # the run records its own overlaps left out: not stale
     w.register_panes.summary.boxes["hold_sticker_normal"].setChecked(True)  # nor the next Adjust's settings
     w.register_panes.tabs.setCurrentWidget(w.register_panes.solutions_tab.page)
-    assert w.register_panes.solutions_tab.items[rid].data(NAME, INPUTS_MARK) == ""
+    assert w.register_panes.solutions_tab.solution_index(rid, NAME).data(INPUTS_MARK) == ""
     save_markers(w.project_state.view.root, MarkerSet([Observation("a", "T1", (1.0, 2.0, 3.0))], sigma_mm=0.03))
     w.register_panes.solutions_tab.refresh()
-    assert w.register_panes.solutions_tab.items[rid].data(NAME, INPUTS_MARK) == "⚠"
-    assert "Inputs changed" in w.register_panes.solutions_tab.items[rid].toolTip(NAME)
+    assert w.register_panes.solutions_tab.solution_index(rid, NAME).data(INPUTS_MARK) == "⚠"
+    assert "Inputs changed" in w.register_panes.solutions_tab.solution_index(rid, NAME).data(Qt.ToolTipRole)
 
 
 @pytest.mark.rendering
@@ -199,7 +206,7 @@ def test_switch_preserves_unrecorded_fit(qtbot, adjusted, qapp):
     kept = [r for r in load_solutions(w.project_state.view.root) if r.extra.get("adjustment_id") == first]
     assert len(kept) == 1 and kept[0].extra["inputs_unknown"]  # the first one is still a solution
     w.register_panes.solutions_tab.refresh()
-    assert w.register_panes.solutions_tab.items[kept[0].id].data(NAME, INPUTS_MARK) == "?"
+    assert w.register_panes.solutions_tab.solution_index(kept[0].id, NAME).data(INPUTS_MARK) == "?"
     assert solution_doc(w.project_state.view.root, kept[0].id)["adjustment_id"] == first
     assert measure_solution(w.project_state.view.root) == s2
     use_in_measure(w.project_state.view.root, kept[0].id)  # and it can be used again
@@ -231,7 +238,6 @@ def test_failed_name_keeps_saved_result(qtbot, adjusted, qapp, monkeypatch):
 @pytest.mark.rendering
 def test_keyboard_does_not_switch_measure(qtbot, adjusted, qapp):
     """A key on the measure radios changes nothing."""
-    from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
     from cloudet.data.solution_catalogue import measure_solution
@@ -262,7 +268,7 @@ def test_damaged_solution_warns_inline(qtbot, adjusted, qapp):
     path.write_text("{")
     solutions = window.register_panes.solutions_tab
     window.register_panes.tabs.setCurrentWidget(solutions.page)
-    solutions.tree.setCurrentItem(solutions.items[identity])
+    solutions.tree.setCurrentIndex(solutions.solution_index(identity))
 
     assert any(label.isVisible() and path.name in label.text() for label in window.statusBar().findChildren(QLabel))
     assert not any(box.isVisible() for box in window.findChildren(QMessageBox))
@@ -279,13 +285,14 @@ def test_partial_rename_shows_disk_state(qtbot, adjusted, qapp, monkeypatch):
     adjust_and_save(w, qtbot, "base")
     w.register_panes.tabs.setCurrentWidget(w.register_panes.solutions_tab.page)
     st = w.register_panes.solutions_tab
-    assert ACTIVE_SOLUTION in st.items
+    assert ACTIVE_SOLUTION in st.solution_ids
 
     def broken(*_a, **_k):
         raise OSError("disk full")
     monkeypatch.setattr(solution_catalogue, "rename_solution", broken)
     w.actions.raise_errors = False
-    st.items[ACTIVE_SOLUTION].setText(1, "first")
+    name = st.solution_index(ACTIVE_SOLUTION, 1)
+    name.model().setData(name, "first")
     w.actions.raise_errors = True
     kept = measure_solution(w.project_state.view.root)
-    assert kept != ACTIVE_SOLUTION and ACTIVE_SOLUTION not in st.items and kept in st.items and st.radios[kept].isChecked()
+    assert kept != ACTIVE_SOLUTION and ACTIVE_SOLUTION not in st.solution_ids and kept in st.solution_ids and st.radios[kept].isChecked()

@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("open3d")
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QDialog
 
@@ -74,7 +74,8 @@ def _choose_solutions(window, *ids):
     window.register_panes.tabs.setCurrentWidget(solutions.page)
     solutions.tree.clearSelection()
     for solution_id in ids:
-        solutions.items[solution_id].setSelected(True)
+        solutions.tree.selectionModel().select(
+            solutions.solution_index(solution_id), QItemSelectionModel.Select | QItemSelectionModel.Rows)
     return solutions
 
 
@@ -100,7 +101,7 @@ def test_saving_alternative_keeps_active(adjusted, qtbot):
     assert active.read_bytes() == before
     panes = window.register_panes
     panes.tabs.setCurrentWidget(panes.solutions_tab.page)
-    assert {ACTIVE_SOLUTION, base} <= panes.solutions_tab.items.keys()
+    assert {ACTIVE_SOLUTION, base} <= set(panes.solutions_tab.solution_ids)
     panes.scans_tab.exclude(("a", "c"), "a solution without it")
     wait_for_result(qtbot, lambda: not window.job_queue.active and not panes.precheck.stale(), timeout=60_000)
     adjust_and_save(window, qtbot, "no a–c")
@@ -120,14 +121,18 @@ def test_list_describes_alternatives(comparison_window, saved_alternatives):
 
     solutions = comparison_window.register_panes.solutions_tab
     solutions.refresh()
-    item = solutions.items[saved.without_overlap]
-    assert item.parent() is None and item.data(NAME, INPUTS_MARK) == ""
-    header = solutions.tree.headerItem()
-    assert [header.text(index) for index in range(solutions.tree.columnCount())] == [
+    radio = solutions.radios[ACTIVE_SOLUTION]
+    solutions.refresh()
+    item = solutions.solution_index(saved.without_overlap, NAME)
+    assert not item.parent().isValid() and item.data(INPUTS_MARK) == ""
+    model = solutions.tree.model()
+    assert [model.headerData(column, Qt.Horizontal) for column in range(model.columnCount())] == [
         "Measure", "solution", "cones", "stickers", "ICP", "photo", "cone\nshift", "frame"]
-    assert item.text(4) == "✓" and item.text(5) == "" and item.text(7) == "a"
-    assert "Left out: overlap a–c" in item.toolTip(4) and "Held σ: " in item.toolTip(7)
-    assert "Measure uses" in header.toolTip(0) and solutions.radios[ACTIVE_SOLUTION].isChecked()
+    assert [item.siblingAtColumn(column).data() for column in (4, 5, 7)] == ["✓", "", "a"]
+    assert "Left out: overlap a–c" in item.siblingAtColumn(4).data(Qt.ToolTipRole)
+    assert "Held σ: " in item.siblingAtColumn(7).data(Qt.ToolTipRole)
+    assert "Measure uses" in model.headerData(0, Qt.Horizontal, Qt.ToolTipRole) and radio.isChecked()
+    assert solutions.radios[ACTIVE_SOLUTION] is radio
 
 
 @pytest.mark.rendering
@@ -183,7 +188,9 @@ def test_old_pair_results_are_stale(comparison_window, saved_alternatives, compa
     _choose_solutions(comparison_window, saved.without_overlap)
     assert "From the previous selection." in panes.compare_dock.toolTip()
     assert not compared_alternatives.isEnabled()
-    panes.solutions_tab.items[saved.base].setSelected(True)
+    solutions = panes.solutions_tab
+    solutions.tree.selectionModel().select(
+        solutions.solution_index(saved.base), QItemSelectionModel.Select | QItemSelectionModel.Rows)
     assert "From the previous selection." not in panes.compare_dock.toolTip()
     assert compared_alternatives.isEnabled()
 
@@ -247,7 +254,7 @@ def test_single_selection_compares_active(comparison_window, saved_alternatives,
     solutions.radios[saved.base].click()
     wait_for_result(qtbot, lambda: not comparison_window.job_queue.sequence.busy)
     _choose_solutions(comparison_window, saved.without_overlap)
-    solutions.tree.setCurrentItem(solutions.items[saved.without_overlap])
+    solutions.tree.setCurrentIndex(solutions.solution_index(saved.without_overlap))
     assert comparison_window.registration.compare_pair() == (saved.base, saved.without_overlap)
 
 
