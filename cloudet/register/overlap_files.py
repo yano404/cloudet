@@ -14,6 +14,12 @@ from cloudet.register.icp import IcpResult
 
 
 OVERLAP_POINT_INDEX_PREFIX = "grid-"  # Counts use both directions of the overlap.
+RETAINED_OVERLAP_INDEX_PREFIX = "retained-"  # An explicit conversion verified the saved pairs.
+
+
+def overlap_generation_ready(index):
+    """An index can supply pairs if it was computed or verified by the current reader."""
+    return str(index.get("generation", "")).startswith((OVERLAP_POINT_INDEX_PREFIX, RETAINED_OVERLAP_INDEX_PREFIX))
 
 
 def overlap_attachment_name(source: str, target: str) -> str:

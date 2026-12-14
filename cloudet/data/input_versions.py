@@ -355,6 +355,8 @@ class InputSnapshot:
             raise AdjustmentInputsUnavailable("the solution has no verifiable inputs; Adjust again")
         for relative in sorted(expected.keys() | actual.keys()):
             if actual.get(relative) != expected.get(relative):
+                if relative.startswith(INPUTS["overlaps"] + "/"):
+                    raise AdjustmentInputsUnavailable("The saved overlaps used by this solution have changed.")
                 raise AdjustmentInputsUnavailable(f"adjusting again does not give this adjustment: {relative} changed since "
                                  "the solution was made; Adjust again")
 

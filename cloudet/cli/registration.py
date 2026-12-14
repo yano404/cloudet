@@ -449,6 +449,8 @@ def _warn_stale_edges(project: Path, params) -> None:
         why.append(f"the clouds of {', '.join(f.stale_scans)} changed since")
     if f.missing_pairs:
         why.append(f"{len(f.missing_pairs)} pair(s) were never computed (a cancelled run?)")
+    if f.unverified_generation:
+        why.append("the saved overlap records need conversion to keep the previous results")
     print(f"warning: the saved ICP edges are stale ({'; '.join(why)}); compute them again and adjust "
           f"with `cloudet register {project}`", file=sys.stderr)
 

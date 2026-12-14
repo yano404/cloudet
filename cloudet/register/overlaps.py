@@ -33,10 +33,10 @@ from cloudet.data.files import (
     write_npy_atomic,
 )
 from cloudet.register.icp import IcpOptions, IcpResult, pair_icp
-from cloudet.register.overlap_cache import capture_overlap_cloud, reusable_edges, same_cloud, verify_overlap_cloud
+from cloudet.register.overlap_cache import capture_overlap_cloud, prepare_review_blocks, reusable_edges, same_cloud, verify_overlap_cloud
 from cloudet.register.overlap_grid import estimate_overlap
 from cloudet.register.overlap_files import (
-    OVERLAP_POINT_INDEX_PREFIX, overlap_attachment_name, previous_overlap_attachment_name, read_overlap_result,
+    overlap_attachment_name, overlap_generation_ready, previous_overlap_attachment_name, read_overlap_result,
     write_overlap_index, write_overlap_result,
 )
 from cloudet.data.osfiles import glob_files
@@ -232,10 +232,17 @@ def load_edges_for_browser(root: str | Path, scans: ScanSet) -> EdgeSet | None:
         return _browser_records(root, frozenset(scan.id for scan in scans.enabled()), contents)
 
 
-def overlap_settings_changed(root: str | Path, params: RegistrationParams) -> bool:
-    """Tell whether saved ICP overlaps were computed with different settings."""
+def overlap_refresh_note(root: str | Path, params: RegistrationParams) -> str:
+    """Explain when computing would supersede the saved overlap inputs."""
     index = read_index(Path(root))
-    return index is not None and index.get("params") != edge_key(params)
+    if index is None:
+        return ""
+    if index.get("params") != edge_key(params):
+        return "ICP settings have changed. Run Compute overlaps."
+    if not overlap_generation_ready(index):
+        return ("Saved overlaps need conversion to keep their results. Computing again would change the overlap "
+                "inputs used to check or compare earlier solutions.")
+    return ""
 
 
 @lru_cache(maxsize=_BROWSER_CACHE_ENTRIES)
@@ -338,13 +345,17 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
     fps = {sid: source.identity for sid, source in sources.items()}
     key = edge_key(params)
     pending = edges_dir(root) / _PENDING_FOLDER
-    index, saved = _overlap_input(root, scans, pending, key, published, current) if not force else (None, EdgeSet())
+    index, saved = overlap_resume_input(root, scans, key, published, current) if not force else (None, EdgeSet())
     reuse = reusable_edges(index, fps, key, root, by_id, saved.records)
-    reestimate = index is not None and not str(index.get("generation", "")).startswith(OVERLAP_POINT_INDEX_PREFIX)
-    prior = reuse.pairs if reestimate else {}
-    reusable = {} if reestimate else reuse.pairs
+    if index is published and published is not None and _published_overlaps_ready(published, reuse, fps, key):
+        with project_reader(root):
+            _require_overlap_inputs(root, sources, catalogue_version, saved_conditions)
+        prepare_review_blocks(root, by_id, current, progress, cancelled)
+        if progress and not (cancelled is not None and cancelled()):
+            progress("The saved overlaps are up to date.", 1.0)
+        return current
     pairs = list(itertools.combinations(by_id, 2))
-    todo = pairs if reestimate else reuse.todo
+    todo = reuse.todo
     clouds: dict[str, np.ndarray] = {}
 
     def cloud(sid: str) -> np.ndarray:
@@ -361,7 +372,7 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
             out.centers[sid] = np.asarray(reuse.centers[sid], float)
         else:
             out.centers[sid] = cloud(sid).mean(axis=0)
-    out.records.update((pair, replace(reusable[pair])) for pair in pairs if pair in reusable)
+    out.records.update((pair, replace(reuse.pairs[pair])) for pair in pairs if pair in reuse.pairs)
 
     if todo:
         with project_writer(root):
@@ -373,7 +384,7 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
             return current
         if progress:
             progress(f"ICP {source} → {target}", done / len(todo))
-        record = _compute_pair(source, target, cloud(source), cloud(target), params, prior=prior.get((source, target)))
+        record = _compute_pair(source, target, cloud(source), cloud(target), params, prior=reuse.prior.get((source, target)))
         out.records[(source, target)] = record
         with project_writer(root):
             for sid in (source, target):
@@ -384,23 +395,32 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
     if cancelled is not None and cancelled():
         return current
     with project_writer(root):
-        for sid, source in sources.items():
-            verify_overlap_cloud(sid, source)
-        if (catalogue_version != FileVersion.at_path(scans_path(root))
-                or edge_key(load_settings(root).registration) != saved_conditions):
-            raise CalculationRefused("Scans or ICP settings changed. Compute overlaps again.")
+        _require_overlap_inputs(root, sources, catalogue_version, saved_conditions)
         operation = record_operation("register.overlaps.compute", targets=tuple(f"scan:{scan_id}" for scan_id in fps),
                                      values={"settings": key, "source_clouds": fps})
         _publish_overlaps(root, pending, out, sources, key, operation)
-    _prepare_review_blocks(root, by_id, out, progress, cancelled)
+    prepare_review_blocks(root, by_id, out, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
     return out
 
 
-def _overlap_input(root, scans, pending, key, published, current):
+def _published_overlaps_ready(index, reuse, fingerprints, key):
+    return (index.get("params") == key and not reuse.unverified_generation and not reuse.todo
+            and set(reuse.centers) == fingerprints.keys() and index.get("scans", {}).keys() == fingerprints.keys())
+
+
+def _require_overlap_inputs(root, sources, catalogue_version, saved_conditions):
+    for sid, source in sources.items():
+        verify_overlap_cloud(sid, source)
+    if (catalogue_version != FileVersion.at_path(scans_path(root))
+            or edge_key(load_settings(root).registration) != saved_conditions):
+        raise CalculationRefused("Scans or ICP settings changed. Compute overlaps again.")
+
+
+def overlap_resume_input(root, scans, key, published, current):
     """Resume matching work, falling back to the published overlap generation."""
-    index, staged = indexed_edges(root, scans, folder=pending)
+    index, staged = indexed_edges(root, scans, folder=edges_dir(root) / _PENDING_FOLDER)
     return (index, staged) if index is not None and index.get("params") == key else (published, current)
 
 
@@ -457,28 +477,3 @@ def _compute_pair(source, target, source_points, target_points, params, *, prior
             return EdgeRecord(source, target, "failed", overlap, str(error))
         return EdgeRecord(source, target, "ok", overlap, result=result)
     return EdgeRecord(source, target, "no_overlap", overlap)
-
-
-def _prepare_review_blocks(root, scans, edges, progress, cancelled):
-    # Load the block-cache builder only when preparing point blocks for Review.
-    from cloudet.data.block_cache import build_blocks, load_blocks
-
-    needed = {scan for pair, edge in edges.records.items() if edge.result is not None for scan in pair}
-    for scan_id, scan in scans.items():
-        if cancelled is not None and cancelled():
-            return
-        if scan_id not in needed:
-            continue
-        path = resolve_cloud_path(root, scan)
-        if load_blocks(root, scan_id, path, exact=True) is not None:
-            continue
-        if progress is not None:
-            progress(f"Preparing Review blocks for {scan_id}", 1.0)
-        try:
-            blocks = build_blocks(root, scan_id, path, should_stop=cancelled)
-        except (OSError, ValueError) as error:
-            if progress is not None:
-                progress(f"Review blocks unavailable for {scan_id}: {error}", 1.0)
-        else:
-            if blocks is None and progress is not None and not (cancelled and cancelled()):
-                progress(f"Review blocks unavailable for {scan_id}", 1.0)

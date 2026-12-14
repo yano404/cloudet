@@ -11,6 +11,7 @@ pytest.importorskip("open3d")
 from tests.support.project_records import write_project_record
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+from cloudet.data.block_cache import blocks_dir, has_source_blocks
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.cloud_identity import cloud_identity
 from cloudet.data.operations.operation_history import read_operation_history
@@ -31,8 +32,6 @@ from tests.support.overlap_testbed import OVERLAP_SETTINGS, TRUE_POSES, overlapp
 
 def test_compute_prepares_review_points(project):
     """Computing overlaps prepares review points."""
-    from cloudet.data.block_cache import has_source_blocks
-
     root, edges = project
     participating = {scan for pair, edge in edges.records.items() if edge.result is not None for scan in pair}
     assert participating
@@ -180,7 +179,7 @@ def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
     shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
     index = copy / "registration" / "edges" / "index.json"
     doc = read_project_json(index)
-    doc["generation"] = "prior"
+    doc["generation"] = "grid-prior"
     for (source, target), record in load_edges(copy).records.items():
         record.result_file.rename(index.parent / f"{source}__{target}.npz")
     for sid, fp in doc["scans"].items():
@@ -307,6 +306,9 @@ def test_reconsiders_old_negative_pair(adjusted_overlaps):
             row.update(status="no_overlap", overlap_points=0)
     try:
         store_payload(index_path, EDGES, doc, root=root, inputs=read_record(index_path, EDGES)["inputs"])
+        freshness = edge_freshness(root, OVERLAP_SETTINGS)
+        assert freshness.unverified_generation
+        assert len(freshness.todo) == len(doc["pairs"])
         assert compute_edges(root, OVERLAP_SETTINGS).records[("a", "b")].status == "ok"
     finally:
         prior.write_bytes(prior_contents)
@@ -359,6 +361,7 @@ def test_paused_run_keeps_published_pairs(paused_pair):
 
 def test_resume_reuses_finished_pair(paused_pair):
     root, params, calls, _ = paused_pair
+    assert edge_freshness(root, params).todo == [("a", "c"), ("b", "c")]
 
     compute_edges(root, params)
 
@@ -418,12 +421,32 @@ def test_faces_follow_the_open_project(overlap_copy):
 def test_computed_index_cites_the_action(overlap_copy):
     save_settings(overlap_copy, replace(load_settings(overlap_copy), registration=OVERLAP_SETTINGS))
     before = len(read_operation_history(overlap_copy).operations)
-    compute_edges(overlap_copy, OVERLAP_SETTINGS)
+    compute_edges(overlap_copy, OVERLAP_SETTINGS, force=True)
 
     action, = read_operation_history(overlap_copy).operations[before:]
     document = read_record(overlap_copy / "registration" / "edges" / "index.json", EDGES)
     assert action.kind == "register.overlaps.compute"
     assert any(item.get("operation") == action.identity for item in document["inputs"])
+
+
+def test_ready_index_is_reused_without_write(overlap_copy):
+    index = overlap_copy / "registration" / "edges" / "index.json"
+    before = index.read_bytes()
+    history = read_operation_history(overlap_copy)
+
+    compute_edges(overlap_copy, OVERLAP_SETTINGS)
+
+    assert index.read_bytes() == before
+    assert read_operation_history(overlap_copy) == history
+
+
+def test_rebuilds_missing_review_blocks(overlap_copy):
+    shutil.rmtree(blocks_dir(overlap_copy, "a"))
+    assert not has_source_blocks(overlap_copy, "a", exact=True)
+
+    compute_edges(overlap_copy, OVERLAP_SETTINGS)
+
+    assert has_source_blocks(overlap_copy, "a", exact=True)
 
 
 def test_source_change_discards_work(overlap_copy):

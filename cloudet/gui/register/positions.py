@@ -19,7 +19,7 @@ from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.register import overlaps
-from cloudet.register.overlaps import load_edges_for_browser, overlap_settings_changed
+from cloudet.register.overlaps import load_edges_for_browser, overlap_refresh_note
 from cloudet.register.position_edits import cone_files
 from cloudet.register.use_switch import set_use
 
@@ -138,7 +138,9 @@ class Positions:
         self._show_position_choice(item)
 
     def _describe(self):
-        scans = self.window.project_state.view.scans
+        view = self.window.project_state.view
+        scans = view.scans
+        params = view.settings.registration
         n_used = sum(r.used_next for r in self.rows)
         n_ex = sum(r.excluded for r in self.rows)
         n_diff = sum(r.differs for r in self.rows)
@@ -149,10 +151,7 @@ class Positions:
         missing = [p.name for p in scans.positions if not scans.members(p.id)]
         notices = [f"no scan: {', '.join(missing)}" if missing else "",
                    "No overlaps yet (Compute overlaps)." if not self.edges or not self.edges.records else "",
-                   "ICP settings have changed. Run Compute overlaps."
-                   if self.window.project_state.view.settings.registration.use_edges
-                   and overlap_settings_changed(self.window.project_state.view.root, self.window.project_state.view.settings.registration) else "",
-                   "Overlap use is off in the settings." if not self.window.project_state.view.settings.registration.use_edges else "",
+                   overlap_refresh_note(view.root, params) if params.use_edges else "Overlap use is off in the settings.",
                    f"{n_diff} treated otherwise by the solution shown" if n_diff else ""]
         self.summary.setText("\n".join(filter(None, notices)))
 
