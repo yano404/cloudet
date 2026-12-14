@@ -186,7 +186,7 @@ class WorkspaceEntry:
     create: Callable[[], None]
     shown: Callable[[bool], None]
     file_actions: tuple = ()
-    leaving: Callable[[], bool] | None = None
+    leaving: Callable[[Callable[[], None]], None] | None = None
     command_scope: Callable = nullcontext
     reveal: Callable | None = None
     _built: bool = False
@@ -214,13 +214,18 @@ class WorkspaceNavigation:
         self.may_enter = may_enter
         self.leave = leave
 
-    def select(self, current, requested):
+    def select(self, current, requested, entered):
         """Switch once, leaving the outgoing page active if the user cancels."""
         self.selected(current)
         if not self.may_enter(requested):
             return
-        if current == requested:
-            self.activate(requested, changed=False)
-            return
-        if self.leave(current):
-            self.activate(requested, changed=True)
+        changed = current != requested
+
+        def activate():
+            self.activate(requested, changed=changed)
+            entered()
+
+        if changed:
+            self.leave(current, activate)
+        else:
+            activate()

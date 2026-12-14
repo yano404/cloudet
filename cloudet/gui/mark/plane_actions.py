@@ -338,16 +338,18 @@ class PlaneActions:
         )
         self.page.browser.sync_action_states()
 
-    def save_all_planes(self):
+    def save_all_planes(self, *, completed=None):
         """Write every scan with unsaved planes.
 
         Fit planes in the open scan before saving if their points are available.
         """
         if self.save_pending_export is not None and self.save_pending_export():
+            if completed is not None:
+                completed()
             return
         if self.page.window().project_state.mark is None:
             raise UserError("open a project first")
-        self.page.run_mark_operation(self._save_steps())
+        self.page.run_mark_operation(self._save_steps(), completed=completed)
 
     def _save_steps(self):
         yield from self._fit_unfitted_planes()

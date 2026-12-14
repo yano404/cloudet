@@ -13,6 +13,7 @@ class _Sequence:
     steps: Generator
     snapshot: Callable
     apply: Callable
+    completed: Callable | None
 
 
 class WorkSequence(QObject):
@@ -47,14 +48,14 @@ class WorkSequence(QObject):
         """Give the status bar the same title as the input-owning operation."""
         return self._activity.title_for(self._work)
 
-    def start(self, name, steps, *, snapshot, apply):
+    def start(self, name, steps, *, snapshot, apply, completed=None):
         """Take input ownership until the operation ends."""
         if self._closed():
             steps.close()
             return
         if self.busy:
             raise RuntimeError("an operation is already running")
-        self._sequence = _Sequence(name, steps, snapshot, apply)
+        self._sequence = _Sequence(name, steps, snapshot, apply, completed)
         self._gate.hold()
         self._resume()
 
@@ -77,6 +78,8 @@ class WorkSequence(QObject):
                 self._release(cancelled=True)
         except StopIteration:
             self._release()
+            if sequence.completed is not None:
+                sequence.completed()
         except BaseException as caught:
             self.report_failure("", str(caught))
             self._release()

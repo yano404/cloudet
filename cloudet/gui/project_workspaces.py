@@ -81,10 +81,9 @@ class ProjectWorkspaces:
             status=partial(self.window.status, workspace=workspace), status_now=partial(self.window.status_now, workspace=workspace),
         )
 
-    def select(self, workspace: str) -> None:
+    def select(self, workspace: str, entered) -> None:
         """Show a workspace if the current page can be left."""
-        with self.window.view3d.rendering_held():
-            self.navigation.select(self.window.workspace, workspace)
+        self.navigation.select(self.window.workspace, workspace, entered)
 
     def reveal(self, pane, selection):
         """Send the destination to the active workspace's public handler."""
@@ -104,30 +103,34 @@ class ProjectWorkspaces:
     def _may_enter_workspace(self, workspace):
         return workspace != "mark" or not self.window.files.read_only
 
-    def _leave_workspace(self, workspace):
+    def _leave_workspace(self, workspace, activate):
         leaving = self.entries[workspace].leaving
-        return leaving is None or leaving()
+        if leaving is None:
+            activate()
+        else:
+            leaving(activate)
 
     def _activate_workspace(self, workspace, *, changed):
-        entry = self.entries[workspace]
-        shown = entry.prepare() if changed else None
-        if changed:
-            if self.window.workspace == "measure":
-                self.measure_page.leave()
-            self.window.dock_layout.save()
-            self.window.dock_layout.select(workspace)
-            self.window.context_label.hide()
-            self.window.frame_label.hide()
-            self.window.status_line.clear()
-        self.window.keys.select(workspace)
-        self.window.view_sessions.select(self.presentations.get(workspace))
-        self._highlight_workspace(workspace)
-        self.window.pages.setCurrentWidget(entry.widget)
-        if shown is not None:
-            self.window.dock_layout.restore()
-            shown()
-        self.window.toolbar.show_stage_selector(workspace == "measure")
-        self.window.show_solution_caption()
+        with self.window.view3d.rendering_held():
+            entry = self.entries[workspace]
+            shown = entry.prepare() if changed else None
+            if changed:
+                if self.window.workspace == "measure":
+                    self.measure_page.leave()
+                self.window.dock_layout.save()
+                self.window.dock_layout.select(workspace)
+                self.window.context_label.hide()
+                self.window.frame_label.hide()
+                self.window.status_line.clear()
+            self.window.keys.select(workspace)
+            self.window.view_sessions.select(self.presentations.get(workspace))
+            self._highlight_workspace(workspace)
+            self.window.pages.setCurrentWidget(entry.widget)
+            if shown is not None:
+                self.window.dock_layout.restore()
+                shown()
+            self.window.toolbar.show_stage_selector(workspace == "measure")
+            self.window.show_solution_caption()
 
     @contextmanager
     def _preparing_workspace(self):
@@ -164,8 +167,11 @@ class ProjectWorkspaces:
     def _show_measure(self, _first):
         self.measure_page.enter()
 
-    def _leave_mark(self):
-        return self.mark_page is None or self.mark_page.confirm_leave()
+    def _leave_mark(self, activate):
+        if self.mark_page is None:
+            activate()
+        else:
+            self.mark_page.confirm_leave(activate)
 
     def _show_mark(self, first: bool) -> None:
         page = self.mark_page

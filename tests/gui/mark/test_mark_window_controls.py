@@ -1,6 +1,14 @@
 from __future__ import annotations
 
+from threading import Event
+
+import numpy as np
+from PySide6.QtWidgets import QMessageBox
+
+from cloudet.data.layout import scan_dir
+from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.gui.common.jobs import JobName
+from cloudet.gui.mark import plane_actions
 from cloudet.gui.window import ProjectWindow
 import pytest
 from tests.support.window_actions import headers, table_rows
@@ -25,8 +33,6 @@ def test_close_drops_late_display(mark_window, monkeypatch):
 
 def test_loading_scan_blocks_close(mark_window, qtbot, monkeypatch):
     """Close during scan load leaves the window open."""
-    from threading import Event
-
     from cloudet.gui.mark import scans
 
     read_cloud = scans.read_cloud_for_browser
@@ -299,8 +305,6 @@ def test_clean_mark_leaves_without_prompt(mark_window, monkeypatch):
 
 @pytest.fixture
 def cancelled_mark_exit(mark_window, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
-
     window = mark_window
     answers = iter((QMessageBox.Cancel, QMessageBox.Discard, QMessageBox.Save))
     prompts = []
@@ -337,6 +341,54 @@ def test_discard_allows_register(discarded_mark_exit):
     window, _ = discarded_mark_exit
     assert window.workspace == "register" and not window.mark_page.scans.has_dirty_planes()
     assert not window.mark_page.edits.planes
+
+
+@pytest.fixture
+def held_plane_fit(mark_window, qtbot, monkeypatch):
+    window = mark_window
+    page = window.mark_page
+    qtbot.waitUntil(lambda: len(page.state.full_points) > 0)
+    rows = np.flatnonzero(page.state.full_points[:, 2] == 0.0)
+    window.project_state.mark.add_plane(rows)
+    started, release = Event(), Event()
+    calculate = plane_actions.fit_plane
+
+    def hold(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(plane_actions, "fit_plane", hold)
+    try:
+        yield window, started, release
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+
+def test_fit_holds_workspace(held_plane_fit, qtbot):
+    window, started, _ = held_plane_fit
+    window.mark_page.browser.fit_plane.trigger()
+    qtbot.waitUntil(started.is_set)
+
+    window.set_workspace("register")
+
+    assert window.workspace == "mark"
+
+
+def test_exit_saves_the_fitted_plane(held_plane_fit, qtbot, monkeypatch):
+    window, started, release = held_plane_fit
+    monkeypatch.setattr(window.dialogs, "run", lambda _question: QMessageBox.Save)
+    window.set_workspace("register")
+    qtbot.waitUntil(started.is_set)
+    assert window.workspace == "mark"
+
+    release.set()
+    qtbot.waitUntil(lambda: window.workspace == "register")
+
+    folder = scan_dir(window.project_state.view.root, window.mark_page.state.open_scan)
+    planes, _ = scan_plane_docs(folder)
+    assert planes[0]["fit"]["plane"] is not None
 
 
 @pytest.fixture

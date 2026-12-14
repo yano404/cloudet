@@ -54,9 +54,10 @@ class MarkPage(QWidget):
         )
         return MarkInputs(self.state.open_scan, self.state.full_points, model.doc() if model else None, parameters)
 
-    def run_mark_operation(self, steps):
+    def run_mark_operation(self, steps, *, completed=None):
         """Submit a work sequence through the Mark edit boundary."""
-        self.window().run_steps("mark operation", steps, workspace="mark", snapshot=self.mark_operation_snapshot)
+        self.window().run_steps("mark operation", steps, workspace="mark", snapshot=self.mark_operation_snapshot,
+                                completed=completed)
 
     def __init__(self, window):
         super().__init__(window.pages)
@@ -298,25 +299,33 @@ class MarkPage(QWidget):
             return True
         return False
 
-    def confirm_leave(self) -> bool:
-        """Apply the user's decision when leaving the Mark workspace."""
+    def confirm_leave(self, activate):
+        """Leave only after the chosen save or discard has completed."""
         if self.face.region_fit_pending:
             self.window().status("Wait for the region fit before switching workspaces.", workspace="mark")
-            return False
-        complete = self._prepare_save("leaving")
-        if complete is None:
-            return False
-        complete()
-        return True
+            return
+        if self.window().job_queue.sequence.busy:
+            self.window().status("Wait for the current Mark operation before switching workspaces.", workspace="mark")
+            return
+        choice = self._save_choice("leaving")
+        if choice == QMessageBox.Save:
+            self.browser.plane_actions.save_all_planes(completed=activate)
+            return
+        if choice == QMessageBox.Discard:
+            self.stickers.discard_pending_marker_edits()
+        elif choice is not None:
+            return
+        activate()
 
     def prepare_close(self) -> Callable[[], None] | None:
         """Ask how to handle Mark changes before the window closes."""
-        return self._prepare_save("closing")
+        return {QMessageBox.Save: self.stickers.save_all_scans,
+                QMessageBox.Discard: self.stickers.discard_pending_marker_edits,
+                None: lambda: None}.get(self._save_choice("closing"))
 
-    def _prepare_save(self, action):
-        stickers = self.stickers
+    def _save_choice(self, action):
         if not (self.scans.has_dirty_planes() or self.sticker_recording.export_pending):
-            return lambda: None
+            return None
         message = f"Save Mark changes before {action}?"
         buttons = QMessageBox.Save | QMessageBox.Cancel
         if self.sticker_recording.export_pending:
@@ -325,12 +334,7 @@ class MarkPage(QWidget):
             buttons |= QMessageBox.Discard
         box = QMessageBox(QMessageBox.Question, "Unsaved Mark changes", message, buttons, self.window())
         box.setDefaultButton(QMessageBox.Save)
-        answer = self.window().dialogs.run(box)
-        if answer == QMessageBox.Save:
-            return stickers.save_all_scans
-        if answer == QMessageBox.Discard:
-            return stickers.discard_pending_marker_edits
-        return None
+        return self.window().dialogs.run(box)
 
     def _save_pending_sticker_export(self):
         stickers = self.stickers

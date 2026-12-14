@@ -145,10 +145,12 @@ class ProjectWindow(QMainWindow):
 
     def navigate(self, workspace, pane=None, selection=None):
         """Enter a workspace and reveal a destination after the transition succeeds."""
-        self.workspaces.select(workspace)
-        self._update_workspace_menu(workspace=self.workspace)
-        if workspace == self.workspace and pane is not None:
-            self.workspaces.reveal(pane, selection)
+        def entered():
+            self._update_workspace_menu(workspace=self.workspace)
+            if pane is not None:
+                self.workspaces.reveal(pane, selection)
+
+        self.workspaces.select(workspace, entered)
 
     def _open_project(self, project_dir):
         if not self.files.open_project(project_dir):
@@ -286,12 +288,12 @@ class ProjectWindow(QMainWindow):
         status = partial(self.status, workspace=workspace) if self.workspaces.includes(workspace) else None
         return self.actions.run(fn, status_line=status, scope=scope, completing=completing, on_blocked=self._show_busy)
 
-    def run_steps(self, name, steps, *, workspace, snapshot=None):
+    def run_steps(self, name, steps, *, workspace, snapshot=None, completed=None):
         """Start a window operation with the page's guard and input revision."""
         if snapshot is None:
             snapshot = lambda: self.project_state.view.input_revision
         self.job_queue.sequence.start(name, steps, snapshot=snapshot,
-                                      apply=partial(self.guard, workspace=workspace, completing=True))
+                                      apply=partial(self.guard, workspace=workspace, completing=True), completed=completed)
 
     def _show_busy(self):
         self.status_line.show_busy(self.job_queue.sequence.work_title)
