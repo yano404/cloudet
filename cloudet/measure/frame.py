@@ -137,15 +137,21 @@ def axes_from_z(direction: Differential):
     width = direction.jacobian.shape[-1]
     x_axis, y_axis, z_axis = tuple(Differential.constant(axis, width) for axis in np.eye(3))
     cosine = vector_dot(z_axis, direction)
-    if cosine.value < -1.0 + _ALIGN_EPS:
+    direction_x = vector_dot(x_axis, direction)
+    direction_y = vector_dot(y_axis, direction)
+    denominator = 1.0 + cosine
+    if cosine.value < 0.0:
+        # A unit direction also gives 1 + z = (x² + y²) / (1 − z) without cancellation.
+        denominator = (direction_x * direction_x + direction_y * direction_y) / (-cosine + 1.0)
+    if denominator.value < _ALIGN_EPS:
         # At the antipode, retain the convention of a half turn about a perpendicular.
         perpendicular = x_axis - direction * vector_dot(x_axis, direction)
         perpendicular = perpendicular / vector_length(perpendicular)
         return tuple(2 * perpendicular * vector_dot(perpendicular, axis) - axis
                      for axis in (x_axis, y_axis, z_axis))
-    correction = (direction + z_axis) / (1.0 + cosine)
-    return (x_axis - correction * vector_dot(x_axis, direction),
-            y_axis - correction * vector_dot(y_axis, direction), direction)
+    lateral = x_axis * direction_x + y_axis * direction_y
+    correction = lateral / denominator + z_axis
+    return (x_axis - correction * direction_x, y_axis - correction * direction_y, direction)
 
 
 def rotation_mapping_to_z(direction: np.ndarray) -> np.ndarray:

@@ -44,6 +44,21 @@ def test_vertical_axis_transmits_tilt():
     assert vector_dot(z_axis, point).jacobian * 1e-4 == pytest.approx([0.1])
 
 
+def test_rotation_near_negative_z_is_rigid():
+    rotation = rotation_mapping_to_z([1.42e-6, 0., -1.])
+    assert rotation @ rotation.T == pytest.approx(np.eye(3), abs=1e-12)
+
+
+def test_negative_z_derivative_matches_motion():
+    lateral, step = 1.42e-6, 1e-10
+    downward = np.sqrt(1.0 - lateral**2)
+    direction = Differential(np.array([lateral, 0., -downward]), np.array([[0.], [1.], [0.]]))
+    derivative = np.stack([axis.jacobian[:, 0] for axis in axes_from_z(direction)])
+    plus = rotation_mapping_to_z([lateral, step, -downward])
+    minus = rotation_mapping_to_z([lateral, -step, -downward])
+    assert derivative == pytest.approx((plus - minus) / (2 * step), rel=1e-6, abs=1e-10)
+
+
 def test_rotation_antiparallel_z():
     r = rotation_mapping_to_z([0.0, 0.0, -1.0])
     assert np.allclose(r @ np.array([0.0, 0.0, -1.0]), [0.0, 0.0, 1.0])
