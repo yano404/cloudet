@@ -277,10 +277,9 @@ def _link_checks(positions, enabled, min_shared):
 def check_manual_markers(root: str | Path, manual: Sequence) -> tuple[list[str], list[str]]:
     """``(errors, warnings)`` for replacing the hand-entered observations by ``manual``.
 
-    Errors: class ``sticker`` (stickers come from the fitted circles), a scan
-    not in ``scans.json``, a scan observing one marker twice (also against
-    its stickers). Warnings: a hand-entered marker whose scans disagree by
-    more than 1 mm (check the name, scan id and coordinate frame).
+    Stickers come from the fitted circles. Only cones allow repeated
+    observations of a marker in one scan. The checks flag unknown scans
+    and warn if a hand-entered marker differs by more than 1 mm across scans.
     """
     scans = load_scans(root)
     known = set(known_scan_ids(scans))

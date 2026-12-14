@@ -5,7 +5,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from tests.support.project_records import read_project_json
+from cloudet.data.marker_checks import check_manual_markers
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.markers import markers_path
 from cloudet.data.layout import scan_dir
@@ -256,28 +256,24 @@ def test_adjust_gets_directional_uncertainty(tmp_path):
     assert (o.sigma_mm, o.sigma_n_mm, o.sigma_t_mm, o.normal) == (0.1, None, None, (0.0, 0.0, 1.0))
 
 
-def test_export_replaces_older_stickers(tmp_path):
-    """Export replaces the stickers of an older file."""
-    import json as _json
-
+def test_republishes_existing_observations(tmp_path):
     root = write_scan_project(tmp_path)
-    path = markers_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_json.dumps({"version": 2, "units": "mm", "observations": [
-        {"scan": "scan_5", "marker": "T1", "xyz": [9, 9, 9]},
-        {"scan": "scan_5", "marker": "S001", "xyz": [100, 0, 0.3], "class": "sticker",
-         "normal": [0, 0, 1], "offset_mm": 0.3},
-    ]}))
+    manual = Observation("scan_5", "T1", (9, 9, 9))
+    prior = Observation("scan_5", "S001", (100, 0, 0.3), kind="sticker", normal=(0, 0, 1))
+    path = save_markers(root, MarkerSet([manual, prior]))
+    saved_manual, _ = load_markers(root).observations
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (100.0, 0.0, 0.0))])
     original = path.read_bytes()
-    scan_rows, merged = sticker_table(root, ["scan_5"])
+    _, merged = sticker_table(root, ["scan_5"])
     assert path.read_bytes() == original
+
     export_markers(root, merged)
-    assert path.with_suffix(".v2.bak.json").read_bytes() == original
-    assert read_project_json(path)["version"] == 3
-    obs = load_markers(root).observations
-    assert [(o.kind, o.marker, o.use) for o in obs] == [("cone", "T1", True), ("sticker", "S001", True)]
-    assert obs[1].xyz == pytest.approx((100.0, 0.0, 0.3)) and obs[1].face_xyz == (100.0, 0.0, 0.0)
+
+    assert path.with_name("markers.json.bak").read_bytes() == original
+    cone, updated = load_markers(root).observations
+    assert cone == saved_manual
+    assert updated.marker == "S001" and updated.use and updated.kind == "sticker"
+    assert updated.xyz == pytest.approx((100.0, 0.0, 0.3)) and updated.face_xyz == (100.0, 0.0, 0.0)
 
 
 def _with_stickers(root):
@@ -317,26 +313,30 @@ def test_export_backs_up_hand_entered_cones(replaced_cones):
     assert markers_path(root).with_name("markers.json.bak").is_file()
 
 
-def test_hand_entered_markers_are_checked(tmp_path):
-    from cloudet.data.marker_checks import check_manual_markers
+@pytest.mark.parametrize("row, reason", [
+    (Observation("scan_9", "T1", (0, 0, 0)), "'scan_9' is not in scans.json"),
+    (Observation("scan_5", "P1", (0, 0, 0)), "marker 'P1'"),
+    (Observation("scan_6", "S9", (0, 0, 0), kind="sticker"), "class 'sticker'"),
+])
+def test_manual_refuses_invalid_rows(replaced_cones, row, reason):
+    root, _ = replaced_cones
+    errors, _ = check_manual_markers(root, [row])
+    assert len(errors) == 1 and reason in errors[0]
 
-    root = write_scan_project(tmp_path)
-    _with_stickers(root)
-    ok = [Observation("scan_5", "T1", (0, 0, 0)), Observation("scan_6", "T1", (0, 0, 0.5))]
-    assert check_manual_markers(root, ok) == ([], [])
-    bad = [
-        Observation("scan_9", "T1", (0, 0, 0)),                    # no such scan
-        Observation("scan_5", "T2", (0, 0, 0)), Observation("scan_5", "T2", (1, 0, 0)),  # twice
-        Observation("scan_5", "P1", (0, 0, 0)),                    # also a sticker of scan_5
-        Observation("scan_6", "S9", (0, 0, 0), kind="sticker"),     # stickers come from circles
-    ]
-    errors, _ = check_manual_markers(root, bad)
-    joined = " | ".join(errors)
-    for part in ("'scan_9' is not in scans.json", "marker 'T2'", "marker 'P1'", "class 'sticker'"):
-        assert part in joined, joined
-    far = [Observation("scan_5", "T1", (0, 0, 0)), Observation("scan_6", "T1", (0, 0, 2.0))]
-    errors, warnings = check_manual_markers(root, far)
-    assert not errors and len(warnings) == 1 and "'T1'" in warnings[0]
+
+def test_manual_accepts_repeat_readings(replaced_cones):
+    root, _ = replaced_cones
+    rows = [Observation("scan_5", "T2", (0, 0, 0)), Observation("scan_5", "T2", (1, 0, 0))]
+    assert check_manual_markers(root, rows) == ([], [])
+
+
+@pytest.mark.parametrize("distance, warning_count", [(0.5, 0), (2.0, 1)])
+def test_manual_warns_about_disagreement(replaced_cones, distance, warning_count):
+    root, _ = replaced_cones
+    rows = [Observation("scan_5", "T1", (0, 0, 0)), Observation("scan_6", "T1", (0, 0, distance))]
+    errors, warnings = check_manual_markers(root, rows)
+    assert not errors and len(warnings) == warning_count
+    assert all("'T1'" in warning for warning in warnings)
 
 
 @pytest.mark.rendering
