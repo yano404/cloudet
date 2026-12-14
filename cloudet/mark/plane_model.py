@@ -88,10 +88,6 @@ class ProjectModel:
         self._pending_kinds: set[str] = set()
         self._pending_sids: set[str] = set()
 
-    @property
-    def repository(self) -> PlaneRepository:
-        return self._repo
-
     # -- subscription -------------------------------------------------------
 
     def subscribe(self, fn: Listener) -> Callable[[], None]:
@@ -103,9 +99,6 @@ class ProjectModel:
     @property
     def open_sid(self) -> str | None:
         return self._open
-
-    def is_loaded(self, sid: str) -> bool:
-        return sid in self._docs
 
     def doc(self, sid: str | None = None) -> ScanDoc | None:
         """The loaded doc of ``sid`` (default: open scan), or None if unread."""
@@ -144,10 +137,6 @@ class ProjectModel:
     def view(self, sid: str | None = None) -> ScanView:
         d = self.doc(sid)
         return ScanView() if d is None else d.view
-
-    @property
-    def active_plane_id(self) -> int | None:
-        return self.view().active_plane_id
 
     def is_dirty(self, sid: str | None = None) -> bool:
         d = self.doc(sid)

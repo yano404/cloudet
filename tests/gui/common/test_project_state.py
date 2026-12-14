@@ -90,7 +90,7 @@ def test_mark_opens_on_chosen_plane():
     state.update_selection(PlaneKey, (picked,))
     state.bind_mark(model)
     displayed = []
-    state.subscribe(lambda fields: displayed.append(model.active_plane_id) if "mark" in fields else None)
+    state.subscribe(lambda fields: displayed.append(model.view().active_plane_id) if "mark" in fields else None)
 
     state.open_mark_scan("scan")
 

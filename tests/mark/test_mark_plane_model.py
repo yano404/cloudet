@@ -109,7 +109,7 @@ def test_reopen_keeps_empty_document(reopened_empty_scan):
     """Deleting all groups survives reopening."""
     model, _ = reopened_empty_scan
     assert model.planes() == ()
-    assert model.active_plane_id is None
+    assert model.view().active_plane_id is None
 
 
 def test_deleting_all_groups_sets_dirty(reopened_empty_scan):
@@ -159,7 +159,7 @@ def test_add_group_ids_never_reused():
     m.delete_planes([4])
     gid = m.add_plane(np.arange(2))
     assert gid == 5
-    assert m.active_plane_id == 5
+    assert m.view().active_plane_id == 5
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ def model_after_deleting_active_plane():
 
 def test_deleting_active_selects_first(model_after_deleting_active_plane):
     """Deleting the active group selects the first remaining."""
-    assert model_after_deleting_active_plane.active_plane_id == 0
+    assert model_after_deleting_active_plane.view().active_plane_id == 0
 
 
 def test_deleting_active_clears_plane_focus(model_after_deleting_active_plane):
@@ -229,14 +229,14 @@ def test_discard_releases_closed_document(model_with_two_edits):
     """Discarding a closed scan releases its document."""
     model = model_with_two_edits
     model.discard("b")
-    assert not model.is_loaded("b")
+    assert model.doc("b") is None
 
 
 def test_discard_restores_open_planes(model_with_two_edits):
     """Discarding the open scan restores its original groups."""
     model = model_with_two_edits
     model.discard()
-    assert model.is_loaded("a") and model.plane(0).name == "p0"
+    assert model.plane(0).name == "p0"
 
 
 def test_discard_all_clears_dirty_scans(model_with_two_edits):
@@ -260,7 +260,7 @@ def test_queries_on_unread_scan_do_not_adopt():
     m.open_scan("a")
     assert [s.id for s in m.summaries("b")] == [1]
     assert m.planes("b") == ()
-    assert not m.is_loaded("b")
+    assert m.doc("b") is None
     assert m.dirty_sids() == []
 
 

@@ -119,7 +119,7 @@ def test_pending_transaction_cannot_be_saved(transaction_model):
 
 def _check_invariants(m: ProjectModel, repo: InMemoryRepository) -> None:
     if m.open_sid is not None:
-        assert m.is_loaded(m.open_sid)
+        assert m.doc() is not None
     for sid in "abc":
         d = m.doc(sid)
         if d is None:
@@ -143,7 +143,7 @@ def _check_invariants(m: ProjectModel, repo: InMemoryRepository) -> None:
 
 def _queries(m: ProjectModel) -> tuple:
     return (
-        m.open_sid, tuple(m.dirty_sids()), m.active_plane_id,
+        m.open_sid, tuple(m.dirty_sids()), m.view().active_plane_id,
         tuple((sid, tuple((x.id, x.name, x.n_points) for x in m.summaries(sid))) for sid in "abc"),
         tuple(m.is_dirty(sid) for sid in "abc"),
     )
