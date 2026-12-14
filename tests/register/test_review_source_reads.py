@@ -1,15 +1,18 @@
 """Review block reads preserve the original file reader's points."""
 
 import json
+import os
 
 import numpy as np
 import pytest
 
-from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.core.se3 import so3_exp
 from cloudet.data.block_cache import build_blocks, has_source_blocks
 from cloudet.data.formats import cache_document, load_cache
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.surfaces import face_crops
 from cloudet.surfaces.face_crops import CropCache, read_crop, read_slab
 from cloudet.register.overlap_review import OverlapLook, review_start_message
 
@@ -176,3 +179,39 @@ def test_active_writer_blocks_cache_creation(cloud, placement):
 
     assert not has_source_blocks(root, "side")
     assert not list(blocks_dir(root, "side").glob("*.npy"))
+
+
+def test_replacement_invalidates_cube(cloud, placement):
+    root = cloud.parent
+    build_blocks(root, "side", cloud, block_mm=40.0)
+    cache = CropCache(exact_blocks=True)
+    centre = [22.0, -50.0, 1.0]
+    cached = cache.get(root, "side", placement, centre, 175.0)
+    assert cached.via == "blocks"
+    original = cloud.stat()
+    replacement = root / "replacement.ply"
+    write_ply_xyz(replacement, read_ply_xyz(cloud) + [0., 0., 0.5])
+    os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+    replacement.replace(cloud)
+    fresh = read_crop(cloud, "side", placement, centre, 175.0)
+
+    updated = cache.get(root, "side", placement, centre, 175.0)
+
+    np.testing.assert_array_equal(updated.index, fresh.index)
+    np.testing.assert_array_equal(updated.points, fresh.points)
+
+
+def test_replacement_during_read_is_refused(cloud, placement, monkeypatch):
+    raw_read = face_crops.read_ply_xyz_in_box
+    replacement = cloud.with_name("replacement.ply")
+    write_ply_xyz(replacement, read_ply_xyz(cloud) + 0.25)
+
+    def replace_after_read(path, inside):
+        points = raw_read(path, inside)
+        replacement.replace(path)
+        return points
+
+    monkeypatch.setattr(face_crops, "read_ply_xyz_in_box", replace_after_read)
+
+    with pytest.raises(CalculationRefused, match="scan points changed"):
+        read_crop(cloud, "side", placement, [0., 0., 0.], 175.0)

@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.register.cylinder_surface import cylinder_review
 from cloudet.surfaces.face_collection import FaceSeed
 from cloudet.register.face_gap import face_gap_project
 from cloudet.surfaces.face_sampling import band_points
@@ -296,22 +301,17 @@ def test_late_visible_scan_joins_the_fit(tmp_path, monkeypatch):
         assert gaps[sid].summary["median_um"] == pytest.approx(fgaps[sid].summary["median_um"], abs=1e-6)
 
 
-def test_cylinder_explains_sparse_bins(tmp_path, monkeypatch):
+def test_cylinder_explains_sparse_bins(tmp_path):
     """Cylinder review explains insufficient bin support."""
-    from types import SimpleNamespace
-
-    from cloudet.data.scans import Scan, ScanSet, save_scans
-    from cloudet.surfaces import face_crops
-    from cloudet.register.cylinder_surface import cylinder_review
-
+    project = tmp_path
     point = np.array([5., 0., 0.])
     cylinder = SimpleNamespace(normal=[0., 0., 1.], axis_point=np.zeros(3), radius_mm=5., anchor=point)
     found = SimpleNamespace(faces=[cylinder], labels=np.array([0]), points=point[None, :])
     look = SimpleNamespace(source="source", target="target", found=found)
-    save_scans(tmp_path, ScanSet([Scan(scan, f"{scan}.ply") for scan in ("source", "target")]))
-    crop = SimpleNamespace(registered=lambda _transform: np.empty((0, 3)))
-    monkeypatch.setattr(face_crops, "read_crop", lambda *_args: crop)
+    save_scans(project, ScanSet([Scan(scan, f"{scan}.ply") for scan in ("source", "target")]))
+    for scan in ("source", "target"):
+        write_ply_xyz(project / f"{scan}.ply", np.array([[5000., 5000., 5000.]]))
     transforms = {scan: np.eye(4) for scan in ("source", "target")}
 
     with pytest.raises(ValueError, match="No cylinder bins contain enough points"):
-        cylinder_review(tmp_path, look, cylinder, transforms)
+        cylinder_review(project, look, cylinder, transforms)

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 import numpy as np
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plyio import read_ply_xyz_in_box
 from cloudet.surfaces.constants import (
     CROP_CHUNK_POINTS,
@@ -18,14 +18,14 @@ from cloudet.surfaces.constants import (
 )
 from cloudet.data.constants import REVIEW_BAND_MM as BAND_MM
 from cloudet.data.block_cache import load_blocks
+from cloudet.data.files import FileVersion
 from cloudet.data.scans import scan_cloud_path
 from cloudet.core.se3 import untransform_rows
 
 
 class _CropSource(NamedTuple):
-    path: str
-    modified_ns: int
-    size_bytes: int
+    path: Path
+    version: FileVersion
 
 
 class _CropKey(NamedTuple):
@@ -70,8 +70,13 @@ class Crop:
 
 
 def _identity(path: Path) -> _CropSource:
-    st = path.stat()
-    return _CropSource(str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+    resolved = Path(path).resolve(strict=True)
+    return _CropSource(resolved, FileVersion.from_stat(resolved.stat()))
+
+
+def _require_same_source(expected, current):
+    if expected != current:
+        raise CalculationRefused(f"{expected.path.name}: scan points changed while reading the selected region.")
 
 
 def _exact_cube(blocks, rotation, translation, centre, centre_exported, half, inside, offset):
@@ -96,43 +101,44 @@ def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float
     cache (``blocks``: only the blocks meeting the cube) or through the whole file in chunks. Kept as
     float32 relative to the cube's centre in the cloud's frame (0.06 µm at 1 m)."""
 
-    path = Path(path)
-    T = np.asarray(T, dtype=np.float64)
-    R, t = T[:3, :3], T[:3, 3]
-    c = np.asarray(centre, dtype=np.float64)
+    source = _identity(path)
+    transform = np.asarray(T, dtype=np.float64)
+    rotation, translation = transform[:3, :3], transform[:3, 3]
+    registered_centre = np.asarray(centre, dtype=np.float64)
     half = cube_mm / 2.0
-    c_e = R.T @ (c - t)
-    offset = np.round(c_e)
-    r_e = half * np.sqrt(3.0)
+    exported_centre = rotation.T @ (registered_centre - translation)
+    offset = np.round(exported_centre)
+    exported_radius = half * np.sqrt(3.0)
 
     def inside(xyz):  # xyz in the cloud's frame (float64)
-        m = np.all(np.abs(xyz - c_e) <= r_e, axis=1)  # cheap prefilter in the file's frame
-        if m.any():
-            q = xyz[m] @ R.T + t
-            m[m] = np.all(np.abs(q - c) <= half, axis=1)
-        return m
+        near = np.all(np.abs(xyz - exported_centre) <= exported_radius, axis=1)  # cheap prefilter in the file's frame
+        if near.any():
+            placed = xyz[near] @ rotation.T + translation
+            near[near] = np.all(np.abs(placed - registered_centre) <= half, axis=1)
+        return near
 
     if blocks is not None and exact_blocks:
-        pts, idx = _exact_cube(blocks, R, t, c, c_e, half, inside, offset)
+        pts, idx = _exact_cube(blocks, rotation, translation, registered_centre, exported_centre, half, inside, offset)
         via = "blocks"
     elif blocks is not None:
-        ext = np.abs(R).T @ np.full(3, half)  # the turned cube's box in the cloud's frame
-        rel, idx = blocks.read(c_e - ext, c_e + ext, offset)
+        ext = np.abs(rotation).T @ np.full(3, half)  # the turned cube's box in the cloud's frame
+        rel, idx = blocks.read(exported_centre - ext, exported_centre + ext, offset)
         # the cube test in float32 about the cube's centre (it only decides in or out: 0.1 µm does not matter)
-        Rt = R.T.astype(np.float32)
-        d0 = (c_e - offset).astype(np.float32)
+        Rt = rotation.T.astype(np.float32)
+        d0 = (exported_centre - offset).astype(np.float32)
         keep = np.zeros(len(rel), dtype=bool)
         for a in range(0, len(rel), CROP_CHUNK_POINTS):
-            q = (rel[a:a + CROP_CHUNK_POINTS] - d0) @ Rt
-            np.abs(q, out=q)
-            keep[a:a + CROP_CHUNK_POINTS] = q.max(axis=1) <= half
+            placed = (rel[a:a + CROP_CHUNK_POINTS] - d0) @ Rt
+            np.abs(placed, out=placed)
+            keep[a:a + CROP_CHUNK_POINTS] = placed.max(axis=1) <= half
         pts, idx, via = rel[keep], idx[keep], "blocks"
     else:
-        xyz, idx = read_ply_xyz_in_box(path, inside)
+        xyz, idx = read_ply_xyz_in_box(source.path, inside)
         pts, via = (xyz - offset).astype(np.float32), "file"
+    _require_same_source(source, _identity(path))
     idx = np.asarray(idx)
-    return Crop(scan, c, float(cube_mm), pts, idx.astype(np.int32 if len(idx) and idx.max() < 2**31 else np.int64),
-                _identity(path), T.copy(), offset, via)
+    return Crop(scan, registered_centre, float(cube_mm), pts, idx.astype(np.int32 if len(idx) and idx.max() < 2**31 else np.int64),
+                source, transform.copy(), offset, via)
 
 
 def read_slab(path: str | Path, scan: str, T: np.ndarray, origin, n, u, v, us, vs, band_mm: float, blocks=None,
@@ -142,6 +148,7 @@ def read_slab(path: str | Path, scan: str, T: np.ndarray, origin, n, u, v, us, v
     without one, through the whole file in chunks (only the slab's points are kept).
     A sample step limits a block read to regularly spaced original points."""
 
+    source = _identity(path)
     T = np.asarray(T, dtype=np.float64)
     R, t = T[:3, :3], T[:3, 3]
     origin, n, u, v = (np.asarray(a, dtype=np.float64) for a in (origin, n, u, v))
@@ -180,10 +187,11 @@ def read_slab(path: str | Path, scan: str, T: np.ndarray, origin, n, u, v, us, v
             keep[k:k + CROP_CHUNK_POINTS] = inside(rel[k:k + CROP_CHUNK_POINTS])
         pts, idx, via = rel[keep], np.asarray(idx[keep]), "blocks"
     else:
-        xyz, idx = read_ply_xyz_in_box(path, lambda xyz: inside(xyz - offset))
+        xyz, idx = read_ply_xyz_in_box(source.path, lambda xyz: inside(xyz - offset))
         pts, idx, via = (xyz - offset).astype(np.float32), np.asarray(idx), "file"
+    _require_same_source(source, _identity(path))
     lo, hi = corners.min(axis=0), corners.max(axis=0)
-    return Crop(scan, (lo + hi) / 2.0, float(np.max(hi - lo)), pts, idx.astype(np.int64), _identity(Path(path)),
+    return Crop(scan, (lo + hi) / 2.0, float(np.max(hi - lo)), pts, idx.astype(np.int64), source,
                 T.copy(), offset, via)
 
 
@@ -200,6 +208,7 @@ def read_face_slab(path: str | Path, scan: str, T: np.ndarray, face, blocks, *, 
 def prepare_pick_slab(root, scan, transform, face, seed, *, cube_mm=CUBE_MM, band_mm=PICK_SLAB_MM, cache):
     """Resolve the immutable scan inputs before the worker reads its slab."""
     path = cache.crop_source(root, scan)
+    source = _identity(path)
     blocks = cache.blocks_for(root, scan, path)
     exact = cache._uses_source_crops(blocks)
     relative = np.asarray(seed, dtype=np.float64) - face.origin
@@ -207,13 +216,18 @@ def prepare_pick_slab(root, scan, transform, face, seed, *, cube_mm=CUBE_MM, ban
     half = cube_mm / 2.0
     span_u = centre_u - half, centre_u + half
     span_v = centre_v - half, centre_v + half
-    return partial(read_slab, path, scan, transform, face.origin, face.n, face.u, face.v,
-                   span_u, span_v, band_mm, blocks, exact_blocks=exact)
+    def slab():
+        crop = read_slab(path, scan, transform, face.origin, face.n, face.u, face.v,
+                         span_u, span_v, band_mm, blocks, exact_blocks=exact)
+        _require_same_source(source, crop.source)
+        return crop
+
+    return slab
 
 
 class CropCache:
     """Crops of the scans' source clouds around picks. A crop is reused only when it was read from the
-    same file (path, mtime, size) with the same transform, and its cube holds what is asked: a pick's
+    same file version with the same transform, and its cube holds what is asked: a pick's
     central half (S) or a face's whole box (another scan). The crops the current computation uses
     (since :meth:`begin`) are never dropped; others go oldest first when all together hold more than
     ``max_points``. For exact reads the block crop limit also applies during a computation.
@@ -256,16 +270,19 @@ class CropCache:
         self.require_active_point_request()
         if not self.use_blocks:
             return None
-        if not self.exact_blocks:
-            return self._read_blocks(root, scan, path)
-        key = Path(root), scan, Path(path)
-        if key not in self._mapped_blocks:
-            blocks = self._read_blocks(root, scan, path)
-            if blocks is None and self._prepare_blocks is not None:
-                blocks = self._prepare_blocks(root, scan, path)
-            self.require_active_point_request()
-            self._mapped_blocks[key] = blocks
-        return self._mapped_blocks[key]
+        source = _identity(path)
+        key = Path(root), scan
+        mapped = self._mapped_blocks.get(key) if self.exact_blocks else None
+        if mapped is not None and mapped[0] == source:
+            return mapped[1]
+        blocks = self._read_blocks(root, scan, source.path)
+        if self.exact_blocks and blocks is None and self._prepare_blocks is not None:
+            blocks = self._prepare_blocks(root, scan, source.path)
+        self.require_active_point_request()
+        _require_same_source(source, _identity(path))
+        if self.exact_blocks:
+            self._mapped_blocks[key] = source, blocks
+        return blocks
 
     def get(self, root: str | Path, scan: str, T: np.ndarray, x=None, cube_mm: float = CUBE_MM, *, need=None) -> Crop:
         """The crop of ``scan`` holding a pick at ``x`` (central half) or the box ``need`` = (lo, hi)."""
@@ -291,6 +308,7 @@ class CropCache:
             centre, size = np.asarray(x, dtype=np.float64), cube_mm
         self.require_active_point_request()
         crop = read_crop(path, scan, T, centre, size, blocks=blocks, exact_blocks=exact)
+        _require_same_source(ident, crop.source)
         self.require_active_point_request()
         if exact and len(crop.points) > self.max_block_points:
             return crop
@@ -321,11 +339,13 @@ class CropCache:
         """Another scan's points for a face: from its block cache, the face's slab only (read each
         time: cheap, and not held); without one, the crop holding the face's whole box (:meth:`get`)."""
         path = self.crop_source(root, scan)
+        source = _identity(path)
         blocks = self.blocks_for(root, scan, path)
         if blocks is None or self._uses_source_crops(blocks):
             return self.get(root, scan, T, cube_mm=cube_mm, need=face.box(band_mm))
         self.require_active_point_request()
         crop = read_face_slab(path, scan, T, face, blocks, band_mm=band_mm)
+        _require_same_source(source, crop.source)
         self.require_active_point_request()
         return crop
 
