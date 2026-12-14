@@ -32,7 +32,7 @@ from cloudet.data.files import (
     write_npy_atomic,
 )
 from cloudet.register.icp import IcpOptions, IcpResult, pair_icp
-from cloudet.register.overlap_cache import reusable_edges, same_cloud, scan_cloud_identity
+from cloudet.register.overlap_cache import capture_overlap_cloud, reusable_edges, same_cloud, verify_overlap_cloud
 from cloudet.register.overlap_grid import estimate_overlap
 from cloudet.register.overlap_files import (
     OVERLAP_POINT_INDEX_PREFIX, overlap_attachment_name, previous_overlap_attachment_name, read_overlap_result,
@@ -130,19 +130,23 @@ def _pack(ijk: np.ndarray) -> np.ndarray:
     return (ijk[:, 0] << 42) | (ijk[:, 1] << 21) | ijk[:, 2]
 
 
-def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, fp: dict) -> np.ndarray:
+def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, source) -> np.ndarray:
     """Thinned cloud of ``scan``, cached in ``scans/<id>/cache``."""
     npy, meta = registration_points_paths(root, scan.id, voxel_mm)
-    if npy.is_file() and meta.is_file():
-        try:
-            if same_cloud(load_cache(meta, "register_points", 1), fp, root, scan):
-                return validate_xyz(np.load(npy, allow_pickle=False), npy)
-        except (OSError, ValueError):
-            pass
-    xyz = voxel_downsample(read_ply_xyz(resolve_cloud_path(root, scan)), voxel_mm)
-    npy.parent.mkdir(parents=True, exist_ok=True)
-    write_npy_atomic(npy, xyz)
-    store_cache(meta, "register_points", 1, fp)
+    verify_overlap_cloud(scan.id, source)
+    with project_reader(root):
+        if npy.is_file() and meta.is_file():
+            try:
+                if same_cloud(load_cache(meta, "register_points", 1), source.identity, root, scan):
+                    return validate_xyz(np.load(npy, allow_pickle=False), npy)
+            except (OSError, ValueError):
+                pass
+    xyz = voxel_downsample(read_ply_xyz(source.path), voxel_mm)
+    with project_update(root, (npy, meta)):
+        verify_overlap_cloud(scan.id, source)
+        npy.parent.mkdir(parents=True, exist_ok=True)
+        write_npy_atomic(npy, xyz)
+        store_cache(meta, "register_points", 1, source.identity)
     return xyz
 
 
@@ -325,7 +329,8 @@ def _compute_edges(root, params, *, force, progress, cancelled, authored):
     if cancelled is not None and cancelled():
         return current
 
-    fps = {sid: scan_cloud_identity(root, scan) for sid, scan in by_id.items()}
+    sources = {sid: capture_overlap_cloud(root, scan) for sid, scan in by_id.items()}
+    fps = {sid: source.identity for sid, source in sources.items()}
     key = edge_key(params)
     pending = edges_dir(root) / _PENDING_FOLDER
     index, saved = _overlap_input(root, scans, pending, key, published, current) if not force else (None, EdgeSet())
@@ -341,7 +346,7 @@ def _compute_edges(root, params, *, force, progress, cancelled, authored):
         if sid not in clouds:
             if progress:
                 progress(f"reading {sid}", done / max(len(todo), 1))
-            clouds[sid] = _thinned_cloud(root, by_id[sid], params.voxel_mm, fps[sid])
+            clouds[sid] = _thinned_cloud(root, by_id[sid], params.voxel_mm, sources[sid])
         return clouds[sid]
 
     out = EdgeSet()
@@ -366,19 +371,23 @@ def _compute_edges(root, params, *, force, progress, cancelled, authored):
         record = _compute_pair(source, target, cloud(source), cloud(target), params, prior=prior.get((source, target)))
         out.records[(source, target)] = record
         with project_writer(root):
+            for sid in (source, target):
+                verify_overlap_cloud(sid, sources[sid])
             _store_pair_result(pending, record)
             write_overlap_index(root, pending, out, fps, key)
         done += 1
     if cancelled is not None and cancelled():
         return current
     with project_writer(root):
+        for sid, source in sources.items():
+            verify_overlap_cloud(sid, source)
         operation = None
         if authored:
             if catalogue_version != FileVersion.at_path(scans_path(root)) or edge_key(load_settings(root).registration) != key:
                 raise CalculationRefused("Scans or ICP settings changed. Compute overlaps again.")
             operation = record_operation("register.overlaps.compute", targets=tuple(f"scan:{scan_id}" for scan_id in fps),
                                          values={"settings": key, "source_clouds": fps})
-        _publish_overlaps(root, pending, out, fps, key, operation=operation)
+        _publish_overlaps(root, pending, out, sources, key, operation=operation)
     _prepare_review_blocks(root, by_id, out, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
@@ -402,7 +411,7 @@ def _store_pair_result(folder, record):
     record.result_file = destination
 
 
-def _publish_overlaps(root, pending, overlaps, fingerprints, conditions, *, operation=None):
+def _publish_overlaps(root, pending, overlaps, sources, conditions, *, operation=None):
     folder = edges_dir(root)
     records = tuple(record for record in overlaps.records.values()
                     if record.result is not None and (record.result_file is None or record.result_file.parent != folder))
@@ -413,7 +422,10 @@ def _publish_overlaps(root, pending, overlaps, fingerprints, conditions, *, oper
     with transaction as provenance:
         for record in records:
             _store_pair_result(folder, record)
+        fingerprints = {sid: source.identity for sid, source in sources.items()}
         write_overlap_index(root, folder, overlaps, fingerprints, conditions, inputs=(provenance,) if provenance else ())
+        for sid, source in sources.items():
+            verify_overlap_cloud(sid, source)
     try:
         (pending / "index.json").unlink(missing_ok=True)
     except OSError:

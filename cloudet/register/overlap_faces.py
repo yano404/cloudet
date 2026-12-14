@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.cloud_identity import cloud_identity
+from cloudet.data.files import project_reader
 from cloudet.data.scans import resolve_cloud_path
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.register.constants import (
@@ -84,9 +85,10 @@ def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=No
         return None, f"{scan.id}'s cloud file cannot be found ({ply})"
     try:
         fp = cloud_identity(ply, memo_dir=npy.parent, write_memo=False, should_stop=should_stop)
-        if not same_cloud(load_cache(meta, "register_points", 1), fp, root, scan):
-            return None, f"{scan.id}'s thinned cloud is of another cloud (Compute overlaps makes it again)"
-        return np.load(npy), ""
+        with project_reader(root):
+            if not same_cloud(load_cache(meta, "register_points", 1), fp, root, scan):
+                return None, f"{scan.id}'s thinned cloud is of another cloud (Compute overlaps makes it again)"
+            return np.load(npy), ""
     except Exception as e:  # noqa: BLE001 - an explanation only: said, never stops the Pre-check
         return None, f"{scan.id}'s thinned cloud cannot be read ({type(e).__name__}: {e})"
 

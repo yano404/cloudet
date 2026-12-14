@@ -35,8 +35,16 @@ def check_for_adjustment(root: str | Path, adjustment_id: str) -> dict | None:
 
 def retain_check(root: str | Path, source: Path) -> None:
     """Keep a Check in the record index before discarding an old adjustment copy."""
+    target = archived_check_target(root, source)
+    if target is not None:
+        write_atomic(target, lambda handle: handle.write(source.read_bytes()), sync=True)
+
+
+def archived_check_target(root, source):
+    """Locate the still absent index record needed to retain a Check."""
     payload = _read_check(source)
     if payload and _valid_id(payload.get("adjustment_id")):
         target = leave_one_out_path(root, payload["adjustment_id"])
         if not target.exists():
-            write_atomic(target, lambda handle: handle.write(source.read_bytes()), sync=True)
+            return target
+    return None

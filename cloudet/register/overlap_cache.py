@@ -15,8 +15,9 @@ import itertools
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.cache_paths import scan_cache_dir
-from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
+from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches, prepare_cloud_identity
 from cloudet.data.settings import RegistrationParams
 from cloudet.data.scans import Scan, load_scans, resolve_cloud_path
 
@@ -27,6 +28,24 @@ def scan_cloud_identity(root: Path, scan: Scan, *, write_memo: bool = True) -> d
     """The scan's cloud by content, the hash remembered in the scan's cache directory."""
     return cloud_identity(resolve_cloud_path(root, scan), memo_dir=scan_cache_dir(root, scan.id),
                           write_memo=write_memo)
+
+
+def capture_overlap_cloud(root, scan):
+    """Capture the portable digest and verify the source version that produced it."""
+    source = prepare_cloud_identity(resolve_cloud_path(root, scan), memo_dir=scan_cache_dir(root, scan.id))
+    verify_overlap_cloud(scan.id, source)
+    source.remember()
+    return source
+
+
+def verify_overlap_cloud(scan, source):
+    """Refuse to publish representative points for a file that changed during ICP."""
+    try:
+        if source.matches_source():
+            return
+    except FileNotFoundError:
+        pass
+    raise CalculationRefused(f"The point file for {scan} changed. Compute overlaps again.")
 
 
 def same_cloud(recorded, fp: dict, root: Path, scan: Scan) -> bool:

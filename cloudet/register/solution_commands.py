@@ -6,8 +6,8 @@ from pathlib import Path
 from cloudet.data.files import project_writer
 from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.overlap_exclusions import exclusions_doc
-from cloudet.data.registration_files import (ACTIVE_SOLUTION, ADJUSTMENT_FILES, covariance_path, load_registration,
-                                              perfect_photogrammetry_path, registration_dir, require_converged_solution, transforms_path)
+from cloudet.data.registration_files import (ACTIVE_SOLUTION, covariance_path, load_registration,
+                                              perfect_photogrammetry_path, require_converged_solution, transforms_path)
 from cloudet.data import solution_catalogue
 from cloudet.data.solution_catalogue import check_solution_name, next_solution_id, solution_doc
 from cloudet.data.solutions import SavedSolution, record_solution, save_solution, solutions_dir
@@ -67,6 +67,4 @@ def use_in_measure(root: str | Path, sid: str) -> dict:
         require_converged_solution(doc)
         action = record_operation("register.solution.use",
                                   targets=(f"solution:{sid}", f"adjustment:{doc['adjustment_id']}"))
-        targets = tuple(registration_dir(root) / filename for filename in ADJUSTMENT_FILES)
-        with publish_authored_operation(root, action, targets):
-            return use_kept(root, sid, retain_in_use=True)
+        return use_kept(root, sid, retain_in_use=True, operation=action)

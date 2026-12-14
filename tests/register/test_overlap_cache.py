@@ -9,7 +9,8 @@ import pytest
 pytest.importorskip("open3d")
 
 from tests.support.project_records import write_project_record
-from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.cloud_identity import cloud_identity
 from cloudet.data.operations.operation_history import read_operation_history
@@ -422,3 +423,26 @@ def test_computed_index_cites_the_action(overlap_copy):
     document = read_record(overlap_copy / "registration" / "edges" / "index.json", EDGES)
     assert action.kind == "register.overlaps.compute"
     assert any(item.get("operation") == action.identity for item in document["inputs"])
+
+
+def test_source_change_discards_work(overlap_copy):
+    root = overlap_copy
+    save_settings(root, replace(load_settings(root), registration=OVERLAP_SETTINGS))
+    path = root / "ply" / "a.ply"
+    original = path.read_bytes()
+    points = read_ply_xyz(path)
+    cached, metadata = registration_points_paths(root, "a", OVERLAP_SETTINGS.voxel_mm)
+    expected = (cached.read_bytes(), metadata.read_bytes())
+
+    def move_cloud(message, _fraction):
+        if message == "reading a":
+            write_ply_xyz(path, points + [7000.0, 0.0, 0.0])
+
+    with pytest.raises(CalculationRefused, match="point file for a changed"):
+        compute_edges(root, OVERLAP_SETTINGS, force=True, progress=move_cloud, authored=True)
+    assert read_operation_history(root) is None
+    assert (cached.read_bytes(), metadata.read_bytes()) == expected
+
+    path.write_bytes(original)
+    result = compute_edges(root, OVERLAP_SETTINGS, authored=True)
+    assert np.linalg.norm(result.centers["a"] - points.mean(axis=0)) < 100.0

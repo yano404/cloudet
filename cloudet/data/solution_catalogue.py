@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import re
 from pathlib import Path
 
@@ -15,7 +14,7 @@ from cloudet.data.registration_files import (
     registration_identity,
     transforms_path,
 )
-from cloudet.data.files import project_writer, reserve_number
+from cloudet.data.files import copy_atomic, project_writer, reserve_number
 from cloudet.data.records import UnsupportedRecord, edit_entry
 from cloudet.data.solutions import (
     NAMES_FILE,
@@ -114,7 +113,7 @@ def next_solution_id(root: str | Path) -> str:
     return f"s{number:04d}"
 
 
-def keep_in_use(root: str | Path, *, at: str | None = None) -> SavedSolution | None:
+def keep_in_use(root: str | Path, *, at: str | None = None, reserved=None) -> SavedSolution | None:
     """The solution in use without a record (transforms.json made before solutions were recorded) kept as one,
     before anything replaces it in Measure: its files copied to transforms_<id>.json and its covariance files,
     its record marked as made before (its inputs' versions are not known). None when the one in use has a record
@@ -125,13 +124,10 @@ def keep_in_use(root: str | Path, *, at: str | None = None) -> SavedSolution | N
         doc = load_registration(root)
         if doc is None or measure_solution(root) != ACTIVE_SOLUTION:
             return None
-        sid = next_solution_id(root)
+        sid = next_solution_id(root) if reserved is None else reserved
         for path_for in (covariance_path, perfect_photogrammetry_path, transforms_path):
             if path_for(root).is_file():
-                target = path_for(root, sid)
-                temporary = target.with_name(target.name + ".tmp")
-                shutil.copy2(path_for(root), temporary)
-                temporary.replace(target)
+                copy_atomic(path_for(root), path_for(root, sid), preserve_metadata=True)
         sol = record_solution(sid, {}, at=at, adjustment_id=registration_identity(root, doc), transforms=transforms_path(root, sid).name,
                               settings=doc.get("params") or {}, excluded_edges=doc.get("excluded_edges") or [],
                               excluded_scans=doc.get("excluded_scans") or [], inputs_unknown=True,

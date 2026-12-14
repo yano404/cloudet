@@ -12,12 +12,13 @@ from pathlib import Path
 from cloudet.data.project_updates import (
     InterruptedProjectUpdate, project_update, recover_project_update, require_committed_update,
 )
-from cloudet.data.checks import retain_check
+from cloudet.data.checks import archived_check_target, retain_check
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.pose_files import read_pose_snapshot
-from cloudet.data.solution_catalogue import keep_in_use
+from cloudet.data.solution_catalogue import keep_in_use, measure_solution, next_solution_id, solution_names_path
+from cloudet.data.solutions import solutions_dir
 from cloudet.data.files import (
     capture_reads,
     file_digest,
@@ -28,6 +29,7 @@ from cloudet.data.files import (
 from cloudet.register.adjustment_diagnostics import Adjustment
 
 from cloudet.data.registration_files import (
+    ACTIVE_SOLUTION,
     ADJUSTMENT_FILES,
     CHECK_FILENAME,
     COMPLETE_FILENAME,
@@ -210,7 +212,7 @@ def registration_writer(root: str | Path):
         yield
 
 
-def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False) -> dict:
+def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False, operation=None) -> dict:
     """Install a validated kept adjustment and preserve the one it replaces.
 
     With retain_in_use, record an uncatalogued active adjustment in Solutions.
@@ -220,11 +222,39 @@ def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False) -> dic
         raise ValueError(f"no kept adjustment {name!r}")
     with registration_writer(root):
         read_pose_snapshot(root, name)
-        with _replace_active_registration(root):
-            if retain_in_use:
-                keep_in_use(root)
+        recover_project_update(root)
+        recover_previous(root)
+        active = transforms_path(root).is_file()
+        reserved = next_solution_id(root) if retain_in_use and active and measure_solution(root) == ACTIVE_SOLUTION else None
+        targets = _switch_targets(root, active, reserved)
+        transaction = (project_update(root, targets) if operation is None else
+                       publish_authored_operation(root, operation, targets))
+        with transaction:
+            if active:
+                previous = previous_dir(root)
+                retain_check(root, previous / CHECK_FILENAME)
+                remove_file(previous / CHECK_FILENAME)
+                _copy_active_registration(root, previous)
+            if reserved is not None:
+                keep_in_use(root, reserved=reserved)
             _install_kept(root, name)
         return load_registration(root)
+
+
+def _switch_targets(root, active, reserved):
+    registration = registration_dir(root)
+    previous = previous_dir(root)
+    targets = tuple(registration / name for name in ADJUSTMENT_FILES)
+    if active:
+        targets += tuple(previous / name for name in (*ADJUSTMENT_FILES, COMPLETE_FILENAME, CHECK_FILENAME))
+        archive = archived_check_target(root, previous / CHECK_FILENAME)
+        if archive is not None:
+            targets += (archive,)
+    if reserved is not None:
+        targets += (transforms_path(root, reserved), covariance_path(root, reserved),
+                    perfect_photogrammetry_path(root, reserved), solutions_dir(root) / f"{reserved}.json",
+                    solution_names_path(root))
+    return targets
 
 
 def _install_kept(root: Path, name: str) -> None:
@@ -289,15 +319,23 @@ def _stage_current(root: Path) -> bool:
         return False
     new = reg / "previous.new"
     shutil.rmtree(new, ignore_errors=True)
-    new.mkdir()
+    _copy_active_registration(root, new)
+    return True
+
+
+def _copy_active_registration(root, destination):
+    destination.mkdir(exist_ok=True)
+    registration = registration_dir(root)
     files = {}
     for name in ADJUSTMENT_FILES:
-        if (reg / name).is_file():
-            copy_atomic(reg / name, new / name, preserve_metadata=True)
-            files[name] = file_digest(new / name)
-    store_payload(new / COMPLETE_FILENAME, COMPLETE, {"files": files}, root=root)
-    _sync(new / COMPLETE_FILENAME)
-    return True
+        target = destination / name
+        if (registration / name).is_file():
+            copy_atomic(registration / name, target, preserve_metadata=True)
+            files[name] = file_digest(target)
+        else:
+            remove_file(target)
+    store_payload(destination / COMPLETE_FILENAME, COMPLETE, {"files": files}, root=root)
+    _sync(destination / COMPLETE_FILENAME)
 
 
 def _commit_previous(root: Path) -> None:
