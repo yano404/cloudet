@@ -13,6 +13,8 @@ from cloudet.register import overlaps as edges_mod
 from cloudet.register.results import adjust_project
 from cloudet.register.overlaps import compute_edges, load_edges
 from cloudet.data.registration_files import load_transforms, transforms_path
+from cloudet.data.formats import EDGES, store_payload
+from cloudet.data.records import read_record
 from tests.support.project_records import read_project_json
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, TRUE_POSES, overlapping_walls, project
 
@@ -179,6 +181,9 @@ def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
     shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
     index = copy / "registration" / "edges" / "index.json"
     doc = read_project_json(index)
+    doc["generation"] = "prior"
+    for (source, target), record in load_edges(copy).records.items():
+        record.result_file.rename(index.parent / f"{source}__{target}.npz")
     for sid, fp in doc["scans"].items():
         ply = (copy / "ply" / f"{sid}.ply").resolve()
         doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
@@ -270,12 +275,56 @@ def test_compute_replaces_a_damaged_overlap(project, tmp_path):
 
     root = tmp_path / "project"
     shutil.copytree(project[0], root)
-    folder = root / "registration" / "edges"
-    cached = folder / "a__b.npz"
+    cached = load_edges(root).records[("a", "b")].result_file
     cached.write_bytes(b"invalid")
     result = compute_edges(root, OVERLAP_SETTINGS)
     assert result.records[("a", "b")].result is not None
     assert load_edges(root).records[("a", "b")].result is not None
+
+
+def test_pair_filenames_are_unambiguous(project):
+    source, _ = project
+    root = source.parent / "delimiter_pairs"
+    names = ("a", "b__c", "a__b", "c")
+    path = str(source / "ply" / "a.ply")
+    scans = ScanSet([Scan(name, path, fixed=(name == "a")) for name in names])
+    save_scans(root, scans)
+    compute_edges(root, OVERLAP_SETTINGS)
+    pairs = load_edges(root).records
+    first, second = (pairs[key] for key in (("a", "b__c"), ("a__b", "c")))
+    assert first.result_file is not None and second.result_file is not None
+    assert first.result_file != second.result_file
+
+
+def test_reconsiders_old_negative_pair(adjusted_overlaps):
+    root, _, _ = adjusted_overlaps
+    index_path = root / "registration" / "edges" / "index.json"
+    original = index_path.read_bytes()
+    prior = load_edges(root).records[("a", "b")].result_file
+    prior_contents = prior.read_bytes()
+    doc = edges_mod.read_index(root)
+    doc["generation"] = "old"
+    for row in doc["pairs"]:
+        if (row["source"], row["target"]) == ("a", "b"):
+            row.update(status="no_overlap", overlap_points=0)
+    try:
+        store_payload(index_path, EDGES, doc, root=root, inputs=read_record(index_path, EDGES)["inputs"])
+        assert compute_edges(root, OVERLAP_SETTINGS).records[("a", "b")].status == "ok"
+    finally:
+        prior.write_bytes(prior_contents)
+        index_path.write_bytes(original)
+
+
+def test_index_rejects_switched_overlap(adjusted_overlaps):
+    root, _, _ = adjusted_overlaps
+    pairs = load_edges(root).records
+    first, second = (pairs[key].result_file for key in (("a", "b"), ("a", "c")))
+    original = first.read_bytes()
+    try:
+        first.write_bytes(second.read_bytes())
+        assert load_edges(root).records[("a", "b")].result is None
+    finally:
+        first.write_bytes(original)
 
 
 @pytest.mark.parametrize("points", [np.empty((0, 3)), np.array([[0.0, 0.0, np.nan]])])

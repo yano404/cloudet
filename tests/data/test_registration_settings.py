@@ -27,6 +27,15 @@ def test_overlap_estimate():
     assert 0.45 * len(a) < half < 0.6 * len(a)
 
 
+def test_candidate_count_ignores_row_order():
+    retained = np.column_stack((np.arange(4000) * 4., np.zeros((4000, 2))))
+    remote = retained + [0., 100., 0.]
+    spread = np.stack((remote, retained), axis=1).reshape(-1, 3)
+    expected = estimate_overlap(spread, retained, 3.)
+    assert expected == 4000
+    assert estimate_overlap(retained, spread[::-1], 3.) == expected
+
+
 def test_registration_settings_round_trip(tmp_path):
     s = load_settings(tmp_path)
     assert s.registration == RegistrationParams()
