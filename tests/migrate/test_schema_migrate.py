@@ -13,11 +13,11 @@ from cloudet.core.plane import Plane
 from tests.support.project_records import read_project_json
 from cloudet.data.schema import (
     RECIPE_VERSION,
-    migrate_geometry,
     migrate_recipe,
     plane_from_json,
     plane_to_json,
 )
+from cloudet.migrate.geometry_records import migrate_geometry
 from cloudet.migrate.previous_mark_records import migrate_group_doc
 from cloudet.migrate.project_formats import migrate_project
 

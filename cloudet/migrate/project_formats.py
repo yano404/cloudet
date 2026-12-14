@@ -7,7 +7,8 @@ from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, RECIPE, load_payload,
 from cloudet.data.mark_planes.availability import previous_mark_record_number
 from cloudet.data.markers import markers_path, migrate_markers_doc
 from cloudet.data.osfiles import glob_files, list_dir
-from cloudet.data.schema import geometry_needs_migrate, migrate_geometry, migrate_recipe, recipe_needs_migrate
+from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
+from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
 
 

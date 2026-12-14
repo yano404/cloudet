@@ -8,7 +8,7 @@ from cloudet.core.plane import Plane
 from cloudet.data.formats import GROUP, load_payload
 from cloudet.data.osfiles import glob_files
 from cloudet.data.mark_planes.availability import previous_mark_folders, previous_mark_record_number
-from cloudet.data.schema import migrate_plane_record
+from cloudet.migrate.geometry_records import migrate_plane_record
 
 
 MARK_CONVERSION_INDEX = "mark_plane_conversion.json"
