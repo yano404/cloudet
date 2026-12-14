@@ -126,14 +126,16 @@ class BuildPane(QWidget):
     def present(self, record, rows, *, marked, requirements, pending=""):
         """Present the measures and constructions of the adopted result."""
         current = record is not None and record.is_current
-        frame = "survey frame" if current and record.body["frame"] == "photogrammetry" else "survey frame (laser only)"
-        heading = f"Built from faces · {frame}" if current else "Measure the assigned faces to start building."
+        heading = "Measure the assigned faces to start building."
+        if current:
+            frame = "photogrammetry" if record.body["frame"] == "photogrammetry" else "laser only"
+            heading = f"Construction survey frame ({frame}) · click a row or the drawing"
         self.heading.setText(pending or heading)
         warnings = () if not current else tuple(message for message in record.body["assembly"]["warnings"]
                                                if message != "laser only — for diagnosis")
         self.warning.setVisible(bool(warnings))
         if warnings:
-            self.warning.setText(warnings[0] if len(warnings) == 1 else f"{len(warnings)} assembly warnings (hover for details)")
+            self.warning.setText(warnings[0] if len(warnings) == 1 else f"{len(warnings)} construction warnings (hover for details)")
             self.warning.setToolTip("\n".join(warnings))
         self.table.fill(rows, any("assumed_error" in row.uncertainty for row in rows), marked, requirements, retained=bool(pending))
 

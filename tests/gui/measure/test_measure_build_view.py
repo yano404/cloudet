@@ -56,6 +56,20 @@ def test_shortcut_builds_supported_axes(assembly, qtbot):
     assert load_active_survey(root).body["assembly"]["measurements"][0]["value"] == pytest.approx(30., abs=.001)
 
 
+def test_construction_names_its_frame(assembly):
+    window, _ = assembly
+    heading = window.measure_page.assembly.build.heading.text()
+    assert heading == "Construction survey frame (laser only) · click a row or the drawing"
+
+
+def test_reports_saved_geometry(assembly, qtbot):
+    window, _ = assembly
+
+    _build(window, qtbot)
+
+    assert window.status_message(workspace="measure") == "Build changes saved."
+
+
 def test_load_uses_the_saved_undo(assembly, qtbot, monkeypatch):
     window, root = assembly
     initial = load_active_survey(root)

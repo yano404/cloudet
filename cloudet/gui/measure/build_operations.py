@@ -353,7 +353,7 @@ class BuildOperations:
 
     def _save(self, recipe, *, show_frame=None, loaded_from=None):
         root = self.window.project_state.view.root
-        self.page.run_edit("Saving the assembly recipe and measuring …",
+        self.page.run_edit("Applying Build changes …",
                            self._fitting(root, recipe, show_frame, loaded_from=loaded_from))
 
     def _fitting(self, root, recipe=None, show_frame=None, *, loaded_from=None):
@@ -372,4 +372,4 @@ class BuildOperations:
         if recipe is not None:
             self.window.edit_history.refresh_undo()
             self.page.timeline.refresh_timeline()
-        self.window.status("Assembly measured and saved.", workspace="measure")
+        self.window.status("Build changes saved." if recipe is not None else "Measurements updated.", workspace="measure")
