@@ -18,7 +18,9 @@ from cloudet.measure.face_point_rows import rectangle_contains
 from cloudet.measure.face_residuals import FaceResiduals, read_face_samples
 from cloudet.measure.face_source_points import load_fit_points, source_vertex_numbers
 from cloudet.measure.inspection import InspectionIssue, IssueKind, group_scan_issues, inspect_faces, residual_patches, scan_issues
-from cloudet.measure.inspection_edits import accept_face, change_inspection, exclude_mark, exclude_scan, fit_in_region, separate_face
+from cloudet.measure.inspection_edits import (
+    accept_face, change_inspection, exclude_mark, exclude_scan, fit_in_region, move_measured_face_points, separate_face,
+)
 from cloudet.measure.inspection_edits import InspectionChange, restore_inspection_choice
 from cloudet.measure.inspection_planes import split_opening
 from cloudet.measure import measure_survey as measurement
@@ -281,13 +283,12 @@ def test_approval_is_adjustment_specific(fitted_project):
     assert not inspect_faces(root, current, RuleValues(), cancelled=lambda: False).approved
 
 
-def test_move_keeps_scan_measurements(fitted_project):
+@pytest.mark.parametrize("with_mark", [False, True], ids=["pick", "pick-with-mark"])
+def test_move_keeps_scan_measurements(fitted_project, with_mark):
     """Moving the measured points keeps the original scan rows."""
-    from cloudet.data.object_faces import Face
-    from cloudet.data.object_storage import save_objects
-    from cloudet.measure.inspection_edits import move_measured_face_points
-
     root = fitted_project
+    if with_mark:
+        attach_coincident_mark(root)
     objects = load_objects(root)
     objects.add_face(Face("other", "Other"))
     save_objects(root, objects)

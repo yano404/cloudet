@@ -10,7 +10,7 @@ from cloudet.data.operations.catalogue_operations import is_catalogue_command, r
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES
 from cloudet.data.operations.catalogue_picks import PICK_COMMANDS
 from cloudet.data.operations.catalogue_records import objects_path, projected_catalogue_regions
-from cloudet.data.operations.catalogue_scan_moves import MOVE_SCAN_SOURCES
+from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
 from cloudet.data.object_faces import Source
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record, source_to_record
@@ -99,14 +99,20 @@ def _scan_move_origin(operation, objects):
     destination = operation.targets[0].removeprefix("face:")
     required = operation.values["scan_sources"]
     choices = _available_choices(_face_choices(objects), (origin, destination))
+    if operation.kind == MOVE_MEASURED_POINTS:
+        return _scan_origin_operand(objects, origin, choices)
     compatible = []
     for choice in choices:
         records = tuple(map(source_to_record, objects.face(choice.identity).sources))
         if all(source in records for source in required):
             compatible.append(choice)
-    if compatible:
+    return _scan_origin_operand(objects, origin, tuple(compatible))
+
+
+def _scan_origin_operand(objects, origin, choices):
+    if choices:
         label = next((face.name for _, face in objects.faces() if face.id == origin), "Source face")
-        return (TimelineOperand(("scan_origin", origin), label, tuple(compatible)),)
+        return (TimelineOperand(("scan_origin", origin), label, choices),)
     return ()
 
 
@@ -119,9 +125,9 @@ def _command_operands(operation, objects):
             owner = operation.targets[0].removeprefix("object:") if operation.targets else None
             return (*_destination_owner(objects, identity, owner), name)
         return (name,)
-    excluded = (operation.values["source_face"],) if operation.kind == MOVE_SCAN_SOURCES else ()
+    excluded = (operation.values["source_face"],) if operation.kind in SCAN_MOVE_COMMANDS else ()
     primary = _command_operand(operation, objects, excluded=excluded)
-    if operation.kind == MOVE_SCAN_SOURCES:
+    if operation.kind in SCAN_MOVE_COMMANDS:
         return (*primary, *_scan_move_origin(operation, objects))
     if operation.kind == "catalogue.move_face":
         face = operation.targets[0].removeprefix("face:")
@@ -263,6 +269,8 @@ def catalogue_operand_edit(context, location, destination, *, inspection=None):
             values = {**values, "decision": {"approved": approval}}
         if support is not None:
             values = {**values, "mark_support": support.records}
+        if location[0] == "faces" and operation.kind == MOVE_MEASURED_POINTS:
+            values = {**values, "reason": f"Moved to {objects.face(destination).name}"}
         available = {**context.regions, **regions}
         projected = replay_catalogue_command(document, replace(revised, values=values), base, regions=available)
         regions = {**regions, **projected_catalogue_regions(objects_path(context.root), projected, available)}

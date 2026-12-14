@@ -50,14 +50,19 @@ def _index_by_scan(sources):
     return {scan: np.unique(np.concatenate(parts)) for scan, parts in regions.items()}
 
 
-def face_point_digest(root, face):
-    """Identify the effective scan vertices and photo point names of a fitted face."""
+def face_vertex_regions(root, face):
+    """Collect the effective original vertices as one region per scan."""
     indices = defaultdict(list)
     with capture_reads() as records:
         for source in face.sources:
             indices[source.scan].append(recorded_source_vertices(root, source, records))
-    hashes = {scan: content_digest(memoryview(np.ascontiguousarray(np.unique(np.concatenate(parts)), dtype="<i8")))
-              for scan, parts in indices.items()}
+    return tuple(Source("pick", scan, region=np.concatenate(parts)) for scan, parts in indices.items())
+
+
+def face_point_digest(root, face):
+    """Identify the effective scan vertices and photo point names of a fitted face."""
+    hashes = {source.scan: content_digest(memoryview(np.ascontiguousarray(source.region, dtype="<i8")))
+              for source in face_vertex_regions(root, face)}
     return json_digest({"vertices": hashes, "photo": sorted(set(face.photo) - set(face.excluded_photo))})
 
 

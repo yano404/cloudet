@@ -7,6 +7,7 @@ from cloudet.data.face_decision_records import decision_attachments
 from cloudet.data.object_face_records import source_from_record
 from cloudet.data.object_storage import objects_from_payload
 from cloudet.data.operations.inspection_evidence import InspectionMarkSupport, capture_inspection_mark_support
+from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, require_moved_mark_planes
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue, owned_faces
@@ -88,10 +89,20 @@ def _require_exclusions(before, after, face):
         raise InvalidMeasurement(f"{face.name} does not contain the photogrammetry points in the recorded region.")
 
 
+def _measured_move_replacement(context, destination):
+    _, objects, owned = _inspection_face(context, destination)
+    face = restricted_face(context.root, owned)
+    require_moved_mark_planes(face, context.action.values)
+    sources = _require_vertices(context, face, context.action.values["selected_vertices"])
+    return InspectionReplacement(mark_support=capture_inspection_mark_support(context.root, objects, owned, sources))
+
+
 def inspection_replacement(context, location, destination):
     """Keep recorded regions on their original vertices and rebind an approval."""
     kind = context.action.kind.removeprefix("catalogue.")
     if location[0] == "scan_origin":
+        if context.action.kind == MOVE_MEASURED_POINTS:
+            return _measured_move_replacement(context, destination)
         require_timeline_point_versions(context)
         return None
     if location[0] != "faces":

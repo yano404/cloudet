@@ -12,6 +12,7 @@ from cloudet.data.object_face_records import source_from_record, source_to_recor
 from cloudet.data.object_faces import Source
 from cloudet.data.operations.catalogue_inspection import EXCLUDE_REGION, SCOPE
 from cloudet.data.operations.catalogue_records import objects_from_payload
+from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, require_moved_mark_planes
 from cloudet.data.operations.find_history import is_find_action, timeline_find_key
 from cloudet.data.operations.operation_controls import effective_actions
 from cloudet.data.operations.operation_replay import OperationUnavailable
@@ -65,6 +66,12 @@ def capture_inspection_mark_support(root, objects, owned, selected):
 _UNCHANGED_REGIONS = {"catalogue.rename_object", "catalogue.rename_face", "catalogue.assume_face_error", "catalogue.move_face"}
 
 
+def _depends_on_vertices(operation):
+    return operation.kind in (SCOPE, EXCLUDE_REGION) or (
+        operation.kind == MOVE_MEASURED_POINTS and "selected_vertices" in operation.values
+    )
+
+
 def inspection_replay_evidence(history, acquisitions):
     """Identify inspections whose earlier ownership or Find may have changed."""
     effective = effective_actions(history)
@@ -72,7 +79,7 @@ def inspection_replay_evidence(history, acquisitions):
     evidence = {}
     for operation in history.operations:
         surviving = effective.get(operation.identity)
-        if changed and surviving is not None and surviving.kind in (SCOPE, EXCLUDE_REGION):
+        if changed and surviving is not None and _depends_on_vertices(surviving):
             adjustment = surviving.values.get("adjustment")
             prefix = history.timeline_prefix(operation.identity, include_selected=False)
             key = None if adjustment is None else timeline_find_key(prefix, adjustment)
@@ -83,6 +90,8 @@ def inspection_replay_evidence(history, acquisitions):
 
 
 def _inspection_vertices(operation):
+    if operation.kind == MOVE_MEASURED_POINTS:
+        return operation.values["source_face"], {"scope": operation.values["selected_vertices"]}
     if "decision" in operation.values:
         face = operation.targets[0].removeprefix("face:")
         return face, operation.values["decision"]
@@ -150,6 +159,8 @@ def verify_inspection_vertices(document, operation, evidence, base, regions):
                                    and source.scan in requested_scans for source in owned.sources):
             return
         available = restricted_face(root, owned, vertices=vertex_rows)
+        if operation.kind == MOVE_MEASURED_POINTS:
+            require_moved_mark_planes(available, operation.values)
         owns_vertices = contains_recorded_vertices(root, available, selected, vertices=vertex_rows)
     except OSError as error:
         raise OperationUnavailable("Saved points are unavailable for this region.") from error

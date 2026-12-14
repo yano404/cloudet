@@ -7,17 +7,18 @@ from functools import partial
 
 import numpy as np
 
-from cloudet.data.face_decisions import FaceApproval, FaceDecisions, FaceExclusion
+from cloudet.data.face_decisions import FaceApproval, FaceDecisions
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.object_faces import Face
 from cloudet.data.object_face_records import saved_face_decision_values, source_to_record
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects, undo_catalogue_action
 from cloudet.data.object_undo import latest_catalogue_undo
 from cloudet.data.operations.catalogue_inspection import record_inspection_decision
+from cloudet.data.operations.catalogue_scan_moves import record_measured_point_move
 from cloudet.data.operations.inspection_evidence import capture_inspection_mark_support
 from cloudet.measure.face_inputs import measured_faces, owned_faces
 from cloudet.measure.face_point_rows import select_point_rows
-from cloudet.data.survey.face_scope import face_point_digest, restricted_face
+from cloudet.data.survey.face_scope import face_point_digest, face_vertex_regions, restricted_face
 from cloudet.measure.face_source_points import source_vertex_numbers
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -212,9 +213,14 @@ def exclude_part(root, identity, record, contains, reason, *, expected_version):
         )
 
 
-def _select_inspection_region(root, objects, identity, record, contains):
+def _inspection_ownership(root, objects, identity, record):
     _require_current_survey(root, record)
     _, owned = next(iter(owned_faces(root, record.solution.identity, objects, only=identity)))
+    return owned
+
+
+def _select_inspection_region(root, objects, identity, record, contains):
+    owned = _inspection_ownership(root, objects, identity, record)
     effective = restricted_face(root, owned)
     selected = select_point_rows(root, record, effective, contains)
     support = capture_inspection_mark_support(root, objects, owned, selected.sources)
@@ -225,8 +231,7 @@ def separate_face(root, identity, record, contains, *, expected_version):
     """Move the chosen vertices into a named sibling face in one write."""
     with project_writer(root):
         objects = load_objects(root, expected_version=expected_version)
-        _require_current_survey(root, record)
-        _, owned = next(iter(owned_faces(root, record.solution.identity, objects, only=identity)))
+        owned = _inspection_ownership(root, objects, identity, record)
         effective = restricted_face(root, owned)
         selected = select_point_rows(root, record, effective, contains)
         remaining = select_point_rows(root, record, effective, lambda uv: ~contains(uv))
@@ -291,23 +296,13 @@ def move_measured_face_points(root, identity, destination, record, *, expected_v
         raise InvalidMeasurement("Choose a different face.")
     with project_writer(root):
         objects = load_objects(root, expected_version=expected_version)
-        effective = _require_fit(root, objects, identity, record)
+        owned = _inspection_ownership(root, objects, identity, record)
+        effective = restricted_face(root, owned)
         if not effective.sources:
             raise InvalidMeasurement("This face has no scan points to move.")
         origin, target = objects.face(identity), objects.face(destination)
-        moved_marks, removed = set(), []
-        reason = FaceExclusion(f"Moved to {target.name}")
-        for source in effective.sources:
-            target.append_scan_source(source)
-            if source.kind == "mark":
-                moved_marks.add(source.mark_key)
-            elif source.region is not None:
-                removed.append((source, reason))
-        origin.sources = [source for source in origin.sources if source.mark_key not in moved_marks]
-        decisions = origin.decisions
-        origin.decisions = replace(decisions, excluded_regions=(*decisions.excluded_regions, *removed),
-                                   excluded_marks=tuple(dict.fromkeys((*decisions.excluded_marks, *sorted(moved_marks)))),
-                                   approved=None)
-        target.decisions = replace(target.decisions, approved=None)
-        save_objects(root, objects, action="move_measured_points")
+        selected = face_vertex_regions(root, effective)
+        support = capture_inspection_mark_support(root, objects, owned, selected)
+        action, regions = record_measured_point_move(origin, target, effective.sources, selected, support)
+        save_objects(root, objects, action=action, additional_regions=regions)
         return objects

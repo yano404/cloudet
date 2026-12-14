@@ -11,7 +11,9 @@ from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_co
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, FACE_FROM_PHOTO, MOVE_PHOTO, apply_photo_move
 from cloudet.data.operations.catalogue_picks import PICK_COMMANDS, apply_measured_pick
 from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assignments
-from cloudet.data.operations.catalogue_scan_moves import MOVE_SCAN_SOURCES, apply_scan_source_move
+from cloudet.data.operations.catalogue_scan_moves import (
+    MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS, apply_measured_point_move, apply_scan_source_move,
+)
 from cloudet.data.operations.inspection_evidence import inspection_replay_evidence, verify_inspection_vertices
 from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.files import json_digest
@@ -73,8 +75,8 @@ def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
     kind = operation.kind
     return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in INSPECTION_COMMANDS
-                                                or kind in (*MARK_COMMANDS, *PICK_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES,
-                                                            MOVE_SCAN_SOURCES))
+                                                or kind in (*MARK_COMMANDS, *PICK_COMMANDS, *SCAN_MOVE_COMMANDS,
+                                                            MOVE_PHOTO, APPLY_NAME_RULES))
 
 
 def record_catalogue_command(objects, name, identity, value, *, workspace=None, at=None):
@@ -153,10 +155,11 @@ def _apply_catalogue_command(objects, operation, *, base=None, regions=None):
             raise ValueError("The Pick needs its destination face.")
         apply_measured_pick(objects, operation, identity, base, regions)
         return
-    if operation.kind == MOVE_SCAN_SOURCES:
+    if operation.kind in SCAN_MOVE_COMMANDS:
         if entity != "face" or not identity:
             raise ValueError("The move needs its original destination face.")
-        apply_scan_source_move(objects, identity, operation.values, base, regions)
+        apply = apply_measured_point_move if operation.kind == MOVE_MEASURED_POINTS else apply_scan_source_move
+        apply(objects, identity, operation.values, base, regions)
         return
     if operation.kind in INSPECTION_COMMANDS:
         if entity != "face" or not identity:
@@ -319,5 +322,6 @@ def _historical_catalogue_sources(operation):
     values = operation.values.get("values", {}) if operation.kind == EDIT_OPERATION else operation.values
     yield from (source for source in values.get("mark_support", {}).values() if source is not None)
     yield from values.get("scan_sources", ())
+    yield from values.get("selected_vertices", ())
     yield from values.get("added_sources", ())
     yield from values.get("removed_sources", ())
