@@ -326,7 +326,9 @@ def _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
     saved = load_face_acquisition(root, inputs.solution, listing=True, result_key=evidence_key)
     if saved is None:
         raise InvalidMeasurement("The original Find result and its input evidence are missing.")
-    if saved.mark_claims != recording.versions.mark_claims:
+    current_claims = recording.versions.mark_claims
+    recorded_claims = recording.versions.recorded_mark_claims
+    if saved.mark_claims != current_claims and saved.mark_claims != recorded_claims:
         raise InvalidMeasurement("The Mark planes that held scan points have changed since this Find.")
     photos, marks = _find_input_evidence(saved)
     for _, face in pairs:

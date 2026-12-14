@@ -67,6 +67,8 @@ class AcquisitionVersions:
     mark_claims: dict = field(default_factory=dict)
     stat_scan_inputs: str | None = None
     unreadable_mark_scans: frozenset[str] = frozenset()
+    recorded_ownership: str | None = None
+    recorded_mark_claims: dict = field(default_factory=dict)
 
 
 def face_acquisition_path(root, solution):
@@ -103,6 +105,8 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
     changed_claims = _changed_mark_claims(versions, saved_claims)
     blocked = versions.unreadable_mark_scans if versions is not None else frozenset()
     partial_claims = bool(changed_claims) and changed_claims <= blocked
+    ownership_matches = (versions is None or saved_ownership == versions.ownership
+                         or (saved_ownership is not None and saved_ownership == versions.recorded_ownership))
     faces = {}
     for identity, value in body["faces"].items():
         if only is not None and identity != only:
@@ -112,7 +116,7 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
         sources = (*value["sources"], *(value.get("candidates") or {}).get("sources", ()))
         stale_claims = any(row["scan"] in changed_claims for row in sources) and not partial_claims
         if versions is not None and (stale_scans or stale_claims
-                                     or (limited and saved_ownership != versions.ownership and not partial_claims)
+                                     or (limited and not ownership_matches and not partial_claims)
                                      or not isinstance(inputs, dict) or versions.faces.get(identity) != json_digest(inputs)):
             if identity in versions.faces and (listing or value["sources"]):
                 reason = _stale_reason(stale_scans, saved_scans, stale_claims)
@@ -130,8 +134,10 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
 def _changed_mark_claims(versions, saved):
     if versions is None:
         return set()
-    current = versions.mark_claims
-    return {scan for scan in saved.keys() | current.keys() if saved.get(scan) != current.get(scan)}
+    current, recorded = versions.mark_claims, versions.recorded_mark_claims
+    return {scan for scan in saved.keys() | current.keys()
+            if saved.get(scan) != current.get(scan)
+            and (scan not in recorded or saved.get(scan) != recorded[scan])}
 
 
 def _stale_reason(stale_scans, saved_scans, stale_claims):

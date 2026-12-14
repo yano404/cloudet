@@ -99,15 +99,21 @@ class AcquisitionInputs:
         """Identify the acquisition inputs shared by Find, the guide and Measure."""
         selected = objects.faces() if pairs is None else pairs
         faces = {face.id: json_digest(self.for_face(face)) for _, face in selected}
-        claims = defaultdict(list)
+        claims, recorded_claims = defaultdict(list), defaultdict(list)
         for _, face in objects.faces():
             for source in face.sources:
                 if source.mark_key is not None:
+                    key = source.mark_key
+                    fingerprint = self._mark_version(key)
                     claim = self._claim_values(source)
-                    claims[source.scan].append((face.id, source.mark_key, json_digest(claim)))
+                    claims[source.scan].append((face.id, key, json_digest(claim)))
+                    recorded_claims[source.scan].append((face.id, key, fingerprint))
         versions = {scan: json_digest(sorted(assigned)) for scan, assigned in claims.items()}
-        return AcquisitionVersions(faces, self.ownership_version(objects), cloud_version, versions,
-                                   self.scans.stat_token, frozenset(unreadable_mark_scans))
+        recorded = {scan: json_digest(sorted(assigned)) for scan, assigned in recorded_claims.items()}
+        ownership = self.ownership_version(objects)
+        recorded_ownership = self.ownership_version(objects, include_vertices=False) if recorded else ownership
+        return AcquisitionVersions(faces, ownership, cloud_version, versions, self.scans.stat_token,
+                                   frozenset(unreadable_mark_scans), recorded_ownership, recorded)
 
     @cached_property
     def _saved_claims(self):
@@ -167,20 +173,20 @@ class AcquisitionInputs:
         surface = self.surfaces.get(key)
         return None if surface is None else surface.mark.fingerprint
 
-    def ownership_version(self, objects):
-        """Identify the ordered search and the manual sources it must respect."""
+    def ownership_version(self, objects, *, include_vertices=True):
+        """Identify the matching inputs, including the evidence recorded by earlier searches."""
         return json_digest([
             (face.id, self.for_face(face), face.photo, sorted(face.decisions.excluded_marks),
-             [self._claim_values(source) for source in face.sources])
+             [self._claim_values(source, include_vertices=include_vertices) for source in face.sources])
             for _, face in objects.faces()
         ])
 
-    def _claim_values(self, source):
+    def _claim_values(self, source, *, include_vertices=True):
         record = source_to_record(source)
         values = {key: value for key, value in record.items()
                   if key in ("kind", "scan", "plane_id", "region", "refs")}
         if source.mark_key is not None:
             values["fingerprint"] = self._mark_version(source.mark_key)
-            if source.region is None:
+            if include_vertices and source.region is None:
                 values["inliers"] = self._mark_vertex_versions.get(source.mark_key)
         return values

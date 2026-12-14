@@ -1,10 +1,15 @@
 """Keep fitted regions consistent with the saved Mark point assignments."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
-from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
+from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition, save_face_acquisition
 from cloudet.data.layout import scan_dir
+from cloudet.data.object_storage import load_objects
+from cloudet.data.pose_files import read_project_pose_snapshot
+from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import run_survey
@@ -72,3 +77,19 @@ def test_changed_vertices_get_distinct_key(manually_claimed_mark):
     assert current.faces["top"].scans == ("first", "second")
     retained = load_face_acquisition(root, "placed", result_key=original.result_key)
     assert retained.faces["top"].scans == ("second",)
+
+
+def test_refit_keeps_earlier_assignments(manually_claimed_mark):
+    root, _ = manually_claimed_mark
+    result = find(root)
+    before = run_survey(root)
+    objects = load_objects(root)
+    inputs = AcquisitionInputs.read(root, read_project_pose_snapshot(root), objects)
+    versions = inputs.acquisition_versions(objects, result.scan_input_version)
+    earlier = replace(result, result_key=None, ownership_version=versions.recorded_ownership,
+                      mark_claims=versions.recorded_mark_claims)
+    save_face_acquisition(root, earlier)
+
+    after = run_survey(root)
+
+    assert after.measurement.point_samples == before.measurement.point_samples
