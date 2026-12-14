@@ -171,6 +171,23 @@ def test_unresolved_face_keeps_other_steps(fitted):
     assert "Clearance" not in assembly.planes
 
 
+def test_other_face_deletion_keeps_binding(fitted):
+    root, _, _ = fitted
+    catalogue = load_objects(root)
+    owner = catalogue.add_object("Other")
+    catalogue.add_face(Face("other-right", "Right", sources=list(catalogue.face("left").sources)), owner.id)
+    save_objects(root, catalogue)
+    _save_named_recipe(fitted)
+    before = run_survey(root).assembly.planes["Clearance"]
+    catalogue = load_objects(root)
+    catalogue.delete_face("other-right")
+    save_objects(root, catalogue)
+
+    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
+
+    assert run_survey(root).assembly.planes["Clearance"] == before
+
+
 @pytest.mark.parametrize("dry_run", [False, True], ids=["execute", "preview"])
 def test_refuses_unconverted_plane_records(fitted, dry_run):
     root, _, _ = fitted

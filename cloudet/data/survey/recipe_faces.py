@@ -96,15 +96,17 @@ def _recipe_record_time(record):
 def _reassigned_face(spec, identity, edits, recorded_at):
     """Distinguish a saved measurement from a later run on a reused name."""
     name = spec.get("face")
+    reassigned = False
     for edit, changed_at in edits:
         operation, target = edit.get("op"), edit.get("target")
-        if operation == "delete face" and edit.get("before") == name and target != identity:
-            return True
-        if target != identity or changed_at <= recorded_at:
+        if target != identity:
             continue
         if operation in ("add face", "move face") or (operation == "rename face" and edit.get("after") == name):
-            return True
-    return False
+            if changed_at > recorded_at:
+                return True
+            reassigned = True
+    return reassigned and any(edit.get("op") == "delete face" and edit.get("before") == name
+                              and edit.get("target") != identity for edit, _ in edits)
 
 
 def _measured_face_ids(contents, measurement):
@@ -147,11 +149,9 @@ def _face_names_when_saved(catalogue, edits, recorded_at):
             continue
         previous = earlier.get(identity)
         if previous is None:
-            if current not in removed:
-                yield owner, current, identity
+            yield owner, current, identity
             continue
         name, changed_at = previous
-        if name not in removed:
-            yield owner, name, identity
+        yield owner, name, identity
         if changed_at == recorded_at and current not in removed:
             yield owner, current, identity
