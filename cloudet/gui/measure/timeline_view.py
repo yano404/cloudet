@@ -82,11 +82,12 @@ class TimelineView(QWidget):
         selected = self.rows[current].operation.identity if 0 <= current < len(self.rows) else None
         try:
             view = self.window.project_state.view
-            history, rows = measure_timeline(root, objects=view.catalogue.objects, adjustment=view.adjustment_id)
+            history, rows = measure_timeline(root, objects=view.catalogue.objects, adjustment=view.adjustment_id,
+                                             record=self.page.faces.record)
         except (OSError, ValueError) as error:
             self.window.status(f"Could not read Timeline: {error}", workspace="measure")
             return
-        if self.history is not None and history.history_version == self.history.history_version:
+        if self.history is not None and history.history_version == self.history.history_version and rows == self.rows:
             return
         self.history, self.rows = history, rows
         with QSignalBlocker(self.table.selectionModel()):
@@ -268,7 +269,10 @@ def _preview_work(request):
 
 def _row_items(row):
     skipped = row.status is OperationStatus.UNAVAILABLE
-    result = "⚠ target no longer exists · not applied" if skipped else row.result
+    result = row.result
+    if skipped:
+        result = ("⚠ geometry unavailable · not applied" if row.geometry_unavailable else
+                  "⚠ target no longer exists · not applied")
     if row.status is OperationStatus.SUPPRESSED:
         result = "Suppressed"
     items = [QStandardItem(text) for text in (str(row.number), row.label, row.target, result)]

@@ -7,14 +7,16 @@ from cloudet.data.object_storage import load_objects, object_catalogue_payload, 
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import catalogue_seed_document, is_catalogue_edit, replay_catalogue_operations
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
-from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_operations import is_build_edit
+from cloudet.measure.recipe_operations import is_build_edit, replay_recipe
 from cloudet.measure.timeline import is_find_action, is_measure_action, preview_measure_action
 from cloudet.measure.find_faces import revise_find
 from cloudet.measure.find_recording import find_result_key
 from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
-from cloudet.measure.timeline_build_edit import build_operand_edit, build_operands
+from cloudet.measure.timeline_build_edit import (
+    build_operand_edit, build_operands, geometry_edit_operands, geometry_edit_values, recorded_geometry_edit,
+)
 from cloudet.measure.timeline_catalogue_edit import catalogue_operand_edit, catalogue_operands
 from cloudet.measure.timeline_inspection_edit import inspection_replacement
 
@@ -34,6 +36,22 @@ class _EditContext:
     def build_geometry(self):
         state = preview_measure_action(self.root, self.history.history_version, self.action.identity)
         return None if state.record is None else state.record.body
+
+    def preceding_recipe(self, history):
+        before = replay_catalogue_operations(history).state or self.document
+        objects = objects_from_payload(before, self.base, listing=True)
+        return replay_recipe(history, {face.id for _, face in objects.faces()}).state
+
+    def geometry_edit(self, current_recipe):
+        command = recorded_geometry_edit(current_recipe, self.action)
+        if command is not None:
+            return command
+        if not any(self.action.values["sections"].get(section, {}).get("remove")
+                   for section in ("construct", "measures")):
+            return None
+        original = self.history.through(self.action.identity)
+        before = self.preceding_recipe(OperationHistory(original.operations[:-1]))
+        return recorded_geometry_edit(before, original.operations[-1])
 
 
 def has_replaceable_targets(operation):
@@ -73,6 +91,10 @@ def timeline_replacements(root, version, identity):
         history, action = require_timeline_action(root, version, identity)
         context = _edit_context(root, history, action)
         if is_build_edit(action):
+            recipe = context.preceding_recipe(context.prefix)
+            command = context.geometry_edit(recipe)
+            if command is not None:
+                return geometry_edit_operands(recipe, command)
             return build_operands(context.prefix, action, context.objects(), context.build_geometry())
         if is_catalogue_edit(action):
             return catalogue_operands(action, context.objects())
@@ -87,6 +109,12 @@ def timeline_replacement_values(root, history, action, location, destination):
     """Revalidate a replacement against the history held by the project writer."""
     context = _edit_context(root, history, action)
     if is_build_edit(action):
+        if location == ("geometry",):
+            recipe = context.preceding_recipe(context.prefix)
+            command = context.geometry_edit(recipe)
+            if command is None:
+                raise InvalidMeasurement("This operation does not rename or remove geometry.")
+            return geometry_edit_values(recipe, action, command, destination)
         return build_operand_edit(context.prefix, action, context.objects(), context.build_geometry(), location, destination)
     if is_catalogue_edit(action):
         approval = inspection_replacement(context, location, destination)

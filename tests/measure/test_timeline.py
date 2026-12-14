@@ -9,7 +9,9 @@ from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
+from cloudet.measure.editable_recipe import (
+    add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
+)
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action, undo_measure_action
@@ -173,6 +175,50 @@ def test_rejects_unavailable_photo_target(fitted):
 
     with pytest.raises(ValueError, match="not available"):
         retarget_measure_action(*request, ("faces", "left"), "right")
+
+    assert read_operation_history(root).history_version == history.history_version
+
+
+def test_renames_a_different_construction(dependent_build):
+    root, _, _ = dependent_build
+    record = load_active_survey(root)
+    recipe = change_operation(recipe_from_result(record), "Clearance", rename="Limit")
+    save_survey_recipe(root, record, recipe)
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+    operand, = timeline_replacements(*request)
+
+    revised = retarget_measure_action(*request, operand.location, "Independent")
+
+    geometry = revised.record.body["assembly"]["planes"]
+    assert set(geometry) >= {"Clearance", "Allowance", "Limit"} and "Independent" not in geometry
+
+
+def test_deletes_the_replacement_geometry(dependent_build):
+    root, _, _ = dependent_build
+    record = load_active_survey(root)
+    recipe = recipe_from_result(record)
+    change_operation(recipe, "Clearance", remove=operation_dependents(recipe, "Clearance"))
+    save_survey_recipe(root, record, recipe)
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+    operand, = timeline_replacements(*request)
+
+    revised = retarget_measure_action(*request, operand.location, "Independent")
+
+    geometry = revised.record.body["assembly"]["planes"]
+    assert set(geometry) >= {"Clearance", "Allowance"} and "Independent" not in geometry
+
+
+def test_creation_rejects_duplicate_name(fitted):
+    root, _, _ = fitted
+    edit_objects(root, "new object", None, "Fixture", authored="measure")
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+    operand, = timeline_replacements(*request)
+
+    with pytest.raises(ValueError, match="already exists"):
+        retarget_measure_action(*request, operand.location, "hOUSING")
 
     assert read_operation_history(root).history_version == history.history_version
 

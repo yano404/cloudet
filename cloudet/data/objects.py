@@ -26,6 +26,14 @@ def _object_name(value):
     return name
 
 
+def available_object_name(value, existing):
+    """Normalize a name and reject duplicates ignoring letter case."""
+    name = _object_name(value)
+    if any(other.casefold() == name.casefold() for other in existing):
+        raise ValueError(f"an object named {name!r} already exists")
+    return name
+
+
 def _key(s: str) -> str:
     return str(s).casefold()
 
@@ -176,7 +184,7 @@ class Objects:
 
     def rename_object(self, oid: str, name: str, *, at: str | None = None) -> None:
         o = self.object(oid)
-        name = _object_name(name)
+        name = available_object_name(name, (item.name for item in self.objects if item.id != oid))
         self.edits.append(edit_entry("rename object", oid, o.name, name, at))
         o.name = name
 
@@ -235,8 +243,8 @@ class Objects:
 
     def add_object(self, name: str, *, oid: str | None = None, at: str | None = None,
                    symbol: str | None = None) -> Obj:
-        """Create an object with a name distinct from the unassigned group."""
-        name = _object_name(name)
+        """Create an object with an available name."""
+        name = available_object_name(name, (item.name for item in self.objects))
         oid = str(oid or name).strip()
         if not oid or any(_key(o.id) == _key(oid) for o in self.objects):
             raise ValueError(f"an object {oid!r} exists (ids are compared ignoring case)")

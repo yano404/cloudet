@@ -292,23 +292,26 @@ def _find_input_evidence(acquisition):
     return photos, marks
 
 
-def _require_find_evidence(root, action, inputs, pairs, evidence):
-    cloud_key, evidence_key = evidence
+def _require_find_evidence(root, action, inputs, pairs, recording, evidence_key):
     scans = inputs.acquisition.scans
-    if (cloud_key != action.values["scan_inputs"] or
+    if (recording.versions.scan_inputs != action.values["scan_inputs"] or
             [source.scan for source in scans.sources] != action.values["scans"]):
         raise InvalidMeasurement("The source clouds changed since this Find was recorded.")
     saved = load_face_acquisition(root, inputs.solution, listing=True, result_key=evidence_key)
     if saved is None:
         raise InvalidMeasurement("The original Find result and its input evidence are missing.")
+    if saved.mark_claims != recording.versions.mark_claims:
+        raise InvalidMeasurement("The Mark planes that held scan points have changed since this Find.")
     photos, marks = _find_input_evidence(saved)
     for _, face in pairs:
         values = inputs.acquisition.for_face(face)
         if any(name not in photos or photos[name] != xyz for name, xyz in values["photo_points"].items()):
             raise InvalidMeasurement(f"{face.name}: the recorded photogrammetry is unavailable.")
+    for _, face in inputs.objects.faces():
+        values = inputs.acquisition.for_face(face)
         if any((scan, plane) not in marks or marks[scan, plane] != version
                for scan, plane, version in values.get("mark_surfaces", ())):
-            raise InvalidMeasurement(f"{face.name}: the recorded Mark plane has changed.")
+            raise InvalidMeasurement(f"{face.name}: a recorded Mark plane that held scan points has changed.")
 
 
 def _find_revision_inputs(root, action, objects, identities, records, options):
@@ -326,8 +329,8 @@ def _find_revision_inputs(root, action, objects, identities, records, options):
     pairs = tuple(by_id[identity] for identity in dict.fromkeys(identities))
     scans = inputs.acquisition.scans
     key = scans.cloud_content_version(root, cancelled=cancelled, remember=True)
-    _require_find_evidence(root, action, inputs, pairs, (key, evidence_key))
     recording = FindRecording.capture_discovery(inputs.solution, objects, inputs.acquisition, key, pairs=pairs, prior=action)
+    _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
     return _plan_search(inputs, key, pairs), recording
 
 

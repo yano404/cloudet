@@ -28,7 +28,7 @@ from cloudet.measure.recipe_files import require_recipe_projection, store_recipe
 from cloudet.measure.recipe_operations import replay_recipe
 from cloudet.measure.survey_reads import RecipeLocation
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.measure.timeline import is_find_action, timeline_find_key
+from cloudet.measure.timeline import is_find_action, timeline_find_key, timeline_rows
 from cloudet.measure.timeline_retarget import (
     prepare_retargeted_find, require_timeline_action, timeline_replacement_values,
 )
@@ -46,10 +46,8 @@ class TimelineChangeResult:
 @dataclass(frozen=True)
 class _TimelineProjection:
     document: dict
-    objects: Objects
     recipe: dict
     result_key: str | None
-    skipped: int
 
 
 def change_measure_action(root, version, identity, kind, values=None):
@@ -114,8 +112,7 @@ def _project_timeline(root, history, objects, adjustment):
     catalogue_objects = objects_from_payload(document, objects_path(root).parent)
     faces = {face.id for _, face in catalogue_objects.faces()}
     recipe = replay_recipe(history, faces)
-    skipped = sum(outcome.status is OperationStatus.UNAVAILABLE for outcome in (*catalogue.outcomes, *recipe.outcomes))
-    return _TimelineProjection(document, catalogue_objects, recipe.state, timeline_find_key(history, adjustment), skipped)
+    return _TimelineProjection(document, recipe.state, timeline_find_key(history, adjustment))
 
 
 def _commit_timeline_change(root, history, operation, *, acquisition=None):
@@ -160,7 +157,11 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None):
             _select_find_result(root, adjusted, after.result_key)
         if refit:
             run_survey(root)
-    return TimelineChangeResult(load_objects(root) or Objects(), load_active_survey(root), after.skipped)
+    objects = load_objects(root) or Objects()
+    record = load_active_survey(root)
+    rows = timeline_rows(revised, objects, adjusted, replay_catalogue_operations(revised), record)
+    skipped = sum(row.status is OperationStatus.UNAVAILABLE for row in rows)
+    return TimelineChangeResult(objects, record, skipped)
 
 
 def _require_find_result(root, adjustment, key):

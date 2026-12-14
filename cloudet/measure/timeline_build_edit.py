@@ -1,10 +1,14 @@
 """Choose replacements for the geometry used by a saved Build operation."""
 
 from copy import deepcopy
+from dataclasses import dataclass
 
+from cloudet.data.files import json_digest
 from cloudet.data.operations.operation_replay import OperationUnavailable
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
-from cloudet.measure.editable_recipe import GeometryChoice, bind_choice, recipe_from_result
+from cloudet.measure.editable_recipe import (
+    GeometryChoice, bind_choice, change_operation, operation_dependents, recipe_from_result,
+)
 from cloudet.measure.frame import ALIGNED_KIND, ALIGNED_LABELS
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.ops import CONSTRUCTION_BY_OP, MEASURE_OPS, RECIPE_OPERAND_KEYS
@@ -13,7 +17,7 @@ from cloudet.measure.recipe_operations import (
     apply_recipe_edit, recipe_edit_face_targets, recipe_edit_values, replay_recipe,
 )
 
-from cloudet.measure.timeline_operands import TimelineOperand
+from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
 
 _FRAME_OPERANDS = {"axis": ("line", "Axis"), "origin": ("point", "Origin"),
                    "yaw_line": ("line", "Yaw line"), "yaw_plane": ("plane", "Yaw plane")}
@@ -157,3 +161,63 @@ def build_operand_edit(history, operation, objects, measured, location, destinat
     check_recipe(deepcopy(revised))
     delta = recipe_edit_values(before, revised)
     return {"targets": list(recipe_edit_face_targets(revised, delta)), "values": {**operation.values, **delta}}
+
+
+@dataclass(frozen=True)
+class GeometryEdit:
+    """A recorded rename or removal of a previously constructed result."""
+
+    identity: str
+    section: str
+    name: str | None
+
+
+def _geometry_changes(recipe, edit, identity):
+    recipe = deepcopy(recipe)
+    if edit.name is not None:
+        return change_operation(recipe, identity, rename=edit.name)
+    return change_operation(recipe, identity, remove=operation_dependents(recipe, identity))
+
+
+def _removed_results(recipe, action):
+    sections = action.values["sections"]
+    for section in ("construct", "measures"):
+        removed = set(sections.get(section, {}).get("remove", ()))
+        yield from ((section, row["id"]) for row in recipe.get(section, ()) if row["id"] in removed)
+
+
+def recorded_geometry_edit(recipe, action):
+    """Identify rename or removal by reproducing the recorded recipe change."""
+    removed = tuple(_removed_results(recipe, action))
+    if not removed:
+        return None
+    delta = {key: action.values[key] for key in ("fields", "sections")}
+    additions = [row for section in ("construct", "measures")
+                 for row in delta["sections"].get(section, {}).get("add", {}).values()]
+    if additions and (len(additions) != 1 or len(removed) != 1):
+        return None
+    name = additions[0].get("label", additions[0]["id"]) if additions else None
+    for section, identity in removed:
+        command = GeometryEdit(identity, section, name)
+        revised = _geometry_changes(recipe, command, identity)
+        if json_digest(recipe_edit_values(recipe, revised)) == json_digest(delta):
+            return command
+    return None
+
+
+def geometry_edit_operands(recipe, command):
+    """Offer earlier results of the same category as the one renamed or removed."""
+    choices = tuple(TargetChoice(row["id"], row.get("label", row["id"]))
+                    for row in recipe.get(command.section, ()) if row["id"] != command.identity)
+    label = "Geometry to rename" if command.name is not None else "Geometry to delete"
+    return (TimelineOperand(("geometry",), label, choices),) if choices else ()
+
+
+def geometry_edit_values(recipe, action, command, destination):
+    """Reapply a rename or removal with the dependencies of the chosen result."""
+    if not any(choice.identity == destination for item in geometry_edit_operands(recipe, command)
+               for choice in item.choices):
+        raise InvalidMeasurement("That geometry was not available when this operation was recorded.")
+    revised = _geometry_changes(recipe, command, destination)
+    delta = recipe_edit_values(recipe, revised)
+    return {"targets": list(recipe_edit_face_targets(revised, delta)), "values": {**action.values, **delta}}

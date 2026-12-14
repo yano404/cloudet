@@ -95,7 +95,7 @@ def imported_cone_table(tmp_path):
     text = ("scan,marker,x,y,z,use,class,note\n"
             "scan_1a,T1,-827.6270,133.5620,409.7990,true,cone,scan_1 → scan_1a\n"
             "scan_8,T1,1.0,2.0,3.0,true,cone,\n"
-            "scan_8,T1,1.0,2.0,3.0,true,cone,\n"  # twice
+            "scan_8,T1,1.0,2.0,3.0,true,cone,\n"  # repeated reading
             "scan_99,T2,1,2,3,true,cone,\n"  # unknown scan
             "scan_8,T3,1,abc,3,true,cone,\n"  # not a number
             "scan_8,T4,1,2,3,false,cone,\n")  # tied to nothing
@@ -108,7 +108,8 @@ def test_cone_table_keeps_the_valid_rows(imported_cone_table):
     refs, _ = imported_cone_table
     assert [p.name for p in refs.points] == ["T1", "T4"]
     t1 = refs.point("T1")
-    assert [o.scan for o in t1.observations] == ["scan_1a", "scan_8"] and t1.observations[0].xyz == (-827.627, 133.562, 409.799)
+    assert [observation.scan for observation in t1.observations] == ["scan_1a", "scan_8", "scan_8"]
+    assert t1.observations[0].xyz == (-827.627, 133.562, 409.799)
     assert t1.observations[0].source == "cones_import.csv:2" and t1.world is None
     assert refs.point("T4").observations[0].use is False
 
@@ -117,7 +118,8 @@ def test_lists_unimportable_cone_rows(imported_cone_table):
     """Cone table reports the lines that cannot be imported."""
     _, checks = imported_cone_table
     errors = {c.row: c.text for c in checks if c.level == "error"}
-    assert "twice" in errors[4] and "unknown scan" in errors[5] and "not a number" in errors[6]
+    assert errors.keys() == {5, 6}
+    assert "unknown scan" in errors[5] and "not a number" in errors[6]
 
 
 def test_warns_about_disconnected_cones(imported_cone_table):

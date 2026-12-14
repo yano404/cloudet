@@ -26,8 +26,6 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             require_saved_object_version(root, snapshot.saved_version)
             objects = deepcopy(snapshot)
         if authored and op == "new object" and target is None:
-            if any(obj.name.casefold() == str(value).strip().casefold() for obj in objects.objects):
-                raise ValueError(f"an object named {value!r} already exists")
             target = objects.allocate_object_id()
         _edit_objects(root, objects, op, target, value, at, from_face=from_face,
                       notices=[] if notices is None else notices)

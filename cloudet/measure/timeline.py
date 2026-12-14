@@ -13,9 +13,9 @@ from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snap
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue
 from cloudet.measure.find_recording import find_result_key
-from cloudet.measure.measure_records import RecordedSurvey, survey_record_values
+from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
 from cloudet.measure.measure_survey import measure_survey
-from cloudet.measure.recipe_operations import is_build_edit, replay_recipe, unavailable_recipe_edits
+from cloudet.measure.recipe_operations import evaluated_build_outcomes, is_build_edit, replay_recipe, unavailable_recipe_edits
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import build_survey
 from cloudet.measure.survey_solution import resolve_survey_solution
@@ -44,6 +44,7 @@ class TimelineRow:
     result: str
     status: OperationStatus
     reason: str | None = None
+    geometry_unavailable: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,21 +70,36 @@ def is_find_action(operation):
     return operation.kind == _FIND_ACTION
 
 
-def measure_timeline(root, *, objects=None, adjustment=None):
+def measure_timeline(root, *, objects=None, adjustment=None, record=None):
     """Read the timeline and the outcomes of replaying its surviving actions."""
     with project_reader(root):
         history = read_operation_history(root) or OperationHistory()
         catalogue = replay_catalogue_operations(history)
         if objects is None:
             objects = _catalogue_at(root, catalogue.state, history)
-        recipe = replay_recipe(history, {face.id for _, face in objects.faces()})
-        outcomes = {item.identity: item for item in (*catalogue.outcomes, *recipe.outcomes)}
-        deleted = deleted_actions(history)
-        actions = [operation for operation in effective_actions(history).values() if is_measure_action(operation)]
+        if record is None:
+            record = load_active_survey(root)
         active = adjustment if adjustment is not None else active_adjustment_id(root, load_registration(root))
-        placements = timeline_adjustments(history, active)
-        return history, tuple(_timeline_row(operation, number, placements[operation.identity], objects, outcomes.get(operation.identity))
-                              for number, operation in enumerate(actions, 1) if operation.identity not in deleted)
+        return history, timeline_rows(history, objects, active, catalogue, record)
+
+
+def timeline_rows(history, objects, adjustment, catalogue, record):
+    """Combine projected actions with the saved calculation in the active adjustment."""
+    recipe = replay_recipe(history, {face.id for _, face in objects.faces()})
+    outcomes = {item.identity: item for item in (*catalogue.outcomes, *recipe.outcomes)}
+    deleted = deleted_actions(history)
+    placements = timeline_adjustments(history, adjustment)
+    unavailable = set()
+    if record is not None and record.solution.identity == adjustment:
+        for identity, outcome in evaluated_build_outcomes(history, record).items():
+            recorded = outcomes.get(identity)
+            if placements[identity] == adjustment and (recorded is None or recorded.status is OperationStatus.APPLIED):
+                outcomes[identity] = outcome
+                unavailable.add(identity)
+    actions = [operation for operation in effective_actions(history).values() if is_measure_action(operation)]
+    return tuple(_timeline_row(operation, number, placements[operation.identity], objects,
+                               outcomes.get(operation.identity), operation.identity in unavailable)
+                 for number, operation in enumerate(actions, 1) if operation.identity not in deleted)
 
 
 def preview_measure_action(root, history_version, operation_id, *, cancelled=None):
@@ -141,11 +157,12 @@ def timeline_find_key(history, adjustment):
     return None if seed is None else seed.values["acquisitions"].get(adjustment)
 
 
-def _timeline_row(operation, number, adjustment, objects, outcome):
+def _timeline_row(operation, number, adjustment, objects, outcome, geometry_unavailable):
     label, target, result = _row_words(operation, objects)
     status = (OperationStatus.SUPPRESSED if operation.suppressed else
               OperationStatus.APPLIED if outcome is None else outcome.status)
-    return TimelineRow(operation, number, adjustment, label, target, result, status, None if outcome is None else outcome.reason)
+    return TimelineRow(operation, number, adjustment, label, target, result, status,
+                       None if outcome is None else outcome.reason, geometry_unavailable)
 
 
 def _row_words(operation, objects):

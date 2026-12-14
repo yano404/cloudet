@@ -5,15 +5,24 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from cloudet.core.plyio import read_ply_xyz
+from cloudet.data.layout import scan_dir
+
 from cloudet.data.face_acquisition import load_face_acquisition
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.settings import load_settings, save_settings
+from cloudet.data.operations.operation_replay import OperationStatus
+from cloudet.measure.editable_recipe import available_geometry
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.survey_workflow import run_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.timeline import measure_timeline
 from cloudet.measure.timeline_changes import retarget_measure_action
 from cloudet.measure.timeline_retarget import timeline_replacements
-from tests.measure.test_find_faces import changed_cloud, find, search_project
+from tests.measure.test_find_faces import changed_cloud, find, manually_claimed_mark, search_project
+from tests.measure.test_measure_assembly import _save_offset
+from tests.support.project_records import save_plane
 
 
 @pytest.fixture
@@ -64,15 +73,46 @@ def test_rejects_changed_cloud(changed_cloud):
 
 
 def test_earlier_edit_keeps_active_result(recorded_search):
-    root, _ = recorded_search
+    root = recorded_search[0]
     request = _latest_request(root)
     # A later Find has different settings and gets its own result key.
     settings = load_settings(root)
     settings.rules = replace(settings.rules, pick_same_face_mm=settings.rules.pick_same_face_mm + 0.5)
     save_settings(root, settings)
     active = find(root)
-    history, _ = measure_timeline(root)
+    history = measure_timeline(root)[0]
 
     retarget_measure_action(root, history.history_version, request[2], ("find",), ("top",))
 
     assert load_face_acquisition(root, active.solution).result_key == active.result_key
+
+
+def test_missing_face_skips_dependent_steps(recorded_search):
+    root = recorded_search[0]
+    request = _latest_request(root)
+    run_survey(root)
+    for source, label in (("top", "Clearance"), ("Clearance", "Further")):
+        current = load_active_survey(root)
+        choice = next(item for item in available_geometry(current, {}) if item.identity == source)
+        _save_offset(root, current, choice, label)
+    history = measure_timeline(root)[0]
+
+    result = retarget_measure_action(root, history.history_version, request[2], ("find",), ("unused",))
+
+    rows = measure_timeline(root)[1]
+    assert result.skipped == 2
+    assert [row.status for row in rows[1:]] == [OperationStatus.UNAVAILABLE, OperationStatus.UNAVAILABLE]
+
+
+def test_rejects_changed_competing_mark(manually_claimed_mark):
+    root, _ = manually_claimed_mark
+    saved = find(root)
+    points = read_ply_xyz(root / "first.ply")[:400]
+    rows = np.arange(len(points))
+    fit = {"plane": {"normal": [0., 0., 1.], "d": 0., "n_points": len(points), "inlier_local": rows}}
+    save_plane(scan_dir(root, "first"), 7, "Marked", points, rows, None, None, fit_summary=fit)
+
+    with pytest.raises(InvalidMeasurement, match="held scan points have changed"):
+        retarget_measure_action(*_latest_request(root), ("find",), ("top",))
+
+    assert load_face_acquisition(root, saved.solution).result_key == saved.result_key

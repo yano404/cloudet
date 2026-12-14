@@ -1,6 +1,7 @@
 """Apply changes to individual catalogue records without replacing other faces."""
 
 from cloudet.data.files import json_digest
+from cloudet.data.objects import available_object_name
 
 
 def catalogue_object_rows(document):
@@ -103,9 +104,19 @@ def _apply_edit_history(current, change):
     return change["after"]
 
 
+def _require_changed_object_names(owners, change):
+    for identity, previous in change["before"].items():
+        record = owners.get(identity)
+        if record is None or (previous is not None and previous["name"] == record["name"]):
+            continue
+        available_object_name(record["name"], (item["name"] for key, item in owners.items() if key != identity))
+
+
 def apply_catalogue_changes(current, change, *, undoing=False):
     """Apply a guarded catalogue change and keep records outside its scope."""
     owners = _apply_catalogue_rows(catalogue_object_rows(current), change["objects"], "Object", strict=undoing)
+    if not undoing:
+        _require_changed_object_names(owners, change["objects"])
     faces = _apply_catalogue_rows(catalogue_face_rows(current), change["faces"], "Face", strict=undoing)
     assembled = {identity: {**record, "faces": []} for identity, record in owners.items()}
     unassigned = []

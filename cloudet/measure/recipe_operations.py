@@ -3,7 +3,8 @@
 from copy import deepcopy
 
 from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory
-from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
+from cloudet.data.operations.operation_controls import effective_actions
+from cloudet.data.operations.operation_replay import OperationOutcome, OperationStatus, OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names
 from cloudet.measure.editable_recipe import change_operation, operation_dependents, recipe_from_result
@@ -212,3 +213,45 @@ def prepare_recipe_edit(previous, proposed, history, available_faces):
     if result.outcomes[-1].reason is not None:
         raise InvalidMeasurement(result.outcomes[-1].reason)
     return result.state, operations
+
+
+def _unevaluated_entries(assembly):
+    recipe = assembly["recipe"]
+    built = assembly["planes"].keys() | assembly["lines"].keys() | assembly["points"].keys()
+    measured = {item["id"] for item in assembly["measurements"]}
+    return {"construct": {item["id"]: item for item in (recipe.get("construct") or ()) if item["id"] not in built},
+            "measures": {item["id"]: item for item in (recipe.get("measures") or ()) if item["id"] not in measured}}
+
+
+def _action_failed_in_assembly(operation, assembly, missing):
+    fields = operation.values["fields"]
+    frame = fields["add"].get("frame", fields["edit"].get("frame"))
+    if frame and assembly["recipe"].get("frame") == frame and assembly.get("frame") is None:
+        return "The display frame could not be calculated."
+    sections = operation.values["sections"]
+    failures = []
+    for section in _ROW_SECTIONS:
+        change = sections.get(section, {})
+        unresolved = missing[section]
+        steps = {**change.get("add", {}), **change.get("edit", {})}
+        failures.extend(identity for identity, row in steps.items() if unresolved.get(identity) == row)
+    return f"Geometry could not be calculated: {', '.join(failures)}." if failures else None
+
+
+def evaluated_build_outcomes(history, record):
+    """Report Build steps that actually lack measured inputs or usable geometry."""
+    if record is None or not record.is_current:
+        return {}
+    fitted = {identity for identity, row in record.body["faces"].items() if row.get("plane") is not None}
+    performed = replay_recipe(history, fitted)
+    outcomes = {item.identity: item for item in performed.outcomes if item.status is OperationStatus.UNAVAILABLE}
+    assembly = record.body["assembly"]
+    missing = _unevaluated_entries(assembly)
+    applied = {item.identity for item in performed.outcomes if item.status is OperationStatus.APPLIED}
+    for identity, operation in effective_actions(history).items():
+        if not is_build_edit(operation) or identity not in applied:
+            continue
+        reason = _action_failed_in_assembly(operation, assembly, missing)
+        if reason is not None:
+            outcomes[identity] = OperationOutcome(identity, OperationStatus.UNAVAILABLE, reason)
+    return outcomes
