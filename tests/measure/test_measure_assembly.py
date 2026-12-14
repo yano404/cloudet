@@ -125,6 +125,25 @@ def test_undo_rebuilds_the_recorded_recipe(fitted):
     assert first not in read_operation_history(root).undone_ids
 
 
+@pytest.mark.parametrize("has_catalogue_action", [False, True])
+def test_undo_keeps_selected_recipe(fitted, has_catalogue_action):
+    root, record, choices = fitted
+    if has_catalogue_action:
+        edit_objects(root, "rename face", "right", "Boundary", authored="measure")
+    chosen = root / "selected-recipe.json"
+    recipe = add_operation(recipe_from_result(record), action="offset", name="Existing",
+                           choices={"plane": choices["left"]}, values={"distance_mm": 4.5})
+    store_payload(chosen, RECIPE, recipe, root=root)
+    run_survey(root, recipe_path=chosen)
+    before = load_active_survey(root)
+    _save_offset(root, before, choices["right"], "Added")
+    edited = read_operation_history(root).operations[-1]
+
+    restored = undo_build_action(root, edited.identity)
+
+    assert restored.body["assembly"]["planes"] == before.body["assembly"]["planes"]
+
+
 def test_undo_refuses_outside_changes(fitted):
     root, record, choices = fitted
     _save_offset(root, record, choices["left"], "Clearance")

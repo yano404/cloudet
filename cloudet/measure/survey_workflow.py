@@ -15,6 +15,7 @@ from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
+from cloudet.measure.editable_recipe import recipe_from_result
 from cloudet.measure.recipe_files import load_recipe, require_recipe_projection, scoped_face_recipe, store_recipe_projection
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
 from cloudet.measure.find_faces import find_faces
@@ -169,9 +170,13 @@ def save_survey_recipe(project, previous, recipe):
         if active is None or not active.is_current or active != previous:
             raise InvalidMeasurement("The measured inputs changed. Open Build again before saving the recipe.")
         history = read_operation_history(root)
-        starting = starting_operations(root, history)
+        selected = _stored_recipe(root, active)
+        measured_recipe = None if selected is None else recipe_from_result(active)
+        starting = starting_operations(root, history, measured_recipe=measured_recipe)
         base = history if not starting else OperationHistory(starting)
-        recipe, actions = prepare_recipe_edit(previous, recipe, base, _catalogue_face_ids(root))
+        recipe, actions = prepare_recipe_edit(
+            previous, recipe, base, _catalogue_face_ids(root), source_name=None if selected is None else selected.name,
+        )
         return _publish_recipe(root, _RecipePublication(recipe, checked), history, (*starting, *actions))
 
 

@@ -43,9 +43,9 @@ def initialize_project_history(root, *, dry_run=False):
         return save_operation_history(root, OperationHistory(starting_operations(root, None)), expected_version=None)
 
 
-def starting_operations(root, history):
+def starting_operations(root, history, *, measured_recipe=None):
     """Prepare the initial state for publication with a project's first operation."""
-    return (_project_seed(Path(root)),) if history is None else ()
+    return (_project_seed(Path(root), measured_recipe),) if history is None else ()
 
 
 @contextmanager
@@ -60,13 +60,15 @@ def publish_project_actions(root, actions, targets):
             yield provenance
 
 
-def _project_seed(root):
+def _project_seed(root, measured_recipe):
     path = objects_path(root)
     projected, provenance = read_catalogue_projection(path)
     if provenance is not None:
         raise ValueError("The catalogue's operation history is missing.")
     catalogue = object_catalogue_payload(Objects() if projected is None else objects_from_payload(projected, path.parent))
-    recipe, recipe_bindings, recipe_problem = saved_recipe_for_seed(root / SURVEY_RECIPE, catalogue)
+    recipe, recipe_bindings, recipe_problem = (
+        saved_recipe_for_seed(root / SURVEY_RECIPE, catalogue) if measured_recipe is None else (measured_recipe, {}, None)
+    )
     adjustment = active_adjustment_id(root, load_registration(root))
     values = {
         "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe,

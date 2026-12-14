@@ -151,6 +151,9 @@ def _row_words(operation, objects):
         return "Find faces from photogrammetry", f"{count} faces", "" if found is None else f"{found} found"
     names = _face_names(operation, objects)
     if is_build_edit(operation):
+        source = operation.values.get("source")
+        if source:
+            return "Load recipe", source, ""
         values = operation.values["sections"]
         entries = [row for section in _GEOMETRY_FIELDS for change in ("add", "edit")
                    for row in values.get(section, {}).get(change, {}).values()]

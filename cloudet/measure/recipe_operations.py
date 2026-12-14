@@ -202,24 +202,33 @@ def unavailable_recipe_edits(history, replayed):
         label = ", ".join(sorted(names)) or ("Saved recipe" if operation.kind in _RECIPE_BASES else "Build edit")
         yield f"{label}: not applied ({refused[operation.identity]})"
 
-def prepare_recipe_edit(previous, proposed, history, available_faces):
+def _record_recipe_change(previous, before, proposed, source_name=None):
+    delta = recipe_edit_values(before, proposed)
+    values = {**delta, "adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs)}
+    if source_name is not None:
+        values["source"] = source_name
+    return record_operation(_EDIT, targets=recipe_edit_face_targets(proposed, delta), values=values)
+
+
+def prepare_recipe_edit(previous, proposed, history, available_faces, *, source_name=None):
     """Capture the changed Build steps, then compute what the edit will project."""
-    before = recipe_from_result(previous)
-    prefix = () if history is None else history.operations
+    measured_recipe = recipe_from_result(previous)
+    before = measured_recipe
+    prefix = history.operations
     operations = ()
     if not any(op.kind in _RECIPE_BASES for op in prefix):
         operations = (record_operation(_SEED, values={"recipe": before}),)
     else:
         before = replay_recipe(history, available_faces).state
-    delta = recipe_edit_values(before, proposed)
-    targets = recipe_edit_face_targets(proposed, delta)
-    operation = record_operation(_EDIT, targets=targets, values={
-        **delta, "adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs),
-    })
-    operations = (*operations, operation)
+    if source_name is not None and measured_recipe != before:
+        operations = (*operations, _record_recipe_change(previous, before, measured_recipe, source_name))
+        before = measured_recipe
+    operations = (*operations, _record_recipe_change(previous, before, proposed))
     result = replay_recipe(OperationHistory((*prefix, *operations)), available_faces)
-    if result.outcomes[-1].reason is not None:
-        raise InvalidMeasurement(result.outcomes[-1].reason)
+    identities = {action.identity for action in operations}
+    refused = next((outcome.reason for outcome in result.outcomes if outcome.identity in identities and outcome.reason), None)
+    if refused is not None:
+        raise InvalidMeasurement(refused)
     return result.state, operations
 
 
