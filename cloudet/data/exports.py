@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import (
-    json_digest, project_writer, publish_generation, read_json, track_publications, write_json_atomic,
+    json_digest, project_writer, publish_generation, read_bytes, track_publications, write_json_atomic,
 )
 from cloudet.data.formats import load_payload
 from cloudet.data.project_updates import project_update, recover_project_update
-from cloudet.data.records import RecordFormat, read_record, record_document
+from cloudet.data.records import RecordFormat, read_record, record_document, record_json, validate_envelope
 
 
 _PROJECT_FOLDERS = {"cache", "groups", "measure", "objects", "planes", "ply", "reduction", "registration", "scans"}
@@ -131,8 +131,15 @@ def write_export_set(outputs, *, project, protected=()):
 def read_export_or_record(path: str | Path, kind: str, record: RecordFormat) -> dict:
     """Read a CLI export or the equivalent project record at an explicit path."""
     path = Path(path)
+    contents = read_bytes(path)
+    body = export_payload(path, kind, contents)
+    return load_payload(path, record, contents=contents) if body is None else body
+
+
+def export_payload(path: Path, kind: str, contents: bytes) -> dict | None:
+    """Read the checked body when the provided record is an export of this kind."""
     export = _export_format(kind)
-    document = read_json(path)
-    if isinstance(document, dict) and document.get("format") == export.name:
-        return read_record(path, export)["body"]
-    return load_payload(path, record)
+    document = record_json(export, contents, path)
+    if document.get("format") == export.name:
+        return validate_envelope(export, document)["body"]
+    return None

@@ -287,11 +287,11 @@ def load_scans(project_dir: str | Path) -> ScanSet | None:
         doc = load_payload(path, SCANS)
     except UnsupportedRecord as error:
         raise UnsupportedRecord(f"{path}: unsupported scans version or format ({error})") from error
-    if not isinstance(doc, dict):
-        raise ValueError(f"{path}: top level must be an object")
-    version = int(doc.get("version", 1))
-    if version > SCANS_VERSION:
-        raise ValueError(f"{path}: unsupported scans version {version}")
+    return scans_from_payload(path, doc)
+
+
+def scans_from_payload(path: Path, doc: dict) -> ScanSet:
+    """Read the scan catalogue from already decoded record values."""
     units = doc.get("units", "mm")
     if units != "mm":
         raise ValueError(f"{path}: unsupported units {units!r} (only 'mm')")

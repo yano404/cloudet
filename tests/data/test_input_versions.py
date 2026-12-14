@@ -8,6 +8,7 @@ from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.formats import EDGES, TRANSFORMS, store_payload
+from tests.support.project_records import write_project_record
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.overlaps import edge_key
@@ -95,6 +96,6 @@ def test_rejects_nonconverged_pose(tmp_path):
 def test_convergence_is_a_boolean(tmp_path):
     path = transforms_path(tmp_path)
     path.parent.mkdir(parents=True)
-    path.write_text('{"version": 1, "converged": "False"}')
+    write_project_record(path, TRANSFORMS, {"converged": "False"})
     with pytest.raises(ValueError, match="converged: expected true or false"):
         read_pose_snapshot(tmp_path)

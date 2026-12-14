@@ -1,16 +1,18 @@
-"""Versioned project records and their on-save migration."""
+"""Read and publish current project record envelopes."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import content_digest, copy_atomic, project_writer, read_bytes, write_atomic, write_json_atomic
+from cloudet.data.files import content_digest, copy_atomic, project_writer, read_bytes, write_json_atomic
+from cloudet.data.osfiles import glob_files
 
 
 class InvalidRecord(CalculationRefused):
@@ -25,9 +27,6 @@ class UnsupportedRecord(InvalidRecord):
 class RecordFormat:
     name: str
     version: int
-    legacy: Mapping[int, Callable[[dict], dict]] = field(default_factory=dict)
-    default_legacy_version: int = 1
-    previous_versions: Mapping[int, Callable[[dict], dict]] = field(default_factory=dict)
 
 
 def record_input(role: str, path: str, data: bytes | None) -> dict:
@@ -49,7 +48,8 @@ def edit_timestamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _timestamp(value: str | None) -> str:
+def record_timestamp(value: str | None) -> str:
+    """Return a record time normalized to UTC."""
     stamp = datetime.now(timezone.utc) if value is None else datetime.fromisoformat(value.replace("Z", "+00:00"))
     if stamp.tzinfo is None:
         raise ValueError("record creation time must include its UTC offset")
@@ -58,15 +58,20 @@ def _timestamp(value: str | None) -> str:
 
 def record_document(kind: RecordFormat, body: dict, *, created: str | None = None, units: str = "mm",
                     inputs: Sequence[dict] = ()) -> dict:
-    document = {"format": kind.name, "version": kind.version, "units": units, "created": _timestamp(created),
+    document = {"format": kind.name, "version": kind.version, "units": units, "created": record_timestamp(created),
                 "inputs": list(inputs), "body": body}
-    return _validate(kind, document)
+    return validate_envelope(kind, document)
 
 
-def _validate(kind: RecordFormat, doc: dict) -> dict:
+def validate_envelope(kind: RecordFormat, doc: dict) -> dict:
+    """Check the format, version, units and provenance of an envelope."""
+    if "format" not in doc:
+        raise UnsupportedRecord(f"{kind.name}: missing record header. Run cloudet migrate before opening this record.")
     if doc.get("format") != kind.name:
         raise UnsupportedRecord(f"expected {kind.name}, found {doc.get('format')!r}")
     version = doc.get("version")
+    if type(version) is int and version < kind.version:
+        raise UnsupportedRecord(f"{kind.name}: unsupported version {version}. Run cloudet migrate before opening it.")
     if type(version) is not int or version != kind.version:
         raise UnsupportedRecord(f"{kind.name}: unsupported version {version!r}")
     if doc.get("units") != "mm":
@@ -108,49 +113,31 @@ def record_json(kind: RecordFormat, data: bytes, path: Path) -> dict:
 
 def validate_record_document(kind: RecordFormat, data: bytes, path: Path) -> dict:
     """Decode an envelope at its current version without adapting older data."""
-    return _validate(kind, record_json(kind, data, path))
-
-
-def decode_record(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | None]:
-    """Return the decoded record and the version of an older representation, if used."""
-    doc = record_json(kind, data, path)
-    if "format" in doc:
-        version = doc.get("version")
-        upgrade = kind.previous_versions.get(version) if type(version) is int else None
-        if doc["format"] == kind.name and upgrade is not None:
-            _validate(replace(kind, version=version), doc)
-            current = {**doc, "version": kind.version, "body": upgrade(doc["body"])}
-            return _validate(kind, current), version
-        return _validate(kind, doc), None
-    version = doc.get("version", kind.default_legacy_version)
-    if type(version) is not int or version not in kind.legacy:
-        raise UnsupportedRecord(f"{kind.name}: unsupported legacy version {version!r}")
-    created = doc.get("created") or doc.get("created_utc") or doc.get("opened_at")
-    try:
-        created = _timestamp(created) if isinstance(created, str) else None
-    except ValueError:
-        created = None
-    if created is None:
-        created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
-    body = kind.legacy[version](doc)
-    return record_document(kind, body, created=created), version
+    return validate_envelope(kind, record_json(kind, data, path))
 
 
 def read_record(path: str | Path, kind: RecordFormat, *, contents: bytes | None = None) -> dict:
-    """Read or adapt a project record without changing anything on disk."""
+    """Read a current project record without changing anything on disk."""
     path = Path(path)
-    doc, _ = decode_record(kind, read_bytes(path) if contents is None else contents, path)
-    return doc
+    return validate_record_document(kind, read_bytes(path) if contents is None else contents, path)
+
+
+def require_current_record(path: Path, kind: RecordFormat) -> None:
+    """Refuse to replace an incompatible record while allowing a new one."""
+    try:
+        read_record(path, kind)
+    except FileNotFoundError:
+        pass
 
 
 def write_record(path: str | Path, kind: RecordFormat, body: dict, *, root: str | Path | None = None,
-                 created: str | None = None, inputs: Sequence[dict] = (), attachments=None,
+                 created: str | None = None, inputs: Sequence[dict] = (),
                  backup_previous: bool = False) -> Path:
-    """Preserve the legacy version and, when requested, back up the current record before writing."""
+    """Publish a current record, optionally copying the previous one first."""
     path = Path(path)
     doc = record_document(kind, body, created=created, inputs=inputs)
     with project_writer(root if root is not None else path.parent):
-        preserve_legacy_record(path, kind, attachments=attachments)
+        require_current_record(path, kind)
         if backup_previous and path.is_file():
             backup = previous_record_path(path)
             copy_atomic(path, backup)
@@ -168,26 +155,9 @@ def format_backup_path(path: Path, version: int) -> Path:
     return path.with_suffix(f".v{version}.bak.json")
 
 
-def record_backup_paths(path: Path, kind: RecordFormat) -> tuple[Path, ...]:
-    """List the previous record and the originals of earlier formats."""
-    return previous_record_path(path), *(format_backup_path(path, version) for version in kind.legacy)
-
-
-def preserve_legacy_record(path: Path, kind: RecordFormat, *, attachments=None) -> None:
-    """Validate and back up the previous record while the caller holds the writer lock."""
-    try:
-        old = path.read_bytes()
-    except FileNotFoundError:
-        return
-    _, version = decode_record(kind, old, path)
-    if version is None:
-        return
-    backup = format_backup_path(path, version)
-    if backup.exists() and backup.read_bytes() != old:
-        raise ValueError(f"{path.name}: migration backup already holds different data")
-    if attachments is not None:
-        from cloudet.data.record_backups import backup_attachments
-
-        backup_attachments(path, backup, attachments)
-    if not backup.exists():
-        write_atomic(backup, lambda handle: handle.write(old), sync=True)
+def record_backup_paths(path: Path) -> tuple[Path, ...]:
+    """List the previous record and the originals kept by format conversion."""
+    filename = re.compile(re.escape(path.stem) + r"\.v(\d+)\.bak\.json")
+    archives = [candidate for candidate in glob_files(path.parent, path.stem + ".v*.bak.json")
+                if filename.fullmatch(candidate.name)]
+    return previous_record_path(path), *sorted(archives)

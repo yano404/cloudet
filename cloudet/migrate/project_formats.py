@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cloudet.data.exports import export_payload
 from cloudet.data.files import project_reader, project_writer, read_bytes
 from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, MARK_PLANE, OBJECTS, RECIPE, encode_payload, validate_payload
 from cloudet.data.mark_planes.availability import previous_mark_record_number
@@ -11,16 +12,17 @@ from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.markers import migrate_markers_doc
 from cloudet.data.object_storage import object_region_attachments
 from cloudet.data.osfiles import glob_files, list_dir
-from cloudet.data.position_migration import migrate_positions
 from cloudet.data.project_updates import require_committed_update
-from cloudet.data.records import decode_record, write_record
 from cloudet.data.registration_files import pending_previous
 from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
+from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, MEASURE_GEOMETRY_EXPORT
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry
 from cloudet.migrate.input_backups import convert_input_backups
+from cloudet.migrate.position_records import migrate_position_records
 from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
+from cloudet.migrate.record_conversion import decode_conversion_record, publish_conversion
 from cloudet.migrate.record_locations import project_records
 from cloudet.migrate.solution_locations import migrate_solution_locations
 
@@ -69,7 +71,7 @@ class _ProjectMigration:
 
     def convert_related_records(self):
         """Convert position links and solution locations after individual records."""
-        for operation in (migrate_positions, migrate_solution_locations, migrate_previous_adjustment):
+        for operation in (migrate_position_records, migrate_solution_locations, migrate_previous_adjustment):
             try:
                 paths = operation(self.root, dry_run=self.dry_run)
             except (OSError, ValueError, KeyError, TypeError) as error:
@@ -106,30 +108,30 @@ class _ProjectMigration:
             if not external and not path.is_relative_to(self.root):
                 raise ValueError("the record points outside the project")
             contents = read_bytes(path)
-            source, previous_version = decode_record(kind, contents, path)
+            export = {RECIPE: FACE_RECIPE_EXPORT, GEOMETRY: MEASURE_GEOMETRY_EXPORT}.get(kind)
+            if export is not None and export_payload(path, export, contents) is not None:
+                return
+            source, previous_version = decode_conversion_record(kind, contents, path)
             payload = validate_payload(path, kind, source["body"], units=source["units"], version=source["version"])
             changed = _upgraded_payload(kind, payload)
             if previous_version is not None or changed is not None:
-                self.convert_payload(path, kind, source, payload, changed, backup_current=previous_version is None)
+                self.convert_payload(path, kind, source, previous_version, payload, changed)
             archives = convert_input_backups(path, kind, contents, previous_version, dry_run=self.dry_run)
             self.changed.extend(str(archive) for archive in archives)
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.errors.append(f"{path}: {type(error).__name__}: {error}")
 
-    def convert_payload(self, path, kind, source, payload, changed, *, backup_current):
+    def convert_payload(self, path, kind, source, previous_version, payload, changed):
         body = source["body"] if changed is None else encode_payload(kind, changed)
         validate_payload(path, kind, body)
         if kind is MEASURE_RESULTS:
             validate_survey_record(body, path.stem)
         attachments = _record_attachments(path, kind, payload)
         if not self.dry_run:
-            self.publish_conversion(path, kind, {**source, "body": body}, attachments, backup_current=backup_current)
+            writer_root = self.root if path.is_relative_to(self.root) else path.parent
+            with project_writer(writer_root):
+                publish_conversion(path, kind, {**source, "body": body}, previous_version, attachments=attachments)
         self.changed.append(str(path))
-
-    def publish_conversion(self, path, kind, document, attachments, *, backup_current):
-        root = self.root if path.is_relative_to(self.root) else path.parent
-        write_record(path, kind, document["body"], root=root, created=document["created"], inputs=document["inputs"],
-                     attachments=(lambda: attachments) if attachments else None, backup_previous=backup_current)
 
 
 def _record_attachments(path, kind, payload):

@@ -1,27 +1,26 @@
 """Malformed inputs fail at their read boundary."""
 
-import json
 
+import json
 import numpy as np
 import pytest
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus
-from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.formats import SCANS, SETTINGS, TRANSFORMS, store_payload
 from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.scans import load_scans
+from tests.support.project_records import write_project_record
 
 
-def test_scan_switch_must_be_boolean(tmp_path):
-    (tmp_path / "scans.json").write_text(json.dumps({"scans": [{"id": "scan", "cloud": "scan.ply", "fixed": "false"}]}))
-    with pytest.raises(ValueError, match="fixed: expected true or false"):
-        load_scans(tmp_path)
-
-
-def test_scan_position_must_exist(tmp_path):
-    scan = {"id": "scan", "cloud": "scan.ply", "position_id": "absent"}
-    (tmp_path / "scans.json").write_text(json.dumps({"scans": [scan]}))
-    with pytest.raises(ValueError, match="unknown position"):
+@pytest.mark.parametrize("fields, message", [
+    ({"fixed": "false"}, "fixed: expected true or false"),
+    ({"position_id": "absent"}, "unknown position"),
+])
+def test_scan_rejects_invalid_field(tmp_path, fields, message):
+    scan = {"id": "scan", "cloud": "scan.ply", **fields}
+    write_project_record(tmp_path / "scans.json", SCANS, {"scans": [scan]})
+    with pytest.raises(ValueError, match=message):
         load_scans(tmp_path)
 
 
@@ -194,7 +193,7 @@ def test_save_checks_icp_block_size(tmp_path):
 def test_icp_block_size_is_checked_on_read(tmp_path):
     from cloudet.data.settings import load_settings
 
-    (tmp_path / "settings.json").write_text('{"registration": {"icp_block_mm": 0}}')
+    write_project_record(tmp_path / "settings.json", SETTINGS, {"registration": {"icp_block_mm": 0}})
     with pytest.raises(ValueError, match="icp_block_mm: must be positive"):
         load_settings(tmp_path)
 
@@ -207,6 +206,6 @@ def test_rejects_invalid_overlap_centre(tmp_path):
 
     path = edges_dir(tmp_path) / "index.json"
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"centers": {"scan": [1, 2]}}))
+    write_project_record(path, EDGES, {"centers": {"scan": [1, 2]}})
     with pytest.raises(ValueError, match=r"centers.scan"):
         load_payload(path, EDGES)

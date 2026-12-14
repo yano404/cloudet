@@ -52,20 +52,24 @@ def position_record_paths(root: str | Path) -> tuple[Path, ...]:
     return scans_path(root), markers_path(root), references_path(root)
 
 
-def migrate_positions(root: str | Path, *, dry_run: bool = False) -> tuple[Path, ...]:
+def migrate_positions(root: str | Path, *, dry_run: bool = False, read_positions=None) -> tuple[Path, ...]:
     """Plan or persist the position catalog and its references as one update."""
     root = Path(root)
     access = project_reader if dry_run else project_writer
     with access(root):
-        return _migrate_positions(root, dry_run=dry_run)
+        if read_positions is None:
+            scans = load_scans(root)
+            if scans is None:
+                return ()
+            markers, refs = load_markers(root), load_references(root)
+        else:
+            scans, markers, refs = read_positions(root)
+            if scans is None:
+                return ()
+        return _migrate_positions(root, scans, markers, refs, dry_run=dry_run)
 
 
-def _migrate_positions(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
-    scans = load_scans(root)
-    if scans is None:
-        return ()
-    markers = load_markers(root)
-    refs = load_references(root)
+def _migrate_positions(root: Path, scans, markers, refs, *, dry_run: bool) -> tuple[Path, ...]:
     observations = list(markers or ())
     upgraded = position_catalog(scans, markers, refs)
     if upgraded is scans:

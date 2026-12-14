@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 import numpy as np
 import pytest
+from cloudet.data.formats import TRANSFORMS
+from tests.support.project_records import write_project_record
 from cloudet.register.adjust import AdjustOptions, adjust
 from cloudet.core.se3 import skew
 from tests.support.photo_network_testbed import TRUE_POSES, photo_observations
@@ -189,12 +191,10 @@ def test_old_record_keeps_fixed_reference(tmp_path):
     """An adjustment saved before the reference was a choice is read with its fixed scan."""
     root = saved_reference_project(tmp_path)
     path = root / "registration" / "transforms.json"
-    import json
-
     doc = read_project_json(path)
     doc["params"].pop("reference")
     doc.pop("reference")
-    path.write_text(json.dumps(doc))
+    write_project_record(path, TRANSFORMS, doc)
     assert in_use(root, replace(HELD, reference="photogrammetry"))[0].reference == "a"  # the scan it held fixed
 
 
@@ -245,15 +245,13 @@ def test_older_fit_keeps_original_reference(tmp_path):
 
     An old adjustment keeps the reference it was made with.
     """
-    import json
-
     root = saved_reference_project(tmp_path)
     adjust_project(root, replace(HELD, reference="b"))
     path = root / "registration" / "transforms.json"
     doc = read_project_json(path)
     doc["params"].pop("reference")
     doc.pop("reference")
-    path.write_text(json.dumps(doc))
+    write_project_record(path, TRANSFORMS, doc)
     assert in_use(root, HELD)[0].reference == "b"
 
 

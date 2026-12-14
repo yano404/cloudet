@@ -7,6 +7,7 @@ import math
 
 import pytest
 
+from cloudet.data.formats import MARKERS
 from cloudet.data.markers import (
     MarkerSet,
     Observation,
@@ -17,7 +18,7 @@ from cloudet.data.markers import (
     save_markers,
 )
 from cloudet.data.markers import MARKERS_VERSION
-from tests.support.project_records import read_project_json
+from tests.support.project_records import read_project_json, write_project_record
 
 
 @pytest.fixture
@@ -116,7 +117,10 @@ def test_load_rejects_bad_documents(tmp_path):
          r"observations\[0\]"),
         ({"observations": ["a"]}, "must be an object"),
     ]:
-        p.write_text(json.dumps(doc), encoding="utf-8")
+        if isinstance(doc, dict):
+            write_project_record(p, MARKERS, doc)
+        else:
+            p.write_text(json.dumps(doc), encoding="utf-8")
         with pytest.raises(ValueError, match=msg):
             load_markers(tmp_path)
 
@@ -213,6 +217,6 @@ def test_loads_cones_only_record(tmp_path):
     """
     p = markers_path(tmp_path)
     p.parent.mkdir()
-    p.write_text(json.dumps({"observations": [{"scan": "a", "marker": "T1", "xyz": [1, 2, 3], "use": False}]}))
+    write_project_record(p, MARKERS, {"observations": [{"scan": "a", "marker": "T1", "xyz": [1, 2, 3], "use": False}]})
     o, = load_markers(tmp_path).observations
     assert (o.marker, o.xyz, o.use, o.kind) == ("T1", (1.0, 2.0, 3.0), False, "cone")

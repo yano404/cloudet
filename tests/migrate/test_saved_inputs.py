@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pytest
 
 from cloudet.data.files import file_digest
@@ -9,6 +10,7 @@ from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
 from cloudet.data.input_versions import input_versions, observation_version_changes
 from cloudet.data.record_backups import backup_contents, converted_backup_path
 from cloudet.data.records import format_backup_path, validate_record_document
+from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
 from cloudet.data.solutions import check_solution, record_solution
 from cloudet.migrate.project_formats import migrate_project
 
@@ -65,3 +67,27 @@ def test_archive_requires_matching_original(converted_photo):
     edited = b'{"points": []}'
     backup.write_bytes(edited)
     assert backup_contents(backup, PHOTOGRAMMETRY) == edited
+
+
+@pytest.fixture
+def converted_transform(project_root):
+    path = transforms_path(project_root)
+    path.parent.mkdir()
+    original = {"transforms": {"scan": np.eye(4).tolist()}}
+    path.write_text(json.dumps(original), encoding="utf-8")
+    identity = file_digest(path)
+    migrate_project(project_root)
+    return path, identity
+
+
+def test_transform_keeps_its_identity(project_root, converted_transform):
+    _, expected = converted_transform
+    assert registration_identity(project_root, load_registration(project_root)) == expected
+
+
+def test_changed_transform_gets_new_identity(project_root, converted_transform):
+    path, previous = converted_transform
+    document = json.loads(path.read_bytes())
+    document["body"]["transforms"]["scan"][0][3] = 10.0
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert registration_identity(project_root, load_registration(project_root)) != previous

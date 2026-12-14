@@ -1,12 +1,11 @@
 """Keep a measured recipe and compare geometry only in verified coordinate frames."""
 
-import json
 
 import numpy as np
 import pytest
 
 from cloudet.data.files import read_bytes
-from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
 from cloudet.data.registration_files import load_registration, transforms_path
@@ -24,12 +23,12 @@ def test_switch_back_reuses_recipe(tmp_path):
     opposing_scans_project(project)
     use_in_measure(project, "s0001")
     recipe = tmp_path / "inspection.json"
-    recipe.write_text(json.dumps({
+    store_payload(recipe, RECIPE, {
         "faces": {"left": {"face_id": "left"}, "right": {"face_id": "right"}},
         "construct": [{"op": "intersect_normal_plane", "id": "limit",
                        "source_plane": "left", "destination_plane": "right"}],
         "measures": [{"op": "distance_point_plane", "id": "clearance", "point": "limit", "plane": "left"}],
-    }))
+    })
     original = run_survey(project, recipe_path=recipe).assembly.measurements
 
     use_in_measure(project, "s0002")
@@ -92,11 +91,11 @@ def test_unavailable_face_names_failed_step(tmp_path):
     opposing_scans_project(tmp_path)
     use_in_measure(tmp_path, "s0001")
     recipe = tmp_path / "build.json"
-    recipe.write_text(json.dumps({
+    store_payload(recipe, RECIPE, {
         "faces": {"left": {"face_id": "left"}, "right": {"face_id": "right"}},
         "construct": [{"op": "offset", "id": "from left", "plane": "left", "distance_mm": 2.},
                       {"op": "offset", "id": "from right", "plane": "right", "distance_mm": 2.}],
-    }))
+    })
     objects = load_objects(tmp_path)
     objects.face("right").sources.clear()
     save_objects(tmp_path, objects)

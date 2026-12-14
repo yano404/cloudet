@@ -14,6 +14,9 @@ from typing import Iterable, Sequence
 import numpy as np
 
 from cloudet.core.picking import PickParams
+from cloudet.data.files import write_json_atomic
+from cloudet.data.formats import encode_payload, payload_versions
+from cloudet.data.records import record_document
 from cloudet.data.mark_planes.files import commit_planes, scan_plane_docs, scan_plane_files, warn_unreadable
 from cloudet.mark.plane_model import PlaneRegion, PlaneSummary, LoadedScan
 from cloudet.data.mark_planes.storage import plane_files_for_id, stage_plane
@@ -53,6 +56,21 @@ def read_project_json(path: Path) -> dict:
     kind = next(value for value in vars(formats).values()
                 if isinstance(value, RecordFormat) and value.name == name)
     return formats.load_payload(path, kind)
+
+
+def project_record_document(kind, values):
+    """Build a record for reader tests, allowing invalid domain values or version."""
+    version = values.get("version", kind.version)
+    if version in payload_versions(kind):
+        return record_document(kind, encode_payload(kind, values))
+    payload = {key: value for key, value in values.items() if key != "version"}
+    document = record_document(kind, encode_payload(kind, payload))
+    return {**document, "version": version}
+
+
+def write_project_record(path, kind, values):
+    """Write a reader test fixture without pre-validating its domain values."""
+    return write_json_atomic(path, project_record_document(kind, values))
 
 
 # --------------------------------------------------------------------------- a group on disk

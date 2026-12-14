@@ -5,6 +5,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from cloudet.data.formats import TRANSFORMS, store_payload
 from tests.support.photo_testbed import project_walls, qapp, sample_edges, write_photo_project
 from tests.support.project_records import read_project_json
 from tests.support.window_actions import wait_for_result
@@ -60,7 +61,7 @@ def positions_with_an_external_adjustment(window):
     document = read_project_json(record)
     document["edges"][0].update(used=False, reason="excluded: by the other window")
     document["created"] = "2026-12-02T09:00:00+00:00"
-    record.write_text(json.dumps(document))
+    store_payload(record, TRANSFORMS, document)
     panes.tabs.setCurrentWidget(panes.objects_tab.page)
     panes.tabs.setCurrentWidget(panes.scans_tab.page)
     return panes.scans_tab
@@ -160,8 +161,9 @@ def test_opening_legacy_keeps_records(qapp, tmp_path):
     try:
         assert not window.files.read_only
         scans = window.project_state.view.scans
-        position = scans.get("a").position_id
-        assert position and scans.position_name(position) == "Base"
+        assert list(scans) == []
+        problems = window.project_state.view.read_problems
+        assert "cloudet migrate" in problems["scans.json"].original
         assert not window.actions.errors
     finally:
         window.close()

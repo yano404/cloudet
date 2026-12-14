@@ -21,7 +21,7 @@ from cloudet.data.registration_files import (
 )
 from cloudet.data.rules import RuleValues
 from cloudet.register.adjustment_inputs import PHOTO_REFERENCE, observation_kinds
-from cloudet.data.records import preserve_legacy_record
+from cloudet.data.records import require_current_record
 from cloudet.data.formats import TRANSFORMS, store_payload
 from typing import TYPE_CHECKING
 
@@ -164,7 +164,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
     # readers across files refuse a mix left by a save cut short).
     from cloudet.register.photo_share import perfect_photogrammetry_covariance
 
-    preserve_legacy_record(transforms_path(root, name), TRANSFORMS)
+    require_current_record(transforms_path(root, name), TRANSFORMS)
     doc["adjustment_id"] = uuid.uuid4().hex
     cov = covariance_path(root, name)
     tmp = cov.with_name(cov.name + ".tmp.npz")

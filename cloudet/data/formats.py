@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from functools import partial
 from pathlib import Path
 
 from cloudet.data.record_validation import validate_record_payload
@@ -117,8 +116,7 @@ def _schema(name, version, versions=None):
     name = f"cloudet.{name}"
     accepted = versions or (version,)
     _PAYLOAD_VERSIONS[name] = accepted
-    convert = partial(_payload_body, name)
-    return RecordFormat(name, version, {value: convert for value in accepted}, 1)
+    return RecordFormat(name, version)
 
 
 SETTINGS = _schema("settings", 1)
@@ -179,21 +177,25 @@ def load_payload(path: Path, kind: RecordFormat, *, contents: bytes | None = Non
     return validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
 
 
+def payload_versions(kind: RecordFormat) -> tuple[int, ...]:
+    """Return the domain payload versions represented by this record format."""
+    return _PAYLOAD_VERSIONS.get(kind.name, ())
+
+
 def encode_payload(kind: RecordFormat, doc: dict) -> dict:
     """Encode a payload's body using its coordinate convention and field names."""
     original_version = doc.get("version", kind.version)
-    if original_version not in _PAYLOAD_VERSIONS.get(kind.name, ()):
+    if original_version not in payload_versions(kind):
         raise ValueError(f"{kind.name}: unsupported payload version {original_version!r}")
     return _payload_body(kind.name, doc)
 
 
-def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=(), attachments=None,
+def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=(),
                   backup_previous=False) -> Path:
     """Validate a payload and publish its record under the project writer lock."""
     body = encode_payload(kind, doc)
     validate_payload(path, kind, body)
-    return write_record(path, kind, body, root=root, inputs=inputs, attachments=attachments,
-                        backup_previous=backup_previous)
+    return write_record(path, kind, body, root=root, inputs=inputs, backup_previous=backup_previous)
 
 
 def cache_document(name: str, version: int, data: dict) -> dict:

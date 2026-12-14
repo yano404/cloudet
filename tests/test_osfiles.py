@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from cloudet.data.formats import MARK_PLANE
+from tests.support.project_records import write_project_record
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.osfiles import glob_files, is_os_junk, list_dir
 from tests.support.source_files import python_sources
@@ -81,7 +82,7 @@ def test_group_readers_ignore_junk(tmp_path):
     g = tmp_path / "planes"
     g.mkdir()
     name = "plane_001_s1_indices.npy"
-    (g / "plane_001.json").write_text(json.dumps({**_group_doc(1), "indices_file": name}))
+    write_project_record(g / "plane_001.json", MARK_PLANE, {**_group_doc(1), "indices_file": name})
     np.save(g / name, np.arange(3))
     _junk(g, "plane_001.json", name)
     docs, bad = scan_plane_docs(tmp_path, editable=True)
@@ -126,7 +127,7 @@ def test_store_listings_ignore_junk(tmp_path):
     g = tmp_path / "planes"
     g.mkdir()
     for gid in (1, 2):
-        (g / f"plane_{gid:03d}.json").write_text(json.dumps(_group_doc(gid)))
+        write_project_record(g / f"plane_{gid:03d}.json", MARK_PLANE, _group_doc(gid))
     _junk(g, "plane_001.json", "plane_002.json")
     groups, bad = scan_plane_files(tmp_path)
     assert sorted(x.plane_id for x in groups) == [1, 2] and not bad

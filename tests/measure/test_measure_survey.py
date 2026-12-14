@@ -6,6 +6,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
+from tests.support.project_records import write_project_record
 from cloudet.cli import main
 from cloudet.data.files import content_digest
 from cloudet.data.object_faces import Face, Source
@@ -204,22 +206,18 @@ def test_compare_explains_the_single_source(tmp_path, capsys):
 
 
 def _save_fixed_pose(root, adjustment_id):
-    import json
-
     path = transforms_path(root)
     path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps({"units": "mm", "version": 1, "adjustment_id": adjustment_id,
+    write_project_record(path, TRANSFORMS, {"units": "mm", "version": 1, "adjustment_id": adjustment_id,
                                 "transforms": {"scan": np.eye(4).tolist()},
                                 "scans": {"scan": {"fixed": True}}, "converged": True,
-                                "origin": [0., 0., 0.], "reference": {"kind": "scan"}}))
+                                "origin": [0., 0., 0.], "reference": {"kind": "scan"}})
     np.savez(covariance_path(root), adjustment_id=adjustment_id, covariance=np.zeros((0, 0)), origin=np.zeros(3),
              scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int))
 
 
 def test_measure_results_are_solution_scoped(tmp_path, capsys):
     """Solutions keep separate measure results."""
-    import json
-
     picked_project(tmp_path)
     directory = tmp_path / "objects" / "measure_results"
     _save_fixed_pose(tmp_path, "first")
@@ -313,12 +311,12 @@ def test_recipe_change_blocks_publication(tmp_path, monkeypatch):
     project.mkdir()
     picked_project(project)
     recipe = tmp_path / "recipe.json"
-    recipe.write_text(json.dumps({"faces": {"front": {"face_id": "front"}}}))
+    store_payload(recipe, RECIPE, {"faces": {"front": {"face_id": "front"}}})
     build = survey_workflow.build_survey
 
     def change_recipe(*args):
         assembly = build(*args)
-        recipe.write_text(json.dumps({"faces": {"renamed": {"face_id": "front"}}}))
+        store_payload(recipe, RECIPE, {"faces": {"renamed": {"face_id": "front"}}})
         return assembly
 
     monkeypatch.setattr(survey_workflow, "build_survey", change_recipe)
@@ -332,9 +330,9 @@ def linked_recipe(tmp_path):
     project.mkdir()
     picked_project(project)
     original = tmp_path / "original.json"
-    original.write_text(json.dumps({"faces": {"front": {"face_id": "front"}}}))
+    store_payload(original, RECIPE, {"faces": {"front": {"face_id": "front"}}})
     replacement = tmp_path / "replacement.json"
-    replacement.write_text(json.dumps({"faces": {"renamed": {"face_id": "front"}}}))
+    store_payload(replacement, RECIPE, {"faces": {"renamed": {"face_id": "front"}}})
     selected = tmp_path / "selected.json"
     selected.symlink_to(original)
 

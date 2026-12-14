@@ -9,7 +9,7 @@ import numpy as np
 
 from cloudet.core.multiplane import plane_region_rows
 from cloudet.core.plyio import iter_ply_xyz, read_ply_count, read_ply_xyz_rows, write_ply_xyz
-from cloudet.data.files import copy_atomic, file_digest, project_writer, write_atomic, write_npy_atomic
+from cloudet.data.files import copy_atomic, file_digest, project_writer, read_bytes, write_atomic, write_npy_atomic
 from cloudet.data.formats import (
     MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, encode_payload, load_payload, store_payload, validate_payload,
 )
@@ -23,6 +23,7 @@ from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.mark_planes.availability import old_mark_work, previous_mark_folders, require_mark_planes
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX, previous_mark_records
+from cloudet.migrate.record_conversion import decode_conversion_record, load_conversion_payload, publish_conversion
 from cloudet.data.project_updates import project_update, recover_project_update
 
 
@@ -294,12 +295,12 @@ def _converted_references(root, sources):
     paths, unresolved = {}, []
     path = markers_path(root)
     if path.is_file():
-        document = load_payload(path, MARKERS)
+        document = load_conversion_payload(path, MARKERS)
         unresolved = _move_marker_refs(document.get("observations", ()), sources, circles)
         paths[path] = MARKERS, document
     path = objects_path(root)
     if path.is_file():
-        document = load_payload(path, OBJECTS)
+        document = load_conversion_payload(path, OBJECTS)
         for face in stored_object_faces(document):
             for source in face_source_records(face):
                 _move_source(source, ids, names)
@@ -383,10 +384,21 @@ def _publish_conversion(root, sources, planes, mapping, archives, report):
             store_payload(path, MARK_PLANE, record, root=root)
         updated, unresolved = _converted_references(root, sources)
         for path, (kind, document) in updated.items():
-            store_payload(path, kind, document, root=root)
+            _publish_reference(root, path, kind, document)
         if objects_path(root) in updated:
             load_objects(root)
         earlier = [entry for entry in report.get("converted", ()) if entry["scan"] not in sources]
         unresolved[:0] = [entry for entry in report.get("unassigned_markers", ()) if entry["scan"] not in sources]
         store_payload(mapping_path, MARK_PLANE_CONVERSION,
                       {"converted": [*earlier, *mapping], "unassigned_markers": unresolved}, root=root)
+
+
+def _publish_reference(root, path, kind, document):
+    original, version = decode_conversion_record(kind, read_bytes(path), path)
+    if version is None:
+        store_payload(path, kind, document, root=root)
+        return
+    body = encode_payload(kind, document)
+    validate_payload(path, kind, body)
+    publish_conversion(path, kind, {**original, "body": body}, version,
+                       backup=root / _BACKUP / path.relative_to(root))

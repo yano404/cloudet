@@ -198,7 +198,7 @@ def _prior_observation_version(root, document):
 
 
 def _before_interrupted_save(path: Path, version: str) -> References:
-    for backup in record_backup_paths(path, REFERENCES):
+    for backup in record_backup_paths(path):
         try:
             document = load_payload(backup, REFERENCES, contents=backup_contents(backup, REFERENCES))
         except (OSError, ValueError):

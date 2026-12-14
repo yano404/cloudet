@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import json
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
+from cloudet.data.formats import SETTINGS
+from tests.support.project_records import write_project_record
 from cloudet.data.settings import RegistrationParams, load_settings, save_settings
 from cloudet.register.overlaps import estimate_overlap, voxel_downsample
 from tests.support.project_records import read_project_json
@@ -56,9 +57,9 @@ def test_registration_settings_round_trip(tmp_path):
 def test_old_sigmas_keep_their_roles(tmp_path):
     """Legacy error settings keep their numbers by role."""
     path = tmp_path / "settings.json"
-    path.write_text(json.dumps({"registration": {
+    write_project_record(path, SETTINGS, {"registration": {
         "long_sigma_mm": 0.08, "block_mm": 120.0, "face_gap_block_mm": 90.0,
-    }}))
+    }})
     settings = load_settings(tmp_path)
     params = settings.registration
     assert params.icp_shared_sigma_mm == params.face_gap_surface_sigma_mm == params.face_sigma_mm == 0.08
@@ -73,11 +74,10 @@ def test_old_sigmas_keep_their_roles(tmp_path):
 @pytest.mark.parametrize("held", [True, False])
 def test_old_sticker_hold_fixes_both_terms(tmp_path, held):
     """The old hold sticker sigma setting holds both parts."""
-    (tmp_path / "settings.json").write_text(json.dumps({"version": 1, "registration": {"hold_sticker_sigma": held}}))
+    write_project_record(tmp_path / "settings.json", SETTINGS, {"version": 1, "registration": {"hold_sticker_sigma": held}})
     warned = []
     r = load_settings(tmp_path, warn=warned.append).registration
     assert (r.hold_sticker_normal, r.hold_sticker_tangent) == (held, held) and warned == []
-    (tmp_path / "settings.json").write_text(json.dumps(
-        {"version": 1, "registration": {"hold_sticker_sigma": True, "hold_sticker_tangent": False}}))
+    write_project_record(tmp_path / "settings.json", SETTINGS, {"version": 1, "registration": {"hold_sticker_sigma": True, "hold_sticker_tangent": False}})
     r = load_settings(tmp_path, warn=warned.append).registration  # the new keys win
     assert (r.hold_sticker_normal, r.hold_sticker_tangent) == (False, False)

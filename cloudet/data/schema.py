@@ -170,6 +170,9 @@ def migrate_recipe(doc: dict) -> dict:
 def recipe_needs_migrate(doc: dict) -> bool:
     if int(doc.get("version", 1)) < RECIPE_VERSION:
         return True
+    faces = doc.get("faces")
+    if isinstance(faces, dict) and any(isinstance(spec, dict) and "delta_mm" in spec for spec in faces.values()):
+        return True
     for step in doc.get("construct") or []:
         if not isinstance(step, dict):
             continue

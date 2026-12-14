@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-import json
 import shutil
 from pathlib import Path
 import numpy as np
 import pytest
+from cloudet.data.formats import MARK_PLANE
+from tests.support.project_records import write_project_record
 from cloudet.data.mark_planes import files as plane_files
 from cloudet.data.mark_planes.fits import load_plane_fit
 from cloudet.data.mark_planes.storage import load_plane_indices
@@ -134,7 +135,7 @@ def test_missing_inlier_key_means_no_inliers(tmp_path):
     m.save()
     d = plane_record(plane_directory, 0)
     d["fit"]["circles"][0].pop("inlier_indices_file")
-    (plane_directory / "plane_000.json").write_text(json.dumps(d), encoding="utf-8")
+    write_project_record(plane_directory / "plane_000.json", MARK_PLANE, d)
     np.save(plane_directory / "plane_000_cir0_indices.npy", np.arange(4))  # an old file left behind
     fit = open_saved_scan(tmp_path).doc().plane(0).fit
     assert "inlier_source" not in fit["circles"][0]
@@ -231,7 +232,7 @@ def test_foreign_file_is_unreadable(tmp_path, name):
     plane_directory = write_plane_records(tmp_path)
     d = plane_record(plane_directory, 1)
     d["indices_file"] = name
-    (plane_directory / "plane_001.json").write_text(json.dumps(d), encoding="utf-8")
+    write_project_record(plane_directory / "plane_001.json", MARK_PLANE, d)
     m = open_saved_scan(tmp_path)
     assert m.doc().ids == (0, 2) and set(m.doc().unreadable) == {1}
 
@@ -291,7 +292,7 @@ def test_foreign_generation_is_unreadable(tmp_path):
     np.save(plane_directory / "plane_001_s9_indices.npy", np.arange(10, 20))  # there, of the right length
     d = plane_record(plane_directory, 1)
     d["indices_file"] = "plane_001_s9_indices.npy"
-    (plane_directory / "plane_001.json").write_text(json.dumps(d), encoding="utf-8")
+    write_project_record(plane_directory / "plane_001.json", MARK_PLANE, d)
     m = open_saved_scan(tmp_path)
     assert set(m.doc().unreadable) == {1} and "generation" in m.doc().unreadable[1]
 
@@ -304,7 +305,7 @@ def test_cleanup_keeps_uneditable_groups(tmp_path):
     plane_directory = write_plane_records(tmp_path)
     d = plane_record(plane_directory, 1)
     d["fit"] = {"normal": [0.0, 0.0, 1.0], "d": 0.0, "plane": None}
-    (plane_directory / "plane_001.json").write_text(json.dumps(d), encoding="utf-8")
+    write_project_record(plane_directory / "plane_001.json", MARK_PLANE, d)
     (plane_directory / "plane_001_s7_indices.npy").write_bytes(b"left")
     m = open_saved_scan(tmp_path)
     assert 1 in m.doc().unreadable

@@ -66,7 +66,7 @@ def registered_matching_frame(root, registration, *, current=None, previous=None
         return False
     path = Path(root) / "registration" / "photogrammetry_matches.json"
     if previous is None:
-        _, *backups = record_backup_paths(path, MATCHES)
+        _, *backups = record_backup_paths(path)
         for backup in backups:
             try:
                 previous = backup_contents(backup, MATCHES)

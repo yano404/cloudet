@@ -1,12 +1,11 @@
 """Tests for click-driven extraction and project I/O (GUI-independent)."""
 
-import json
-
 import numpy as np
 import pytest
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.picking import PickParams, pick_plane_region
+from cloudet.data.formats import SETTINGS, store_payload
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.mark_planes.storage import load_plane_indices
 from cloudet.data.manifest import SourceInfo, load_manifest, save_manifest
@@ -205,7 +204,6 @@ def test_accumulated_refit_recovers_tilt(tilt_deg):
 
     Accumulate refit recovers whole face from tilted seed.
     """
-    from cloudet.core.picking import _accumulate_with_refit, _select_candidates
     from cloudet.core.plane import Plane
 
     rng = np.random.default_rng(7)
@@ -221,19 +219,16 @@ def test_accumulated_refit_recovers_tilt(tilt_deg):
         rng.uniform(-100, 100, n_far),
         rng.normal(0, SIGMA, n_far),
     ])
-    pts = np.vstack([face, far])
-    clicked = np.array([-280.0, -280.0, 0.0])
-    params = PickParams(local_radius_mm=15.0, accumulate_threshold_mm=1.0)
-
     theta = np.deg2rad(tilt_deg)
-    seed = Plane(np.array([np.sin(theta), 0.0, np.cos(theta)]), 0.0)
-
-    band = _select_candidates(pts, seed, clicked, params, inplane_radius_mm=None)
-    assert len(band) < 0.5 * n_face  # a single pass really does cut a band
-
-    idx, plane = _accumulate_with_refit(pts, clicked, seed, params)
-    assert len(idx) > 0.95 * n_face
-    assert int(np.count_nonzero(idx >= n_face)) == 0  # disconnected patch excluded
+    params = PickParams(local_radius_mm=15.0, accumulate_threshold_mm=1.0, expand_step_mm=0.0)
+    seed_count = max(params.min_neighbor_points, params.min_local_inliers)
+    seed_u, seed_v = rng.uniform(-3.0, 3.0, (2, seed_count))
+    seeds = np.column_stack([seed_u * np.cos(theta), seed_v, -seed_u * np.sin(theta)])
+    points = np.vstack([face, far, seeds])
+    neighbors = np.arange(n_face + n_far, len(points))
+    idx, plane = pick_plane_region(points, np.zeros(3), neighbors, params)
+    assert np.count_nonzero(idx < n_face) > 0.95 * n_face
+    assert not np.any((idx >= n_face) & (idx < n_face + n_far))
     assert np.degrees(plane.angle_to(Plane(np.array([0.0, 0.0, 1.0]), 0.0))) < 0.05
 
 
@@ -332,7 +327,7 @@ def test_loading_settings_warns_about_a_typo(saved_detection_settings):
     settings_file = project / "settings.json"
     document = read_project_json(settings_file)
     document["detection"]["local_raduis_mm"] = 99.0
-    settings_file.write_text(json.dumps(document))
+    store_payload(settings_file, SETTINGS, document)
     warnings = []
     loaded = load_settings(project, warn=warnings.append)
     assert loaded.detection.local_radius_mm == 15.0
@@ -352,11 +347,11 @@ def test_project_settings_ignore_preferences(tmp_path):
         "detection": {"local_radius_mm": 12.0, "compute_backend": "cupy"},
         "view": {"display_max_points": 1_000_000, "axis_size_mm": 10.0},
     }
-    raw = json.dumps(document)
-    path.write_text(raw)
+    store_payload(path, SETTINGS, document)
+    raw = path.read_bytes()
 
     settings = load_settings(tmp_path)
 
     assert settings.detection.local_radius_mm == 12.0
     assert settings.detection.compute_backend == "auto"
-    assert path.read_text() == raw
+    assert path.read_bytes() == raw

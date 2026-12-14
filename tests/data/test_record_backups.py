@@ -1,7 +1,7 @@
 """A saved legacy record can be restored with the data it refers to."""
 
-import json
 
+import json
 import numpy as np
 import pytest
 
@@ -24,11 +24,13 @@ def test_restores_the_original_pick_region(tmp_path):
     objects = Objects(unassigned=[face])
     path = save_objects(root, objects)
     path.write_text(json.dumps(read_project_json(path)))
+    migrate_project(root)
     face.sources = [Source("pick", "scan", region=np.array([10, 12]))]
     save_objects(root, objects)
 
     restored = tmp_path / "restored"
     restore_record_backup(path.with_suffix(".v1.bak.json"), objects_path(restored))
+    migrate_project(restored)
     group = load_objects(restored).unassigned[0]
     np.testing.assert_array_equal(group.sources[0].region, [1, 2, 5])
 

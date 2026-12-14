@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import json
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
+from cloudet.data.formats import MARKERS
+from tests.support.project_records import write_project_record
 from cloudet.data.registration_files import load_registration
 from cloudet.register.results import adjust_project
 from cloudet.data.registration_files import transforms_path
@@ -40,7 +41,7 @@ def test_old_export_does_not_override_sigma(project, tmp_path):
     doc = read_project_json(path)
     for o in doc["observations"]:
         o["sigma_n_mm"], o["sigma_t_mm"] = 0.03, 0.3
-    path.write_text(json.dumps(doc))
+    write_project_record(path, MARKERS, doc)
     assert all(o.sigma_n_mm is None for o in load_markers(root).observations)
     p = replace(OVERLAP_SETTINGS, variance_components=False)
     res = adjust_project(root, p, save=False)

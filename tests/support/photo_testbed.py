@@ -1,12 +1,12 @@
 """Photo project records and shared window fixtures."""
 
 from contextlib import ExitStack
-import json
 import os
 
 import numpy as np
 import pytest
 
+from cloudet.data.formats import TRANSFORMS, store_payload
 from tests.support.object_samples import named_photo_points
 
 
@@ -35,7 +35,7 @@ def sample_edges(pairs):
 
 
 def write_photo_project(root):
-    """Write a small project with a pose file in the original flat format."""
+    """Write a small project with a fixed reference frame and saved observations."""
     from cloudet.core.plyio import write_ply_xyz
     from cloudet.data.scans import Scan, ScanSet, save_scans
     from cloudet.data.markers import MarkerSet, Observation, save_markers
@@ -51,7 +51,7 @@ def write_photo_project(root):
     save_photogrammetry(root, PhotoSet([PhotoPoint(n, tuple(map(float, x))) for n, x in named_photo_points().items()]))
     reg = root / "registration"
     reg.mkdir(exist_ok=True)
-    (reg / "transforms.json").write_text(json.dumps({
+    store_payload(reg / "transforms.json", TRANSFORMS, {
         "version": 1, "created": "2026-12-01T00:00:00+00:00", "converged": True, "iterations": 5,
         "params": {"variance_components": True}, "used_observations": {"cones": True, "edges": True},
         "reference": {"kind": "scan", "scan": "scan_1"}, "excluded_edges": [],
@@ -61,7 +61,7 @@ def write_photo_project(root):
                           "sigma_mm": 0.03, "test": {"chi2": 1.0, "dof": 3, "p": 0.8}}],
         "edges": [{"source": "scan_1", "target": "scan_2", "used": True, "chi2": 6.0, "dof": 6,
                    "test": {"chi2": 7.0, "dof": 6, "p": 0.3}}],
-    }))
+    })
     return root
 
 

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import json
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
 from cloudet.cli import main
+from cloudet.data.formats import EXCLUSIONS, store_payload
 from cloudet.data.overlap_exclusions import (
     add_edge_exclusion, exclusions_path, load_edge_exclusions, parse_pair, remove_edge_exclusion,
     save_edge_exclusions, temporary_exclusions,
@@ -16,7 +16,7 @@ from cloudet.data.registration_files import edges_dir, load_registration
 from cloudet.register.loo import CheckOptions, leave_one_out
 from cloudet.register.results import adjust_project
 from cloudet.register.overlaps import compute_edges
-from tests.support.project_records import read_project_json
+from tests.support.project_records import read_project_json, write_project_record
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, unadjusted_copy, project_with_stickers, project
 
 
@@ -87,7 +87,7 @@ def test_refuses_to_remove_missing_exclusion(tmp_path):
 
 def test_load_requires_exclusion_reason(tmp_path, recorded_exclusion):
     """Loading refuses an exclusion without its reason."""
-    exclusions_path(tmp_path).write_text('{"version": 1, "excluded_edges": [{"scans": ["a", "b"]}]}')
+    write_project_record(exclusions_path(tmp_path), EXCLUSIONS, {"excluded_edges": [{"scans": ["a", "b"]}]})
     with pytest.raises(ValueError, match="reason"):
         load_edge_exclusions(tmp_path)
 
@@ -242,8 +242,8 @@ def test_run_inputs_include_exclusions(project, tmp_path):
 @pytest.fixture
 def exclusions_after_undo(tmp_path):
     exclusions_path(tmp_path).parent.mkdir(parents=True)
-    exclusions_path(tmp_path).write_text(json.dumps({"version": 1, "owner": "survey team", "excluded_edges": [
-        {"scans": ["a", "b"], "reason": "flat", "date": "2026-11-28", "by": "T.Y."}]}))
+    store_payload(exclusions_path(tmp_path), EXCLUSIONS, {"owner": "survey team", "excluded_edges": [
+        {"scans": ["a", "b"], "reason": "flat", "date": "2026-11-28", "by": "T.Y."}]})
     add_edge_exclusion(tmp_path, "b", "c", "also flat", date="2026-11-29")
     remove_edge_exclusion(tmp_path, "a", "b")
     return read_project_json(exclusions_path(tmp_path))

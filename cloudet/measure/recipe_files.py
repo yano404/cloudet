@@ -3,20 +3,23 @@
 from copy import deepcopy
 from pathlib import Path
 
-from cloudet.data.exports import export_destination, read_export_or_record
-from cloudet.data.files import write_json_atomic
+from cloudet.data.exports import read_export_or_record, write_export
 from cloudet.data.formats import RECIPE
-from cloudet.data.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, migrate_recipe
+from cloudet.data.records import UnsupportedRecord
+from cloudet.data.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, recipe_needs_migrate
+from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
 def load_recipe(path: str | Path) -> dict:
-    doc = read_export_or_record(path, "face_recipe", RECIPE)
+    doc = read_export_or_record(path, FACE_RECIPE_EXPORT, RECIPE)
     if int(doc.get("version", 1)) > MULTISCAN_RECIPE_VERSION:
         raise ValueError(f"unsupported recipe version {doc.get('version')}")
     if doc.get("units", "mm") != "mm":
         raise ValueError(f"recipe units must be mm, got {doc.get('units')!r}")
-    return migrate_recipe(doc)
+    if recipe_needs_migrate(doc):
+        raise UnsupportedRecord("This recipe needs conversion. Run cloudet migrate with --recipe FILE.")
+    return doc
 
 
 def scoped_face_recipe(recipe, objects):
@@ -45,7 +48,6 @@ def scoped_face_recipe(recipe, objects):
 
 def save_portable_recipe(project, destination, recipe, objects):
     """Write a version 2 recipe referring to faces by object and face names."""
-    target = export_destination(Path(destination), Path(project).resolve(), ())
     exported = deepcopy(recipe)
     exported["version"] = RECIPE_VERSION
     for spec in exported["faces"].values():
@@ -53,12 +55,4 @@ def save_portable_recipe(project, destination, recipe, objects):
         face, owner = objects.face(identity), objects.owner(identity)
         spec.update(object=None if owner is None else owner.name, face=face.name)
     scoped_face_recipe(exported, objects)
-    try:
-        existing = load_recipe(target)
-        if not isinstance(existing.get("faces"), dict) or not existing["faces"]:
-            raise ValueError("existing file is not a recipe")
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError, TypeError) as error:
-        raise InvalidMeasurement("Choose a new path or an existing recipe file.") from error
-    return write_json_atomic(target, exported, mkdir=False)
+    return write_export(destination, FACE_RECIPE_EXPORT, exported, project=project)

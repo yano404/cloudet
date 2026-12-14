@@ -1,13 +1,15 @@
 """Review reasons survive reading both versions of a saved Measure result."""
 
-import json
 
+import json
 import pytest
 
+from cloudet.data.records import UnsupportedRecord
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.review_sources import review_sources
 from cloudet.data.survey.investigations import Investigation
 from cloudet.measure.survey_workflow import run_survey
+from cloudet.migrate.project_formats import migrate_project
 from tests.support.survey_testbed import picked_project
 
 
@@ -34,24 +36,23 @@ def _with_register_reason(result_file, version):
 def test_saved_reason_resolves_investigation(result_file, tmp_path, version):
     """Saved reason resolves to the same investigation."""
     _with_register_reason(result_file, version)
+    migrate_project(tmp_path)
     source, = review_sources(load_active_survey(tmp_path), "front")
 
     assert source.investigation is Investigation.REGISTER
 
 
-def test_reading_v1_keeps_bytes(result_file, tmp_path):
-    """Reading v1 leaves the saved bytes in place."""
+def test_old_result_needs_conversion(result_file, tmp_path):
     original = _with_register_reason(result_file, 1)
-    record = load_active_survey(tmp_path)
+    with pytest.raises(UnsupportedRecord, match="unsupported version"):
+        load_active_survey(tmp_path)
 
-    assert review_sources(record, "front")[0].investigation is Investigation.REGISTER
     assert result_file.read_bytes() == original
 
 
-def test_saving_v2_retains_v1(result_file, tmp_path):
-    """Saving v2 retains the previous v1 record."""
+def test_conversion_keeps_original(result_file, tmp_path):
     original = _with_register_reason(result_file, 1)
-    run_survey(tmp_path)
+    migrate_project(tmp_path)
 
     assert result_file.with_suffix(".v1.bak.json").read_bytes() == original
 
@@ -70,6 +71,7 @@ def test_unknown_note_has_no_reason(result_file, tmp_path):
     document = json.loads(result_file.read_bytes())
     document["body"]["comparisons"]["front"][0]["advice"] = "Unrecognised earlier note."
     result_file.write_text(json.dumps(document))
+    migrate_project(tmp_path)
 
     source, = review_sources(load_active_survey(tmp_path), "front")
     assert source.investigation is None

@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("open3d")
 
+from tests.support.project_records import write_project_record
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.core.se3 import apply
@@ -168,7 +169,6 @@ def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
 
     Edges recorded with absolute paths still match clouds in place.
     """
-    import json
     root, _ = project
     copy = tmp_path / "legacy"
     shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
@@ -180,7 +180,7 @@ def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
     for sid, fp in doc["scans"].items():
         ply = (copy / "ply" / f"{sid}.ply").resolve()
         doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
-    index.write_text(json.dumps(doc))
+    write_project_record(index, EDGES, doc)
     assert not edge_freshness(copy, OVERLAP_SETTINGS).stale
     moved = tmp_path / "moved"
     shutil.copytree(copy, moved)  # the older records name clouds that are not these: unverifiable, not "changed"

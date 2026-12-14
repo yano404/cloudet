@@ -1,11 +1,11 @@
 from datetime import datetime
-import json
 import os
 from socket import gethostname
 
 import pytest
 
 from cloudet.data.presence import PROJECT_ALREADY_OPEN, ProjectPresence
+from cloudet.data.formats import PRESENCE, store_payload
 from tests.support.project_records import read_project_json
 
 
@@ -13,8 +13,8 @@ from tests.support.project_records import read_project_json
 def project_open_elsewhere(tmp_path):
     first = tmp_path / ".cloudet-open-first.json"
     second = tmp_path / ".cloudet-open-second.json"
-    first.write_text(json.dumps({"pid": os.getppid(), "machine": gethostname()}))
-    second.write_text(json.dumps({"pid": 123, "machine": "other-host"}))
+    store_payload(first, PRESENCE, {"pid": os.getppid(), "machine": gethostname()})
+    store_payload(second, PRESENCE, {"pid": 123, "machine": "other-host"})
     warnings = []
     presence = ProjectPresence()
     presence.open(tmp_path, warnings.append)
@@ -50,7 +50,7 @@ def test_close_removes_only_own_record(tmp_path, project_open_elsewhere):
 def test_replaces_dead_local_process_quietly(tmp_path, monkeypatch):
     """Stale local process is replaced without a warning."""
     stale = tmp_path / ".cloudet-open-stale.json"
-    stale.write_text(json.dumps({"pid": 123, "machine": gethostname()}))
+    store_payload(stale, PRESENCE, {"pid": 123, "machine": gethostname()})
 
     def probe(pid, signal):
         assert pid == 123 and signal == 0

@@ -1,45 +1,42 @@
-"""On-save conversion of project records."""
+"""Validation and publication of project record envelopes."""
+
 
 
 import json
-
 import pytest
 
 from cloudet.data import formats
-from cloudet.data.formats import cache_document, load_cache, load_payload, store_payload
+from cloudet.data.formats import cache_document, load_cache, load_payload, payload_versions, store_payload
 from cloudet.data.records import RecordFormat, UnsupportedRecord, read_record, record_input, write_record
 
 
-KIND = RecordFormat("cloudet.example", 1, {1: lambda old: {"point_mm": old["point"]}})
+KIND = RecordFormat("cloudet.example", 1)
 MOMENT = "2026-01-02T04:30:00+02:00"
 
 
-def test_legacy_read_does_not_write(tmp_path):
+def test_flat_record_needs_conversion(tmp_path):
     path = tmp_path / "example.json"
     original = b'{"version":1,"point":[1,2,3]}\n'
     path.write_bytes(original)
     stamp = path.stat().st_mtime_ns
 
-    record = read_record(path, KIND)
-    assert record["body"] == {"point_mm": [1, 2, 3]}
-    assert record["inputs"] == []
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        read_record(path, KIND)
     assert path.read_bytes() == original and path.stat().st_mtime_ns == stamp
     assert list(tmp_path.iterdir()) == [path]
 
 
 @pytest.fixture
-def migrated_record(tmp_path):
+def saved_record(tmp_path):
     path = tmp_path / "example.json"
-    original = b'{"point":[1,2,3]}\n'
-    path.write_bytes(original)
     provenance = record_input("observations", "inputs/observations.txt", b"exact bytes")
 
     write_record(path, KIND, {"point_mm": [4, 5, 6]}, created=MOMENT, inputs=[provenance])
-    return path, original, provenance
+    return path, provenance
 
 
-def test_first_save_writes_the_record_header(migrated_record):
-    path, _, provenance = migrated_record
+def test_first_save_writes_the_record_header(saved_record):
+    path, provenance = saved_record
     assert read_record(path, KIND) == {
         "format": "cloudet.example", "version": 1, "units": "mm",
         "created": "2026-01-02T02:30:00+00:00", "inputs": [provenance], "body": {"point_mm": [4, 5, 6]},
@@ -47,10 +44,11 @@ def test_first_save_writes_the_record_header(migrated_record):
 
 
 
-def test_later_saves_keep_the_first_backup(migrated_record):
-    path, original, _ = migrated_record
-    write_record(path, KIND, {"point_mm": [7, 8, 9]})
-    assert path.with_name("example.v1.bak.json").read_bytes() == original
+def test_saves_can_keep_previous_record(saved_record):
+    path, _ = saved_record
+    original = path.read_bytes()
+    write_record(path, KIND, {"point_mm": [7, 8, 9]}, backup_previous=True)
+    assert path.with_name("example.json.bak").read_bytes() == original
 
 
 @pytest.fixture(params=[
@@ -79,72 +77,46 @@ def test_refuses_overwrite_of_unknown_record(unknown_record):
     assert not list(path.parent.glob("*.bak.json"))
 
 
-def test_backup_conflict_keeps_both_files(tmp_path):
-    path = tmp_path / "example.json"
-    path.write_text('{"point":[1,2,3]}')
-    backup = tmp_path / "example.v1.bak.json"
-    backup.write_bytes(b"previous migration")
-    with pytest.raises(ValueError, match="backup already holds different data"):
-        write_record(path, KIND, {"point_mm": [4, 5, 6]})
-    assert path.read_bytes() == b'{"point":[1,2,3]}'
-    assert backup.read_bytes() == b"previous migration"
-
-
-PERSISTENT_FORMATS = tuple(value for value in vars(formats).values() if isinstance(value, RecordFormat))
+PERSISTENT_FORMATS = tuple(value for value in vars(formats).values()
+                           if isinstance(value, RecordFormat) and payload_versions(value))
 
 
 @pytest.fixture(params=PERSISTENT_FORMATS, ids=lambda kind: kind.name)
-def legacy_payload(tmp_path, request):
+def flat_payload(tmp_path, request):
     kind = request.param
-    version = min(kind.legacy)
     path = tmp_path / "record.json"
-    original = json.dumps({"version": version, "note": "sample"}).encode("utf-8")
+    original = json.dumps({"version": min(payload_versions(kind)), "note": "sample"}).encode("utf-8")
+    return path, kind, original
+
+
+def test_load_refuses_flat_record(flat_payload):
+    path, kind, original = flat_payload
     path.write_bytes(original)
-    return path, kind, version, original
-
-
-def test_load_keeps_legacy_bytes(legacy_payload):
-    """Load leaves a legacy payload untouched."""
-    path, kind, _, original = legacy_payload
     before = path.stat().st_mtime_ns
-    assert load_payload(path, kind)["note"] == "sample"
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        load_payload(path, kind)
     assert path.read_bytes() == original
     assert path.stat().st_mtime_ns == before
     assert list(path.parent.iterdir()) == [path]
 
 
-@pytest.fixture
-def saved_payload(legacy_payload):
-    path, kind, version, original = legacy_payload
-    payload = load_payload(path, kind)
-    store_payload(path, kind, payload, root=path.parent)
-    return path, kind, version, original, payload
+def test_save_refuses_flat_record(flat_payload):
+    path, kind, original = flat_payload
+    path.write_bytes(original)
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        store_payload(path, kind, {"note": "current"})
+    assert path.read_bytes() == original
 
 
-def test_migration_save_uses_current_format(saved_payload):
-    """Saving a migrated payload writes the current format."""
-    path, kind, _, _, payload = saved_payload
-    assert load_payload(path, kind) == payload
-    stored = json.loads(path.read_bytes())
-    assert (stored["format"], stored["version"], stored["units"]) == (kind.name, kind.version, "mm")
-    assert stored["body"]["note"] == "sample"
-
-
-def test_migration_save_preserves_original(saved_payload):
-    """Saving a migrated payload preserves the original bytes."""
-    path, _, version, original, _ = saved_payload
-    assert path.with_name(f"record.v{version}.bak.json").read_bytes() == original
-
-
-def test_save_refuses_future_version(saved_payload):
-    """Saving a payload cannot overwrite a future version."""
-    path, kind, _, _, payload = saved_payload
+def test_save_refuses_future_record(flat_payload):
+    path, kind, _ = flat_payload
+    store_payload(path, kind, {"note": "current"})
     stored = json.loads(path.read_bytes())
     stored["version"] += 1
     future = json.dumps(stored).encode("utf-8")
     path.write_bytes(future)
     with pytest.raises(UnsupportedRecord):
-        store_payload(path, kind, payload, root=path.parent)
+        store_payload(path, kind, {"note": "changed"})
     assert path.read_bytes() == future
 
 

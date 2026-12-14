@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import numpy as np
@@ -19,7 +18,8 @@ from cloudet.data.photogrammetry import (
     photogrammetry_path,
     save_photogrammetry,
 )
-from tests.support.project_records import read_project_json
+from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
+from tests.support.project_records import read_project_json, write_project_record
 
 
 def test_points_file_round_trip(tmp_path):
@@ -44,10 +44,10 @@ def test_points_file_round_trip(tmp_path):
 
 def test_a_file_in_metres_is_read_in_mm(tmp_path):
     (tmp_path / "registration").mkdir()
-    photogrammetry_path(tmp_path).write_text(json.dumps({
+    store_payload(photogrammetry_path(tmp_path), PHOTOGRAMMETRY, {
         "version": 1, "units": "m", "sigma_mm": 0.2,
         "points": [{"name": "A", "xyz": [1.0, 2.0, 0.5], "sigma_mm": 0.1}],
-    }))
+    })
     (p,) = load_photogrammetry(tmp_path).points
     assert p.xyz == (1000.0, 2000.0, 500.0) and p.sigma_mm == 0.1  # sigmas are always mm
 
@@ -61,7 +61,7 @@ def test_a_file_in_metres_is_read_in_mm(tmp_path):
 ])
 def test_a_malformed_points_file_is_refused(tmp_path, bad, why):
     (tmp_path / "registration").mkdir()
-    photogrammetry_path(tmp_path).write_text(json.dumps({"version": 1, "units": "mm", **bad}))
+    write_project_record(photogrammetry_path(tmp_path), PHOTOGRAMMETRY, {"version": 1, "units": "mm", **bad})
     with pytest.raises(ValueError, match=why):
         load_photogrammetry(tmp_path)
 

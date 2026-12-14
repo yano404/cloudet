@@ -22,7 +22,6 @@ from cloudet.data.files import (
     file_digest,
     project_writer,
     copy_atomic,
-    read_json,
     remove_file,
 )
 from cloudet.register.adjustment_diagnostics import Adjustment
@@ -42,7 +41,7 @@ from cloudet.data.registration_files import (
     verify_previous_files,
 )
 from cloudet.register.adjustment_inputs import adjustment_inputs
-from cloudet.data.records import preserve_legacy_record, record_inputs
+from cloudet.data.records import require_current_record, record_inputs
 from cloudet.data.formats import COMPLETE, TRANSFORMS, load_payload, store_payload
 
 __all__ = [
@@ -210,24 +209,22 @@ def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False) -> dic
     if not name:
         raise ValueError(f"no kept adjustment {name!r}")
     with registration_writer(root):
-        doc = read_pose_snapshot(root, name).registration
+        read_pose_snapshot(root, name)
         with _replace_active_registration(root):
             if retain_in_use:
                 keep_in_use(root)
-            _install_kept(root, name, doc)
+            _install_kept(root, name)
         return load_registration(root)
 
 
-def _install_kept(root: Path, name: str, doc: dict) -> None:
+def _install_kept(root: Path, name: str) -> None:
     reg = registration_dir(root)
     src = {"transforms.json": transforms_path(root, name), "covariance.npz": covariance_path(root, name),
            "covariance_perfect_photogrammetry.npz": perfect_photogrammetry_path(root, name)}
-    preserve_legacy_record(reg / "transforms.json", TRANSFORMS)
+    require_current_record(reg / "transforms.json", TRANSFORMS)
     for filename in ADJUSTMENT_FILES[1:] + ADJUSTMENT_FILES[:1]:
         target = reg / filename
-        if filename == "transforms.json":
-            _install_record(root, src[filename], target, TRANSFORMS, doc)
-        elif src[filename].is_file():
+        if src[filename].is_file():
             copy_atomic(src[filename], target, preserve_metadata=True)
         else:
             remove_file(target)
@@ -262,13 +259,6 @@ def _replace_active_registration(root: Path):
 def _sync(path: Path) -> None:
     with open(path, "rb+") as f:
         os.fsync(f.fileno())
-
-
-def _install_record(root, src, target, kind, payload):
-    if "format" in read_json(src):
-        copy_atomic(src, target, preserve_metadata=True)
-    else:
-        store_payload(target, kind, payload, root=root)
 
 
 def _verified(d: Path) -> dict | None:
@@ -316,14 +306,11 @@ def _install(src: Path, reg: Path, files: dict, *, explicit: bool = False) -> No
     """Make the verified set in ``src`` the one in use (covariance files first, transforms.json last:
     readers refuse a mix until then)."""
     if explicit:
-        original = src / "transforms.json"
-        doc = load_payload(original, TRANSFORMS)
-        preserve_legacy_record(reg / "transforms.json", TRANSFORMS)
+        load_payload(src / "transforms.json", TRANSFORMS)
+        require_current_record(reg / "transforms.json", TRANSFORMS)
     for name in ADJUSTMENT_FILES[1:] + ADJUSTMENT_FILES[:1]:
         target = reg / name
-        if explicit and name == "transforms.json":
-            _install_record(reg.parent, original, target, TRANSFORMS, doc)
-        elif name in files:
+        if name in files:
             copy_atomic(src / name, target, preserve_metadata=True)
         else:
             target.unlink(missing_ok=True)

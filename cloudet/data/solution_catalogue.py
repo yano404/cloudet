@@ -16,7 +16,7 @@ from cloudet.data.registration_files import (
     transforms_path,
 )
 from cloudet.data.files import project_writer, reserve_number
-from cloudet.data.records import edit_timestamp
+from cloudet.data.records import UnsupportedRecord, edit_timestamp
 from cloudet.data.solutions import (
     NAMES_FILE,
     SavedSolution,
@@ -41,9 +41,11 @@ def _names_path(root) -> Path:
 
 def _load_names(root):
     p = _names_path(root)
-    if not p.is_file():
-        p = Path(root) / "objects" / "run_names.json"
-    return load_payload(p, SOLUTION_NAMES) if p.is_file() else {"version": 1, "names": {}, "edits": []}
+    if p.is_file():
+        return load_payload(p, SOLUTION_NAMES)
+    if (Path(root) / "objects" / "run_names.json").is_file():
+        raise UnsupportedRecord("Solution names need conversion. Run cloudet migrate before opening them.")
+    return {"version": 1, "names": {}, "edits": []}
 
 
 def solution_names(root: str | Path) -> dict:

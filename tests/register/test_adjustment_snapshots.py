@@ -10,6 +10,8 @@ import pytest
 
 pytest.importorskip("open3d")
 
+from cloudet.data.formats import TRANSFORMS
+from tests.support.project_records import write_project_record
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.project_updates import InterruptedProjectUpdate
 from cloudet.data.registration_files import covariance_path, load_registration, perfect_photogrammetry_path, transforms_path
@@ -159,7 +161,6 @@ def test_recovers_interrupted_publication(project, tmp_path):
 
 def _set_ids(reg):
     """(transforms id, {covariance file: id}) of the set in ``reg``."""
-    import json as _json
 
     t = read_project_json(reg / "transforms.json").get("adjustment_id")
     cov = {}
@@ -262,7 +263,6 @@ def test_recovery_matches_content(project, tmp_path, monkeypatch):
 
     Recovery identifies an earlier adjustment by its content.
     """
-    import json as _json
 
     from cloudet.register import results as r
 
@@ -271,7 +271,7 @@ def test_recovery_matches_content(project, tmp_path, monkeypatch):
     reg = root / "registration"
     doc = read_project_json(reg / "transforms.json")
     doc.pop("adjustment_id")
-    (reg / "transforms.json").write_text(_json.dumps(doc))
+    write_project_record(reg / "transforms.json", TRANSFORMS, doc)
     cov_before = (reg / "covariance.npz").read_bytes()
     t_before = (reg / "transforms.json").read_bytes()
     from cloudet.data import records

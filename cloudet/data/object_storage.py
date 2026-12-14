@@ -24,7 +24,7 @@ from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import backup_contents
-from cloudet.data.records import preserve_legacy_record, previous_record_path, read_record, record_backup_paths
+from cloudet.data.records import previous_record_path, read_record
 
 _PICK_FILE = re.compile(r"^[0-9a-f]{64}\.npy$")
 ANY_OBJECTS_VERSION = object()  # Edits that load their inputs afresh have no prior listing to check.
@@ -99,15 +99,13 @@ def _record_objects(root, path, document, regions, action, history):
     projected, operations = prepare_catalogue_operation(history, previous, document, action)
     picks = path.parent / "picks"
     attachments = tuple(picks / name for name in regions if not (picks / name).is_file())
-    targets = (path, *record_backup_paths(path, OBJECTS), *attachments)
+    targets = (path, previous_record_path(path), *attachments)
     with publish_operations(root, history, operations, targets) as provenance:
         _store_objects(root, path, projected, regions, inputs=(provenance,))
     return operations
 
 
 def _store_objects(root, path, document, regions, *, inputs=()):
-    preserve_legacy_record(path, OBJECTS,
-                           attachments=lambda: object_region_attachments(path, load_payload(path, OBJECTS)))
     _preserve_equivalent_measurement_input(path, document)
     picks = path.parent / "picks"
     picks.mkdir(parents=True, exist_ok=True)

@@ -138,7 +138,7 @@ def _saved_input_with_digest(backups, expected, kind):
 
 
 def _same_saved_input(root, relative, data, expected, kind, *, measurement=False):
-    backups = record_backup_paths(Path(root) / relative, kind)
+    backups = record_backup_paths(Path(root) / relative)
     previous = _saved_input_with_digest(backups, expected, kind)
     return previous is not None and (calculation_input_version(root, relative, data, measurement=measurement)
                                      == calculation_input_version(root, relative, previous, measurement=measurement))
@@ -146,7 +146,7 @@ def _same_saved_input(root, relative, data, expected, kind, *, measurement=False
 
 def _matches_legacy_version(root, relative, data, expected):
     path = Path(root) / relative
-    _, *backups = record_backup_paths(path, MATCHES)
+    _, *backups = record_backup_paths(path)
     previous = _saved_input_with_digest(backups, expected, MATCHES)
     if previous is None:
         return False

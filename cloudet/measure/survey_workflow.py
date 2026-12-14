@@ -12,7 +12,7 @@ from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.pose_files import active_adjustment_id
-from cloudet.data.records import record_backup_paths
+from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.recipe_files import load_recipe, scoped_face_recipe
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
@@ -166,7 +166,7 @@ def save_survey_recipe(project, previous, recipe):
         _require_built_quantities(checked, assembly)
         result = result_path(root, measured.solution.identity)
         location.require_current()
-        targets = (destination, *record_backup_paths(destination, RECIPE), result)
+        targets = (destination, previous_record_path(destination), result)
         with publish_operations(root, history, operations, targets) as provenance:
             store_payload(destination, RECIPE, recipe, root=root, inputs=(provenance,), backup_previous=True)
             reads = SurveyReadSet(root, {**records, location.target: read_bytes(location.target)}, location)

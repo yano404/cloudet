@@ -8,6 +8,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from cloudet.data.formats import MARK_PLANE
+from tests.support.project_records import write_project_record
+from cloudet.data.formats import TRANSFORMS
 from cloudet.data.settings import RegistrationParams
 from tests.support.project_records import save_plane
 from tests.support.project_records import read_project_json
@@ -138,8 +141,8 @@ def test_checks_json_coordinate_convention(tmp_path):
 
     path = transforms_path(tmp_path)
     path.parent.mkdir()
-    path.write_text(json.dumps({"transforms": {"a": np.eye(4).tolist()},
-                               "coordinate_convention": "registration_to_scan_export"}))
+    write_project_record(path, TRANSFORMS, {"transforms": {"a": np.eye(4).tolist()},
+                               "coordinate_convention": "registration_to_scan_export"})
     with pytest.raises(ValueError, match="unsupported coordinate convention"):
         load_registration(tmp_path)
 
@@ -368,7 +371,7 @@ def estimate_missing_face_inliers(tmp_path):
     document = read_project_json(face_file)
     for plane in (document["fit"]["plane"],):
         plane.pop("inlier_indices_file", None)
-    face_file.write_text(json.dumps(document))
+    write_project_record(face_file, MARK_PLANE, document)
     return estimate_delta(root, max_gap_mm=3.0)
 
 

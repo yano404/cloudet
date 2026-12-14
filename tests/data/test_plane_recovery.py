@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import numpy as np
 import pytest
+from cloudet.data.formats import MARK_PLANE
+from tests.support.project_records import write_project_record
 from cloudet.data.mark_planes import files as plane_files
 from tests.support.project_records import read_project_json
 from tests.support.plane_storage_testbed import (
@@ -153,8 +154,7 @@ def test_only_the_newest_tmp_is_a_candidate(tmp_path):
     m = open_saved_scan(tmp_path)
     m.update_plane(1, indices=np.arange(50, 70))
     m.save()  # group 1: s2; keep a whole s2 tmp as if left, and an incomplete s3 one
-    (plane_directory / "plane_001_s2.json.tmp").write_text(
-        json.dumps(plane_record(plane_directory, 1) | {"replaces": 1}), encoding="utf-8")
+    write_project_record(plane_directory / "plane_001_s2.json.tmp", MARK_PLANE, plane_record(plane_directory, 1) | {"replaces": 1})
     (plane_directory / "plane_001.json").unlink()
     np.save(plane_directory / "plane_001_s1_indices.npy", np.arange(10, 20))
     (plane_directory / "plane_001_s3.json.tmp").write_text("{ cut", encoding="utf-8")
@@ -172,7 +172,7 @@ def test_an_odd_tmp_hides_no_other_group(tmp_path):
     d = plane_record(plane_directory, 1) | {"replaces": 1}
     d["fit"] = {"plane": {"normal": "not a normal", "d": 0.0}}
     (plane_directory / "plane_001.json").unlink()
-    (plane_directory / "plane_001_s2.json.tmp").write_text(json.dumps(d), encoding="utf-8")
+    write_project_record(plane_directory / "plane_001_s2.json.tmp", MARK_PLANE, d)
     m = open_saved_scan(tmp_path)
     assert set(m.doc().ids) == {0, 2}
     m.update_plane(0, name="x")
@@ -188,7 +188,7 @@ def generation_missing_its_predecessor(tmp_path):
     model.save()
     record = plane_record(groups, 1) | {"replaces": 5}
     (groups / "plane_001.json").unlink()
-    (groups / "plane_001_s2.json.tmp").write_text(json.dumps(record), encoding="utf-8")
+    write_project_record(groups / "plane_001_s2.json.tmp", MARK_PLANE, record)
     files = {path.name: path.read_bytes() for path in groups.glob("plane_001*")}
     return groups, files, open_saved_scan(tmp_path)
 
@@ -213,6 +213,6 @@ def test_temp_needs_pending_marker(tmp_path):
     d = plane_record(plane_directory, 1) | {"replaces": 1}
     d.pop("files")
     (plane_directory / "plane_001.json").unlink()
-    (plane_directory / "plane_001_s2.json.tmp").write_text(json.dumps(d), encoding="utf-8")
+    write_project_record(plane_directory / "plane_001_s2.json.tmp", MARK_PLANE, d)
     m = open_saved_scan(tmp_path)
     assert 1 not in m.doc().ids

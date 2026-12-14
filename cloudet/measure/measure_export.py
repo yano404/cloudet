@@ -5,6 +5,7 @@ from pathlib import Path
 import cloudet
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.exports import write_export_set
+from cloudet.data.survey.paths import MEASURE_GEOMETRY_EXPORT
 from cloudet.data.files import project_reader
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
@@ -201,6 +202,6 @@ def export_measure(project, destination, *, solution=ACTIVE_SOLUTION, chosen=Non
         rows = _selected_rows(record, chosen)
         body = _geometry_body(root, record, rows, aligned=aligned)
     summary = geometry_summary_path(destination)
-    write_export_set(((destination, "measure", body), (summary, "geometry_summary", _summary(body))),
+    write_export_set(((destination, MEASURE_GEOMETRY_EXPORT, body), (summary, "geometry_summary", _summary(body))),
                      project=root, protected=protected)
     return Path(destination)

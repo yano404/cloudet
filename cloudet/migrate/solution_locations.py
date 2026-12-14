@@ -6,8 +6,9 @@ from cloudet.data.files import read_bytes
 from cloudet.data.formats import SOLUTION, SOLUTION_NAMES, validate_payload
 from cloudet.data.osfiles import glob_files
 from cloudet.data.project_updates import project_update
-from cloudet.data.records import decode_record, write_record
+from cloudet.data.records import write_record
 from cloudet.data.solutions import NAMES_FILE, solutions_dir
+from cloudet.migrate.record_conversion import decode_conversion_record
 
 
 def migrate_solution_locations(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
@@ -28,7 +29,7 @@ def migrate_solution_locations(root: Path, *, dry_run: bool) -> tuple[Path, ...]
             continue
         if not source.resolve().is_relative_to(root) or not target.resolve().is_relative_to(root):
             raise ValueError(f"{source.name}: the solution record points outside the project")
-        document, _ = decode_record(kind, read_bytes(source), source)
+        document, _ = decode_conversion_record(kind, read_bytes(source), source)
         payload = validate_payload(source, kind, document["body"], units=document["units"], version=document["version"])
         if kind is SOLUTION and payload.get("id") != source.stem:
             raise ValueError(f"{source.name}: the solution ID differs from its filename")

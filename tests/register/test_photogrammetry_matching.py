@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import numpy as np
 import pytest
+from cloudet.data.formats import MATCHES
+from tests.support.project_records import write_project_record
 from cloudet.data.files import content_digest
 from cloudet.data.input_versions import input_versions
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
@@ -15,6 +17,7 @@ from dataclasses import replace
 from cloudet.data.markers import save_markers
 from cloudet.register.photo_matching import match_project
 from cloudet.register.results import adjust_project
+from cloudet.migrate.project_formats import migrate_project
 from tests.support.project_records import read_project_json
 from tests.support.photo_network_testbed import PHOTO_SETTINGS, write_photo_network
 
@@ -146,7 +149,7 @@ def rematched_points(tmp_path):
             d["marker"], d["fixed"] = wrong, True
         elif d["marker"] == wrong:
             d["marker"] = second.marker  # (keep the file one-to-one)
-    path.write_text(json.dumps(doc))
+    write_project_record(path, MATCHES, doc)
     edited = load_matches(tmp_path)
     again = match_auto(stickers, photo, previous=edited)
     return first.photo, second.photo, wrong, edited, again
@@ -247,16 +250,19 @@ def old_correspondences(tmp_path):
     path = matches_path(root)
     legacy = json.loads(path.read_bytes())["body"]
     path.write_text(json.dumps({**legacy, "version": 1, "units": "mm"}, indent=1))
-    return root, path
+    recorded = input_versions(root)
+    migrate_project(root)
+    return root, path, recorded
 
 
 @pytest.mark.parametrize("has_observation_versions", [False, True])
 def test_same_pairs_keep_older_solution(old_correspondences, has_observation_versions):
     """Matching the same values keeps an older solution current."""
-    root, path = old_correspondences
-    extra = {"observation_versions": {str(path.relative_to(root)): content_digest(path.read_bytes())}} if (
+    root, path, recorded = old_correspondences
+    matched_digest = recorded["photogrammetry_matches"]["sha256"]
+    extra = {"observation_versions": {str(path.relative_to(root)): matched_digest}} if (
         has_observation_versions) else {}
-    solution = record_solution("original", input_versions(root), **extra)
+    solution = record_solution("original", recorded, **extra)
 
     match_project(root, PHOTO_SETTINGS)
 
@@ -265,7 +271,7 @@ def test_same_pairs_keep_older_solution(old_correspondences, has_observation_ver
 
 def test_unsolved_frame_change_marks_stale(old_correspondences):
     """Matching frame change without a solved photogrammetry frame marks the solution outdated."""
-    root, _ = old_correspondences
+    root, _, _ = old_correspondences
     solution = record_solution("original", input_versions(root))
     matched = load_matches(root)
     moved_frame = replace(matched.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matched.similarity.rotation)
@@ -277,9 +283,9 @@ def test_unsolved_frame_change_marks_stale(old_correspondences):
 
 def test_equivalent_pairs_use_solved_frame(old_correspondences):
     """Adjust uses the solved frame for equivalent migrated pairs."""
-    root, path = old_correspondences
+    root, _, recorded = old_correspondences
     before = adjust_project(root, PHOTO_SETTINGS)
-    solution = record_solution("original", input_versions(root))
+    solution = record_solution("original", recorded)
     matched = load_matches(root)
     moved_frame = replace(matched.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matched.similarity.rotation)
     save_matches(root, replace(matched, similarity=moved_frame))
@@ -294,7 +300,7 @@ def test_equivalent_pairs_use_solved_frame(old_correspondences):
 
 def test_changed_pair_marks_solution_stale(old_correspondences):
     """Changing a pair marks the older solution outdated."""
-    root, _ = old_correspondences
+    root, _, _ = old_correspondences
     solution = record_solution("original", input_versions(root))
     result = load_matches(root)
     result.pairs.pop()

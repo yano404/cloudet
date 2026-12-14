@@ -1,10 +1,11 @@
 """The one-time conversion retains Mark geometry, markers and object links."""
 
-import json
 
+import json
 import numpy as np
 import pytest
 
+from tests.support.project_records import write_project_record
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.files import file_digest
@@ -97,7 +98,7 @@ def test_conversion_updates_decision_regions(previous_project):
     source = dict(face["sources"][0])
     face["decisions"] = {"scope": [dict(source)], "scope_photo": [],
                          "excluded_regions": [{"region": dict(source), "reason": {"reason": "gap"}}]}
-    path.write_text(json.dumps(document))
+    write_project_record(path, OBJECTS, document)
     convert_mark_planes(root)
 
     face, = load_payload(path, OBJECTS)["unassigned"]
@@ -270,11 +271,11 @@ def repeated_marker_names(tmp_path):
         record.write_text(json.dumps(old))
     path = markers_path(tmp_path)
     path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps({"version": 3, "observations": [
+    write_project_record(path, MARKERS, {"version": 3, "observations": [
         {"scan": "a", "marker": "S001", "xyz": [0., 0., 0.15], "class": "sticker", "note": "same/cir0"},
         {"scan": "a", "marker": "S002", "xyz": [5., 0., 0.15], "class": "sticker", "note": "same/cir0"},
         {"scan": "a", "marker": "S003", "xyz": [2.5, 0., 0.15], "class": "sticker", "note": "same/cir0", "use": False},
-    ]}))
+    ]})
     return tmp_path
 
 
@@ -326,9 +327,9 @@ def test_old_objects_trigger_conversion(previous_project, capsys):
     """Replacing objects with an old record prompts conversion."""
     root, _ = previous_project
     objects = objects_path(root)
-    previous = objects.read_bytes()
+    previous = json.loads(objects.read_bytes())
     convert_mark_planes(root)
-    objects.write_bytes(previous)
+    store_payload(objects, OBJECTS, previous)
 
     assert main(["evaluate-faces", str(root)]) == 1
     assert "cloudet convert-project" in capsys.readouterr().err

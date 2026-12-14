@@ -41,16 +41,12 @@ def build_migrate_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cloudet migrate",
         description=(
-            "Rewrite legacy on-disk JSON to the current schema: recipe operand "
-            "keys (v2), plane records (normal+d), and entity parents. Always "
-            "scans <project>/groups/group_*.json; optionally migrates recipe "
-            "and geometry files. A multi-scan project (scans.json) also migrates "
-            "every scan folder (scans/<id>/) and "
-            "registration/markers.json of version 1 or 2 (its stickers have no "
-            "silver-dot point: kept as not used until a sticker export)."
+            "Convert project records to the current format, retaining the original files. "
+            "Use --dry-run to list the records first. Use convert-project to split saved "
+            "Mark groups into individual planes."
         ),
     )
-    p.add_argument("project_dir", help="project directory containing groups/")
+    p.add_argument("project_dir", help="project directory to convert while its window is closed")
     p.add_argument(
         "--recipe",
         default=None,

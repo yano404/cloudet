@@ -272,8 +272,13 @@ def load_markers(project_dir: str | Path, *, scans=None) -> MarkerSet | None:
         return None
     except UnsupportedRecord as error:
         raise UnsupportedRecord(f"{path}: unsupported markers version or format ({error})") from error
-    if not isinstance(doc, dict):
-        raise ValueError(f"{path}: top level must be an object")
+    markers = markers_from_payload(path, doc)
+    validate_position_links(project_dir, markers, scans=scans)
+    return markers
+
+
+def markers_from_payload(path: Path, doc: dict) -> MarkerSet:
+    """Read observations from already decoded record values."""
     version = int(doc.get("version", 1))
     if version > MARKERS_VERSION:
         raise ValueError(f"{path}: unsupported markers version {version}")
@@ -288,7 +293,6 @@ def load_markers(project_dir: str | Path, *, scans=None) -> MarkerSet | None:
         raw = doc["observations"]
     sigma = doc.get("sigma_mm")
     obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i)) for i, d in enumerate(raw)]
-    validate_position_links(project_dir, obs, scans=scans)
     retired = doc.get("retired_stickers", [])
     if not isinstance(retired, list):
         raise ValueError(f"{path}: 'retired_stickers' must be a list")

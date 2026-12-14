@@ -1,12 +1,14 @@
 """Export recorded values with their uncertainty components and physical units."""
 
+import json
 from copy import deepcopy
 from dataclasses import replace
-import json
 
 import numpy as np
 import pytest
 
+from cloudet.data.formats import TRANSFORMS
+from tests.support.project_records import write_project_record
 from cloudet.data import exports
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.registration_files import transforms_path
@@ -248,8 +250,8 @@ def test_old_poses_stay_separate(dimensions):
     for shift in (1., 2.):
         placement = np.eye(4)
         placement[0, 3] = shift
-        path.write_text(json.dumps({"version": 1, "units": "mm", "transforms": {"scan": placement.tolist()},
-                                    "scans": {"scan": {"fixed": True}}}))
+        write_project_record(path, TRANSFORMS, {"version": 1, "units": "mm", "transforms": {"scan": placement.tolist()},
+                                    "scans": {"scan": {"fixed": True}}})
         assert measure_solution(project) == ""
         entry = keep_in_use(project)
         assert measure_solution(project) == entry.id

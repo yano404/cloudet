@@ -8,7 +8,7 @@ from pathlib import Path
 from cloudet.data.files import project_writer
 from cloudet.data.calculation_values import VALUE_VERSION
 from cloudet.data.input_versions import INPUTS, input_versions, observation_version_changes
-from cloudet.data.records import edit_timestamp
+from cloudet.data.records import UnsupportedRecord, edit_timestamp
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION, load_payload, store_payload
 
@@ -68,27 +68,31 @@ def save_solution(root: str | Path, sol: SavedSolution, *, inputs=()) -> Path:
 
 def load_solutions(root: str | Path) -> list[SavedSolution]:
     current = solutions_dir(root)
-    legacy = Path(root) / "objects" / "runs"
-    paths = {}
-    for directory in (legacy, current):
-        if directory.is_dir():
-            paths.update({f.name: f for f in glob_files(directory, "*.json")
-                          if f.name != NAMES_FILE and not f.name.endswith(".bak.json")})
-    out = [_decode_solution_record(path) for path in sorted(paths.values())]
+    paths = {path.name: path for path in _solution_records(current)}
+    if any(path.name not in paths for path in _solution_records(Path(root) / "objects" / "runs")):
+        raise UnsupportedRecord("Some solutions need conversion. Run cloudet migrate before opening them.")
+    out = [_decode_solution_record(paths[name]) for name in sorted(paths)]
     return sorted(out, key=lambda entry: entry.created)
+
+
+def _solution_records(directory):
+    return (path for path in glob_files(directory, "*.json")
+            if path.name != NAMES_FILE and not path.name.endswith(".bak.json"))
 
 
 def load_solution_entry(root, identity):
     """Read one saved solution record, without reading the other selections."""
     if not identity or Path(identity).name != identity or identity == Path(NAMES_FILE).stem:
         return None
-    for folder in (solutions_dir(root), Path(root) / "objects" / "runs"):
-        path = folder / f"{identity}.json"
-        if path.is_file():
-            entry = _decode_solution_record(path)
-            if entry.id != identity:
-                raise ValueError(f"{path.name}: the solution ID differs from its filename")
-            return entry
+    filename = f"{identity}.json"
+    path = solutions_dir(root) / filename
+    if path.is_file():
+        entry = _decode_solution_record(path)
+        if entry.id != identity:
+            raise ValueError(f"{path.name}: the solution ID differs from its filename")
+        return entry
+    if (Path(root) / "objects" / "runs" / filename).is_file():
+        raise UnsupportedRecord(f"{filename}: run cloudet migrate before opening this solution.")
     return None
 
 

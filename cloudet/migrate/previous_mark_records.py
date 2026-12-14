@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cloudet.core.plane import Plane
-from cloudet.data.formats import GROUP, load_payload
+from cloudet.data.formats import GROUP
 from cloudet.data.osfiles import glob_files
 from cloudet.data.mark_planes.availability import previous_mark_folders, previous_mark_record_number
 from cloudet.migrate.geometry_records import migrate_plane_record
+from cloudet.migrate.record_conversion import load_conversion_payload
 
 
 MARK_CONVERSION_INDEX = "mark_plane_conversion.json"
@@ -54,7 +55,7 @@ def _require_committed(folder, documents):
 def _record(path):
     owner = path.stem
     gid = previous_mark_record_number(path)
-    document = migrate_group_doc(load_payload(path, GROUP))
+    document = migrate_group_doc(load_conversion_payload(path, GROUP))
     if int(document.get("group_id", gid)) != gid:
         raise ValueError(f"{path.name}: the group number does not match its record.")
     ply = _attachment(path, document, "ply_file", f"{owner}.ply")

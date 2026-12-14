@@ -9,6 +9,7 @@ from pathlib import PureWindowsPath
 
 import pytest
 
+from cloudet.data.formats import SCANS
 from cloudet.data.scans import (
     Scan,
     ScanSet,
@@ -20,7 +21,7 @@ from cloudet.data.scans import (
     scan_set_from_files,
     scans_path,
 )
-from tests.support.project_records import read_project_json
+from tests.support.project_records import project_record_document, read_project_json, write_project_record
 
 
 @pytest.fixture
@@ -118,7 +119,10 @@ def test_load_rejects_bad_documents(tmp_path):
         ({"scans": ["a"]}, "must be an object"),
         ({"scans": [{"id": "a b", "cloud": "x"}]}, "invalid scan id"),
     ]:
-        p.write_text(json.dumps(doc), encoding="utf-8")
+        if isinstance(doc, dict):
+            write_project_record(p, SCANS, doc)
+        else:
+            p.write_text(json.dumps(doc), encoding="utf-8")
         with pytest.raises(ValueError, match=msg):
             load_scans(tmp_path)
 
@@ -131,7 +135,7 @@ def test_load_rejects_bad_documents(tmp_path):
 def test_load_tolerates_catalogue_extensions(tmp_path, bom, extras):
     (tmp_path / "scans.json").write_bytes(
         bom + json.dumps(
-            {"scans": [{"id": "a", "cloud": "a.ply", **extras}]}
+            project_record_document(SCANS, {"scans": [{"id": "a", "cloud": "a.ply", **extras}]})
         ).encode()
     )
     assert load_scans(tmp_path).ids() == ["a"]

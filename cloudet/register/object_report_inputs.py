@@ -105,8 +105,7 @@ def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None
                                  f"(1 µm), {len(cones) - same} not here or different")
     # solutions
 
-    left = runs_left_behind(root) or (
-        "Reading solutions from their original folder" if (Path(root) / "objects" / "runs").is_dir() else "")
+    left = runs_left_behind(root)
     if left:
         v.solution_notes.append(left)
     for r in load_solutions(root):

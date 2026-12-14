@@ -87,7 +87,7 @@ def _verify_fitted_photos(project, snapshot, photos, contents):
         raise InvalidMeasurement("The adjustment does not record the photo observations it used. Adjust again.")
     if _matches_version(project, relative, contents, expected):
         return
-    for backup in record_backup_paths(path, PHOTOGRAMMETRY):
+    for backup in record_backup_paths(path):
         if not backup.is_file():
             continue
         previous = read_bytes(backup)

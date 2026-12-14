@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from cloudet.data.formats import (
-    CHECK, EDGES, EXCLUSIONS, EXPORT_PENDING, MANIFEST, MARKERS, MARK_PLANE, MATCHES,
+    CHECK, EDGES, EXCLUSIONS, EXPORT_PENDING, MANIFEST, MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, MATCHES,
     OBJECTS, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS,
 )
 from cloudet.data.mark_planes.paths import parse_name, planes_dir
@@ -20,6 +20,7 @@ from cloudet.data.solutions import NAMES_FILE, solutions_dir
 from cloudet.data.sticker_export_status import pending_path
 from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
 from cloudet.data.survey.result_format import MEASURE_RESULTS
+from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
 
 
 def project_records(root: Path):
@@ -29,6 +30,7 @@ def project_records(root: Path):
     known = {
         root / "settings.json": SETTINGS,
         root / "manifest.json": MANIFEST,
+        root / MARK_CONVERSION_INDEX: MARK_PLANE_CONVERSION,
         scans_path(root): SCANS,
         markers_path(root): MARKERS,
         photogrammetry_path(root): PHOTOGRAMMETRY,

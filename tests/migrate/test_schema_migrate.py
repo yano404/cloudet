@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 
+import json
 import numpy as np
 import pytest
 
@@ -37,6 +37,7 @@ from cloudet.data.schema import (
 from cloudet.migrate.geometry_records import migrate_geometry
 from cloudet.migrate.previous_mark_records import migrate_group_doc
 from cloudet.migrate.project_formats import MigrationError, migrate_project
+from cloudet.migrate.record_conversion import load_conversion_payload
 
 
 def test_plane_json_roundtrip():
@@ -264,7 +265,7 @@ def test_dry_run_lists_every_record(project_root, conversion_targets):
 
 @pytest.fixture
 def upgraded_payloads(project_root, current_payloads, conversion_targets):
-    before = {path: load_payload(path, kind) for path, kind in current_payloads.items()}
+    before = {path: load_conversion_payload(path, kind) for path, kind in current_payloads.items()}
     original = {path: path.read_bytes() for path in current_payloads}
     assert set(migrate_project(project_root)) == conversion_targets
     return before, original
@@ -286,7 +287,7 @@ def test_repetition_has_no_writes(project_root, upgraded_payloads):
 def test_original_is_kept(current_payloads, upgraded_payloads):
     _, original = upgraded_payloads
     for path, data in original.items():
-        backup, = (candidate for candidate in record_backup_paths(path, current_payloads[path]) if candidate.is_file())
+        backup, = (candidate for candidate in record_backup_paths(path) if candidate.is_file())
         assert backup.read_bytes() == data
 
 
@@ -303,7 +304,7 @@ def test_can_restore_pick_attachment(project_root):
     migrate_project(project_root)
 
     restored = project_root / "restore" / "objects.json"
-    backup, = (candidate for candidate in record_backup_paths(record, OBJECTS) if candidate.is_file())
+    backup, = (candidate for candidate in record_backup_paths(record) if candidate.is_file())
     restore_record_backup(backup, restored)
 
     assert restored.read_bytes() == original
@@ -319,7 +320,7 @@ def test_can_restore_plane_attachments(project_root):
 
     assert migrate_project(project_root) == [str(record)]
     restored_folder = project_root / "restore" / "planes"
-    backup, = (candidate for candidate in record_backup_paths(record, MARK_PLANE) if candidate.is_file())
+    backup, = (candidate for candidate in record_backup_paths(record) if candidate.is_file())
     restore_record_backup(backup, restored_folder / record.name)
 
     assert (restored_folder / record.name).read_bytes() == original
@@ -380,10 +381,11 @@ def earlier_solution(project_root):
 
 
 def test_copies_saved_solution(project_root, earlier_solution):
-    before = load_solutions(project_root)
+    former = next(path for path in earlier_solution if path.name == "first.json")
+    before = load_conversion_payload(former, SOLUTION)
     migrate_project(project_root)
-    assert (project_root / "objects/solutions/first.json").is_file()
-    assert load_solutions(project_root) == before
+    saved, = load_solutions(project_root)
+    assert saved.solution_payload() == before
 
 
 def test_keeps_the_visible_solution_name(project_root, earlier_solution):

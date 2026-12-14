@@ -3,9 +3,14 @@ from __future__ import annotations
 import json
 import numpy as np
 import pytest
+from cloudet.data.formats import MARKERS, SCANS, store_payload
+from cloudet.data.records import UnsupportedRecord
+from tests.support.project_records import write_project_record
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.register.adjust import AdjustOptions, adjust
+from cloudet.data.markers import markers_from_payload
+from cloudet.migrate.record_conversion import load_conversion_payload
 from tests.support.project_records import read_project_json
 from cloudet.data.markers import parse_markers_text
 from cloudet.core.se3 import apply, make_transform, so3_exp
@@ -50,7 +55,7 @@ def test_xyz_matches_face_plus_dot_height(tmp_path):
     save_markers(tmp_path, MarkerSet([sticker_observation(), sticker_observation(marker="S002", face=(9.0, 9.0, 9.0))]))
     doc = read_project_json(markers_path(tmp_path))
     doc["observations"][1]["xyz"][2] += 0.1                       # edited by hand
-    markers_path(tmp_path).write_text(json.dumps(doc))
+    write_project_record(markers_path(tmp_path), MARKERS, doc)
     ok, edited = load_markers(tmp_path).observations
     assert ok.use and ok == sticker_observation()
     assert not edited.use and "xyz is not face_xyz + offset_mm * normal" in edited.note
@@ -112,8 +117,8 @@ def older_marker_file(tmp_path, request):
     version = request.param
     path = markers_path(tmp_path)
     path.parent.mkdir(parents=True)
-    (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
-        {"id": "a", "cloud": "a.ply", "fixed": True}]}))
+    store_payload(tmp_path / "scans.json", SCANS, {"scans": [
+        {"id": "a", "cloud": "a.ply", "fixed": True}]})
     path.write_text(json.dumps({"version": version, "observations": [
         {"scan": "a", "marker": "T1", "xyz": [1, 2, 3]},
         {"scan": "a", "marker": "S001", "xyz": [1, 2, 3.3], "class": "sticker", "normal": [0, 0, 1],
@@ -126,9 +131,9 @@ def test_old_marker_file_keeps_bytes(older_marker_file):
     """Loading older markers leaves original bytes."""
     root, path, _ = older_marker_file
     original = path.read_bytes()
-    markers = load_markers(root)
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        load_markers(root)
     assert path.read_bytes() == original
-    assert not markers.observations[1].use
 
 
 def test_dry_run_reports_without_writing(older_marker_file):
@@ -146,7 +151,7 @@ def migrated_marker_file(older_marker_file):
 
     root, path, version = older_marker_file
     original = path.read_bytes()
-    before = load_markers(root)
+    before = markers_from_payload(path, load_conversion_payload(path, MARKERS))
     assert migrate_project(root) == [str(path)]
     return root, path, version, original, before
 
@@ -182,7 +187,7 @@ def test_old_sticker_remains_unused(migrated_marker_file):
     note = load_markers(root).observations[1].note
     document = read_project_json(path)
     document["observations"][1]["use"] = True
-    path.write_text(json.dumps(document))
+    write_project_record(path, MARKERS, document)
     sticker = load_markers(root).observations[1]
     assert not sticker.use
     assert sticker.note == note
@@ -192,12 +197,12 @@ def test_missing_silver_dot_is_unused(tmp_path):
     """Current sticker without silver dot is unused."""
     from cloudet.data.markers import markers_path
 
-    (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
-        {"id": "a", "cloud": "a.ply", "fixed": True}]}))
+    store_payload(tmp_path / "scans.json", SCANS, {"scans": [
+        {"id": "a", "cloud": "a.ply", "fixed": True}]})
     path = markers_path(tmp_path)
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"version": 3, "observations": [
-        {"scan": "a", "marker": "S002", "xyz": [1, 2, 3], "class": "sticker"}]}))
+    write_project_record(path, MARKERS, {"version": 3, "observations": [
+        {"scan": "a", "marker": "S002", "xyz": [1, 2, 3], "class": "sticker"}]})
     assert not load_markers(tmp_path).observations[0].use
 
 
@@ -205,8 +210,8 @@ def test_migration_reads_scan_groups(tmp_path):
     """Migration reads groups from the scan folder."""
     from cloudet.migrate.project_formats import migrate_project
 
-    (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
-        {"id": "a", "cloud": "a.ply", "fixed": True}]}))
+    store_payload(tmp_path / "scans.json", SCANS, {"scans": [
+        {"id": "a", "cloud": "a.ply", "fixed": True}]})
     paths = [tmp_path / folder / "a" / "groups" / "group_000.json" for folder in ("scans", "measure")]
     old = json.dumps({"group_id": 0, "fit": {"planes": [
         {"abcd": [0.0, 0.0, 1.0, -2.0]}]}})
@@ -223,8 +228,8 @@ def test_migration_reads_scan_groups(tmp_path):
 def project_with_unreadable_group(tmp_path):
     from cloudet.data.markers import markers_path
 
-    (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
-        {"id": "a", "cloud": "a.ply", "fixed": True}, {"id": "b", "cloud": "b.ply"}]}))
+    store_payload(tmp_path / "scans.json", SCANS, {"scans": [
+        {"id": "a", "cloud": "a.ply", "fixed": True}, {"id": "b", "cloud": "b.ply"}]})
     readable = tmp_path / "scans" / "a" / "groups" / "group_000.json"
     unreadable = tmp_path / "scans" / "b" / "groups" / "group_000.json"
     readable.parent.mkdir(parents=True)
@@ -278,8 +283,8 @@ def test_invalid_marker_file_is_preserved(tmp_path):
     from cloudet.migrate.project_formats import MigrationError, migrate_project
     from cloudet.data.markers import markers_path
 
-    (tmp_path / "scans.json").write_text(json.dumps({"version": 2, "units": "mm", "scans": [
-        {"id": "a", "cloud": "a.ply", "fixed": True}]}))
+    store_payload(tmp_path / "scans.json", SCANS, {"scans": [
+        {"id": "a", "cloud": "a.ply", "fixed": True}]})
     mp = markers_path(tmp_path)
     mp.parent.mkdir()
     for bad in ({"version": 2, "observations": {"keep": "me"}}, {"version": 1, "observations": ["x"]}):

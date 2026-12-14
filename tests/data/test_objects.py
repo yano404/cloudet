@@ -21,6 +21,7 @@ from cloudet.data.object_storage import object_catalogue_payload
 from cloudet.data.input_versions import INPUTS, input_versions
 from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
 from tests.support.object_samples import named_photo_points, sample_objects
+from cloudet.data.records import UnsupportedRecord
 from tests.support.project_records import read_project_json
 
 
@@ -181,8 +182,8 @@ def test_solution_detects_changed_inputs(tmp_path):
     assert not check_solution(tmp_path, load_solutions(tmp_path)[1])[0]
 
 
-def test_old_solutions_load_in_place(tmp_path):
-    """Legacy solutions are loaded without moving the originals."""
+def test_unconverted_solutions_are_refused(tmp_path):
+    """Opening the catalogue leaves earlier solutions available for conversion."""
     folder = tmp_path / "objects"
     old = folder / "runs" / "r0001.json"
     old.parent.mkdir(parents=True)
@@ -190,10 +191,9 @@ def test_old_solutions_load_in_place(tmp_path):
     record = b'{"version": 1, "id": "r0001", "created": "2026-12-01T00:00:00+00:00", "inputs": {}}'
     old.write_bytes(record)
     names.write_text('{"names": {"r0001": "base"}}')
-    from cloudet.data.solution_catalogue import solution_names
-
-    assert [r.id for r in load_solutions(tmp_path)] == ["r0001"]
-    assert solution_names(tmp_path) == {"r0001": "base"}
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        load_solutions(tmp_path)
+    assert not (folder / "solutions").is_dir()
     assert old.read_bytes() == record
     assert not (folder / "solutions").exists()
 

@@ -2,7 +2,7 @@
 
 
 from cloudet.cli import main
-from cloudet.data.files import write_json_atomic
+from cloudet.data.formats import OBJECTS, SETTINGS, store_payload
 from cloudet.data.object_faces import Face, Obj
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import save_objects
@@ -27,7 +27,7 @@ def catalog(tmp_path):
 
 def test_old_group_matches_exact_object(catalog):
     """Earlier group resolves only to an exact object."""
-    write_json_atomic(catalog / "settings.json", {"registration": {"photogrammetry_exclude": "ZBOX"}})
+    store_payload(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX"}})
 
     settings = load_settings(catalog)
     assert settings.registration.photogrammetry_exclude == ("box",)
@@ -36,7 +36,7 @@ def test_old_group_matches_exact_object(catalog):
 
 def test_unmatched_group_keeps_points(catalog):
     """Unmapped group leaves its points enabled."""
-    write_json_atomic(catalog / "settings.json", {"registration": {"photogrammetry_exclude": "ZRAIL"}})
+    store_payload(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZRAIL"}})
     warnings = []
 
     settings = load_settings(catalog, warn=warnings.append)
@@ -49,7 +49,7 @@ def test_unmatched_group_keeps_points(catalog):
 def test_reading_old_setting_is_read_only(catalog):
     """Loading an earlier setting is read only."""
     path = catalog / "settings.json"
-    write_json_atomic(path, {"registration": {"photogrammetry_exclude": "ZBOX,ZRAIL"}})
+    store_payload(path, SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX,ZRAIL"}})
     before = path.read_bytes()
 
     load_settings(catalog)
@@ -59,7 +59,7 @@ def test_reading_old_setting_is_read_only(catalog):
 
 def test_rename_keeps_excluded_id(catalog):
     """Saved ids stay selected after an object rename."""
-    write_json_atomic(catalog / "settings.json", {"registration": {"photogrammetry_exclude": "ZBOX"}})
+    store_payload(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX"}})
     save_settings(catalog, load_settings(catalog))
     save_objects(catalog, Objects([Obj("box", "Housing", faces=[Face("side", "Side", photo=("ZBOXL11",))])]))
 
@@ -87,10 +87,10 @@ def test_membership_invalidates_inputs(catalog):
 
 
 def test_ambiguous_earlier_group_is_unmapped(catalog):
-    write_json_atomic(catalog / "objects" / "objects.json", {"objects": [
+    store_payload(catalog / "objects" / "objects.json", OBJECTS, {"objects": [
         {"id": name, "name": name, "faces": [{"photo": ["ZBOXL11", "ZBOXR22"]}]}
         for name in ("Box", "Housing")
     ]})
-    write_json_atomic(catalog / "settings.json", {"registration": {"photogrammetry_exclude": "ZBOX"}})
+    store_payload(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX"}})
 
     assert load_settings(catalog).registration.unmapped_photogrammetry_groups == ("ZBOX",)
