@@ -10,7 +10,11 @@ pytest.importorskip("open3d")
 from PySide6.QtCore import Qt
 
 from cloudet.core.se3 import translate
+from cloudet.data.checks import leave_one_out_path
+from cloudet.data.formats import CHECK
 from cloudet.data.markers import MarkerSet, Observation
+from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.records import read_record
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjust import PairEdge
@@ -70,14 +74,22 @@ def checked_saved_run(qtbot, adjusted, qapp):
 
 @pytest.mark.rendering
 def test_check_is_saved_for_selected_run(checked_saved_run):
-    from cloudet.data.checks import leave_one_out_path
-
     _, root, _, original, kept = checked_saved_run
     identity = json.loads(kept)["body"]["adjustment_id"]
     document = read_project_json(leave_one_out_path(root, identity))
     assert document["adjustment_id"] == identity and document["edges"]
     active_identity = json.loads(original)["body"]["adjustment_id"]
     assert not leave_one_out_path(root, active_identity).exists()
+
+
+@pytest.mark.rendering
+def test_saved_check_cites_its_operation(checked_saved_run):
+    _, root, _, _, kept = checked_saved_run
+    adjustment = json.loads(kept)["body"]["adjustment_id"]
+    action = read_operation_history(root).operations[-1]
+    assert action.kind == "register.check"
+    assert any(entry.get("operation") == action.identity
+               for entry in read_record(leave_one_out_path(root, adjustment), CHECK)["inputs"])
 
 
 @pytest.mark.rendering

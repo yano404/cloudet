@@ -105,7 +105,7 @@ def rematch_project(root, params, *, near_mm=None):
     from cloudet.register.photo_matching import match_project
 
     with project_writer(root):
-        after = match_project(root, params, near_mm=near_mm, authored=True)
+        after = match_project(root, params, near_mm=near_mm)
         operation = read_operation_history(root).operations[-1]
     return after, MatchingUndo(operation.identity)
 

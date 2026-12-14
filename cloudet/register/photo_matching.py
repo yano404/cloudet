@@ -9,7 +9,8 @@ from dataclasses import asdict, dataclass, replace
 import numpy as np
 
 from cloudet.data.markers import load_markers
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.registration_files import load_transforms
 from cloudet.register.constants import (
     LLP_POINT_SIGMA_MM,
@@ -428,7 +429,7 @@ def _notes(previous: MatchResult | None) -> dict:
 # Noise of a registered sticker position (one point per sticker), for the matching's triangles.
 
 
-def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=True, authored=False) -> MatchResult:
+def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=True) -> MatchResult:
     """Match the project's photogrammetry points to its stickers and save
     ``photogrammetry_matches.json``.
 
@@ -472,12 +473,10 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
                 if current != previous_bytes:
                     raise ValueError(f"{record.name} changed during matching. Match again.")
             inputs = record_inputs(root, records)
-            if authored:
-                action = record_operation("register.match.compute",
-                                          values={"settings": asdict(options), "inputs": inputs,
-                                                  "pairs": [list(pair) for pair in pairs or ()]})
-                with publish_authored_operation(root, matching_action(action, previous, res), (matches_path(root),)) as provenance:
-                    save_matches(root, res, inputs=(*inputs, provenance))
-            else:
-                save_matches(root, res, inputs=inputs)
+            action = record_operation("register.match.compute",
+                                      values={"settings": asdict(options), "inputs": inputs,
+                                              "pairs": [list(pair) for pair in pairs or ()]})
+            action = matching_action(action, previous, res)
+            with publish_project_actions(root, (action,), (matches_path(root),)) as provenance:
+                save_matches(root, res, inputs=(*inputs, provenance))
     return res

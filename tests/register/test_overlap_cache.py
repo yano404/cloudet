@@ -417,9 +417,10 @@ def test_faces_follow_the_open_project(overlap_copy):
 
 def test_computed_index_cites_the_action(overlap_copy):
     save_settings(overlap_copy, replace(load_settings(overlap_copy), registration=OVERLAP_SETTINGS))
-    compute_edges(overlap_copy, OVERLAP_SETTINGS, authored=True)
+    before = len(read_operation_history(overlap_copy).operations)
+    compute_edges(overlap_copy, OVERLAP_SETTINGS)
 
-    action, = read_operation_history(overlap_copy).operations
+    action, = read_operation_history(overlap_copy).operations[before:]
     document = read_record(overlap_copy / "registration" / "edges" / "index.json", EDGES)
     assert action.kind == "register.overlaps.compute"
     assert any(item.get("operation") == action.identity for item in document["inputs"])
@@ -433,16 +434,17 @@ def test_source_change_discards_work(overlap_copy):
     points = read_ply_xyz(path)
     cached, metadata = registration_points_paths(root, "a", OVERLAP_SETTINGS.voxel_mm)
     expected = (cached.read_bytes(), metadata.read_bytes())
+    history = read_operation_history(root)
 
     def move_cloud(message, _fraction):
         if message == "reading a":
             write_ply_xyz(path, points + [7000.0, 0.0, 0.0])
 
     with pytest.raises(CalculationRefused, match="point file for a changed"):
-        compute_edges(root, OVERLAP_SETTINGS, force=True, progress=move_cloud, authored=True)
-    assert read_operation_history(root) is None
+        compute_edges(root, OVERLAP_SETTINGS, force=True, progress=move_cloud)
+    assert read_operation_history(root) == history
     assert (cached.read_bytes(), metadata.read_bytes()) == expected
 
     path.write_bytes(original)
-    result = compute_edges(root, OVERLAP_SETTINGS, authored=True)
+    result = compute_edges(root, OVERLAP_SETTINGS)
     assert np.linalg.norm(result.centers["a"] - points.mean(axis=0)) < 100.0

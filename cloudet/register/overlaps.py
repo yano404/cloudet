@@ -20,7 +20,8 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.core.plyio import read_ply_xyz, validate_xyz
 from cloudet.data.settings import RegistrationParams, load_settings
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.project_updates import project_update
 from cloudet.data.files import (
     FileLock,
@@ -295,7 +296,7 @@ def compute_edges(
     force: bool = False,
     progress: Progress | None = None,
     cancelled: Callable[[], bool] | None = None,
-    authored: bool = False,
+    expected_conditions: dict | None = None,
 ) -> EdgeSet:
     """ICP over every pair of enabled scans that overlaps.
 
@@ -312,13 +313,17 @@ def compute_edges(
     if not writer.acquire(wait=False):
         raise CalculationRefused("another operation is already computing overlaps")
     try:
-        return _compute_edges(root, params, force=force, progress=progress, cancelled=cancelled, authored=authored)
+        return _compute_edges(root, params, force=force, progress=progress, cancelled=cancelled,
+                              expected_conditions=expected_conditions)
     finally:
         writer.release()
 
 
-def _compute_edges(root, params, *, force, progress, cancelled, authored):
+def _compute_edges(root, params, *, force, progress, cancelled, expected_conditions):
     params = params or RegistrationParams()
+    saved_conditions = edge_key(load_settings(root).registration)
+    if expected_conditions is not None and expected_conditions != saved_conditions:
+        raise CalculationRefused("ICP settings changed. Compute overlaps again.")
     catalogue_version = FileVersion.at_path(scans_path(root))
     scans = load_scans(root)
     if scans is None:
@@ -381,13 +386,12 @@ def _compute_edges(root, params, *, force, progress, cancelled, authored):
     with project_writer(root):
         for sid, source in sources.items():
             verify_overlap_cloud(sid, source)
-        operation = None
-        if authored:
-            if catalogue_version != FileVersion.at_path(scans_path(root)) or edge_key(load_settings(root).registration) != key:
-                raise CalculationRefused("Scans or ICP settings changed. Compute overlaps again.")
-            operation = record_operation("register.overlaps.compute", targets=tuple(f"scan:{scan_id}" for scan_id in fps),
-                                         values={"settings": key, "source_clouds": fps})
-        _publish_overlaps(root, pending, out, sources, key, operation=operation)
+        if (catalogue_version != FileVersion.at_path(scans_path(root))
+                or edge_key(load_settings(root).registration) != saved_conditions):
+            raise CalculationRefused("Scans or ICP settings changed. Compute overlaps again.")
+        operation = record_operation("register.overlaps.compute", targets=tuple(f"scan:{scan_id}" for scan_id in fps),
+                                     values={"settings": key, "source_clouds": fps})
+        _publish_overlaps(root, pending, out, sources, key, operation)
     _prepare_review_blocks(root, by_id, out, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
@@ -411,19 +415,17 @@ def _store_pair_result(folder, record):
     record.result_file = destination
 
 
-def _publish_overlaps(root, pending, overlaps, sources, conditions, *, operation=None):
+def _publish_overlaps(root, pending, overlaps, sources, conditions, operation):
     folder = edges_dir(root)
     records = tuple(record for record in overlaps.records.values()
                     if record.result is not None and (record.result_file is None or record.result_file.parent != folder))
     changed = tuple(folder / overlap_attachment_name(record.source, record.target) for record in records)
     targets = (folder / "index.json", *changed)
-    transaction = (project_update(root, targets) if operation is None else
-                   publish_authored_operation(root, operation, targets))
-    with transaction as provenance:
+    with publish_project_actions(root, (operation,), targets) as provenance:
         for record in records:
             _store_pair_result(folder, record)
         fingerprints = {sid: source.identity for sid, source in sources.items()}
-        write_overlap_index(root, folder, overlaps, fingerprints, conditions, inputs=(provenance,) if provenance else ())
+        write_overlap_index(root, folder, overlaps, fingerprints, conditions, inputs=(provenance,))
         for sid, source in sources.items():
             verify_overlap_cloud(sid, source)
     try:

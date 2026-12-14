@@ -56,13 +56,13 @@ def test_kept_solution_cites_its_adjustment(placed_network, added_actions):
     assert any(entry.get("operation") == action.identity for entry in record["inputs"])
 
 
-def test_adjust_records_active_scan_poses(placed_network):
+def test_adjust_records_active_scan_poses(placed_network, added_actions):
     adjust_project(placed_network, HELD)
-    seed, initial_fit, action = read_operation_history(placed_network).operations
+    seed = read_operation_history(placed_network).operations[0]
+    action, = added_actions()
     registration = read_record(transforms_path(placed_network), TRANSFORMS)
 
     assert seed.kind == PROJECT_SEED
-    assert initial_fit.kind == "register.adjust"
     assert action.kind == "register.adjust"
     assert action.targets == tuple(registration["body"]["transforms"])
     assert any(entry.get("operation") == action.identity for entry in registration["inputs"])

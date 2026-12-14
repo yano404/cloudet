@@ -99,7 +99,7 @@ class RegistrationCommands:
         def calculate(job):
             return loo.leave_one_out(
                 root, params, name=name, cancelled=job.cancelled, completed=job.report_progress,
-                options=loo.CheckOptions(workers=MAX_CHECK_WORKERS, mode=loo.CheckMode.SCREEN, authored=True),
+                options=loo.CheckOptions(workers=MAX_CHECK_WORKERS, mode=loo.CheckMode.SCREEN),
             )
 
         self.window.job_queue.submit(

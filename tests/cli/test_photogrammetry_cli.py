@@ -5,11 +5,14 @@ import pytest
 
 from cloudet.cli import main
 from cloudet.core.se3 import make_transform, so3_exp
+from cloudet.data.formats import MATCHES
 from cloudet.data.markers import MarkerSet, Observation
+from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.records import read_record
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.register.report import _sticker_only_pairs
 from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
-from cloudet.data.photo_matches import load_matches
+from cloudet.data.photo_matches import load_matches, matches_path
 from tests.support.project_records import read_project_json
 from tests.support.photo_network_testbed import write_photo_network
 
@@ -47,6 +50,13 @@ def test_cli_matches_the_imported_points(photo_match):
     root, truth, message = photo_match
     assert "30 matched" in message
     assert {pair.photo: pair.marker for pair in load_matches(root).pairs} == truth
+
+
+def test_saved_match_cites_its_operation(photo_match):
+    root, _, _ = photo_match
+    action = read_operation_history(root).operations[-1]
+    assert action.kind == "register.match.compute"
+    assert any(entry.get("operation") == action.identity for entry in read_record(matches_path(root), MATCHES)["inputs"])
 
 
 @pytest.fixture
