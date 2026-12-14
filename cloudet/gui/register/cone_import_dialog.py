@@ -5,9 +5,10 @@ from uuid import uuid4
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHeaderView, QLabel,
-                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QPushButton, QVBoxLayout, QWidget)
 
 from cloudet.gui.common.checked_choices import CheckedChoices
+from cloudet.gui.common.record_items import RecordCell, RecordRow, report_table
 from cloudet.register.polyworks_cones import apply_mappings, read_polyworks_cones
 
 
@@ -24,8 +25,9 @@ class PolyWorksDialog(QDialog):
         self.new_positions = {}
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("PolyWorks common frame (mm) · one probe touch per row."))
-        self.table = QTableWidget(len(proposals), 3)
-        self.table.setHorizontalHeaderLabels(["File", "Position", "Scans"])
+        self.table = report_table(("File", "Position", "Scans"))
+        self.table.verticalHeader().show()
+        self.table.records.present_records(_cone_file_row(index, proposal) for index, proposal in enumerate(proposals))
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         layout.addWidget(self.table)
         self.details = QLabel()
@@ -38,10 +40,6 @@ class PolyWorksDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         for i, p in enumerate(proposals):
-            file = QTableWidgetItem(p.path.name)
-            file.setToolTip(str(p.path))
-            file.setFlags(file.flags() & ~Qt.ItemIsEditable)
-            self.table.setItem(i, 0, file)
             combo = QComboBox()
             combo.setEditable(True)
             combo.addItem(p.position, p.position_id)
@@ -49,7 +47,7 @@ class PolyWorksDialog(QDialog):
                 if pos.id != p.position_id:
                     combo.addItem(pos.name, pos.id)
             self.position_boxes.append(combo)
-            self.table.setCellWidget(i, 1, combo)
+            self.table.setIndexWidget(self.table.index_for_row(i, 1), combo)
             combo.currentTextChanged.connect(self.preview)
             combo.activated.connect(lambda _=False, row=i: self.use_position_members(row))
             cell = QWidget()
@@ -63,7 +61,7 @@ class PolyWorksDialog(QDialog):
             button = QPushButton("Choose scans for this position…")
             button.clicked.connect(lambda _checked=False, row=i: self.choose_scans(row))
             content.addWidget(button)
-            self.table.setCellWidget(i, 2, cell)
+            self.table.setIndexWidget(self.table.index_for_row(i, 2), cell)
         self.table.resizeRowsToContents()
         self.preview()
 
@@ -103,11 +101,11 @@ class PolyWorksDialog(QDialog):
             mappings = self.mappings()
             scans, mappings = apply_mappings(self.scans, mappings)
             self.plan = read_polyworks_cones(mappings, scans)
+            details = (*self.plan.files, *self.plan.notices)
             for row, mapping in enumerate(mappings):
-                details = [*self.plan.files, *self.plan.notices]
-                self.table.item(row, 0).setToolTip(next(
-                    (line for line in details if line.startswith(mapping.path.name + " ·")
-                     or line.startswith(mapping.path.name + ":")), str(mapping.path)))
+                tooltip = next((line for line in details if line.startswith(mapping.path.name + " ·")
+                                or line.startswith(mapping.path.name + ":")), str(mapping.path))
+                self.table.records.update_record(_cone_file_row(row, mapping, tooltip))
             count = len(self.plan.observations)
             cones = len({o.marker for o in self.plan.observations})
             positions = len({o.position_id for o in self.plan.observations})
@@ -116,3 +114,7 @@ class PolyWorksDialog(QDialog):
             self.plan = None
             self.details.setText(str(e))
         self.import_button.setEnabled(bool(self.plan and self.plan.observations))
+
+
+def _cone_file_row(identity, mapping, tooltip=None):
+    return RecordRow(identity, (RecordCell(mapping.path.name, tooltip or str(mapping.path)), RecordCell(), RecordCell()))

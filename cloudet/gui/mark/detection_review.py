@@ -2,10 +2,11 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QVBoxLayout,
 )
 
 from cloudet.gui.mark.marker_quality import sigma_text
+from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
 
 
 class MarkerReview(QDialog):
@@ -26,18 +27,18 @@ class MarkerReview(QDialog):
         self.notice = QLabel(self.INSTRUCTIONS)
         self.notice.setWordWrap(True)
         layout.addWidget(self.notice)
-        table = _table(self, candidates)
+        table = _candidate_table(candidates)
         layout.addWidget(table)
 
         def selection_changed():
             rows = table.selectionModel().selectedRows()
-            highlight(rows[0].row() if rows else None)
+            highlight(rows[0].data(KEY_ROLE) if rows else None)
 
         def accept_checked():
-            checked = [fit for row, fit in enumerate(candidates) if table.item(row, 0).checkState() == Qt.Checked]
+            checked = [row.payload for row in table.records.current_records() if row.cells[0].checked]
             accept(self, checked)
 
-        table.itemSelectionChanged.connect(selection_changed)
+        table.selectionModel().selectionChanged.connect(selection_changed)
         buttons = QHBoxLayout()
         accept_button = QPushButton("Accept checked")
         reject_button = QPushButton("Reject all")
@@ -56,10 +57,8 @@ class MarkerReview(QDialog):
             self.notice.setText(text)
 
 
-def _table(dialog, candidates):
+def _candidate_table(candidates):
     columns = ["", "#", "u", "v", "h µm", "σ µm", "mis %", "cov", "ring", "warnings"]
-    table = QTableWidget(len(candidates), len(columns), dialog)
-    table.setHorizontalHeaderLabels(columns)
     tips = {
         "h µm": "Height of the circular feature above the fitted face.",
         "σ µm": "Estimated uncertainty of the feature centre.",
@@ -67,27 +66,20 @@ def _table(dialog, candidates):
         "cov": "Fraction of the expected interior covered by feature points.",
         "ring": "Fraction of the rim covered by measured points.",
     }
-    for column, name in enumerate(columns):
-        if name in tips:
-            table.horizontalHeaderItem(column).setToolTip(tips[name])
-    table.setSelectionBehavior(QTableWidget.SelectRows)
-    table.setSelectionMode(QTableWidget.SingleSelection)
-    table.verticalHeader().setVisible(False)
+    table = report_table(columns, header_help={index: tips[name] for index, name in enumerate(columns) if name in tips},
+                         stretch_last=True)
+    table.records.edited.connect(table.records.adopt_draft_edit)
+    rows = []
     for row, fit in enumerate(candidates):
-        checked = QTableWidgetItem()
-        checked.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-        checked.setCheckState(Qt.Checked if fit.ok else Qt.Unchecked)
-        table.setItem(row, 0, checked)
         values = [
             str(row + 1), f"{fit.center_uv[0]:.1f}", f"{fit.center_uv[1]:.1f}",
             "" if fit.feature_height_mm is None else f"{fit.feature_height_mm*1e3:+.0f}",
             sigma_text(fit.center_sigma_mm), f"{100*fit.mismatch:.0f}", f"{fit.feature_coverage:.2f}",
             f"{fit.ring_coverage:.2f}", "; ".join(fit.warnings),
         ]
-        for column, text in enumerate(values, start=1):
-            item = QTableWidgetItem(text)
-            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            table.setItem(row, column, item)
+        cells = (RecordCell(checked=fit.ok), *(RecordCell(value) for value in values))
+        rows.append(RecordRow(row, cells, fit))
+    table.records.present_records(rows)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
     table.horizontalHeader().setStretchLastSection(True)
     return table

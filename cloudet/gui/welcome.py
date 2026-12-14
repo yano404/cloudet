@@ -8,13 +8,14 @@ from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPalette
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionButton,
-    QStyleOptionViewItem, QStylePainter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QStyleOptionViewItem, QStylePainter, QTreeView, QVBoxLayout, QWidget,
 )
 
 import cloudet
 from cloudet.gui.common.icons import app_icon, project_folder_icon
 from cloudet.gui.common.appearance import muted_text
 from cloudet.gui.common.widgets import muted_label
+from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRecord
 
 
 _BRAND_ICON_PX = 44  # Logical size of the Cloudet mark in the opening panel.
@@ -86,11 +87,13 @@ class WelcomePanel(QWidget):
     def _recent_projects(self):
         right = QVBoxLayout()
         right.addWidget(muted_label("Recent projects"))
-        self.tree = QTreeWidget(self)
+        self.tree = QTreeView(self)
+        self.projects_model = RecordTreeModel(("Project",), self.tree)
+        self.tree.setModel(self.projects_model)
         self.tree.setRootIsDecorated(False)
         self.tree.setHeaderHidden(True)
         self.tree.setItemDelegate(_RecentProjectRows(self.tree))
-        self.tree.itemDoubleClicked.connect(self._open)
+        self.tree.doubleClicked.connect(self._open)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._context_menu)
         right.addWidget(self.tree, 1)
@@ -99,12 +102,12 @@ class WelcomePanel(QWidget):
 
     def refresh(self):
         """Display saved folders and mark unavailable entries without dropping them."""
-        self.tree.clear()
         entries = self.recent.entries()
         parents_by_name = defaultdict(set)
         for entry in entries:
             parents_by_name[entry.folder.name].add(entry.folder.parent)
         today = datetime.now().astimezone().date()
+        rows = []
         for entry in entries:
             folder = entry.folder
             location = _recent_location(folder.parent, parents_by_name[folder.name])
@@ -113,27 +116,25 @@ class WelcomePanel(QWidget):
             available = entry.available
             note = date if available else "folder not found"
             summary = f"{location} · {note}"
-            item = QTreeWidgetItem([folder.name or str(folder)])
-            item.setData(0, Qt.AccessibleDescriptionRole, summary)
-            item.setData(0, Qt.UserRole, str(folder))
-            item.setToolTip(0, f"{folder}\n{summary}")
-            if not available:
-                item.setForeground(0, muted_text(self.palette()))
-            self.tree.addTopLevelItem(item)
+            cell = RecordCell(folder.name or str(folder), f"{folder}\n{summary}",
+                              colour=None if available else muted_text(self.palette()),
+                              other_roles=((Qt.AccessibleDescriptionRole, summary),))
+            rows.append(TreeRecord(str(folder), (cell,)))
+        self.projects_model.present_branches(rows)
 
-    def _open(self, item, _column):
-        folder = Path(item.data(0, Qt.UserRole))
+    def _open(self, index):
+        folder = Path(index.data(Qt.UserRole))
         self.open_project(folder)
         if not folder.is_dir():
             self.refresh()
 
     def _context_menu(self, point):
-        item = self.tree.itemAt(point)
-        if item is not None:
+        index = self.tree.indexAt(point)
+        if index.isValid():
             menu = QMenu(self)
             remove = menu.addAction("Remove from recent projects")
             if menu.exec(self.tree.viewport().mapToGlobal(point)) is remove:
-                self.recent.remove(Path(item.data(0, Qt.UserRole)))
+                self.recent.remove(Path(index.data(Qt.UserRole)))
                 self.refresh()
 
 

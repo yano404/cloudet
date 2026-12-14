@@ -3,33 +3,9 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
 import pyvista as pv
-from PySide6.QtCore import qInstallMessageHandler
-
-_QT_MSG_PREV = None
-_QT_MSG_FILTER_INSTALLED = False
-
-
-def _qt_message_filter(mode, context, message: str) -> None:
-    if "out of bounds for table with" in message:
-        return
-    if _QT_MSG_PREV is not None:
-        _QT_MSG_PREV(mode, context, message)
-        return
-    sys.stderr.write(message + "\n")
-
-
-def install_qt_message_filter() -> None:
-    """Hide the known-harmless macOS QTreeWidget accessibility warning."""
-    global _QT_MSG_PREV, _QT_MSG_FILTER_INSTALLED
-    if _QT_MSG_FILTER_INSTALLED:
-        return
-    _QT_MSG_PREV = qInstallMessageHandler(_qt_message_filter)
-    _QT_MSG_FILTER_INSTALLED = True
-
 
 # vtkOutputWindow only borrows the Python wrappers, so they must outlive the call.
 _VTK_LOG_KEEPALIVE: list = []

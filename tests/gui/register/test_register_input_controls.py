@@ -10,6 +10,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
 from tests.support.photo_testbed import make_photo_window, qapp, sample_edges, write_photo_project  # noqa: E402,F401
 
 VENDOR = ("Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z\n"
@@ -57,8 +58,8 @@ def test_multi_file_import_previews_mapping(window, tmp_path):
         file.write_text(f"P{i}-T12,{i},2,3\n", encoding="utf-8")
 
     def confirm(dlg):
-        assert dlg.table.cellWidget(0, 2).findChild(QLabel).text() == "scan_1"
-        assert dlg.table.cellWidget(2, 2).findChild(QLabel).text() == "—"
+        assert dlg.table.indexWidget(dlg.table.index_for_row(0, 2)).findChild(QLabel).text() == "scan_1"
+        assert dlg.table.indexWidget(dlg.table.index_for_row(2, 2)).findChild(QLabel).text() == "—"
         assert "位置 15 has no scan" in dlg.details.text()
         dlg.position_boxes[0].setEditText("arm west")
         dlg.position_boxes[1].setEditText("arm east")
@@ -260,7 +261,7 @@ def test_default_sigma_is_not_a_notice(window):
     assert [dlg.tabs.tabText(i) for i in range(3)] == ["Photogrammetry", "Cone world coordinates",
                                                         "Probe values per scan"]
     assert dlg.notices["cones"] == []  # two rows without σ: told in the check column, not notices
-    assert "σ: file default 0.03 mm" in dlg.cones.table.item(0, 10).text()
+    assert "σ: file default 0.03 mm" in dlg.cones.table.model().index(0, 10).data()
     assert "take the file's σ 0.03 mm" in dlg.summary.text()
 
 
@@ -376,13 +377,12 @@ def test_use_is_first_column(window):
 
     dialog = TableDialog(window, window.register_panes.inputs, "cones")
     for table in (dialog.cones.table, dialog.photo.table, dialog.world_table):
-        assert table.horizontalHeaderItem(0).text() == "use"
+        assert table.model().headerData(0, Qt.Horizontal) == "use"
 
 
 @pytest.mark.rendering
 def test_headerless_paste_matches_parser(window):
     """Pasting without a header matches the cone parser."""
-    from PySide6.QtCore import Qt
 
     from cloudet.gui.register.table_dialog import TableDialog
     from cloudet.register.reference_points import parse_rows
@@ -392,14 +392,14 @@ def test_headerless_paste_matches_parser(window):
     t = dlg.cones.table
     text = "scan_1\tT9\t1.5\t2.5\t3.5\t0.04\tfalse\tcone\tby hand\nscan_2\tT9\t1.6\t2.5\t3.5\t\ttrue\tcone\t"
     before, _ = parse_rows(text, source="pasted")  # the order of rows without a header: unchanged
-    n0 = t.rowCount()
+    n0 = t.model().rowCount()
     dlg.add_text("cones", text, source="pasted")
     got = dlg.cones.rows()[n0:]
     keys = ("scan", "id", "x", "y", "z", "sigma", "use", "class", "note")
     assert [{k: r[k] for k in keys} for r in got] == [{k: r[k] for k in keys} for r in before]
-    assert t.item(n0, 0).checkState() == Qt.Unchecked and t.item(n0 + 1, 0).checkState() == Qt.Checked
-    assert t.item(n0, 1).text() == "scan_1" and t.item(n0, 2).text() == "T9"
-    t.item(n0, 0).setCheckState(Qt.Checked)  # ticked by hand: the row reads use true, marked typed
+    assert t.model().index(n0, 0).data(Qt.CheckStateRole) == Qt.Unchecked and t.model().index(n0 + 1, 0).data(Qt.CheckStateRole) == Qt.Checked
+    assert t.model().index(n0, 1).data() == "scan_1" and t.model().index(n0, 2).data() == "T9"
+    t.model().setData(t.model().index(n0, 0), Qt.Checked, Qt.CheckStateRole)  # ticked by hand: the row reads use true, marked typed
     r = dlg.cones.rows()[n0]
     assert r["use"] == "true" and r["source"].startswith("typed")
 
@@ -407,7 +407,6 @@ def test_headerless_paste_matches_parser(window):
 @pytest.mark.rendering
 def test_settings_save_chosen_object_id(open_inputs, monkeypatch):
     """Register settings save the selected object id."""
-    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QDialog, QListWidget
 
     from cloudet.data.object_faces import Face, Obj

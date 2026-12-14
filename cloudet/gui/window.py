@@ -23,7 +23,6 @@ from cloudet.gui.common.frame import (
     WorkspaceKeys, WorkspacePages,
 )
 from cloudet.gui.common.icons import app_icon
-from cloudet.gui.common.qt_helpers import install_qt_message_filter
 from cloudet.gui.common.mark_assignment import MarkPlaneRequests
 from cloudet.gui.common.messages import WindowActions, WindowStatus
 from cloudet.gui.common.objects_model import ObjectsModel
@@ -294,7 +293,6 @@ class ProjectWindow(QMainWindow):
 
 def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    install_qt_message_filter()
     install_appearance()
     app.setWindowIcon(app_icon())
     projects = ProjectWindows(ProjectWindow)

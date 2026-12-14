@@ -65,8 +65,8 @@ def test_accept_matches_measured_marker(qtbot, measured_input):
     with show_measured_face(qtbot, measured_input, "accept") as face:
         count = len(marker_circles(face))
         dialog, table = open_candidates(qtbot, face, timeout=120_000)
-        for row in range(table.rowCount()):
-            table.item(row, 0).setCheckState(Qt.Checked if row == 0 else Qt.Unchecked)
+        for row in range(table.model().rowCount()):
+            table.model().setData(table.model().index(row, 0), Qt.Checked if row == 0 else Qt.Unchecked, Qt.CheckStateRole)
         button(dialog, "Accept checked").click()
         wait_for_result(qtbot, lambda: len(marker_circles(face)) == count + 1)
         circle = marker_circles(face)[-1]

@@ -41,7 +41,7 @@ def test_cones_end_objects_tree(qtbot, window, qapp):
     assert w.placed_view.content is not None and len(w.placed_view.content.points) == 2  # both scans' T1, registered
     assert sorted(w.register_panes.table.selected_keys()) == [("cone", "scan_1", "T1"), ("cone", "scan_2", "T1")]
     opened = []
-    w.dialogs.run = lambda dlg: opened.append((dlg.tabs.currentIndex(), dlg.cones.table.currentRow())) or 0
+    w.dialogs.run = lambda dlg: opened.append((dlg.tabs.currentIndex(), dlg.cones.table.currentIndex().row())) or 0
     w.register_panes.card_button["Edit in table…"].click()
     assert opened == [(2, 1)]  # Probe values per scan, the scan_2 row
 

@@ -3,12 +3,12 @@
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QHeaderView, QInputDialog, QLabel, QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QHeaderView, QInputDialog, QLabel, QMessageBox, QVBoxLayout
 
 from cloudet.core.plyio import read_ply_count
 from cloudet.data.scan_projects import add_scans, import_single_project, ply_files_in, propose_scans
 from cloudet.data.scans import ScanSet, resolve_cloud_path
+from cloudet.gui.common.record_items import RecordCell, RecordRow, RecordTable, RecordTableModel
 from cloudet.gui.common.errors import UserError
 
 
@@ -118,16 +118,15 @@ class ScanImport:
         )
         note.setWordWrap(True)
         lay.addWidget(note)
-        table = QTableWidget(len(proposed), 3)
-        table.setHorizontalHeaderLabels(["Scan id", "Cloud", "Points"])
+        table = RecordTable(RecordTableModel(("Scan id", "Cloud", "Points")))
+        table.records.edited.connect(table.records.adopt_draft_edit)
         table.verticalHeader().setVisible(False)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        for i, s in enumerate(proposed):
-            table.setItem(i, 0, QTableWidgetItem(s.id))
-            for j, text in ((1, s.cloud), (2, f"{s.n_points:,}" if s.n_points is not None else "")):
-                item = QTableWidgetItem(text)
-                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-                table.setItem(i, j, item)
+        table.records.present_records(
+            RecordRow(index, (RecordCell(scan.id, editable=True), RecordCell(scan.cloud),
+                              RecordCell(f"{scan.n_points:,}" if scan.n_points is not None else "")))
+            for index, scan in enumerate(proposed)
+        )
         lay.addWidget(table)
         box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         box.accepted.connect(dlg.accept)
@@ -136,7 +135,7 @@ class ScanImport:
         dlg.resize(720, min(160 + 30 * len(proposed), 640))
         while dlg.exec() == QDialog.Accepted:
             try:
-                edited = [replace(s, id=table.item(i, 0).text().strip()) for i, s in enumerate(proposed)]
+                edited = [replace(scan, id=table.index_for_row(index).data().strip()) for index, scan in enumerate(proposed)]
                 ScanSet(list(self.page.window().project_state.view.scans.scans) + edited)
                 return edited
             except ValueError as e:

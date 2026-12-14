@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTableWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTableView
 
 from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
@@ -121,7 +121,7 @@ def open_candidates(qtbot, face, *, timeout=15_000):
 
     wait_for_result(qtbot, lambda: bool(candidates()), timeout=timeout)
     dialog, = candidates()
-    return dialog, dialog.findChild(QTableWidget)
+    return dialog, dialog.findChild(QTableView)
 
 
 def test_detect_shows_selectable_candidates(qtbot, face):
@@ -130,18 +130,18 @@ def test_detect_shows_selectable_candidates(qtbot, face):
     Detect opens a selectable candidate table.
     """
     dialog, table = open_candidates(qtbot, face)
-    assert table.rowCount() == len(MARKER_CENTRES_MM)
+    assert table.model().rowCount() == len(MARKER_CENTRES_MM)
     assert not marker_circles(face)
     table.selectRow(1)
-    assert table.currentRow() == 1
+    assert table.currentIndex().row() == 1
     assert dialog.isVisible()
 
 
 def test_accept_uses_only_checked_candidates(qtbot, face):
     """MK-027"""
     dialog, table = open_candidates(qtbot, face)
-    for index in range(table.rowCount()):
-        table.item(index, 0).setCheckState(Qt.Checked if index == 0 else Qt.Unchecked)
+    for index in range(table.model().rowCount()):
+        table.model().setData(table.model().index(index, 0), Qt.Checked if index == 0 else Qt.Unchecked, Qt.CheckStateRole)
     button(dialog, "Accept checked").click()
     wait_for_result(qtbot, lambda: len(marker_circles(face)) == 1)
     circle, = marker_circles(face)
@@ -154,7 +154,7 @@ def test_accept_uses_only_checked_candidates(qtbot, face):
 def test_refit_invalidates_candidates(face, qtbot):
     """Accept refuses candidates from a refitted plane."""
     dialog, table = open_candidates(qtbot, face)
-    table.item(0, 0).setCheckState(Qt.Checked)
+    table.model().setData(table.model().index(0, 0), Qt.Checked, Qt.CheckStateRole)
     group = face.edits.active_plane()
     plane = group["fit"]["plane"]
     refitted = {**plane, "d": plane["d"] + 0.02}

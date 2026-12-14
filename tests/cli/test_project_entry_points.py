@@ -2,7 +2,7 @@
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QTreeWidget, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QTreeView, QWidget
 
 from cloudet.cli import main
 from cloudet.data.scans import ScanSet, save_scans
@@ -83,10 +83,10 @@ def test_welcome_keeps_missing_projects(windows, tmp_path):
     """Welcome keeps unavailable recent projects visible."""
     windows.recent.record(tmp_path / "disconnected")
     windows.start(None)
-    tree = windows.current.centralWidget().findChild(QTreeWidget)
+    tree = windows.current.centralWidget().findChild(QTreeView)
 
-    assert tree.topLevelItemCount() == 1
-    assert tree.topLevelItem(0).data(0, Qt.AccessibleDescriptionRole).endswith(" · folder not found")
+    assert tree.model().rowCount() == 1
+    assert tree.model().index(0, 0).data(Qt.AccessibleDescriptionRole).endswith(" · folder not found")
 
 
 def test_missing_names_keep_distinct_paths(windows, tmp_path):
@@ -94,9 +94,9 @@ def test_missing_names_keep_distinct_paths(windows, tmp_path):
     for location in ("east", "west"):
         windows.recent.record(tmp_path / location / "reports" / "survey")
     windows.start(None)
-    tree = windows.current.centralWidget().findChild(QTreeWidget)
+    tree = windows.current.centralWidget().findChild(QTreeView)
 
-    captions = [tree.topLevelItem(index).data(0, Qt.AccessibleDescriptionRole) for index in range(2)]
+    captions = [tree.model().index(index, 0).data(Qt.AccessibleDescriptionRole) for index in range(2)]
     assert captions == ["west/reports · folder not found", "east/reports · folder not found"]
 
 
@@ -108,8 +108,8 @@ def test_missing_recent_project_shows_path(windows, tmp_path, entry_point):
     windows.start(None)
     welcome = windows.current
     if entry_point == "welcome":
-        tree = welcome.centralWidget().findChild(QTreeWidget)
-        tree.itemDoubleClicked.emit(tree.topLevelItem(0), 0)
+        tree = welcome.centralWidget().findChild(QTreeView)
+        tree.doubleClicked.emit(tree.model().index(0, 0))
     else:
         actions = welcome.project_menu.actions()
         menu = next(action.menu() for action in actions if action.text() == "Open Recent")

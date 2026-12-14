@@ -5,10 +5,12 @@ Unsaved edits can be reverted. Saving checks that the project record did not cha
 
 from __future__ import annotations
 
+from dataclasses import replace
+from itertools import count
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -17,8 +19,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -29,6 +29,7 @@ from cloudet.data import photo_edits, photogrammetry
 from cloudet.data.reference_tables import import_table
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
+from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel, report_table
 from cloudet.register import reference_points
 
 __all__ = ["KINDS", "TableDialog"]
@@ -49,101 +50,88 @@ class _Grid:
 
     def __init__(self, keys, headers, on_change):
         self.keys = keys
-        self.table = t = QTableWidget(0, len(headers))
-        t.setHorizontalHeaderLabels(headers)
-        t.setSelectionBehavior(QAbstractItemView.SelectRows)
-        t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        t.horizontalHeader().setStretchLastSection(True)
-        t.itemChanged.connect(self._edited)
+        self._identities = count()
+        self.table = RecordTable(RecordTableModel(headers))
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.records.edited.connect(self._edited)
         self._on_change = on_change
-        self._extra: list[dict] = []  # per row: what is kept beside the text (the source, the point, …)
 
-    def _cell(self, i: int, j: int, k: str) -> str:
-        it = self.table.item(i, j)
-        if it is None:
-            return ""
-        if k == "use":
-            return "true" if it.checkState() == Qt.Checked else "false"
-        return it.text().strip()
+    def _draft_row(self, values):
+        extra = {key: value for key, value in values.items() if key not in self.keys}
+        extra.setdefault("source", "typed")
+        cells = []
+        for key in self.keys:
+            if key == "use":
+                use = str(values.get(key, "true")).strip().lower() not in ("false", "0", "no", "n", "f", "off")
+                cells.append(RecordCell(checked=use))
+            else:
+                cells.append(RecordCell(str(values.get(key, "")), editable=True))
+        cells.extend((_source_cell(extra["source"]), RecordCell()))
+        return RecordRow(next(self._identities), tuple(cells), extra)
+
+    def _draft_fields(self, record):
+        fields = {}
+        for key, cell in zip(self.keys, record.cells):
+            fields[key] = ("true" if cell.checked else "false") if key == "use" else str(cell.text).strip()
+        return {**fields, **record.payload}
 
     def rows(self) -> list[dict]:
-        out = []
-        for i in range(self.table.rowCount()):
-            r = {k: self._cell(i, j, k) for j, k in enumerate(self.keys)}
-            r.update(self._extra[i])
-            out.append(r)
-        return out
+        return [self._draft_fields(record) for record in self.table.records.current_records()]
 
     def set_rows(self, rows: list[dict]) -> None:
-        t = self.table
-        t.blockSignals(True)
-        t.setRowCount(0)
-        self._extra = []
-        n = len(self.keys)
-        for r in rows:
-            i = t.rowCount()
-            t.insertRow(i)
-            for j, k in enumerate(self.keys):
-                if k == "use":  # a check box
-                    it = QTableWidgetItem("")
-                    it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
-                    on = str(r.get(k, "true")).strip().lower() not in ("false", "0", "no", "n", "f", "off")
-                    it.setCheckState(Qt.Checked if on else Qt.Unchecked)
-                    t.setItem(i, j, it)
-                else:
-                    t.setItem(i, j, QTableWidgetItem(str(r.get(k, ""))))
-            extra = {k: v for k, v in r.items() if k not in self.keys}
-            extra.setdefault("source", "typed")
-            self._extra.append(extra)
-            src = QTableWidgetItem(extra["source"])
-            src.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            if extra["source"].startswith("typed"):
-                src.setForeground(QBrush(ORANGE))
-            t.setItem(i, n, src)
-            chk = QTableWidgetItem("")
-            chk.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            t.setItem(i, n + 1, chk)
-        t.blockSignals(False)
-        t.resizeColumnsToContents()
+        self.table.records.present_records(self._draft_row(values) for values in rows)
+        self.table.resizeColumnsToContents()
 
-    def _edited(self, item) -> None:
-        n = len(self.keys)
-        if item.column() >= n:
-            return
-        i = item.row()
-        if not self._extra[i]["source"].startswith("typed"):
-            self._extra[i]["source"] = f"typed (was {self._extra[i]['source']})"
-            src = self.table.item(i, n)
-            self.table.blockSignals(True)
-            src.setText(self._extra[i]["source"])
-            src.setForeground(QBrush(ORANGE))
-            self.table.blockSignals(False)
+    def append_values(self, rows, *, replace_names=()):
+        """Append input rows, replacing named photo points when requested."""
+        kept = [record for record in self.table.records.current_records()
+                if self._draft_fields(record).get("name") not in replace_names]
+        self.table.records.present_records((*kept, *(self._draft_row(values) for values in rows)))
+        self.table.resizeColumnsToContents()
+
+    def drop_selected_rows(self):
+        """Remove the selected draft rows without replacing the others."""
+        keys = {index.data(KEY_ROLE) for index in self.table.selectionModel().selectedRows()}
+        self.table.records.present_records(record for record in self.table.records.current_records() if record.key not in keys)
+
+    def _edited(self, identity, column, value, role):
+        records = self.table.records
+        record = records.adopt_draft_edit(identity, column, value, role)
+        extra = record.payload
+        if not extra["source"].startswith("typed"):
+            source = f"typed (was {extra['source']})"
+            cells = (*record.cells[:len(self.keys)], _source_cell(source), record.cells[-1])
+            records.update_record(replace(record, cells=cells, payload={**extra, "source": source}))
         self._on_change()
 
     def show_checks(self, checks) -> tuple[int, int, int]:
         """Each row's checks in its check column; returns (errors, notices, infos)."""
         by_row: dict[int, list] = {}
-        for c in checks:
-            by_row.setdefault(c.row, []).append(c)
-        n = len(self.keys)
-        self.table.blockSignals(True)
-        for i in range(self.table.rowCount()):
-            cs = by_row.get(i, [])
-            item = self.table.item(i, n + 1)
-            item.setText("; ".join(c.text for c in cs) if cs else "✓")
-            lv = {c.level for c in cs}
-            item.setForeground(QBrush(RED if "error" in lv else ORANGE if "notice" in lv else GREY))
-        self.table.blockSignals(False)
+        for check in checks:
+            by_row.setdefault(check.row, []).append(check)
+        for row, record in enumerate(self.table.records.current_records()):
+            findings = by_row.get(row, [])
+            levels = {check.level for check in findings}
+            colour = RED if "error" in levels else ORANGE if "notice" in levels else GREY
+            text = "; ".join(check.text for check in findings) if findings else "✓"
+            self.table.records.update_record(replace(record, cells=(*record.cells[:-1], RecordCell(text, colour=colour))))
         return (sum(c.level == "error" for c in checks), sum(c.level == "notice" for c in checks),
                 sum(c.level == "info" for c in checks))
 
     def select(self, match) -> bool:
-        for i, r in enumerate(self.rows()):
-            if match(r):
-                self.table.selectRow(i)
-                self.table.scrollToItem(self.table.item(i, 0))
+        for record in self.table.records.current_records():
+            if match(self._draft_fields(record)):
+                index = self.table.index_for_row(record.key)
+                self.table.selectRow(index.row())
+                self.table.scrollTo(index)
                 return True
         return False
+
+
+def _source_cell(source):
+    return RecordCell(source, colour=ORANGE if source.startswith("typed") else None)
 
 
 class TableDialog(QDialog):
@@ -168,9 +156,8 @@ class TableDialog(QDialog):
         note.setWordWrap(True)
         note.setObjectName("muted")
         wl.addWidget(note)
-        self.world_table = QTableWidget(0, len(WORLD_HEADERS))
-        self.world_table.setHorizontalHeaderLabels(WORLD_HEADERS)
-        self.world_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.world_table = report_table(WORLD_HEADERS)
+        self.world_table.verticalHeader().show()
         wl.addWidget(self.world_table, 1)
         self.tabs.addTab(world, "Cone world coordinates")
         self.tabs.addTab(self._page(self.cones, "cones", "each scan's own frame · mm · σ one per observation (empty: "
@@ -236,16 +223,13 @@ class TableDialog(QDialog):
         self.photo.set_rows(self.photo_loaded)
 
     def _fill_world(self) -> None:
-        rows = reference_points.world_rows(self.world)
-        self.world_table.setRowCount(len(rows))
-        for i, r in enumerate(rows):
-            use = QTableWidgetItem("")  # used (fixed / with σ / start only) or not (none: estimated); shown only
-            use.setFlags(Qt.ItemIsEnabled)  # shown only: not switched here
-            use.setCheckState(Qt.Unchecked if r["use"] == "none" else Qt.Checked)
-            use.setToolTip(f"world position used as {r['use']}")
-            self.world_table.setItem(i, 0, use)
-            for j, k in enumerate(("id", "x", "y", "z", "sx", "sy", "sz"), start=1):
-                self.world_table.setItem(i, j, QTableWidgetItem(str(r[k])))
+        rows = []
+        for record in reference_points.world_rows(self.world):
+            use = RecordCell(tooltip=f"world position used as {record['use']}", checked=record["use"] != "none",
+                             checkable=False, selectable=False)
+            coordinates = tuple(RecordCell(str(record[key])) for key in ("id", "x", "y", "z", "sx", "sy", "sz"))
+            rows.append(RecordRow(record["id"], (use, *coordinates)))
+        self.world_table.records.present_records(rows)
 
     def grid(self, kind: str) -> _Grid:
         return self.photo if kind == "photogrammetry" else self.cones
@@ -267,8 +251,8 @@ class TableDialog(QDialog):
         n_err = pe + ce
         self.save_btn.setText(f"Save ({n_err} to fix)" if n_err else "Save")
         dflt = self.state.default_sigma_mm
-        self.summary.setText(f"photogrammetry: {self.photo.table.rowCount()} rows · {pe} error(s) · {pn} notice(s)   "
-                             f"probe values: {self.cones.table.rowCount()} rows · {ce} error(s) · {cn} notice(s)"
+        self.summary.setText(f"photogrammetry: {self.photo.table.model().rowCount()} rows · {pe} error(s) · {pn} notice(s)   "
+                             f"probe values: {self.cones.table.model().rowCount()} rows · {ce} error(s) · {cn} notice(s)"
                              + (f" · {ci} take the file's σ {dflt:g} mm" if ci and dflt is not None else ""))
 
     # ------------------------------------------------------------------ actions
@@ -280,13 +264,12 @@ class TableDialog(QDialog):
             empty.update(use="true", **{"class": "cone"})
         else:
             empty.update(use="true")
-        g.set_rows(g.rows() + [{**empty, "source": "typed"}])
+        g.append_values([{**empty, "source": "typed"}])
         self.recheck()
 
     def delete_rows(self, kind: str) -> None:
         g = self.grid(kind)
-        drop = {ix.row() for ix in g.table.selectionModel().selectedRows()}
-        g.set_rows([r for i, r in enumerate(g.rows()) if i not in drop])
+        g.drop_selected_rows()
         self.recheck()
 
     def add_text(self, kind: str, text: str, *, source: str) -> str:
@@ -295,8 +278,7 @@ class TableDialog(QDialog):
             pts = photo_edits.read_points_text(text, units=self.inputs.params().photogrammetry_units)
             new = photo_edits.point_rows(photogrammetry.PhotoSet(pts), source=source)
             names = {r["name"] for r in new}
-            kept = [r for r in self.photo.rows() if r["name"] not in names]
-            self.photo.set_rows(kept + new)
+            self.photo.append_values(new, replace_names=names)
             self.recheck()
             return f"{len(new)} point(s) from {source} (the same names replaced; checked below)"
         if not text.strip():
@@ -305,7 +287,7 @@ class TableDialog(QDialog):
         for r in rows:
             r["source"] = r["source"].replace("file", source, 1)
         if per_scan:
-            self.cones.set_rows(self.cones.rows() + rows)
+            self.cones.append_values(rows)
             self.recheck()
             return f"{len(rows)} probe value(s) added (checked below)"
         w, checks = import_table(text, source=source)

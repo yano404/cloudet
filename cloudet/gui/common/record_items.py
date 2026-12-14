@@ -1,7 +1,7 @@
 """Expose identified project records in Qt's standard trees and tables."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QBrush, QStandardItem, QStandardItemModel
@@ -134,6 +134,20 @@ class RecordTableModel(_RecordEdits, QAbstractTableModel):
     def presenting(self):
         """Whether Qt is applying a published set of records."""
         return self._presenting
+
+    def current_records(self):
+        """Return the records in their original order, independent of the view."""
+        return tuple(self._rows)
+
+    def adopt_draft_edit(self, key, column, value, role):
+        """Apply an edit to a dialog's unsaved row."""
+        record = self._rows[self._positions[key]]
+        cell = record.cells[column]
+        cell = (replace(cell, checked=value in (Qt.Checked, Qt.Checked.value)) if role == Qt.CheckStateRole
+                else replace(cell, text=str(value)))
+        amended = replace(record, cells=(*record.cells[:column], cell, *record.cells[column + 1:]))
+        self.update_record(amended)
+        return amended
 
     def index_for_record(self, key, column=0):
         """Find the source index of a record after sorting or editing."""
