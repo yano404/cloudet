@@ -257,7 +257,7 @@ class InspectionView:
             self.page.browser.choose_face(item.identity)
         if item.kind is SceneItemKind.INSPECTION_PART:
             self.choose_part(item.identity)
-        commands = self.commands(include_part=item.kind is SceneItemKind.INSPECTION_PART)
+        commands = self.panel.menu_commands(include_part=item.kind is SceneItemKind.INSPECTION_PART)
         if commands:
             action_menu(self.window.view3d.plotter, position, commands)
 

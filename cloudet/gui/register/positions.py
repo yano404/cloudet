@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QSizePolicy, QTreeView, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QLabel, QSizePolicy, QTreeView, QVBoxLayout, QWidget
 
 from cloudet.gui.project_selection import OverlapKey, POSITION_TYPES
+from cloudet.gui.common.commands import CommandButton, command
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.gui.register.observation_rows import sticker_pairs
@@ -67,21 +68,18 @@ class Positions:
         t.selectionModel().currentChanged.connect(self._selection_changed)
         lay.addWidget(t, 1)
         self.tree = t
-        self.compute_btn = QPushButton("Compute overlaps")
-        self.compute_btn.setToolTip("ICP between every overlapping pair of enabled scans (pairs computed before and "
-                                    "unchanged are reused); the overlaps left out stay out")
-        self.compute_btn.clicked.connect(lambda: self.window.guard(self.compute))
+        self.compute_overlaps = command(window, "Compute overlaps", partial(window.guard, self.compute),
+                                        tip="ICP between every overlapping pair of enabled scans (pairs computed before and "
+                                            "unchanged are reused); the overlaps left out stay out")
+        self.compute_btn = CommandButton(self.compute_overlaps)
         lay.addWidget(self.compute_btn)
-        self.position_buttons = []
-        for text, action in (("New position…", self.edits.new_position),
-                             ("Move to position…", self.edits.move_selected)):
-            button = QPushButton(text)
-            button.clicked.connect(lambda _=False, fn=action: self.window.guard(fn))
+        self.add_position = command(window, "New position…", partial(window.guard, self.edits.new_position))
+        self.move_position = command(window, "Move to position…", partial(window.guard, self.edits.move_selected))
+        self.move_position.setEnabled(False)
+        self.move_button = CommandButton(self.move_position)
+        self.position_buttons = (CommandButton(self.add_position), self.move_button)
+        for button in self.position_buttons:
             button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
-            self.position_buttons.append(button)
-            if action == self.edits.move_selected:
-                self.move_button = button
-                button.setEnabled(False)
         lay.addLayout(ActionRow(self.position_buttons, equal=True))
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
@@ -122,8 +120,7 @@ class Positions:
     def refresh(self) -> None:
         """Read saved positions and overlaps and restore the selection."""
         self.sync_compute_button()
-        for button in self.position_buttons:
-            button.setEnabled(not self.window.files.read_only)
+        self.add_position.setEnabled(not self.window.files.read_only)
 
         view = self.window.project_state.view
         root, scans = view.root, view.scans
@@ -243,7 +240,7 @@ class Positions:
     def _show_position_choice(self, index):
         data = index.siblingAtColumn(0).data(Qt.UserRole)
         kind = data[0] if data else None
-        self.move_button.setEnabled(not self.window.files.read_only and kind in ("scan", "cone file"))
+        self.move_position.setEnabled(not self.window.files.read_only and kind in ("scan", "cone file"))
         if kind not in ("position", "cone file", "cone", "stickers", "sticker"):
             self.window.register_panes.register_right.setCurrentWidget(self.window.register_panes.summary.widget)
             self.window.register_panes.table.set_position(None)
@@ -308,7 +305,7 @@ class Positions:
         self.window.files.refresh_from_disk(precheck=False)  # the settings as they are now
         root, params = Path(self.window.project_state.view.root), self.window.project_state.view.settings.registration
 
-        self.compute_btn.setEnabled(False)
+        self.compute_overlaps.setEnabled(False)
         state = self.window.project_state
         queue = self.window.job_queue
         inputs = state.request(JobName.COMPUTE_OVERLAPS)
@@ -329,7 +326,7 @@ class Positions:
     def sync_compute_button(self):
         """Allow a new overlap calculation after any completion."""
         if self.window.workspace == "register":
-            self.compute_btn.setEnabled(not self.window.files.read_only and self.worker is None)
+            self.compute_overlaps.setEnabled(not self.window.files.read_only and self.worker is None)
 
     @property
     def worker(self):

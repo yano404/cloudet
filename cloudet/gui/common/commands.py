@@ -7,7 +7,10 @@ from PySide6.QtWidgets import QPushButton
 def command(parent, title, run, *, tip="", shortcuts=()):
     """Create an action with one invocation path and optional platform keys."""
     action = QAction(title, parent)
-    action.triggered.connect(lambda: run())
+    if run is None:
+        action.setEnabled(False)
+    else:
+        action.triggered.connect(lambda: run())
     if shortcuts:
         action.setShortcuts(shortcuts)
     action.setToolTip(tip)

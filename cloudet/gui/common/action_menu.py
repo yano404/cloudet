@@ -1,6 +1,9 @@
 """Present context commands beside the indicated geometry."""
 
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu
+
+from .commands import command
 
 
 def action_menu(parent, position, commands):
@@ -9,14 +12,13 @@ def action_menu(parent, position, commands):
         return None
     menu = QMenu(parent)
     menu.setToolTipsVisible(True)
-    for name, command, *details in commands:
-        action = menu.addAction(name)
-        if details:
-            action.setToolTip(details[0])
-        if command is None:
-            action.setEnabled(False)
+    for entry in commands:
+        if isinstance(entry, QAction):
+            menu.addAction(entry)
         else:
-            action.triggered.connect(lambda _checked=False, invoke=command: invoke())
+            title, run, *details = entry
+            action = command(menu, title, run, tip=details[0] if details else "")
+            menu.addAction(action)
     menu.aboutToHide.connect(menu.deleteLater)
     menu.popup(position)
     return menu

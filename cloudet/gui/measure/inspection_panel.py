@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 from cloudet.gui.common.action_menu import action_menu
+from cloudet.gui.common.commands import CommandButton, command
 from cloudet.gui.common.widgets import muted_label
 from cloudet.gui.measure.finding_text import scan_difference
 from cloudet.measure.inspection import IssueKind
@@ -36,10 +37,13 @@ class InspectionPanel(QWidget):
         layout.addWidget(face_card)
         layout.addWidget(self.details)
         actions = QHBoxLayout()
+        self.finding_actions = {}
         self.buttons = {}
+        self._available = {}
         for name in ("Looks right", "Open in Register"):
-            button = QPushButton(name)
-            button.clicked.connect(lambda _checked=False, command=name: self._run(command))
+            action = command(self, name, lambda name=name: self._invoke_finding(name))
+            self.finding_actions[name] = action
+            button = CommandButton(action)
             actions.addWidget(button)
             self.buttons[name] = button
         actions.addStretch()
@@ -62,7 +66,7 @@ class InspectionPanel(QWidget):
         issue = self.issue(item)
         if issue is not None:
             self.issues.setCurrentItem(item)
-            action_menu(self.issues, self.issues.viewport().mapToGlobal(position), self.commands())
+            action_menu(self.issues, self.issues.viewport().mapToGlobal(position), self.menu_commands())
 
     @staticmethod
     def issue(item):
@@ -110,19 +114,32 @@ class InspectionPanel(QWidget):
         if matching is not None:
             self.issues.scrollToItem(matching)
 
-    def _run(self, name):
-        command = next((entry[1] for entry in self.commands() if entry[0] == name), None)
-        if command is not None:
-            command()
+    def _invoke_finding(self, name):
+        run = self._available.get(name)
+        if run is not None:
+            run()
+
+    def menu_commands(self, *, include_part=True):
+        """Use the finding's existing actions when it is opened from a context menu."""
+        entries = self._update_finding_actions(include_part=include_part)
+        return tuple(self.finding_actions.get(entry[0], entry) for entry in entries)
+
+    def _update_finding_actions(self, *, include_part=True):
+        entries = self.commands(include_part=include_part)
+        self._available = {entry[0]: entry[1] for entry in entries}
+        tips = {entry[0]: entry[2] for entry in entries if len(entry) > 2}
+        for name, action in self.finding_actions.items():
+            action.setEnabled(name in self._available)
+            action.setToolTip(tips.get(name, ""))
+        return entries
 
     def show_details(self, text, *, selected=False, done=False, failed=False):
         """Show measurements and the commands that apply to the current finding."""
         self.details.setText(text)
         self.details.setVisible(bool(text))
-        names = {entry[0] for entry in self.commands()}
-        for name, button in self.buttons.items():
+        self._update_finding_actions()
+        for button in self.buttons.values():
             button.setVisible(selected)
-            button.setEnabled(name in names)
         self.build.setVisible(done)
         self.retry.setVisible(failed)
 

@@ -11,10 +11,12 @@ import numpy as np
 from PySide6.QtCore import QEvent, QItemSelectionModel, QModelIndex, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QContextMenuEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QMenu, QSizePolicy,
+    QAbstractItemView, QGraphicsEllipseItem, QHeaderView, QSizePolicy,
 )
 import pyqtgraph as pg
 
+from cloudet.gui.common.action_menu import action_menu
+from cloudet.gui.common.commands import command
 from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.common.item_selection import select_rows
 from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel
@@ -122,6 +124,7 @@ class PlaneMarkers(RecordTable):
         self.selectionModel().selectionChanged.connect(self._select_row)
         records.edited.connect(self._rename_current)
         self._delete_requested.connect(self._delete_selected, Qt.QueuedConnection)
+        self.delete_marker = command(self, "Delete marker", lambda: self._delete_requested.emit(self.face))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self._resize_to_rows()
@@ -348,7 +351,7 @@ class PlaneMarkers(RecordTable):
         if event.key() in _DELETE_KEYS and self.state() != QAbstractItemView.EditingState:
             event.accept()
             if not event.isAutoRepeat():
-                self._delete_selected()
+                self.delete_marker.trigger()
             return
         super().keyPressEvent(event)
 
@@ -361,12 +364,8 @@ class PlaneMarkers(RecordTable):
             return super().contextMenuEvent(event)
         if not self.selectionModel().isRowSelected(target.row()):
             self.selectRow(target.row())
-        menu = QMenu(self.page.window())
-        delete = menu.addAction("Delete marker")
-        face = self.face
-        delete.triggered.connect(lambda: self._delete_requested.emit(face))
-        menu.aboutToHide.connect(menu.deleteLater)
-        menu.popup(event.globalPos())
+        menu = action_menu(self, event.globalPos(), (self.delete_marker,))
+        self.selectionModel().selectionChanged.connect(menu.close)
         event.accept()
 
     def _delete_selected(self, expected_face=None):

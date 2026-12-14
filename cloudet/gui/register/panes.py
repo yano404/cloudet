@@ -1,13 +1,14 @@
 """Install and switch the Register workspace's panes."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (
     QCheckBox, QHBoxLayout, QLabel, QPushButton,
     QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.project_selection import OverlapKey, ScanKey
+from cloudet.gui.common.commands import CommandButton
 from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
 from cloudet.gui.common.docks import Pane, PaneLayout
 from cloudet.gui.register.overlap_connections import PRECHECK_STALE
@@ -240,6 +241,8 @@ class RegisterPanes:
         """Refresh controls only for the active Register workspace."""
         if self.window.workspace == "register":
             self.summary.sync_buttons()
+            if self.tabs.currentWidget() is self.solutions_tab.page:
+                self.solutions_tab.refresh_compare_command()
 
     def _build_browser_card(self, layout):
         self.card = QLabel("")
@@ -304,6 +307,8 @@ class RegisterPanes:
         while self.card_buttons.count():
             w = self.card_buttons.takeAt(0).widget()
             if w is not None:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
         self.card_button = {}
         self.card_check = None
@@ -316,12 +321,16 @@ class RegisterPanes:
             cb.toggled.connect(lambda on, f=check[1]: self.window.guard(lambda: f(on)))
             self.card_buttons.addWidget(cb)
             self.card_check = cb
-        for label, fn, tip in buttons:
-            b = QPushButton(label)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, f=fn: self.window.guard(f))
-            self.card_buttons.addWidget(b)
-            self.card_button[label] = b
+        for entry in buttons:
+            if isinstance(entry, QAction):
+                button = CommandButton(entry)
+            else:
+                label, run, tip = entry
+                button = QPushButton(label)
+                button.setToolTip(tip)
+                button.clicked.connect(lambda _=False, invoke=run: self.window.guard(invoke))
+            self.card_buttons.addWidget(button)
+            self.card_button[button.text()] = button
 
     def _present_card_rows(self, content):
         table = self.card_table

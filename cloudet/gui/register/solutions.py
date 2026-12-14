@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.gui.common.commands import command
 from cloudet.gui.common.appearance import CAUTION_COLOUR, PROBLEM_COLOUR
 from cloudet.data.files import project_writer
 from cloudet.data.registration_files import ACTIVE_SOLUTION
@@ -89,6 +90,8 @@ class _SolutionName(QStyledItemDelegate):
 class SolutionsTab:
     def __init__(self, window):
         self.window = window
+        self.compare_selected = command(window, "Compare the two", partial(window.guard, window.registration.compare),
+                                        tip="What differs, how far each scan moved, whether what one leaves out agrees with it")
         self.page = QWidget()
         lay = QVBoxLayout(self.page)
         lay.setContentsMargins(0, 4, 0, 0)
@@ -320,12 +323,15 @@ class SolutionsTab:
                      "To use the current inputs, run Pre-check, then Adjust. This makes a new solution and keeps this one.")
         elif sol is None or sol.extra.get("inputs_unknown"):
             text += "<br>Inputs not recorded (made before inputs were recorded)."
-        buttons = []
-        if window.registration.can_compare() and not window.registration.busy():
-            buttons.append(("Compare with in use" if len(self.chosen()) < 2 else "Compare the two",
-                            lambda: window.registration.compare(), "What differs, how far each scan moved, whether what one leaves "
-                                                   "out agrees with it"))
-        window.register_panes.set_card(text, buttons)
+        self.refresh_compare_command()
+        actions = (self.compare_selected,) if self.compare_selected.isEnabled() else ()
+        window.register_panes.set_card(text, actions)
+
+    def refresh_compare_command(self):
+        """Update the comparison offered for the selected, saved solutions."""
+        registration = self.window.registration
+        self.compare_selected.setEnabled(registration.can_compare() and not registration.busy())
+        self.compare_selected.setText("Compare with in use" if len(self.chosen()) < 2 else "Compare the two")
 
     def _position_staleness(self, doc, stale, changed):
         if not self.window.project_state.view.scans.matches_position_bindings(doc.get("device_positions")) and "scans" not in changed:
