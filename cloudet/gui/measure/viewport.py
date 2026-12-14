@@ -68,7 +68,7 @@ class MeasureViewport:
         label = "scans shown: all" if visible and len(placed) == len(visible) else f"scans shown: {len(visible)}"
         fit = CameraFit.SCENE if self.placed.content is None else CameraFit.KEEP
         prefix = "scan's own axes · " if fixed else "registered · "
-        transforms = None
+        transforms = poses if self.page.timeline.preview is not None else None
         if self.coordinates.frame is not None:
             prefix = "display axes · "
             transforms = self.coordinates.frame.place_transforms(poses)
@@ -135,6 +135,8 @@ class MeasureViewport:
     def survey_poses(self):
         """Return placements used by measurement, including a lone unadjusted scan."""
         view = self.window.project_state.view
+        if self.page.timeline.preview is not None:
+            return self.page.timeline.preview.transforms
         if view.transforms:
             return view.transforms
         fixed = lone_scan(view.root, view.scans)

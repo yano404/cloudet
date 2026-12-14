@@ -20,15 +20,13 @@ def build_face_edit(operation, destination):
     source, alias = binding
     values = deepcopy(operation.values)
     faces = values["sections"].setdefault("faces", {"add": {}, "edit": {}, "remove": []})
-    if alias in faces["add"]:
-        faces["add"][alias] = {"face_id": destination}
-    else:
-        replacement = f"face:{destination}:{operation.identity}"
-        faces["add"][replacement] = {"face_id": destination}
-        for step in _changed_geometry(values):
-            for field in RECIPE_OPERAND_KEYS.keys() & step.keys():
-                if step[field] == alias:
-                    step[field] = replacement
+    faces["add"].pop(alias, None)
+    replacement = f"face:{destination}:{operation.identity}"
+    faces["add"][replacement] = {"face_id": destination}
+    for step in _changed_geometry(values):
+        for field in RECIPE_OPERAND_KEYS.keys() & step.keys():
+            if step[field] == alias:
+                step[field] = replacement
     return {"targets": [destination if target == source else target for target in operation.targets], "values": values}
 
 

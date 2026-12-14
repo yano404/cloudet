@@ -2,6 +2,7 @@
 
 import pytest
 
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
@@ -11,8 +12,11 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, undo_measure_action
 from cloudet.measure.timeline_retarget import build_face_edit
+from cloudet.measure.survey_workflow import run_survey
+from cloudet.register.solution_commands import use_in_measure
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_measure_assembly import _save_offset, fitted
+from tests.measure.test_measure_history import opposing_project
 
 
 @pytest.fixture
@@ -81,3 +85,37 @@ def test_can_rebind_an_unavailable_face(fitted):
     updated = change_measure_action(root, history.history_version, rows[0].operation.identity, EDIT_OPERATION, replacement)
 
     assert "Clearance" in updated.record.body["assembly"]["planes"]
+    assert all(not name.startswith("face:left") for name in updated.record.body["assembly"]["planes"])
+
+
+@pytest.fixture
+def switched_project(opposing_project):
+    root = opposing_project
+    run_survey(root)
+    recorded = load_active_survey(root)
+    right = next(choice for choice in available_geometry(recorded, {}) if choice.identity == "right")
+    _save_offset(root, recorded, right, "Clearance")
+    before = load_active_survey(root)
+    use_in_measure(root, "s0002")
+    run_survey(root)
+    return root, before
+
+
+def test_history_keeps_its_adjustment(switched_project):
+    root, recorded = switched_project
+    history, rows = measure_timeline(root)
+
+    past = preview_measure_action(root, history.history_version, rows[-1].operation.identity)
+
+    assert past.record.solution.identity == recorded.solution.identity == "first"
+    assert past.record.body["assembly"]["planes"] == recorded.body["assembly"]["planes"]
+
+
+def test_rejects_a_changed_point_file(switched_project):
+    root, _ = switched_project
+    file = root / "right.ply"
+    write_ply_xyz(file, read_ply_xyz(file) + [0.5, 0.0, 0.0])
+    history, rows = measure_timeline(root)
+
+    with pytest.raises(ValueError, match="scan point files changed"):
+        preview_measure_action(root, history.history_version, rows[-1].operation.identity)

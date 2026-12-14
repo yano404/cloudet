@@ -177,7 +177,7 @@ def _changed_inputs(project, inputs):
         return ("input versions were not recorded",)
     root = Path(project).resolve()
     changed = {Path(path).name for path in measurement_version_changes(root, inputs)}
-    if cloud_change := _changed_survey_clouds(root, inputs):
+    if cloud_change := survey_cloud_change(root, inputs):
         changed.add(cloud_change)
     for version in inputs:
         if "recipe_selection" in version:
@@ -191,10 +191,11 @@ def _changed_inputs(project, inputs):
     return tuple(sorted(changed))
 
 
-def _changed_survey_clouds(root, inputs):
+def survey_cloud_change(root, inputs):
+    """Explain when the point files used by a saved survey can no longer be read as recorded."""
     saved = next((entry for entry in inputs if "scan_input_version" in entry), None)
     if saved is None:
-        acquired = any(Path(entry["path"]).name == "face_acquisition.json" and entry.get("present", True)
+        acquired = any(Path(entry.get("path", "")).name == "face_acquisition.json" and entry.get("present", True)
                        for entry in inputs)
         return "source cloud versions were not recorded" if acquired else None
     identities = saved.get("placed_scans")

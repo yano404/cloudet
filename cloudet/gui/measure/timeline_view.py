@@ -6,7 +6,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtGui import QBrush, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableView, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableView, QVBoxLayout, QWidget
+
+from cloudet.data.solution_catalogue import solution_label, solution_names
 
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -45,12 +47,20 @@ class TimelineView(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.verticalHeader().hide()
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.selectionModel().currentRowChanged.connect(self._choose_row)
+        self.table.clicked.connect(self._revisit_latest)
         self.table.customContextMenuRequested.connect(self._open_row_menu)
         grid = QVBoxLayout(self)
-        grid.addWidget(QLabel("Operations in order · select one to see the state after it"))
+        heading = QHBoxLayout()
+        heading.addWidget(QLabel("Operations in order · select one to see the state after it"), 1)
+        self.current = QPushButton("Current state")
+        self.current.setEnabled(False)
+        self.current.clicked.connect(self._return_to_current)
+        heading.addWidget(self.current)
+        grid.addLayout(heading)
         grid.addWidget(self.table)
         self.reads = self.window.job_queue.latest(
             "Measure history", _preview_work, self._present_preview,
@@ -71,7 +81,8 @@ class TimelineView(QWidget):
         current = self.table.currentIndex().row()
         selected = self.rows[current].operation.identity if 0 <= current < len(self.rows) else None
         try:
-            history, rows = measure_timeline(root, objects=self.page.objects)
+            view = self.window.project_state.view
+            history, rows = measure_timeline(root, objects=view.catalogue.objects, adjustment=view.adjustment_id)
         except (OSError, ValueError) as error:
             self.window.status(f"Could not read Timeline: {error}", workspace="measure")
             return
@@ -91,24 +102,39 @@ class TimelineView(QWidget):
     def show_current_state(self, *, reload=True):
         """Leave the historical view and return to the live catalogue."""
         self.reads.cancel(stop_running=True)
+        self.current.setEnabled(False)
         if self.preview is not None:
+            view = self.window.project_state.view
+            changed_placement = self.preview.adjustment != view.adjustment_id
             self.preview = None
             self.page.browser.model.show_catalogue_projection(None)
             self.page.catalogue.show_timeline_projection(None)
             if reload:
                 self.page.catalogue.refresh()
                 self.page.show_stage_panes(force=True)
+            if changed_placement:
+                self.page.viewport.show_scans(view)
+
+    def _return_to_current(self):
+        self.show_current_state()
+        self.table.setCurrentIndex(self.model.index(-1, 0))
 
     def _choose_row(self, index, _previous):
         if index.isValid():
             self.window.guard(partial(self._read_row, index.row()), workspace="measure")
 
+    def _revisit_latest(self, index):
+        if self.rows and index.row() == len(self.rows) - 1 and not self.historical:
+            if self.rows[-1].adjustment != self.window.project_state.view.adjustment_id:
+                self._choose_row(index, None)
+
     def _read_row(self, number):
-        if number == len(self.rows) - 1:
+        row = self.rows[number]
+        if number == len(self.rows) - 1 and row.adjustment == self.window.project_state.view.adjustment_id:
             self.show_current_state()
             return
-        row = self.rows[number]
         root = self.window.project_state.view.root
+        self.current.setEnabled(True)
         request = _TimelineRequest(root, self.history.history_version, row.operation.identity, row.number)
         self.window.status_now(f"Reading state after operation {row.number} …", workspace="measure")
         self.reads.request(request)
@@ -123,14 +149,23 @@ class TimelineView(QWidget):
             return
         if result.result is None:
             return
+        view = self.window.project_state.view
+        previous = self.preview.adjustment if self.preview is not None else view.adjustment_id
         self.preview = result.result
         self.page.faces.cancel_pending_reads()
         self.page.browser.model.show_catalogue_projection(self.preview.objects)
         self.page.catalogue.show_timeline_projection(self.preview.objects)
         self.page.faces.show_record(self.preview.record)
         self.page.show_stage_panes(force=True)
-        self.page.viewport.refresh_scene()
-        self.window.status(f"State after {request.number} of {self.rows[-1].number}", workspace="measure")
+        if previous == self.preview.adjustment:
+            self.page.viewport.refresh_scene()
+        else:
+            self.page.viewport.show_scans(view)
+        message = f"State after {request.number} of {self.rows[-1].number}"
+        solution = self.preview.record.solution if self.preview.record is not None else None
+        if solution is not None and solution.identity != self.window.project_state.view.adjustment_id:
+            message += f" · Solution {solution_label(solution.suffix, solution_names(request.root))}"
+        self.window.status(message, workspace="measure")
 
     def _open_row_menu(self, point):
         index = self.table.indexAt(point)

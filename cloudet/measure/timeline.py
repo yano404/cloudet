@@ -9,7 +9,7 @@ from cloudet.data.operations.catalogue_operations import catalogue_seed_document
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.data.pose_files import active_adjustment_id
+from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue
 from cloudet.measure.find_recording import find_result_key
@@ -18,6 +18,8 @@ from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.recipe_operations import is_build_edit, replay_recipe, unavailable_recipe_edits
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import build_survey
+from cloudet.measure.survey_solution import resolve_survey_solution
+from cloudet.measure.timeline_placements import require_timeline_clouds, timeline_adjustments
 
 
 _FIND_ACTION = "measure.find"
@@ -35,6 +37,7 @@ class TimelineRow:
 
     operation: Operation
     number: int
+    adjustment: str | None
     label: str
     target: str
     result: str
@@ -48,6 +51,8 @@ class TimelineState:
 
     objects: Objects
     record: RecordedSurvey | None
+    transforms: dict
+    adjustment: str | None
 
 
 def is_measure_action(operation):
@@ -62,7 +67,7 @@ def is_find_action(operation):
     return operation.kind == _FIND_ACTION
 
 
-def measure_timeline(root, *, objects=None):
+def measure_timeline(root, *, objects=None, adjustment=None):
     """Read the timeline and the outcomes of replaying its surviving actions."""
     with project_reader(root):
         history = read_operation_history(root) or OperationHistory()
@@ -73,7 +78,9 @@ def measure_timeline(root, *, objects=None):
         outcomes = {item.identity: item for item in (*catalogue.outcomes, *recipe.outcomes)}
         deleted = deleted_actions(history)
         actions = [operation for operation in effective_actions(history).values() if is_measure_action(operation)]
-        return history, tuple(_timeline_row(operation, number, objects, outcomes.get(operation.identity))
+        active = adjustment if adjustment is not None else active_adjustment_id(root, load_registration(root))
+        placements = timeline_adjustments(history, active)
+        return history, tuple(_timeline_row(operation, number, placements[operation.identity], objects, outcomes.get(operation.identity))
                               for number, operation in enumerate(actions, 1) if operation.identity not in deleted)
 
 
@@ -86,11 +93,19 @@ def preview_measure_action(root, history_version, operation_id, *, cancelled=Non
         prefix = history.timeline_prefix(operation_id)
         catalogue = replay_catalogue_operations(prefix)
         objects = _catalogue_at(root, catalogue.state, history)
-        identity = active_adjustment_id(root, load_registration(root))
-        if identity is None or not objects.faces():
-            return TimelineState(objects, None)
+        active = active_adjustment_id(root, load_registration(root))
+        identity = timeline_adjustments(history, active).get(operation_id)
+        if identity is None:
+            return TimelineState(objects, None, {}, None)
+        solution = resolve_survey_solution(root, identity)
+        if solution.suffix is None:
+            raise ValueError(f"The adjustment for this operation is no longer saved ({identity}).")
+        require_timeline_clouds(root, prefix, identity)
+        poses = read_project_pose_snapshot(root, solution.suffix).pose.transforms
+        if not objects.faces():
+            return TimelineState(objects, None, poses, identity)
         by_face = FitCatalogue(objects, timeline_find_key(prefix, identity))
-        measured = measure_survey(root, catalogue=by_face, cancelled=cancelled)
+        measured = measure_survey(root, solution=solution, catalogue=by_face, cancelled=cancelled)
         if measured is None:
             return None
         available = {face.id for _, face in objects.faces()}
@@ -99,7 +114,7 @@ def preview_measure_action(root, history_version, operation_id, *, cancelled=Non
         values = survey_record_values(measured, compare_survey(measured), assembly)
         notices = list(unavailable_recipe_edits(prefix, recipe))
         values["assembly"]["warnings"] = [*values["assembly"]["warnings"], *notices]
-        return TimelineState(objects, RecordedSurvey(measured.solution, values, ()))
+        return TimelineState(objects, RecordedSurvey(measured.solution, values, ()), poses, identity)
 
 
 def _catalogue_at(root, document, history):
@@ -123,11 +138,11 @@ def timeline_find_key(history, adjustment):
     return None if seed is None else seed.values["acquisitions"].get(adjustment)
 
 
-def _timeline_row(operation, number, objects, outcome):
+def _timeline_row(operation, number, adjustment, objects, outcome):
     label, target, result = _row_words(operation, objects)
     status = (OperationStatus.SUPPRESSED if operation.suppressed else
               OperationStatus.APPLIED if outcome is None else outcome.status)
-    return TimelineRow(operation, number, label, target, result, status, None if outcome is None else outcome.reason)
+    return TimelineRow(operation, number, adjustment, label, target, result, status, None if outcome is None else outcome.reason)
 
 
 def _row_words(operation, objects):

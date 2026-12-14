@@ -14,7 +14,9 @@ from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.osfiles import glob_files
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import photogrammetry_path
+from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.references import references_path
+from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import scans_path
 from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
 
@@ -33,6 +35,7 @@ def initialize_project_history(root, *, dry_run=False):
         "catalogue": object_catalogue_payload(catalogue or Objects()), "catalogue_saved": objects_path(root).is_file(),
         "recipe": load_payload(recipe, RECIPE) if recipe.is_file() else {"units": "mm", "faces": {}, "construct": [], "measures": []},
         "acquisitions": _saved_find_results(root),
+        "adjustment": active_adjustment_id(root, load_registration(root)),
         "register": _register_baseline(root),
         "input_versions": input_versions(root, index_only=True, photo_objects=True),
     }

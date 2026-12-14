@@ -193,7 +193,9 @@ def prepare_recipe_edit(previous, proposed, history, available_faces):
         before = replay_recipe(history, available_faces).state
     delta = _recipe_delta(before, proposed)
     targets = _edit_face_targets(proposed, delta)
-    operation = record_operation(_EDIT, targets=targets, values=delta)
+    operation = record_operation(_EDIT, targets=targets, values={
+        **delta, "adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs),
+    })
     operations = (*operations, operation)
     result = replay_recipe(OperationHistory((*prefix, *operations)), available_faces)
     if result.outcomes[-1].reason is not None:

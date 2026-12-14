@@ -59,12 +59,14 @@ def catalogue_seed_document(history):
     return None
 
 
-def _catalogue_operation(kind, before, after, *, settings=None, workspace=None):
+def _catalogue_operation(kind, before, after, *, settings=None, workspace=None, adjustment=None):
     changes = catalogue_changes(before, after)
     if settings is not None:
         changes["settings"] = settings
     if workspace is not None:
         changes["workspace"] = workspace
+    if adjustment is not None:
+        changes["adjustment"] = adjustment
     targets, names = [], []
     for section, singular in (("objects", "object"), ("faces", "face")):
         rows = changes[section]
@@ -80,7 +82,7 @@ def _catalogue_operation(kind, before, after, *, settings=None, workspace=None):
     return record_operation(kind, targets=targets, values=changes, creates=names)
 
 
-def prepare_catalogue_operation(history, before, after, action):
+def prepare_catalogue_operation(history, before, after, action, *, adjustment=None):
     """Capture the operator's change and derive its saveable catalogue."""
     previous = () if history is None else history.operations
     carried = replay_catalogue_operations(OperationHistory(previous))
@@ -93,7 +95,8 @@ def prepare_catalogue_operation(history, before, after, action):
     label = action.name if isinstance(action, CatalogueAction) else action
     settings = action.settings if isinstance(action, CatalogueAction) else None
     workspace = action.workspace if isinstance(action, CatalogueAction) else None
-    operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, settings=settings, workspace=workspace)
+    operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, settings=settings, workspace=workspace,
+                                     adjustment=adjustment)
     operations = (*operations, operation)
     replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)))
     if json_digest(replayed.state) != json_digest(after):

@@ -25,8 +25,10 @@ from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHis
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
 from cloudet.data.osfiles import glob_files
+from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import previous_record_path, read_record
+from cloudet.data.registration_files import load_registration
 
 _PICK_FILE = re.compile(r"^[0-9a-f]{64}\.npy$")
 ANY_OBJECTS_VERSION = object()  # Edits that load their inputs afresh have no prior listing to check.
@@ -100,7 +102,11 @@ def _record_objects(root, path, document, regions, action, history):
     previous = _catalogue_payload(root, path) or object_catalogue_payload(Objects())
     if json_digest(previous) == json_digest(document) and path.is_file():
         return ()
-    projected, operations = prepare_catalogue_operation(history, previous, document, action)
+    try:
+        adjustment = active_adjustment_id(root, load_registration(root))
+    except (OSError, ValueError):
+        adjustment = None  # Catalogue edits can repair inputs even without a readable adjustment.
+    projected, operations = prepare_catalogue_operation(history, previous, document, action, adjustment=adjustment)
     _publish_catalogue(root, path, projected, regions, history, operations)
     return operations
 
