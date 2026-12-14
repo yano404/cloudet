@@ -284,5 +284,5 @@ def incompatible_assemblies(before, after):
     if before["frame"] == after["frame"] == "photogrammetry":
         frames_differ = not same_photogrammetry_frame(before, after)
     if frames_differ and any(step.get("through") is not None for step in first.get("construct", ())):
-        return "The recipe uses survey coordinates, and the saved frames differ."
+        return "A shared survey frame could not be verified."
     return ""
