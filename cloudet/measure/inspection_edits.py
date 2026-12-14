@@ -13,6 +13,7 @@ from cloudet.data.object_faces import Face
 from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects, undo_catalogue_action
 from cloudet.data.object_undo import latest_catalogue_undo
+from cloudet.data.operations.catalogue_inspection import record_inspection_decision
 from cloudet.measure.face_inputs import measured_faces, owned_faces
 from cloudet.measure.face_point_rows import select_point_rows
 from cloudet.measure.face_scope import face_point_digest, restricted_face
@@ -107,7 +108,7 @@ def change_inspection(root, identity, change, *, expected_version, kind=None):
         revised = change(previous)
         if revised == previous:
             return InspectionEdit(objects, previous, kind)
-        action = None if kind is None else kind.name.lower()
+        action = None if kind is None else record_inspection_decision(face, kind.name.lower(), revised)
         _save_face_decision(root, objects, face, revised, action)
         if kind is None:
             return InspectionEdit(objects, previous, kind)

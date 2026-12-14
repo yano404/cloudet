@@ -2,9 +2,11 @@
 
 from dataclasses import dataclass, replace
 from functools import partial
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
+from cloudet.data.face_decision_records import decision_attachments
+from cloudet.data.operations.catalogue_inspection import INSPECTION_COMMANDS, apply_inspection_decision
 from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command, mark_link_from_values
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, FACE_FROM_PHOTO, MOVE_PHOTO, apply_photo_move
 from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assignments
@@ -42,6 +44,15 @@ class CatalogueAction:
     workspace: str | None = None
 
 
+@dataclass(frozen=True)
+class CatalogueWriteInputs:
+    """Input versions and point attachments held while publishing a command."""
+
+    base: Path
+    versions: dict
+    regions: dict
+
+
 def _command_kind(name):
     if name in ("new object", "new face"):
         name = name.replace("new ", "create ", 1)
@@ -57,7 +68,7 @@ def has_catalogue_command(name):
 def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
     kind = operation.kind
-    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS
+    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in INSPECTION_COMMANDS
                                                 or kind in (*MARK_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES))
 
 
@@ -124,7 +135,7 @@ def _create_catalogue_entity(objects, operation):
             mark_link_from_values(values, identity).attach_mark_link(objects, identity)
 
 
-def _apply_catalogue_command(objects, operation):
+def _apply_catalogue_command(objects, operation, *, base=None, regions=None):
     if operation.kind == APPLY_NAME_RULES:
         apply_rule_assignments(objects, operation.values)
         return
@@ -132,6 +143,11 @@ def _apply_catalogue_command(objects, operation):
         _create_catalogue_entity(objects, operation)
         return
     entity, _, identity = next(iter(operation.targets), "").partition(":")
+    if operation.kind in INSPECTION_COMMANDS:
+        if entity != "face" or not identity:
+            raise ValueError("The decision needs its original face identity.")
+        apply_inspection_decision(objects.face(identity), operation, base, regions)
+        return
     if operation.kind in (*MARK_COMMANDS, MOVE_PHOTO):
         if entity != "face" or not identity:
             raise ValueError("The edit needs its original face identity.")
@@ -149,7 +165,7 @@ def _apply_catalogue_command(objects, operation):
 def replay_catalogue_command(document, operation, base, *, regions=None):
     """Apply a recorded command while retaining the saved Pick attachments."""
     objects = objects_from_payload(document, base, listing=True, regions=regions)
-    _apply_catalogue_command(objects, operation)
+    _apply_catalogue_command(objects, operation, base=base, regions=regions)
     projected = object_catalogue_payload(objects, preserve_attachments=True)
     projected["edits"] = document["edits"]
     return projected
@@ -223,17 +239,17 @@ def _catalogue_operation(kind, before, after, context=None):
     return record_operation(kind, targets=targets, values=changes, creates=names)
 
 
-def prepare_catalogue_operation(history, before, after, action, *, versions, base):
+def prepare_catalogue_operation(history, before, after, action, *, inputs):
     """Capture the operator's change and derive its saveable catalogue."""
     previous = () if history is None else history.operations
-    carried = replay_catalogue_operations(OperationHistory(previous), base=base)
+    carried = replay_catalogue_operations(OperationHistory(previous), base=inputs.base, regions=inputs.regions)
     operations = ()
     if not carried.outcomes:
         operations = (record_operation(_CATALOGUE_SEED, values={"document": before}),)
     elif json_digest(carried.state) != json_digest(before):
         # Edits from a workspace that has not joined the log are an updated input.
         operations = (_catalogue_operation(_CATALOGUE_INPUT, carried.state, before),)
-    context = dict(versions)
+    context = dict(inputs.versions)
     if isinstance(action, Operation):
         operation = replace(action, values={**context, **action.values})
     else:
@@ -247,7 +263,8 @@ def prepare_catalogue_operation(history, before, after, action, *, versions, bas
             label = action
         operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, context)
     operations = (*operations, operation)
-    replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)), base=base)
+    replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)),
+                                            base=inputs.base, regions=inputs.regions)
     if json_digest(replayed.state) != json_digest(after):
         raise ValueError("The recorded edit does not reproduce the proposed catalogue.")
     return replayed.state, operations
@@ -270,5 +287,11 @@ def retained_catalogue_regions(history, additions=()):
     """Return immutable region names used by a previous or pending edit."""
     operations = (*(() if history is None else history.operations), *additions)
     return {PurePosixPath(source["region"]["file"]).name
-            for operation in operations for face in _historical_faces(operation)
-            for source in face_source_records(face) if source.get("region")}
+            for operation in operations for source in _historical_catalogue_sources(operation) if source.get("region")}
+
+
+def _historical_catalogue_sources(operation):
+    for face in _historical_faces(operation):
+        yield from face_source_records(face)
+    if operation.kind in INSPECTION_COMMANDS and "decision" in operation.values:
+        yield from decision_attachments(operation.values["decision"])

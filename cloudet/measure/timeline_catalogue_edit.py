@@ -225,6 +225,8 @@ def catalogue_operand_edit(operation, document, location, destination, *, base, 
         raise InvalidMeasurement("That target was not available at this point in the timeline.")
     if is_catalogue_command(operation):
         revised = _replace_catalogue_command(operation, location[0], destination)
+        if approval is not None:
+            revised = replace(revised, values={**revised.values, "decision": {"approved": approval}})
         replay_catalogue_command(document, revised, base)
         return {"targets": list(revised.targets), "values": revised.values}, {}
     if location == ("faces", _receiving_face(operation)):

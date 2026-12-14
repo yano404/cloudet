@@ -15,7 +15,8 @@ from cloudet.data.formats import OBJECTS, load_payload, store_payload
 from cloudet.data.object_face_records import measured_object_values
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
-    CatalogueAction, catalogue_operation_history, is_catalogue_edit, prepare_catalogue_operation, replay_catalogue_operations,
+    CatalogueAction, CatalogueWriteInputs, catalogue_operation_history, is_catalogue_edit, prepare_catalogue_operation,
+    replay_catalogue_operations,
     retained_catalogue_regions,
 )
 from cloudet.data.operations.catalogue_photos import photo_assignment_methods
@@ -84,7 +85,8 @@ def _record_objects(root, path, document, regions, action, history):
         versions = {}  # Catalogue edits can repair inputs even without a readable adjustment.
     starting = starting_operations(root, history)
     base = history if not starting else OperationHistory(starting)
-    projected, actions = prepare_catalogue_operation(base, previous, document, action, versions=versions, base=path.parent)
+    inputs = CatalogueWriteInputs(path.parent, versions, regions)
+    projected, actions = prepare_catalogue_operation(base, previous, document, action, inputs=inputs)
     operations = (*starting, *actions)
     _publish_catalogue(root, path, projected, regions, history, operations)
     return operations

@@ -172,6 +172,21 @@ def test_undo_scope_restores_vertices(fitted_project):
     np.testing.assert_array_equal(effective.picks()[0].region, np.arange(2500))
 
 
+def test_replaced_scope_retains_vertices(fitted_project):
+    root = fitted_project
+    record = load_active_survey(root)
+    first = fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
+                          expected_version=objects_version(root))
+    vertices = first.objects.face("front").decisions.scope[0].region
+    second = change_inspection(root, "front", lambda _: FaceDecisions(), expected_version=objects_version(root),
+                               kind=InspectionChange.FIT_SCOPE)
+
+    second.undo(root, expected_version=objects_version(root))
+
+    scope = load_objects(root).face("front").decisions.scope[0].region
+    np.testing.assert_array_equal(scope, vertices)
+
+
 @pytest.fixture
 def changed_scoped_mark(fitted_project):
     root = fitted_project

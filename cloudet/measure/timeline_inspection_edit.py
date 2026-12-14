@@ -6,6 +6,7 @@ from dataclasses import asdict
 import numpy as np
 
 from cloudet.data.face_decisions import FaceApproval
+from cloudet.data.face_decision_records import decision_attachments
 from cloudet.data.files import capture_reads
 from cloudet.data.object_face_records import source_from_record
 from cloudet.data.object_storage import objects_from_payload
@@ -76,10 +77,7 @@ def _require_vertices(context, face, selected):
                 raise InvalidMeasurement(f"{face.name} does not contain the points recorded by this operation.")
 
 
-def _require_exclusions(action, source, face):
-    changes = action.values["faces"]
-    before = changes["before"][source]["face"].get("decisions", {})
-    after = changes["after"][source]["face"].get("decisions", {})
+def _require_exclusions(before, after, face):
     previous_scans = before.get("excluded_scans", {})
     scans = {scan for scan, reason in after.get("excluded_scans", {}).items() if previous_scans.get(scan) != reason}
     if not scans <= {item.scan for item in face.sources}:
@@ -108,8 +106,15 @@ def inspection_replacement(context, location, destination):
             raise InvalidMeasurement(f"{face.name} has no fitted plane to approve.")
         return asdict(FaceApproval(adjustment, face_point_digest(context.root, face)))
     source = location[1]
-    _require_exclusions(context.action, source, face)
-    selected = _selected_regions(context.action, source)
+    if "decision" in context.action.values:
+        before, after = {}, context.action.values["decision"]
+        selected = tuple(decision_attachments(after))
+    else:
+        changes = context.action.values["faces"]
+        before = changes["before"][source]["face"].get("decisions", {})
+        after = changes["after"][source]["face"].get("decisions", {})
+        selected = _selected_regions(context.action, source)
+    _require_exclusions(before, after, face)
     if selected:
         _require_vertices(context, face, selected)
     return None
