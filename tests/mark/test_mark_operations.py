@@ -13,7 +13,8 @@ from cloudet.gui.project_state import ProjectState
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.jobs import JobPurpose
 from cloudet.gui.mark.job_inputs import MarkInputs
-from tests.gui.mark.test_mark_behavior import project, tree_row, window
+from tests.support.mark_project import project, window
+from tests.support.window_actions import tree_row
 from tests.gui.mark.test_mark_interaction_behavior import multi_scan_mark, project_with_two_scans
 
 

@@ -4,16 +4,15 @@ from dataclasses import dataclass
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QTableWidget
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtWidgets import QDialog, QTableView, QTableWidget
 
 from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
 
-from tests.gui.mark.test_mark_behavior import tree_row
-from tests.support.window_actions import button, wait_for_result
+from tests.support.window_actions import button, drag, tree_row, wait_for_result
 
 
 RADIUS_MM = 10.16
@@ -48,6 +47,54 @@ def sticker_face(features=STICKERS):
         rim_z = 0.0003 * rim_x + random.normal(0., 0.015, len(angle))
         points.append(np.column_stack((rim_x, rim_y, rim_z)))
     return np.vstack(points)
+
+
+def marker_circles(face):
+    """Read the fitted circles of the group shown on the Face dock."""
+    return face.edits.active_plane()["fit"].get("circles", ())
+
+
+def face_coordinates(face, xyz):
+    """Project a scan point onto the face's local axes."""
+    basis = face.edits.aux(face.face.displayed_map.plane_entry)["uv_basis"]
+    offset = np.asarray(xyz) - basis["center"]
+    return float(offset @ basis["u"]), float(offset @ basis["v"])
+
+
+def map_point(face, u, v):
+    """Locate a face coordinate on the plot widget."""
+    plot = face.face.map_plot.getViewBox()
+    return face.face.plot_widget.mapFromScene(plot.mapViewToScene(QPointF(u, v)))
+
+
+def screen_point(face, xyz):
+    """Locate a scan point on the face plot widget."""
+    return map_point(face, *face_coordinates(face, xyz))
+
+
+def select_region(qtbot, face, center, half_width=13.0):
+    """Select a square around a marker on the map."""
+    u, v = face_coordinates(face, center)
+    start = map_point(face, u - half_width, v - half_width)
+    end = map_point(face, u + half_width, v + half_width)
+    viewport = face.face.plot_widget.viewport()
+    assert viewport.rect().contains(start) and viewport.rect().contains(end)
+    drag(viewport, start, end, Qt.ControlModifier)
+    wait_for_result(qtbot, face.face.fit_region_btn.isEnabled)
+
+
+def open_candidates(qtbot, face, *, timeout=15_000):
+    """Run Detect and find its visible review dialog."""
+    face.face.features.feat_detect_btn.click()
+
+    def candidates():
+        return [dialog for dialog in face.findChildren(QDialog)
+                if dialog.isVisible() and any(control.text() == "Accept checked"
+                                             for control in dialog.findChildren(type(face.face.features.feat_detect_btn)))]
+
+    wait_for_result(qtbot, lambda: bool(candidates()), timeout=timeout)
+    dialog, = candidates()
+    return dialog, dialog.findChild(QTableView)
 
 
 @dataclass

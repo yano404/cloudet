@@ -24,7 +24,7 @@ from cloudet.surfaces.mark_guides import read_mark_guides
 from tests.support.register_testbed import open_window
 from tests.support.mark_face_testbed import sticker_face
 from tests.support.sticker_testbed import sticker_circle
-from tests.gui.mark.test_mark_behavior import select_tree_row, tree_row
+from tests.support.window_actions import select_tree_row, tree_row
 from tests.support.window_actions import screen_point, wait_for_result
 
 

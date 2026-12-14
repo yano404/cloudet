@@ -4,48 +4,26 @@ from threading import Event
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTableView
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
-from tests.gui.mark.test_mark_behavior import tree_row
-from tests.support.window_actions import button, drag
-from tests.support.window_actions import wait_for_result
-
-
-MARKER_RADIUS_MM = 10.16
-MARKER_CENTRES_MM = ((-25.0, -20.0, 0.31), (25.0, 18.0, 0.30))
+from tests.support.mark_face_testbed import (
+    RADIUS_MM, STICKERS, marker_circles, open_candidates, screen_point, select_region, sticker_face,
+)
+from tests.support.window_actions import button, tree_row, wait_for_result
 
 
 pytestmark = pytest.mark.rendering
 
 
-def marker_cloud():
-    """A slightly tilted face with two raised stickers and well sampled rims."""
-    random = np.random.default_rng(0)
-    coordinates = random.uniform(-60.0, 60.0, (216_000, 2))
-    heights = 0.0003 * coordinates[:, 0] + random.normal(0, 0.015, len(coordinates))
-    keep = np.ones(len(coordinates), dtype=bool)
-    for center_x, center_y, height in MARKER_CENTRES_MM:
-        inside = np.hypot(coordinates[:, 0] - center_x, coordinates[:, 1] - center_y) < MARKER_RADIUS_MM
-        heights[inside] += height
-        keep &= ~inside | (random.random(len(keep)) < 0.3)
-    clouds = [np.column_stack((coordinates[keep], heights[keep]))]
-    for center_x, center_y, _height in MARKER_CENTRES_MM:
-        angles = random.uniform(0, 2 * np.pi, 1_500)
-        rim_x = center_x + MARKER_RADIUS_MM * np.cos(angles)
-        rim_y = center_y + MARKER_RADIUS_MM * np.sin(angles)
-        clouds.append(np.column_stack((rim_x, rim_y, 0.0003 * rim_x + random.normal(0, 0.015, len(angles)))))
-    return np.vstack(clouds)
-
-
 @pytest.fixture
 def face_window(qtbot, tmp_path):
-    points = marker_cloud()
+    points = sticker_face()
     write_ply_xyz(tmp_path / "face.ply", points)
     save_scans(tmp_path, ScanSet([Scan("face", "face.ply", fixed=True, n_points=len(points))]))
     save_settings(tmp_path, CloudetSettings(registration=RegistrationParams(use_edges=False, use_photogrammetry=False)))
@@ -76,61 +54,13 @@ def face(qtbot, face_window):
     return mark
 
 
-def marker_circles(face):
-    """Read the fitted circles of the group shown on the Face dock."""
-    return face.edits.active_plane()["fit"].get("circles", ())
-
-
-def face_coordinates(face, xyz):
-    """Project a scan point onto the face's local axes."""
-    basis = face.edits.aux(face.face.displayed_map.plane_entry)["uv_basis"]
-    offset = np.asarray(xyz) - basis["center"]
-    return float(offset @ basis["u"]), float(offset @ basis["v"])
-
-
-def map_point(face, u, v):
-    """Locate a face coordinate on the plot widget."""
-    plot = face.face.map_plot.getViewBox()
-    return face.face.plot_widget.mapFromScene(plot.mapViewToScene(QPointF(u, v)))
-
-
-def screen_point(face, xyz):
-    """Locate a scan point on the face plot widget."""
-    return map_point(face, *face_coordinates(face, xyz))
-
-
-def select_region(qtbot, face, center, half_width=13.0):
-    """Select a square around a marker on the map."""
-    u, v = face_coordinates(face, center)
-    start = map_point(face, u - half_width, v - half_width)
-    end = map_point(face, u + half_width, v + half_width)
-    viewport = face.face.plot_widget.viewport()
-    assert viewport.rect().contains(start) and viewport.rect().contains(end)
-    drag(viewport, start, end, Qt.ControlModifier)
-    wait_for_result(qtbot, face.face.fit_region_btn.isEnabled)
-
-
-def open_candidates(qtbot, face, *, timeout=15_000):
-    """Run Detect and find its visible review dialog."""
-    face.face.features.feat_detect_btn.click()
-
-    def candidates():
-        return [dialog for dialog in face.findChildren(QDialog)
-                if dialog.isVisible() and any(control.text() == "Accept checked"
-                                             for control in dialog.findChildren(type(face.face.features.feat_detect_btn)))]
-
-    wait_for_result(qtbot, lambda: bool(candidates()), timeout=timeout)
-    dialog, = candidates()
-    return dialog, dialog.findChild(QTableView)
-
-
 def test_detect_shows_selectable_candidates(qtbot, face):
     """MK-026
 
     Detect opens a selectable candidate table.
     """
     dialog, table = open_candidates(qtbot, face)
-    assert table.model().rowCount() == len(MARKER_CENTRES_MM)
+    assert table.model().rowCount() == len(STICKERS)
     assert not marker_circles(face)
     table.selectRow(1)
     assert table.currentIndex().row() == 1
@@ -146,9 +76,9 @@ def test_accept_uses_only_checked_candidates(qtbot, face):
     wait_for_result(qtbot, lambda: len(marker_circles(face)) == 1)
     circle, = marker_circles(face)
     assert marker_circles(face)[0] is circle
-    assert circle["diameter_mm"] == pytest.approx(2 * MARKER_RADIUS_MM)
+    assert circle["diameter_mm"] == pytest.approx(2 * RADIUS_MM)
     assert min(np.linalg.norm(np.asarray(circle["center"][:2]) - np.asarray(center[:2]))
-               for center in MARKER_CENTRES_MM) < 0.05
+               for center in STICKERS) < 0.05
 
 
 def test_refit_invalidates_candidates(face, qtbot):
@@ -171,13 +101,13 @@ def test_region_fits_circle(face, qtbot):
 
     Fits a circle at the selected region.
     """
-    center = MARKER_CENTRES_MM[0]
+    center = STICKERS[0]
     select_region(qtbot, face, center)
     face.face.fit_region_btn.click()
     qtbot.waitUntil(lambda: bool(marker_circles(face)))
     circle, = marker_circles(face)
     np.testing.assert_allclose(circle["center"][:2], center[:2], atol=0.3)
-    assert circle["diameter_mm"] == pytest.approx(2 * MARKER_RADIUS_MM)
+    assert circle["diameter_mm"] == pytest.approx(2 * RADIUS_MM)
 
 
 def test_escape_cancels_armed_fit(face):
@@ -191,7 +121,7 @@ def test_escape_cancels_armed_fit(face):
     viewport = face.face.plot_widget.viewport()
     QTest.keyClick(viewport, Qt.Key_Escape)
     assert not control.isChecked()
-    QTest.mouseClick(viewport, Qt.LeftButton, pos=screen_point(face, MARKER_CENTRES_MM[0]))
+    QTest.mouseClick(viewport, Qt.LeftButton, pos=screen_point(face, STICKERS[0]))
     assert not marker_circles(face)
 
 
@@ -200,7 +130,7 @@ def test_fit_uses_clicked_location(qtbot, face):
 
     Fit marker uses the clicked location.
     """
-    center = MARKER_CENTRES_MM[0]
+    center = STICKERS[0]
     face.face.uv_fit_circle_btn.click()
     QTest.mouseClick(face.face.plot_widget.viewport(), Qt.LeftButton, pos=screen_point(face, center))
     wait_for_result(qtbot, lambda: bool(marker_circles(face)))
@@ -256,7 +186,7 @@ def test_modified_drag_enables_controls(qtbot, face):
 
 def test_region_excludes_the_other_sticker(face, qtbot):
     """MK-046"""
-    select_region(qtbot, face, MARKER_CENTRES_MM[1])
+    select_region(qtbot, face, STICKERS[1])
     face.face.fit_region_btn.click()
     qtbot.waitUntil(lambda: bool(marker_circles(face)))
     circle, = marker_circles(face)
@@ -266,7 +196,7 @@ def test_region_excludes_the_other_sticker(face, qtbot):
 
 @pytest.fixture
 def face_with_circle(qtbot, face):
-    select_region(qtbot, face, MARKER_CENTRES_MM[0])
+    select_region(qtbot, face, STICKERS[0])
     face.face.fit_region_btn.click()
     wait_for_result(qtbot, lambda: face.face.face_markers.model().rowCount() == 1)
     return face

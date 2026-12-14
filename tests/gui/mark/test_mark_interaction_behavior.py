@@ -12,12 +12,11 @@ from cloudet.data.markers import MarkerSet, Observation, load_markers, save_mark
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, load_settings
 from cloudet.data.sticker_export_status import pending_export_message
-from tests.gui.mark.test_mark_behavior import (
+from tests.support.mark_project import (
     BACK_Z, FRONT_Z, add_surface_group, front_indices, mark, pick_back, project,
-    put_sticker, tree_row, wait_for_mark, wait_for_result, window,
+    put_sticker, wait_for_mark, window,
 )
-from tests.support.window_actions import button, headers, table_rows
-from tests.support.window_actions import wait_for_result
+from tests.support.window_actions import button, headers, table_rows, tree_row, wait_for_result
 
 
 pytestmark = pytest.mark.rendering

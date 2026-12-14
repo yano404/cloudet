@@ -14,7 +14,7 @@ from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.gui.mark import merge_preview
 from tests.support.register_testbed import open_window
-from tests.gui.mark.test_mark_behavior import select_tree_row
+from tests.support.window_actions import select_tree_row
 from tests.support.window_actions import wait_for_result
 
 

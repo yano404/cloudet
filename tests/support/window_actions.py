@@ -1,6 +1,6 @@
 """Drive Qt controls and inspect the values they present."""
 
-from PySide6.QtCore import QModelIndex, QPoint, QPointF, QEvent, Qt
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPoint, QPointF, QEvent, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QTabBar
@@ -88,6 +88,16 @@ def tree_rows(model, parent=QModelIndex()):
         index = model.index(row, 0, parent)
         yield index
         yield from tree_rows(model, index)
+
+
+def tree_row(tree, key):
+    """Find a Browser index by its stable attached selection key."""
+    return next(index for index in tree_rows(tree.model()) if index.data(Qt.UserRole) == key)
+
+
+def select_tree_row(tree, key):
+    """Add the Browser row to the selection."""
+    tree.selectionModel().select(tree_row(tree, key), QItemSelectionModel.Select | QItemSelectionModel.Rows)
 
 
 def tab(tabs, caption):

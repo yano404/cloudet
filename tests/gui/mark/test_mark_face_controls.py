@@ -318,7 +318,7 @@ def test_undo_preserves_selected_region(mark_window, face_after_region_refit):
 @pytest.mark.rendering
 def test_undo_refuses_missing_plane(qtbot, mark_window, face_with_selected_region):
     """The Edit menu retires a refit whose plane is no longer present."""
-    from tests.gui.mark.test_mark_behavior import tree_row
+    from tests.support.window_actions import tree_row
 
     face = face_with_selected_region
     page = mark_window.mark_page

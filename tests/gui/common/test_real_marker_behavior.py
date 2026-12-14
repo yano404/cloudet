@@ -10,10 +10,8 @@ import pytest
 from PySide6.QtCore import Qt
 
 from tests.support.register_testbed import open_window
-from tests.gui.mark.test_mark_behavior import tree_row
-from tests.gui.mark.test_marker_face_behavior import marker_circles, open_candidates, select_region
-from tests.support.window_actions import button, table_rows
-from tests.support.window_actions import wait_for_result
+from tests.support.mark_face_testbed import marker_circles, open_candidates, select_region
+from tests.support.window_actions import button, table_rows, tree_row, wait_for_result
 
 
 pytestmark = pytest.mark.rendering

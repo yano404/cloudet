@@ -5,6 +5,7 @@ from threading import Event, get_ident
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QCoreApplication, QEvent
 
 from cloudet.gui.mark import plane_map_cache
 from tests.support.mark_face_testbed import STICKERS, make_face, sticker_face
@@ -283,11 +284,22 @@ def test_closing_cancels_pending_map(make_face, qtbot, monkeypatch):
         trial.choose_plane()
 
     trial = make_face(sticker_face([]), wait=False, configure=save_faces)
+    drawn, released_after_close = [], []
+    monkeypatch.setattr(trial.view, "map_drawn", lambda displayed, **_kwargs: drawn.append(displayed))
+
+    def release_when_closing():
+        released_after_close.append(trial.window.closed)
+        release.set()
+
     try:
         qtbot.waitUntil(entered.is_set)
         trial.choose_plane(1)
         assert not trial.mark.scans.has_dirty_planes()
+        trial.window.lifetime.detach.callback(release_when_closing)
+        assert trial.window.close()
     finally:
         release.set()
-    assert trial.window.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.MetaCall)
+    assert released_after_close == [True]
     assert calls == [True]
+    assert drawn == []
