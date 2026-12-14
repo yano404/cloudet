@@ -310,11 +310,15 @@ def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: 
 
 
 def prepare_source_blocks(root, scan_id, path, *, hash_source=True, cancelled=None):
-    """Reuse or build a block cache preserving the acquired coordinates and row numbers."""
-    blocks = load_blocks(root, scan_id, path, exact=True, hash_source=hash_source)
-    if blocks is not None:
-        return blocks
-    return build_blocks(root, scan_id, path, should_stop=cancelled, reuse_source_read=True)
+    """Prepare original point blocks, raising on cancellation instead of reporting a cache miss."""
+    stop = cancelled or (lambda: False)
+    if not stop():
+        blocks = load_blocks(root, scan_id, path, exact=True, hash_source=hash_source)
+        if blocks is None:
+            blocks = build_blocks(root, scan_id, path, should_stop=stop, reuse_source_read=True)
+        if not stop():
+            return blocks
+    raise InterruptedError("Preparing scan points was stopped")
 
 
 def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, source_copy):

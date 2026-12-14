@@ -7,6 +7,7 @@ import pytest
 
 from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+from cloudet.data import block_cache
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
@@ -133,14 +134,27 @@ def test_reacquiring_keeps_manual_points(tmp_path):
     assert np.isin(manual.region, face.picks("first")[0].region).all()
 
 
-def test_cancel_keeps_previous_acquisition(tmp_path):
+@pytest.mark.parametrize("during_blocks", [False, True])
+def test_cancel_keeps_previous_acquisition(tmp_path, monkeypatch, during_blocks):
     """Cancellation keeps the previous acquisition."""
     photogrammetry_search_project(tmp_path)
-    before = find(tmp_path)
+    find(tmp_path)
+    path = face_acquisition_path(tmp_path, "placed")
+    before = path.read_bytes()
+    stopped = not during_blocks
+    if during_blocks:
+        (block_cache.blocks_dir(tmp_path, "first") / block_cache.HEADER).unlink()
 
-    assert find(tmp_path, cancelled=lambda: True) is None
-    saved = load_face_acquisition(tmp_path, "placed")
-    assert saved.faces["top"].scans == before.faces["top"].scans
+        def interrupt_build(*args, **kwargs):
+            nonlocal stopped
+            stopped = True
+            return None
+
+        monkeypatch.setattr(block_cache, "build_blocks", interrupt_build)
+
+    assert find(tmp_path, cancelled=lambda: stopped) is None
+    assert stopped
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("points,message", [
