@@ -9,11 +9,14 @@ from cloudet.data.mark_planes.availability import previous_mark_record_number
 from cloudet.data.markers import migrate_markers_doc
 from cloudet.data.object_storage import object_region_attachments
 from cloudet.data.osfiles import glob_files, list_dir
+from cloudet.data.position_migration import migrate_positions
+from cloudet.data.project_updates import require_committed_update
 from cloudet.data.records import decode_record, write_record
 from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
 from cloudet.migrate.record_locations import project_records
+from cloudet.migrate.solution_locations import migrate_solution_locations
 
 
 class MigrationError(ValueError):
@@ -40,7 +43,9 @@ def migrate_project(
     migration = _ProjectMigration(root, dry_run)
     access = project_reader if dry_run else project_writer
     with access(root):
+        require_committed_update(root)
         migration.convert_directory(root, explicit)
+        migration.convert_related_records()
     if migration.errors:
         raise MigrationError(migration.changed, migration.errors)
     return migration.changed
@@ -53,6 +58,16 @@ class _ProjectMigration:
     changed: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     seen: set[Path] = field(default_factory=set)
+
+    def convert_related_records(self):
+        """Convert position links and solution locations after individual records."""
+        for operation in (migrate_positions, migrate_solution_locations):
+            try:
+                paths = operation(self.root, dry_run=self.dry_run)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                self.errors.append(f"{self.root}: {type(error).__name__}: {error}")
+            else:
+                self.changed.extend(str(path) for path in paths if str(path) not in self.changed)
 
     def convert_directory(self, root: Path, explicit):
         for path, kind in project_records(root):

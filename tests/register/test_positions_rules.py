@@ -136,20 +136,21 @@ def marker_preview(tmp_path):
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
     edit_objects(tmp_path, "new object", "BL1", "Block One")
     edit_objects(tmp_path, "new face", "BL1", "downstream")
-    edit_objects(tmp_path, "new face", "BL1", "hand-picked")
-    edit_objects(tmp_path, "move photo", ("ZBL1D21",), "hand-picked")
-    return name_rule_marker_rows(rules, names, load_objects(tmp_path))
+    catalogue = edit_objects(tmp_path, "new face", "BL1", "hand-picked")
+    face_ids = {face.name: face.id for face in catalogue.object("BL1").faces}
+    catalogue = edit_objects(tmp_path, "move photo", ("ZBL1D21",), face_ids["hand-picked"])
+    return name_rule_marker_rows(rules, names, catalogue), face_ids
 
 
 def test_preview_shows_hand_assignment(marker_preview):
     """Preview shows the existing hand assignment."""
-    rows = marker_preview
+    rows, _ = marker_preview
     assert rows[0].source == "hand" and "flange" in rows[0].note
 
 
 def test_overlapping_ranges_are_flagged(marker_preview):
     """Preview flags overlapping face ranges."""
-    rows = marker_preview
+    rows, _ = marker_preview
     assert rows[1].problem == "two faces" and not rows[1].suggestion
 
 
@@ -162,13 +163,13 @@ def apply_saved_rows(root, rows):
 
 def test_apply_fills_only_clear_empty_rows(tmp_path, marker_preview):
     """Applying the preview fills only unambiguous empty rows."""
-    rows = marker_preview
+    rows, face_ids = marker_preview
     # A human edit after the preview is protected too.
-    edit_objects(tmp_path, "move photo", ("ZBL1D26",), "hand-picked")
+    edit_objects(tmp_path, "move photo", ("ZBL1D26",), face_ids["hand-picked"])
     assert apply_saved_rows(tmp_path, rows) == 1
     saved = load_objects(tmp_path)
-    assert saved.face("hand-picked").photo == ("ZBL1D21", "ZBL1D26")
-    assert saved.face("downstream").photo == ("ZBL1D25",)
+    assert saved.face(face_ids["hand-picked"]).photo == ("ZBL1D21", "ZBL1D26")
+    assert saved.face(face_ids["downstream"]).photo == ("ZBL1D25",)
     assert saved.face_of_photo("ZBL1D22") is None
     assert apply_saved_rows(tmp_path, rows) == 0
 
@@ -254,15 +255,16 @@ def applied_face_names(tmp_path):
     names = ("ZBL1D21", "ZBOXD21")
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
     edit_objects(tmp_path, "new object", "BL1", "Block One")
-    edit_objects(tmp_path, "new face", "BL1", "D")
-    rows = name_rule_marker_rows(rules, names, load_objects(tmp_path))
+    catalogue = edit_objects(tmp_path, "new face", "BL1", "D")
+    existing, = catalogue.object("BL1").faces
+    rows = name_rule_marker_rows(rules, names, catalogue)
     assert apply_saved_rows(tmp_path, rows) == 2
-    return rules, names, load_objects(tmp_path)
+    return rules, names, existing.id, load_objects(tmp_path)
 
 
 def test_faces_are_named_in_their_objects(applied_face_names):
     """Rule application names faces in their own objects."""
-    rules, names, objs = applied_face_names
+    rules, names, _, objs = applied_face_names
     first, second = [objs.face_of_photo(name) for name in names]
     assert first.name == second.name == "D"
     assert first.id != second.id
@@ -272,5 +274,5 @@ def test_faces_are_named_in_their_objects(applied_face_names):
 
 def test_apply_reuses_saved_face_id(applied_face_names):
     """Rule application reuses the saved face id."""
-    _, names, objs = applied_face_names
-    assert objs.face_of_photo(names[0]).id == "D"
+    _, names, identity, objs = applied_face_names
+    assert objs.face_of_photo(names[0]).id == identity
