@@ -20,7 +20,6 @@ from cloudet.measure.face_scope import face_point_digest, restricted_face
 from cloudet.measure.face_source_points import source_vertex_numbers
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.data.object_source_edits import append_scan_source
 
 
 class InspectionChange(Enum):
@@ -254,7 +253,7 @@ def _retained_part(face, sources, moved_photo):
     retained = replace(face, photo=tuple(name for name in face.photo if name not in moved_photo), sources=[],
                        decisions=replace(face.decisions, approved=None))
     for source in sources:
-        append_scan_source(retained, source)
+        retained.append_scan_source(source)
     return retained
 
 
@@ -294,7 +293,7 @@ def move_measured_face_points(root, identity, destination, record, *, expected_v
         moved_marks, removed = set(), []
         reason = FaceExclusion(f"Moved to {target.name}")
         for source in effective.sources:
-            append_scan_source(target, source)
+            target.append_scan_source(source)
             if source.kind == "mark":
                 moved_marks.add(source.mark_key)
             elif source.region is not None:

@@ -11,7 +11,6 @@ from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
 from cloudet.data.object_faces import Source
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record
-from cloudet.data.object_source_edits import append_scan_source
 from cloudet.data.object_storage import object_catalogue_payload, objects_from_payload
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
@@ -294,7 +293,7 @@ def _transfer_pick(face, before, after, base, *, replacing):
         if len(added):
             original = next(iter(face.picks(scan)), None)
             length = 0 if original is None or original.region is None else len(original.region)
-            append_scan_source(face, Source("pick", scan, region=added))
+            face.append_scan_source(Source("pick", scan, region=added))
             counts[scan] = len(next(iter(face.picks(scan))).region) - length
     face.decisions = replace(face.decisions, approved=None)
     return counts
@@ -364,7 +363,7 @@ def _retarget_point_destination(operation, document, base, selected, destination
     _transfer_pick(face, _picked_by_scan(before), _picked_by_scan(after), base, replacing=False)
     for source in after["face"]["sources"]:
         if source["kind"] == "mark" and source not in before["face"]["sources"]:
-            append_scan_source(face, source_from_record(source, base, face.name))
+            face.append_scan_source(source_from_record(source, base, face.name))
     regions = {}
     revised["face"] = face_to_record(face, regions)
     _moved_to_label(values["faces"], before["face"]["name"], face.name)

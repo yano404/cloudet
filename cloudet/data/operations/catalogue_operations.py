@@ -166,7 +166,7 @@ def replay_catalogue_command(document, operation, base, *, regions=None):
     """Apply a recorded command while retaining the saved Pick attachments."""
     objects = objects_from_payload(document, base, listing=True, regions=regions)
     _apply_catalogue_command(objects, operation, base=base, regions=regions)
-    projected = object_catalogue_payload(objects, preserve_attachments=True)
+    projected = object_catalogue_payload(objects, regions, preserve_attachments=True)
     projected["edits"] = document["edits"]
     return projected
 
@@ -192,8 +192,9 @@ def catalogue_operation_history(history):
 def replay_catalogue_operations(history, *, base=None, regions=None):
     """Rebuild the catalogue at the history's current or selected version."""
     catalogue = catalogue_operation_history(history)
+    available = {} if regions is None else regions
     actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
-                            partial(_apply_catalogue_operation, base=base, regions=regions))
+                            partial(_apply_catalogue_operation, base=base, regions=available))
     return replay_operations({}, catalogue, actions)
 
 
@@ -242,7 +243,8 @@ def _catalogue_operation(kind, before, after, context=None):
 def prepare_catalogue_operation(history, before, after, action, *, inputs):
     """Capture the operator's change and derive its saveable catalogue."""
     previous = () if history is None else history.operations
-    carried = replay_catalogue_operations(OperationHistory(previous), base=inputs.base, regions=inputs.regions)
+    regions = dict(inputs.regions)
+    carried = replay_catalogue_operations(OperationHistory(previous), base=inputs.base, regions=regions)
     operations = ()
     if not carried.outcomes:
         operations = (record_operation(_CATALOGUE_SEED, values={"document": before}),)
@@ -264,7 +266,7 @@ def prepare_catalogue_operation(history, before, after, action, *, inputs):
         operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, context)
     operations = (*operations, operation)
     replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)),
-                                            base=inputs.base, regions=inputs.regions)
+                                            base=inputs.base, regions=regions)
     if json_digest(replayed.state) != json_digest(after):
         raise ValueError("The recorded edit does not reproduce the proposed catalogue.")
     return replayed.state, operations

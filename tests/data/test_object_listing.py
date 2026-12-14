@@ -7,6 +7,7 @@ from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_object_listing, load_objects, objects_version, save_objects
 from cloudet.data.objects import Objects
+from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload, objects_path
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.object_source_edits import move_scan_sources
 
@@ -28,6 +29,19 @@ def test_count_does_not_load_pick(object_project, monkeypatch):
     first, = load_object_listing(object_project).face("first").sources
 
     assert first.label() == "scan: P (8 points)"
+
+
+def test_projection_can_hold_unsaved_rows(object_project):
+    objects = load_object_listing(object_project)
+    indices = np.arange(5, 10, dtype=np.int64)
+    objects.face("second").append_scan_source(Source("pick", "scan", region=indices))
+    regions = {}
+
+    document = object_catalogue_payload(objects, regions, preserve_attachments=True)
+
+    base = objects_path(object_project).parent
+    source, = objects_from_payload(document, base, regions=regions).face("second").sources
+    np.testing.assert_array_equal(source.region, indices)
 
 
 def test_move_checks_current_pick_identity(object_project):

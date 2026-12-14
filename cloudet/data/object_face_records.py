@@ -19,7 +19,7 @@ def _region_name(region: np.ndarray) -> tuple[str, str]:
     return f"{digest}.npy", digest
 
 
-def source_to_record(source: Source, regions: dict | None = None) -> dict:
+def source_to_record(source: Source, regions: dict | None = None, *, preserve_attachment=False) -> dict:
     """Encode a source and collect any Pick attachment to publish with it."""
     record = {"kind": source.kind, "scan": source.scan}
     if source.kind == "mark":
@@ -33,7 +33,7 @@ def source_to_record(source: Source, regions: dict | None = None) -> dict:
     if source.refs:
         record["refs"] = [{"phase": phase, "plane": plane, **({"fingerprint": digest} if digest else {})}
                           for phase, plane, digest in source.refs]
-    if regions is None and source.attachment is not None:
+    if (regions is None or preserve_attachment) and source.attachment is not None:
         record["region"] = asdict(source.attachment)
     elif source.region is not None:
         name, digest = _region_name(source.region)
@@ -45,20 +45,21 @@ def source_to_record(source: Source, regions: dict | None = None) -> dict:
     return record
 
 
-def face_to_record(face: Face, regions: dict | None) -> dict:
+def face_to_record(face: Face, regions: dict | None, *, preserve_attachments=False) -> dict:
     """Encode the face and keep its attachments next to the source records."""
     record = {"id": face.id, "name": face.name}
     if face.direction:
         record["direction"] = face.direction
     record["photo"] = list(unique_photo_names(face.photo))
-    record["sources"] = [source_to_record(source, regions) for source in face.sources]
+    write_source = partial(source_to_record, regions=regions, preserve_attachment=preserve_attachments)
+    record["sources"] = list(map(write_source, face.sources))
     if face.made:
         record["made"] = dict(face.made)
     if face.assumed_error_mm is not None:
         record["assumed_error_mm"] = face.assumed_error_mm
     if face.excluded_photo:
         record["excluded_photo"] = list(face.excluded_photo)
-    decisions = decision_records(face.decisions, partial(source_to_record, regions=regions))
+    decisions = decision_records(face.decisions, write_source)
     if decisions:
         record["decisions"] = decisions
     return record

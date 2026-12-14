@@ -12,6 +12,7 @@ from cloudet.data.object_storage import (
 )
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
+from cloudet.data.operations.catalogue_records import projected_catalogue_regions
 from cloudet.data.operations.operation_controls import (
     DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION, is_timeline_change,
 )
@@ -111,9 +112,10 @@ def _can_undo_timeline(operation):
 
 
 def _project_timeline(root, history, objects, *, regions=None):
-    catalogue = replay_catalogue_operations(history, base=objects_path(root).parent, regions=regions)
+    available = {} if regions is None else regions
+    catalogue = replay_catalogue_operations(history, base=objects_path(root).parent, regions=available)
     document = catalogue.state or object_catalogue_payload(objects)
-    catalogue_objects = objects_from_payload(document, objects_path(root).parent, listing=True, regions=regions)
+    catalogue_objects = objects_from_payload(document, objects_path(root).parent, listing=True, regions=available)
     faces = {face.id for _, face in catalogue_objects.faces()}
     recipe = replay_recipe(history, faces)
     return _TimelineProjection(document, recipe.state)
@@ -124,7 +126,9 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
     objects = load_objects(root) or Objects()
     before = _project_timeline(root, history, objects)
     revised = OperationHistory((*history.operations, operation))
-    after = _project_timeline(root, revised, objects, regions=regions)
+    inputs = {} if regions is None else dict(regions)
+    available = dict(inputs)
+    after = _project_timeline(root, revised, objects, regions=available)
     retained = None if acquisition is None else prepare_acquisition_write(root, acquisition, active=False)
     targets = [] if retained is None else list(retained.paths)
     catalogue_changed = json_digest(before.document) != json_digest(after.document)
@@ -132,7 +136,8 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
         if json_digest(object_catalogue_payload(objects)) != json_digest(before.document):
             raise InvalidMeasurement("The catalogue has changes outside the saved actions. Read it again before editing.")
         path = objects_path(root)
-        targets.extend((path, previous_record_path(path), *catalogue_region_paths(root, regions or {})))
+        regions = {**inputs, **projected_catalogue_regions(path, after.document, available)}
+        targets.extend((path, previous_record_path(path), *catalogue_region_paths(root, regions)))
     location = RecipeLocation.capture(root / SURVEY_RECIPE)
     recipe_changed = before.recipe != after.recipe
     if recipe_changed:

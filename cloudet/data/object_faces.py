@@ -126,6 +126,17 @@ class Face:
     def picks(self, scan: str | None = None) -> list[Source]:
         return [s for s in self.sources if s.kind == "pick" and (scan is None or s.scan == scan)]
 
+    def append_scan_source(self, source):
+        """Append a source, uniting Pick regions from the same scan."""
+        previous = next(iter(self.picks(source.scan)), None) if source.kind == "pick" else None
+        if previous is None:
+            self.sources.append(source)
+            return
+        regions = [part.region for part in (previous, source) if part.region is not None]
+        region = np.unique(np.concatenate(regions)) if regions else None
+        refs = tuple(dict.fromkeys((*previous.refs, *source.refs)))
+        self.sources[self.sources.index(previous)] = Source("pick", source.scan, region=region, refs=refs)
+
 
 @dataclass
 class Obj:
