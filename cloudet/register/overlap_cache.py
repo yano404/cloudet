@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.core.plyio import read_ply_xyz, validate_xyz
+from cloudet.core.plyio import check_ply, read_ply_xyz, validate_xyz
 from cloudet.data.block_cache import build_blocks, load_blocks
 from cloudet.data.cache_paths import registration_points_paths, scan_cache_dir
 from cloudet.data.cloud_identity import cloud_identity, matches_cloud_identity, prepare_cloud_identity
@@ -93,7 +93,7 @@ def read_overlap_points(root: str | Path, scan: Scan, voxel_mm: float, *, source
         if not source.is_file():
             return OverlapPoints(None, f"The point cloud for {scan.id} could not be found.")
         if not array_path.is_file() or not identity_path.is_file():
-            return _points_need_compute(scan)
+            return _points_need_compute(scan, source)
         if source_identity is None:
             source_identity = cloud_identity(source, memo_dir=array_path.parent, write_memo=False, should_stop=should_stop)
     except (OSError, ValueError):
@@ -105,10 +105,16 @@ def read_overlap_points(root: str | Path, scan: Scan, voxel_mm: float, *, source
                 return OverlapPoints(validate_xyz(points, array_path))
         except (EOFError, OSError, ValueError):
             pass
-    return _points_need_compute(scan)
+    return _points_need_compute(scan, source)
 
 
-def _points_need_compute(scan):
+def _points_need_compute(scan, source):
+    try:
+        check_ply(source)
+    except FileNotFoundError:
+        return OverlapPoints(None, f"The point cloud for {scan.id} could not be found.")
+    except (OSError, ValueError):
+        return OverlapPoints(None, f"The point cloud for {scan.id} could not be read.")
     return OverlapPoints(None, f"Compute overlaps to show the overlap points for {scan.id}.", needs_compute=True)
 
 

@@ -12,13 +12,15 @@ pytest.importorskip("open3d")
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextDocument
 
+from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.registration_files import transforms_path
-from cloudet.data.scans import DevicePosition
+from cloudet.data.scans import DevicePosition, load_scans, resolve_cloud_path
 from cloudet.data.settings import load_settings
 from cloudet.gui.common.jobs import JobName
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project
 from tests.support.overlap_testbed import OVERLAP_SETTINGS
+from tests.support.register_testbed import open_window
 from tests.support.window_actions import wait_for_result
 from tests.support.adjustment_window_testbed import project, qapp, walls, window
 
@@ -234,7 +236,6 @@ def test_adjust_status_lists_used_inputs(qtbot, window):
 @pytest.mark.rendering
 def test_card_explains_missing_icp_points(qtbot, project):
     """Overlap card explains missing icp points."""
-    from cloudet.data.cache_paths import registration_points_paths
     from cloudet.gui.window import ProjectWindow
 
     points, _ = registration_points_paths(project, "a", OVERLAP_SETTINGS.voxel_mm)
@@ -251,6 +252,25 @@ def test_card_explains_missing_icp_points(qtbot, project):
         assert "0 of 0" not in panes.card.text()
     finally:
         window.close()
+
+
+
+@pytest.mark.rendering
+def test_card_prefers_unreadable_scan(qtbot, project):
+    scans = load_scans(project)
+    with open_window(qtbot, project) as window:
+        panes = window.register_panes
+        panes.tabs.setCurrentWidget(panes.scans_tab.page)
+        resolve_cloud_path(project, scans.get("b")).write_bytes(b"Invalid PLY\n")
+        points, _ = registration_points_paths(project, "a", OVERLAP_SETTINGS.voxel_mm)
+        points.unlink()
+
+        panes.select_overlap(("a", "b"))
+        wait_for_result(qtbot, lambda: not window.job_queue.active)
+
+        message = "The point cloud for b could not be read."
+        assert message in panes.card.text()
+        assert message in window.status_message(workspace="register")
 
 
 @pytest.mark.rendering

@@ -15,12 +15,13 @@ from cloudet.data.block_cache import blocks_dir, has_source_blocks
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.cloud_identity import cloud_identity
 from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path, save_scans
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.core.se3 import apply
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.results import adjust_project
 from cloudet.register.overlaps import edge_freshness
+from cloudet.register.overlap_cache import read_overlap_points
 from cloudet.register.overlap_review import OverlapGeometry, shared_overlap_faces
 from cloudet.register.overlaps import compute_edges, load_edges
 from cloudet.data.registration_files import load_transforms, transforms_path
@@ -127,8 +128,6 @@ def test_registration_ignores_junk_files(project, tmp_path):
 
     Os files in the registration folders change nothing.
     """
-    from cloudet.data.scans import load_scans
-
     root, _ = project
     copy = tmp_path / "copy"
     shutil.copytree(root, copy)
@@ -149,7 +148,6 @@ def test_project_move_keeps_overlaps(project, tmp_path, monkeypatch):
 
     Moving a project preserves its overlaps.
     """
-    import os
     root, overlaps = project
     copied = tmp_path / "moved"
     shutil.copytree(root, copied)
@@ -397,6 +395,18 @@ def test_reuse_restores_display_points(overlap_copy, points):
 
     assert cached.read_bytes() == original_points
     assert edges_mod.read_index(overlap_copy) == original_index
+
+
+def test_reports_truncated_cloud(overlap_copy):
+    scan = load_scans(overlap_copy).get("b")
+    source = resolve_cloud_path(overlap_copy, scan)
+    header = source.read_bytes().partition(b"end_header\n")[0] + b"end_header\n"
+    source.write_bytes(header)
+
+    available = read_overlap_points(overlap_copy, scan, OVERLAP_SETTINGS.voxel_mm)
+
+    assert available.problem == "The point cloud for b could not be read."
+    assert not available.needs_compute
 
 
 def test_faces_follow_the_open_project(overlap_copy):
