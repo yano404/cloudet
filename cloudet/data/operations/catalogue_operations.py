@@ -7,11 +7,13 @@ from pathlib import PurePosixPath
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
+from cloudet.data.object_faces import Face
 from cloudet.data.objects import Objects, assumed_face_error
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload
 from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.records import edit_timestamp
 
 
 _CATALOGUE_ACTION = "catalogue."
@@ -21,9 +23,11 @@ _COMMANDS = {
     "catalogue.rename_face": ("face", ("name",), Objects.rename_face),
     "catalogue.rename_object": ("object", ("name",), Objects.rename_object),
     "catalogue.delete_face": ("face", (), Objects.delete_face),
+    "catalogue.move_face": ("face", ("owner",), Objects.move_face),
     "catalogue.assume_face_error": ("face", ("sigma_mm",), Objects.assume_face_error),
     "catalogue.use_photo_point_in_face": ("face", ("point", "use"), Objects.set_face_photo_use),
 }
+_CREATIONS = {"catalogue.create_object": "object", "catalogue.create_face": "face"}
 
 
 @dataclass(frozen=True)
@@ -36,22 +40,49 @@ class CatalogueAction:
 
 
 def _command_kind(name):
+    if name in ("new object", "new face"):
+        name = name.replace("new ", "create ", 1)
     return f"{_CATALOGUE_ACTION}{name.replace(' ', '_')}"
 
 
 def has_catalogue_command(name):
     """Tell whether a catalogue edit is recorded by its intended action."""
-    return _command_kind(name) in _COMMANDS
+    kind = _command_kind(name)
+    return kind in _COMMANDS or kind in _CREATIONS
 
 
 def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
-    return operation.kind in _COMMANDS and "faces" not in operation.values
+    return (operation.kind in _COMMANDS or operation.kind in _CREATIONS) and "faces" not in operation.values
 
 
-def record_catalogue_command(objects, name, identity, value, *, workspace=None):
+def record_catalogue_command(objects, name, identity, value, *, workspace=None, at=None):
     """Apply and record a catalogue command without appending a second edit."""
     kind = _command_kind(name)
+    if kind in _CREATIONS:
+        operation = _record_creation(objects, kind, identity, value, workspace, at)
+    else:
+        operation = _record_face_or_object_change(kind, identity, value, workspace)
+    _apply_catalogue_command(objects, operation)
+    return operation
+
+
+def _record_creation(objects, kind, identity, name, workspace, at):
+    entity = _CREATIONS[kind]
+    values = {"name": str(name).strip()}
+    if workspace is not None:
+        values["workspace"] = workspace
+    targets = ()
+    if entity == "object":
+        created = identity or objects.allocate_object_id()
+    else:
+        created = objects.allocate_face_id()
+        targets = () if identity is None else (f"object:{identity}",)
+        values["made"] = {"by": "hand", "at": at or edit_timestamp()}
+    return record_operation(kind, targets=targets, values=values, creates=(f"{entity}:{created}",))
+
+
+def _record_face_or_object_change(kind, identity, value, workspace):
     entity, fields, _ = _COMMANDS[kind]
     arguments = () if not fields else (value,) if len(fields) == 1 else value
     values = dict(zip(fields, arguments, strict=True))
@@ -64,12 +95,30 @@ def record_catalogue_command(objects, name, identity, value, *, workspace=None):
     targets = (f"{entity}:{identity}",)
     if "point" in values:
         targets += (f"photo:{values['point']}",)
-    operation = record_operation(kind, targets=targets, values=values)
-    _apply_catalogue_command(objects, operation)
-    return operation
+    if values.get("owner") is not None:
+        targets += (f"object:{values['owner']}",)
+    return record_operation(kind, targets=targets, values=values)
+
+
+def _create_catalogue_entity(objects, operation):
+    created, = operation.creates
+    entity, _, identity = created.partition(":")
+    if entity != _CREATIONS[operation.kind] or not identity:
+        raise ValueError("The creation needs its original object or face identity.")
+    name = operation.values["name"]
+    if entity == "object":
+        objects.add_object(name, oid=identity, record_edit=False)
+    else:
+        if objects.allocate_face_id(identity) != identity:
+            raise ValueError(f"Face {identity} already exists.")
+        owner = operation.targets[0].removeprefix("object:") if operation.targets else None
+        objects.add_face(Face(identity, name, made=operation.values["made"]), owner)
 
 
 def _apply_catalogue_command(objects, operation):
+    if operation.kind in _CREATIONS:
+        _create_catalogue_entity(objects, operation)
+        return
     expected, fields, apply = _COMMANDS[operation.kind]
     entity, _, identity = next(iter(operation.targets), "").partition(":")
     if entity != expected or not identity:
@@ -111,6 +160,13 @@ def is_catalogue_edit(operation):
     """Recognize a catalogue action that belongs in the operator's Undo list."""
     return (operation.kind.startswith(_CATALOGUE_ACTION)
             and operation.kind not in (_CATALOGUE_SEED, _CATALOGUE_INPUT, "catalogue.undo"))
+
+
+def catalogue_action_label(operation):
+    """Name the saved catalogue action for display."""
+    if operation.kind in _CREATIONS:
+        return f"New {_CREATIONS[operation.kind]}"
+    return operation.kind.removeprefix(_CATALOGUE_ACTION).replace("_", " ").capitalize()
 
 
 def catalogue_seed_document(history):

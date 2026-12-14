@@ -5,6 +5,7 @@ from functools import partial
 from typing import Callable
 
 from cloudet.data.object_storage import undo_catalogue_action
+from cloudet.data.operations.catalogue_operations import catalogue_action_label
 from cloudet.gui.common.edit_history import UndoRecord
 
 
@@ -45,7 +46,7 @@ class CatalogueEdits:
     def reopen_undo(self, root, operation):
         """Restore a catalogue action with the same refresh used by a live edit."""
         action = operation.kind.removeprefix("catalogue.")
-        label = action.replace("_", " ").capitalize()
+        label = catalogue_action_label(operation)
         face = next((target.split(":", 1)[1] for target in operation.targets if target.startswith("face:")), None)
         scope = None if face is None else ("inspection", face)
         restore = partial(self._restore_saved_catalogue, operation.identity, action, face)

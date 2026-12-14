@@ -86,6 +86,28 @@ def _command_operand(operation, objects):
     return (TimelineOperand((f"{entity}s", identity), label, available),) if available else ()
 
 
+def _destination_owner(objects, identity, owner):
+    choices = tuple(TargetChoice(scope.identity, scope.name) for scope in objects.scopes(include_empty=True))
+    available = _available_choices(choices, (owner,))
+    return (TimelineOperand(("owner", identity), "Destination object", available),) if available else ()
+
+
+def _command_operands(operation, objects):
+    if operation.creates:
+        created, = operation.creates
+        entity, _, identity = created.partition(":")
+        name = TimelineOperand(("name", f"{entity}s", identity), "Name", text=operation.values["name"])
+        if entity == "face":
+            owner = operation.targets[0].removeprefix("object:") if operation.targets else None
+            return (*_destination_owner(objects, identity, owner), name)
+        return (name,)
+    primary = _command_operand(operation, objects)
+    if operation.kind == "catalogue.move_face":
+        face = operation.targets[0].removeprefix("face:")
+        return (*primary, *_destination_owner(objects, face, operation.values["owner"]))
+    return primary
+
+
 def catalogue_operands(operation, objects):
     """Show replacements for the actual entities changed by this catalogue edit."""
     if operation.kind == _PHOTO_USE:
@@ -94,7 +116,7 @@ def catalogue_operands(operation, objects):
         except KeyError:
             return ()
     if is_catalogue_command(operation):
-        return _command_operand(operation, objects)
+        return _command_operands(operation, objects)
     faces = _face_choices(objects)
     if operation.kind in _PICK_EDITS:
         changed = operation.values["faces"]["after"]
@@ -169,6 +191,29 @@ def _edit_targets(operation, selected, destination, document):
     return targets, values
 
 
+def _replace_catalogue_command(operation, role, destination):
+    targets, values = operation.targets, operation.values
+    if role == "name":
+        name = destination.strip()
+        if not name:
+            raise InvalidMeasurement("Enter a nonempty name.")
+        values = {**values, "name": name}
+    elif role == "owner":
+        owner = () if destination is None else (f"object:{destination}",)
+        if operation.creates:
+            targets = owner
+        else:
+            targets = (targets[0], *owner)
+            values = {**values, "owner": destination}
+    elif role == "photo_use":
+        targets = (targets[0], f"photo:{destination}")
+        values = {**values, "point": destination}
+    else:
+        entity = targets[0].partition(":")[0]
+        targets = (f"{entity}:{destination}", *targets[1:])
+    return replace(operation, targets=targets, values=values)
+
+
 def catalogue_operand_edit(operation, document, location, destination, *, base, approval=None):
     """Apply the original decision to a replacement and validate its catalogue."""
     objects = objects_from_payload(document, base, listing=True)
@@ -176,12 +221,7 @@ def catalogue_operand_edit(operation, document, location, destination, *, base, 
     if selected is None or (selected.text is None and all(choice.identity != destination for choice in selected.choices)):
         raise InvalidMeasurement("That target was not available at this point in the timeline.")
     if is_catalogue_command(operation):
-        if location[0] == "photo_use":
-            revised = replace(operation, targets=(operation.targets[0], f"photo:{destination}"),
-                              values={**operation.values, "point": destination})
-        else:
-            entity = operation.targets[0].partition(":")[0]
-            revised = replace(operation, targets=(f"{entity}:{destination}", *operation.targets[1:]))
+        revised = _replace_catalogue_command(operation, location[0], destination)
         replay_catalogue_command(document, revised, base)
         return {"targets": list(revised.targets), "values": revised.values}, {}
     if location == ("faces", _receiving_face(operation)):

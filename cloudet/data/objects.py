@@ -204,7 +204,7 @@ class Objects:
         if record_edit:
             self.edits.append(edit_entry("delete face", fid, face.name, None, at))
 
-    def move_face(self, fid: str, oid: str | None, *, at: str | None = None) -> None:
+    def move_face(self, fid: str, oid: str | None, *, at: str | None = None, record_edit=True) -> None:
         """Face ``fid`` to object ``oid`` (None: unassigned)."""
         f, src = self.face(fid), self.owner(fid)
         dst = None if oid is None else self.object(oid)
@@ -213,7 +213,8 @@ class Objects:
         self._name_free(f.name, dst)
         (src.faces if src is not None else self.unassigned).remove(f)
         (dst.faces if dst is not None else self.unassigned).append(f)
-        self.edits.append(edit_entry("move face", fid, None if src is None else src.id, oid, at))
+        if record_edit:
+            self.edits.append(edit_entry("move face", fid, None if src is None else src.id, oid, at))
 
     def assume_face_error(self, face_id: str, sigma_mm: float | None, *, at: str | None = None, record_edit=True):
         """Record a manually assumed uncertainty or remove the assumption."""
@@ -247,7 +248,7 @@ class Objects:
         return f"object-{uuid4().hex}"
 
     def add_object(self, name: str, *, oid: str | None = None, at: str | None = None,
-                   symbol: str | None = None) -> Obj:
+                   symbol: str | None = None, record_edit=True) -> Obj:
         """Create an object with an available name."""
         name = available_object_name(name, (item.name for item in self.objects))
         oid = str(oid or name).strip()
@@ -255,7 +256,8 @@ class Objects:
             raise ValueError(f"an object {oid!r} exists (ids are compared ignoring case)")
         o = Obj(oid, name, symbol)
         self.objects.append(o)
-        self.edits.append(edit_entry("add object", oid, None, name, at))
+        if record_edit:
+            self.edits.append(edit_entry("add object", oid, None, name, at))
         return o
 
     def add_face(self, face: Face, oid: str | None = None) -> Face:

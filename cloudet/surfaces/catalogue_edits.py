@@ -27,11 +27,9 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             objects = deepcopy(snapshot)
         workspace = authored if isinstance(authored, str) else None
         if authored and has_catalogue_command(op):
-            action = record_catalogue_command(objects, op, target, value, workspace=workspace)
+            action = record_catalogue_command(objects, op, target, value, workspace=workspace, at=at)
             save_objects(root, objects, action=action)
             return objects
-        if authored and op == "new object" and target is None:
-            target = objects.allocate_object_id()
         _edit_objects(root, objects, op, target, value, at, from_face=from_face,
                       notices=[] if notices is None else notices)
         action = CatalogueAction(op.replace(" ", "_"), workspace=workspace) if authored else None

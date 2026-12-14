@@ -164,6 +164,19 @@ def test_moved_creation_keeps_face_id(fitted):
     assert [face.id for face in load_objects(root).unassigned] == [identity]
 
 
+def test_move_uses_the_selected_owner(fitted):
+    root, _, _ = fitted
+    owner = edit_objects(root, "new object", None, "Stand", authored="measure").objects[-1]
+    edit_objects(root, "move face", "left", owner.id, authored="measure")
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+    destination = next(operand for operand in timeline_replacements(*request) if operand.location[0] == "owner")
+
+    updated = retarget_measure_action(*request, destination.location, None)
+
+    assert updated.objects.owner("left") is None
+
+
 def test_rejects_unavailable_photo_target(fitted):
     root, _, _ = fitted
     objects = load_objects(root)

@@ -5,7 +5,9 @@ from dataclasses import dataclass
 from cloudet.data.files import project_reader
 from cloudet.data.object_storage import load_objects, objects_from_payload, objects_path
 from cloudet.data.objects import Objects
-from cloudet.data.operations.catalogue_operations import catalogue_seed_document, replay_catalogue_operations
+from cloudet.data.operations.catalogue_operations import (
+    catalogue_action_label, catalogue_seed_document, replay_catalogue_operations,
+)
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_history import Operation, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -163,7 +165,7 @@ def _row_words(operation, objects):
         targets = " · ".join(filter(None, (step.get("id"), " · ".join(names))))
         return label, targets, result
     name = operation.kind.removeprefix("catalogue.")
-    label = _FACE_ACTIONS.get(name) or name.replace("_", " ").capitalize()
+    label = _FACE_ACTIONS.get(name) or catalogue_action_label(operation)
     return label, " · ".join(names), ""
 
 
