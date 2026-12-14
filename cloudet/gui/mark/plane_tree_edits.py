@@ -71,7 +71,8 @@ class PlaneTreeEdits:
         with model.transaction():
             model.replace_planes(ids, (result.plane,))
             model.select(region.id)
-        self._record_merge(model, scan, result.plane, previous, previous_view)
+        self._record_plane_edit(previous, (result.plane,), previous_view, label="Merge planes",
+                                restored="Restored the original planes and stickers.")
         details = (*[f"Carried {source}" for source in result.carried], *result.refused)
         heading = f"Merged and fitted {len(ids)} planes as {region.name}"
         elapsed = perf_counter() - started
@@ -79,33 +80,37 @@ class PlaneTreeEdits:
         window.status(f"{heading} · {len(result.carried)} carried · Undo", workspace="mark",
                       details="\n".join(details))
 
-    def _record_merge(self, model, scan, merged, previous, view):
+    def _record_plane_edit(self, previous, replacements, view, *, label, restored):
         window = self.page.window()
+        model = window.project_state.mark
+        scan = model.open_sid
         recording = self.page.sticker_recording
         sticker_edit = recording.undo.track(scan, previous)
+        original_ids = {plane.id for plane in previous}
+        expected = dict.fromkeys(original_ids)
+        expected.update({plane.id: plane.digest for plane in replacements})
+        replacement_ids = tuple(plane.id for plane in replacements)
 
         def problem():
             if window.project_state.mark is not model:
                 return "the Mark editing session was closed"
-            current = {plane.id: plane for plane in model.planes(scan)}
-            if merged.id not in current or current[merged.id].digest != merged.digest:
-                return "the merged plane changed"
-            if any(plane.id in current for plane in previous if plane.id != merged.id):
-                return "an original plane has been restored"
+            current = {plane.id: plane.digest for plane in model.planes(scan)}
+            if any(current.get(identity) != digest for identity, digest in expected.items()):
+                return "a plane affected by this edit has changed"
             return None
 
         def restore_planes():
-            ids = {plane.id for plane in previous}
             with model.transaction():
-                model.replace_planes((merged.id,), previous, sid=scan)
-                model.set_hidden(ids - view.hidden, False, sid=scan)
-                model.set_hidden(ids & view.hidden, True, sid=scan)
-                model.select_planes(view.selected_planes, view.active_plane_id, sid=scan)
+                model.replace_planes(replacement_ids, previous, sid=scan)
+                model.set_hidden(original_ids - view.hidden, False, sid=scan)
+                model.set_hidden(original_ids & view.hidden, True, sid=scan)
+                available = {plane.id for plane in model.planes(scan)}
+                model.select_planes(view.selected_planes & available, view.active_plane_id, sid=scan)
 
         window.edit_history.record(UndoRecord(
-            "Merge planes", window.project_state.view.root,
+            label, window.project_state.view.root,
             lambda _root: recording.restore_edit(sticker_edit, restore_planes),
-            lambda _result, workspace: window.status("Restored the original planes and stickers.", workspace=workspace),
+            lambda _result, workspace: window.status(restored, workspace=workspace),
             unavailable_reason=problem,
         ))
 
@@ -175,9 +180,13 @@ class PlaneTreeEdits:
         gids = sorted({gid for gid in gids if self.page.edits.get_plane(gid) is not None})
         if not gids:
             raise UserError("no active plane")
-        names = [self.page.edits.get_plane(gid)["name"] for gid in gids]
-        self.page.window().project_state.mark.delete_planes(gids)
-        self.page.window().status("deleted " + ", ".join(names), workspace="mark")
+        window = self.page.window()
+        model = window.project_state.mark
+        previous = tuple(model.plane(identity) for identity in gids)
+        view = model.view()
+        model.delete_planes(gids)
+        self._record_plane_edit(previous, (), view, label="Delete planes", restored="Restored the deleted planes and stickers.")
+        window.status("deleted " + ", ".join(plane.name for plane in previous), workspace="mark")
 
     def rename_circle(self, text: str, plane_id, circle_index: int):
         """Circle names are marker labels: the same sticker gets the same name in every scan."""

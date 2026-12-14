@@ -28,7 +28,7 @@ class StickerEdit:
     def require_published(self, markers):
         """Refuse to overwrite any later review of the affected observations."""
         if self.observations(markers) != self.published:
-            raise CalculationRefused("The merged stickers were changed after export. Their decisions cannot be restored.")
+            raise CalculationRefused("The affected stickers changed after export. Their decisions cannot be restored.")
 
 
 class StickerUndo:
