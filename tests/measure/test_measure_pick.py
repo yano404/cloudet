@@ -1,11 +1,14 @@
 """Measure saves one Pick's original rows from its visible scans."""
 
 from dataclasses import replace
+from time import time_ns
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data import cloud_identity
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import save_objects
 from cloudet.data.objects import Objects
@@ -20,8 +23,11 @@ from tests.support.survey_testbed import fixed_adjustment, placed_scan_project
 
 
 @pytest.fixture
-def two_scans(tmp_path):
-    return tmp_path, placed_scan_project(tmp_path)
+def two_scans(tmp_path, monkeypatch):
+    # Build the test cache with file timestamps outside the memo's recency guard.
+    with monkeypatch.context() as clock:
+        clock.setattr(cloud_identity, "time", SimpleNamespace(time_ns=lambda: time_ns() + cloud_identity.RACY_NS))
+        return tmp_path, placed_scan_project(tmp_path)
 
 
 def _pick(project, display):
@@ -39,8 +45,6 @@ def test_one_pick_keeps_both_scans(two_scans):
 
 def test_reuses_blocks_without_hashing(two_scans, monkeypatch):
     """Existing blocks are opened without hashing the source."""
-    from cloudet.data import cloud_identity
-
     project, display = two_scans
 
     def unexpected_hash(*args, **options):

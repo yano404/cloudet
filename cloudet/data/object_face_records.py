@@ -139,6 +139,13 @@ def source_from_record(record, base, where, regions=None, *, listing=False):
                   excluded_stickers=tuple(excluded))
 
 
+def materialize_source_region(source, base, where, regions):
+    """Open the saved vertex array only when the source still holds its attachment alone."""
+    if source.region is None and source.attachment is not None:
+        return source_from_record(source_to_record(source), base, where, regions)
+    return source
+
+
 def face_from_record(record: dict, base: Path | None, *, regions=None, listing=False) -> Face:
     """Read a face's Pick arrays, or read its source descriptions for a listing."""
     face_id = str(record["id"])

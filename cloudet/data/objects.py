@@ -179,10 +179,6 @@ class Objects:
 
     # Catalogue edits.
 
-    def record_pick_device(self, face_id: str, scan_counts: dict[str, int], backend: str) -> None:
-        """Record which device supplied new point indices for one saved Pick."""
-        self.edits.append(edit_entry("pick region", face_id, None, {"scans": scan_counts, "compute_backend": backend}, None))
-
     def rename_object(self, oid: str, name: str) -> None:
         """Change an object's label while preserving its identity."""
         owner = self.object(oid)

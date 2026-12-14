@@ -6,6 +6,7 @@ import pytest
 from cloudet.data.object_faces import Face
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.gui.project_selection import FaceKey
@@ -36,9 +37,9 @@ def test_one_viewport_pick_publishes_a_fit(tmp_path, qtbot, monkeypatch):
 
         result = load_active_survey(project)
         assert {source["scan"] for source in result.body["faces"]["u1"]["sources"]} == {"first", "second"}
-        provenance = load_objects(project).edits[-1]
-        assert provenance["op"] == "pick region"
-        assert provenance["after"]["compute_backend"] == "numpy"
+        operation = read_operation_history(project).operations[-1]
+        assert operation.kind == "catalogue.pick"
+        assert operation.values["compute_backend"] == "numpy"
 
 
 

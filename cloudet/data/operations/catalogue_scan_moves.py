@@ -1,6 +1,6 @@
 """Move the recorded scan sources from one face to another."""
 
-from cloudet.data.object_face_records import source_from_record, source_to_record
+from cloudet.data.object_face_records import materialize_source_region, source_to_record
 from cloudet.data.operations.operation_updates import record_operation
 
 
@@ -40,13 +40,7 @@ def append_recorded_scan_source(face, source, base, regions):
     """Load vertex arrays only when the receiving face already has a Pick to merge."""
     previous = next(iter(face.picks(source.scan)), None) if source.kind == "pick" else None
     if previous is not None:
-        resolved = _materialized_source(previous, base, face.name, regions)
+        resolved = materialize_source_region(previous, base, face.name, regions)
         face.sources[face.sources.index(previous)] = resolved
-        source = _materialized_source(source, base, face.name, regions)
+        source = materialize_source_region(source, base, face.name, regions)
     face.append_scan_source(source)
-
-
-def _materialized_source(source, base, name, regions):
-    if source.region is None and source.attachment is not None:
-        return source_from_record(source_to_record(source), base, name, regions)
-    return source

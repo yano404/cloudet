@@ -5,7 +5,9 @@ from dataclasses import dataclass
 from cloudet.data.files import project_reader
 from cloudet.data.object_storage import load_objects, object_catalogue_payload, objects_from_payload, objects_path
 from cloudet.data.objects import Objects
-from cloudet.data.operations.catalogue_operations import catalogue_seed_document, is_catalogue_edit, replay_catalogue_operations
+from cloudet.data.operations.catalogue_operations import (
+    catalogue_seed_document, is_catalogue_command, is_catalogue_edit, replay_catalogue_operations,
+)
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -119,8 +121,9 @@ def prepare_timeline_replacement(root, history, action, location, destination):
     if is_catalogue_edit(action):
         if location[0] == "pick_destination":
             require_timeline_point_versions(context)
-            original = history.through(action.identity).operations[-1]
-            return picked_operand_edit(action, original, context.document, context.base, (location, destination))
+            if not is_catalogue_command(action):
+                original = history.through(action.identity).operations[-1]
+                return picked_operand_edit(action, original, context.document, context.base, (location, destination))
         inspection = inspection_replacement(context, location, destination)
         return catalogue_operand_edit(context, location, destination, inspection=inspection)
     raise InvalidMeasurement("This action has no replaceable operand.")

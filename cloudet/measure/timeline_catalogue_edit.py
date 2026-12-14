@@ -8,6 +8,7 @@ import numpy as np
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes, catalogue_face_rows
 from cloudet.data.operations.catalogue_operations import is_catalogue_command, replay_catalogue_command
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES
+from cloudet.data.operations.catalogue_picks import PICK_COMMANDS
 from cloudet.data.operations.catalogue_records import objects_path, projected_catalogue_regions
 from cloudet.data.operations.catalogue_scan_moves import MOVE_SCAN_SOURCES
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
@@ -19,7 +20,6 @@ from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
 
 
 _PHOTO_USE = "catalogue.use_photo_point_in_face"
-_PICK_EDITS = {"catalogue.pick", "catalogue.replace_pick"}
 
 
 def _face_choices(objects):
@@ -105,7 +105,8 @@ def _scan_move_origin(operation, objects):
         if all(source in records for source in required):
             compatible.append(choice)
     if compatible:
-        return (TimelineOperand(("scan_origin", origin), objects.face(origin).name, tuple(compatible)),)
+        label = next((face.name for _, face in objects.faces() if face.id == origin), "Source face")
+        return (TimelineOperand(("scan_origin", origin), label, tuple(compatible)),)
     return ()
 
 
@@ -137,10 +138,14 @@ def catalogue_operands(operation, objects):
             return ()
     if operation.kind == APPLY_NAME_RULES:
         return ()
+    if operation.kind in PICK_COMMANDS and is_catalogue_command(operation):
+        identity = operation.targets[0].removeprefix("face:")
+        choices = _available_choices(_face_choices(objects), (identity,))
+        return (TimelineOperand(("pick_destination", identity), "Destination for the picked points", choices),) if choices else ()
     if is_catalogue_command(operation):
         return _command_operands(operation, objects)
     faces = _face_choices(objects)
-    if operation.kind in _PICK_EDITS:
+    if operation.kind in PICK_COMMANDS:
         changed = operation.values["faces"]["after"]
         return (*_pick_destinations(faces, changed), *_object_roles(operation, objects))
     owners = tuple(TargetChoice(owner.id, owner.name) for owner in objects.objects)
@@ -236,6 +241,8 @@ def _replace_catalogue_command(operation, role, destination):
     else:
         entity = targets[0].partition(":")[0]
         targets = (f"{entity}:{destination}", *targets[1:])
+        if role == "pick_destination":
+            values = {**values, "clear_approval": True}
     return replace(operation, targets=targets, values=values)
 
 
@@ -338,7 +345,7 @@ def picked_operand_edit(operation, original, document, base, selection):
     location, destination = selection
     objects = objects_from_payload(document, base)
     targets = _pick_destinations(_face_choices(objects), operation.values["faces"]["after"])
-    if operation.kind not in _PICK_EDITS or not any(
+    if operation.kind not in PICK_COMMANDS or not any(
         choice.identity == destination for operand in targets if operand.location == location for choice in operand.choices
     ):
         raise InvalidMeasurement("Choose another face that was available for this Pick.")

@@ -10,6 +10,7 @@ from cloudet.data.markers import load_markers
 from cloudet.data.objects import Objects
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, objects_version, save_objects
+from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.photo_matches import current_matches, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
@@ -140,8 +141,10 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
         version = replace_pick.version if replace_pick is not None else expected_version
         objects = load_objects(project, expected_version=version) or Objects()
         before = ()
+        original = None
         if destination is not None:
             chosen = objects.face(destination)
+            original = tuple(chosen.sources)
             if replace_pick is not None:
                 chosen.sources = list(replace_pick.sources)
             before = tuple(chosen.sources)
@@ -160,17 +163,20 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
         route = route_pick(objects, pick, geometries, add_to=destination, values=rules, shared_faces=shared_faces)
         if route.rule == "refused":
             return PickAssignment(objects, None, route.why, {})
+        created = route.face is None
+        if original is None:
+            original = () if created else tuple(objects.face(route.face).sources)
         counts = {}
         for scan, indices in parts.items():
             target, counts[scan] = add_pick(objects, route, PickInfo(scan, indices))
             route = Routing(target.id, route.rule, route.why, route.notices)
         edit = None
         if any(counts.values()) or replace_pick is not None:
-            if picked.compute_backend is not None:
-                objects.record_pick_device(route.face, counts, picked.compute_backend)
             if picked.point_files is not None:
                 picked.point_files.verify_cloud_versions("Pick")
-            save_objects(project, objects, action="replace_pick" if replace_pick is not None else "pick")
+            operation, regions = record_measured_pick(target, original, counts, picked.compute_backend, created=created,
+                                                       replacing=replace_pick is not None)
+            save_objects(project, objects, action=operation, additional_regions=regions)
             if destination is not None:
                 edit = PickEdit(before, objects_version(project))
         return PickAssignment(objects, route.face, route.why, counts, tuple(route.notices), edit)
