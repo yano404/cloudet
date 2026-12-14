@@ -21,7 +21,8 @@ from cloudet.gui.register.solutions import INPUTS_MARK, NAME
 from cloudet.register.results import adjust_project, adjustment_with_inputs
 from cloudet.register.solution_align import aligned_moves
 from cloudet.register.solution_commands import keep_solution
-from cloudet.data.solution_catalogue import measure_solution, solution_names
+from cloudet.register.solution_comparison import compare_solutions
+from cloudet.data.solution_catalogue import measure_solution, solution_doc, solution_names
 
 from tests.support.window_actions import wait_for_result
 from tests.support.adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
@@ -63,9 +64,16 @@ def saved_alternatives(solution_catalog):
 
 
 @pytest.fixture
-def comparison_window(qtbot, solution_catalog, tmp_path):
+def comparison_project(solution_catalog, tmp_path):
+    original, saved = solution_catalog
     root = tmp_path / "comparison"
-    shutil.copytree(solution_catalog[0], root)
+    shutil.copytree(original, root)
+    return root, saved
+
+
+@pytest.fixture
+def comparison_window(qtbot, comparison_project):
+    root, _ = comparison_project
     with open_window(qtbot, root) as window:
         yield window
 
@@ -90,6 +98,21 @@ def compared_alternatives(comparison_window, qtbot, saved_alternatives):
     assert window.statusBar().currentMessage() == "Comparing base and no a–c …"
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
     return window.register_panes.compare_view
+
+
+def test_reports_overlap_uncertainty(comparison_project):
+    root, saved = comparison_project
+    settings = load_settings(root)
+    prior = solution_doc(root, saved.without_overlap)["params"]["icp_shared_sigma_mm"]
+    params = replace(settings.registration, icp_shared_sigma_mm=1.5)
+    save_settings(root, replace(settings, registration=params))
+    solved, versions = adjustment_with_inputs(root, params)
+    later, warning = keep_solution(root, solved, versions, name="Wider overlap uncertainty")
+    assert not warning
+
+    comparison = compare_solutions(root, params, saved.without_overlap, later.id)
+
+    assert ("shared ICP σ", f"{prior} mm", "1.5 mm") in comparison["differs"]
 
 
 @pytest.mark.rendering

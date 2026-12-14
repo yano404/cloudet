@@ -109,6 +109,13 @@ def _differs(da: dict, db: dict) -> list[tuple[str, str, str]]:
     if bool(pa.get("variance_components")) != bool(pb.get("variance_components")):
         out.append(("weights", "estimated (VCE)" if pa.get("variance_components") else "as given",
                     "estimated (VCE)" if pb.get("variance_components") else "as given"))
+    first_sigma = pa.get("icp_shared_sigma_mm")
+    second_sigma = pb.get("icp_shared_sigma_mm")
+    if first_sigma != second_sigma:
+        before, after = ("not recorded" if sigma is None else f"{sigma} mm" for sigma in (first_sigma, second_sigma))
+        out.append(("shared ICP σ", before, after))
+    if not out and pa != pb:
+        out.append(("Registration settings", "", "differ"))
     return out
 
 
