@@ -15,13 +15,10 @@ from cloudet.data.formats import (
     COMPLETE, EDGES, MARKERS, MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES,
     SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS, load_payload, store_payload,
 )
-from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import converted_backup_path, restore_record_backup
 from cloudet.data.records import edit_timestamp, format_backup_path, record_backup_paths
-from cloudet.data.references import RefObservation, RefPoint, References, load_references, save_references
 from cloudet.data.registration_files import previous_dir, verify_previous_files
-from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
 from cloudet.data.solution_catalogue import solution_names
 from cloudet.data.solutions import load_solutions
 from cloudet.data.survey.result_format import MEASURE_RESULTS
@@ -334,42 +331,6 @@ def test_rejected_record_is_unchanged(project_root):
     with pytest.raises(MigrationError, match="settings.json"):
         migrate_project(project_root)
     assert invalid.read_bytes() == original
-
-
-@pytest.fixture
-def named_position(project_root):
-    model = DevicePosition("mount", "Mount", legacy_name="Station")
-    scans = ScanSet([Scan("a", "a.ply", fixed=True, position="Station"),
-                     Scan("b", "b.ply", position="Station", position_id=model.id)], (model,))
-    paths = [
-        save_scans(project_root, scans),
-        save_markers(project_root, MarkerSet([Observation("a", "Cone", (1, 2, 3), position="Station")])),
-        save_references(project_root, References([
-            RefPoint("Cone", observations=[RefObservation("b", (2, 3, 4), position="Station")]),
-        ])),
-    ]
-    return {path: path.read_bytes() for path in paths}
-
-
-def test_dry_run_lists_position_links(project_root, named_position):
-    before = snapshot(project_root)
-    assert set(migrate_project(project_root, dry_run=True)) == {str(path) for path in named_position}
-    assert snapshot(project_root) == before
-
-
-def test_references_share_the_same_position(project_root, named_position):
-    migrate_project(project_root)
-    scans = load_scans(project_root)
-    marker, = load_markers(project_root).observations
-    reference, = load_references(project_root).points[0].observations
-    for linked in (scans.get("a"), scans.get("b"), marker, reference):
-        assert (linked.position, linked.position_id) == ("", "mount")
-
-
-def test_named_links_keep_original_group(project_root, named_position):
-    migrate_project(project_root)
-    for path, original in named_position.items():
-        assert path.with_name(path.name + ".before-positions").read_bytes() == original
 
 
 @pytest.fixture

@@ -12,37 +12,41 @@ from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects
+from cloudet.data.formats import MARKERS, SCANS
 from tests.support.project_records import sample_name_rules
 from tests.support.project_records import read_project_json
-from cloudet.data.position_migration import migrate_positions
+from cloudet.data.records import UnsupportedRecord
+from cloudet.migrate.project_formats import migrate_project
 from cloudet.data.input_versions import input_versions
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
 from cloudet.data.rules import RuleValues
 from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings, save_settings
 from cloudet.register.adjust import PairEdge, adjust
-from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_doc, save_markers
 from cloudet.data.photo_edits import photogrammetry_digest
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.observation_ownership import resolve_position_cones
-from cloudet.data.scans import Scan, ScanSet, legacy_position_id, load_scans, save_scans
+from cloudet.data.scans import Scan, ScanSet, legacy_position_id, load_scans
+from tests.support.project_records import write_project_record
 
 
 @pytest.fixture
 def migrated_positions(tmp_path):
     scans = ScanSet([Scan("a", "a.ply", fixed=True, position="位置 1"),
                      Scan("b", "b.ply", position="位置 1"), Scan("c", "c.ply", position="位置 2")])
-    save_scans(tmp_path, scans)
+    records = [{"id": scan.id, "cloud": scan.cloud, "fixed": scan.fixed, "position": scan.position} for scan in scans]
+    write_project_record(tmp_path / "scans.json", SCANS, {"scans": records})
     xyz = (1, 2, 3)
     markers = MarkerSet([Observation("a", "T4", xyz, position="位置 1"),
                          Observation("c", "T4", xyz, position="位置 2"),
                          Observation("no_scan", "T8", xyz, position="位置 15")], sigma_mm=.02)
-    save_markers(tmp_path, markers)
+    write_project_record(tmp_path / "registration" / "markers.json", MARKERS, markers_doc(markers))
     edge = np.eye(4)
     edges = [PairEdge("c", "b", edge, np.eye(6)), PairEdge("b", "a", edge, np.eye(6))]
     initial = adjust(scans, resolve_position_cones(markers, scans), edges)
     original = (tmp_path / "scans.json").read_bytes()
 
-    assert migrate_positions(tmp_path)
+    assert migrate_project(tmp_path)
     return original, initial, edges, load_scans(tmp_path)
 
 
@@ -50,7 +54,7 @@ def test_migration_keeps_the_input_files(tmp_path, migrated_positions):
     original, *_ = migrated_positions
     assert (tmp_path / "scans.json.before-positions").read_bytes() == original
     assert (tmp_path / "registration/markers.json.before-positions").exists()
-    assert not migrate_positions(tmp_path)
+    assert not migrate_project(tmp_path)
 
 
 def test_migration_keeps_membership(tmp_path, migrated_positions):
@@ -100,12 +104,12 @@ def test_migration_keeps_solution(tmp_path, migrated_positions, renamed_position
         np.testing.assert_array_equal(final.transforms[scan], initial.transforms[scan])
 
 
-def test_same_membership_keeps_saved_names(tmp_path):
-    """Unchanged scan membership leaves named positions on disk."""
-    save_scans(tmp_path, ScanSet([Scan("a", "a.ply", position="Position 1")]))
-    record = tmp_path / "scans.json"
+def test_position_edit_requires_conversion(tmp_path):
+    record = write_project_record(tmp_path / "scans.json", SCANS,
+                                  {"scans": [{"id": "a", "cloud": "a.ply", "position": "Position 1"}]})
     before = record.read_bytes()
-    move_scans(tmp_path, legacy_position_id("Position 1"), {"a"}, replace_members=True)
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        move_scans(tmp_path, legacy_position_id("Position 1"), {"a"}, replace_members=True)
     assert record.read_bytes() == before
 
 

@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from cloudet.data.device_positions import position_record_paths
 from cloudet.data.files import file_digest, project_writer
 from cloudet.data.markers import load_markers
 from cloudet.data.records import edit_timestamp
-from cloudet.data.position_migration import load_position_catalog, migrate_positions, position_record_paths
 from cloudet.data.project_updates import project_update
-from cloudet.data.scans import ScanSet, save_scans
+from cloudet.data.scans import ScanSet, load_scans, save_scans
 from cloudet.register.polyworks_cones import apply_mappings, propose_polyworks_mappings
 from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
 
@@ -29,10 +29,10 @@ class PolyWorksPreview:
 
 
 def preview_polyworks(root: str | Path, files) -> PolyWorksPreview:
-    """Read the import choices using the same legacy position links as Register."""
+    """Read the import choices against the recorded position catalogue."""
     root = Path(root)
     before = _versions(root)
-    scans = load_position_catalog(root)
+    scans = load_scans(root)
     scans = scans if scans is not None else ScanSet()
     proposals = tuple(propose_polyworks_mappings(files, scans, load_markers(root) or ()))
     if _versions(root) != before:
@@ -51,7 +51,6 @@ def save_polyworks_import(root: str | Path, preview: PolyWorksPreview, mappings,
                      for proposal, mapping in zip(preview.proposals, mappings)]
         scans, bound = apply_mappings(preview.scans, mappings, decisions=decisions)
         with project_update(root, position_record_paths(root)):
-            migrate_positions(root)
             state = load_reference_points(root)
             refs = apply_polyworks_cones(state.references, observations, scans)
             timestamp = edit_timestamp()

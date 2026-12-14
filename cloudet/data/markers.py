@@ -68,7 +68,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from cloudet.data.files import project_writer, read_json
+from cloudet.data.files import project_writer
 from cloudet.data.record_validation import validate_position_links
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.formats import MARKERS, load_payload, store_payload
@@ -77,7 +77,6 @@ __all__ = [
     "ChangedMeanwhile",
     "manual_digest",
     "manual_digest_now",
-    "migrate_markers_doc",
     "DEFAULT_CLASS",
     "MARKERS_DIR",
     "MARKERS_FILE",
@@ -102,7 +101,7 @@ from cloudet.data.marker_types import DEFAULT_CLASS, STICKER_CLASS, MarkerSet, O
 
 MARKERS_DIR = "registration"
 MARKERS_FILE = "markers.json"
-MARKERS_VERSION = 3  # 3: a sticker's xyz is the top of its silver dot (2: of its black print; 1: the face)
+MARKERS_VERSION = MARKERS.version  # A sticker's xyz is the measured top of its silver dot.
 
 
 def markers_path(project_dir: str | Path) -> Path:
@@ -233,10 +232,9 @@ def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
         previous = load_payload(path, MARKERS) if path.is_file() else {}
         if retired := _retired_stickers(previous, document):
             document["retired_stickers"] = retired
-        same = previous == document
-        if same and "format" in read_json(path):
+        if previous == document:
             return path
-        return store_payload(path, MARKERS, document, root=project_dir, backup_previous=not same)
+        return store_payload(path, MARKERS, document, root=project_dir, backup_previous=True)
 
 
 class ChangedMeanwhile(ValueError):
@@ -279,18 +277,12 @@ def load_markers(project_dir: str | Path, *, scans=None) -> MarkerSet | None:
 
 def markers_from_payload(path: Path, doc: dict) -> MarkerSet:
     """Read observations from already decoded record values."""
-    version = int(doc.get("version", 1))
-    if version > MARKERS_VERSION:
-        raise ValueError(f"{path}: unsupported markers version {version}")
     units = doc.get("units", "mm")
     if units != "mm":
         raise ValueError(f"{path}: unsupported units {units!r} (only 'mm')")
     raw = doc.get("observations")
     if not isinstance(raw, list):
         raise ValueError(f"{path}: 'observations' must be a list")
-    if version < MARKERS_VERSION and all(isinstance(row, dict) for row in raw):
-        doc = migrate_markers_doc(doc)
-        raw = doc["observations"]
     sigma = doc.get("sigma_mm")
     obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i)) for i, d in enumerate(raw)]
     retired = doc.get("retired_stickers", [])
@@ -300,7 +292,7 @@ def markers_from_payload(path: Path, doc: dict) -> MarkerSet:
                      retired_stickers=tuple(_obs_from_json(row, index) for index, row in enumerate(retired)))
 
 
-_UNUSED_STICKER_NOTE = "not used, export the stickers again"
+UNUSED_STICKER_NOTE = "not used, export the stickers again"
 
 
 def _sticker_without_dot_point_unused(o: Observation) -> Observation:
@@ -312,38 +304,8 @@ def _sticker_without_dot_point_unused(o: Observation) -> Observation:
     err = o.dot_point_error()
     if o.kind != "sticker" or (o.has_dot_point() and not err):
         return o
-    if _UNUSED_STICKER_NOTE in o.note:  # noted when it was first read or converted
+    if UNUSED_STICKER_NOTE in o.note:  # noted when it was first read or converted
         return replace(o, use=False)
     why = f"sticker: {err}" if err else "sticker without its silver-dot point"
-    note = f"{why}; {_UNUSED_STICKER_NOTE}"
+    note = f"{why}; {UNUSED_STICKER_NOTE}"
     return replace(o, use=False, note=f"{note} ({o.note})" if o.note else note)
-
-
-def migrate_markers_doc(doc: dict) -> dict | None:
-    """``markers.json`` of version 1 or 2 as version 3 (None when it is current; ``cloudet migrate``).
-
-    Those versions stored a sticker at the black print's height (or at the
-    face): there is no silver-dot point to convert to, so each sticker is kept
-    as not used, with a note, until a sticker export replaces it. Everything
-    else (cones, other classes) is kept as it is.
-    """
-    if not isinstance(doc, dict):
-        raise ValueError("markers.json: top level must be an object")
-    version = int(doc.get("version", 1))
-    if version >= MARKERS_VERSION:
-        return None
-    raw = doc.get("observations")
-    if not isinstance(raw, list) or not all(isinstance(d, dict) for d in raw):
-        raise ValueError("markers.json: 'observations' must be a list of objects (left as it is)")
-    out = {**doc, "version": MARKERS_VERSION}
-    obs = []
-    for d in raw:
-        if d.get("class") == "sticker" and _UNUSED_STICKER_NOTE not in str(d.get("note", "")):
-            note = f"version {version} sticker: not at its silver dot; {_UNUSED_STICKER_NOTE}"
-            old = str(d.get("note", ""))
-            d = {**d, "use": False, "note": f"{note} ({old})" if old else note}
-        elif d.get("class") == "sticker":
-            d = {**d, "use": False}
-        obs.append(d)
-    out["observations"] = obs
-    return out

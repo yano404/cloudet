@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from cloudet.data.record_validation import validate_record_payload
-from cloudet.data.records import RecordFormat, read_record, write_record
+from cloudet.data.records import RecordFormat, UnsupportedRecord, read_record, write_record
 
 
 def _as_body(doc):
@@ -108,7 +108,7 @@ def _payload_body(name, doc):
     if name == "cloudet.recipe":
         body["recipe_version"] = doc.get("version", 2)
     elif name == "cloudet.markers":
-        body["observation_version"] = doc.get("version", 1)
+        body["observation_version"] = doc.get("version", MARKERS.version)
     return _coordinates(body, name)
 
 
@@ -174,7 +174,24 @@ def validate_payload(path: Path, kind: RecordFormat, contents: dict, *, units: s
 def load_payload(path: Path, kind: RecordFormat, *, contents: bytes | None = None) -> dict:
     """Read a project record and check its domain values."""
     document = read_record(path, kind, contents=contents)
-    return validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
+    payload = validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
+    _require_current_values(path, kind, payload)
+    return payload
+
+
+def _require_current_values(path, kind, payload):
+    if kind is MARKERS and payload["version"] != MARKERS.version:
+        raise UnsupportedRecord(f"{path.name}: convert the observation version with cloudet migrate.")
+    if kind is SCANS:
+        links = payload.get("scans", ())
+    elif kind is MARKERS:
+        links = payload.get("observations", ())
+    elif kind is REFERENCES:
+        links = (row for point in payload.get("points", ()) for row in point.get("observations", ()))
+    else:
+        return
+    if any(row.get("position", "") != "" for row in links):
+        raise UnsupportedRecord(f"{path.name}: positions still use names. Run cloudet migrate to assign position IDs.")
 
 
 def payload_versions(kind: RecordFormat) -> tuple[int, ...]:
@@ -194,7 +211,8 @@ def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, input
                   backup_previous=False) -> Path:
     """Validate a payload and publish its record under the project writer lock."""
     body = encode_payload(kind, doc)
-    validate_payload(path, kind, body)
+    payload = validate_payload(path, kind, body)
+    _require_current_values(path, kind, payload)
     return write_record(path, kind, body, root=root, inputs=inputs, backup_previous=backup_previous)
 
 

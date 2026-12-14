@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import read_ply_xyz
+from cloudet.data.formats import SCANS
 from cloudet.migrate.mark_plane_conversion import convert_mark_planes
 from cloudet.data.mark_planes.files import read_plane_record
 from cloudet.migrate.previous_mark_records import previous_mark_records
@@ -15,7 +16,7 @@ from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.record_backups import restore_record_backup
-from tests.support.project_records import read_project_json
+from tests.support.project_records import read_project_json, write_project_record
 
 
 def test_restores_the_original_pick_region(tmp_path):
@@ -79,11 +80,13 @@ def test_restore_retries_failed_publication(tmp_path):
 def test_old_position_name_can_import_cones(tmp_path):
     """Imports cones with a previous position name."""
     from cloudet.data.markers import load_markers
-    from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+    from cloudet.data.scans import load_scans
     from cloudet.register.polyworks_cones import read_polyworks_cones
     from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import
 
-    save_scans(tmp_path, ScanSet([Scan("scan_1", "scan.ply", position="位置 1")]))
+    write_project_record(tmp_path / "scans.json", SCANS,
+                         {"scans": [{"id": "scan_1", "cloud": "scan.ply", "position": "位置 1"}]})
+    migrate_project(tmp_path)
     export = tmp_path / "markers_位置 1.txt"
     export.write_text("P1-T1,1,2,3\n")
     preview = preview_polyworks(tmp_path, [export])

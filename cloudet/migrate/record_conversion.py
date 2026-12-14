@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 from cloudet.data.files import copy_atomic, read_bytes, write_json_atomic
-from cloudet.data.formats import TRANSFORMS, encode_payload, payload_versions, validate_payload
+from cloudet.data.formats import MARKERS, TRANSFORMS, encode_payload, payload_versions, validate_payload
 from cloudet.data.record_backups import backup_attachments
 from cloudet.data.records import (
     UnsupportedRecord, format_backup_path, previous_record_path, record_document, record_json,
@@ -27,7 +27,7 @@ def decode_conversion_record(kind, data, path):
     version = original.get("version", 1)
     if type(version) is not int or version not in payload_versions(kind):
         raise UnsupportedRecord(f"{kind.name}: unsupported source version {version!r}")
-    body = encode_payload(kind, original)
+    body = encode_payload(kind, {**original, "version": version} if kind is MARKERS else original)
     inputs = ()
     if kind is TRANSFORMS and not body.get("adjustment_id"):
         inputs = (transforms_conversion_origin(path, body, data),)

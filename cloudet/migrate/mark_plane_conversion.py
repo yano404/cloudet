@@ -22,6 +22,7 @@ from cloudet.data.object_face_records import face_source_records, stored_object_
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.mark_planes.availability import old_mark_work, previous_mark_folders, require_mark_planes
+from cloudet.migrate.marker_records import migrate_markers_doc
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX, previous_mark_records
 from cloudet.migrate.record_conversion import decode_conversion_record, load_conversion_payload, publish_conversion
 from cloudet.data.project_updates import project_update, recover_project_update
@@ -296,6 +297,7 @@ def _converted_references(root, sources):
     path = markers_path(root)
     if path.is_file():
         document = load_conversion_payload(path, MARKERS)
+        document = migrate_markers_doc(document) or document
         unresolved = _move_marker_refs(document.get("observations", ()), sources, circles)
         paths[path] = MARKERS, document
     path = objects_path(root)

@@ -176,6 +176,16 @@ def calculation_input_version(root, relative, data, *, measurement=False, byte_d
     kind, projection = record
     path = Path(root) / relative
     document = load_payload(path, kind, contents=data)
+    return _projected_input_version(relative, document, projection)
+
+
+def calculation_payload_version(relative, document, *, measurement=False, acquisition=False):
+    """Fingerprint decoded observation values, including values supplied during explicit conversion."""
+    _, projection = _calculation_record(relative, measurement, acquisition)
+    return _projected_input_version(relative, document, projection)
+
+
+def _projected_input_version(relative, document, projection):
     try:
         values = projection(document)
     except (KeyError, TypeError, AttributeError) as error:

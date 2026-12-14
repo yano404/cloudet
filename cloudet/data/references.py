@@ -186,15 +186,22 @@ def references_from_payload(doc: dict) -> References:
     return References(pts, [dict(e) for e in doc.get("edits") or ()])
 
 
-def _prior_observation_version(root, document):
+def prior_reference_version(document, read_markers):
+    """Identify the earlier cone observations if saving stopped before publication."""
     sync = document.get("sync") or {}
     if not sync or sync.get("before") == sync.get("after"):
         return None
-    from cloudet.data.markers import load_markers, manual_digest
+    from cloudet.data.markers import manual_digest
 
-    markers = load_markers(root)
+    markers = read_markers()
     version = manual_digest([row for row in markers or () if row.kind != "sticker"])
     return version if version == sync.get("before") else None
+
+
+def _prior_observation_version(root, document):
+    from cloudet.data.markers import load_markers
+
+    return prior_reference_version(document, lambda: load_markers(root))
 
 
 def _before_interrupted_save(path: Path, version: str) -> References:

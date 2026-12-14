@@ -16,13 +16,14 @@ from cloudet.register.polyworks_cones import (
     read_polyworks_cones,
 )
 from cloudet.register.results import RegistrationResult, registration_doc, save_registration
-from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
 
 
 @pytest.fixture
 def shared_position(tmp_path):
-    scans = ScanSet([Scan("scan_1", "a.ply", fixed=True), Scan("scan_2a", "b.ply", position="位置 2"),
-                     Scan("scan_2b", "c.ply", position="位置 2")])
+    position = DevicePosition("second", "位置 2")
+    scans = ScanSet([Scan("scan_1", "a.ply", fixed=True), Scan("scan_2a", "b.ply", position_id=position.id),
+                     Scan("scan_2b", "c.ply", position_id=position.id)], (position,))
     save_scans(tmp_path, scans)
     transform = np.eye(4)
     transform[:3, 3] = [1, 2, 3]
@@ -60,7 +61,7 @@ def test_saved_solution_records_membership(shared_position):
     """Saved solution describes the position membership."""
     _, _, adjustment = shared_position
     doc = registration_doc(RegistrationResult(adjustment, RegistrationParams(), {}))
-    assert doc["device_positions"] == {"scan_2a": "位置 2", "scan_2b": "位置 2"}
+    assert doc["device_positions"] == {"scan_2a": "second", "scan_2b": "second"}
 
 
 @pytest.fixture
@@ -131,8 +132,9 @@ def test_disabled_scan_leaves_cone_to_peer(imported_cones):
 
 @pytest.fixture(scope="module")
 def estimated_cone_shift():
-    scans = ScanSet([Scan("ref", "a.ply", fixed=True), Scan("moving", "b.ply", position="device B"),
-                     Scan("other", "c.ply")])
+    position = DevicePosition("moving-position", "device B")
+    scans = ScanSet([Scan("ref", "a.ply", fixed=True), Scan("moving", "b.ply", position_id=position.id),
+                     Scan("other", "c.ply")], (position,))
     edge = np.eye(4)
     edges = [PairEdge(s, "ref", edge, np.eye(6) * 1e4) for s in ("moving", "other")]
     tetra = np.array([[0., 0., 0.], [10., 0., 0.], [0., 20., 0.], [0., 0., 30.]])

@@ -14,6 +14,7 @@ from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_ver
 from cloudet.data.files import content_digest, json_bytes, read_bytes
 from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY
 from cloudet.data.osfiles import glob_files
+from cloudet.data.device_positions import same_converted_position_input
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import record_backup_paths, record_inputs
 from cloudet.data.registration_files import load_registration
@@ -55,10 +56,11 @@ def _digest(path: Path, kind: str, recorded=None) -> str:
         return h.hexdigest()
     key = path.resolve()
     data = recorded[key] if key in recorded else path.read_bytes()
-    return _input_digest(data, kind)
+    return record_input_fingerprint(data, kind)
 
 
-def _input_digest(data: bytes, kind: str) -> str:
+def record_input_fingerprint(data: bytes, kind: str) -> str:
+    """Identify the content of a record in the file versions kept with a solution."""
     if kind == "scans":
         doc = _semantic_payload(json.loads(data))
         if "positions" in doc:
@@ -156,12 +158,20 @@ def _matches_legacy_version(root, relative, data, expected):
 
 
 def _observation_digest(root, relative: str, data: bytes | None, expected=None) -> str | None:
-    if expected is None or (isinstance(expected, str) and expected.startswith(VALUE_VERSION)):
-        return calculation_input_version(root, relative, data)
-    kind = next((name for name in ("scans", "photo_objects") if INPUTS[name] == relative), "")
     if data is None:
         return None
-    digest = _input_digest(data, kind)
+    if expected is None:
+        return calculation_input_version(root, relative, data)
+    use_values = isinstance(expected, str) and expected.startswith(VALUE_VERSION)
+    if use_values:
+        digest = calculation_input_version(root, relative, data)
+    else:
+        kind = next((name for name in ("scans", "photo_objects") if INPUTS[name] == relative), "")
+        digest = record_input_fingerprint(data, kind)
+    if digest != expected and same_converted_position_input(root, relative, data, expected):
+        return expected
+    if use_values:
+        return digest
     if digest != expected and relative == INPUTS["photogrammetry"]:
         if _same_saved_input(root, relative, data, expected, PHOTOGRAMMETRY):
             return expected
@@ -218,11 +228,15 @@ def measurement_version_changes(root, provenance):
                 for path, entry in entries.items()}
 
     def digest(relative, data, expected):
+        acquisition = entries[relative].get("face_acquisition") is True
         if isinstance(expected, str) and expected.startswith(VALUE_VERSION):
             current = calculation_input_version(root, relative, data, measurement=True,
-                                                acquisition=entries[relative].get("face_acquisition") is True)
+                                                acquisition=acquisition)
         else:
             current = None if data is None else content_digest(data)
+        if current != expected and same_converted_position_input(root, relative, data, expected,
+                                                                 measurement=True, acquisition=acquisition):
+            return expected
         if current == expected or relative != INPUTS["photo_objects"] or data is None or expected is None:
             return current
 

@@ -16,10 +16,9 @@ from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, tr
 from cloudet.data.files import project_reader, project_writer, track_publications
 from cloudet.data.mark_planes.catalogue import saved_mark_planes
 from cloudet.data.pose_files import with_centre_sigmas
-from cloudet.data.position_migration import load_position_catalog
 from cloudet.data.project_updates import InterruptedProjectUpdate
 from cloudet.data.references import load_references
-from cloudet.data.scans import ScanSet
+from cloudet.data.scans import ScanSet, load_scans
 from cloudet.data.settings import load_settings, save_settings_changes
 from cloudet.data.solutions import load_solutions
 from cloudet.register.loo import load_leave_one_out
@@ -148,7 +147,7 @@ class ProjectFiles(QObject):
         if opening:
             current, changes["catalogue"] = read_open_catalogue(root, self.read_for_view, self.note_read_problem)
         else:
-            scans = self.read_for_view("scans.json", lambda: load_position_catalog(root))
+            scans = self.read_for_view("scans.json", lambda: load_scans(root))
             current = ScanSet() if scans is None else scans
             self.read_for_view("references.json", lambda: load_references(root))
         settings = self.read_for_view(

@@ -463,7 +463,7 @@ def test_stale_table_keeps_newer_world_edit(tmp_path):
 
 def test_nested_save_keeps_positions(tmp_path):
     """An enclosing position update keeps its catalog change."""
-    from cloudet.data.position_migration import position_record_paths
+    from cloudet.data.device_positions import position_record_paths
     from cloudet.data.project_updates import project_update
     from cloudet.data.scans import load_scans
     from cloudet.register.position_edits import edit_position

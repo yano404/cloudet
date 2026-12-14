@@ -24,22 +24,15 @@ def test_scan_rejects_invalid_field(tmp_path, fields, message):
         load_scans(tmp_path)
 
 
-@pytest.mark.parametrize("position_name", ["previous name", "unknown"])
-def test_cone_position_needs_known_reference(tmp_path, position_name):
-    """Reference position link requires a catalog or legacy name."""
+def test_cone_position_needs_known_reference(tmp_path):
+    """Reference position links require a matching catalogue entry."""
     from cloudet.data.references import References, load_references, save_references
-    from cloudet.data.scans import legacy_position_id
 
     references = References()
-    references.set_observation("point", "scan", (1, 2, 3), position="previous name")
-    position_id = legacy_position_id(position_name)
-    references.set_observation("point", "scan", (1, 2, 3), position_id=position_id)
+    references.set_observation("point", "scan", (1, 2, 3), position_id="absent")
     save_references(tmp_path, references)
-    if position_name == "unknown":
-        with pytest.raises(ValueError, match="observations name unknown positions"):
-            load_references(tmp_path)
-    else:
-        assert load_references(tmp_path).point("point").observations[0].position_id == position_id
+    with pytest.raises(ValueError, match="observations name unknown positions"):
+        load_references(tmp_path)
 
 
 def test_rejects_inverse_coordinates(tmp_path):

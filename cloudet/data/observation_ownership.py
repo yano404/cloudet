@@ -4,7 +4,6 @@ from dataclasses import dataclass, replace
 from enum import Enum
 
 from cloudet.data.cone_sources import is_polyworks_cones, source_file
-from cloudet.data.position_migration import resolve_position
 
 
 class ObservationExclusion(Enum):
@@ -40,8 +39,6 @@ class ObservationOwnership:
 
 def observation_owner(scans, observation, *, marker=None, representatives=None) -> ObservationOwnership:
     """Resolve both scan-based readings and position-based probe file readings."""
-    if scans is not None:
-        observation = resolve_position(scans, observation)
     position = observation.position_key
     members = scans.members(position) if scans is not None and position else ()
     member_ids = tuple(scan.id for scan in members)

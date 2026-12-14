@@ -9,7 +9,6 @@ from cloudet.data.object_storage import load_objects, objects_path, objects_vers
 from cloudet.data.objects import Objects
 from cloudet.data.photo_matches import MatchResult, load_matches, matches_path
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path
-from cloudet.data.position_migration import position_catalog
 from cloudet.data.references import references_path
 from cloudet.data.scans import ScanSet, load_scans
 from cloudet.register.reference_points import ReferenceState, read_reference_snapshot
@@ -59,14 +58,13 @@ def catalogue_records_written(root, paths):
 
 
 def read_open_catalogue(root, read_for_view, note_read_problem):
-    """Read the project's shared records, resolving positions from those observations."""
+    """Read the project's scans and shared observations together."""
     with project_reader(root):
         scans = read_for_view("scans.json", lambda: load_scans(root))
         scans = ScanSet() if scans is None else scans
         markers = read_for_view("markers.json", lambda: load_markers(root, scans=scans), keep_last=False)
-        original, reference_state, error = _reference_records(root, markers, scans=scans)
+        _, reference_state, error = _reference_records(root, markers, scans=scans)
         note_read_problem("references.json", error)
-        scans = position_catalog(scans, markers, original)
         catalogue = ProjectCatalogue(markers=markers, references=reference_state,
                                      reference_error=_reference_error(error), mark_planes=saved_mark_planes(root, scans))
         catalogue = read_project_catalogue(root, read_for_view, catalogue, CATALOGUE_RECORDS.keys() - {"markers"})

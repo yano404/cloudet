@@ -19,6 +19,11 @@ def converted_backup_path(backup: Path) -> Path:
     return backup.parent / ".converted-inputs" / backup.name
 
 
+def position_backup_path(path: Path) -> Path:
+    """Locate the record retained before assigning its permanent position IDs."""
+    return path.with_name(path.name + ".before-positions")
+
+
 def backup_input(backup: Path, originals: bytes) -> dict:
     """Identify the exact bytes used to prepare an archived calculation input."""
     return record_input("archived_input", backup.name, originals)

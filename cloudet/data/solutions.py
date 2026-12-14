@@ -153,7 +153,7 @@ def _same_input(root, kind, before, after):
     expected = before.get("sha256")
     if expected == after.get("sha256"):
         return True
-    return (kind in ("photogrammetry", "photogrammetry_matches") and expected is not None
+    return (kind in ("scans", "markers", "references", "photogrammetry", "photogrammetry_matches") and expected is not None
             and not observation_version_changes(root, {INPUTS[kind]: expected}))
 
 

@@ -2,9 +2,9 @@
 
 from dataclasses import replace
 
+from cloudet.data.device_positions import position_record_paths
 from cloudet.data.files import project_writer
 from cloudet.data.observation_ownership import observation_owner
-from cloudet.data.position_migration import load_position_catalog, migrate_positions, position_record_paths
 from cloudet.data.project_updates import project_update
 from cloudet.register.reference_points import load_reference_points, save_reference_points
 from cloudet.data.cone_sources import source_file
@@ -35,7 +35,7 @@ def edit_position(root, pid, name):
 
 
 def _edit_position(root, pid, name):
-    loaded = load_position_catalog(root)
+    loaded = load_scans(root)
     scans = loaded if loaded is not None else ScanSet()
     if pid is None:
         position = DevicePosition.create(name, "position created", actor="edited")
@@ -50,10 +50,7 @@ def _edit_position(root, pid, name):
         event = position_event(f"name changed from {position.name}")
         renamed = replace(position, name=name, history=(*position.history, event))
         catalog = tuple(renamed if entry.id == pid else entry for entry in scans.positions)
-    with project_update(root, position_record_paths(root)):
-        migrate_positions(root)
-        current = load_scans(root)
-        save_scans(root, replace(current if current is not None else scans, positions=catalog))
+    save_scans(root, replace(scans, positions=catalog))
     return pid
 
 
@@ -64,7 +61,7 @@ def move_scans(root, pid, ids, *, replace_members=False):
 
 
 def _move_scans(root, pid, ids, *, replace_members=False):
-    scans = load_position_catalog(root)
+    scans = load_scans(root)
     if scans is None:
         return
     moved = [s for s in scans if (s.id in ids and s.position_key != pid)
@@ -74,15 +71,12 @@ def _move_scans(root, pid, ids, *, replace_members=False):
     history = {s.position_key for s in moved} | {pid}
     moved_ids = {scan.id for scan in moved}
     text = "scan membership changed (" + ", ".join(s.id for s in moved) + ")"
-    with project_update(root, position_record_paths(root)):
-        migrate_positions(root)
-        current = load_scans(root)
-        positions = tuple(replace(p, history=(*p.history, position_event(text))) if p.id in history else p
-                          for p in current.positions)
-        save_scans(root, replace(current, positions=positions, scans=[
-            replace(scan, position="", position_id=pid if scan.id in ids else "") if scan.id in moved_ids else scan
-            for scan in current
-        ]))
+    positions = tuple(replace(p, history=(*p.history, position_event(text))) if p.id in history else p
+                      for p in scans.positions)
+    save_scans(root, replace(scans, positions=positions, scans=[
+        replace(scan, position_id=pid if scan.id in ids else "") if scan.id in moved_ids else scan
+        for scan in scans
+    ]))
 
 
 def move_cone_file(root, old, filename, pid):
@@ -90,12 +84,11 @@ def move_cone_file(root, old, filename, pid):
     if old == pid:
         return
     with project_writer(root):
-        scans = load_position_catalog(root)
+        scans = load_scans(root)
         state = load_reference_points(root)
         changes = _cone_moves(scans, state.references, old, filename, pid)
         if changes:
             with project_update(root, position_record_paths(root)):
-                migrate_positions(root)
                 _save_cone_move(root, old, filename, pid, changes)
 
 
@@ -113,7 +106,7 @@ def _cone_moves(scans, refs, old, filename, pid):
             if any(j != i and changes.get((point.name, j), other).scan == new_scan
                    for j, other in enumerate(point.observations)):
                 raise ValueError(f"{point.name} already has an observation there.")
-            changes[point.name, i] = replace(obs, scan=new_scan, position="", position_id=pid)
+            changes[point.name, i] = replace(obs, scan=new_scan, position_id=pid)
     return changes
 
 

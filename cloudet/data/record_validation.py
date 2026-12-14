@@ -79,6 +79,7 @@ def _scan_catalog(document):
             raise CalculationRefused(f"{where}: missing or repeated scan ID")
         scans.add(key)
         _boolean_fields(scan, ("enabled", "fixed"), where)
+        _position_name(scan, where)
         position = scan.get("position_id", "")
         if not isinstance(position, str) or (position and position not in positions):
             raise CalculationRefused(f"{where}.position_id: unknown position {position!r}")
@@ -127,6 +128,7 @@ def validate_record_payload(kind: str, document: dict) -> None:
             _boolean_fields(row, ("use",), where)
             _point_fields(row, where)
             if kind == "cloudet.markers":
+                _position_name(row, where)
                 for identity in ("plane_id", "circle_index"):
                     value = row.get(identity)
                     if value is not None and (type(value) is not int or value < 0):
@@ -136,6 +138,7 @@ def validate_record_payload(kind: str, document: dict) -> None:
             for row, location in _rows(point.get("observations", []), f"{where}.observations"):
                 _boolean_fields(row, ("use",), location)
                 _point_fields(row, location)
+                _position_name(row, location)
             world = point.get("world")
             if isinstance(world, dict):
                 _point_fields(world, f"{where}.world")
@@ -149,6 +152,11 @@ def validate_record_payload(kind: str, document: dict) -> None:
         _boolean_fields(document, ("fixed_scale",), kind)
         for row, where in _rows(document.get("pairs", []), "pairs"):
             _boolean_fields(row, ("fixed", "excluded"), where)
+
+
+def _position_name(row, where):
+    if "position" in row and not isinstance(row["position"], str):
+        raise CalculationRefused(f"{where}.position: expected a name")
 
 
 _POSITIVE_REGISTRATION_SETTINGS = frozenset({
@@ -182,45 +190,12 @@ def validate_settings_values(section: str, values: dict, defaults: dict) -> None
 
 def validate_position_links(root, observations, *, scans=None) -> None:
     """Ensure that position IDs on observations exist in the project's catalog."""
-    from cloudet.data.scans import legacy_position_id, load_scans
+    from cloudet.data.scans import load_scans
 
-    observations = tuple(observations)
     requested = {observation.position_id for observation in observations if observation.position_id}
     if not requested:
         return
     scans = load_scans(root) if scans is None else scans
     known = {position.id for position in scans.positions} if scans is not None else set()
-    legacy_names = {observation.position for observation in observations if observation.position}
-    if scans is not None:
-        legacy_names.update(scan.position for scan in scans if scan.position)
-    known.update(legacy_position_id(name) for name in legacy_names)
-    if requested - known:
-        known.update(legacy_position_id(name) for name in _other_legacy_position_names(root))
     if unknown := requested - known:
         raise CalculationRefused(f"observations name unknown positions: {', '.join(sorted(unknown))}")
-
-
-def _other_legacy_position_names(root):
-    # Load payloads directly to avoid re-entering observation link validation.
-    from cloudet.data.formats import MARKERS, REFERENCES, load_payload
-    from cloudet.data.markers import markers_path
-    from cloudet.data.references import references_path
-
-    markers = markers_path(root)
-    references = references_path(root)
-    if markers.is_file():
-        for row in load_payload(markers, MARKERS).get("observations", []):
-            if row.get("position"):
-                yield row["position"]
-    if references.is_file():
-        document = load_payload(references, REFERENCES)
-        for point in document.get("points", []):
-            for row in point.get("observations", []):
-                if row.get("position"):
-                    yield row["position"]
-        # An older import could save derived IDs before persisting the scan catalog.
-        for edit in document.get("edits", []):
-            for field in ("before", "after"):
-                row = edit.get(field)
-                if isinstance(row, dict) and isinstance(row.get("position"), str) and row["position"]:
-                    yield row["position"]

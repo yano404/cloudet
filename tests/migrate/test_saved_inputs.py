@@ -6,13 +6,17 @@ import numpy as np
 import pytest
 
 from cloudet.data.files import file_digest
-from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
+from cloudet.data.formats import MARKERS, PHOTOGRAMMETRY, REFERENCES, SCANS, store_payload
 from cloudet.data.input_versions import input_versions, observation_version_changes
 from cloudet.data.record_backups import backup_contents, converted_backup_path
-from cloudet.data.records import format_backup_path, validate_record_document
+from cloudet.data.markers import load_markers, markers_path
+from cloudet.data.records import UnsupportedRecord, format_backup_path, validate_record_document
+from cloudet.data.references import load_references, references_path
 from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
+from cloudet.data.scans import legacy_position_id, load_scans, scans_path
 from cloudet.data.solutions import check_solution, record_solution
 from cloudet.migrate.project_formats import migrate_project
+from tests.support.project_records import write_project_record
 
 
 @pytest.fixture
@@ -91,3 +95,36 @@ def test_changed_transform_gets_new_identity(project_root, converted_transform):
     document["body"]["transforms"]["scan"][0][3] = 10.0
     path.write_text(json.dumps(document), encoding="utf-8")
     assert registration_identity(project_root, load_registration(project_root)) != previous
+
+
+def test_position_can_be_found_from_history(project_root):
+    position = legacy_position_id("Stand")
+    store_payload(scans_path(project_root), SCANS, {"scans": [{"id": "scan", "cloud": "scan.ply"}]})
+    store_payload(references_path(project_root), REFERENCES, {
+        "points": [{"name": "Cone", "observations": [{"scan": "scan", "xyz": [1, 2, 3], "position_id": position}]}],
+        "edits": [{"before": {"position": "Stand"}}],
+    })
+
+    migrate_project(project_root)
+
+    assert load_scans(project_root).position_name(position) == "Stand"
+    assert load_references(project_root).point("Cone").observations[0].position_id == position
+
+
+@pytest.fixture
+def earlier_sticker(project_root):
+    return write_project_record(markers_path(project_root), MARKERS, {"version": 2, "observations": [
+        {"scan": "scan", "marker": "S1", "xyz": [1, 2, 3], "class": "sticker"},
+    ]})
+
+
+def test_rejects_old_observation_version(project_root, earlier_sticker):
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        load_markers(project_root)
+
+
+def test_conversion_keeps_sticker(project_root, earlier_sticker):
+    migrate_project(project_root)
+    sticker, = load_markers(project_root).observations
+    assert sticker.xyz == (1, 2, 3)
+    assert not sticker.use

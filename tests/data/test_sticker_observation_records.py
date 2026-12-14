@@ -10,6 +10,7 @@ from cloudet.data.markers import MarkerSet, Observation, load_markers, save_mark
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.register.adjust import AdjustOptions, adjust
 from cloudet.data.markers import markers_from_payload
+from cloudet.migrate.marker_records import migrate_markers_doc
 from cloudet.migrate.record_conversion import load_conversion_payload
 from tests.support.project_records import read_project_json
 from cloudet.data.markers import parse_markers_text
@@ -151,7 +152,7 @@ def migrated_marker_file(older_marker_file):
 
     root, path, version = older_marker_file
     original = path.read_bytes()
-    before = markers_from_payload(path, load_conversion_payload(path, MARKERS))
+    before = markers_from_payload(path, migrate_markers_doc(load_conversion_payload(path, MARKERS)))
     assert migrate_project(root) == [str(path)]
     return root, path, version, original, before
 
