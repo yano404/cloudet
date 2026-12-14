@@ -4,11 +4,11 @@ from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QPersistentModelIndex, Qt
-from PySide6.QtWidgets import QDialog, QInputDialog, QListWidget
+from PySide6.QtWidgets import QDialog, QInputDialog, QListWidget, QPushButton
 
 from cloudet.data.object_storage import load_objects
 from cloudet.data.markers import load_markers, save_markers
-from cloudet.data.scans import load_scans
+from cloudet.data.scans import DevicePosition, load_scans, save_scans
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey, ReferenceConeKey
 from cloudet.register.overlaps import edge_key, load_edges, read_index
@@ -132,15 +132,45 @@ def test_new_position_is_saved_with_an_id(register, monkeypatch):
     assert position.history
 
 
-def test_move_reassigns_selected_scan(register, monkeypatch):
+@pytest.mark.parametrize(("label", "destination"), [("Datum", "datum"), ("Not in a position", "")])
+def test_move_reassigns_selected_scan(register, monkeypatch, label, destination):
     """RG-023: Move to position updates the selected scan's position ID.
 
     Move to position reassigns the selected scan.
     """
     choose_row(register, "Positions", ("scan", "b"))
-    choose_text(monkeypatch, register, "Datum (datum)")
+    choose_text(monkeypatch, register, label)
     register.register_panes.scans_tab.move_button.click()
-    assert load_scans(register.project_state.view.root).get("b").position_id == "datum"
+    assert load_scans(register.project_state.view.root).get("b").position_id == destination
+
+
+def test_moving_shows_names_in_number_order(root, qtbot, monkeypatch):
+    scans = load_scans(root)
+    positions = (DevicePosition("datum", "Position 10"), DevicePosition("side", "Position 2"),
+                 DevicePosition("second", "Position 2"))
+    save_scans(root, replace(scans, positions=positions))
+    with open_window(qtbot, root) as window:
+        choose_row(window, "Positions", ("scan", "a"))
+
+        def select(dialog):
+            assert dialog.comboBoxItems() == [
+                "Position 2 · b", "Position 2 · no scans", "Position 10", "Not in a position",
+            ]
+            dialog.setTextValue("Position 2 · no scans")
+            return QDialog.Accepted
+
+        monkeypatch.setattr(window.dialogs, "run", select)
+        window.register_panes.scans_tab.move_button.click()
+
+    assert load_scans(root).get("a").position_id == "second"
+
+
+def test_scan_has_one_move_button(register):
+    choose_row(register, "Positions", ("scan", "b"))
+    moves = [button for button in register.findChildren(QPushButton)
+             if button.isVisible() and button.text() == "Move to position…"]
+
+    assert moves == [register.register_panes.scans_tab.move_button]
 
 
 def test_change_scans_replaces_membership(register, monkeypatch):

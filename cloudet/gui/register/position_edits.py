@@ -1,14 +1,38 @@
 """Apply explicit changes to device names and membership."""
 
+from collections import Counter
 from functools import partial
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QInputDialog
 
+from cloudet.data.scans import natural_key
 from cloudet.gui.common.checked_choices import CheckedChoices
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.object_dialogs import Destination, choose_destination
 from cloudet.gui.project_selection import PositionKey
 from cloudet.register.position_edits import edit_position, move_cone_file, move_scans
+
+
+def _position_options(scans):
+    unassigned = Destination("", "Not in a position")
+    positions = sorted(scans.positions, key=lambda position: natural_key(position.name))
+    counts = Counter(position.name for position in positions)
+    counts[unassigned.label] += 1
+    used = set(counts)
+    options = []
+    for position in positions:
+        label = position.name
+        if counts[label] > 1:
+            members = sorted((scan.id for scan in scans.members(position.id)), key=natural_key)
+            qualified = f"{label} · {', '.join(members) or 'no scans'}"
+            label, number = qualified, 2
+            while label in used:
+                label = f"{qualified} ({number})"
+                number += 1
+            used.add(label)
+        options.append(Destination(position.id, label))
+    return (*options, unassigned)
 
 
 class PositionEdits:
@@ -43,15 +67,9 @@ class PositionEdits:
             self.positions.index.reveal_position_key(PositionKey(key))
 
     def _destination(self):
-        dlg = QInputDialog(self.window)
-        dlg.setWindowTitle("Move to position")
-        dlg.setLabelText("Device position:")
-        choices = {f"{p.name} ({p.id[:12]})": p.id for p in self.window.project_state.view.scans.positions}
-        choices["Not in a position"] = ""
-        dlg.setComboBoxItems(list(choices))
-        if self.window.dialogs.run(dlg) == QDialog.Accepted:
-            return choices[dlg.textValue()]
-        return None
+        scans = self.window.project_state.view.scans
+        choice = choose_destination(self.window, "Move to position", "Device position:", _position_options(scans))
+        return choice.identity if choice is not None else None
 
     def move_selected(self):
         """Move the selected scan or cone file to the chosen position."""

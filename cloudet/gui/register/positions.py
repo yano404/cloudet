@@ -260,8 +260,7 @@ class Positions:
             scan = view.scans.get(identity)
             status = "registered" if identity in view.transforms else "not registered"
             self.window.register_panes.set_card(f"<b>SCAN {identity}</b> · {status}",
-                              [("Move to position…", self.edits.move_selected, "Change position")],
-                              tip=f"cloud: {scan.cloud if scan else ''}")
+                                               tip=f"cloud: {scan.cloud if scan else ''}")
             self.window.placed_view.show_focus(SceneContent(scans=(identity,), label=identity))
             return
         overlap = self.row(data[1:])

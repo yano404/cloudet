@@ -94,17 +94,19 @@ def choose_destination(window, title, prompt, options, blocked=None, *, confirm=
     dialog.setLabelText(prompt)
     dialog.setComboBoxItems([option.label for option in options])
     dialog.setOkButtonText(confirm)
+    combo = dialog.findChild(QComboBox)
     if blocked:
-        model = dialog.findChild(QComboBox).model()
+        model = combo.model()
         for index, option in enumerate(options):
             if option.identity in blocked:
                 row = model.item(index)
                 row.setEnabled(False)
                 row.setToolTip(blocked[option.identity])
-    dialog.setTextValue(first.label)
+    combo.setCurrentIndex(options.index(first))
     if window.dialogs.run(dialog) == QDialog.Accepted:
-        return next((option for option in options
-                     if option.label == dialog.textValue() and option.identity not in blocked), None)
+        index = combo.currentIndex()
+        if index >= 0 and options[index].identity not in blocked:
+            return options[index]
     return None
 
 

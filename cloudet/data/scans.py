@@ -341,8 +341,10 @@ def _auto_ids(stems: Sequence[str]) -> list[str]:
     return ids
 
 
-def natural_key(path: Path):
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", path.name)]
+def natural_key(value: Path | str):
+    """Sort file names or display labels with their numeric parts in order."""
+    label = value.name if isinstance(value, Path) else value
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", label)]
 
 
 def scan_set_from_files(
