@@ -306,7 +306,7 @@ def test_table_keeps_each_placements_degrees(qtbot, adjusted, qapp):
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
-    st.tree.setCurrentItem(st.items[key])
+    st.tree.setCurrentIndex(st.items[key])
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     lk = st.look_result
     by = {s.id: s for s in w.project_state.view.scans.scans}

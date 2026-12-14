@@ -1,13 +1,13 @@
 """Draw device positions, scans, overlaps, cone files and stickers in Browser."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
-from PySide6.QtWidgets import QTreeWidgetItem
+from collections import Counter
+
+from PySide6.QtCore import QModelIndex, Qt
+from PySide6.QtGui import QColor
 
 from cloudet.gui.common.appearance import CAUTION_COLOUR
-from cloudet.gui.common.scan_row import set_scan_dot
-from cloudet.gui.common.tree_updates import expand_tree_parents, rebuild_tree
-from cloudet.gui.common.widgets import set_visibility_checkbox
+from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRecord
+from cloudet.gui.common.scan_row import scan_dot
 from cloudet.gui.project_selection import ConeFileKey, OverlapKey, PositionKey, PositionStickerKey, ScanKey
 from cloudet.gui.register.observation_rows import short_scan
 
@@ -57,128 +57,152 @@ def _position_row_key(key):
 
 
 class PositionTree:
-    """Render position membership and restore the selected item after a refresh."""
+    """Describe the records and reveal the shared position or overlap selection."""
+
+    HEADINGS = ("position › scan · cones · stickers", "flag")
 
     def __init__(self, tree, colour):
         self.tree = tree
         self.colour = colour
+        self.model = RecordTreeModel(self.HEADINGS, tree)
+        tree.setModel(self.model)
+        self.nodes = ()
         self.items = {}
-        self.nodes = {}
-        self.overlap_items = {}
+        self.overlap_keys = {}
+        self.scan_icons = {}
 
     def fill(self, scans, membership, rows, read_only, is_visible, selection):
-        """Rebuild the tree and select the matching position, scan or overlap."""
-        selected_key = _position_row_key(selection)
-        with rebuild_tree(self.tree):
-            self.items.clear()
-            self.nodes.clear()
-            self.overlap_items.clear()
-            overview = QTreeWidgetItem(["All positions", ""])
-            overview.setData(0, Qt.UserRole, ALL_POSITIONS)
-            self.tree.addTopLevelItem(overview)
-            self.nodes[ALL_POSITIONS] = overview
-            parents = self._fill_positions(scans, membership, selected_key, read_only, is_visible)
-            self._fill_scans(scans, rows, parents)
-            self._fill_cones(scans, membership.files, parents)
-            self._fill_stickers(membership, parents)
-            return self.reveal_position_key(selection)
+        """Publish positions and preserve the choice when membership changes."""
+        self.items = {}
+        self.overlap_keys = {}
+        children = self._position_children(scans, membership, rows)
+        positions = [(position.id, position.name) for position in scans.positions]
+        positions.append(("", "Not in a position"))
+        by_position = [self._position_branch(scans, membership, position, name, tuple(children[position]),
+                                             (read_only, is_visible(position))) for position, name in positions]
+        records = (TreeRecord(ALL_POSITIONS, (RecordCell("All positions"), RecordCell())), *by_position)
+        empty_position = ("position", "")
+        existed = self.model.index_for_branch(empty_position).isValid()
+        self.model.present_branches(records)
+        self.nodes = tuple(branch.key for branch in _branches(records))
+        if not existed:
+            self.tree.expand(self.model.index_for_branch(empty_position))
+        return self.reveal_position_key(selection)
+
+    def _position_children(self, scans, membership, overlaps):
+        children = {position.id: [] for position in scans.positions}
+        children[""] = []
+        by_scan = {scan.id: [] for scan in scans}
+        for overlap in overlaps:
+            for identity in overlap.pair:
+                if identity in by_scan:
+                    by_scan[identity].append(overlap)
+        for scan in scans:
+            children.get(scan.position_key, children[""]).append(self._scan_branch(scan.id, by_scan[scan.id]))
+        for (position, filename), rows in membership.files.items():
+            flag = f"{len(rows)}" if not position or scans.members(position) else "not used: no scan"
+            key = "cone file", position, filename
+            entries = []
+            occurrences = Counter()
+            for observation in rows:
+                selection = "cone", position, filename, observation.marker
+                count = occurrences[selection]
+                occurrences[selection] += 1
+                identity = (*selection, count) if count else selection
+                entries.append(TreeRecord(identity, (RecordCell(observation.marker), RecordCell()), selection=selection))
+            children.get(position, children[""]).append(TreeRecord(
+                key, (RecordCell(f"cones · {filename}"), RecordCell(flag)), tuple(entries)))
+        for position, siblings in children.items():
+            siblings.append(_sticker_branch(position, membership))
+        return children
+
+    def _position_branch(self, scans, membership, position, name, children, permissions):
+        read_only, visible = permissions
+        members = position_members(scans, position)
+        count = sum(len(rows) for (key, _), rows in membership.files.items() if key == position)
+        flag = f"{len(members)} scans · {count} cones" if members or not position else f"no scan · {count} cones"
+        flag += f" · {len(membership.stickers.get(position, {}))} stickers"
+        return TreeRecord(
+            ("position", position),
+            (RecordCell(name, colour=ORANGE if position and not members else None,
+                        editable=bool(position) and not read_only),
+             RecordCell(flag, tooltip="Show this position in All positions.", checked=visible)),
+            children,
+        )
+
+    def _scan_branch(self, identity, overlaps):
+        colour = self.colour(identity)
+        if identity not in self.scan_icons or self.scan_icons[identity][0] != colour:
+            self.scan_icons[identity] = colour, scan_dot(colour)
+        connections = " · ".join(row.label().replace(" ↔ ", "–") for row in overlaps)
+        cells = (RecordCell(identity, decoration=self.scan_icons[identity][1]),
+                 RecordCell(f"overlaps {connections}" if overlaps else "no overlap"))
+        children = tuple(self._overlap_branch(identity, row) for row in overlaps)
+        return TreeRecord(("scan", identity), cells, children)
+
+    def _overlap_branch(self, scan, overlap):
+        identity = "scan overlap", scan, *overlap.pair
+        self.items[scan, overlap.pair] = identity
+        self.overlap_keys.setdefault(frozenset(overlap.pair), identity)
+        colour = None if overlap.used_next else GREY
+        flag = "same position: not used" if overlap.why == "same device position (shared pose)" else overlap.flag()
+        return TreeRecord(identity, (RecordCell(overlap.label(), colour=colour),
+                                     RecordCell(flag, overlap.adjust_now(), colour=colour)),
+                          selection=("overlap", overlap.source, overlap.target))
+
+    def update_visibility(self, position, visible):
+        """Reflect the visibility saved for a device position."""
+        index = self.model.index_for_branch(("position", position), 1)
+        self.model.publish_cell(index, Qt.Checked if visible else Qt.Unchecked, Qt.CheckStateRole)
 
     def select_overlap(self, pair):
         """Reveal and choose an overlap in the tree."""
-        return self._select_visible(self.overlap_items.get(frozenset(pair)))
+        return self._reveal(self.overlap_keys.get(frozenset(pair)))
 
     def reveal_position_key(self, selection):
         """Show the selected position row, including an overlap or the overview."""
         if isinstance(selection, OverlapKey):
             return self.select_overlap(selection.pair)
-        return self._select_visible(self.nodes.get(_position_row_key(selection)))
+        return self._reveal(_position_row_key(selection))
 
-    def select_scan(self, scan_id):
+    def select_scan(self, scan):
         """Reveal and select a scan under its measuring position."""
-        self._select_visible(self.nodes.get(("scan", scan_id)))
+        self._reveal(("scan", scan))
 
-    def _select_visible(self, item):
-        if item is not None:
-            expand_tree_parents(item)
-            self.tree.setCurrentItem(item)
-            self.tree.scrollToItem(item)
-        return item
+    def _reveal(self, key):
+        index = self.model.index_for_branch(key)
+        if index.isValid():
+            parent = index.parent()
+            while parent.isValid():
+                self.tree.expand(parent)
+                parent = parent.parent()
+            self.tree.setCurrentIndex(index)
+            self.tree.scrollTo(index)
+        elif self.tree.currentIndex().isValid():
+            self.tree.setCurrentIndex(QModelIndex())
+        return index
 
     def current_pair(self):
-        it = self.tree.currentItem()
-        d = None if it is None else it.data(0, Qt.UserRole)
-        return (d[1], d[2]) if d and d[0] == "overlap" else None
+        """Return the semantic overlap of the chosen row."""
+        key = self.tree.currentIndex().siblingAtColumn(0).data(Qt.UserRole)
+        return key[1:] if key and key[0] == "overlap" else None
 
-    def _fill_positions(self, scans, membership, selected_key, read_only, is_visible):
-        parents = {}
-        for pid, name in [(p.id, p.name) for p in scans.positions] + [("", "Not in a position")]:
-            members = position_members(scans, pid)
-            count = sum(len(rows) for (key, _), rows in membership.files.items() if key == pid)
-            flag = f"{len(members)} scans · {count} cones" if members or not pid else f"no scan · {count} cones"
-            node = QTreeWidgetItem([name, flag])
-            flag += f" · {len(membership.stickers.get(pid, {}))} stickers"
-            node.setText(1, flag)
-            node.setData(0, Qt.UserRole, ("position", pid))
-            set_visibility_checkbox(node, 1, is_visible(pid))
-            node.setToolTip(1, "Show this position in All positions.")
-            if pid and not read_only:
-                node.setFlags(node.flags() | Qt.ItemIsEditable)
-            if pid and not members:
-                node.setForeground(0, QBrush(ORANGE))
-            self.tree.addTopLevelItem(node)
-            node.setExpanded(not pid or bool(selected_key and selected_key[:2] == ("position", pid)))
-            parents[pid] = node
-            self.nodes["position", pid] = node
-        return parents
 
-    def _fill_scans(self, scans, rows, parents):
-        for s in scans:
-            mine = [r for r in rows if s.id in r.pair]
-            top = QTreeWidgetItem([s.id, "overlaps " + " · ".join(r.label().replace(" ↔ ", "–") for r in mine)
-                                   if mine else "no overlap"])
-            top.setData(0, Qt.UserRole, ("scan", s.id))
-            set_scan_dot(top, s.id, self.colour)
-            self.nodes["scan", s.id] = top
-            for r in mine:
-                flag = "same position: not used" if r.why == "same device position (shared pose)" else r.flag()
-                ch = QTreeWidgetItem([r.label(), flag])
-                ch.setData(0, Qt.UserRole, ("overlap", r.source, r.target))
-                ch.setToolTip(1, r.adjust_now())
-                if not r.used_next:
-                    for c in (0, 1):
-                        ch.setForeground(c, QBrush(GREY))
-                top.addChild(ch)
-                self.items[(s.id, r.pair)] = ch
-                self.overlap_items.setdefault(frozenset(r.pair), ch)
-            parents.get(s.position_key, parents[""]).addChild(top)
+def _branches(records):
+    for branch in records:
+        yield branch
+        yield from _branches(branch.children)
 
-    def _fill_cones(self, scans, files, parents):
-        for (pid, filename), rows in files.items():
-            flag = f"{len(rows)}" if not pid or scans.members(pid) else "not used: no scan"
-            node = QTreeWidgetItem([f"cones · {filename}", flag])
-            node.setData(0, Qt.UserRole, ("cone file", pid, filename))
-            self.nodes["cone file", pid, filename] = node
-            parents.get(pid, parents[""]).addChild(node)
-            for obs in rows:
-                child = QTreeWidgetItem([obs.marker, ""])
-                child.setData(0, Qt.UserRole, ("cone", pid, filename, obs.marker))
-                node.addChild(child)
-                self.nodes["cone", pid, filename, obs.marker] = child
 
-    def _fill_stickers(self, membership, parents):
-        for pid, parent in parents.items():
-            observations = membership.stickers.get(pid, {})
-            names = sorted(observations)
-            group = QTreeWidgetItem(["stickers", f"{len(names)} · {sum(n in membership.pairs for n in names)} paired"])
-            parent.addChild(group)
-            group.setData(0, Qt.UserRole, ("stickers", pid))
-            self.nodes["stickers", pid] = group
-            for name in names:
-                seen = sorted({short_scan(o.scan) for o in observations[name]})
-                pair = membership.pairs.get(name)
-                label = f"{name} → {pair.photo}" if pair else f"{name} · no photogrammetry point"
-                item = QTreeWidgetItem(group, [label, " · ".join(seen)])
-                item.setData(0, Qt.UserRole, ("sticker", pid, name))
-                self.nodes["sticker", pid, name] = item
-                if pair is None:
-                    item.setForeground(0, QBrush(GREY))
+def _sticker_branch(position, membership):
+    observations = membership.stickers.get(position, {})
+    entries = []
+    for name in sorted(observations):
+        seen = sorted({short_scan(obs.scan) for obs in observations[name]})
+        pair = membership.pairs.get(name)
+        label = f"{name} → {pair.photo}" if pair else f"{name} · no photogrammetry point"
+        entries.append(TreeRecord(("sticker", position, name),
+                                  (RecordCell(label, colour=None if pair else GREY), RecordCell(" · ".join(seen)))))
+    return TreeRecord(("stickers", position),
+                      (RecordCell("stickers"), RecordCell(f"{len(entries)} · {sum(name in membership.pairs for name in observations)} paired")),
+                      tuple(entries))

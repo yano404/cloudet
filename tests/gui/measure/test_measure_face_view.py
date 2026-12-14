@@ -320,7 +320,7 @@ def test_review_opens_positions(fitted, qtbot):
     review = show_review(window.measure_page.faces, qtbot)
     dict(review.commands("source 0"))["Open in Register"]()
 
-    assert window.register_panes.scans_tab.tree.currentItem().data(0, Qt.UserRole) == ("scan", "scan")
+    assert window.register_panes.scans_tab.tree.currentIndex().data(Qt.UserRole) == ("scan", "scan")
 
 
 @pytest.mark.parametrize("fitted", [True], indirect=True)

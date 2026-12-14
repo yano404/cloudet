@@ -5,6 +5,8 @@ import pytest
 
 pytest.importorskip("open3d")
 
+from PySide6.QtCore import Qt
+
 from cloudet.data.settings import load_settings
 from cloudet.register.overlap_faces import OverlapFaceOptions, FacesFound, OverlapFace, directions
 from cloudet.register.precheck import OverlapHold, PreCheck, ScanTies, changes, precheck
@@ -190,9 +192,9 @@ def with_overlaps_disabled(qtbot, adjusted, qapp):
 def test_tree_flags_disabled_icp(with_overlaps_disabled):
     """Tree marks overlaps as disabled by settings."""
     tab = with_overlaps_disabled.register_panes.scans_tab
-    flags = [item.text(1) for key, item in tab.items.items() if key[1]]
+    flags = [item.siblingAtColumn(1).data() for key, item in tab.items.items() if key[1]]
     assert flags and all(flag == "not used (setting)" for flag in flags)
-    assert all(item.foreground(1).color().name() != "#b00020" for key, item in tab.items.items() if key[1])
+    assert all(item.siblingAtColumn(1).data(Qt.ForegroundRole).color().name() != "#b00020" for key, item in tab.items.items() if key[1])
 
 
 @pytest.mark.rendering
@@ -201,7 +203,7 @@ def test_card_explains_disabled_icp(qtbot, with_overlaps_disabled):
     window = with_overlaps_disabled
     panes = window.register_panes
     tab = panes.scans_tab
-    tab.tree.setCurrentItem(next(item for key, item in tab.items.items() if key[1]))
+    tab.tree.setCurrentIndex(next(item for key, item in tab.items.items() if key[1]))
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
     assert "not used (setting)" in panes.card.text()
     assert "Adjust now: not used (setting: ICP overlaps off)" in panes.card.toolTip()
@@ -233,7 +235,7 @@ def test_card_reports_actual_test_chi2(adjusted, qapp):
     r.chi2_dof, r.test_chi2, r.test_dof = 0.9, 30.0, 6  # the fit's χ²/dof and the test's differ
     item = next(it for k, it in st.items.items() if k[1] == r.pair)
     st.tree.clearSelection()
-    st.tree.setCurrentItem(item)
+    st.tree.setCurrentIndex(item)
     st.selected(item)
     assert "test:" in w.register_panes.card.text() and "χ²/dof 5.00, p" in w.register_panes.card.text()
     assert "residuals in the solution's fit: χ²/dof 0.90" in w.register_panes.card.toolTip()

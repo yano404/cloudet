@@ -13,7 +13,6 @@ from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey, ReferenceConeKey
 from cloudet.register.overlaps import edge_key, load_edges, read_index
 from tests.support.register_testbed import objects_root, objects_window, open_window, register, root
-from tests.gui.mark.test_mark_behavior import tree_row
 from tests.support.window_actions import button, headers, tab, table_rows
 from tests.support.window_actions import wait_for_result
 
@@ -41,10 +40,10 @@ def choose_row(window, page, key):
         index = objects.register_index(key)
         objects.tree.setCurrentIndex(index)
         return index
-    tree = window.register_panes.scans_tab.tree
-    item = tree_row(tree, key)
-    tree.setCurrentItem(item)
-    return item
+    scans = window.register_panes.scans_tab
+    index = scans.nodes[key]
+    scans.tree.setCurrentIndex(index)
+    return index
 
 
 def test_point_appears_under_its_face(objects_window):

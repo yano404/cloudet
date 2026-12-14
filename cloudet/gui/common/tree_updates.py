@@ -26,10 +26,3 @@ def rebuild_tree(tree):
     with QSignalBlocker(tree):
         clear_tree(tree)
         yield
-
-
-def expand_tree_parents(item):
-    """Reveal an item by opening its enclosing rows."""
-    while item is not None and item.parent() is not None:
-        item = item.parent()
-        item.setExpanded(True)

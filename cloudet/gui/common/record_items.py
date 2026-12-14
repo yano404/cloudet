@@ -1,13 +1,14 @@
-"""Present ordered project records without relying on table item identities."""
+"""Expose identified project records in Qt's standard trees and tables."""
 
 from dataclasses import dataclass
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QBrush
+from PySide6.QtGui import QBrush, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QTableView
 
 KEY_ROLE = Qt.UserRole
 SORT_ROLE = Qt.UserRole + 1
+BRANCH_ROLE = Qt.UserRole + 2
 
 
 class RowFilter(QSortFilterProxyModel):
@@ -70,7 +71,28 @@ class RecordRow:
     payload: object = None
 
 
-class RecordTableModel(QAbstractTableModel):
+class _RecordEdits:
+    """Forward model edits by identity through Qt's item permissions."""
+
+    _edit_key_role = KEY_ROLE
+
+    def setData(self, index, value, role=Qt.EditRole):
+        """Send an allowed Qt edit to the owner of the saved record."""
+        if not index.isValid() or self.presenting:
+            return False
+        flags = self.flags(index)
+        required = {
+            Qt.EditRole: Qt.ItemIsEditable,
+            Qt.CheckStateRole: Qt.ItemIsUserCheckable,
+        }.get(role, Qt.NoItemFlags)
+        if not flags & Qt.ItemIsEnabled or not flags & required:
+            return False
+        key = index.siblingAtColumn(0).data(self._edit_key_role)
+        self.edited.emit(key, index.column(), value, role)
+        return True
+
+
+class RecordTableModel(_RecordEdits, QAbstractTableModel):
     """Expose record data, retaining Qt indices across ordinary updates."""
 
     edited = Signal(object, int, object, object)
@@ -195,17 +217,6 @@ class RecordTableModel(QAbstractTableModel):
             items &= ~Qt.ItemIsEnabled
         return items
 
-    def setData(self, index, value, role=Qt.EditRole):
-        """Send an edit request by record key for the owning workspace to apply."""
-        if not index.isValid() or role not in (Qt.EditRole, Qt.CheckStateRole):
-            return False
-        row = self._rows[index.row()]
-        cell = row.cells[index.column()]
-        if not cell.enabled or (role == Qt.CheckStateRole and (cell.checked is None or not cell.checkable)) or (role == Qt.EditRole and not cell.editable):
-            return False
-        self.edited.emit(row.key, index.column(), value, role)
-        return True
-
 
 class RecordTable(QTableView):
     """Connect a record model to the standard Qt table and sorting control."""
@@ -234,3 +245,88 @@ class RecordTable(QTableView):
         """Find a row by its record key in the active view."""
         index = self.records.index_for_record(key, column)
         return index if self.proxy is None else self.proxy.mapFromSource(index)
+
+
+@dataclass(frozen=True)
+class TreeRecord:
+    """A branch with a stable row key and an optional shared selection key."""
+
+    key: object
+    cells: tuple
+    children: tuple = ()
+    selection: object = None
+
+
+class RecordTreeModel(_RecordEdits, QStandardItemModel):
+    """Update named branches while retaining unchanged Qt rows."""
+
+    _edit_key_role = BRANCH_ROLE
+    edited = Signal(object, int, object, object)
+
+    def __init__(self, headers, parent=None):
+        super().__init__(parent)
+        self.setHorizontalHeaderLabels(headers)
+        self.setSortRole(SORT_ROLE)
+        self._items = {}
+        self.presenting = False
+
+    def index_for_branch(self, key, column=0):
+        """Find the view index for a branch by its stable identity."""
+        item = self._items.get(key)
+        return item.index().siblingAtColumn(column) if item is not None else QModelIndex()
+
+    def present_branches(self, branches):
+        """Publish the hierarchy and update only the rows that have changed."""
+        self.presenting = True
+        try:
+            self._present_children(self.invisibleRootItem(), tuple(branches))
+        finally:
+            self.presenting = False
+
+    def _present_children(self, parent, branches):
+        wanted = {branch.key for branch in branches}
+        for index in range(parent.rowCount() - 1, -1, -1):
+            item = parent.child(index)
+            if item.data(BRANCH_ROLE) not in wanted:
+                self._forget_branch(item)
+                parent.removeRow(index)
+        for offset, branch in enumerate(branches):
+            item = self._items.get(branch.key)
+            if item is None:
+                row = [QStandardItem() for _ in branch.cells]
+                parent.insertRow(offset, row)
+                item = row[0]
+                item.setData(branch.key, BRANCH_ROLE)
+                self._items[branch.key] = item
+            else:
+                owner = item.parent() or self.invisibleRootItem()
+                if owner is not parent or item.row() != offset:
+                    parent.insertRow(offset, owner.takeRow(item.row()))
+            item.setData(branch.selection if branch.selection is not None else branch.key, Qt.UserRole)
+            for column, cell in enumerate(branch.cells):
+                self._apply_cell(parent.child(offset, column), cell)
+            self._present_children(item, branch.children)
+
+    def _forget_branch(self, item):
+        key = item.data(BRANCH_ROLE)
+        if self._items.get(key) is item:
+            del self._items[key]
+        for index in range(item.rowCount()):
+            self._forget_branch(item.child(index))
+
+    @staticmethod
+    def _apply_cell(item, cell):
+        for role in (Qt.DisplayRole, Qt.ToolTipRole, Qt.DecorationRole, Qt.ForegroundRole,
+                     Qt.TextAlignmentRole, Qt.CheckStateRole, SORT_ROLE):
+            value = cell.table_value(role)
+            if item.data(role) != value:
+                item.setData(value, role)
+        item.setEditable(cell.editable)
+        item.setEnabled(cell.enabled)
+        item.setCheckable(cell.checkable and cell.checked is not None)
+
+    def publish_cell(self, index, value, role):
+        """Reflect a saved value without sending it through user edit handlers."""
+        item = self.itemFromIndex(index)
+        if item is not None:
+            item.setData(value, role)

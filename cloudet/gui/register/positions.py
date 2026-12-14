@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QSizePolicy, QTreeWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QSizePolicy, QTreeView, QVBoxLayout, QWidget
 
 from cloudet.gui.project_selection import OverlapKey, POSITION_TYPES
 from cloudet.gui.common.action_row import ActionRow
@@ -56,15 +56,15 @@ class Positions:
         self.page = QWidget()
         lay = QVBoxLayout(self.page)
         lay.setContentsMargins(0, 4, 0, 0)
-        t = QTreeWidget()
-        t.setHeaderLabels(["position › scan · cones · stickers", "flag"])
+        t = QTreeView()
+        self.index = PositionTree(t, window.placed_view.colour)
         t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
-        t.itemChanged.connect(self._position_edited)
+        self.index.model.edited.connect(self._position_edited)
         t.setColumnWidth(0, 190)
         t.setToolTip("Each scan with its overlaps. flag: ✓ used; ⚠ the adjustment in use's leave-one-out test "
                      "below the project threshold; excluded: left out by a decision (why: on the card); not used: the ICP result or the "
                      "settings; * the adjustment in use differs from the next Adjust (press Adjust).")
-        t.currentItemChanged.connect(self._selection_changed)
+        t.selectionModel().currentChanged.connect(self._selection_changed)
         lay.addWidget(t, 1)
         self.tree = t
         self.compute_btn = QPushButton("Compute overlaps")
@@ -94,17 +94,18 @@ class Positions:
         self.exclusions = []
         self.review = ReviewOperations(window, self)
         self.overview = PositionOverview(window)
-        self.index = PositionTree(t, window.placed_view.colour)
         self.card = PositionCard(window, self.edits)
         self.position_card = self.card.widget
 
         self.overlap_card = OverlapCard(window, self)
 
-    def _position_edited(self, item, column):
-        return self.window.guard(partial(self._edit_position, item, column))
+    def _position_edited(self, key, column, value, _role):
+        self.window.guard(partial(self._edit_position, key, column, value))
 
-    def _selection_changed(self, item, _previous):
-        data = item.data(0, Qt.UserRole) if item is not None else None
+    def _selection_changed(self, index, _previous):
+        if self.index.model.presenting:
+            return
+        data = index.siblingAtColumn(0).data(Qt.UserRole)
         selection = self.window.project_state.selection
         overlap = selection.first(OverlapKey)
         if overlap is not None and data and data[0] == "overlap" and overlap.matches(data[1:]):
@@ -112,7 +113,7 @@ class Positions:
         position = position_selection_key(data)
         if overlap is None and position is not None and position == selection.first(POSITION_TYPES):
             return
-        return self.window.guard(partial(self.selected, item))
+        return self.window.guard(partial(self.selected, index))
 
     def shown(self) -> None:
         """Refresh visible records when the Positions tab is selected."""
@@ -159,30 +160,29 @@ class Positions:
                    f"{n_diff} treated otherwise by the solution shown" if n_diff else ""]
         self.summary.setText("\n".join(filter(None, notices)))
 
-    def _edit_position(self, item, col):
-        key = item.data(0, Qt.UserRole)
+    def _edit_position(self, key, col, value):
         if not key or key[0] != "position":
             return
         position = key[1]
         if col == 1:
-            visible = item.checkState(1) == Qt.Checked
+            visible = value in (Qt.Checked, Qt.Checked.value)
             if visible != self.window.position_visibility.includes(position):
                 self.window.position_visibility.set_visible(position, visible)
-                selected = self.tree.currentItem()
-                if selected is not None and selected.data(0, Qt.UserRole) == ALL_POSITIONS:
+                if self.tree.currentIndex().siblingAtColumn(0).data(Qt.UserRole) == ALL_POSITIONS:
                     self.overview.show(self.membership, fit=CameraFit.KEEP)
+                self.index.update_visibility(position, visible)
             elif position:
                 self.refresh()
-        elif position and item.text(0).strip() != self.window.project_state.view.scans.position_name(position):
-            self.edits.rename(position, item.text(0))
+        elif position and str(value).strip() != self.window.project_state.view.scans.position_name(position):
+            self.edits.rename(position, str(value))
 
     @property
     def items(self):
-        return self.index.items
+        return {key: self.index.model.index_for_branch(branch) for key, branch in self.index.items.items()}
 
     @property
     def nodes(self):
-        return self.index.nodes
+        return {branch: self.index.model.index_for_branch(branch) for branch in self.index.nodes}
 
     @property
     def look_result(self):
@@ -200,7 +200,7 @@ class Positions:
             return
         if current is None or not selection.matches(current):
             item = self.index.select_overlap(selection.pair)
-            if item is not None:
+            if item.isValid():
                 self._show_position_choice(item)
         elif selection.face is not None:
             look = self.look_result
@@ -229,19 +229,19 @@ class Positions:
         """Return the overlap diagnostics for a pair."""
         return self.by_pair.get(frozenset(pair))
 
-    def selected(self, item) -> None:
-        """Route the selected tree item to the appropriate card."""
-        data = None if item is None else item.data(0, Qt.UserRole)
+    def selected(self, index) -> None:
+        """Route the selected position or overlap to the appropriate card."""
+        data = index.siblingAtColumn(0).data(Qt.UserRole)
         project = self.window.project_state
         if data and data[0] == "overlap":
             project.select_overlap(data[1:])
         else:
             key = position_selection_key(data)
             project.update_selection((*POSITION_TYPES, OverlapKey), (key,) if key is not None else ())
-        self._show_position_choice(item)
+        self._show_position_choice(index)
 
-    def _show_position_choice(self, item):
-        data = None if item is None else item.data(0, Qt.UserRole)
+    def _show_position_choice(self, index):
+        data = index.siblingAtColumn(0).data(Qt.UserRole)
         kind = data[0] if data else None
         self.move_button.setEnabled(not self.window.files.read_only and kind in ("scan", "cone file"))
         if kind not in ("position", "cone file", "cone", "stickers", "sticker"):

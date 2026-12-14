@@ -418,6 +418,7 @@ def test_card_follows_selected_input(objects_window):
     objects.tree.setCurrentIndex(objects.register_index(ObjectKey("frame")))
     assert "OBJECT Frame" in window.register_panes.card.text()
     tab(window.register_panes.tabs, "Positions")
-    window.register_panes.scans_tab.tree.setCurrentItem(tree_row(window.register_panes.scans_tab.tree, ("scan", "b")))
+    scans = window.register_panes.scans_tab
+    scans.tree.setCurrentIndex(scans.nodes["scan", "b"])
     assert "SCAN b" in window.register_panes.card.text()
     assert "OBJECT Frame" not in window.register_panes.card.text()

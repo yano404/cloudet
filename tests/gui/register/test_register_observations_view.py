@@ -175,8 +175,8 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
-    assert item.text(1) == "✓ · 0.3"
-    st.tree.setCurrentItem(item)
+    assert item.siblingAtColumn(1).data() == "✓ · 0.3"
+    st.tree.setCurrentIndex(item)
     assert "OVERLAP 1 ↔ 2" in w.register_panes.card.text() and "20 blocks" in w.register_panes.card.toolTip()  # the ICP's settings: on hovering
     assert len(w.register_panes.card.text().split("<br>")) == 3  # OVERLAP · ICP · test
     assert "χ²/dof" in w.register_panes.card.text() and ", p " in w.register_panes.card.text()
@@ -184,13 +184,13 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     st.exclude(("scan_1", "scan_2"), "mirror faces only")
     assert [e.reason for e in load_edge_exclusions(w.project_state.view.root)] == ["mirror faces only"]
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
-    assert item.text(1) == "✗ left out"  # the use and the p only: no "*"
-    st.tree.setCurrentItem(item)
+    assert item.siblingAtColumn(1).data() == "✗ left out"  # the use and the p only: no "*"
+    st.tree.setCurrentIndex(item)
     assert "left out · the solution used it" in w.register_panes.card.text()  # in words
     assert "Adjust now: left out (use unticked" in w.register_panes.card.toolTip()
     assert "left out" not in w.register_panes.summary.solution.toolTip()
     st.include(("scan_1", "scan_2"))
-    assert load_edge_exclusions(w.project_state.view.root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].text(1) == "✓ · 0.3"
+    assert load_edge_exclusions(w.project_state.view.root) == [] and st.items[("scan_1", ("scan_1", "scan_2"))].siblingAtColumn(1).data() == "✓ · 0.3"
 
 
 @pytest.fixture

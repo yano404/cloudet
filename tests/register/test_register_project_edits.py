@@ -55,7 +55,7 @@ def test_reference_save_rejects_stale_read(window):
 def positions_with_an_external_adjustment(window):
     panes = window.register_panes
     panes.tabs.setCurrentWidget(panes.scans_tab.page)
-    assert panes.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].text(1).startswith("✓")
+    assert panes.scans_tab.items[("scan_1", ("scan_1", "scan_2"))].siblingAtColumn(1).data().startswith("✓")
     record = window.project_state.view.root / "registration" / "transforms.json"
     document = read_project_json(record)
     document["edges"][0].update(used=False, reason="excluded: by the other window")
@@ -70,7 +70,7 @@ def positions_with_an_external_adjustment(window):
 def test_keeps_solution_until_reopen(window, positions_with_an_external_adjustment, make_photo_window):
     """Changing tabs preserves the open adjustment until the project is opened again."""
     position_key = ("scan_1", ("scan_1", "scan_2"))
-    assert positions_with_an_external_adjustment.items[position_key].text(1) == "✓ · 0.3"
+    assert positions_with_an_external_adjustment.items[position_key].siblingAtColumn(1).data() == "✓ · 0.3"
     assert window.project_state.view.registration["edges"][0]["used"]
     assert window.close()
 
@@ -78,7 +78,7 @@ def test_keeps_solution_until_reopen(window, positions_with_an_external_adjustme
     panes = reopened.register_panes
     panes.tabs.setCurrentWidget(panes.scans_tab.page)
     positions = panes.scans_tab
-    assert positions.items[position_key].text(1) == "✓"
+    assert positions.items[position_key].siblingAtColumn(1).data() == "✓"
     assert "1 treated otherwise by the solution shown" in positions.summary.text()
     assert "2026-12-02" in reopened.solution_label.text()
 

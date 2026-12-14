@@ -48,9 +48,9 @@ def select_overview(window, qtbot):
     """Choose All positions from the tree and wait for its clouds."""
     positions = window.register_panes.scans_tab
     window.register_panes.tabs.setCurrentWidget(positions.page)
-    row = positions.tree.topLevelItem(0)
-    assert row.text(0) == "All positions"
-    positions.tree.setCurrentItem(row)
+    row = positions.tree.model().index(0, 0)
+    assert row.data() == "All positions"
+    positions.tree.setCurrentIndex(row)
     qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
     return positions
 
@@ -97,7 +97,7 @@ def test_local_limit_reloads_display(overview_root, qtbot):
 def test_position_colour_covers_members(overview):
     """Uses the position colour for each member."""
     positions = overview.register_panes.scans_tab
-    positions.tree.setCurrentItem(positions.nodes["position", "datum"])
+    positions.tree.setCurrentIndex(positions.nodes["position", "datum"])
 
     content = overview.placed_view.content
     assert set(content.scans) == {"a", "a_second"}
@@ -112,7 +112,7 @@ def test_overview_uses_scan_colours(overview):
     for scan in overview.placed_view.scans_shown:
         actor, = scene.actors_for("scan", scan)
         colour = QColor.fromRgbF(*actor.GetProperty().GetColor())
-        icon = positions.nodes["scan", scan].icon(0).pixmap(16).toImage()
+        icon = positions.nodes["scan", scan].data(Qt.DecorationRole).pixmap(16).toImage()
         assert colour.name() == icon.pixelColor(icon.rect().center()).name()
 
 
@@ -141,8 +141,8 @@ def click_visibility(qtbot, positions, position_id):
     """Click the native indicator without choosing the row's label."""
     tree = positions.tree
     row = positions.nodes["position", position_id]
-    tree.scrollToItem(row)
-    bounds = tree.visualItemRect(row)
+    tree.scrollTo(row)
+    bounds = tree.visualRect(row)
     option = QStyleOptionViewItem()
     option.widget = tree
     option.features = QStyleOptionViewItem.HasCheckIndicator
@@ -156,7 +156,7 @@ def test_unchecking_hides_position(overview, qtbot):
     positions = overview.register_panes.scans_tab
     click_visibility(qtbot, positions, "side")
 
-    assert positions.tree.currentItem().text(0) == "All positions"
+    assert positions.tree.currentIndex().data() == "All positions"
     assert set(overview.placed_view.scans_shown) == {"a", "a_second", "unassigned"}
     assert all(mark.key[1] != "side" for mark in overview.placed_view.content.points)
 
@@ -180,7 +180,7 @@ def test_leaving_overview_releases_actors(overview, qtbot):
     """Leaving all positions releases hidden scan actors."""
     positions = overview.register_panes.scans_tab
     click_visibility(qtbot, positions, "datum")
-    positions.tree.setCurrentItem(positions.nodes["position", "side"])
+    positions.tree.setCurrentIndex(positions.nodes["position", "side"])
 
     assert not overview.view3d.scene.actors_for("scan", "a")
 
@@ -190,7 +190,8 @@ def test_visibility_keeps_camera(overview):
     view = overview.view3d
     view.plotter.camera_position = [(315., 210., 160.), (55., 40., 70.), (0., 0., 1.)]
     camera = view.camera_state().position
-    overview.register_panes.scans_tab.nodes["position", "datum"].setCheckState(1, Qt.Unchecked)
+    checkbox = overview.register_panes.scans_tab.nodes["position", "datum"].siblingAtColumn(1)
+    checkbox.model().setData(checkbox, Qt.Unchecked, Qt.CheckStateRole)
 
     assert view.camera_state().position == camera
 
@@ -199,11 +200,12 @@ def test_reopen_keeps_unassigned_visibility(overview_root, qtbot):
     """Reopening restores unassigned visibility."""
     with open_window(qtbot, overview_root) as window:
         positions = select_overview(window, qtbot)
-        positions.nodes["position", ""].setCheckState(1, Qt.Unchecked)
+        checkbox = positions.nodes["position", ""].siblingAtColumn(1)
+        checkbox.model().setData(checkbox, Qt.Unchecked, Qt.CheckStateRole)
 
     with open_window(qtbot, overview_root) as window:
         positions = select_overview(window, qtbot)
-        assert positions.nodes["position", ""].checkState(1) == Qt.Unchecked
+        assert positions.nodes["position", ""].siblingAtColumn(1).data(Qt.CheckStateRole) == Qt.Unchecked
         assert "unassigned" not in window.placed_view.scans_shown
 
 
@@ -235,7 +237,7 @@ def test_unassigned_cone_follows_scan(overview_root, qtbot, overview_selected):
     with open_window(qtbot, overview_root) as window:
         positions = select_overview(window, qtbot)
         if not overview_selected:
-            positions.tree.setCurrentItem(positions.nodes["position", ""])
+            positions.tree.setCurrentIndex(positions.nodes["position", ""])
         marks = {mark.label: mark.position for mark in window.placed_view.content.points}
         np.testing.assert_allclose(marks["First probe"], probe)
         np.testing.assert_allclose(marks["Second probe"], probe + offset)
@@ -274,10 +276,11 @@ def test_initial_fit_tracks_visibility(overview_root, qtbot, monkeypatch):
     with open_window(qtbot, overview_root) as window:
         positions = window.register_panes.scans_tab
         window.register_panes.tabs.setCurrentWidget(positions.page)
-        positions.tree.setCurrentItem(positions.tree.topLevelItem(0))
+        positions.tree.setCurrentIndex(positions.tree.model().index(0, 0))
         try:
             qtbot.waitUntil(started.is_set)
-            positions.nodes["position", "side"].setCheckState(1, Qt.Unchecked)
+            checkbox = positions.nodes["position", "side"].siblingAtColumn(1)
+            checkbox.model().setData(checkbox, Qt.Unchecked, Qt.CheckStateRole)
         finally:
             release.set()
         view = window.view3d
@@ -322,7 +325,7 @@ def test_moved_probe_has_no_scene_mark(moved_probe, qtbot, tab):
     with open_window(qtbot, moved_probe) as window:
         if tab == "Positions":
             positions = select_overview(window, qtbot)
-            positions.tree.setCurrentItem(positions.nodes["position", ""])
+            positions.tree.setCurrentIndex(positions.nodes["position", ""])
         else:
             objects = window.register_panes.objects_tab
             window.register_panes.tabs.setCurrentWidget(objects.page)
@@ -393,7 +396,8 @@ def test_visibility_does_not_retry_cloud(overview_root, qtbot, monkeypatch):
         qtbot.waitUntil(lambda: window.placed_view.reads.wanted is None, timeout=10_000)
         monkeypatch.setattr(scan_projects, "scan_display_xyz", record_read)
         positions = select_overview(window, qtbot)
-        positions.nodes["position", "side"].setCheckState(1, Qt.Unchecked)
+        checkbox = positions.nodes["position", "side"].siblingAtColumn(1)
+        checkbox.model().setData(checkbox, Qt.Unchecked, Qt.CheckStateRole)
         qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
 
         assert attempts.count("unassigned") == 1
@@ -403,7 +407,7 @@ def test_reports_why_moved_probe_is_omitted(moved_probe, qtbot):
     """The omission reason for a moved probe."""
     with open_window(qtbot, moved_probe) as window:
         positions = select_overview(window, qtbot)
-        positions.tree.setCurrentItem(positions.nodes["position", ""])
+        positions.tree.setCurrentIndex(positions.nodes["position", ""])
         qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
 
         assert "1 not in a position" in window.status_message(workspace="register")
@@ -434,10 +438,11 @@ def test_visibility_keeps_failed_read_result(overview_root, qtbot, monkeypatch):
         monkeypatch.setattr(scan_projects, "scan_display_xyz", held_read)
         positions = window.register_panes.scans_tab
         window.register_panes.tabs.setCurrentWidget(positions.page)
-        positions.tree.setCurrentItem(positions.tree.topLevelItem(0))
+        positions.tree.setCurrentIndex(positions.tree.model().index(0, 0))
         try:
             qtbot.waitUntil(started.is_set)
-            positions.nodes["position", "side"].setCheckState(1, Qt.Unchecked)
+            checkbox = positions.nodes["position", "side"].siblingAtColumn(1)
+            checkbox.model().setData(checkbox, Qt.Unchecked, Qt.CheckStateRole)
         finally:
             release.set()
         qtbot.waitUntil(lambda: window.placed_view.reads.worker is None)
@@ -448,13 +453,13 @@ def test_visibility_keeps_failed_read_result(overview_root, qtbot, monkeypatch):
 def test_scan_rows_show_the_catalogue_colour(overview):
     positions = overview.register_panes.scans_tab
     row = positions.nodes["scan", "a_second"]
-    icon = row.icon(0).pixmap(16).toImage()
+    icon = row.data(Qt.DecorationRole).pixmap(16).toImage()
 
     assert icon.pixelColor(icon.rect().center()).name() == overview.placed_view.colour("a_second")
 
 
 def test_position_rows_have_no_scan_dot(overview):
-    assert overview.register_panes.scans_tab.nodes["position", "datum"].icon(0).isNull()
+    assert overview.register_panes.scans_tab.nodes["position", "datum"].data(Qt.DecorationRole) is None
 
 
 @pytest.mark.parametrize(
@@ -467,4 +472,4 @@ def test_position_rows_have_no_scan_dot(overview):
 def test_observation_rows_have_scan_dot(overview, node_key):
     objects = overview.register_panes.objects_tab
 
-    assert not objects.register_index(node_key).data(Qt.DecorationRole).isNull()
+    assert not objects.register_index(node_key).data(Qt.DecorationRole) is None

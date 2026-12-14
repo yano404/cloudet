@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QDialog, QInputDialog
 
 from cloudet.gui.common.checked_choices import CheckedChoices
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.project_selection import PositionKey
 from cloudet.register.position_edits import edit_position, move_cone_file, move_scans
 
 
@@ -39,7 +40,7 @@ class PositionEdits:
             key = self.window.files.edit_inputs(
                 partial(edit_position, self.window.project_state.view.root, None, dlg.textValue().strip())
             )
-            self.positions.tree.setCurrentItem(self.positions.nodes.get(("position", key)))
+            self.positions.index.reveal_position_key(PositionKey(key))
 
     def _destination(self):
         dlg = QInputDialog(self.window)
@@ -55,8 +56,7 @@ class PositionEdits:
     def move_selected(self):
         """Move the selected scan or cone file to the chosen position."""
         self.window.files.require_editable()
-        item = self.positions.tree.currentItem()
-        key = item.data(0, Qt.UserRole) if item else None
+        key = self.positions.tree.currentIndex().siblingAtColumn(0).data(Qt.UserRole)
         if not key or key[0] not in ("scan", "cone file"):
             raise UserError("Select a scan or a cone file to move.")
         target = self._destination()

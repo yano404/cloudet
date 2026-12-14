@@ -10,7 +10,7 @@ from PySide6.QtGui import QBrush
 from cloudet.data.object_faces import SourceIdentity
 from cloudet.data.objects import Objects
 from cloudet.data.scan_colours import object_colour
-from cloudet.gui.common.record_table import KEY_ROLE, SORT_ROLE, RowFilter
+from cloudet.gui.common.record_items import KEY_ROLE, SORT_ROLE, RowFilter
 from cloudet.gui.common.scan_row import scan_dot
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
 

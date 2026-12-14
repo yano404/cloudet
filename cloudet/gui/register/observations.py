@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from cloudet.gui.project_selection import ObservationKey, OverlapKey
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.item_selection import select_rows
-from cloudet.gui.common.record_table import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel, RowFilter
+from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel, RowFilter
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.register.observation_rows import TEST_NOTE, load_observation_rows
 from cloudet.register.use_switch import set_note, set_use

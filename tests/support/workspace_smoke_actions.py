@@ -6,6 +6,7 @@ from PySide6.QtCore import QModelIndex, Qt
 
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import FaceInputKey, ObjectKey
+from cloudet.gui.common.record_items import BRANCH_ROLE
 from tests.support.window_actions import choose_measure_stage, headers, table_rows, tree_command, tree_rows
 
 
@@ -163,18 +164,17 @@ def visit_register_rows(qtbot, w, pressed):
         w.register_panes.tabs.setCurrentWidget(tab.page)
         settle_window(qtbot, w)
         tree = tab.tree
-        keys = []
-        for it in _items(tree):
-            d = it.data(0, Qt.UserRole)
-            keys.append(tuple(d) if isinstance(d, (list, tuple)) else d)
+        def row_key(index):
+            key = index.data(BRANCH_ROLE)
+            return index.data(Qt.UserRole) if key is None else key
+
+        keys = [row_key(index) for index in tree_rows(tree.model())]
         for key in keys:
             def reselect(key=key, tree=tree):
-                hit = next((it for it in _items(tree) if (tuple(it.data(0, Qt.UserRole))
-                            if isinstance(it.data(0, Qt.UserRole), (list, tuple)) else it.data(0, Qt.UserRole)) == key),
-                           None)
-                tree.setCurrentItem(None)
-                if hit is not None:
-                    tree.setCurrentItem(hit)
+                hit = next((index for index in tree_rows(tree.model()) if row_key(index) == key), QModelIndex())
+                tree.setCurrentIndex(QModelIndex())
+                if hit.isValid():
+                    tree.setCurrentIndex(hit)
             reselect()
             settle_window(qtbot, w)
             if tab is w.register_panes.solutions_tab:
@@ -217,7 +217,7 @@ def check_position_card(qtbot, w):
     settle_window(qtbot, w)
     pid = w.project_state.view.scans.get("a").position_key
     for key in (("position", pid), ("stickers", pid), ("sticker", pid, "S001")):
-        scans.tree.setCurrentItem(scans.nodes[key])
+        scans.tree.setCurrentIndex(scans.nodes[key])
         settle_window(qtbot, w)
         assert "fixed frame" in scans.card.pose_label.text()
         assert not scans.move_button.isEnabled()
@@ -244,7 +244,7 @@ def check_position_card(qtbot, w):
         assert glyph.GetMapper().GetInput().GetNumberOfPolys() == 1
         scans.membership.pairs.pop("S001")
     cone = next(key for key in scans.nodes if key[:2] == ("cone", pid))
-    scans.tree.setCurrentItem(scans.nodes[cone])
+    scans.tree.setCurrentIndex(scans.nodes[cone])
     settle_window(qtbot, w)
     assert "fixed frame" in scans.card.pose_label.text()
     w.register_panes.table.set_kind("cone")
@@ -260,7 +260,8 @@ def check_position_card(qtbot, w):
     assert "renamed from 位置 1 (by hand)" in scans.card.history.text()
     assert all(re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} · ", line) for line in scans.card.history.text().splitlines())
     assert "+00:00" not in scans.card.history.text() and "migration" not in scans.card.history.text()
-    scans.nodes["position", pid].setText(0, "Position renamed in the tree")
+    name = scans.nodes["position", pid]
+    name.model().setData(name, "Position renamed in the tree")
     settle_window(qtbot, w)
     assert w.project_state.view.scans.position_name(pid) == "Position renamed in the tree"
     for button in scans.position_card.findChildren(QPushButton):

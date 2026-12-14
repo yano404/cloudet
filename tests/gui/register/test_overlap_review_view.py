@@ -22,7 +22,7 @@ def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
-    st.tree.setCurrentItem(st.items[key])
+    st.tree.setCurrentIndex(st.items[key])
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     lk = st.look_result
     assert lk is not None and lk.found.n_overlap > 0 and lk.found.faces
@@ -102,7 +102,7 @@ def test_pair_uses_icp_placement(qtbot, adjusted, qapp, monkeypatch):
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
-    st.tree.setCurrentItem(st.items[key])
+    st.tree.setCurrentIndex(st.items[key])
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     lk = st.look_result
     seen = {}
@@ -132,10 +132,10 @@ def test_late_review_keeps_new_selection(qtbot, adjusted, qapp):
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
     keys = [k for k in st.items if k[1]]
-    st.tree.setCurrentItem(st.items[keys[0]])
+    st.tree.setCurrentIndex(st.items[keys[0]])
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     st.review_face(0, "joint")
-    st.tree.setCurrentItem(st.items[next(k for k in keys if set(k[1]) != set(keys[0][1]))])  # another, meanwhile
+    st.tree.setCurrentIndex(st.items[next(k for k in keys if set(k[1]) != set(keys[0][1]))])  # another, meanwhile
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert w.register_panes.face_review.look is None or not w.register_panes.face_review.current  # not shown as the current one
 
@@ -258,8 +258,8 @@ def reviewed_overlap(qtbot, adjusted, qapp):
     scans = panes.scans_tab
     panes.tabs.setCurrentWidget(scans.page)
     items = [item for item in scans.items.values()
-             if (data := item.data(0, Qt.UserRole)) and data[0] == "overlap"]
-    scans.tree.setCurrentItem(items[0])
+             if (data := item.data(Qt.UserRole)) and data[0] == "overlap"]
+    scans.tree.setCurrentIndex(items[0])
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
     panes.card_table.selectRow(0)
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
@@ -283,7 +283,7 @@ def test_redraw_keeps_section_lines(reviewed_overlap):
 def window_with_previous_review(qtbot, reviewed_overlap):
     window, other = reviewed_overlap
     window.placed_view.redraw()
-    window.register_panes.scans_tab.tree.setCurrentItem(other)
+    window.register_panes.scans_tab.tree.setCurrentIndex(other)
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
     return window
 
@@ -313,7 +313,7 @@ def test_review_request_survives_use_switch(qtbot, adjusted, qapp):
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
-    st.tree.setCurrentItem(st.items[key])
+    st.tree.setCurrentIndex(st.items[key])
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     w.register_panes.card_table.selectRow(0)  # the Review asked for …
     w.register_panes.card_check.setChecked(not w.register_panes.card_check.isChecked())  # … and the use switched before it comes
@@ -343,19 +343,19 @@ def test_late_result_keeps_current_selection(qtbot, adjusted, qapp, monkeypatch)
         return real_d(*args, **kwargs)
 
     monkeypatch.setattr(overlap_residuals, "faces_d", faces_after_release)
-    keys = [k for k in st.items if (d := st.items[k].data(0, Qt.UserRole)) and d[0] == "overlap"]
-    st.tree.setCurrentItem(st.items[keys[0]])
+    keys = [k for k in st.items if (d := st.items[k].data(Qt.UserRole)) and d[0] == "overlap"]
+    st.tree.setCurrentIndex(st.items[keys[0]])
     try:
         wait_for_result(qtbot, lambda: st.look_result is not None and JobName.OVERLAP_RESIDUALS in w.job_queue.active, timeout=60_000)
         scan_item = st.nodes["scan", keys[0][0]]
-        st.tree.setCurrentItem(scan_item)
-        assert scan_item.data(0, Qt.UserRole)[0] == "scan"
+        st.tree.setCurrentIndex(scan_item)
+        assert scan_item.data(Qt.UserRole)[0] == "scan"
     finally:
         release_faces.set()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert "SCAN " in w.register_panes.card.text() and not w.register_panes.card_table.isVisible()
     # a Review finishing after another overlap is chosen (its look slower than the Review)
-    st.tree.setCurrentItem(st.items[keys[0]])
+    st.tree.setCurrentIndex(st.items[keys[0]])
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     release_look = Event()
 
@@ -367,7 +367,7 @@ def test_late_result_keeps_current_selection(qtbot, adjusted, qapp, monkeypatch)
     w.register_panes.overlap_faces.clear()
     try:
         st.review_face(0, "joint")
-        st.tree.setCurrentItem(st.items[keys[1]])
+        st.tree.setCurrentIndex(st.items[keys[1]])
         wait_for_result(qtbot, lambda: JobName.REVIEW not in w.job_queue.active, timeout=60_000)
     finally:
         release_look.set()

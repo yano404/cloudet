@@ -37,9 +37,9 @@ def test_connection_opens_positions_row(qtbot, network):
     wait_for_result(qtbot, lambda: panes.scans_tab.look_result is not None)
 
     assert panes.tabs.currentWidget() is panes.scans_tab.page
-    item = panes.scans_tab.tree.currentItem()
-    assert tuple(item.data(0, Qt.UserRole)) == ("overlap", *pair)
-    assert item.parent().isExpanded()
+    item = panes.scans_tab.tree.currentIndex()
+    assert tuple(item.data(Qt.UserRole)) == ("overlap", *pair)
+    assert panes.scans_tab.tree.isExpanded(item.parent())
     assert window.placed_view.content.scans == pair
 
 
@@ -49,7 +49,7 @@ def test_positions_row_selects_observation(network):
     tab(panes.tabs, "Positions")
     item = panes.scans_tab.items[pair[0], pair]
 
-    panes.scans_tab.tree.setCurrentItem(item)
+    panes.scans_tab.tree.setCurrentIndex(item)
 
     assert panes.table.selected_keys() == [("overlap", *pair)]
     assert "a ↔ b" in connection.note.text()
@@ -93,13 +93,13 @@ def test_cone_selection_replaces_overlap(qtbot, network, device):
     assert len(chosen) == 1 and chosen[0][0] == "cone"
     assert window.project_state.selection.current == ObservationKey(chosen[0])
     assert window.project_state.selection.first(OverlapKey) is None
-    assert panes.scans_tab.tree.currentItem().text(0) == "All positions"
+    assert panes.scans_tab.tree.currentIndex().data() == "All positions"
     assert "a ↔ b" not in connection.note.text()
     assert window.placed_view.content.label.startswith("All positions")
 
     panes.scans_tab.refresh()
 
-    assert panes.scans_tab.tree.currentItem().text(0) == "All positions"
+    assert panes.scans_tab.tree.currentIndex().data() == "All positions"
     assert window.project_state.selection.current == ObservationKey(chosen[0])
 
 
