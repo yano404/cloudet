@@ -296,12 +296,13 @@ def test_shared_motion_ignores_alignment(alignment_scene):
     assert all_scans.shift_um == pytest.approx(fixed_scan.shift_um, rel=1e-9)
 
 
-@pytest.mark.parametrize(("count", "limit"), [(2, AlignmentLimit.TOO_FEW_POINTS), (3, AlignmentLimit.RANK_DEFICIENT)])
+@pytest.mark.parametrize(("count", "limit"), [(2, AlignmentLimit.TOO_FEW_CENTRES), (3, AlignmentLimit.RANK_DEFICIENT)])
 def test_insufficient_geometry_uses_anchor(count, limit):
     first = {f"s{i}": make_transform(np.eye(3), [100 * i, 0, 0]) for i in range(count)}
     motion = make_transform(so3_exp([np.pi / 6, 0, 0]), [10, 20, 30])
     second = {scan: motion @ transform for scan, transform in first.items()}
-    points = {scan: np.zeros((1, 3)) for scan in first}
+    box = np.array([[x, y, z] for x in (-10., 10.) for y in (-10., 10.) for z in (-10., 10.)])
+    points = {scan: box for scan in first}
     result = aligned_moves(first, second, points, {}, fixed="s1")
     assert (result.mode, result.anchor, result.limit) == (ALIGN_FIXED, "s1", limit)
     assert all(np.linalg.norm(delta) < 1e-8 and np.linalg.norm(rotation) < 1e-8

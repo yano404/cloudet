@@ -22,8 +22,8 @@ from .comparison_marks import comparison_geometry
 
 ORANGE, RED = QColor(CAUTION_COLOUR), QColor(PROBLEM_COLOUR)
 ALIGNMENT_NOTICES = {
-    AlignmentLimit.TOO_FEW_POINTS: "Not aligned by all scans: fewer than three points are available.",
-    AlignmentLimit.RANK_DEFICIENT: "Not aligned by all scans: rotation about a line is undetermined.",
+    AlignmentLimit.TOO_FEW_CENTRES: "Not aligned by all scans: fewer than three scan centres are available.",
+    AlignmentLimit.RANK_DEFICIENT: "Not aligned by all scans: the scan centres lie on a line, so its rotation is undetermined.",
     AlignmentLimit.NO_COMMON_SCAN: "The solutions have no scan in common.",
 }
 
@@ -41,7 +41,8 @@ class CompareView(QWidget):
         row = QHBoxLayout()
         row.addWidget(QLabel("align by"))
         self.align = QComboBox()
-        self.align.addItems([ALIGN_ALL, ALIGN_FIXED])
+        self.align.addItem(ALIGN_ALL, ALIGN_ALL)
+        self.align.addItem(ALIGN_FIXED, ALIGN_FIXED)
         self.align_tip = ("How the two solutions are put on each other before each scan's difference: "
                           "least squares over each scan's box corners and centre, or the fixed scan's pose.")
         self.align.setToolTip(self.align_tip)
@@ -81,7 +82,7 @@ class CompareView(QWidget):
 
     def realign(self) -> None:
         if self.res is not None and self.labels is not None and self.pair is not None:
-            self.res["moves"] = aligned_moves(**{**self.res["align"], "mode": self.align.currentText()})
+            self.res["moves"] = aligned_moves(**{**self.res["align"], "mode": self.align.currentData()})
             self.show_result(self.res, *self.labels, pair=self.pair, keep_tab=True)
 
     # ---------------------------------------------------------------- the tables
@@ -100,7 +101,9 @@ class CompareView(QWidget):
                              "held, and the final quantities")
         mv = res["moves"]
         with QSignalBlocker(self.align):
-            self.align.setCurrentText(mv.mode)
+            has_fixed = res["align"]["fixed"] in res["align"]["Ta"] and res["align"]["fixed"] in res["align"]["Tb"]
+            self.align.setItemText(self.align.findData(ALIGN_FIXED), ALIGN_FIXED if has_fixed else "the reference scan")
+            self.align.setCurrentIndex(self.align.findData(mv.mode))
         self.alignment_notice.set_notice(ALIGNMENT_NOTICES.get(mv.limit, ""))
         self.common.setText(mv.common_text() if mv.limit is None else "")
         relative = f" · relative to {mv.anchor}" if mv.anchor else ""

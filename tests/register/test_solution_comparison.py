@@ -160,7 +160,8 @@ def test_left_out_has_no_aggregate(compared_alternatives):
 @pytest.mark.rendering
 def test_alignment_fallback_is_visible(compared_alternatives):
     view = compared_alternatives
-    result = dict(view.res, align=dict(view.res["align"], points={}))
+    alignment = view.res["align"]
+    result = dict(view.res, align=dict(alignment, points={}, centres={}))
     result["moves"] = aligned_moves(**result["align"])
     view.show_result(result, *view.labels, pair=view.pair)
     assert view.align.currentText() == "the fixed scan"

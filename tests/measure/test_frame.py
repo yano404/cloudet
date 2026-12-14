@@ -49,7 +49,7 @@ def test_rotation_near_negative_z_is_rigid():
     assert rotation @ rotation.T == pytest.approx(np.eye(3), abs=1e-12)
 
 
-def test_negative_z_derivative_matches_motion():
+def test_negative_z_derivative_matches_step():
     lateral, step = 1.42e-6, 1e-10
     downward = np.sqrt(1.0 - lateral**2)
     direction = Differential(np.array([lateral, 0., -downward]), np.array([[0.], [1.], [0.]]))

@@ -29,7 +29,7 @@ ALIGN_FIXED = "the fixed scan"
 class AlignmentLimit(Enum):
     """Why the selected alignment did not determine a rigid motion."""
 
-    TOO_FEW_POINTS = "too_few_points"
+    TOO_FEW_CENTRES = "too_few_centres"
     RANK_DEFICIENT = "rank_deficient"
     NO_COMMON_SCAN = "no_common_scan"
 
@@ -107,14 +107,16 @@ def aligned_moves(Ta: dict, Tb: dict, points: dict, centres: dict, *, mode: str 
     is put on a by G. ``points``: the scans' box points; ``centres``: each scan's centre (exported frame), where
     its difference is told. ``fixed``: the scan "the fixed scan" aligns by."""
     common = [s for s in Ta if s in Tb]
-    first_points = _posed_points(Ta, points, common)
-    second_points = _posed_points(Tb, points, common)
+    fallback_points = {scan: np.asarray(centres[scan], float).reshape(1, 3)
+                       for scan in common if scan not in points and centres.get(scan) is not None}
+    alignment_points = {**fallback_points, **points}
+    first_points = _posed_points(Ta, alignment_points, common)
+    second_points = _posed_points(Tb, alignment_points, common)
     anchor = None
     limit = None
     if mode == ALIGN_ALL:
-        if len(second_points) < 3:
-            limit = AlignmentLimit.TOO_FEW_POINTS
-        else:
+        limit = _centre_alignment_limit(common, centres, points, Ta, Tb)
+        if limit is None:
             try:
                 alignment = kabsch(second_points, first_points)
             except DegenerateGeometry:
@@ -150,3 +152,20 @@ def _posed_points(transforms, points, common):
     placed = [transform_rows(np.asarray(transforms[scan], float), points[scan])
               for scan in common if scan in points]
     return np.vstack(placed) if placed else np.empty((0, 3))
+
+
+def _centre_alignment_limit(common, centres, points, first, second):
+    known = {}
+    for scan in common:
+        centre = centres.get(scan)
+        if centre is None and scan in points and len(points[scan]):
+            centre = np.asarray(points[scan]).mean(axis=0)
+        if centre is not None:
+            known[scan] = np.asarray(centre, float).reshape(1, 3)
+    if len(known) < 3:
+        return AlignmentLimit.TOO_FEW_CENTRES
+    for transforms in (first, second):
+        placed = _posed_points(transforms, known, common)
+        if np.linalg.matrix_rank(placed - placed.mean(axis=0)) < 2:
+            return AlignmentLimit.RANK_DEFICIENT
+    return None
